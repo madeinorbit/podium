@@ -632,10 +632,6 @@ export interface TranscriptFeedProps {
   outcome?: SessionIssueOutcome | null
 }
 
-/** An open draws its newest rows; more join until they fill the viewport, and
- * older ones are drawn as the reader comes near them (POD-9124). */
-const OPEN_ROWS = 16
-
 export const TranscriptFeed = observer(function TranscriptFeed(
   props: TranscriptFeedProps,
 ): JSX.Element {
@@ -752,7 +748,6 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     windowKeys,
     windowScroller,
     `${compact}:${expandRuns}:${collapseContext}:${stickyEnabled}`,
-    OPEN_ROWS,
   )
   const searchMatches = useMemo(() => new Set(search.matches), [search.matches])
   // Recomputed with the rows rather than on a clock: "Today" only goes stale at
@@ -761,13 +756,32 @@ export const TranscriptFeed = observer(function TranscriptFeed(
   // or a row being prepared: its day mark, seam and turn air then stay the same
   // when older rows enter above it (POD-9018).
   const paged = presentation instanceof ConversationPresentation ? presentation : undefined
+  // The shelf needs the prompt of the turn the window starts inside, so the
+  // rows put it first. When rows between it and the window's first row are not
+  // in the window, it is not that row's neighbour: drawn in flow it sat right
+  // above it with the turn's start missing between them, and a reveal pushed
+  // them in between later (POD-9198). It is kept for the shelf only, out of
+  // flow and out of sight, and the window's first row is laid out against the
+  // loaded row really above it.
+  const detached =
+    feedRows.length > 1 && feedRows[1]!.index > feedRows[0]!.index + 1 ? feedRows[0] : undefined
+  const flowRows = useMemo(() => (detached ? feedRows.slice(1) : feedRows), [detached, feedRows])
   const feedContext: ListContext = {
-    above: paged?.rowBefore(feedRows[0]?.index),
+    above: paged?.rowBefore(flowRows[0]?.index),
     top: !moreAbove,
   }
   const dayMarks = useMemo(
-    () => marksAfter(feedContext.above, feedRows),
-    [feedContext.above, feedRows],
+    () => marksAfter(feedContext.above, flowRows),
+    [feedContext.above, flowRows],
+  )
+  const detachedList = useMemo(() => (detached ? [detached] : NO_ROWS), [detached])
+  const detachedContext: ListContext = {
+    above: paged?.rowBefore(detached?.index),
+    top: false,
+  }
+  const detachedMarks = useMemo(
+    () => marksAfter(detachedContext.above, detachedList),
+    [detachedContext.above, detachedList],
   )
   const previousFolds = useRef(NO_FOLDS)
   useLayoutEffect(() => {
@@ -805,7 +819,7 @@ export const TranscriptFeed = observer(function TranscriptFeed(
         template={row}
         index={index}
         first={pos === 0 && context.top}
-        last={list === feedRows && pos === props.rows.length - 1}
+        last={list === flowRows && pos === flowRows.length - 1 - (seed ? 1 : 0)}
         previous={pos > 0 ? list[pos - 1]!.row : context.above}
         arrived={arrived}
         dayMark={marks.get(pos)}
@@ -962,37 +976,48 @@ export const TranscriptFeed = observer(function TranscriptFeed(
           {blockCount > 0 && !moreAbove && <OlderMessagesNote note={olderMessages} />}
           {/* A harness that records no thinking says so once, at the start (POD-9063). */}
           {blockCount > 0 && !moreAbove && <ThinkingNote agentKind={session?.agentKind} />}
-          {feedRows.map(({ row, index }, pos) => (
-            <TranscriptWindowRow
-              key={windowKeys[pos]}
-              window={windowing}
-              rowKey={windowKeys[pos]!}
-              index={index}
-              geometryKey={geometryKeyAt(
-                feedRows,
-                pos,
-                dayMarks,
-                feedContext,
-                foldShape,
-                isOperatorPromptRow,
-              )}
-            >
-              {(remounted) =>
-                feedRow(
-                  feedRows,
+          {/* One list, so a detached prompt that joins the flow keeps its row. */}
+          {feedRows.map(({ row, index }, at) => {
+            const alone = at === 0 && detached !== undefined
+            const list = alone ? detachedList : flowRows
+            const pos = alone ? 0 : detached ? at - 1 : at
+            const marks = alone ? detachedMarks : dayMarks
+            const context = alone ? detachedContext : feedContext
+            return (
+              <TranscriptWindowRow
+                key={windowKeys[at]}
+                window={windowing}
+                rowKey={windowKeys[at]!}
+                index={index}
+                folded={foldShape.hidden.has(index)}
+                detached={alone}
+                prompt={isOperatorPromptRow(row)}
+                geometryKey={`${geometryKeyAt(
+                  list,
                   pos,
-                  dayMarks,
-                  feedContext,
-                  folds,
+                  marks,
+                  context,
                   foldShape,
-                  !remounted && arriving.has(rowIdentity(row)) && !handOvers.handedOver(row),
-                  foldState.primed &&
-                    folds.endings.has(index) &&
-                    (arriving.has(rowIdentity(row)) || previousFolds.current.byMember.has(index)),
-                )
-              }
-            </TranscriptWindowRow>
-          ))}
+                  isOperatorPromptRow,
+                )}${alone ? ':detached' : ''}`}
+              >
+                {(remounted) =>
+                  feedRow(
+                    list,
+                    pos,
+                    marks,
+                    context,
+                    folds,
+                    foldShape,
+                    !remounted && arriving.has(rowIdentity(row)) && !handOvers.handedOver(row),
+                    foldState.primed &&
+                      folds.endings.has(index) &&
+                      (arriving.has(rowIdentity(row)) || previousFolds.current.byMember.has(index)),
+                  )
+                }
+              </TranscriptWindowRow>
+            )
+          })}
           <Observer>
             {() => (
               <PendingBubbles

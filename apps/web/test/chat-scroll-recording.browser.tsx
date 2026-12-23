@@ -36,6 +36,10 @@ let pageDelay = Number(params.get('pageDelay') ?? 300)
 const trace = params.get('trace') !== '0'
 const late = Number(params.get('late') ?? 0)
 const selfCheck = params.get('selfcheck') === '1'
+// POD-9198: the chat pane's width at open (0: the whole page), as a split
+// layout gives it in the app.
+const paneWidth = Number(params.get('paneWidth') ?? 0)
+const lastTurnRows = Number(params.get('lastTurnRows') ?? 0)
 // POD-9023: 'off' runs the controller's fallback (no browser anchoring) on an
 // engine that anchors, as on Safari before 27; 'on' forces it. Default: detect.
 const anchoringParam = params.get('anchoring')
@@ -48,8 +52,9 @@ const frames = async (count: number) => {
 }
 const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
-/** Pane state the runner changes: hide/show and width. */
-const pane = { active: true, hidden: false, narrowBy: 0 }
+/** Pane state the runner changes: hide/show, width, and mounting the chat
+ *  (an unmounted chat remembers where its reader was, as an evicted panel). */
+const pane = { active: true, hidden: false, narrowBy: 0, mounted: true }
 const paneListeners = new Set<() => void>()
 let paneVersion = 0
 function setPane(patch: Partial<typeof pane>) {
@@ -84,6 +89,8 @@ const recorder: Recorder = createRecorder({
   rowAttribute: 'data-transcript-row',
   shellAttribute: 'data-transcript-placeholder',
   anchorAttribute: 'data-reading-anchor',
+  indexAttribute: 'data-transcript-index',
+  foldedAttribute: 'data-transcript-folded',
 })
 
 if (trace) {
@@ -496,7 +503,12 @@ function installSelfCheck() {
 }
 
 function installChat() {
-  const generated = generateTranscript({ rows, seed, origin: location.origin })
+  const generated = generateTranscript({
+    rows,
+    seed,
+    origin: location.origin,
+    ...(lastTurnRows > 0 ? { lastTurnRows } : {}),
+  })
   let items: TranscriptItem[] = generated.items
   const turnStarts = new Set(generated.turnStarts)
   // POD-9195: the index below which the machine has not sent its items yet.
@@ -810,12 +822,15 @@ function installChat() {
           data-chat-pane=""
           style={{
             height: '100%',
-            width: `calc(100% - ${state.narrowBy}px)`,
+            width:
+              paneWidth > 0
+                ? `${paneWidth - state.narrowBy}px`
+                : `calc(100% - ${state.narrowBy}px)`,
             display: state.hidden ? 'none' : 'flex',
             flexDirection: 'column',
           }}
         >
-          <ChatView sessionId={id} active={state.active} />
+          {state.mounted && <ChatView sessionId={id} active={state.active} />}
         </div>
       </main>
     )
@@ -1011,6 +1026,97 @@ function installChat() {
       remounts: remountLog,
       setPane,
       composer: () => document.querySelector<HTMLTextAreaElement>('textarea'),
+      /** POD-9198: the shelf against the transcript. The shelf pins the last
+       *  prompt wholly above the feed's top edge: the prompt before the row at
+       *  that edge. A prompt whose bottom is at the edge, inside the shelf's
+       *  hysteresis, makes the step ambiguous. Also what the shelf shows, and
+       *  where that prompt's row is. */
+      shelf() {
+        const scroller = feedScroller()
+        if (!scroller) return null
+        const box = scroller.getBoundingClientRect()
+        // A turn's work group is keyed by its prompt: its items follow it.
+        const itemOf = (row: HTMLElement) => {
+          const key = row.getAttribute('data-transcript-row') ?? ''
+          const item = Number(/r-(\d+)/.exec(key)?.[1] ?? -1)
+          return item >= 0 && key.endsWith(':work') ? item + 1 : item
+        }
+        let index = -1
+        let ambiguous = false
+        for (const row of scroller.querySelectorAll<HTMLElement>('[data-transcript-row]')) {
+          if (row.hasAttribute('data-transcript-detached')) continue
+          const r = row.getBoundingClientRect()
+          if (r.height <= 0 || r.bottom <= box.top - 30) continue
+          const item = items[itemOf(row)]
+          if (item?.role === 'user' && item.promptEntry && Math.abs(r.bottom - box.top - 10) < 16)
+            ambiguous = true
+          if (r.bottom > box.top + 12) {
+            index = itemOf(row)
+            break
+          }
+        }
+        if (index < 0) return null
+        let at = index - 1
+        while (at >= 0 && !(items[at]?.role === 'user' && items[at]?.promptEntry)) at -= 1
+        const expected = at >= 0 ? items[at]! : undefined
+        const firstLine = String(expected?.text ?? '')
+          .split('\n')[0]!
+          .replace(/[*_`]/g, '')
+        const shelfText = (
+          document.querySelector<HTMLElement>('.brief-shelf-text')?.innerText ?? ''
+        ).trim()
+        const row = expected
+          ? scroller.querySelector<HTMLElement>(`[data-transcript-row="${expected.id}"]`)
+          : null
+        const rect = row?.getBoundingClientRect()
+        const detachedRow = scroller.querySelector<HTMLElement>('[data-transcript-detached]')
+        const detachedPrompt = detachedRow?.querySelector<HTMLElement>(
+          '[data-operator-prompt="true"]',
+        )
+        return {
+          detachedRow: detachedRow
+            ? {
+                key: detachedRow.getAttribute('data-transcript-row'),
+                placeholder: detachedRow.hasAttribute('data-transcript-placeholder'),
+                prompt: Boolean(detachedPrompt),
+                pinnable: detachedPrompt?.dataset.pinnable ?? null,
+                bottomPx: detachedPrompt
+                  ? Math.round(detachedPrompt.getBoundingClientRect().bottom - box.top)
+                  : null,
+              }
+            : null,
+          firstRow: scroller
+            .querySelector('[data-transcript-row]:not([data-transcript-detached])')
+            ?.getAttribute('data-transcript-row'),
+          reader: `r-${index}`,
+          ambiguous,
+          shelfText: shelfText.slice(0, 40),
+          expectedText: firstLine.slice(0, 40),
+          expectedKey: expected?.id ?? null,
+          shelfShown: shelfText !== '',
+          shelfRight: shelfText !== '' && shelfText.startsWith(firstLine.slice(0, 24).trim()),
+          rendered: Boolean(row),
+          detached: row?.hasAttribute('data-transcript-detached') ?? false,
+          placeholder: row?.hasAttribute('data-transcript-placeholder') ?? false,
+          inView:
+            Boolean(rect) && rect!.height > 0 && rect!.bottom > box.top && rect!.top < box.bottom,
+        }
+      },
+      /** Words found in exactly one message, `fromEnd` messages above the newest
+       *  (POD-9198: a Find result in rows an open leaves unmeasured). */
+      phrase(fromEnd: number) {
+        const texts = items.map((item) => ('text' in item ? String(item.text ?? '') : ''))
+        for (let at = items.length - fromEnd; at > 0; at -= 1) {
+          if (items[at]?.role !== 'assistant') continue
+          const words = texts[at]!.split(/\s+/).filter((word) => /^[a-z]{3,}$/i.test(word))
+          for (let n = 0; n + 4 <= words.length; n += 1) {
+            const phrase = words.slice(n, n + 4).join(' ')
+            if (texts.filter((text) => text.includes(phrase)).length === 1)
+              return { key: items[at]!.id, phrase }
+          }
+        }
+        return null
+      },
     },
   })
 }

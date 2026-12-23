@@ -85,6 +85,9 @@ export function generateTranscript(options: {
   /** The page origin; images are served by the harness from it. */
   origin: string
   startMs?: number
+  /** The last turn runs this many rows, from its prompt to the tail (POD-9198:
+   *  the window then starts inside it, far below its prompt). */
+  lastTurnRows?: number
 }): GeneratedTranscript {
   const random = seededRandom(options.seed)
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!
@@ -190,7 +193,9 @@ export function generateTranscript(options: {
         compaction: { trigger: 'auto', preTokens: 180_000, postTokens: 24_000 },
       })
     }
-    const runs = chance(0.3) ? 2 : 1
+    const last =
+      options.lastTurnRows !== undefined && estimate >= options.rows - options.lastTurnRows
+    const runs = last ? Number.POSITIVE_INFINITY : chance(0.3) ? 2 : 1
     for (let run = 0; run < runs && estimate < options.rows; run += 1) {
       push({ role: 'assistant', text: paragraph(between(1, 2)) + foreign() })
       const calls = between(2, 25)

@@ -70,7 +70,7 @@ const buildDir = resolve(
 )
 
 // ---------------------------------------------------------------- projects
-type ProjectName = 'chromium-desktop' | 'chromium-pixel' | 'webkit-iphone'
+type ProjectName = 'chromium-desktop' | 'chromium-pixel' | 'webkit-iphone' | 'webkit-desktop'
 /** How each project moves the feed for "reader scroll" input. */
 type InputKind = 'wheel' | 'touch' | 'emulated-touch'
 const PROJECTS: Record<
@@ -80,6 +80,8 @@ const PROJECTS: Record<
   'chromium-desktop': { device: devices['Desktop Chrome']!, engine: 'chromium', input: 'wheel' },
   'chromium-pixel': { device: devices['Pixel 7']!, engine: 'chromium', input: 'touch' },
   'webkit-iphone': { device: devices['iPhone 13']!, engine: 'webkit', input: 'emulated-touch' },
+  // The Mac app and Safari: WebKit at desktop size, scrolled by wheel events.
+  'webkit-desktop': { device: devices['Desktop Safari']!, engine: 'webkit', input: 'wheel' },
 }
 
 // ---------------------------------------------------------------- scenarios
@@ -103,6 +105,10 @@ interface Scenario {
   /** Input substitutions worth stating in the report. */
   notes?: Partial<Record<ProjectName, string>>
   selfCheck?: boolean
+  /** The chat pane's width at open, px (POD-9198: the live app's split pane). */
+  paneWidth?: number
+  /** Rows of the transcript's last turn, prompt to tail (see generateTranscript). */
+  lastTurnRows?: number
   /** Records with the composer focused (otherwise it is blurred after setup). */
   composer?: boolean
   setup?: (ctx: Ctx) => Promise<Outcome | void>
@@ -182,8 +188,204 @@ async function bursts(ctx: Ctx, count: number, dy: number, durationMs: number, r
   }
 }
 
+const WHEEL_ONLY = 'wheel input only'
+async function handFlicks(ctx: Ctx, slowdown: number): Promise<Outcome> {
+  const box = await ctx.feedBox()
+  const x = Math.round(box.x + box.width / 2)
+  const y = Math.round(box.y + box.height / 2)
+  await ctx.page.mouse.move(x, y)
+  if (slowdown > 1) await ctx.cdp!.send('Emulation.setCPUThrottlingRate', { rate: slowdown })
+  await ctx.phase('input')
+  const sent: Promise<unknown>[] = []
+  for (let flick = 0; flick < 12; flick += 1) {
+    let due = Date.now()
+    for (let step = 110; step > 2; step *= 0.95) {
+      sent.push(ctx.page.mouse.wheel(0, -step).catch(() => {}))
+      due += 16
+      await sleep(Math.max(0, due - Date.now()))
+    }
+    await sleep(350)
+  }
+  await Promise.all(sent)
+  await ctx.phase('rest')
+  if (slowdown > 1) await ctx.cdp!.send('Emulation.setCPUThrottlingRate', { rate: 1 })
+  await sleep(1500)
+  return { slowdown }
+}
 const NO_FLING = 'no touch input on a desktop pointer device'
 const MOBILE_SCROLLBAR = 'overlay scrollbars on a phone: nothing to drag'
+
+/** POD-9198: the pinned shelf right after opening, while the prompt of the turn
+ *  the window starts in is kept out of flow: the shelf must name the prompt of
+ *  the row being read, and a click must land on that prompt in flow, at the
+ *  shelf's usual place, and stay there while the rows above it fill in. */
+/** How long a shelf click may take to land a far jump. */
+const LAND_WAIT_MS = 60_000
+
+/** `cancelAfterMs`: the reader wheels up that long after the click, while the
+ *  far jump is still on its way, and flicks on at once (POD-9198). */
+function shelfAfterOpen(lastTurnRows?: number, cancelAfterMs?: number): Scenario {
+  return {
+    group: 'jumps',
+    ...(lastTurnRows ? { lastTurnRows } : {}),
+    record: async (ctx) => {
+      type Shelf = {
+        reader: string | null
+        detachedRow?: unknown
+        firstRow?: string | null
+        ambiguous?: boolean
+        shelfText?: string
+        expectedText?: string
+        expectedKey: string | null
+        shelfShown: boolean
+        shelfRight: boolean
+        rendered: boolean
+        detached: boolean
+        placeholder: boolean
+        inView: boolean
+      }
+      const shelf = () => ctx.call<Shelf | null>('__chatScroll.shelf()')
+      let shown = 0
+      let wrong = 0
+      let detachedShown = 0
+      let firstStep: Shelf | null = null
+      let clickFailed: string | null = null
+      const wrongSamples: Array<
+        Pick<Shelf, 'reader' | 'expectedKey' | 'shelfText' | 'expectedText'>
+      > = []
+      let clicked: Shelf | null = null
+      type Landing = Shelf & { topPx: number | null }
+      let landed: Landing | null = null
+      let later: number | null = null
+      let landMs: number | null = null
+      let gapLeft: number | null = null
+      await ctx.phase('rest')
+      await sleep(400)
+      if (lastTurnRows) {
+        // The last turn's prompt is far above the loaded tail: climb until it
+        // is loaded and drawn, then go back to the tail. The window keeps the
+        // tail's rows; the prompt is above them, out of flow.
+        const target = (await shelf())?.expectedKey
+        const present = () =>
+          ctx.call<boolean>(
+            `Boolean(__chatScroll.scroller().querySelector('[data-transcript-row="' + arg + '"]'))`,
+            target,
+          )
+        // Preparation, not measured: the check reads the shelf part below.
+        await ctx.phase('setup')
+        for (let climb = 0; climb < 80 && target && !(await present()); climb += 1) {
+          await ctx.scroll(-4000, 120)
+          await sleep(400)
+        }
+        await ctx.call('(document.activeElement)?.blur?.()')
+        const box = await ctx.feedBox()
+        await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
+        await ctx.phase('jump')
+        await ctx.mark('End')
+        await ctx.page.keyboard.press('End')
+        await sleep(2500)
+        await ctx.phase('rest')
+        await sleep(600)
+      }
+      for (let step = 0; step < 30 && !clicked; step += 1) {
+        await bursts(ctx, 1, -700, 120, 500)
+        const now = await shelf()
+        firstStep ??= now
+        if (!now?.shelfShown || now.ambiguous) continue
+        shown += 1
+        if (!now.shelfRight) {
+          wrong += 1
+          if (wrongSamples.length < 3)
+            wrongSamples.push({
+              reader: now.reader,
+              expectedKey: now.expectedKey,
+              shelfText: now.shelfText,
+              expectedText: now.expectedText,
+            })
+        }
+        if (now.detached) {
+          detachedShown += 1
+          clicked = now
+          await ctx.phase('jump')
+          await ctx.mark('shelf click')
+          const failed = await ctx.page
+            .locator('.brief-shelf:visible')
+            .first()
+            .click({ position: { x: 40, y: 10 }, timeout: 5000 })
+            .then(
+              () => null,
+              (error: Error) => error.message.split('\n')[0]!,
+            )
+          if (failed) clickFailed = failed
+          if (cancelAfterMs !== undefined) {
+            // The wheel cancels the jump: the window goes back to where it
+            // was, and no unmeasured row stays for the flick to run into.
+            await sleep(cancelAfterMs)
+            await bursts(ctx, 4, -1500, 120, 150)
+            await ctx.phase('rest')
+            await sleep(1500)
+            gapLeft = await ctx.call<number>(
+              `[...__chatScroll.scroller().querySelectorAll('[data-transcript-placeholder]')].filter((row) => row.style.height === '0px').length`,
+            )
+            break
+          }
+          // A far jump loads the rows above a batch per frame before it
+          // lands: wait for the prompt in flow and in view, then rest.
+          const clickedAt = Date.now()
+          const inPlace = () =>
+            ctx.call<boolean>(
+              `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
+                const row = s.querySelector('[data-transcript-row="' + arg + '"]');
+                const r = row?.getBoundingClientRect();
+                return Boolean(r) && !row.hasAttribute('data-transcript-detached') && r.height > 0 &&
+                  r.bottom > box.top && r.top < box.bottom })()`,
+              now.expectedKey,
+            )
+          while (Date.now() - clickedAt < LAND_WAIT_MS && !(await inPlace())) await sleep(200)
+          landMs = Date.now() - clickedAt
+          await sleep(1200)
+          await ctx.phase('rest')
+          await sleep(300)
+          landed = await ctx.call<Landing | null>(
+            `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
+              const row = s.querySelector('[data-transcript-row="' + arg + '"]');
+              const r = row?.getBoundingClientRect();
+              return { reader: null, expectedKey: arg, shelfShown: false, shelfRight: false,
+                rendered: Boolean(row), detached: row?.hasAttribute('data-transcript-detached') ?? false,
+                placeholder: row?.hasAttribute('data-transcript-placeholder') ?? false,
+                inView: Boolean(r) && r.height > 0 && r.bottom > box.top && r.top < box.bottom,
+                topPx: r ? Math.round((r.top - box.top) * 10) / 10 : null } })()`,
+            now.expectedKey,
+          )
+          // While the rows above it fill in, the prompt must stay where it landed.
+          await sleep(3000)
+          later = await ctx.call<number | null>(
+            `(() => { const s = __chatScroll.scroller(); const r = s.querySelector('[data-transcript-row="' + arg + '"]')?.getBoundingClientRect();
+              return r ? Math.round((r.top - s.getBoundingClientRect().top) * 10) / 10 : null })()`,
+            now.expectedKey,
+          )
+        }
+      }
+      return {
+        shelfShownSteps: shown,
+        shelfWrongSteps: wrong,
+        wrongSamples,
+        firstStep,
+        clickFailed,
+        detachedShown,
+        clickedKey: clicked?.expectedKey ?? 'no detached prompt on the shelf',
+        landedInFlowInView: landed ? landed.inView && !landed.detached : null,
+        landedTopPx: landed?.topPx ?? null,
+        landMs,
+        gapLeft,
+        laterShiftPx:
+          landed?.topPx !== null && landed?.topPx !== undefined && later !== null
+            ? Math.round((later - landed.topPx) * 10) / 10
+            : null,
+      }
+    },
+  }
+}
 
 const SCENARIOS: Record<string, Scenario> = {
   'self-check': {
@@ -333,6 +535,143 @@ const SCENARIOS: Record<string, Scenario> = {
       await ctx.call('__chatScroll.setPageDelay(arg)', 150)
     },
     record: (ctx) => upPaging(ctx, -400, 200),
+  },
+  // A hand on a trackpad: flicks sent on the clock, never waiting for the page.
+  // The other scenarios await each event, so their input stops while the main
+  // thread is busy and the reader never outruns the loaded rows.
+  'hand-flick': {
+    group: 'hand',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: (ctx) => handFlicks(ctx, 1),
+  },
+  'hand-flick-slow-cpu': {
+    group: 'hand',
+    unsupported: {
+      'chromium-pixel': WHEEL_ONLY,
+      'webkit-iphone': WHEEL_ONLY,
+      'webkit-desktop': 'CPU throttling is a Chromium protocol command',
+    },
+    record: (ctx) => handFlicks(ctx, 6),
+  },
+  // POD-9198: the recorded bug's pane, about 640 px wide, scrolled up right after opening.
+  'hand-flick-640': {
+    group: 'hand',
+    paneWidth: 640,
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: (ctx) => handFlicks(ctx, 1),
+  },
+  // POD-9198: jumps into the rows an open leaves unmeasured, right after
+  // opening: a Find result, a minimap click, Home and End. Each target must
+  // land with its true neighbours (holeFrames, apartMaxPx).
+  'jumps-after-open': {
+    group: 'jumps',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    record: async (ctx) => {
+      await ctx.phase('rest')
+      await sleep(400)
+      const found = await ctx.call<{ key: string; phrase: string } | null>(
+        '__chatScroll.phrase(arg)',
+        150,
+      )
+      let findLanded: string | null = null
+      if (found) {
+        // Find jumps as the phrase is typed: the jump starts with the field.
+        await ctx.phase('jump')
+        await ctx.mark('find')
+        await ctx.page.getByRole('button', { name: 'Find in transcript' }).first().click()
+        const field = ctx.page.getByRole('textbox', { name: 'Find in transcript' })
+        await field.fill(found.phrase)
+        await field.press('Enter')
+        await sleep(1500)
+        await ctx.phase('rest')
+        await sleep(800)
+        findLanded = await ctx.call<string | null>(
+          `(() => { const s = __chatScroll.scroller(); const box = s.getBoundingClientRect();
+            const row = s.querySelector('[data-transcript-row="' + arg + '"]');
+            if (!row) return 'not rendered';
+            const r = row.getBoundingClientRect();
+            return r.height > 0 && r.bottom > box.top && r.top < box.bottom ? 'in view' : 'out of view ' + Math.round(r.top - box.top) + ' h ' + Math.round(r.height) })()`,
+          found.key,
+        )
+        await field.press('Escape')
+        await sleep(400)
+      }
+      const track = await ctx.page
+        .locator('.minimap-track')
+        .first()
+        .boundingBox()
+        .catch(() => null)
+      if (track) {
+        await ctx.phase('jump')
+        await ctx.mark('minimap')
+        await ctx.page.mouse.click(track.x + track.width / 2, track.y + track.height * 0.15)
+        await sleep(1500)
+        await ctx.phase('rest')
+        await sleep(800)
+      }
+      await ctx.call('(document.activeElement)?.blur?.()')
+      const box = await ctx.feedBox()
+      await ctx.page.mouse.click(box.x + 24, box.y + box.height * 0.4)
+      for (const key of ['End', 'Home', 'End']) {
+        await ctx.phase('jump')
+        await ctx.mark(key)
+        await ctx.page.keyboard.press(key)
+        await sleep(2000)
+        await ctx.phase('rest')
+        await sleep(600)
+      }
+      return {
+        findKey: found?.key ?? 'no phrase',
+        findLanded: findLanded ?? 'skipped',
+        minimap: Boolean(track),
+      }
+    },
+  },
+  // POD-9198: the pinned shelf right after opening (see shelfAfterOpen).
+  'shelf-after-open': shelfAfterOpen(),
+  // The same with the prompt about 1000 rows above the tail: the window's 300
+  // rows start some 700 rows below it.
+  'shelf-after-open-far': shelfAfterOpen(1000),
+  // Scaling of the far click: about 100, 300 and 1000 rows load above the
+  // window (the last turn is that many rows plus the window's part of it).
+  'shelf-far-100': shelfAfterOpen(350),
+  'shelf-far-300': shelfAfterOpen(550),
+  'shelf-far-1000': shelfAfterOpen(1250),
+  'shelf-far-cancel': shelfAfterOpen(1250, 400),
+  // POD-9198: a chat evicted while its reader was up in the history opens again
+  // at that row: right after the open, the row is one the open leaves unmeasured.
+  'remembered-after-open': {
+    group: 'jumps',
+    unsupported: { 'chromium-pixel': WHEEL_ONLY, 'webkit-iphone': WHEEL_ONLY },
+    setup: async (ctx) => {
+      const generated = await ctx.call<{ items: number }>('__chatScroll.generated')
+      const placed = await ctx.call<string | null>(
+        '__chatScroll.placeRowNear(arg)',
+        Math.max(0, generated.items - 260),
+      )
+      return { placed: placed ?? 'none' }
+    },
+    record: async (ctx) => {
+      const before = await ctx.call<{ key: string; top: number } | null>('__chatScroll.readerRow()')
+      await ctx.phase('hidden')
+      await ctx.call('__chatScroll.setPane({ mounted: false })')
+      await sleep(600)
+      await ctx.phase('jump')
+      await ctx.mark('reopen')
+      await ctx.call('__chatScroll.setPane({ mounted: true })')
+      await sleep(2500)
+      await ctx.phase('rest')
+      await sleep(600)
+      const after = await ctx.call<{ key: string; top: number } | null>('__chatScroll.readerRow()')
+      await bursts(ctx, 4, -500, 120, 300)
+      return {
+        beforeKey: before?.key ?? null,
+        afterKey: after?.key ?? null,
+        keyKept: before?.key === after?.key,
+        offsetDeltaPx:
+          before && after && before.key === after.key ? round(after.top - before.top) : null,
+      }
+    },
   },
   // POD-9018: back to the tail with Newest after paging 4 pages up.
   'return-to-tail': {
@@ -1049,6 +1388,8 @@ async function runOnce(
       trace: trace ? '1' : '0',
       ...(anchoring !== 'detect' ? { anchoring } : {}),
       ...(scenario.selfCheck ? { selfcheck: '1' } : {}),
+      ...(scenario.paneWidth ? { paneWidth: String(scenario.paneWidth) } : {}),
+      ...(scenario.lastTurnRows ? { lastTurnRows: String(scenario.lastTurnRows) } : {}),
     })
     await page.goto(`${origin}/test/chat-scroll-recording.browser.html?${query}`)
     await page
@@ -1094,14 +1435,17 @@ async function runOnce(
           // 100 px notches spread over the duration, as a mouse wheel delivers them.
           const notches = Math.max(1, Math.round(Math.abs(dy) / 100))
           const started = Date.now()
+          if (!cdp) await page.mouse.move(x, y)
           for (let n = 0; n < notches; n += 1) {
-            await cdp!.send('Input.dispatchMouseEvent', {
-              type: 'mouseWheel',
-              x,
-              y,
-              deltaX: 0,
-              deltaY: dy / notches,
-            })
+            if (cdp)
+              await cdp.send('Input.dispatchMouseEvent', {
+                type: 'mouseWheel',
+                x,
+                y,
+                deltaX: 0,
+                deltaY: dy / notches,
+              })
+            else await page.mouse.wheel(0, dy / notches)
             await sleep(Math.max(0, started + ((n + 1) * durationMs) / notches - Date.now()))
           }
         } else if (spec.input === 'touch') {
@@ -1219,6 +1563,10 @@ const NUMBERS: (keyof RunMetrics)[] = [
   'plainGestures',
   'plainUnmeasured',
   'plainVsMetricMaxPx',
+  'holeFrames',
+  'holeMaxRows',
+  'apartMaxPx',
+  'apartFrames',
 ]
 
 function aggregate(records: RunRecord[]) {
@@ -1267,6 +1615,13 @@ function aggregate(records: RunRecord[]) {
     cdp,
     errors: records.flatMap((record) => record.errors).slice(0, 10),
     worst: records.map((record) => ({ run: record.run, worst: record.metrics.worst.slice(0, 3) })),
+    holes: records
+      .filter((record) => record.metrics.firstHole || record.metrics.worstApart)
+      .map((record) => ({
+        run: record.run,
+        firstHole: record.metrics.firstHole,
+        worstApart: record.metrics.worstApart,
+      })),
   }
 }
 
@@ -1316,6 +1671,26 @@ function markdown(summary: Summary): string {
     lines.push(
       `| ${entry.scenario} | ${entry.project} | ${cell(n.maxMountedStep)} | ${cell(n.longestFrameMs)} | ${cell(n.blankFrames)} | ${cell(n.blankFramesDuringInput)} | ${cell(n.unmountedInViewAtRest)} | ${cell(n.observerRebuilds)} | ${cell(n.massResizes)} | ${cell(n.deferredReconciles)} | ${cell(n.jitterFlips)} |`,
     )
+  }
+  lines.push(
+    '',
+    '## Rows on screen (POD-9198, median [min–max])',
+    '',
+    'Hole frames: frames where two rows next to each other on screen have transcript rows missing between them (rows folded into a run excepted). Apart px: the largest change between frames in the gap between two rows next to each other on screen, i.e. rows inserted between them.',
+    '',
+    '| scenario | project | hole frames | most rows missing | apart max px | apart frames |',
+    '| --- | --- | --- | --- | --- | --- |',
+  )
+  for (const entry of summary.results) {
+    if (!entry.aggregate) continue
+    const n = entry.aggregate.numbers
+    lines.push(
+      `| ${entry.scenario} | ${entry.project} | ${cell(n.holeFrames)} | ${cell(n.holeMaxRows)} | ${cell(n.apartMaxPx)} | ${cell(n.apartFrames)} |`,
+    )
+    for (const run of entry.aggregate.holes.slice(0, 5))
+      lines.push(
+        `|  | run ${run.run} | ${run.firstHole ? `first at ${run.firstHole.t} ms (${run.firstHole.phase}): ${run.firstHole.at}` : ''} || ${run.worstApart ? `worst at ${run.worstApart.t} ms (${run.worstApart.phase}): ${run.worstApart.at}` : ''} ||`,
+      )
   }
   lines.push(
     '',

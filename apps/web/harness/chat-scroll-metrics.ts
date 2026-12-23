@@ -112,6 +112,17 @@ export interface RunMetrics {
   plainGestures: number
   plainUnmeasured: number
   plainVsMetricMaxPx: number
+  /** POD-9198: frames with rows missing between two rows on screen (a hole),
+   *  the most rows missing in one frame, and the first such frame. */
+  holeFrames: number
+  holeMaxRows: number
+  firstHole: { i: number; t: number; phase: string; at: string } | null
+  /** POD-9198: the largest change from one frame to the next in the gap between
+   *  two rows next to each other on screen (rows inserted between them, so the
+   *  rows on screen move by different amounts), frames with one, the worst. */
+  apartMaxPx: number
+  apartFrames: number
+  worstApart: { i: number; t: number; phase: string; at: string } | null
   /** Largest unexplained frames, for evidence. */
   worst: { i: number; t: number; u: number; phase: string; reasons: string[] }[]
 }
@@ -161,9 +172,22 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
     const a = frames[i - 1]!
     const b = frames[i]!
     let written = 0
+    // The row drift the controller's holds measured in this frame (see below).
+    let held = 0
+    // A write in the frame that took the offset off the top edge.
+    let leftEdge = false
     while (w < writes.length && writes[w]!.t <= b.t) {
       const event = writes[w]!
-      if (event.t > a.t) written += Number(event.fields.to ?? 0) - Number(event.fields.from ?? 0)
+      if (event.t > a.t) {
+        written += Number(event.fields.to ?? 0) - Number(event.fields.from ?? 0)
+        if (
+          Number(event.fields.from ?? 0) <= DEADBAND_PX &&
+          Number(event.fields.to ?? 0) > DEADBAND_PX
+        )
+          leftEdge = true
+        if (String(event.fields.reason ?? '').startsWith('reconcile: hold'))
+          held += Number(event.fields.delta ?? 0)
+      }
       w += 1
     }
     const ds = b.scrollTop - a.scrollTop
@@ -225,9 +249,20 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
           ? b.prevAnchorTop - a.anchorTop
           : null
         : dy
-    const shift = !(anchoringOn || b.anchoring) || anchorDy === null ? 0 : anchorDy + ds
+    // No engine anchors from scroll offset 0 (POD-9023): in a frame that starts
+    // at the top edge the browser held nothing, and a write that keeps the row
+    // still there is the controller's own hold, not the reader's scroll (POD-9198).
+    // Once a hold in the frame has left the edge, the browser anchors again:
+    // its own scroll after it holds growth, attributed as anywhere else.
+    const atTopEdge = a.scrollTop <= DEADBAND_PX && !(leftEdge && Math.abs(browser) >= DEADBAND_PX)
+    const shift =
+      !(anchoringOn || b.anchoring) || anchorDy === null || atTopEdge ? 0 : anchorDy + ds
     if (scriptedScroll === null && input && budget !== null && Math.abs(shift) >= DEADBAND_PX) {
-      const rest = browser - shift
+      // The browser holds its anchor to whole pixels. The fraction it misses is
+      // the drift the controller's hold measures and writes back, rounded to a
+      // whole pixel too: the hold's own delta, not its rounded write, is the
+      // part the browser left (POD-9198: 1 px "jumps" with a slowed CPU).
+      const rest = browser - shift + held
       // Input the page records after this sample may already have scrolled
       // the compositor: input up to the next frame, and a finger's next
       // recorded position, however late a long frame or a coalesced
@@ -246,12 +281,45 @@ export function deriveFrames(timeline: Timeline): FrameDerivation[] {
           if (entry.t > next) break
         }
       }
-      const room = Math.abs(budget + ahead) + INPUT_LAG_PX
+      const expected = budget + ahead
+      const room = Math.abs(expected) + INPUT_LAG_PX
       const within =
-        Math.sign(rest) === Math.sign(budget + ahead) || Math.abs(rest) < DEADBAND_PX
+        Math.sign(rest) === Math.sign(expected) || Math.abs(rest) < DEADBAND_PX
           ? Math.abs(rest) <= room
           : Math.abs(rest) <= INPUT_LAG_PX
-      if (within) reader = rest
+      // A browser scroll against the reader's input is not the reader's: the
+      // browser held its anchor. With a slowed CPU the compositor scrolls by
+      // wheel input the page has already counted as spent, so the remainder can
+      // exceed the unspent budget; it stays within the gesture's recent wheel
+      // travel (POD-9198).
+      let recent = 0
+      for (const entry of inputs) {
+        if (entry.t > next) break
+        if (
+          entry.t > a.t - INPUT_WINDOW_MS &&
+          entry.type === 'wheel' &&
+          typeof entry.dy === 'number'
+        )
+          recent += entry.dy
+      }
+      const against =
+        Math.abs(browser) >= DEADBAND_PX &&
+        expected !== 0 &&
+        Math.sign(browser) !== Math.sign(expected) &&
+        Math.sign(rest) === Math.sign(expected) &&
+        Math.abs(rest) <= Math.abs(recent) + INPUT_LAG_PX
+      if (within || against) reader = rest
+    } else if (
+      scriptedScroll === null &&
+      input &&
+      budget === null &&
+      Math.abs(shift) >= DEADBAND_PX
+    ) {
+      // The input in the window scrolls nothing (Escape, a click): a browser
+      // scroll that matches the anchor's shift is the browser's hold, not the
+      // reader's (POD-9198: 370 px read as unexplained after Find's Escape).
+      const rest = browser - shift + held
+      if (Math.abs(rest) < 1) reader = rest
     }
     if (scriptedScroll === null && budget !== null && Number.isFinite(budget) && input) {
       budget = Math.sign(budget) === Math.sign(reader) ? budget - reader : budget
@@ -332,7 +400,11 @@ export function runMetrics(recorded: Timeline): RunMetrics {
     const current = frameByIndex.get(frame.i)
     if (previous?.key && current && current.clientHeight > 0 && current.prevTop === null)
       vanished += 1
-    if (frame.keyChanged && (!frame.input || Math.abs(frame.browser) < DEADBAND_PX)) lost += 1
+    // A reader row that stayed within a pixel is not lost: the probe line sat
+    // on its edge and a subpixel move put it on the next row (POD-9198).
+    const stayed = frame.dy !== null && Math.abs(frame.dy) < 1
+    if (frame.keyChanged && !stayed && (!frame.input || Math.abs(frame.browser) < DEADBAND_PX))
+      lost += 1
     if (Math.abs(frame.browser) >= DEADBAND_PX && !frame.input) withoutInput += 1
     if (frame.unexplained === null || frame.unexplained === 0) continue
     const sign = Math.sign(frame.unexplained)
@@ -392,9 +464,36 @@ export function runMetrics(recorded: Timeline): RunMetrics {
       if (SCROLL_PHASES.has(b.phase)) blankFramesDuringInput += 1
     }
   }
+  let holeFrames = 0
+  let holeMaxRows = 0
+  let firstHole: RunMetrics['firstHole'] = null
+  let apartMaxPx = 0
+  let apartFrames = 0
+  let worstApart: RunMetrics['worstApart'] = null
+  for (const frame of timeline.frames) {
+    if (frame.clientHeight <= 0) continue
+    if (frame.holes) {
+      holeFrames += 1
+      holeMaxRows = Math.max(holeMaxRows, frame.holes)
+      firstHole ??= { i: frame.i, t: round(frame.t), phase: frame.phase, at: frame.holeAt ?? '' }
+    }
+    if (frame.apart) {
+      apartFrames += 1
+      if (frame.apart > apartMaxPx) {
+        apartMaxPx = frame.apart
+        worstApart = { i: frame.i, t: round(frame.t), phase: frame.phase, at: frame.apartAt ?? '' }
+      }
+    }
+  }
   return {
     frames: timeline.frames.length,
     anchoring: timeline.anchoring,
+    holeFrames,
+    holeMaxRows,
+    firstHole,
+    apartMaxPx: round(apartMaxPx),
+    apartFrames,
+    worstApart,
     unexplainedSumPx: round(sum),
     unexplainedMaxPx: round(max),
     unexplainedFrames: count,

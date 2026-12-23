@@ -56,6 +56,17 @@ export interface ChatSurface {
   openFile: (sessionId: SessionId, path: string) => void
 }
 
+/** A far jump that has not reached its row by then gives up and puts the
+ *  window back where it was. */
+const JUMP_TIMEOUT_MS = 60_000
+/** Rows a far jump adds to the window per frame, sized from the last frame's
+ *  length, aiming at JUMP_FRAME_MS. A commit with a deep window carries a
+ *  fixed cost (the feed renders, the layout runs), so parts stay large. */
+const JUMP_GROW_START = 100
+const JUMP_GROW_MIN = 40
+const JUMP_GROW_MAX = 400
+const JUMP_FRAME_MS = 150
+
 export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const { conversation, sessionId, active, compact } = opts
   const { trpc, openFile, httpOrigin } = {
@@ -213,25 +224,133 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     },
     [view, conversation, answerSession, sessionId, scroll.pinToBottom],
   )
+  /** Land on a row that may lie above the render window: the window loads
+   *  down to `boundary` first, then `land` runs once. One path for a Find
+   *  result and the shelf's prompt (POD-9198). `row` is the row to measure up
+   *  to, the boundary unless given. Returns a cancel when deferred.
+   *
+   *  The rows it brings above the window enter unmeasured, and a step per
+   *  frame measures them from the bottom of the gap up to the row while the
+   *  reader's view stands still: one commit of a thousand rich rows, each
+   *  measured, took seconds on Chromium and most of a minute on WebKit.
+   *  Wheel, touch or a scrolling key from the reader cancels it. */
+  const landFrom = useCallback(
+    (
+      boundary: number,
+      land: () => void,
+      row: () => number = () => boundary,
+    ): (() => void) | undefined => {
+      const scroller = scrollerRef.current
+      if (boundary >= presentation.renderStart) {
+        land()
+        return undefined
+      }
+      if (!scroller) {
+        presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
+        const frame = requestAnimationFrame(land)
+        return () => cancelAnimationFrame(frame)
+      }
+      // The window grows a part per frame too: a thousand rows, even as
+      // shells, made one long commit (20 s on WebKit).
+      const target = presentation.rowCount - boundary + RENDER_WINDOW
+      // A jump that does not land (the reader cancels it, it times out, a new
+      // one replaces it) puts the window back: unmeasured rows exist only
+      // while a jump runs.
+      const mark = presentation.windowMark()
+      const started = performance.now()
+      let part = JUMP_GROW_START
+      let grown = 0
+      const grow = () => {
+        const now = performance.now()
+        if (grown)
+          part = Math.max(
+            JUMP_GROW_MIN,
+            Math.min(JUMP_GROW_MAX, Math.round((part * JUMP_FRAME_MS) / Math.max(now - grown, 1))),
+          )
+        grown = now
+        scroller.dispatchEvent(new Event('podium-transcript-jump-enter'))
+        presentation.setRenderCount((count) => Math.max(count, Math.min(target, count + part)))
+      }
+      scroller.dispatchEvent(new Event('podium-transcript-jump-start'))
+      grow()
+      let frame: number | null = null
+      // Until the window reaches the row, then while a step measured rows.
+      const more = () => {
+        if (presentation.renderStart > boundary) {
+          grow()
+          return true
+        }
+        const node = scroller.querySelector<HTMLElement>(
+          `[data-transcript-row][data-transcript-index="${row()}"]:not([data-transcript-detached])`,
+        )
+        return (
+          !node ||
+          !node.dispatchEvent(
+            new Event('podium-transcript-fill', { bubbles: true, cancelable: true }),
+          )
+        )
+      }
+      const doc = scroller.ownerDocument
+      let done = false
+      const finish = () => {
+        done = true
+        if (frame !== null) cancelAnimationFrame(frame)
+        frame = null
+        scroller.removeEventListener('wheel', cancel, true)
+        scroller.removeEventListener('touchstart', cancel, true)
+        doc.removeEventListener('keydown', key, true)
+      }
+      const cancel = () => {
+        if (done) return
+        finish()
+        presentation.restoreWindow(mark)
+      }
+      // Typing in Find or the composer is not the reader scrolling.
+      const key = (event: KeyboardEvent) => {
+        const target = event.target as HTMLElement | null
+        if (!target?.closest('input, textarea, [contenteditable="true"]')) cancel()
+      }
+      const step = () => {
+        frame = null
+        if (!more()) {
+          finish()
+          land()
+        } else if (performance.now() - started > JUMP_TIMEOUT_MS) cancel()
+        else frame = requestAnimationFrame(step)
+      }
+      scroller.addEventListener('wheel', cancel, { capture: true, passive: true })
+      scroller.addEventListener('touchstart', cancel, { capture: true, passive: true })
+      doc.addEventListener('keydown', key, true)
+      frame = requestAnimationFrame(step)
+      return cancel
+    },
+    [presentation],
+  )
   const activeRow = presentation.search.activeRow
   const activeMatch = presentation.search.activeMatch
   const activeMatchKey = presentation.activeMatchKey
+  const landedMatch = useRef<string | undefined>(undefined)
   useEffect(() => {
-    if (activeRow === undefined || activeMatch === undefined || activeMatchKey === undefined) return
+    if (activeRow === undefined || activeMatch === undefined || activeMatchKey === undefined) {
+      landedMatch.current = undefined
+      return
+    }
+    // A page loading above moves the match's position, not the match: it
+    // stays where it landed. Landing again chased the rows entering above it
+    // with a smooth scroll, out of view (POD-9198).
+    if (activeMatchKey === landedMatch.current) return
     // Materialize the turn owner, then land on the selected member. Several
     // commands share one row address; cursor moves within that row still scroll.
     const boundary = presentation.turnBoundaryAt(activeRow)
+    const owner = () => presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
     const land = () => {
-      const owner = presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
-      scroll.scrollToBlock(owner, { memberKey: activeMatchKey })
+      landedMatch.current = activeMatchKey
+      // At once: the history Find loads keeps prepending, and an anchor hold
+      // during a smooth scroll stopped it short of the match (POD-9198).
+      scroll.scrollToBlock(owner(), { memberKey: activeMatchKey, instant: true })
     }
-    if (boundary < presentation.renderStart) {
-      presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
-      const frame = requestAnimationFrame(land)
-      return () => cancelAnimationFrame(frame)
-    }
-    land()
-  }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock])
+    return landFrom(boundary, land, owner)
+  }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock, landFrom])
   // The queued landing belongs to this session's feed: a new jump, another
   // session or an unmount cancels it.
   const pendingFoldReveal = useRef<(() => void) | undefined>(undefined)
@@ -257,6 +376,41 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     },
     [presentation, scroll.releaseFollow, scroll.scrollToBlock],
   )
+  // The shelf can carry the prompt of the turn the window starts in while that
+  // prompt's row is kept out of flow, rows above the window's first row
+  // (POD-9198). Its jump loads the window down to it, as for a Find result,
+  // and lands there as the shelf always does: the row is in flow then, and
+  // the rows below it are measured up through it first.
+  const pinnedKey = scroll.pinnedBrief?.key
+  // A second click replaces a jump still on its way; leaving the chat ends it.
+  const shelfJump = useRef<(() => void) | undefined>(undefined)
+  useEffect(() => () => shelfJump.current?.(), [])
+  const scrollToPinned = useCallback(() => {
+    shelfJump.current?.()
+    shelfJump.current = undefined
+    const scroller = scrollerRef.current
+    const detached = [
+      ...(scroller?.querySelectorAll<HTMLElement>('[data-transcript-detached]') ?? []),
+    ].find((row) =>
+      [...row.querySelectorAll<HTMLElement>('[data-operator-prompt="true"]')].some(
+        (prompt) => (prompt.dataset.rowKey ?? prompt.dataset.block) === pinnedKey,
+      ),
+    )
+    const index = Number(detached?.dataset.transcriptIndex)
+    if (!scroller || !detached || !Number.isInteger(index)) {
+      scroll.scrollToPinned()
+      return
+    }
+    shelfJump.current = landFrom(index, () => {
+      const row = scroller.querySelector<HTMLElement>(
+        `[data-transcript-row][data-transcript-index="${index}"]`,
+      )
+      if (row?.hasAttribute('data-transcript-placeholder'))
+        row.dispatchEvent(new Event('podium-transcript-reveal', { bubbles: true }))
+      scroll.scrollToPinned()
+    })
+  }, [pinnedKey, landFrom, scroll.scrollToPinned])
+  const shelfScroll = useMemo(() => ({ ...scroll, scrollToPinned }), [scroll, scrollToPinned])
   const isMobile = useIsMobile()
   return {
     conversation,
@@ -266,7 +420,7 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     isMobile,
     taRef,
     scrollerRef,
-    scroll,
+    scroll: shelfScroll,
     revealedRow,
     revealFoldedRow: revealFoldedRowAt,
     lightbox,

@@ -62,6 +62,17 @@ export interface RecordedFrame {
   /** Of five probe lines (10 %, 30 %, 50 %, 70 %, 90 % of the height), how many
    *  hit an unmounted placeholder shell: the reader saw blank space there. */
   blank: number
+  /** POD-9198: rows missing between two rows that are both on screen and next
+   *  to each other in the feed (their transcript indexes are not consecutive,
+   *  rows folded into a run excepted), and the first such pair. Absent: none. */
+  holes?: number
+  holeAt?: string
+  /** POD-9198: the largest change since the previous frame in the gap between
+   *  two rows that were next to each other on screen there and are both still
+   *  on screen: rows inserted (or removed) between them. A row that resizes
+   *  moves the rows below it with its bottom edge and changes no gap. Absent: 0. */
+  apart?: number
+  apartAt?: string
   /** The closing sample taken by stop(), outside the frame loop (no frame time). */
   final?: boolean
   /** Milliseconds this sample cost, so the recorder's own load is visible. */
@@ -131,6 +142,11 @@ export interface RecorderOptions {
   probe?: number
   /** The attribute of the row the page asks the browser to anchor (POD-9025). */
   anchorAttribute?: string
+  /** POD-9198: a row's position in the transcript's row order, on every row;
+   *  enables the hole and row-gap measures. */
+  indexAttribute?: string
+  /** Present on a row that a closed fold hides: it has no height by design. */
+  foldedAttribute?: string
 }
 
 const INPUT_TYPES = [
@@ -255,6 +271,11 @@ export function createRecorder(options: RecorderOptions) {
   const uncounted: RecordedFrame[] = []
   const attribute = options.rowAttribute
   const shell = options.shellAttribute
+  const indexAttribute = options.indexAttribute
+  const folded = options.foldedAttribute
+  /** The previous frame's on-screen rows (top and bottom edges) and the pairs
+   *  of them that were next to each other. */
+  let shown: { edges: Map<string, [number, number]>; pairs: [string, string][] } | null = null
 
   const BLANK_PROBES = [0.1, 0.3, 0.5, 0.7, 0.9]
   // Rows are siblings in one column. The sampler finds them by binary search over
@@ -314,6 +335,70 @@ export function createRecorder(options: RecorderOptions) {
       }
     }
     return best
+  }
+
+  /**
+   * POD-9198: the rows the reader sees, top to bottom, and what lies between
+   * them. A row of no height between two on-screen rows is either folded away
+   * (a closed run) or missing: rows the feed holds without a height, or rows it
+   * does not hold at all, which the transcript indexes show. A binary search
+   * finds the first on-screen row; the walk reads one rect per row it passes.
+   */
+  const measureRows = (scroller: HTMLElement, box: DOMRect, frame: RecordedFrame) => {
+    const list = rowsOf(scroller)
+    if (!indexAttribute || !list?.length) {
+      shown = null
+      return
+    }
+    let low = 0
+    let high = list.length - 1
+    let start = 0
+    while (low <= high) {
+      const middle = (low + high) >> 1
+      if (list[middle]!.getBoundingClientRect().top <= box.top) {
+        start = middle
+        low = middle + 1
+      } else high = middle - 1
+    }
+    const edges = new Map<string, [number, number]>()
+    const pairs: [string, string][] = []
+    let previous: { key: string; index: number } | null = null
+    let foldedBetween = 0
+    for (let at = start; at < list.length; at += 1) {
+      const element = list[at]!
+      if (!element.hasAttribute(attribute)) continue
+      const rect = element.getBoundingClientRect()
+      if (rect.top >= box.bottom) break
+      if (rect.height <= 0 || rect.bottom <= box.top) {
+        if (previous && folded && rect.height <= 0 && element.hasAttribute(folded))
+          foldedBetween += 1
+        continue
+      }
+      const key = element.getAttribute(attribute)!
+      const index = Number(element.getAttribute(indexAttribute))
+      if (previous) {
+        pairs.push([previous.key, key])
+        const missing = index - previous.index - 1 - foldedBetween
+        if (Number.isFinite(missing) && missing !== 0) {
+          frame.holes = (frame.holes ?? 0) + Math.abs(missing)
+          frame.holeAt ??= `${previous.key} (${previous.index}) above ${key} (${index}): ${missing} missing`
+        }
+      }
+      edges.set(key, [rect.top - box.top, rect.bottom - box.top])
+      previous = { key, index }
+      foldedBetween = 0
+    }
+    if (shown)
+      for (const [upper, lower] of shown.pairs) {
+        const was = [shown.edges.get(upper), shown.edges.get(lower)]
+        const now = [edges.get(upper), edges.get(lower)]
+        if (!was[0] || !was[1] || !now[0] || !now[1]) continue
+        const change = now[1][0] - now[0][1] - (was[1][0] - was[0][1])
+        if (Math.abs(change) < 0.5 || Math.abs(change) <= (frame.apart ?? 0)) continue
+        frame.apart = Math.round(Math.abs(change) * 100) / 100
+        frame.apartAt = `${upper} / ${lower}: ${Math.round(change * 100) / 100} px`
+      }
+    shown = { edges, pairs }
   }
 
   const sample = () => {
@@ -404,8 +489,10 @@ export function createRecorder(options: RecorderOptions) {
           const hit = rowAt(scroller, box.top + scroller.clientHeight * at)
           if (hit?.hasAttribute(shell)) frame.blank += 1
         }
+      measureRows(scroller, box, frame)
     } else {
       frame.scrollTop = scroller?.scrollTop ?? 0
+      shown = null
     }
     previous = {
       key: frame.key,
@@ -509,6 +596,7 @@ export function createRecorder(options: RecorderOptions) {
       marks = []
       fontLoads = []
       previous = { key: null, anchor: null }
+      shown = null
       anchorCache = null
       phase = 'idle'
       const scroller = options.scroller()
