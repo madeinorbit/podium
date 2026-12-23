@@ -3,10 +3,12 @@
  * service a test built, so a test sees what the move and its operation do to each other.
  */
 
+import type { MachineId, UserId, UserRole } from '@podium/model'
 import type { Operation } from '@podium/protocol'
-import { openDatabase } from '@podium/runtime/sqlite'
+import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { runDrizzleMigrations } from '../migrations'
 import { DRIZZLE_MIGRATIONS } from '../migrations/drizzle-manifest.generated'
+import type { MachinesService } from '../modules/machines/service'
 import { type OperationClock, OperationEngine } from '../modules/operations/engine'
 import { OperationKindRegistry } from '../modules/operations/kinds'
 import { OperationStore } from '../modules/operations/store'
@@ -15,8 +17,10 @@ import {
   type ServerMoveContext,
   serverMoveOperationKind,
 } from '../modules/server-transfer/operation'
+import { type InterruptedMove, interruptedMove } from '../modules/server-transfer/resume'
 import type { ServerTransferService } from '../modules/server-transfer/service'
 import type { ServerTransferInput } from '../modules/server-transfer/types'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { selfHostedQueriesOver } from './self-hosted-queries'
 
 /** A clock a test moves by hand: nothing falls due until `advance`. */
@@ -67,8 +71,23 @@ export interface MoveOperation {
   operation(id: string): Promise<Operation | undefined>
   /** The operation once it has ended. */
   ended(id: string): Promise<Operation>
+  /**
+   * What a start of the server does about the move the store and the journal hold: the operation
+   * is adopted here, and `start()` of the answer goes on once the server listens.
+   */
+  adopt(at: {
+    hostMachineId: MachineId
+    /** The machines connected by now; a test adds the ones that come back. */
+    linked: ReadonlySet<MachineId>
+    roleOf?: (userId: UserId) => Promise<UserRole | undefined>
+  }): Promise<InterruptedMove>
   close(): void
 }
+
+/** The administrator who asked for every move here. */
+export const MOVER = 'user:mover'
+
+const databases = new WeakMap<MoveOperation, SqlDatabase>()
 
 export function moveOperation(
   service: ServerTransferService,
@@ -79,10 +98,13 @@ export function moveOperation(
     onChanged?: (operation: Operation) => void | Promise<void>
     /** Wraps the store, for a write that fails or waits. */
     store?: (store: OperationStore) => OperationStore
+    /** The server before a restart: its engine stops, and this one goes on with its database. */
+    after?: MoveOperation
   } = {},
 ): MoveOperation {
-  const db = openDatabase(':memory:')
-  runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
+  const db = (options.after && databases.get(options.after)) ?? openDatabase(':memory:')
+  if (options.after) options.after.engine.stop()
+  else runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
   const bare = new OperationStore(selfHostedQueriesOver(db))
   const store = options.store?.(bare) ?? bare
   const registry = new OperationKindRegistry()
@@ -100,10 +122,31 @@ export function moveOperation(
     },
   })
   const operation = async (id: string) => (await store.get(id))?.operation ?? undefined
-  return {
+  const move: MoveOperation = {
     engine,
     store,
     operation,
+    adopt: async ({ hostMachineId, linked, roleOf }) => {
+      const interrupted = interruptedMove({
+        service,
+        engine,
+        // What the reauthorization reads: the mover manages every machine.
+        machines: {
+          ownershipRows: () => [...linked, hostMachineId].map((id) => ({ id })),
+          grantsForMachine: () => [{ grantee: MOVER, verb: 'manage', custody: true }],
+        } as unknown as MachinesService,
+        workspaceId: SELF_HOSTED_WORKSPACE_ID,
+        roleOf: roleOf ?? (async () => 'admin'),
+        hostMachineId,
+        linkedHere: (id) => linked.has(id),
+        online: async (id) => linked.has(id),
+      })
+      await engine.adoptOnBoot(
+        () => interrupted.reality({}),
+        (row) => interrupted.context(row),
+      )
+      return interrupted
+    },
     start: async (id, over = {}) => {
       const address = 'publicUrl' in input ? input.publicUrl : input.target.origin
       const context: ServerMoveContext = {
@@ -111,11 +154,11 @@ export function moveOperation(
         engine,
         input,
         authorization: { reauthorize: async () => {} },
-        authorizedBy: 'user:mover',
+        authorizedBy: MOVER,
         transferId: service.mintTransferId(),
         sourceMachineId: service.sourceMachineId(),
         publicUrl: address,
-        bindHost: '0.0.0.0',
+        bindHost: 'bindHost' in input ? input.bindHost : '127.0.0.1',
         port: 443,
         ...over,
       }
@@ -134,4 +177,6 @@ export function moveOperation(
       db.close()
     },
   }
+  databases.set(move, db)
+  return move
 }

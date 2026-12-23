@@ -1662,4 +1662,73 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
       move.close()
     }
   }, 60_000)
+
+  describe('that a restart interrupted before the fence', () => {
+    async function interruptedAt(point: 'step:stage' | 'step:probe', r: Rig) {
+      let reached!: () => void
+      const there = new Promise<void>((resolve) => {
+        reached = resolve
+      })
+      const move = moveOperation(r.service(), r.input)
+      await move.start('op-1', {
+        crash: async (at) => {
+          if (at !== point) return
+          reached()
+          await new Promise<void>(() => {})
+        },
+      })
+      await within(there, point, 20_000)
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      move.engine.stop()
+      // The file names this very process here, which a dead server's never does.
+      await rm(join(root, '.server-transfer', 'source.lock'), { force: true })
+      return move
+    }
+
+    it.each([
+      ['during the copy', 'step:stage'],
+      ['after the validation', 'step:probe'],
+    ] as const)(
+      'goes on %s with the grant it kept, and ends moved',
+      async (_when, point) => {
+        const r = await rig()
+        const before = await interruptedAt(point, r)
+        const after = moveOperation(r.service(), r.input, { after: before })
+        const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+        try {
+          expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
+          interrupted.start()
+          await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+          expect(journalOf()?.record.operationId).toBe('op-1')
+          expectMoved(r)
+        } finally {
+          interrupted.stop()
+          after.close()
+        }
+      },
+      60_000,
+    )
+
+    it('ends as failed with the reason when its grant is gone', async () => {
+      const r = await rig()
+      const held = heldBy(r)
+      const before = await interruptedAt('step:probe', r)
+      r.credentials.dropGrant(r.grantSha256)
+      const after = moveOperation(r.service(), r.input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      try {
+        interrupted.start()
+        expect(await within(after.ended('op-1'), 'the failed operation', 20_000)).toMatchObject({
+          state: 'failed',
+          error: { code: 'grant-refused', message: expect.stringContaining('paste it again') },
+        })
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
+        await r.credentials.holdGrant(GRANT)
+        await expectNextMoveRuns(r, after, held)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    }, 60_000)
+  })
 })

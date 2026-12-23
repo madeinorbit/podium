@@ -19,7 +19,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { serverMoveEffectInput } from '@podium/commands'
-import { asMachineId, type MachineId, type UserId, type UserRole } from '@podium/model'
+import { asMachineId, type UserId, type UserRole } from '@podium/model'
 import type { z } from 'zod'
 import { checkMachineVerb } from '../../machine-access'
 import { defineEffectKind } from '../effects/kinds'
@@ -29,12 +29,8 @@ import { decodeOperationActor } from '../operations/actor'
 import { OPERATION_EFFECT_DEADLINE_MS, operationEffectExecutor } from '../operations/effects'
 import type { OperationEngine } from '../operations/engine'
 import { NOT_AVAILABLE_REFUSAL, SERVER_MOVE_EFFECT_KIND } from '../operations/instance-effect-kinds'
-import { serverMoveAuthorization } from '../server-transfer/authorization'
-import {
-  SERVER_MOVE_OPERATION_KIND,
-  type ServerMoveContext,
-  serverMoveFaultHook,
-} from '../server-transfer/operation'
+import { serverMoveContext } from '../server-transfer/move-context'
+import { SERVER_MOVE_OPERATION_KIND, type ServerMoveContext } from '../server-transfer/operation'
 import {
   normalizedHostedOrigin,
   normalizedPublicUrl,
@@ -105,34 +101,25 @@ export function registerServerMoveEffect(deps: {
             },
           }
         const authorizedBy = record.actor ?? `system:effect:${record.id}`
-        const crash = serverMoveFaultHook()
         const retryOf = (await deps.engine.history(SERVER_MOVE_OPERATION_KIND, 1)).find(
           (row) => row.state === 'failed' || row.state === 'canceled',
         )?.id
-        const sourceMachineId = serverTransfer.sourceMachineId()
-        const target = serverMoveTargetOf(input, authorizedBy)
         return {
-          context: {
-            service: serverTransfer,
-            engine: deps.engine,
-            input: target.input,
-            authorization: serverMoveAuthorization({
-              workspaceId: modules.workspaceId,
-              authorizedBy,
-              // A hosted move is the host machine's to manage.
-              targetMachineId: target.machineId ?? sourceMachineId,
+          context: serverMoveContext(
+            {
+              service: serverTransfer,
+              engine: deps.engine,
               machines: modules.machines,
+              workspaceId: modules.workspaceId,
               roleOf: deps.roleOf,
-            }),
-            authorizedBy,
-            transferId: randomUUID(),
-            sourceMachineId,
-            publicUrl: target.publicUrl,
-            bindHost: target.bindHost,
-            port: target.port,
-            ...(retryOf ? { retryOf } : {}),
-            ...(crash ? { crash } : {}),
-          },
+            },
+            {
+              input: serverMoveInputOf(input, authorizedBy),
+              authorizedBy,
+              transferId: randomUUID(),
+              ...(retryOf ? { retryOf } : {}),
+            },
+          ),
           createdBy: authorizedBy,
         }
       },
@@ -144,52 +131,31 @@ export function registerServerMoveEffect(deps: {
  * The driver's input for a stored `server.move` input (POD-9041): a machine target as before, or
  * the hosted origin with the held grant's SHA-256 and the member who asked.
  */
-export function serverMoveTargetOf(
+export function serverMoveInputOf(
   input: ServerMoveEffectInput,
   authorizedBy: string,
-): {
-  input: ServerTransferInput
-  machineId?: MachineId
-  publicUrl: string
-  bindHost: '127.0.0.1' | '0.0.0.0'
-  port: number
-} {
+): ServerTransferInput {
   if ('hosted' in input) {
-    const origin = normalizedHostedOrigin({
-      origin: input.hosted.origin,
-      confirmation: input.confirmation,
-    })
-    const url = new URL(origin)
     return {
-      input: {
-        target: {
-          kind: 'hosted',
-          origin,
-          grantSha256: input.hosted.grantSha256,
-          moverMemberId: memberOfActor(authorizedBy),
-        },
-        confirmation: HOSTED_TRANSFER_CONFIRMATION,
+      target: {
+        kind: 'hosted',
+        origin: normalizedHostedOrigin({
+          origin: input.hosted.origin,
+          confirmation: input.confirmation,
+        }),
+        grantSha256: input.hosted.grantSha256,
+        moverMemberId: memberOfActor(authorizedBy),
       },
-      publicUrl: origin,
-      bindHost: '127.0.0.1',
-      port: Number(url.port || (url.protocol === 'https:' ? 443 : 80)),
+      confirmation: HOSTED_TRANSFER_CONFIRMATION,
     }
   }
   const publicUrl = normalizedPublicUrl(input)
-  const port = resolvedTransferPort(input, publicUrl)
-  const machineId = asMachineId(input.targetMachineId)
   return {
-    input: {
-      target: { kind: 'machine', machineId },
-      publicUrl,
-      bindHost: input.bindHost,
-      port,
-      confirmation: input.confirmation,
-    },
-    machineId,
+    target: { kind: 'machine', machineId: asMachineId(input.targetMachineId) },
     publicUrl,
     bindHost: input.bindHost,
-    port,
+    port: resolvedTransferPort(input, publicUrl),
+    confirmation: input.confirmation,
   }
 }
 

@@ -1426,7 +1426,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
       cancelClientRelocations: async () => {},
       relocateClients: vi.fn(),
     }
-    return { handoff, held, at }
+    return { handoff, held, linked }
   }
 
   const journalOf = () => new TransferJournal(join(root, '.server-transfer')).read()
@@ -1684,5 +1684,236 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
     } finally {
       move.close()
     }
+  })
+
+  /** The server's process is gone: nothing of it runs on, and its lock file stays behind. */
+  const died = async (move: ReturnType<typeof moveOperation>) => {
+    move.engine.stop()
+    // The file names this very process here, which a dead server's never does.
+    await rm(join(root, '.server-transfer/source.lock'), { force: true })
+  }
+  const SOURCE = asMachineId('source-1')
+
+  describe('a move that a restart interrupted before the fence', () => {
+    /** One move up to `point`, where its server dies. */
+    async function interruptedAt(
+      point: 'step:stage' | 'step:probe' | 'after-seal',
+      fake: ReturnType<typeof fakeRpc>,
+      fleet: ReturnType<typeof heldMachines>,
+    ) {
+      const reached = gate()
+      const move = moveOperation(makeService(fake.rpc, { endpointHandoff: fleet.handoff }), input)
+      await move.start('op-1', {
+        crash: async (at) => {
+          if (at !== point) return
+          reached.open()
+          await new Promise<void>(() => {})
+        },
+      })
+      await within(reached.passed, point)
+      // What the engine still writes about it is written: the operation is at that step.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      await died(move)
+      return move
+    }
+
+    it.each([
+      ['during the copy', 'step:stage'],
+      ['after the validation', 'step:probe'],
+      ['after the seal', 'after-seal'],
+    ] as const)('goes on %s once the target is back, and ends moved', async (_when, point) => {
+      const fake = fakeRpc()
+      const fleet = heldMachines()
+      const before = await interruptedAt(point, fake, fleet)
+      // Machine 1 stays away: it held its reports for the move, and is not here to be told.
+      fleet.linked.delete(M1)
+      const probed = vi.mocked(fleet.handoff.probeMachine).mock.calls.length
+      const linked = new Set<MachineId>()
+      const after = moveOperation(
+        makeService(fake.rpc, { endpointHandoff: fleet.handoff }),
+        input,
+        { after: before },
+      )
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked })
+      try {
+        interrupted.start()
+        linked.add(TARGET)
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
+        expect(fleet.handoff.probeMachine).toHaveBeenCalledTimes(probed)
+        linked.add(SOURCE)
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
+        expect(journalOf()?.record.operationId).toBe('op-1')
+        const committed = vi.mocked(fleet.handoff.commitMachine).mock.calls.map(([, id]) => id)
+        expect(committed).toEqual([M2])
+        expect(journalOf()?.record.offlineMachineIds).toEqual([M1])
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    })
+
+    it('ends as failed with the reason when the mover may not move it any more', async () => {
+      const fake = fakeRpc()
+      const fleet = heldMachines()
+      const before = await interruptedAt('after-seal', fake, fleet)
+      expect(fleet.held.size).toBe(2)
+      const linked = new Set<MachineId>([TARGET, SOURCE])
+      const after = moveOperation(
+        makeService(fake.rpc, { endpointHandoff: fleet.handoff }),
+        input,
+        { after: before },
+      )
+      const interrupted = await after.adopt({
+        hostMachineId: SOURCE,
+        linked,
+        roleOf: async () => 'member',
+      })
+      try {
+        interrupted.start()
+        expect(await within(after.ended('op-1'), 'the failed operation')).toMatchObject({
+          state: 'failed',
+          error: {
+            code: 'reauthorization-denied',
+            message: 'the recorded administrator is unavailable',
+          },
+        })
+        await expectNextMoveRuns(after, fake, fleet.held)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    })
+
+    it('ends when its operation is unreadable, and releases each machine as it comes back', async () => {
+      const fake = fakeRpc()
+      const fleet = heldMachines()
+      const before = await interruptedAt('after-seal', fake, fleet)
+      const row = (await before.store.get('op-1'))?.operation
+      await before.store.update({
+        ...(row as NonNullable<typeof row>),
+        details: { ...row?.details, intent: undefined },
+      } as Parameters<typeof before.store.update>[0])
+      // Nothing is connected yet: no machine can be released, and the target cannot be cleaned.
+      const { resumeMachine, linkedHere } = fleet.handoff
+      let away = true
+      fleet.handoff.linkedHere = (id) => !away && linkedHere(id)
+      fleet.handoff.resumeMachine = async (transferId, id) =>
+        away
+          ? { ok: false, answer: 'not-sent', error: 'not connected' }
+          : await resumeMachine(transferId, id)
+      vi.mocked(fake.rpc.serverTransferAbort).mockImplementationOnce(async () => ({
+        ok: false as const,
+        state: 'aborted',
+        error: { code: 'target-unreachable', detail: 'not connected' },
+      }))
+      const service = makeService(fake.rpc, { endpointHandoff: fleet.handoff })
+      const after = moveOperation(service, input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      try {
+        expect(await after.operation('op-1')).toMatchObject({
+          state: 'failed',
+          error: { code: 'handoff-orphaned' },
+        })
+        interrupted.start()
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'))
+        expect(journalOf()).toMatchObject({
+          cleanup: { result: 'pending' },
+          record: { quiescedMachineIds: [M1, M2] },
+        })
+        away = false
+        await service.machineConnected(M1)
+        expect([...fleet.held]).toEqual([])
+        expect(journalOf()).toMatchObject({
+          cleanup: { result: 'cleaned' },
+          record: { quiescedMachineIds: [] },
+        })
+        await expectNextMoveRuns(after, fake, fleet.held)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    })
+
+    it('can be canceled while its target stays away', async () => {
+      const fake = fakeRpc()
+      const fleet = heldMachines()
+      const before = await interruptedAt('step:stage', fake, fleet)
+      const after = moveOperation(
+        makeService(fake.rpc, { endpointHandoff: fleet.handoff }),
+        input,
+        { after: before },
+      )
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      try {
+        interrupted.start()
+        expect(await within(after.engine.cancel('op-1'), 'the cancel')).toMatchObject({
+          canceled: true,
+        })
+        expect(journalOf()).toMatchObject({
+          state: 'aborted',
+          error: { message: 'server move canceled' },
+        })
+        await after.start('op-2')
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    })
+
+    it.each([
+      ['before the seal is written', false],
+      ['as the seal is written', true],
+    ] as const)('a server that stops %s leaves a move that the next start ends', async (_when, sealed) => {
+      const fake = fakeRpc()
+      const fleet = heldMachines()
+      let stop = () => {}
+      const before = moveOperation(
+        makeService(fake.rpc, { endpointHandoff: fleet.handoff }),
+        input,
+        {
+          store: (store) => {
+            const update = store.update.bind(store)
+            store.update = async (operation) => {
+              await update(operation)
+              if (sealed && operation.details?._handoff) stop()
+            }
+            return store
+          },
+        },
+      )
+      stop = () => before.engine.stop()
+      await before.start('op-1', {
+        authorization: {
+          reauthorize: async (phase) => {
+            if (phase === 'fence' && !sealed) stop()
+          },
+        },
+      })
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 5_000 })
+      const row = await before.operation('op-1')
+      expect(row?.state).toBe('running')
+      expect(row?.details?._handoff !== undefined).toBe(sealed)
+
+      const after = moveOperation(
+        makeService(fake.rpc, { endpointHandoff: fleet.handoff }),
+        input,
+        { after: before },
+      )
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      try {
+        expect(await after.operation('op-1')).toMatchObject({
+          state: 'failed',
+          error: { message: 'this server stopped before the move paused it' },
+        })
+        expect((await after.operation('op-1'))?.details).not.toHaveProperty('_handoff')
+        interrupted.start()
+        await expectNextMoveRuns(after, fake, fleet.held)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    })
   })
 })

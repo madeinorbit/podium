@@ -1,0 +1,124 @@
+/**
+ * A MOVE THAT A RESTART INTERRUPTED BEFORE ITS FENCE (POD-9201). The operation row and the
+ * journal say where it was; this is what a start does about it:
+ *
+ *  - `context` and `reality` are what the engine adopts the operation with, before the server
+ *    listens. Every machine is still away then, so a move that can go on is only deferred.
+ *  - `start`, once the server listens, waits for the machines the move needs and resumes it.
+ *    There is no time limit: a person can cancel a move whose target stays away.
+ *  - A move that cannot go on ends here. Its operation failed with the reason, so nothing would
+ *    ever run it again: its journal is aborted, and the next move can start.
+ *
+ * Machines that still hold their reports for a move that ended are released when they connect
+ * (`ServerTransferService.machineConnected`).
+ */
+
+import { createLogger } from '@podium/logger'
+import type { MachineId } from '@podium/model'
+import { isTerminalOperationState } from '@podium/protocol'
+import type { OperationRow } from '../operations/store'
+import { safelyRecoverableBeforeFence } from './journal'
+import { resumedMoveInput, type ServerMoveContextParts, serverMoveContext } from './move-context'
+import type { ServerMoveContext, ServerMoveReality } from './operation'
+import type { TransferRecord } from './types'
+
+const log = createLogger('server:server-transfer')
+
+const POLL_MS = 50
+
+export interface InterruptedMoveDeps extends ServerMoveContextParts {
+  hostMachineId: MachineId | undefined
+  /** This process holds the machine's link now. */
+  linkedHere(machineId: MachineId): boolean
+  /** The machine counts as online: its link is up and the server has recorded it. */
+  online(machineId: MachineId): Promise<boolean>
+}
+
+export interface InterruptedMove {
+  context(row: OperationRow): ServerMoveContext | undefined
+  reality(promotion: Pick<ServerMoveReality, 'promoted' | 'promoting'>): ServerMoveReality
+  start(): void
+  stop(): void
+}
+
+export function interruptedMove(deps: InterruptedMoveDeps): InterruptedMove {
+  const { service, engine } = deps
+  let poll: ReturnType<typeof setInterval> | undefined
+  let settling = false
+
+  /** The journal's move, while it is this server's and stopped before its fence. */
+  const interrupted = (): TransferRecord | undefined => {
+    const entry = service.status()
+    return entry &&
+      safelyRecoverableBeforeFence(entry.state) &&
+      entry.record.sourceMachineId === deps.hostMachineId
+      ? entry.record
+      : undefined
+  }
+
+  /** A move to a machine needs that machine and this server's own: the preflight asks both. */
+  const targetOnline = async (record: TransferRecord): Promise<boolean> => {
+    if (!record.targetMachineId) return true
+    const needed = [record.targetMachineId, record.sourceMachineId]
+    if (!needed.every((id) => deps.linkedHere(id))) return false
+    for (const id of needed) if (!(await deps.online(id))) return false
+    return true
+  }
+
+  const facts = () => ({
+    journal: service.status(),
+    ...(deps.hostMachineId ? { machineId: deps.hostMachineId } : {}),
+    now: Date.now(),
+  })
+
+  const stop = (): void => {
+    if (poll) clearInterval(poll)
+    poll = undefined
+  }
+
+  const settle = async (record: TransferRecord): Promise<void> => {
+    if (settling || !poll) return
+    const { operationId } = record
+    settling = true
+    try {
+      if (engine.isAdoptionDeferred(operationId)) {
+        if (!(await targetOnline(record))) return
+        await engine.resumeDeferredAdoption(operationId, { ...facts(), targetOnline: true })
+        if (engine.isAdoptionDeferred(operationId)) return
+      }
+      const row = await engine.get(operationId)
+      if (!row || isTerminalOperationState(row.state)) await service.abandon(operationId, 'ended')
+      stop()
+    } catch (error) {
+      log.warn('an interrupted server move could not be settled; trying again', {
+        operationId,
+        err: error,
+      })
+    } finally {
+      settling = false
+    }
+  }
+
+  return {
+    context: (row) => {
+      const record = interrupted()
+      const authorizedBy = row.operation?.details?.authorizedBy
+      if (record?.operationId !== row.id || typeof authorizedBy !== 'string') return undefined
+      const input = resumedMoveInput(record)
+      return (
+        input && serverMoveContext(deps, { input, authorizedBy, transferId: record.transferId })
+      )
+    },
+    // At a start no machine is connected yet, and a hosted move waits for the server to serve:
+    // the first answer is always that the move is deferred, or that it cannot go on.
+    reality: (promotion) => ({ ...promotion, ...facts(), targetOnline: false }),
+    start: () => {
+      const record = interrupted()
+      if (poll || !record) return
+      poll = setInterval(() => void settle(record), POLL_MS)
+      poll.unref?.()
+      void settle(record)
+    },
+    stop,
+  }
+}

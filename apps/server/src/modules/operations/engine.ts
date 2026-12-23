@@ -2118,6 +2118,7 @@ export class OperationEngine {
   }
 
   private tellEnded(operationId: string, how: 'ended' | 'stopped' = 'ended'): void {
+    if (how === 'ended') this.deferredAdoptions.delete(operationId)
     const listeners = this.endListeners.get(operationId)
     this.endListeners.delete(operationId)
     for (const listener of listeners ?? []) listener(how)

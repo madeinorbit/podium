@@ -368,7 +368,8 @@ export function reconcileSafeServerTransferBoot(
     (details.targetMachineId ?? undefined) === entry.record.targetMachineId &&
     details.publicUrl === entry.record.publicUrl &&
     details.port === entry.record.port &&
-    details.manifestDigest === manifestDigest
+    // The journal is written first: a stop in between leaves the operation without the digest.
+    (details.manifestDigest === undefined || details.manifestDigest === manifestDigest)
   ) {
     return entry
   }

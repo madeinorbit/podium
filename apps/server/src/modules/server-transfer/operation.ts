@@ -273,6 +273,38 @@ export function projectRecoveryOperation(
   return operation
 }
 
+/**
+ * The operation of a move that goes on after a restart. A seal of the stopped process is void:
+ * the fence was not up. A step that had not finished gets its time again, as the wait for the
+ * machines was nobody's work. A hosted copy is held still only while its process lives, so the
+ * move checks it again (`resumeStage`), and its operation shows that from the copy on.
+ */
+function resumedPlan(
+  operation: ProtocolOperation,
+  journal: TransferJournalEntry,
+): Pick<ProtocolOperation, 'steps' | 'details'> {
+  const { _handoff: _staleSeal, ...details } = operation.details ?? {}
+  const steps = operation.steps ?? []
+  const copy =
+    journal.record.hosted && journal.state !== 'preparing'
+      ? steps.findIndex((step) => step.id === 'transcripts')
+      : -1
+  return {
+    details,
+    steps: steps.map((step, index) => {
+      const again = copy >= 0 && index >= copy
+      if (!again && step.state !== 'running' && step.state !== 'stalled') return step
+      const {
+        startedAt: _startedAt,
+        finishedAt: _finishedAt,
+        lastProgressAt: _lastProgressAt,
+        ...rest
+      } = step
+      return again ? { ...rest, state: 'pending' } : rest
+    }),
+  }
+}
+
 export function reconcileServerMoveOperation(
   operation: ProtocolOperation,
   reality: ServerMoveReality,
@@ -299,12 +331,11 @@ export function reconcileServerMoveOperation(
     journal.record.publicUrl === details.publicUrl &&
     journal.record.bindHost === details.bindHost &&
     journal.record.port === details.port &&
-    journalDigest === details.manifestDigest &&
+    (details.manifestDigest === undefined || journalDigest === details.manifestDigest) &&
     reality.machineId === details.sourceMachineId
   if (exactResumableSource) {
     if (reality.targetOnline === false) return ADOPTION_DEFERRED
-    const { _handoff: _staleSeal, ...adoptedDetails } = details
-    return { ...operation, state: 'running', details: adoptedDetails }
+    return { ...operation, ...resumedPlan(operation, journal), state: 'running' }
   }
   // A restart can land between the durable abort and the operation engine
   // reclaiming the sealed handoff. Keep the source's actual refusal in history.
@@ -316,9 +347,12 @@ export function reconcileServerMoveOperation(
     reality.machineId === details.sourceMachineId
   ) {
     const switching = journal.record.step === 'promote'
+    // A server that stopped at the seal can have written it: nothing is handed off any more.
+    const { _handoff: _staleSeal, ...unsealed } = details
+    const own = { ...operation, details: unsealed }
     const stopped = switching
-      ? patchStep(operation, 'fence', { state: 'done', finishedAt: reality.now })
-      : operation
+      ? patchStep(own, 'fence', { state: 'done', finishedAt: reality.now })
+      : own
     const failed = switching
       ? 'cutover'
       : stopped.steps?.find((step) => step.state === 'running')?.id
@@ -403,7 +437,9 @@ function transferDetails(record: TransferRecord): Record<string, unknown> {
     totalBytes: record.totalBytes,
     offlineMachineIds: record.offlineMachineIds ?? [],
     // The machines that proved they reach the new address and hold their reports for the move.
-    reachedMachineIds: record.quiescedMachineIds ?? [],
+    reachedMachineIds: (record.quiescedMachineIds ?? []).filter(
+      (id) => !record.offlineMachineIds?.includes(id),
+    ),
     ...(record.hosted?.package ? { rows: record.hosted.package.rows } : {}),
     ...(record.hosted?.transcripts ? { transcripts: record.hosted.transcripts } : {}),
     ...(record.hosted
@@ -631,13 +667,8 @@ export function serverMoveOperationKind(
       },
       fence: {
         ensure: async ({ operation, context }) => {
-          const run = context.run
-          if (!run) {
-            return {
-              state: 'failed',
-              error: { code: 'boot-recovery', message: 'The move cutover context was lost.' },
-            }
-          }
+          // A move resumed after its validation starts its run here.
+          const run = ensureMoveRun(operation, context)
           // A move that stops before its seal never gets here: its own reason ends this step.
           const reached = await Promise.race([
             run.sealReady.promise.then((record) => ({ record })),
@@ -719,16 +750,19 @@ export function serverMoveOperationKind(
       if (actionId !== SERVER_MOVE_RECOVERY_ACTION) return { outcome: 'not-offered' }
       return service.recover()
     },
-    onCancel: async ({ context }) => {
-      const run = context.run
-      if (!run) return { cleanup: 'complete' }
-      settleSeal(run, 'canceled')
+    onCancel: async ({ operation, context }) => {
+      // No run: a restart interrupted the move and it still waits for its machines (the context
+      // of an operation another server handed over may be missing altogether).
+      const run = (context as ServerMoveContext | undefined)?.run
+      if (run) settleSeal(run, 'canceled')
       try {
-        const outcome = await run.promise
-        if (outcome.cleanup?.result === 'pending') {
+        const cleanup = run
+          ? (await run.promise).cleanup
+          : await service.abandon(operation.id, 'canceled')
+        if (cleanup?.result === 'pending') {
           return {
             cleanup: 'pending',
-            pending: [{ what: outcome.cleanup.detail ?? 'target stage cleanup', retryable: true }],
+            pending: [{ what: cleanup.detail ?? 'target stage cleanup', retryable: true }],
           }
         }
         return { cleanup: 'complete' }
