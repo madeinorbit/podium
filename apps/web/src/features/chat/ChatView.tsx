@@ -697,7 +697,7 @@ const FindBar = observer(function FindBar({
       onQueryChange={chat.view.presentation.setQuery}
       search={chat.view.presentation.search}
       onCursorMove={chat.view.presentation.moveCursor}
-      deepeningSearch={chat.view.presentation.deepeningSearch}
+      deepeningSearch={chat.view.presentation.deepeningSearch || chat.view.presentation.findJumping}
       onClose={onClose}
     />
   )

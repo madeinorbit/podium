@@ -4,6 +4,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { flushSync } from 'react-dom'
 import type { ConversationPresentation } from './conversation-presentation'
 import {
+  type RowEdge,
   rememberNaturalSize,
   reserveImageBoxes,
   sizedImage,
@@ -36,6 +37,8 @@ export interface PrepItem {
   index: number
   /** The row opens a turn: a reveal may start here. */
   prompt: boolean
+  /** What the row below it in the feed shows at its top edge. */
+  edge: RowEdge
   element: ReactNode
 }
 
@@ -343,6 +346,8 @@ export const HistoryReveal = observer(function HistoryReveal({
               else nodes.current.delete(item.key)
             }}
             data-transcript-row={item.key}
+            data-next-work-line={item.edge.workLine ? '' : undefined}
+            data-next-quiet-ask={item.edge.quietAsk ? '' : undefined}
             style={TRANSCRIPT_ROW_STYLE}
           >
             {item.element}
