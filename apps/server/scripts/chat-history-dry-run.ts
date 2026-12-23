@@ -18,10 +18,10 @@ import type { BlobStore } from '@podium/blob-store'
 import { LocalBlobStorage } from '@podium/blob-store/local'
 import type { AgentKind, MachineId, WorkspaceId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
-import { PartedLake } from '@podium/sync'
 import { transcriptRecordMapperFor } from '../src/harness-manifest'
 import { cutCopy, restAfterWindow } from '../src/modules/chat-history/from-copy'
 import { TranscriptLakeReads } from '../src/modules/memory/lake'
+import { RetiredCopyRefused, WholeFileLake } from '../src/modules/memory/lake-whole-files'
 
 const args = process.argv.slice(2)
 const folder = args.find((arg) => !arg.startsWith('--'))
@@ -124,6 +124,11 @@ function readOnly(workspaceId: WorkspaceId): BlobStore {
 const count = (into: Record<string, number>, what: string) => {
   into[what] = (into[what] ?? 0) + 1
 }
+/**
+ * Counted apart by harness, and by where the bytes lie: the lake's parts, a whole file not
+ * converted yet, the retired machine id's folder.
+ */
+type Place = 'parts' | 'whole file' | 'retired path'
 interface PlaceCounts {
   chats: number
   filled: number
@@ -131,7 +136,6 @@ interface PlaceCounts {
   /** By reason. */
   notFilled: Record<string, number>
 }
-/** By harness. */
 const places: Record<string, PlaceCounts> = {}
 let items = 0
 let itemsLeftOut = 0
@@ -151,6 +155,7 @@ for (const candidate of candidates.slice(0, limit)) {
   const sessionStart = performance.now()
   let restedMs = 0
   let outcome: string | undefined
+  let place: Place = 'parts'
   try {
     const reads = new TranscriptLakeReads(
       {
@@ -158,7 +163,9 @@ for (const candidate of candidates.slice(0, limit)) {
         parseForAgentKind: (kind) => transcriptRecordMapperFor(kind),
         findSessionByNativeId: async () => undefined,
       },
-      new PartedLake(readOnly(workspaceId), workspaceId),
+      new WholeFileLake(readOnly(workspaceId), workspaceId, mirror, (where) => {
+        place = where === 'own' ? 'whole file' : 'retired path'
+      }),
     )
     const copy = await reads.readNewestFirst({
       machineId,
@@ -193,13 +200,15 @@ for (const candidate of candidates.slice(0, limit)) {
       }
     }
   } catch (error) {
-    outcome = `error: ${error instanceof Error ? error.name : typeof error}`
+    if (error instanceof RetiredCopyRefused) outcome = `refused: ${error.reason}`
+    else outcome = `error: ${error instanceof Error ? error.name : typeof error}`
   }
   const ms = performance.now() - sessionStart
   workedMs += ms - restedMs
   if (ms > longest.ms) longest = { ms, rawBytes: candidate.bytes }
-  const at = places[agentKind] ?? { chats: 0, filled: 0, mirroredBytes: 0, notFilled: {} }
-  places[agentKind] = at
+  const name = `${agentKind}, ${place}`
+  const at = places[name] ?? { chats: 0, filled: 0, mirroredBytes: 0, notFilled: {} }
+  places[name] = at
   at.chats += 1
   at.mirroredBytes += candidate.bytes
   if (outcome === undefined) at.filled += 1

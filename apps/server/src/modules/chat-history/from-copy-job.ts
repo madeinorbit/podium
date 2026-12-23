@@ -42,6 +42,11 @@ import type { ChatCopyCandidate, ChatHistoryPack } from '../../store/chat-histor
 import { chatPackKey, writeChatPackFile } from '../../store/chat-pack-file'
 import { fileJobStorage, filePassFenced, transcriptLakeOn } from '../files/job-storage'
 import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
+import {
+  type RetiredCopyRefusal,
+  RetiredCopyRefused,
+  WholeFileLake,
+} from '../memory/lake-whole-files'
 import { transcriptLakeReadsOf } from '../memory/service'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
 import { CHAT_HISTORY_FROM_COPY, cutCopy, restAfterWindow } from './from-copy'
@@ -75,7 +80,7 @@ type Filling =
   /** Nothing was read: no grammar for the harness, its bytes (or some in the middle) are gone, or not its copy. */
   | {
       readonly kind: 'not-read'
-      readonly reason: 'no-grammar' | 'missing'
+      readonly reason: 'no-grammar' | 'missing' | RetiredCopyRefusal
     }
 
 export function defineFromCopyJob(registry: JobKinds, options: FromCopyJobOptions = {}) {
@@ -112,8 +117,11 @@ export function defineFromCopyJob(registry: JobKinds, options: FromCopyJobOption
         } catch (err) {
           ctx.signal.throwIfAborted()
           if (filePassFenced(err)) return { again: { delayMs: 60_000 } }
-          if (ctx.attempt < kind.retry.limit) throw err
-          failure = err
+          if (err instanceof RetiredCopyRefused) filling = { kind: 'not-read', reason: err.reason }
+          else {
+            if (ctx.attempt < kind.retry.limit) throw err
+            failure = err
+          }
         }
       }
       let filled = false
@@ -165,6 +173,7 @@ async function readCopy(
   const copy = await transcriptLakeReadsOf(store, {
     blobs: files,
     workspaceId: store.workspaceId,
+    lake: new WholeFileLake(files, store.workspaceId, store.conversations.mirror),
   }).readNewestFirst(
     {
       machineId: session.machineId,

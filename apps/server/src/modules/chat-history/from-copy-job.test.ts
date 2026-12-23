@@ -8,7 +8,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
-import type { BlobStore } from '@podium/blob-store'
+import { type BlobStore, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { type ByteSource, fileIdFor, readFileItems } from '@podium/harness/store'
 import {
@@ -517,6 +517,79 @@ describe('the fill of older chats from the raw copy', () => {
     expect(await stateOf(f, gone)).toBe('none')
     expect(await stateOf(f, there)).toBe('done')
     expect((await f.store.chatHistory.copyCandidate('')).session?.sessionId).toBe(gone)
+  })
+
+  describe('a copy still kept as one whole file', () => {
+    const text = claudeRecords(0, 20)
+    /** A summary names no session; the records after it do. */
+    const named = (native: string) =>
+      `${JSON.stringify({ type: 'summary', summary: 's', leafUuid: 'x' })}\n${text.replaceAll('{"type":"permission-mode"', `{"sessionId":"${native}","type":"permission-mode"`)}`
+    const segment = async (f: Fixture, native: string, mirrored: number) => {
+      const { registry, mirror } = f.store.conversations
+      await registry.ensure({
+        machineId: MACHINE,
+        nativeId: native,
+        providerId: 'claude-code-jsonl',
+        path: `/h/${native}.jsonl`,
+        sizeBytes: mirrored,
+      })
+      await mirror.setMirrorCursor(MACHINE, native, 0, mirrored, at(0))
+    }
+    const keep = async (f: Fixture, folder: string, native: string, bytes: string) =>
+      await f.blobs.put(blobKey(`transcripts/${folder}/${native}.jsonl`), Buffer.from(bytes))
+
+    it.each([MACHINE, 'local'])('under %s: it fills the chat and stays', async (folder) => {
+      const f = await fixture({ windowBytes: 500 })
+      const id = await session(f, 's')
+      const bytes = named('native-s')
+      await segment(f, 'native-s', Buffer.byteLength(bytes))
+      await keep(f, folder, 'native-s', bytes)
+      await runAll(f)
+      expect(ids(await chat(f, id))).toEqual(ids(await itemsOf('claude-code', 'native-s', bytes)))
+      const kept = await f.blobs.head(blobKey(`transcripts/${folder}/native-s.jsonl`))
+      expect(kept?.size).toBe(Buffer.byteLength(bytes))
+    })
+
+    it.each([
+      ['another size', named('native-s'), 1],
+      ['a file that names another session first', named('other') + named('native-s'), 0],
+      ['a file that names no session', text, 0],
+    ])('under the retired id, %s is refused', async (_what, bytes, more) => {
+      const f = await fixture()
+      const id = await session(f, 's')
+      await segment(f, 'native-s', Buffer.byteLength(bytes) + more)
+      await keep(f, 'local', 'native-s', bytes)
+      await runAll(f)
+      expect(await stateOf(f, id)).toBe('none')
+      expect(f.puts).toEqual([])
+    })
+
+    it('under the retired id, a segment with an incarnation row is refused', async () => {
+      const f = await fixture()
+      const id = await session(f, 's')
+      const bytes = named('native-s')
+      await segment(f, 'native-s', Buffer.byteLength(bytes))
+      const { mirror } = f.store.conversations
+      await mirror.startIncarnation(MACHINE, 'native-s', { device: '1', inode: '1' }, at(0))
+      await keep(f, 'local', 'native-s', bytes)
+      await runAll(f)
+      expect(await stateOf(f, id)).toBe('none')
+      expect(f.puts).toEqual([])
+    })
+
+    it('under the retired id, it is refused where there are parts: the parts are read', async () => {
+      const f = await fixture()
+      const id = await session(f, 's')
+      const bytes = named('native-s')
+      await segment(f, 'native-s', Buffer.byteLength(bytes))
+      await keep(f, 'local', 'native-s', bytes)
+      const lake = new PartedLake(f.blobs, f.store.workspaceId)
+      const parts = claudeRecords(100, 104)
+      const at1 = { machineId: MACHINE, nativeId: 'native-s', incarnation: 1 }
+      await (await lake.openWriter(at1, 0)).append(Buffer.from(parts))
+      await runAll(f)
+      expect(ids(await chat(f, id))).toEqual(ids(await itemsOf('claude-code', 'native-s', parts)))
+    })
   })
 
   describe('a copy that lost some of its parts', () => {
