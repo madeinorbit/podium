@@ -20,8 +20,16 @@
  * history from before the item store in it. This module keeps the key, which only the server
  * builds, and re-exports the format.
  */
-import { type BlobKey, blobKey, decodeKeySegment, keySegment } from '@podium/blob-store'
+import {
+  BlobConditionFailed,
+  type BlobKey,
+  type BlobStore,
+  blobKey,
+  decodeKeySegment,
+  keySegment,
+} from '@podium/blob-store'
 import type { SessionId } from '@podium/model'
+import { chatPackSha256 } from '@podium/runtime/chat-pack'
 
 export {
   CHAT_PACK_FORMAT,
@@ -66,4 +74,30 @@ export function chatPackKeyParts(
 /** Read a whole stream into one buffer. */
 export async function readAll(stream: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   return new Uint8Array(await new Response(stream).arrayBuffer())
+}
+
+/**
+ * Write a pack's file once. A file already under the key is an earlier run's of the same items (its
+ * key carries their hash): it is kept when its bytes are these, and never overwritten.
+ */
+export async function writeChatPackFile(
+  files: Pick<BlobStore, 'head' | 'put' | 'get' | 'conditionalWrites'>,
+  key: BlobKey,
+  pack: { readonly bytes: Uint8Array; readonly sha256: string },
+): Promise<void> {
+  if ((await files.head(key)) === undefined) {
+    try {
+      await files.put(key, pack.bytes, {
+        contentType: 'application/zstd',
+        ...(files.conditionalWrites ? { ifAbsent: true as const } : {}),
+      })
+      return
+    } catch (error) {
+      if (!(error instanceof BlobConditionFailed)) throw error
+    }
+  }
+  const found = await files.get(key)
+  if (!found) throw new Error(`pack file ${key} vanished while it was written`)
+  if (chatPackSha256(await readAll(found.body)) !== pack.sha256)
+    throw new Error(`pack file ${key} holds other bytes; a pack file is never overwritten`)
 }

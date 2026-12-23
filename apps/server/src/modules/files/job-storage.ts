@@ -5,6 +5,7 @@ import { scheduleFileAudit } from './cleanup-refs'
 interface FileJobDependencies {
   files: BlobStorage
   fence: PortableStateWriteFence
+  /** Whether transcript mirroring is on: the workspace's raw copies are kept, audited and read. */
   auditTranscripts: boolean | ((store: SessionStore) => Promise<boolean>)
 }
 
@@ -56,6 +57,15 @@ export function fileJobStorage(database: StoreDatabase): FileJobDependencies {
   const found = storage.get(database)
   if (!found) throw new Error('file cleanup requires its storage composition')
   return found
+}
+
+/** Whether the workspace keeps raw copies of its machines' transcripts (`transcriptLake`). */
+export async function transcriptLakeOn(
+  database: StoreDatabase,
+  store: SessionStore,
+): Promise<boolean> {
+  const { auditTranscripts } = fileJobStorage(database)
+  return typeof auditTranscripts === 'function' ? await auditTranscripts(store) : auditTranscripts
 }
 
 export function filePassFenced(error: unknown): boolean {

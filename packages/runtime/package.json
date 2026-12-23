@@ -25,6 +25,7 @@
     "./join": "./src/join.ts",
     "./workspace-target": "./src/workspace-target.ts",
     "./live-proof": "./src/live-proof.ts",
+    "./chat-history-cut": "./src/chat-history-cut.ts",
     "./chat-pack": "./src/chat-pack.ts",
     "./setup": "./src/setup.ts",
     "./tunnel-health": "./src/tunnel-health.ts",

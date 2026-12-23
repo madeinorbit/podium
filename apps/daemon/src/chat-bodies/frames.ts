@@ -4,8 +4,9 @@
  * reference set; an item still running (`runtimeFineEvent` `partial`) only loses the source,
  * which must not leave the machine. Every other frame passes unchanged.
  */
+import { withoutLocalSources } from '@podium/model'
 import type { DaemonMessage } from '@podium/protocol/daemon'
-import { type ChatBodyCapture, withoutLocalSources } from './capture'
+import type { ChatBodyCapture } from './capture'
 
 export function captureFrameBodies(
   message: DaemonMessage,

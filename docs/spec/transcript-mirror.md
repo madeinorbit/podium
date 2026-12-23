@@ -160,6 +160,15 @@ daemon → server: transcriptMirrorResult {
   bundling a conversation's segments + registry row. The DURABLE COPY is this
   phase's deliverable; export surfaces ride on it.
 
+**Filling older chats (POD-9204).** A chat reads the conversation item store only. When a machine
+reports that it has no history for a session (`none`: the harness deleted its file) and the lake
+holds a copy of the file, the background job `chat.history-from-copy`
+(`apps/server/src/modules/chat-history/from-copy-job.ts`) reads that copy once through, newest
+first, and stores it as history packs, one chat per run. A copy that holds no readable item is
+marked with the bytes read (`conversation_segments.history_read_bytes`) and not read again. The job
+never changes the lake. `apps/server/scripts/chat-history-dry-run.ts <data folder>` prints what it
+would do, as counts, and writes nothing.
+
 ### 2.5 Out of scope (follow-ons)
 
 Blob/attachment extraction (content-addressed store), retention policy knobs,

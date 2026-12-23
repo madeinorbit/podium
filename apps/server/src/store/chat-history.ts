@@ -16,6 +16,14 @@
  * then `done`, `none` or `cannot-join`, written by the machine role from the daemon's report.
  * A session started fresh is born `none`: the daemon sends everything in the source it starts
  * (POD-9195). `reopen` takes that back when the session turns to a conversation that may be older.
+ *
+ * FROM THE SERVER'S RAW COPY (POD-9204). A session whose machine said `none` because the harness's
+ * file is gone may still have a raw copy of it here (the transcript lake). The job
+ * `chat.history-from-copy` (`modules/chat-history/from-copy-job.ts`) cuts that copy into the same
+ * packs, for a session that stored nothing and does not run (also one whose machine was removed
+ * before it reported): {@link ChatHistoryRepository.copyCandidate}
+ * finds the next one, {@link ChatHistoryRepository.fillFromCopy} stores all its packs and `done` at
+ * once, or nothing.
  */
 
 import type { MachineId, SessionId } from '@podium/model'
@@ -27,6 +35,7 @@ import {
   eq,
   exists,
   gt,
+  isNotNull,
   isNull,
   lt,
   lte,
@@ -37,11 +46,15 @@ import {
   sql,
 } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
+import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
+import { jsonRows } from './chat-items'
 import { dialectOf } from './executor/dialect-prepared'
 import {
   inWorkspace,
   param,
   prepared,
+  type StoreDrizzle,
+  type StoreTables,
   WORKSPACE,
   type WorkspaceDb,
   type WorkspaceQueries,
@@ -315,6 +328,223 @@ const reopen = prepared((db, t) => {
   ).prepare()
 })
 
+/** The job that fills chats from the raw copy: one row a workspace (POD-9204). */
+export const CHAT_HISTORY_FROM_COPY_KIND = 'chat.history-from-copy'
+
+/** Nothing of the session `s` is stored, in rows or packs. */
+function nothingStored(db: StoreDrizzle, t: StoreTables): SQL {
+  const s = t.sessions
+  const of = (table: typeof t.chatItems | typeof t.chatPacks) =>
+    db
+      .select({ one: sql`1` })
+      .from(table)
+      .where(and(eq(table.workspaceId, s.workspaceId), eq(table.sessionId, s.id)))
+  return and(notExists(of(t.chatItems)), notExists(of(t.chatPacks))) as SQL
+}
+
+/**
+ * A session the fill takes, there and with no process: its machine said `none`, or was removed
+ * before it said anything and never will. {@link copyPage} finds them by the same rule.
+ */
+function openToCopy(db: StoreDrizzle, t: StoreTables): SQL {
+  const s = t.sessions
+  const m = t.machines
+  const removed = db
+    .select({ one: sql`1` })
+    .from(m)
+    .where(and(eq(m.workspaceId, s.workspaceId), eq(m.id, s.machineId), isNotNull(m.revokedAt)))
+  return and(
+    or(eq(s.historyState, 'none'), and(isNull(s.historyState), exists(removed))),
+    isNull(s.deletedAt),
+    ne(s.status, 'starting'),
+    ne(s.status, 'live'),
+  ) as SQL
+}
+
+/**
+ * The mirrored bytes of the session `s`'s raw copy, of all its incarnations: the segment's live
+ * cursor, and the retired ones' counts. NULL with no segment.
+ */
+function copyBytes(db: StoreDrizzle, t: StoreTables): SQL<number | string | null> {
+  const s = t.sessions
+  const g = t.conversationSegments
+  const i = t.conversationSegmentIncarnations
+  const retired = db
+    .select({ v: sql`CAST(COALESCE(sum(${i.mirroredBytes}), 0) AS bigint)` })
+    .from(i)
+    .where(
+      and(
+        eq(i.workspaceId, s.workspaceId),
+        eq(i.machineId, s.machineId),
+        eq(i.nativeId, s.resumeValue),
+        isNotNull(i.retiredAt),
+      ),
+    )
+  return sql<number | string | null>`(${db
+    .select({ v: sql`${g.mirroredBytes} + (${retired})` })
+    .from(g)
+    .where(segmentOf(t))})`
+}
+
+/** The segment of the session's conversation on its machine. */
+function segmentOf(t: StoreTables): SQL {
+  const s = t.sessions
+  const g = t.conversationSegments
+  return and(
+    eq(g.workspaceId, s.workspaceId),
+    eq(g.machineId, s.machineId),
+    eq(g.nativeId, s.resumeValue),
+  ) as SQL
+}
+
+/**
+ * A page of the ended sessions whose chat has no history, after the id `after`: a walk of
+ * `sessions_pk`. What decides whether one can be filled comes with it, each a seek on its table's
+ * primary key: a scalar subquery, which neither engine turns into a join over whole tables.
+ */
+const copyPage = prepared((db, t) => {
+  const s = t.sessions
+  const g = t.conversationSegments
+  const m = t.machines
+  const first = (table: typeof t.chatItems | typeof t.chatPacks) => {
+    const seq = 'seq' in table ? table.seq : table.firstSeq
+    return db
+      .select({ v: seq })
+      .from(table)
+      .where(and(eq(table.workspaceId, s.workspaceId), eq(table.sessionId, s.id)))
+      .orderBy(asc(seq))
+      .limit(1)
+  }
+  const removedAt = db
+    .select({ v: m.revokedAt })
+    .from(m)
+    .where(and(eq(m.workspaceId, s.workspaceId), eq(m.id, s.machineId)))
+  const readBytes = db.select({ v: g.historyReadBytes }).from(g).where(segmentOf(t))
+  return db
+    .select({
+      id: s.id,
+      agentKind: s.agentKind,
+      machineId: s.machineId,
+      resumeKind: s.resumeKind,
+      resumeValue: s.resumeValue,
+      historyState: s.historyState,
+      // Each subquery named: see `candidatesPage`.
+      itemSeq: sql<number | string | null>`(${first(t.chatItems)})`.as('item_seq'),
+      packSeq: sql<number | string | null>`(${first(t.chatPacks)})`.as('pack_seq'),
+      machineRemovedAt: sql<unknown>`(${removedAt})`.as('machine_removed_at'),
+      bytes: copyBytes(db, t).as('bytes'),
+      readBytes: sql<number | string | null>`(${readBytes})`.as('read_bytes'),
+    })
+    .from(s)
+    .where(
+      inWorkspace(
+        s,
+        gt(s.id, param(s.id, 'after')),
+        isNull(s.deletedAt),
+        ne(s.status, 'starting'),
+        ne(s.status, 'live'),
+        or(isNull(s.historyState), eq(s.historyState, 'none')),
+      ),
+    )
+    .orderBy(asc(s.id))
+    .limit(sql.placeholder('limit'))
+    .prepare()
+})
+
+/** The mirrored bytes of a session's raw copy. */
+const rawCopyOf = prepared((db, t) => {
+  const s = t.sessions
+  return db
+    .select({ bytes: copyBytes(db, t).as('bytes') })
+    .from(s)
+    .where(inWorkspace(s, eq(s.id, param(s.id, 'sessionId'))))
+    .prepare()
+})
+
+/** To `done`, only while the session is still the one the copy was read for. */
+const setFilled = prepared((db, t) => {
+  const s = t.sessions
+  return captureWrite(
+    db
+      .update(s)
+      .set({ historyState: 'done', historyProblem: null })
+      .where(
+        inWorkspace(
+          s,
+          eq(s.id, param(s.id, 'sessionId')),
+          eq(s.machineId, param(s.machineId, 'machineId')),
+          eq(s.resumeValue, param(s.resumeValue, 'nativeId')),
+          openToCopy(db, t),
+          nothingStored(db, t),
+        ),
+      )
+      .returning({ id: s.id }),
+  ).prepare()
+})
+
+/** Every pack of a filled session, in one statement. */
+const insertFilledPacks = prepared((db, t) => {
+  const { rows, field } = jsonRows(
+    db,
+    sql.raw('f bigint, l bigint, k text, b bigint, n bigint, h text'),
+  )
+  const selected = db
+    .select({
+      sessionId: sql`${sql.placeholder('sessionId')}`.as('session_id'),
+      firstSeq: sql`${field('f')}`.as('first_seq'),
+      lastSeq: sql`${field('l')}`.as('last_seq'),
+      maxRev: sql`0`.as('max_rev'),
+      fileKey: sql`${field('k')}`.as('file_key'),
+      bytes: sql`${field('b')}`.as('bytes'),
+      items: sql`${field('n')}`.as('items'),
+      sha256: sql`${field('h')}`.as('sha256'),
+      workspaceId: sql`${WORKSPACE}`.as('workspace_id'),
+    })
+    .from(rows)
+    .where(sql`true`)
+  return db
+    .insert(t.chatPacks)
+    .select(selected as never)
+    .prepare()
+})
+
+/**
+ * Where the job stands, in its own row: the last session it looked at. A reason that came during
+ * the run (`pending_due_at`) drops it, so the next run looks from the start and meets the session
+ * that came with the reason.
+ */
+const saveCopyCursor = prepared((db, t) => {
+  const payload = sql.placeholder('payload')
+  const value = dialectOf(db) === 'pg' ? sql`CAST(${payload} AS json)` : sql`${payload}`
+  return db
+    .update(t.jobs)
+    .set({
+      payloadJson: sql`CASE WHEN ${t.jobs.pendingDueAt} IS NULL THEN ${value} ELSE NULL END`,
+    })
+    .where(
+      and(
+        eq(t.jobs.workspaceId, WORKSPACE),
+        eq(t.jobs.kind, CHAT_HISTORY_FROM_COPY_KIND),
+        eq(t.jobs.jobKey, ''),
+      ),
+    )
+    .prepare()
+})
+
+/** Sessions one run of the job looks at to find a chat to fill. */
+const COPY_PAGE = 200
+
+/** A session whose chat may be filled from the server's raw copy of its harness's file. */
+export interface ChatCopyCandidate {
+  readonly sessionId: SessionId
+  readonly agentKind: string
+  readonly machineId: MachineId
+  readonly resumeKind: string
+  readonly nativeId: string
+  /** The copy's mirrored bytes, of all its incarnations. */
+  readonly bytes: number
+}
+
 interface RangeStateRow {
   machineId: MachineId
   historyState: ChatHistoryState | null
@@ -341,6 +571,11 @@ export function lowestStoredSeq(
 
 export class ChatHistoryRepository {
   private readonly db: WorkspaceDb
+  /**
+   * A change-log commit (or the one already running) for a fill's session row, installed with the
+   * session source writes: the job that fills commits through no ledger writer of its own.
+   */
+  sessionRecordWrite?: ChangeLogCommit
   constructor(queries: WorkspaceQueries) {
     this.db = queries.db
   }
@@ -498,5 +733,95 @@ export class ChatHistoryRepository {
       sha256: pack.sha256,
     })
     return { kind: 'free' }
+  }
+
+  /**
+   * One page of ended sessions after `after` (by id): the first of them whose chat can be filled
+   * from its raw copy, which holds bytes and was not read before with as many of them; and where
+   * to look next when there is none, undefined after the last page.
+   */
+  async copyCandidate(
+    after: string,
+    limit = COPY_PAGE,
+  ): Promise<{ readonly session?: ChatCopyCandidate; readonly next?: SessionId }> {
+    const rows = (await copyPage(this.db).all({ after, limit })) as {
+      id: SessionId
+      agentKind: string
+      machineId: MachineId
+      resumeKind: string | null
+      resumeValue: string | null
+      historyState: ChatHistoryState | null
+      itemSeq: number | string | null
+      packSeq: number | string | null
+      machineRemovedAt: unknown
+      bytes: number | string | null
+      readBytes: number | string | null
+    }[]
+    for (const row of rows) {
+      const bytes = num(row.bytes) ?? 0
+      if (row.resumeValue === null || bytes === 0 || bytes === num(row.readBytes)) continue
+      if (row.itemSeq !== null || row.packSeq !== null) continue
+      if (row.historyState === null && row.machineRemovedAt === null) continue
+      return {
+        session: {
+          sessionId: row.id,
+          agentKind: row.agentKind,
+          machineId: row.machineId,
+          resumeKind: row.resumeKind ?? '',
+          nativeId: row.resumeValue,
+          bytes,
+        },
+      }
+    }
+    const last = rows.at(-1)
+    return last && rows.length === limit ? { next: last.id } : {}
+  }
+
+  /** Whether the server holds raw bytes of the session's conversation. */
+  async hasRawCopy(sessionId: SessionId): Promise<boolean> {
+    const row = (await rawCopyOf(this.db).get({ sessionId })) as
+      | { bytes: number | string }
+      | undefined
+    return Number(row?.bytes ?? 0) > 0
+  }
+
+  /**
+   * FILL A CHAT FROM ITS RAW COPY, in the caller's transaction (the job's commit, which holds the
+   * workspace write lock): all its packs, whose files are stored, and `done`, or nothing. Nothing
+   * when the session is no longer the one read: it stored an item, runs, was deleted, moved, or
+   * turned to another conversation. Answers whether it was filled.
+   */
+  async fillFromCopy(
+    session: Pick<ChatCopyCandidate, 'sessionId' | 'machineId' | 'nativeId'>,
+    packs: readonly ChatHistoryPack[],
+  ): Promise<boolean> {
+    return await throughChangeLog(this.sessionRecordWrite, async () => {
+      const { sessionId, machineId, nativeId } = session
+      const filled = (await setFilled(this.db).all({
+        sessionId,
+        machineId,
+        nativeId,
+      })) as unknown[]
+      if (filled.length === 0) return false
+      await insertFilledPacks(this.db).run({
+        sessionId,
+        rows: JSON.stringify(
+          packs.map((pack) => ({
+            f: pack.firstSeq,
+            l: pack.lastSeq,
+            k: pack.fileKey,
+            b: pack.bytes,
+            n: pack.items,
+            h: pack.sha256,
+          })),
+        ),
+      })
+      return true
+    })
+  }
+
+  /** Save the job's cursor, in the commit of the session it names. */
+  async saveCopyCursor(after: SessionId): Promise<void> {
+    await saveCopyCursor(this.db).run({ payload: JSON.stringify({ after }) })
   }
 }

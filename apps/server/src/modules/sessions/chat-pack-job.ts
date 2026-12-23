@@ -23,16 +23,9 @@
  * seq above the range and stays a row; an item of the range changed during a run fails the check,
  * and the next run packs it as it is now.
  */
-import { BlobConditionFailed, type BlobKey, type BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
-import {
-  chatPackKey,
-  chatPackSha256,
-  type EncodedChatPack,
-  encodeChatPack,
-  readAll,
-} from '../../store/chat-pack-file'
+import { chatPackKey, encodeChatPack, writeChatPackFile } from '../../store/chat-pack-file'
 import {
   CHAT_PACK_AFTER_MS,
   CHAT_PACK_JOB_KIND,
@@ -129,7 +122,7 @@ async function run(
   const key = chatPackKey(sessionId, encoded.firstSeq, encoded.sha256)
   const files = fileJobStorage(ctx.database).files.forWorkspace(store.workspaceId)
   ctx.signal.throwIfAborted()
-  await writeOnce(files, key, encoded)
+  await writeChatPackFile(files, key, encoded)
   const pack: ChatPack = {
     firstSeq: encoded.firstSeq,
     lastSeq: encoded.lastSeq,
@@ -153,28 +146,6 @@ async function run(
       return result.rowsLeft ? 'more' : 'done'
     },
   )
-}
-
-/**
- * Write the file once. A file already under the key is an earlier run's of the same rows (its key
- * carries their hash): it is kept when its bytes are these, and never overwritten.
- */
-async function writeOnce(files: BlobStore, key: BlobKey, pack: EncodedChatPack): Promise<void> {
-  if ((await files.head(key)) === undefined) {
-    try {
-      await files.put(key, pack.bytes, {
-        contentType: 'application/zstd',
-        ...(files.conditionalWrites ? { ifAbsent: true as const } : {}),
-      })
-      return
-    } catch (error) {
-      if (!(error instanceof BlobConditionFailed)) throw error
-    }
-  }
-  const found = await files.get(key)
-  if (!found) throw new Error(`pack file ${key} vanished while it was written`)
-  if (chatPackSha256(await readAll(found.body)) !== pack.sha256)
-    throw new Error(`pack file ${key} holds other bytes; a pack file is never overwritten`)
 }
 
 export const CHAT_PACK_JOB = defineChatPackJob(jobKinds)

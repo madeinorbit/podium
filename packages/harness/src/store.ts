@@ -38,6 +38,8 @@ export {
 } from './store/cursor-codec.js'
 export type { ChainEntry } from './store/file-chain.js'
 export { fileIdFor } from './store/file-chain.js'
+export type { ReadBackWindow } from './store/read-back.js'
+export { READ_BACK_WINDOW_BYTES, readChainNewestFirst, SourceShort } from './store/read-back.js'
 export type {
   HarnessRuntimeObservation,
   TranscriptRuntimeReader,

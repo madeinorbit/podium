@@ -384,9 +384,12 @@ export class TranscriptLog {
   }
 
   /** Whether a page leaves older messages to page in. One read before the history was stored
-   *  cannot say that there are none. */
+   *  cannot say that there are none; nor can an empty one whose machine had no history, which the
+   *  server may still fill from its own copy (POD-9204). */
   private moreThan(page: TranscriptPage): boolean {
-    const early = !page.hasMore && page.historyState === null
+    const early =
+      !page.hasMore &&
+      (page.historyState === null || (page.historyState === 'none' && page.items.length === 0))
     this.endedBeforeHistory = early && !this.historyDone
     return page.hasMore || (early && this.historyDone)
   }

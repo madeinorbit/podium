@@ -96,7 +96,12 @@ export function transcriptLakeOf(
   options: { transcriptLake?: TranscriptLakeStorage } = {},
 ): TranscriptLake {
   return new TranscriptLake(
-    { ...lakeReadDeps(deps.store), now: deps.now, queries: deps.queries },
+    {
+      ...lakeReadDeps(deps.store),
+      store: deps.store.conversations,
+      now: deps.now,
+      queries: deps.queries,
+    },
     options,
   )
 }

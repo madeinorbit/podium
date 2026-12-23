@@ -1,5 +1,5 @@
 {
   "extends": "../../tooling/tsconfig/node.json",
-  "include": ["src", "scripts/workspace-package.ts"],
+  "include": ["src", "scripts/chat-history-dry-run.ts", "scripts/workspace-package.ts"],
   "exclude": ["src/**/*.bun.test.ts"]
 }

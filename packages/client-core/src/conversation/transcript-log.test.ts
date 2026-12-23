@@ -850,6 +850,22 @@ describe('history that arrives while the chat is open (POD-9195)', () => {
     log.dispose()
   })
 
+  it('reads an empty chat again whose machine had no history, once the server filled it (POD-9204)', async () => {
+    const { io, log } = await opened({ items: [], hasMore: false, rev: 0, historyState: 'none' })
+    expect(log.hasMoreOlder).toBe(false)
+    log.historyStored()
+    expect(io.reads).toHaveLength(2)
+    io.pending[1]?.resolve({
+      items: [stored('z', 0, 0)],
+      head: 's:0',
+      hasMore: false,
+      rev: 0,
+      historyState: 'done',
+    })
+    await vi.waitFor(() => expect(log.items.map((held) => held.id)).toEqual(['z']))
+    log.dispose()
+  })
+
   it('a page read before the history was stored does not end the chat', async () => {
     const io = source()
     const log = createTranscriptLog({ sessionId: asSessionId('s1'), source: io.port })

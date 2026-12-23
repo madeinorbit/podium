@@ -1,6 +1,7 @@
 export * from './byte-source'
 export * from './cursor-codec'
 export * from './file-chain'
+export * from './read-back'
 export * from './runtime'
 export * from './slice'
 export * from './source'

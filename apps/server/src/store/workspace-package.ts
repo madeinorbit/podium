@@ -666,6 +666,13 @@ export const IMPLIED_JOB_CASES = {
     where: `kind = 'session.runtime'`,
     key: `''`,
   },
+  // Chats still to fill from the raw copy (POD-9204): their files come with the package. A server
+  // that keeps no raw copies (hosted) ends the job at once.
+  'chat.history-from-copy': {
+    from: 'sessions',
+    where: `(history_state IS NULL OR history_state = 'none') AND deleted_at IS NULL`,
+    key: `''`,
+  },
   'issues.finish-landing': {
     from: 'issues',
     where: 'landed_at IS NOT NULL AND deleted_at IS NULL AND closed_at IS NULL',

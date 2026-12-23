@@ -127,6 +127,15 @@ const setSegmentMirrorCursor = prepared((db, t) =>
     .prepare(),
 )
 
+/** The raw copy was read for its chat and filled none (POD-9204). */
+const setSegmentHistoryRead = prepared((db, t) =>
+  db
+    .update(t.conversationSegments)
+    .set({ historyReadBytes: sql.placeholder('bytes') })
+    .where(segmentKey(t))
+    .prepare(),
+)
+
 const activeIncarnationOf = prepared((db, t) =>
   db
     .select({
@@ -402,6 +411,15 @@ export class TranscriptMirrorRepository {
       at,
     })
     return moved.length > 0
+  }
+
+  /**
+   * The job `chat.history-from-copy` read this copy's `bytes` (all incarnations) and found no item
+   * for its chat: it is not read again while it holds as many (`copyCandidate` in
+   * `store/chat-history.ts`).
+   */
+  async setHistoryRead(machineId: MachineId, nativeId: string, bytes: number): Promise<void> {
+    await setSegmentHistoryRead(this.db).run({ machineId, nativeId, bytes })
   }
 
   async activeIncarnation(

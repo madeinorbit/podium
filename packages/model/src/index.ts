@@ -113,6 +113,7 @@ export * from './entities/settings-records'
 export * from './entities/subscription'
 export * from './entities/transcript'
 export * from './entities/transcript-image'
+export * from './entities/transcript-local-sources'
 export * from './entities/transcript-output'
 // The wire-INPUT aliases: the unbranded side of the branded-id boundary, so a
 // producer of plain strings has a name for where it stands (POD-361; POD-362 /

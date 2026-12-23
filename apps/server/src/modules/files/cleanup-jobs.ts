@@ -11,7 +11,7 @@ import {
   UPLOAD_MAX_AGE_MS,
 } from './cleanup-refs'
 import { blobDeletionsFor, deleteBlobsLater } from './delete-blobs-later'
-import { fileJobStorage, filePassFenced } from './job-storage'
+import { fileJobStorage, filePassFenced, transcriptLakeOn } from './job-storage'
 import { ORPHAN_AUDIT_BATCH, OrphanAudit } from './orphan-audit'
 import { storedByteUploads } from './stored-bytes'
 
@@ -110,11 +110,7 @@ export function defineFileCleanupJobs(registry: JobKinds, now = Date.now) {
         if (!store) throw new Error('file cleanup requires a workspace')
         const deps = fileJobStorage(ctx.database)
         const files = deps.files.forWorkspace(store.workspaceId)
-        const auditTranscripts =
-          ctx.payload?.lake ??
-          (typeof deps.auditTranscripts === 'function'
-            ? await deps.auditTranscripts(store)
-            : deps.auditTranscripts)
+        const auditTranscripts = ctx.payload?.lake ?? (await transcriptLakeOn(ctx.database, store))
         const batch = await new OrphanAudit(
           files,
           store.workspaceId,

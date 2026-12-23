@@ -46,6 +46,8 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../sessions/queued-input-job')
   // The copy of finished items still only in the event log into `chat_items` (POD-9054).
   await import('../sessions/chat-copy-job')
+  // Older chats whose file is gone from the machine, filled from the server's raw copy (POD-9204).
+  await import('../chat-history/from-copy-job')
 
   // A merged issue's close (POD-8067).
   await import('../issues/finish-landing-job')

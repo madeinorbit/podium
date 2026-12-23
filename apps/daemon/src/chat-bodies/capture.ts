@@ -45,8 +45,9 @@ import {
   type SessionId,
   type TranscriptItem,
   type TranscriptOutputBody,
+  withoutFullOutput,
 } from '@podium/model'
-import { createImageCapture, withoutImageSources } from './image-capture'
+import { createImageCapture } from './image-capture'
 import type { ChatBodySpool } from './spool'
 import { matchesTempLog, openTempLog } from './temp-log'
 
@@ -75,18 +76,6 @@ export function toolResultsDirOf(transcriptPath: string): string {
 }
 
 export type ChatBodyCapture = (sessionId: SessionId, item: TranscriptItem) => TranscriptItem
-
-/** Strip what must not leave the machine, without storing a body (fine-plane items, history
- * packs, page reads): the whole output's source and the images' sources (POD-9064). */
-export function withoutLocalSources(item: TranscriptItem): TranscriptItem {
-  return withoutImageSources(withoutFullOutput(item))
-}
-
-function withoutFullOutput(item: TranscriptItem): TranscriptItem {
-  if (!('fullOutput' in item)) return item
-  const { fullOutput: _source, ...rest } = item as TranscriptItem & FullOutputCarrier
-  return rest
-}
 
 export function createChatBodyCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
   const images = createImageCapture({

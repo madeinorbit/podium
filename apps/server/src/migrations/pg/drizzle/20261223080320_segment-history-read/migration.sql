@@ -1,0 +1,1 @@
+ALTER TABLE "conversation_segments" ADD COLUMN "history_read_bytes" bigint;
