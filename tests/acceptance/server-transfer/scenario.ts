@@ -1005,9 +1005,13 @@ async function reclaimCase(
   )
   assert(await health(sourceUrl), 'source was not writable after reclaimed handoff')
   assert(!existsSync('/coord/promote-observed'), 'failed move sent a promote request')
-  assert(
-    (await evidence('target')).transferStages.length === 0,
-    'reclaim left the failed target stage behind',
+  const cleanup = sourceEvidence.sourceJournal?.cleanup as { result?: string } | undefined
+  assert(cleanup?.result === 'cleaned', 'the target did not confirm that it dropped its stage')
+  // The target writes its evidence a few times a second: it can be older than the source's.
+  await eventually(
+    () => evidence('target'),
+    (value) => value.transferStages.length === 0,
+    'the failed target stage dropped after the reclaim',
   )
   const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
