@@ -28,6 +28,7 @@ import {
   type TranscriptImage,
   type TranscriptItem,
   type TranscriptTag,
+  withoutImageSources,
 } from '@podium/model'
 import { isInside } from '../file-access'
 import {
@@ -52,13 +53,6 @@ export interface ImageCaptureDeps {
   /** The folders a session's images may be read from: its working folder, its upload folder,
    *  its harness's session folder. Undefined entries are skipped. */
   allowedFoldersOf(sessionId: SessionId): readonly (string | undefined)[]
-}
-
-/** Strip the image sources, without storing anything (fine-plane items, history, page reads). */
-export function withoutImageSources(item: TranscriptItem): TranscriptItem {
-  if (!('imageSources' in item)) return item
-  const { imageSources: _sources, ...rest } = item as TranscriptItem & ImageSourceCarrier
-  return rest
 }
 
 export type ImageCapture = (sessionId: SessionId, item: TranscriptItem) => TranscriptItem

@@ -89,7 +89,7 @@ export async function readFileItems(
 }
 
 /** View a source's bytes as a Buffer without copying them. */
-function asBuffer(bytes: Uint8Array): Buffer {
+export function asBuffer(bytes: Uint8Array): Buffer {
   return Buffer.isBuffer(bytes)
     ? bytes
     : Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength)
@@ -97,10 +97,11 @@ function asBuffer(bytes: Uint8Array): Buffer {
 
 /** Parse one line's bytes into cursor-stamped items at an absolute file offset
  *  and append them to `out`. Blank and torn (unparseable) lines yield nothing —
- *  the shared line grammar behind both `readFileItems` and `readIndexWindow`, so
- *  every file reader stamps through this one helper. A line that ends a turn
+ *  the shared line grammar behind `readFileItems`, `readIndexWindow` and
+ *  `readChainNewestFirst` (`read-back.ts`), so every file reader stamps through
+ *  this one helper. A line that ends a turn
  *  re-marks the reply before it in `out` as the answer (`turn-end.ts`). */
-function stampRecordLine(
+export function stampRecordLine(
   out: TranscriptItem[],
   lineBytes: Buffer,
   recOffset: number,

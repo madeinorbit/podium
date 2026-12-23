@@ -1855,6 +1855,13 @@ export const conversationSegments = sqliteTable(
     mirroredAt: text('mirrored_at'),
     indexedBytes: integer('indexed_bytes').default(0).notNull(),
     reportedBytes: integer('reported_bytes'),
+    /**
+     * THE RAW COPY WAS READ FOR ITS CHAT, AND FILLED NONE (POD-9204): how many mirrored bytes, of
+     * all its incarnations, the job `chat.history-from-copy` read without finding an item it could
+     * store. The job reads the copy again only when that count changed. NULL: not read, or it
+     * filled its chat. Additive.
+     */
+    historyReadBytes: integer('history_read_bytes'),
     ...workspaceColumn(),
   },
   (table) => [

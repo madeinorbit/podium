@@ -16,10 +16,11 @@ import {
   type SessionId,
   TranscriptItem,
   type TranscriptTag,
+  withoutLocalSources,
 } from '@podium/model'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { decodedSize, jpegOf, noisyPng, withExifOrientation } from '../test-support/images'
-import { createChatBodyCapture, withoutLocalSources } from './capture'
+import { createChatBodyCapture } from './capture'
 import { makeImagePreview } from './image-preview'
 import { ChatBodySpool } from './spool'
 

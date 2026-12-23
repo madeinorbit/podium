@@ -212,6 +212,8 @@ const sessionsGroup: Group = {
     chatHistory: {
       read: async ({ store }) => ({
         candidates: await store.chatHistory.candidates(sessions.MACHINE, undefined, 50),
+        // The next chat to fill from the raw copy (POD-9204).
+        copy: await store.chatHistory.copyCandidate(''),
       }),
       write: async ({ store, tag }) => {
         await store.transact(async () => {

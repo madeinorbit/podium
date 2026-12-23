@@ -119,7 +119,8 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
               (row.kind === 'vault.rewrap' ||
                 row.kind === 'secrets.seal' ||
                 row.kind === 'usage.measure' ||
-                row.kind === 'chat.copy-runtime-items') &&
+                row.kind === 'chat.copy-runtime-items' ||
+                row.kind === 'chat.history-from-copy') &&
               (column === 'due_at' || column === 'created_at' || column === 'updated_at') &&
               value !== 0
             ) {
@@ -128,7 +129,8 @@ function allRows(db: SqlDatabase): Record<string, unknown[]> {
               if (
                 row.kind === 'secrets.seal' ||
                 row.kind === 'usage.measure' ||
-                row.kind === 'chat.copy-runtime-items'
+                row.kind === 'chat.copy-runtime-items' ||
+                row.kind === 'chat.history-from-copy'
               ) {
                 expect([0, row.created_at]).toContain(row.due_at)
                 expect(row.updated_at).toBe(row.created_at)

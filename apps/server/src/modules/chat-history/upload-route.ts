@@ -19,7 +19,6 @@
  * a row (a refusal between the two, a crash) is an orphan the file audit removes.
  */
 import type { BlobStore } from '@podium/blob-store'
-import { BlobConditionFailed } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { type MachineId, type SessionId, TranscriptItem } from '@podium/model'
 import {
@@ -32,7 +31,7 @@ import type { Context, Hono } from 'hono'
 import type { SessionStore } from '../../store'
 import type { ChatHistoryBelow } from '../../store/chat-history'
 import { chatItemKey } from '../../store/chat-items'
-import { chatPackKey } from '../../store/chat-pack-file'
+import { chatPackKey, writeChatPackFile } from '../../store/chat-pack-file'
 import { verifyMachineUploadToken } from './upload-token'
 
 const log = createLogger('server:machine-upload')
@@ -168,7 +167,7 @@ export function registerMachineUploadRoute(app: Hono, options: MachineUploadRout
 
     // 5. The file, outside any transaction; then the row, checked again.
     const fileKey = chatPackKey(sessionId, first, sha256)
-    await writeOnce(workspace.files, fileKey, bytes, sha256)
+    await writeChatPackFile(workspace.files, fileKey, { bytes, sha256 })
     const stored = await store.transact(
       async () =>
         await store.chatHistory.insert(sessionId, machineId, below, {
@@ -187,28 +186,4 @@ export function registerMachineUploadRoute(app: Hono, options: MachineUploadRout
 function refusal(c: Context, reason: string) {
   const status = reason === 'no-session' ? 404 : reason === 'other-machine' ? 403 : 409
   return c.json({ ok: false, reason }, status)
-}
-
-/** Write the file once; a file already under the key must hold these bytes (its key names them). */
-async function writeOnce(
-  files: MachineUploadWorkspace['files'],
-  key: ReturnType<typeof chatPackKey>,
-  bytes: Uint8Array,
-  sha256: string,
-): Promise<void> {
-  if ((await files.head(key)) === undefined) {
-    try {
-      await files.put(key, bytes, {
-        contentType: 'application/zstd',
-        ...(files.conditionalWrites ? { ifAbsent: true as const } : {}),
-      })
-      return
-    } catch (error) {
-      if (!(error instanceof BlobConditionFailed)) throw error
-    }
-  }
-  const found = await files.get(key)
-  if (!found) throw new Error(`pack file ${key} vanished while it was written`)
-  if (chatPackSha256(new Uint8Array(await new Response(found.body).arrayBuffer())) !== sha256)
-    throw new Error(`pack file ${key} holds other bytes; a pack file is never overwritten`)
 }

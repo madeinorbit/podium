@@ -124,7 +124,7 @@ const items = (t: StoreTables) => t.chatItems
  * The fields of the JSON parameter's rows: `json_each` on SQLite, `json_to_recordset` on
  * Postgres, which declares each field's type.
  */
-function jsonRows(db: StoreDrizzle, columns: SQL) {
+export function jsonRows(db: StoreDrizzle, columns: SQL) {
   const pg = dialectOf(db) === 'pg'
   return {
     pg,

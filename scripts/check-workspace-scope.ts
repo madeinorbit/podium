@@ -199,6 +199,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'defineCredentialExpiry', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineCountedLimitExpiry', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineFileCleanupJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
+  { name: 'defineFromCopyJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineFinishLandingJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineHousekeepingJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineIdentityChangeJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },

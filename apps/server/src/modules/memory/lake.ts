@@ -3,6 +3,8 @@ import {
   type ChainEntry,
   fileChainSource,
   fileIdFor,
+  type ReadBackWindow,
+  readChainNewestFirst,
   readIndexWindow,
   type TranscriptRecordMapper,
 } from '@podium/harness/store'
@@ -44,15 +46,34 @@ export interface TranscriptLakeStorage {
   lake?: PartedLake
 }
 
+/** A session's mirrored copy, read once through ({@link TranscriptLakeReads.readNewestFirst}). */
+export interface LakeCopy {
+  /** The bytes that are stored, of all its incarnations: less than mirrored when parts are gone. */
+  readonly storedBytes: number
+  /** An incarnation before the newest lost bytes: its items would leave a hole before the next. */
+  readonly holed: boolean
+  /** Its items, a window at a time, the newest window first. */
+  readonly windows: AsyncGenerator<ReadBackWindow>
+}
+
 export interface LakeReadSession {
   machineId: MachineId
   agentKind: AgentKind
   resume?: ResumeRef | undefined
 }
 
+/** The rows the lake's reads ask for: one segment's cursor and incarnations, and its path. */
+export interface TranscriptLakeRows {
+  readonly mirror: Pick<
+    ConversationsRepository['mirror'],
+    'activeIncarnation' | 'incarnations' | 'mirrorCursor'
+  >
+  readonly registry: Pick<ConversationsRepository['registry'], 'segmentPath'>
+}
+
 /** What the lake's reads need: its rows and the harness grammars. */
 export interface TranscriptLakeReadDeps {
-  store: ConversationsRepository
+  store: TranscriptLakeRows
   /**
    * Resolve a session's adapter grammar parse function by harness kind — the
    * Store's grammar parameter for lake reads (POD-4471). Injected so the lake
@@ -77,6 +98,7 @@ export interface TranscriptLakeReadDeps {
 }
 
 export interface TranscriptLakeDeps extends TranscriptLakeReadDeps {
+  store: ConversationsRepository
   now(): number
   /**
    * How the mirror asks a machine for a byte range: the `transcript.mirror-read` machine
@@ -121,32 +143,7 @@ export class TranscriptLakeReads {
     const nativeId = session.resume?.value
     const lake = this.lake
     if (!lake || !nativeId) return undefined
-    const { machineId } = session
-    const liveCursor = async () => await this.deps.store.mirror.mirrorCursor(machineId, nativeId)
-    const incarnations = await this.deps.store.mirror.incarnations(machineId, nativeId)
-    // One source per incarnation, oldest first: an archived incarnation is
-    // bounded by its recorded byte count, the active one by the live cursor. A
-    // segment mirrored before file identities existed has no row; its bytes
-    // are sequence 1 (design 2.3, "Keys").
-    const chain: ChainEntry[] =
-      incarnations.length > 0
-        ? incarnations
-            .filter((incarnation) => incarnation.mirroredBytes > 0)
-            .map((incarnation) => ({
-              source: lake.source(
-                { machineId, nativeId, incarnation: incarnation.sequence },
-                incarnation.active ? liveCursor : () => incarnation.mirroredBytes,
-              ),
-              fileId: fileIdFor(nativeId, incarnation.active ? undefined : incarnation.sequence),
-            }))
-        : (await liveCursor()) > 0
-          ? [
-              {
-                source: lake.source({ machineId, nativeId, incarnation: 1 }, liveCursor),
-                fileId: fileIdFor(nativeId),
-              },
-            ]
-          : []
+    const chain = await this.chainOf(lake, session.machineId, nativeId)
     if (chain.length === 0) return undefined
     // The Store's grammar parameter, injected at the composition root: the lake
     // parses every harness through the same file-chain reader the live path
@@ -163,6 +160,66 @@ export class TranscriptLakeReads {
       cached: true,
     })
     return slice.items.length > 0 ? slice : undefined
+  }
+
+  /**
+   * EVERY ITEM OF A SESSION'S MIRRORED COPY, newest first, in bounded memory (POD-9204): the chain
+   * {@link readWindow} pages, with the same grammar and the same item ids, read once through
+   * (`readChainNewestFirst`). Undefined when nothing can be read: the lake is off, no byte is
+   * mirrored, or the harness has no file grammar.
+   */
+  async readNewestFirst(
+    session: LakeReadSession,
+    windowBytes?: number,
+  ): Promise<LakeCopy | undefined> {
+    const nativeId = session.resume?.value
+    if (!this.lake || !nativeId) return undefined
+    const recordToItems = this.deps.parseForAgentKind(session.agentKind)
+    if (!recordToItems) return undefined
+    const chain = await this.chainOf(this.lake, session.machineId, nativeId)
+    if (chain.length === 0) return undefined
+    let storedBytes = 0
+    let holed = false
+    for (const [index, { source, mirroredBytes }] of chain.entries()) {
+      const size = await source.size()
+      storedBytes += size
+      if (size < mirroredBytes && index < chain.length - 1) holed = true
+    }
+    return { storedBytes, holed, windows: readChainNewestFirst(chain, recordToItems, windowBytes) }
+  }
+
+  /**
+   * One source per incarnation, oldest first: an archived incarnation is bounded by its recorded
+   * byte count, the active one by the live cursor. A segment mirrored before file identities
+   * existed has no row; its bytes are sequence 1 (design 2.3, "Keys").
+   */
+  private async chainOf(
+    lake: PartedLake,
+    machineId: MachineId,
+    nativeId: string,
+  ): Promise<(ChainEntry & { readonly mirroredBytes: number })[]> {
+    const liveCursor = async () => await this.deps.store.mirror.mirrorCursor(machineId, nativeId)
+    const incarnations = await this.deps.store.mirror.incarnations(machineId, nativeId)
+    if (incarnations.length > 0)
+      return incarnations
+        .filter((incarnation) => incarnation.mirroredBytes > 0)
+        .map((incarnation) => ({
+          source: lake.source(
+            { machineId, nativeId, incarnation: incarnation.sequence },
+            incarnation.active ? liveCursor : () => incarnation.mirroredBytes,
+          ),
+          fileId: fileIdFor(nativeId, incarnation.active ? undefined : incarnation.sequence),
+          mirroredBytes: incarnation.mirroredBytes,
+        }))
+    const mirroredBytes = await liveCursor()
+    if (mirroredBytes === 0) return []
+    return [
+      {
+        source: lake.source({ machineId, nativeId, incarnation: 1 }, liveCursor),
+        fileId: fileIdFor(nativeId),
+        mirroredBytes,
+      },
+    ]
   }
 
   /**

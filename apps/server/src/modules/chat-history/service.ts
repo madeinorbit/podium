@@ -16,7 +16,9 @@
  *   write is a ledger commit on the daemon's writer (`sessions.daemon`): the commit drains the
  *   row's change capture and the session's new state reaches every client (POD-9119; a bare
  *   transaction is refused with `UndrainedChangeCapture` once the store's change log is attached).
- *   A machine that keeps failing says why instead (`sessions.history_problem`, POD-9195).
+ *   A machine that keeps failing says why instead (`sessions.history_problem`, POD-9195). A
+ *   `none` for a session the server holds a raw copy of schedules, in the same commit, the job
+ *   that fills its chat from that copy (`from-copy.ts`, POD-9204).
  */
 import type { BlobKey, BlobStore } from '@podium/blob-store'
 import { itemFingerprint } from '@podium/harness/driver'
@@ -43,13 +45,18 @@ import { chatPackSha256, decodeChatPackWithHeader } from '@podium/runtime/chat-p
 import type { LedgerWriter } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import type { ChatHistoryCandidate, ChatHistoryCursor } from '../../store/chat-history'
+import { scheduleJob } from '../jobs/schedule'
 import { CHAT_COPY_RUNTIME_ITEMS } from '../sessions/chat-copy'
+import { CHAT_HISTORY_FROM_COPY } from './from-copy'
 import { mintMachineUploadToken } from './upload-token'
 
 const log = createLogger('server:chat-history')
 
 /** How long a daemon waits before it asks again while the copy of older items runs. */
 export const CHAT_HISTORY_COPY_WAIT_MS = 10 * 60 * 1000
+
+/** A pass of a machine's backfill reports many sessions: the fill from the raw copy starts after. */
+const CHAT_HISTORY_FROM_COPY_DELAY_MS = 60 * 1000
 
 /** Session states with a process: a running session with no stored item is left out. */
 const RUNNING = new Set(['starting', 'live'])
@@ -239,9 +246,16 @@ export class ChatHistoryService {
       write: async (scope) => {
         const { state } = msg
         const sessionId = msg.sessionId as SessionId
-        return state === 'unreadable' || state === 'not-sent'
-          ? await store.chatHistory.setProblem(scope, sessionId, machineId, state)
-          : await store.chatHistory.setState(scope, sessionId, machineId, state)
+        if (state === 'unreadable' || state === 'not-sent')
+          return await store.chatHistory.setProblem(scope, sessionId, machineId, state)
+        const recorded = await store.chatHistory.setState(scope, sessionId, machineId, state)
+        if (recorded && state === 'none' && (await store.chatHistory.hasRawCopy(sessionId)))
+          await scheduleJob(store.database, CHAT_HISTORY_FROM_COPY, {
+            workspaceId: store.workspaceId,
+            payload: undefined,
+            due: { delayMs: CHAT_HISTORY_FROM_COPY_DELAY_MS },
+          })
+        return recorded
       },
     })
     if (!changed)

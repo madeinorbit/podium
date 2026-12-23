@@ -703,6 +703,8 @@ export const conversationSegments = pgTable(
       .$type<SqliteRow<'conversationSegments'>['indexedBytes']>(),
     reportedBytes:
       int8('reported_bytes').$type<SqliteRow<'conversationSegments'>['reportedBytes']>(),
+    historyReadBytes:
+      int8('history_read_bytes').$type<SqliteRow<'conversationSegments'>['historyReadBytes']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'conversationSegments'>['workspaceId']>(),

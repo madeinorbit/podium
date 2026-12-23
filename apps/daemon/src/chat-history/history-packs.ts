@@ -25,11 +25,10 @@
  * (newer in the source, or the join itself) is left out: the server holds it, or the history
  * holds its newer copy. So each key is uploaded once, at its newest place before the join.
  *
- * THE CUT IS FIXED BY THE SOURCE. Files are cut from the join downward, each closed when the next
- * item would take it past {@link HISTORY_PACK_RAW_BYTES} of item text or past
- * {@link HISTORY_PACK_MAX_ITEMS} items. The same source and join give the same files, byte for
- * byte (zstd at a fixed level is deterministic), so a daemon restarted mid-upload makes the same
- * ranges again and the server answers the finished ones as done.
+ * THE CUT IS FIXED BY THE SOURCE (`@podium/runtime/chat-history-cut`, which the server's fill from
+ * its raw copy uses too). Files are cut from the join downward. The same source and join give the
+ * same files, byte for byte, so a daemon restarted mid-upload makes the same ranges again and the
+ * server answers the finished ones as done.
  *
  * THE FILES go to a spool folder on disk as they are made, never all in memory; the caller
  * uploads them newest first and removes the folder.
@@ -43,23 +42,13 @@ import {
   mayMatchFingerprint,
 } from '@podium/harness/driver/host'
 import type { TranscriptSource } from '@podium/harness/store'
-import { TranscriptItem } from '@podium/model'
+import type { TranscriptItem } from '@podium/model'
 import type { ChatHistoryJoin } from '@podium/protocol/daemon'
 import { MACHINE_UPLOAD_MAX_BYTES } from '@podium/protocol/daemon'
-import { type ChatPackRow, encodeChatPack } from '@podium/runtime/chat-pack'
-import { withoutLocalSources } from '../chat-bodies/capture'
+import { HISTORY_SCAN_LIMIT, HistoryCut, historyItemKey } from '@podium/runtime/chat-history-cut'
 
-/** Item text one file takes at most: below the upload limit even if nothing compresses. */
-export const HISTORY_PACK_RAW_BYTES = 3.5 * 1024 * 1024
-/** The most items one file takes, whatever their size. */
-export const HISTORY_PACK_MAX_ITEMS = 20_000
 /** Items one page read asks for. */
 export const HISTORY_READ_PAGE = 256
-/**
- * The most items a source is read for. A longer source is left for later (logged): its keys
- * alone would hold too much memory.
- */
-export const HISTORY_SCAN_LIMIT = 500_000
 
 /** One pack file in the spool. */
 export interface SpooledHistoryPack {
@@ -88,11 +77,6 @@ export type HistoryPackPlan =
     }
   /** The source could not be cut: too long, or one item too large for a file. */
   | { readonly kind: 'unfit'; readonly reason: 'too-long' | 'item-too-large' }
-
-/** The key the server stores an item under: its id, else its cursor. */
-export function historyItemKey(item: { id: string; cursor?: string | undefined }): string {
-  return item.id !== '' ? item.id : (item.cursor ?? '')
-}
 
 export interface BuildHistoryPacksInput {
   readonly source: TranscriptSource
@@ -138,50 +122,57 @@ async function cut(
   input: BuildHistoryPacksInput,
   joinKey: string | undefined,
   point: FingerprintPoint | undefined,
-): Promise<
+): Promise<Cut> {
+  try {
+    return await cutBelow(input, joinKey, point)
+  } catch (error) {
+    if (error instanceof ItemTooLarge) return plan(await unfit(input.spoolDir, 'item-too-large'))
+    throw error
+  }
+}
+
+type Cut =
   | { readonly kind: 'plan'; readonly plan: HistoryPackPlan }
   | { readonly kind: 'missed'; readonly candidates: TranscriptItem[] }
-> {
-  const rawBytes = input.rawBytes ?? HISTORY_PACK_RAW_BYTES
-  const maxItems = input.maxItems ?? HISTORY_PACK_MAX_ITEMS
+
+/** A file past the upload limit: one item too large for a file. */
+class ItemTooLarge extends Error {}
+
+async function cutBelow(
+  input: BuildHistoryPacksInput,
+  joinKey: string | undefined,
+  point: FingerprintPoint | undefined,
+): Promise<Cut> {
   const maxFileBytes = input.maxFileBytes ?? MACHINE_UPLOAD_MAX_BYTES
   const scanLimit = input.scanLimit ?? HISTORY_SCAN_LIMIT
   await rm(input.spoolDir, { recursive: true, force: true })
   await mkdir(input.spoolDir, { recursive: true })
 
-  const seen = new Set<string>()
   // Before the join is found, every key read is at or after it.
   let found = joinKey === undefined
-  let next = input.join === undefined ? 0 : input.join.seq - 1
   const fingerprint = point?.fingerprint
   // The items that may be the join item by content, newest first.
   const candidates: TranscriptItem[] = []
-  // The open file's rows, newest first.
-  let batch: ChatPackRow[] = []
-  let batchBytes = 0
   const packs: SpooledHistoryPack[] = []
-  let skipped = 0
   let scanned = 0
-
-  const flush = async (): Promise<'ok' | 'item-too-large'> => {
-    if (batch.length === 0) return 'ok'
-    const rows = batch.reverse()
-    batch = []
-    batchBytes = 0
-    const encoded = await encodeChatPack(rows)
-    if (encoded.bytes.byteLength > maxFileBytes) return 'item-too-large'
-    const path = join(input.spoolDir, `${encoded.firstSeq}.pack`)
-    await writeFile(path, encoded.bytes)
-    packs.push({
-      firstSeq: encoded.firstSeq,
-      lastSeq: encoded.lastSeq,
-      items: encoded.items,
-      sha256: encoded.sha256,
-      bytes: encoded.bytes.byteLength,
-      path,
-    })
-    return 'ok'
-  }
+  const history = new HistoryCut({
+    next: input.join === undefined ? 0 : input.join.seq - 1,
+    rawBytes: input.rawBytes,
+    maxItems: input.maxItems,
+    write: async (encoded) => {
+      if (encoded.bytes.byteLength > maxFileBytes) throw new ItemTooLarge()
+      const path = join(input.spoolDir, `${encoded.firstSeq}.pack`)
+      await writeFile(path, encoded.bytes)
+      packs.push({
+        firstSeq: encoded.firstSeq,
+        lastSeq: encoded.lastSeq,
+        items: encoded.items,
+        sha256: encoded.sha256,
+        bytes: encoded.bytes.byteLength,
+        path,
+      })
+    },
+  })
 
   let anchor: string | undefined
   for (;;) {
@@ -194,33 +185,14 @@ async function cut(
     for (let at = page.items.length - 1; at >= 0; at--) {
       const item = page.items[at] as TranscriptItem
       scanned += 1
+      if (found) {
+        await history.add(item)
+        continue
+      }
       const key = historyItemKey(item)
-      if (!found) {
-        if (key !== '') seen.add(key)
-        if (key === joinKey) found = true
-        else if (fingerprint && mayMatchFingerprint(item, fingerprint)) candidates.push(item)
-        continue
-      }
-      if (key === '' || seen.has(key)) {
-        skipped += 1
-        continue
-      }
-      seen.add(key)
-      // An item the server would refuse is left out rather than failing the whole file.
-      const parsed = TranscriptItem.safeParse(item)
-      if (!parsed.success) {
-        skipped += 1
-        continue
-      }
-      // A long output's source (POD-9059) never leaves the machine: history keeps the preview.
-      const body = JSON.stringify(withoutLocalSources(item))
-      const size = Buffer.byteLength(body, 'utf8')
-      if (batch.length > 0 && (batchBytes + size > rawBytes || batch.length >= maxItems)) {
-        if ((await flush()) !== 'ok') return plan(await unfit(input.spoolDir, 'item-too-large'))
-      }
-      batch.push({ seq: next, rev: 0, key, body })
-      batchBytes += size
-      next -= 1
+      history.stored(key)
+      if (key === joinKey) found = true
+      else if (fingerprint && mayMatchFingerprint(item, fingerprint)) candidates.push(item)
     }
     if (scanned > scanLimit) return plan(await unfit(input.spoolDir, 'too-long'))
     // Not found by key, and the fingerprint can match nothing older than this page.
@@ -231,13 +203,13 @@ async function cut(
     await input.pause?.()
   }
   if (!found) return { kind: 'missed', candidates: candidates.reverse() }
-  if ((await flush()) !== 'ok') return plan(await unfit(input.spoolDir, 'item-too-large'))
+  await history.end()
   if (packs.length === 0) {
     await rm(input.spoolDir, { recursive: true, force: true })
     return plan({ kind: 'none' })
   }
   // Made newest first; a plan names them oldest first.
-  return plan({ kind: 'packs', packs: packs.reverse(), skipped })
+  return plan({ kind: 'packs', packs: packs.reverse(), skipped: history.skipped })
 }
 
 const plan = (made: HistoryPackPlan) => ({ kind: 'plan', plan: made }) as const

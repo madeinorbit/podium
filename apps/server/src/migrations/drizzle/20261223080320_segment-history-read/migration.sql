@@ -1,0 +1,1 @@
+ALTER TABLE `conversation_segments` ADD `history_read_bytes` integer;

@@ -1375,6 +1375,11 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Creates isolated state directories and captures evidence for the explicitly invoked desktop runtime probe; fixtures are disposable and never become the live product store.',
     },
     {
+      file: 'apps/server/scripts/chat-history-dry-run.ts',
+      reason:
+        'Reads the classified database and the transcript lake read-only and prints counts; the file storage it hands the reader refuses every write.',
+    },
+    {
       file: 'apps/server/scripts/record-builders.ts',
       reason:
         'Reads the classified database through a read-only connection and writes an optional record-builder measurement report; neither creates a new product class.',

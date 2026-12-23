@@ -287,6 +287,45 @@ describe('chat history service', () => {
     expect((await store.sessions.getSession(later))?.historyState).toBeUndefined()
   })
 
+  it("a machine's 'none' schedules the fill from the raw copy, when there is one (POD-9204)", async () => {
+    const { store, files } = await fixture()
+    const bare = await session(store, 'bare', 1)
+    const copied = await session(store, 'copied', 2)
+    const { resumeValue } = (await store.sessions.getSession(copied)) ?? {}
+    if (!resumeValue) throw new Error('the fixture session has a conversation')
+    await store.conversations.registry.ensure({
+      machineId: MACHINE,
+      nativeId: resumeValue,
+      providerId: 'claude-code-jsonl',
+      path: '/h/copied.jsonl',
+      sizeBytes: 10,
+    })
+    await store.conversations.mirror.setMirrorCursor(MACHINE, resumeValue, 0, 10, at(3))
+    const { writer } = recordTestWriter(store, { kinds: ['session'] })
+    const service = new ChatHistoryService({ store, files, now: () => NOW, writer })
+    const none = async (sessionId: SessionId) =>
+      await service.result(MACHINE, {
+        type: 'chatHistoryResult',
+        requestId: 'r',
+        sessionId,
+        state: 'none',
+      })
+    const job = async () =>
+      await store.database.jobs.get(store.workspaceId, 'chat.history-from-copy', '')
+    await store.database.jobs.cancel(store.workspaceId, 'chat.history-from-copy')
+
+    await none(bare)
+    expect(await job()).toBeUndefined()
+    await none(copied)
+    const scheduled = await job()
+    expect(scheduled).toMatchObject({ payloadJson: null, parkedAt: null })
+    expect(scheduled?.dueAt ?? 0).toBeGreaterThan(Date.now())
+    // Said again, it changes no row and schedules nothing.
+    await store.database.jobs.cancel(store.workspaceId, 'chat.history-from-copy')
+    await none(copied)
+    expect(await job()).toBeUndefined()
+  })
+
   it('keeps asking for a session whose history fails, says why, and takes that back (POD-9195)', async () => {
     const { store, files } = await fixture()
     const s = await session(store, 's', 1)
