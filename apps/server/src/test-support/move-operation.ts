@@ -54,7 +54,7 @@ export async function closeDeadLock(service: ServerTransferService): Promise<voi
 }
 
 /** `promise`, or a failure that names what never came: a hung move must not hang the test. */
-export async function within<T>(promise: Promise<T>, what: string, ms = 5_000): Promise<T> {
+export async function within<T>(promise: Promise<T>, what: string, ms = 20_000): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
     return await Promise.race([

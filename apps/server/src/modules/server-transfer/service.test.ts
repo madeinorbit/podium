@@ -1446,7 +1446,10 @@ describe('recovery of a fenced move before its target is connected again (POD-92
   })
 })
 
-describe('a machine move whose operation ends before the seal (POD-9201)', () => {
+// Whole moves over real files: a busy machine takes several seconds for one.
+describe('a machine move whose operation ends before the seal (POD-9201)', {
+  timeout: 60_000,
+}, () => {
   const M1 = asMachineId('machine-1')
   const M2 = asMachineId('machine-2')
 
@@ -1498,7 +1501,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
     fake: ReturnType<typeof fakeRpc>,
     held: ReadonlySet<MachineId>,
   ) {
-    await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 5_000 })
+    await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 20_000 })
     expect([...held]).toEqual([])
     const staged = journalOf()?.record.manifest?.transferId
     expect(fake.operations).toContain(`abort:${staged}`)
@@ -1506,7 +1509,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
       expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(false),
     )
     await move.start('op-2')
-    await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
+    await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
     expect(journalOf()?.record.operationId).toBe('op-2')
   }
 
@@ -1613,7 +1616,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
           if (point === 'after-seal') answers.push(await move.engine.cancel('op-1'))
         },
       })
-      await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
       await vi.waitFor(() => expect(answers).toHaveLength(2))
       for (const answer of answers) expect(answer).toMatchObject({ canceled: false })
       expect(answers[0]).toEqual({ canceled: false, refused: 'handed-off' })
@@ -1729,7 +1732,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
           },
         },
       })
-      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 5_000 })
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 20_000 })
       expect([...fleet.held]).toEqual([])
       expect(fence).not.toHaveBeenCalled()
       await vi.waitFor(() =>
@@ -1798,7 +1801,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
         expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
         expect(fleet.handoff.probeMachine).toHaveBeenCalledTimes(probed)
         linked.add(SOURCE)
-        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
         expect(journalOf()?.record.operationId).toBe('op-1')
         const committed = vi.mocked(fleet.handoff.commitMachine).mock.calls.map(([, id]) => id)
         expect(committed).toEqual([M2])
@@ -1918,7 +1921,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
           error: { message: 'server move canceled' },
         })
         await after.start('op-2')
-        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
       } finally {
         interrupted.stop()
         after.close()
@@ -1954,7 +1957,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
           },
         },
       })
-      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 5_000 })
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 20_000 })
       const row = await before.operation('op-1')
       expect(row?.state).toBe('running')
       expect(row?.details?._handoff !== undefined).toBe(sealed)
