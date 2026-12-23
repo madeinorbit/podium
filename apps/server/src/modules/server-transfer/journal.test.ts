@@ -277,6 +277,10 @@ describe('the journal and the lock at a start (POD-9201)', () => {
       await dead.acquire()
       const holder = JSON.parse(await readFile(path, 'utf8')) as { startTime: string }
       await expect(new TransferLock(path).acquire()).rejects.toMatchObject({ code: 'CONFLICT' })
+      // The system closes a dead process's files; the lock file stays.
+      const held = dead as unknown as { handle?: { close(): Promise<void> } }
+      await held.handle?.close()
+      held.handle = undefined
       // The same pid, started at another time: a restarted container's first processes.
       await writeFile(path, JSON.stringify({ ...holder, startTime: '1' }))
       const next = new TransferLock(path)
