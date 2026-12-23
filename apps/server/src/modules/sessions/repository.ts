@@ -190,6 +190,9 @@ export interface SessionRepositoryPorts {
 /** At most this many own session changes wait for the follower (`SessionRepository.ownChanges`). */
 const OWN_CHANGES_LIMIT = 4096
 
+/** The boot load lets due timers run after this much work without a break. */
+const LOAD_SLICE_MS = 25
+
 /** What the follower's install found for one resident session (`SessionRepository.followRows`). */
 export interface FollowedSession {
   readonly session: Session
@@ -1586,7 +1589,14 @@ export class SessionRepository {
     const offers = await this.store.sessions.offersOf(ids)
     let rowReadMs = 0
     let installMs = 0
+    let slice = performance.now()
     for (const r of storedRows) {
+      // SQLite reads hold the event loop. On a cold disk this loop took 34 s in one piece, and
+      // the supervisor kills a process that sends no heartbeat for 30 s.
+      if (performance.now() - slice >= LOAD_SLICE_MS) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0))
+        slice = performance.now()
+      }
       let rowStarted = performance.now()
       const session = await this.sessionFromStoredRow(r)
       rowReadMs += performance.now() - rowStarted

@@ -210,7 +210,9 @@ export interface WorkspaceHostOptions<C extends Hosted> {
   /**
    * How long one acquire waits for a load (queued or running) or a close in progress before it
    * is refused `workspace_loading`. Internal `'live'` holds wait for the data load to finish,
-   * even when a caller of the live load gave up. Absent: as long as it takes.
+   * even when a caller of the live load gave up. `'permanent'` holds are the process's own
+   * start: they wait too, because a refusal would end the process and start the load over.
+   * Absent: as long as it takes.
    */
   loadWaitMs?: number
   /** At most this many workspaces in the host, `permanent` ones not counted. Absent: no limit. */
@@ -334,7 +336,7 @@ export class WorkspaceHost<C extends Hosted> {
   private async acquireOnce(id: WorkspaceId, why: HoldReason): Promise<WorkspaceHold<C>> {
     // ONE WAIT PER ACQUIRE (POD-8093): the load, a close in progress, or both, together.
     const deadline =
-      why === 'live' || this.loadWaitMs === undefined
+      why === 'live' || why === 'permanent' || this.loadWaitMs === undefined
         ? undefined
         : this.clock.now() + this.loadWaitMs
     for (;;) {
