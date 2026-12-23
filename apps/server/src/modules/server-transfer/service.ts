@@ -159,7 +159,10 @@ function classified(
 
 /** An explicit source cancellation is definite; other pre-fence failures may be retried. */
 function abortReasonOf(detail: { code: string; message?: string }): string {
-  if (detail.code === TRANSFER_FAILURE_CODES.INTERNAL && detail.message === 'server move canceled')
+  if (
+    detail.code === TRANSFER_FAILURE_CODES.INTERNAL &&
+    detail.message === MOVE_END_MESSAGE.canceled
+  )
     return 'canceled'
   return detail.code
 }
@@ -244,8 +247,35 @@ export interface ServerTransferHooks {
     record: TransferRecord,
   ) => void
   beforeFence?: (record: TransferRecord) => void | Promise<void>
-  canceled?: () => boolean
+  /**
+   * Why the move must stop before its seal, once it must. Asked between steps. Never set once
+   * the seal is durable: from there only the move itself ends the move.
+   */
+  ended?: () => Exclude<MoveEnd, 'stopped'> | undefined
   crash?: (point: ServerTransferCrashPoint) => void | Promise<void>
+}
+
+/**
+ * What ended a move before its seal: a person canceled it, its operation ended otherwise (a
+ * failed step, a missed deadline), or this server stopped. Only a cancel tells the target it is
+ * final (`abortReasonOf`): a hosted target keeps the waiting grant and what was copied for a
+ * retry after any other end.
+ */
+export type MoveEnd = 'canceled' | 'ended' | 'stopped'
+
+const MOVE_END_MESSAGE: Record<MoveEnd, string> = {
+  canceled: 'server move canceled',
+  ended: 'the server move ended before this server was paused',
+  stopped: 'this server stopped before the move paused it',
+}
+
+export function moveEnded(how: MoveEnd): ServerTransferError {
+  return fail(TRANSFER_FAILURE_CODES.INTERNAL, MOVE_END_MESSAGE[how])
+}
+
+function checkRunning(hooks: ServerTransferHooks): void {
+  const how = hooks.ended?.()
+  if (how) throw moveEnded(how)
 }
 
 /** Raised by a refused promote: the commit never began, so the move aborts. */
@@ -381,15 +411,13 @@ export class ServerTransferService {
         await hooks.crash?.(`step:${step}`)
       },
       progress: (bytesCopied, totalBytes, partsSent) => {
-        if (hooks.canceled?.()) {
-          throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-        }
+        checkRunning(hooks)
         update({ phase: 'copying', bytesCopied, totalBytes, partsSent })
       },
       reauthorize: async (phase: ServerTransferApplyPhase) => {
         await authorization.reauthorize(phase)
       },
-      canceled: () => hooks.canceled?.() === true,
+      checkRunning: () => checkRunning(hooks),
     }
   }
 
@@ -603,9 +631,7 @@ export class ServerTransferService {
 
       await authorization.reauthorize('prepare')
       const targetFields = await target.preflight()
-      if (hooks.canceled?.()) {
-        throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-      }
+      checkRunning(hooks)
 
       const operationId = resumable?.record.operationId ?? hooks.operationId ?? this.uuid()
       const probeTransferId = resumable?.record.transferId ?? hooks.transferId ?? this.uuid()
@@ -666,9 +692,6 @@ export class ServerTransferService {
         }, 'server-transfer-record')
       }
       const run = this.moveRun(authorization, hooks, emitRecord)
-      const canceledCheck = () => {
-        if (hooks.canceled?.()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
-      }
       let fenceHeld = false
       try {
         if (resumable && resumable.state !== 'preparing' && target.resumeStage) {
@@ -685,7 +708,7 @@ export class ServerTransferService {
           await target.open(run)
           await run.step('stage')
           await target.stage(run)
-          canceledCheck()
+          run.checkRunning()
           this.journal.transition('staged')
           record = run.record()
           hooks.onPhase?.('stage', 'done', record)
@@ -700,15 +723,19 @@ export class ServerTransferService {
           hooks.onPhase?.('validate', 'done', record)
         }
 
-        canceledCheck()
+        // From here to the seal the operation can end while one of these waits on a machine or a
+        // key: each is asked about as soon as it answers.
+        run.checkRunning()
         await run.step('probe')
-        record = await this.prepareEndpointHandoff(run.record(), target)
+        record = await this.prepareEndpointHandoff(run.record(), target, run.checkRunning)
         // Only a machine imports the installation's claim hashes. Hosted users sign in there.
         if (record.targetMachineId) {
           await this.deps.endpointHandoff?.prepareClientRelocations(record.operationId)
+          run.checkRunning()
         }
         // So is every secret sealed: an upgraded database may hold one the job has not reached.
         await this.deps.sealSecrets?.()
+        run.checkRunning()
         await authorization.reauthorize('fence')
         await hooks.beforeFence?.(run.record())
         await hooks.crash?.('after-seal')
@@ -731,7 +758,7 @@ export class ServerTransferService {
         await run.step('final-validate')
         await target.finalValidate(run)
 
-        record = await this.prepareEndpointHandoff(run.record(), target)
+        record = await this.prepareEndpointHandoff(run.record(), target, run.checkRunning)
 
         await authorization.reauthorize('commit')
         await target.assertReady()
@@ -863,6 +890,7 @@ export class ServerTransferService {
   private async prepareEndpointHandoff(
     record: TransferRecord,
     target: MoveTarget,
+    checkRunning: () => void,
   ): Promise<TransferRecord> {
     const endpoint = this.deps.endpointHandoff
     if (!endpoint) return record
@@ -888,6 +916,8 @@ export class ServerTransferService {
     record = { ...record, offlineMachineIds }
     this.journal.updateRecord(record)
     for (const machineId of required) {
+      // The journal names every machine held so far, so the abort resumes them.
+      checkRunning()
       let result: { ok: boolean; error?: string }
       try {
         result = await endpoint.probeMachine(request, machineId)
@@ -909,6 +939,7 @@ export class ServerTransferService {
       record = { ...record, quiescedMachineIds: [...quiesced] }
       this.journal.updateRecord(record)
     }
+    checkRunning()
     return record
   }
 

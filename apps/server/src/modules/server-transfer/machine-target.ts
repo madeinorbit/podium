@@ -558,7 +558,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
               'the import at the target did not finish',
             )
           }
-          if (run.canceled()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+          run.checkRunning()
           await sleep(pollMs)
           continue
         }

@@ -1448,7 +1448,9 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
     expect([...held]).toEqual([])
     const staged = journalOf()?.record.manifest?.transferId
     expect(fake.operations).toContain(`abort:${staged}`)
-    await vi.waitFor(() => expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(false))
+    await vi.waitFor(() =>
+      expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(false),
+    )
     await move.start('op-2')
     await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 5_000 })
     expect(journalOf()?.record.operationId).toBe('op-2')
@@ -1676,7 +1678,9 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
       await vi.waitFor(() => expect(journalOf()?.state).toBe('aborted'), { timeout: 5_000 })
       expect([...fleet.held]).toEqual([])
       expect(fence).not.toHaveBeenCalled()
-      await vi.waitFor(() => expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(false))
+      await vi.waitFor(() =>
+        expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(false),
+      )
     } finally {
       move.close()
     }

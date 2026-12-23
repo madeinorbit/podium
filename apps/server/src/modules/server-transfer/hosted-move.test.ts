@@ -834,7 +834,9 @@ describe('server move to Podium Cloud', () => {
       if (init.method === 'PUT' && new URL(url).pathname.includes('/transcripts/')) canceled = true
       return response
     })
-    const outcome = await r.service().transfer(r.input, allow, { canceled: () => canceled })
+    const outcome = await r.service().transfer(r.input, allow, {
+      ended: () => (canceled ? 'canceled' : undefined),
+    })
     expect(outcome).toMatchObject({
       ok: false,
       state: 'aborted',

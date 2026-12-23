@@ -3,9 +3,15 @@ import { createLogger, describeError } from '@podium/logger'
 import type { MachineId } from '@podium/model'
 import type { Operation as ProtocolOperation, ServerBindHost } from '@podium/protocol'
 import type { OperationEngine } from '../operations/engine'
-import { ADOPTION_DEFERRED, type OperationKindDefinition } from '../operations/kinds'
+import {
+  ADOPTION_DEFERRED,
+  type OperationKindDefinition,
+  type StepOutcome,
+} from '../operations/kinds'
 import { LIFECYCLE_EXCLUSION_GROUP } from '../operations/lifecycle'
 import {
+  type MoveEnd,
+  moveEnded,
   type ServerTransferCrashPoint,
   ServerTransferError,
   type ServerTransferService,
@@ -74,11 +80,25 @@ interface Deferred<T> {
 
 interface ServerMoveRun {
   promise: Promise<ServerTransferOutcome>
+  /** The move reached its seal: its final record, for the fence step to write. */
   sealReady: Deferred<TransferRecord>
-  continueAfterSeal: Deferred<void>
+  /** What {@link settleSeal} decided, for the move that waits at its seal. */
+  settled: Deferred<'sealed' | MoveEnd>
+  seal: 'open' | 'sealed' | MoveEnd
   currentPhase: MovePhase
-  canceled: boolean
-  sealed: boolean
+}
+
+/**
+ * THE SEAL OR THE OPERATION'S END, WHICHEVER COMES FIRST (POD-9201). The move waits at its seal
+ * for the fence step, and an operation that ended never runs that step. So everything that ends
+ * the operation settles this too, and the first answer stands: an end before the seal aborts the
+ * move the normal way, and after the seal no end reaches it.
+ */
+function settleSeal(run: ServerMoveRun, as: 'sealed' | MoveEnd): boolean {
+  if (run.seal !== 'open') return false
+  run.seal = as
+  run.settled.resolve(as)
+  return true
 }
 
 /** Test-only evidence injected at the durable journal boundary, before target acknowledgement. */
@@ -419,16 +439,18 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
   if (context.run) return context.run
 
   const sealReady = deferred<TransferRecord>()
-  const continueAfterSeal = deferred<void>()
+  const settled = deferred<'sealed' | MoveEnd>()
   const run: ServerMoveRun = {
     promise: Promise.resolve(undefined as never),
     sealReady,
-    continueAfterSeal,
+    settled,
+    seal: 'open',
     currentPhase: 'preflight',
-    canceled: false,
-    sealed: false,
   }
   context.run = run
+  // A failed step, a missed deadline, a stopped engine. A cancel settles it itself: its cleanup
+  // waits for the move, before the operation ends (`onCancel`).
+  const unwatch = context.engine.onEnded(operation.id, (how) => void settleSeal(run, how))
 
   const recordDetails = async (record: TransferRecord) => {
     await context.engine.recordDetails(operation.id, transferDetails(record))
@@ -436,7 +458,7 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
   const reportDetailsFailure = (err: unknown): void => {
     // Once handed off, this source no longer owns progress reporting. As with
     // shutdown, a late background callback must not produce stale warnings.
-    if (run.sealed) return
+    if (run.seal === 'sealed') return
     log.warn('server move detail write failed', {
       operationId: operation.id,
       transferId: context.transferId,
@@ -446,7 +468,9 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
   run.promise = context.service.transfer(context.input, context.authorization, {
     operationId: operation.id,
     transferId: context.transferId,
-    canceled: () => run.canceled,
+    // A stopping server ends only the wait at the seal: a move it interrupts earlier stays in
+    // the journal for the next start to resume.
+    ended: () => (run.seal === 'canceled' || run.seal === 'ended' ? run.seal : undefined),
     ...(context.crash ? { crash: context.crash } : {}),
     // AWAITED, not fired and forgotten [POD-3820]. Both calls are store writes;
     // the `void`-typed hook let them be dropped, which is the shape POD-3802
@@ -495,15 +519,17 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
       })
     },
     beforeFence: async (record) => {
-      // Supply the final record to the chain owner. The service still waits for
-      // continueAfterSeal, which is released only after durable details and seal.
+      // Supply the final record to the chain owner. The service still waits for the seal,
+      // settled only after durable details and seal, or once it can no longer come.
       sealReady.resolve(record)
-      await continueAfterSeal.promise
+      const how = await settled.promise
+      if (how !== 'sealed') throw moveEnded(how)
     },
   })
+  void run.promise.then(unwatch, unwatch)
   void run.promise.then(
     (outcome) => {
-      if (outcome.state !== 'aborted' || run.sealed) return
+      if (outcome.state !== 'aborted' || run.seal === 'sealed') return
       void context.engine.recordProgress(operation.id, run.currentPhase, {
         state: 'failed',
         error: outcome.error ?? {
@@ -513,7 +539,7 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
       })
     },
     (error) => {
-      if (run.sealed) return
+      if (run.seal === 'sealed') return
       void context.engine.recordProgress(operation.id, run.currentPhase, {
         state: 'failed',
         error: {
@@ -524,6 +550,17 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
     },
   )
   return run
+}
+
+/** The failed step of a move that stopped before it was promoted, with the move's own reason. */
+function failedOutcome(outcome: ServerTransferOutcome): StepOutcome {
+  return {
+    state: 'failed',
+    error: outcome.error ?? {
+      code: TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED,
+      message: 'The server move stopped before promotion.',
+    },
+  }
 }
 
 export function serverMoveOperationKind(
@@ -601,7 +638,13 @@ export function serverMoveOperationKind(
               error: { code: 'boot-recovery', message: 'The move cutover context was lost.' },
             }
           }
-          const record = await run.sealReady.promise
+          // A move that stops before its seal never gets here: its own reason ends this step.
+          const reached = await Promise.race([
+            run.sealReady.promise.then((record) => ({ record })),
+            run.promise.then((outcome) => ({ record: undefined, outcome })),
+          ])
+          if (!reached.record) return failedOutcome(reached.outcome)
+          const record = reached.record
           // Only this runner owns the chain. beforeFence is a background service
           // callback and can arrive before or during this runner; queueing its
           // write there makes this runner wait for work queued behind itself.
@@ -625,8 +668,10 @@ export function serverMoveOperationKind(
               },
             },
           })
-          run.sealed = true
-          run.continueAfterSeal.resolve()
+          // Only a stopping engine can be ahead of a seal that was written: the runner holds the
+          // operation's chain, so no cancel runs, and no deadline counts while it seals.
+          // The move then aborts, and the next start reads that from its journal.
+          if (!settleSeal(run, 'sealed')) return failedOutcome(await run.promise)
 
           let outcome: ServerTransferOutcome
           try {
@@ -653,13 +698,7 @@ export function serverMoveOperationKind(
             const journalState = context.service.status()?.state
             if (journalState !== 'aborted') return { state: 'handed-off' }
             context.engine.reclaimHandoff(operation.id)
-            return {
-              state: 'failed',
-              error: outcome.error ?? {
-                code: TRANSFER_FAILURE_CODES.SNAPSHOT_FAILED,
-                message: 'The server move stopped before promotion.',
-              },
-            }
+            return failedOutcome(outcome)
           }
           return { state: 'handed-off' }
         },
@@ -683,7 +722,7 @@ export function serverMoveOperationKind(
     onCancel: async ({ context }) => {
       const run = context.run
       if (!run) return { cleanup: 'complete' }
-      run.canceled = true
+      settleSeal(run, 'canceled')
       try {
         const outcome = await run.promise
         if (outcome.cleanup?.result === 'pending') {

@@ -203,7 +203,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
       pause: () => deps.mirror.pause(),
       request: async (send) => {
         for (;;) {
-          if (run.canceled()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+          run.checkRunning()
           try {
             return await retryUnreachable(send)
           } catch (error) {
@@ -237,7 +237,7 @@ export function hostedTarget(deps: HostedTargetDeps, input: HostedTargetInput): 
     const stop = new AbortController()
     const checkStopped = () => {
       stop.signal.throwIfAborted()
-      if (run.canceled()) throw fail(TRANSFER_FAILURE_CODES.INTERNAL, 'server move canceled')
+      run.checkRunning()
     }
 
     // One lost connection can affect the whole window. A status request lists the spool,

@@ -325,7 +325,7 @@ describe('operation cancellation cleanup', () => {
     const { registry, engine } = harness()
     registry.register(kind({ runners: { first: runner(blocks, true), second: runner(done) } }))
     const heard: string[] = []
-    const watch = (id: string) => engine.onEnded(id, () => heard.push(id))
+    const watch = (id: string) => engine.onEnded(id, (how) => heard.push(`${id} ${how}`))
 
     await engine.start('test')
     watch('op_1')
@@ -334,21 +334,21 @@ describe('operation cancellation cleanup', () => {
     await engine.whenSettled('op_1')
     expect(heard).toEqual([])
     await engine.cancel('op_1')
-    expect(heard).toEqual(['op_1'])
+    expect(heard).toEqual(['op_1 ended'])
 
     await engine.start('test')
     watch('op_2')
     await engine.whenSettled('op_2')
     await engine.recordProgress('op_2', 'first', { state: 'failed', error: { code: 'x' } })
-    expect(heard).toEqual(['op_1', 'op_2'])
+    expect(heard).toEqual(['op_1 ended', 'op_2 ended'])
 
     await engine.start('test')
     watch('op_3')
     await engine.whenSettled('op_3')
     engine.stop()
-    expect(heard).toEqual(['op_1', 'op_2', 'op_3'])
+    expect(heard).toEqual(['op_1 ended', 'op_2 ended', 'op_3 stopped'])
     // Asked after the stop: answered at once, or a late asker waits for ever.
     watch('op_4')
-    expect(heard).toEqual(['op_1', 'op_2', 'op_3', 'op_4'])
+    expect(heard.at(-1)).toBe('op_4 stopped')
   })
 })
