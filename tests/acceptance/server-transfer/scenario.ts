@@ -6,7 +6,20 @@ import { resolveLive } from '@podium/runtime/workspace-target'
 import { createTRPCClient, httpBatchLink } from '@trpc/client'
 import type { AppRouter } from '../../../apps/server/src/router'
 
-type Scenario = 'g1' | 'g2' | 'g3' | 'g4a' | 'g4b' | 'g5' | 'g6' | 'g7' | 'g8' | 'g9' | 'g10'
+type Scenario =
+  | 'g1'
+  | 'g2'
+  | 'g3'
+  | 'g4a'
+  | 'g4b'
+  | 'g5'
+  | 'g6'
+  | 'g7'
+  | 'g8'
+  | 'g9'
+  | 'g10'
+  | 'g11'
+  | 'g12'
 
 interface MachineEvidence {
   primaryExited: boolean
@@ -30,7 +43,9 @@ interface MachineEvidence {
 const scenario = process.env.PODIUM_TRANSFER_SCENARIO as Scenario | undefined
 if (
   !scenario ||
-  !['g1', 'g2', 'g3', 'g4a', 'g4b', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10'].includes(scenario)
+  !['g1', 'g2', 'g3', 'g4a', 'g4b', 'g5', 'g6', 'g7', 'g8', 'g9', 'g10', 'g11', 'g12'].includes(
+    scenario,
+  )
 ) {
   throw new Error(`unknown PODIUM_TRANSFER_SCENARIO: ${scenario ?? '(missing)'}`)
 }
@@ -804,6 +819,41 @@ async function restartRecoveryCase(
   }
 }
 
+/**
+ * G11 and G12 (POD-9201): the source stops before its fence, and the same move goes on once its
+ * machines are back. G11 restarts the whole server while the target prepares the copy; G12 kills
+ * the server's machine process alone, after the validation.
+ */
+async function resumeCase(
+  source: ReturnType<typeof api>,
+  targetMachine: Awaited<ReturnType<typeof pairFleet>>,
+): Promise<Record<string, unknown>> {
+  await createLiveFixture(source)
+  const started = await source.machines.moveServer.mutate({
+    targetMachineId: targetMachine.id,
+    publicUrl: targetUrl,
+    bindHost: '0.0.0.0',
+    confirmation: 'TRANSFER SERVER',
+  })
+  assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
+  const stopped = scenario === 'g11' ? 'reservation-held' : 'source-fault-once'
+  await eventually(
+    () => existsSync(`/coord/${stopped}`),
+    Boolean,
+    'the point where the source stops',
+  )
+  if (scenario === 'g11') {
+    writeCoord('restart-source', String(Date.now()))
+    await eventually(
+      () => existsSync('/coord/restart-source-ack'),
+      Boolean,
+      'source supervisor restart acknowledgement',
+    )
+  }
+  const done = await waitForTargetDone(started.operationId)
+  return { started, done, sourceDaemon: await waitForSourceDaemon() }
+}
+
 async function reclaimCase(
   source: ReturnType<typeof api>,
   targetMachine: Awaited<ReturnType<typeof pairFleet>>,
@@ -856,6 +906,7 @@ const result = await (async () => {
   if (scenario === 'g6') return cancelCase(source, targetMachine)
   if (scenario === 'g7') return retryCase(source, targetMachine)
   if (scenario === 'g8') return restartRecoveryCase(source, targetMachine)
+  if (scenario === 'g11' || scenario === 'g12') return resumeCase(source, targetMachine)
   return reclaimCase(source, targetMachine)
 })()
 

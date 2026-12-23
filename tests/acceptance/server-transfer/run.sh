@@ -34,7 +34,7 @@ if [[ -z "$PODIUM_RUST_VERSION" ]]; then
 fi
 export PODIUM_RUST_VERSION
 # PODIUM_TRANSFER_SCENARIOS="g1 g2" runs those scenarios only; the default is all of them.
-SCENARIOS="${PODIUM_TRANSFER_SCENARIOS:-g1 g2 g3 g4a g4b g5 g6 g7 g8 g9 g10}"
+SCENARIOS="${PODIUM_TRANSFER_SCENARIOS:-g1 g2 g3 g4a g4b g5 g6 g7 g8 g9 g10 g11 g12}"
 
 cleanup_project=""
 cleanup_scenario="g1"
@@ -52,6 +52,7 @@ for scenario in $SCENARIOS; do
   crash_point=""
   fail_point=""
   if [[ "$scenario" == "g5" ]]; then crash_point="after-promote"; fi
+  if [[ "$scenario" == "g12" ]]; then crash_point="step:probe"; fi
   if [[ "$scenario" == "g10" ]]; then fail_point="after-seal"; fi
 
   cleanup_project="${PROJECT_BASE}-${scenario}"

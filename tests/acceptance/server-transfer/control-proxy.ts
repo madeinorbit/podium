@@ -94,8 +94,13 @@ const server = Bun.serve<ProxyPeer>({
         const frame = json(raw)
         const type = frame.type
 
-        // The reservation, before the fence: the only step a cancel can still undo.
-        if (scenario === 'g6' && type === 'serverTransferPrepareRequest' && !heldReservation) {
+        // The reservation, before the fence: a cancel can still undo it (g6), and a restart
+        // resumes it (g11, which never releases it).
+        if (
+          (scenario === 'g6' || scenario === 'g11') &&
+          type === 'serverTransferPrepareRequest' &&
+          !heldReservation
+        ) {
           heldReservation = true
           mark('reservation-held')
           void waitFor('release-reservation').then(() => downstream.send(raw))
