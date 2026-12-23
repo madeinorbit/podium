@@ -48,6 +48,9 @@ const WHEEL_ACTIVE_MS = 150
 const WHEEL_BATCH = 160
 /** Unmeasured rows a reveal measures per step above its row, to centre it. */
 const REVEAL_BATCH = 16
+/** Main-thread time one step of a far jump may spend measuring rows. The
+ *  reader's view stands still meanwhile; a frame may take this much. */
+const JUMP_FILL_MS = 40
 const layoutUnits = new WeakMap<Document, number>()
 // Client rects lose subpixel precision at million-pixel document coordinates.
 // The shell has no padding/border, so its resolved CSS height is its flow size.
@@ -283,6 +286,21 @@ export function useTranscriptWindow(
   }, [keys, openRows])
   const opening = useRef(openTail)
   opening.current = openTail
+  // A far jump grows the window above its first row in one commit: those
+  // rows enter unmeasured, the gap at the head, and fill a batch per frame up
+  // to the jump's row (`podium-transcript-fill`). Rich and measured in that
+  // one commit, a thousand of them froze WebKit for most of a minute (POD-9198).
+  const jumpEntering = useRef(false)
+  const jumpAbove = useRef<Set<string> | null>(null)
+  jumpAbove.current = null
+  if (jumpEntering.current) {
+    const first = keys.findIndex((key) => {
+      const entry = entries.current.get(key)
+      return entry !== undefined && !entry.detached
+    })
+    if (first > 0) jumpAbove.current = new Set(keys.slice(0, first))
+  }
+  const fillPerRow = useRef(4)
   // The key list being rendered: rows decide in their first render whether
   // they enter above the gap, before the window has their positions.
   const rendering = useRef(keys)
@@ -313,6 +331,7 @@ export function useTranscriptWindow(
   const entersAboveGap = useCallback(
     (key: string, detached = false) => {
       if (detached) return false
+      if (jumpAbove.current?.has(key) && !entries.current.has(key)) return true
       const below = belowGap(rendering.current)
       return below !== null && !below.has(key)
     },
@@ -781,6 +800,8 @@ export function useTranscriptWindow(
     }
     ordered.current = keys
     promptsChanged.current = true
+    // A jump's rows enter with the next key list, whatever it brings.
+    jumpEntering.current = false
     // Before anything is measured or switched: the gap is the head.
     holdAboveGap()
     // A presentation change (compact, expanded runs, collapsed context, the
@@ -893,6 +914,45 @@ export function useTranscriptWindow(
         }
       })
     }
+    // A far jump's step: measure the gap from its bottom toward the jump's
+    // row, as many rows as fit JUMP_FILL_MS, and a viewport above it so it can
+    // be centred. The event is cancelled while there is more to do; the jump
+    // dispatches it once per frame until it is not, then lands.
+    const fill = (event: Event) => {
+      const shell = (event.target as HTMLElement).closest<HTMLElement>('[data-transcript-row]')
+      const entry = shell ? entries.current.get(shell.dataset.transcriptRow!) : undefined
+      if (!entry) {
+        // The row has not registered yet: the commit that brings it is coming.
+        event.preventDefault()
+        return
+      }
+      const pending = pendingRows()
+      let need = 0
+      if (entry.deferred && !entry.mounted) {
+        const at = pending.indexOf(entry.key)
+        need = at < 0 ? 0 : pending.length - at
+      } else if (pending.length) {
+        const room =
+          entry.node.getBoundingClientRect().top -
+          scroll.getBoundingClientRect().top +
+          scroll.scrollTop
+        if (room < scroll.clientHeight) need = REVEAL_BATCH
+      }
+      if (!need) return
+      const count = Math.max(
+        1,
+        Math.min(need, Math.floor(JUMP_FILL_MS / Math.max(0.25, fillPerRow.current))),
+      )
+      const started = performance.now()
+      flushSync(() => {
+        fillFromBottom(count)
+      })
+      fillPerRow.current = fillPerRow.current * 0.5 + ((performance.now() - started) / count) * 0.5
+      event.preventDefault()
+    }
+    const jumpEnter = () => {
+      jumpEntering.current = true
+    }
     const resize = new ResizeObserver(update)
     resize.observe(scroll)
     // A width change rewraps every row. Mounting all loaded rows to measure
@@ -965,6 +1025,8 @@ export function useTranscriptWindow(
     document.addEventListener('copy', copy, true)
     scroll.addEventListener('scroll', update, { passive: true })
     scroll.addEventListener('podium-transcript-reveal', reveal)
+    scroll.addEventListener('podium-transcript-fill', fill)
+    scroll.addEventListener('podium-transcript-jump-enter', jumpEnter)
     const wheel = () => {
       lastWheel.current = performance.now()
     }
@@ -988,6 +1050,8 @@ export function useTranscriptWindow(
       document.removeEventListener('copy', copy, true)
       scroll.removeEventListener('scroll', update)
       scroll.removeEventListener('podium-transcript-reveal', reveal)
+      scroll.removeEventListener('podium-transcript-fill', fill)
+      scroll.removeEventListener('podium-transcript-jump-enter', jumpEnter)
       scroll.removeEventListener('wheel', wheel)
       scroll.removeEventListener('load', loaded, true)
       document.removeEventListener('selectionchange', update)

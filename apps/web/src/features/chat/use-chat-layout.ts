@@ -56,6 +56,10 @@ export interface ChatSurface {
   openFile: (sessionId: SessionId, path: string) => void
 }
 
+/** Frames a far jump may take to measure its way to its row before it lands
+ *  where it is. */
+const JUMP_STEPS = 3600
+
 export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
   const { conversation, sessionId, active, compact } = opts
   const { trpc, openFile, httpOrigin } = {
@@ -213,18 +217,76 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     },
     [view, conversation, answerSession, sessionId, scroll.pinToBottom],
   )
-  /** Land on a row that may lie above the render window: the window loads down
-   *  to `boundary` first and `land` runs the next frame. One path for a Find
-   *  result and the shelf's prompt (POD-9198). Returns a cancel when deferred. */
+  /** Land on a row that may lie above the render window: the window loads
+   *  down to `boundary` first, then `land` runs once. One path for a Find
+   *  result and the shelf's prompt (POD-9198). `row` is the row to measure up
+   *  to, the boundary unless given. Returns a cancel when deferred.
+   *
+   *  The rows it brings above the window enter unmeasured, and a step per
+   *  frame measures them from the bottom of the gap up to the row while the
+   *  reader's view stands still: one commit of a thousand rich rows, each
+   *  measured, took seconds on Chromium and most of a minute on WebKit.
+   *  Wheel, touch or a scrolling key from the reader cancels it. */
   const landFrom = useCallback(
-    (boundary: number, land: () => void): (() => void) | undefined => {
-      if (boundary < presentation.renderStart) {
+    (
+      boundary: number,
+      land: () => void,
+      row: () => number = () => boundary,
+    ): (() => void) | undefined => {
+      const scroller = scrollerRef.current
+      if (boundary >= presentation.renderStart) {
+        land()
+        return undefined
+      }
+      if (!scroller) {
         presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
         const frame = requestAnimationFrame(land)
         return () => cancelAnimationFrame(frame)
       }
-      land()
-      return undefined
+      scroller.dispatchEvent(new Event('podium-transcript-jump-enter'))
+      presentation.setRenderCount(presentation.rowCount - boundary + RENDER_WINDOW)
+      let frame: number | null = null
+      let steps = 0
+      // Until the commit brings the row in flow, then while a step measured rows.
+      const more = () => {
+        if (presentation.renderStart > boundary) return true
+        const node = scroller.querySelector<HTMLElement>(
+          `[data-transcript-row][data-transcript-index="${row()}"]:not([data-transcript-detached])`,
+        )
+        return (
+          !node ||
+          !node.dispatchEvent(
+            new Event('podium-transcript-fill', { bubbles: true, cancelable: true }),
+          )
+        )
+      }
+      const doc = scroller.ownerDocument
+      const stop = () => {
+        if (frame !== null) cancelAnimationFrame(frame)
+        frame = null
+        scroller.removeEventListener('wheel', stop, true)
+        scroller.removeEventListener('touchstart', stop, true)
+        doc.removeEventListener('keydown', key, true)
+      }
+      // Typing in Find or the composer is not the reader scrolling.
+      const key = (event: KeyboardEvent) => {
+        const target = event.target as HTMLElement | null
+        if (!target?.closest('input, textarea, [contenteditable="true"]')) stop()
+      }
+      const step = () => {
+        frame = null
+        if (more() && ++steps < JUMP_STEPS) {
+          frame = requestAnimationFrame(step)
+          return
+        }
+        stop()
+        land()
+      }
+      scroller.addEventListener('wheel', stop, { capture: true, passive: true })
+      scroller.addEventListener('touchstart', stop, { capture: true, passive: true })
+      doc.addEventListener('keydown', key, true)
+      frame = requestAnimationFrame(step)
+      return stop
     },
     [presentation],
   )
@@ -236,11 +298,9 @@ export function useChatLayout(opts: UseChatLayoutOptions): ChatSurface {
     // Materialize the turn owner, then land on the selected member. Several
     // commands share one row address; cursor moves within that row still scroll.
     const boundary = presentation.turnBoundaryAt(activeRow)
-    const land = () => {
-      const owner = presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
-      scroll.scrollToBlock(owner, { memberKey: activeMatchKey })
-    }
-    return landFrom(boundary, land)
+    const owner = () => presentation.turnFolds.byMember.get(activeRow)?.start ?? activeRow
+    const land = () => scroll.scrollToBlock(owner(), { memberKey: activeMatchKey })
+    return landFrom(boundary, land, owner)
   }, [activeRow, activeMatch, activeMatchKey, presentation, scroll.scrollToBlock, landFrom])
   // The queued landing belongs to this session's feed: a new jump, another
   // session or an unmount cancels it.

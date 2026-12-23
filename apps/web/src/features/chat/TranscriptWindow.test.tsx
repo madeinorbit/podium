@@ -9,9 +9,9 @@ let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
 let observers: ResizeObserverCallback[] = []
 let currentWindow: ReturnType<typeof useTranscriptWindow>
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', open = 0, duplicate, ghost, images = false, head = false, detach = false, promptAt }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean; promptAt?: number }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', open = 0, duplicate, ghost, images = false, head = false, detach = false, promptAt, from = 0 }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean; promptAt?: number; from?: number }) {
   const scroll = useRef<HTMLDivElement | null>(null)
-  const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
+  const keys = useMemo(() => Array.from({ length: count - from }, (_, index) => `row-${from + index}`), [count, from])
   // A second row under an existing key, as the feed's preview seed is while its
   // item has already landed on the transcript (POD-9066). A ghost is a key the
   // window is given before any row registers under it.
@@ -28,7 +28,7 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', bou
   return <div ref={scroll} data-scroller>
     {/* A row that enters above every other: the pinned prompt, an older page. */}
     {head && row('row--1', -1)}
-    {keys.map((key, index) => row(key, index))}
+    {keys.map((key, index) => row(key, from + index))}
     {duplicate !== undefined && row(`row-${duplicate}`, count, 'duplicate')}
   </div>
 }
@@ -650,6 +650,45 @@ it('measures a viewport of the gap above a revealed row, so the jump centres it 
   expect(measured.length).toBeGreaterThanOrEqual(5)
   expect(measured.length).toBeLessThan(40)
   expect(gapIsHead()).toBe(true)
+})
+
+it('lets the rows a far jump brings above the window enter unmeasured, then measures them a step at a time up to its row (POD-9198)', () => {
+  top = 100 * 80 - 400
+  act(() => root.render(<Fixture key="far" count={100} from={80} />))
+  expect(rich(99)).not.toBeNull()
+  const scroller = host.querySelector('[data-scroller]')!
+  act(() => {
+    scroller.dispatchEvent(new Event('podium-transcript-jump-enter'))
+  })
+  act(() => root.render(<Fixture key="far" count={100} from={0} />))
+  paint()
+  // One commit brought 80 rows: none of them rendered rich or measured.
+  for (const index of [0, 10, 40, 79]) {
+    expect(rich(index)).toBeNull()
+    expect(shell(index).style.height).toBe('0px')
+  }
+  expect(gapIsHead()).toBe(true)
+  const step = () => {
+    let more = false
+    act(() => {
+      more = !shell(10).dispatchEvent(new Event('podium-transcript-fill', { bubbles: true, cancelable: true }))
+    })
+    paint()
+    return more
+  }
+  let steps = 0
+  while (step() && steps < 100) {
+    steps += 1
+    expect(gapIsHead()).toBe(true)
+  }
+  // More than one step: the jump spread the work over frames.
+  expect(steps).toBeGreaterThan(1)
+  expect(shell(10).style.height).not.toBe('0px')
+  for (const index of [11, 40, 79]) expect(shell(index).style.height).not.toBe('0px')
+  expect(gapIsHead()).toBe(true)
+  // The next rows to enter are not part of the jump: they enter as before.
+  act(() => root.render(<Fixture key="far" count={101} from={0} />))
+  expect(rich(100)).not.toBeNull()
 })
 
 it('fills the gap above a reader the wheel moves in one batch, not row by row', () => {
