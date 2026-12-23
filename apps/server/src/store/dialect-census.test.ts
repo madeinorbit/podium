@@ -1020,7 +1020,8 @@ beforeAll(async () => {
   await reachMethodDefinitions(store, database)
   const keyed = keyedDefinitions(trackedSources(SOURCE), SOURCE)
   census = { ...keyed, ...censusOf(keyed.keyed) }
-})
+  // Reads and compiles every server source file: past the default 10 s on a busy machine.
+}, 60_000)
 
 afterAll(async () => {
   await store?.close()
