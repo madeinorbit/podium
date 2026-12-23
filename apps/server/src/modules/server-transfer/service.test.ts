@@ -1891,7 +1891,10 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
       }
     })
 
-    it('can be canceled while its target stays away', async () => {
+    it.each([
+      ['its target', SOURCE],
+      ["this server's own machine", TARGET],
+    ] as const)('can be canceled while %s stays away', async (_away, back) => {
       const fake = fakeRpc()
       const fleet = heldMachines()
       const before = await interruptedAt('step:stage', fake, fleet)
@@ -1900,9 +1903,13 @@ describe('a machine move whose operation ends before the seal (POD-9201)', () =>
         input,
         { after: before },
       )
-      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set([back]) })
       try {
         interrupted.start()
+        // It waits, with no step running that a deadline could fail.
+        await new Promise((resolve) => setTimeout(resolve, 150))
+        expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
+        expect(journalOf()?.state).toBe('preparing')
         expect(await within(after.engine.cancel('op-1'), 'the cancel')).toMatchObject({
           canceled: true,
         })
