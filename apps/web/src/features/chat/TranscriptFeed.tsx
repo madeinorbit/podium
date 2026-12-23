@@ -632,10 +632,6 @@ export interface TranscriptFeedProps {
   outcome?: SessionIssueOutcome | null
 }
 
-/** An open draws its newest rows; more join until they fill the viewport, and
- * older ones are drawn as the reader comes near them (POD-9124). */
-const OPEN_ROWS = 16
-
 export const TranscriptFeed = observer(function TranscriptFeed(
   props: TranscriptFeedProps,
 ): JSX.Element {
@@ -752,7 +748,6 @@ export const TranscriptFeed = observer(function TranscriptFeed(
     windowKeys,
     windowScroller,
     `${compact}:${expandRuns}:${collapseContext}:${stickyEnabled}`,
-    OPEN_ROWS,
   )
   const searchMatches = useMemo(() => new Set(search.matches), [search.matches])
   // Recomputed with the rows rather than on a clock: "Today" only goes stale at

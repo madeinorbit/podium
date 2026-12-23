@@ -218,13 +218,10 @@ export const HistoryReveal = observer(function HistoryReveal({
       if (ready && list.every(isPrepared)) {
         // The prepared rows' rich trees are no longer needed off-screen.
         if (shown.current.length && !st.waiting.size) setSlice([])
-        // Never prepend above an unmeasured gap. A scroll to the top could
-        // otherwise skip the deferred rows entirely and leave them at zero
-        // height between two pages. Keep preparing ahead while they fill.
-        if (st.urgent || lead < REVEAL_LEAD * viewport) {
-          if (windowing.requestBackfill()) st.urgent = false
-          else reveal(list, viewport)
-        }
+        // Never prepend above an unmeasured gap: a far jump is filling it.
+        // Keep preparing ahead; the jump lands or takes its rows away.
+        if ((st.urgent || lead < REVEAL_LEAD * viewport) && !windowing.hasGap())
+          reveal(list, viewport)
       } else if (presentation.olderMarkdownReady) scheduleSlice()
     }
     if (presentation.renderStart - bottom < FETCH_ROWS && presentation.olderAvailable)

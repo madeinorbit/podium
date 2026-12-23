@@ -9,9 +9,9 @@ let frames: FrameRequestCallback[], rowHeight = 80, width = 600, height = 400
 let observers: ResizeObserverCallback[] = []
 let currentWindow: ReturnType<typeof useTranscriptWindow>
 const rect = (y: number, height: number) => ({ top: y, bottom: y + height, height, width: 600, left: 0, right: 600, x: 0, y, toJSON() {} })
-function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', open = 0, duplicate, ghost, images = false, head = false, detach = false, promptAt }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; open?: number; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean; promptAt?: number }) {
+function Fixture({ count = 1000, operator = false, mode = '', boundary = '', boundaryAt = 600, prose = 'retained prose', duplicate, ghost, images = false, head = false, detach = false, promptAt, from = 0 }: { count?: number; operator?: boolean; mode?: string; boundary?: string; boundaryAt?: number; prose?: string; duplicate?: number; ghost?: number; images?: boolean; head?: boolean; detach?: boolean; promptAt?: number; from?: number }) {
   const scroll = useRef<HTMLDivElement | null>(null)
-  const keys = useMemo(() => Array.from({ length: count }, (_, index) => `row-${index}`), [count])
+  const keys = useMemo(() => Array.from({ length: count - from }, (_, index) => `row-${from + index}`), [count, from])
   // A second row under an existing key, as the feed's preview seed is while its
   // item has already landed on the transcript (POD-9066). A ghost is a key the
   // window is given before any row registers under it.
@@ -20,7 +20,7 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', bou
     const withHead = head ? ['row--1', ...list] : list
     return ghost === undefined ? withHead : [...withHead.slice(0, ghost), 'ghost', ...withHead.slice(ghost)]
   }, [keys, duplicate, ghost, head])
-  const windowing = useTranscriptWindow(ordered, scroll, mode, open)
+  const windowing = useTranscriptWindow(ordered, scroll, mode)
   currentWindow = windowing
   const row = (key: string, index: number, reactKey = key) => <TranscriptWindowRow key={reactKey} rowKey={key} index={index} window={windowing} geometryKey={index === boundaryAt ? boundary : undefined} detached={detach && index === 0} prompt={index === promptAt}>
     {remounted => <div data-message data-operator-prompt={operator && index === 0 ? 'true' : undefined} data-arrived={!remounted ? '' : undefined}><p>{key} {prose}</p><button aria-expanded="false">Details</button>{images && index === 1 && <img alt="" src="/sized.png" width="10" height="10" />}{images && index === 2 && <img alt="" src="/unsized.png" />}{images && index === 3 && <span data-transcript-sized=""><img alt="" src="/framed.png" /></span>}</div>}
@@ -28,7 +28,7 @@ function Fixture({ count = 1000, operator = false, mode = '', boundary = '', bou
   return <div ref={scroll} data-scroller>
     {/* A row that enters above every other: the pinned prompt, an older page. */}
     {head && row('row--1', -1)}
-    {keys.map((key, index) => row(key, index))}
+    {keys.map((key, index) => row(key, from + index))}
     {duplicate !== undefined && row(`row-${duplicate}`, count, 'duplicate')}
   </div>
 }
@@ -318,120 +318,56 @@ it('leaves app-handled Find in the buffer and releases an empty native Find on E
 const rich = (index: number) => host.querySelector(`[data-transcript-row="row-${index}"] [data-message]`)
 const shell = (index: number) => host.querySelector<HTMLElement>(`[data-transcript-row="row-${index}"]`)!
 
-it('opens with only its newest rows rich and leaves older rows unmeasured until the reader nears them', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  top = 1000 * 80 - 400 // an open lands at the tail
-  act(() => root.render(<Fixture key="open" open={16} />))
-  // One small commit: the 16 newest rows; the rest deferred out of flow.
-  expect(host.querySelectorAll('[data-message]').length).toBe(16)
+/** A far jump brought rows 0..from-1 above the window: they wait unmeasured,
+ *  the only way rows are unmeasured now (POD-9198). */
+const jumpGap = (key: string, props: Partial<Parameters<typeof Fixture>[0]> & { count: number }, from = 84) => {
+  top = props.count * 80 - 400
+  act(() => root.render(<Fixture key={key} {...props} from={from} />))
+  act(() => {
+    host.querySelector('[data-scroller]')!.dispatchEvent(new Event('podium-transcript-jump-enter'))
+  })
+  act(() => root.render(<Fixture key={key} {...props} />))
+  paint()
+}
+/** The jump's steps up to `index`, until the window says it is done. */
+const fillTo = (index: number) => {
+  for (let step = 0; step < 200; step++) {
+    let more = false
+    act(() => {
+      more = !shell(index).dispatchEvent(new Event('podium-transcript-fill', { bubbles: true, cancelable: true }))
+    })
+    paint()
+    expect(gapIsHead()).toBe(true)
+    if (!more) return
+  }
+}
+const waitingRows = () => [...host.querySelectorAll<HTMLElement>('[data-transcript-placeholder]')].filter(row => row.style.height === '0px').length
+
+it('opens with every row measured: no row waits unmeasured (POD-9198)', () => {
+  top = 1000 * 80 - 400
+  act(() => root.render(<Fixture key="open" />))
   expect(rich(999)).not.toBeNull()
-  expect(rich(984)).not.toBeNull()
-  expect(rich(983)).toBeNull()
-  expect(shell(983).style.height).toBe('0px')
-  expect(shell(983).querySelector('button')).toBeNull()
-  // Nothing grows by itself after the open: the scrollbar holds still.
-  act(() => vi.runAllTimers())
-  paint()
-  act(() => vi.runAllTimers())
-  expect(shell(983).style.height).toBe('0px')
-  expect(rich(983)).toBeNull()
-  // Coming near them draws, measures and folds them to exact shells.
-  scroll(1000 * 80 - 400 - 1600)
-  act(() => vi.runAllTimers())
-  paint()
-  expect(rich(975)).not.toBeNull()
   expect(rich(0)).toBeNull()
-  expect(shell(0).style.height).toBe('0px')
-  scroll(1000 * 80 - 400)
-  act(() => vi.runAllTimers())
-  paint()
-  expect(shell(975).style.height).toBe('80px')
-  expect(shell(975).querySelector('[hidden="until-found"]')?.textContent).toContain('row-975 retained prose')
-})
-
-it('restores the reading anchor before folding a deferred batch into shells', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  top = 18 * 80 - 400
-  act(() => root.render(<Fixture key="backfill" count={18} open={16} />))
-  scroll(2 * 80)
-  const reader = rich(2)!
-  const growing = shell(1)
-  const scroller = host.querySelector('[data-scroller]')!
-  // Simulate the nearest row growing above the reader by more than the
-  // buffer when first measured. Rects are relative to top in this fixture.
-  const style = vi.mocked(getComputedStyle).getMockImplementation()!
-  let grew = false
-  vi.mocked(getComputedStyle).mockImplementation(node => {
-    if (node === growing && !grew) {
-      grew = true
-      top -= 2000
-    }
-    return style(node)
-  })
-  const waiting: boolean[] = []
-  scroller.addEventListener('podium-transcript-layout', () => {
-    // The controller restores the anchor. History can enter only once both
-    // opening rows have heights.
-    top = 2 * 80
-    waiting.push(currentWindow.requestBackfill())
-  })
-  act(() => vi.runAllTimers())
-  expect(grew).toBe(true)
-  expect(waiting).toEqual([true, false])
-  expect(reader.isConnected).toBe(true)
-})
-
-it('fills an offscreen gap one batch at a time when the reader pages past it', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="head" count={100} open={16} />))
-  // At the head the nearest deferred row is well outside the viewport.
-  // Request the older page before the usual scroll refresh can run.
-  top = 0
-  expect(currentWindow.requestBackfill()).toBe(true)
-  act(() => vi.runOnlyPendingTimers())
-  expect(shell(83).style.height).toBe('80px')
-  expect(shell(82).style.height).toBe('0px')
+  expect(shell(0).style.height).toBe('80px')
+  expect(waitingRows()).toBe(0)
+  expect(currentWindow.hasGap()).toBe(false)
 })
 
 it('adds a deferred prompt to the offset table when it first draws', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="deferred-prompt" count={100} open={16} operator />))
+  jumpGap('deferred-prompt', { count: 100, operator: true })
   const geometry = transcriptGeometry(host.querySelector('[data-scroller]'))!
   const before = geometry.read()!
   expect(before.prompts).toEqual([])
   expect(before.height(0)).toBe(0)
-  scroll(0)
-  act(() => vi.runAllTimers())
-  paint()
+  fillTo(0)
   const after = geometry.read()!
   expect(after.prompts).toEqual([0])
   expect(after.height(0)).toBe(80)
   expect(after.top(1) - after.top(0)).toBe(80)
 })
 
-it('grows the open tail before the first paint until it fills the viewport', async () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  rowHeight = 10
-  top = 1000 * 10 - 400
-  await act(async () => root.render(<Fixture key="open" open={16} />))
-  // 800px (2 viewports) of 10px rows: rounds of 8, 16, 32 and 64 rows.
-  expect(rich(864)).not.toBeNull()
-  expect(rich(863)).toBeNull()
-  expect(shell(863).hasAttribute('data-transcript-placeholder')).toBe(true)
-})
-
-it('measures every row at once when the open has no viewport', () => {
-  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(0)
-  act(() => root.render(<Fixture key="open" open={16} />))
-  expect(host.querySelectorAll('[data-transcript-placeholder]').length).toBe(0)
-  expect(rich(0)).not.toBeNull()
-})
-
-it('gives Select All every row of an open, deferred ones included', () => {
-  top = 1000 * 80 - 400
-  act(() => root.render(<Fixture key="open" open={16} />))
+it('gives Select All every row, a jump\'s unmeasured ones included', () => {
+  jumpGap('select', { count: 1000 }, 984)
   act(() => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', ctrlKey: true, bubbles: true })))
   expect(rich(0)).not.toBeNull()
   expect(rich(500)).not.toBeNull()
@@ -566,41 +502,51 @@ const gapIsHead = () => {
 }
 
 it('keeps a row that enters above unmeasured rows unmeasured, and fills the gap from its bottom (POD-9198)', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="gap" count={100} open={16} />))
+  jumpGap('gap', { count: 100 })
   expect(gapIsHead()).toBe(true)
-  // An older page arrives: the shelf's prompt enters above the rows the open
-  // left unmeasured, and the first row's seam changes with it.
-  act(() => root.render(<Fixture key="gap" count={100} open={16} head boundaryAt={0} boundary="seam" />))
+  // An older row arrives while the jump runs: the shelf's prompt enters above
+  // the rows it left unmeasured, and the first row's seam changes with it.
+  act(() => root.render(<Fixture key="gap" count={100} head boundaryAt={0} boundary="seam" />))
   paint()
   expect(host.querySelector('[data-transcript-row="row--1"] [data-message]')).toBeNull()
   expect(shell(-1).style.height).toBe('0px')
   expect(rich(0)).toBeNull()
   expect(shell(0).style.height).toBe('0px')
   expect(gapIsHead()).toBe(true)
-  // The reader goes up: every batch fills from the bottom of the gap.
-  const waiting = () => [...host.querySelectorAll<HTMLElement>('[data-transcript-placeholder]')].filter(row => row.style.height === '0px').length
-  for (let step = 0; step < 40 && waiting() > 0; step++) {
-    scroll(0)
-    act(() => vi.runOnlyPendingTimers())
-    paint()
-    expect(gapIsHead()).toBe(true)
-  }
-  expect(waiting()).toBe(0)
-  expect(rich(-1)).not.toBeNull()
+  // Every step fills from the bottom of the gap.
+  fillTo(-1)
+  expect(waitingRows()).toBe(0)
+  expect(currentWindow.hasGap()).toBe(false)
 })
 
-it('takes the height back from rows measured before an open left the rows below them unmeasured', () => {
-  top = 0
-  act(() => root.render(<Fixture key="grow" count={10} open={16} />))
+it('takes a jump\'s rows away when it does not land: no gap stays (POD-9198)', () => {
+  jumpGap('cancel', { count: 100 })
+  act(() => {
+    shell(40).dispatchEvent(new Event('podium-transcript-fill', { bubbles: true, cancelable: true }))
+  })
+  paint()
+  expect(currentWindow.hasGap()).toBe(true)
+  // The window goes back to where it was before the jump.
+  act(() => root.render(<Fixture key="cancel" count={100} from={84} />))
+  paint()
+  expect(waitingRows()).toBe(0)
+  expect(currentWindow.hasGap()).toBe(false)
+  // Rows that enter after it are measured as they enter.
+  act(() => root.render(<Fixture key="cancel" count={100} from={60} />))
+  paint()
+  expect(shell(60).style.height).toBe('80px')
+  expect(waitingRows()).toBe(0)
+})
+
+it('takes the height back from a row that comes back into flow above unmeasured rows', () => {
+  jumpGap('back', { count: 100, detach: true, operator: true })
   expect(rich(0)).not.toBeNull()
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="grow" count={100} open={16} />))
-  expect(rich(99)).not.toBeNull()
+  // The detached prompt rejoins the flow while the jump runs, in the commit
+  // that grows the window by a row above it: it is above the gap now.
+  act(() => root.render(<Fixture key="back" count={100} operator head />))
+  paint()
   expect(rich(0)).toBeNull()
   expect(shell(0).style.height).toBe('0px')
-  expect(shell(0).querySelector('button')).toBeNull()
   expect(gapIsHead()).toBe(true)
 })
 
@@ -616,8 +562,7 @@ it('draws a detached row with no height, its content above its top edge and out 
 })
 
 it('lands a jump into unmeasured rows with its true neighbours: the gap fills up through its row', () => {
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="jump" count={100} open={16} />))
+  jumpGap('jump', { count: 100 })
   expect(rich(40)).toBeNull()
   act(() => {
     shell(40).dispatchEvent(new Event('podium-transcript-reveal', { bubbles: true }))
@@ -629,8 +574,7 @@ it('lands a jump into unmeasured rows with its true neighbours: the gap fills up
 })
 
 it('measures a viewport of the gap above a revealed row, so the jump centres it at once (POD-9198)', () => {
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="centre" count={100} open={16} />))
+  jumpGap('centre', { count: 100 })
   // Rows lie one after another at their own heights: an unmeasured row takes no room.
   const own = (row: HTMLElement) => row.hasAttribute('data-transcript-placeholder') ? Number.parseFloat(row.style.height) || 0 : rowHeight
   vi.mocked(HTMLElement.prototype.getBoundingClientRect).mockImplementation(function(this: HTMLElement) {
@@ -652,28 +596,47 @@ it('measures a viewport of the gap above a revealed row, so the jump centres it 
   expect(gapIsHead()).toBe(true)
 })
 
-it('fills the gap above a reader the wheel moves in one batch, not row by row', () => {
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
+it('lets the rows a far jump brings above the window enter unmeasured, then measures them a step at a time up to its row (POD-9198)', () => {
   top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="wheel" count={100} open={16} />))
-  const scroller = host.querySelector<HTMLElement>('[data-scroller]')!
-  // Away from the top edge, where the browser's anchoring holds the reader.
-  Object.defineProperty(scroller, 'scrollTop', { value: 500, configurable: true })
-  const waiting = () => [...host.querySelectorAll<HTMLElement>('[data-transcript-placeholder]')].filter(row => row.style.height === '0px').length
-  const before = waiting()
-  expect(before).toBeGreaterThan(1)
-  scroller.dispatchEvent(new WheelEvent('wheel'))
-  scroll(0)
-  // One backfill task, still within the wheel's movement.
-  act(() => vi.runOnlyPendingTimers())
+  act(() => root.render(<Fixture key="far" count={100} from={80} />))
+  expect(rich(99)).not.toBeNull()
+  const scroller = host.querySelector('[data-scroller]')!
+  act(() => {
+    scroller.dispatchEvent(new Event('podium-transcript-jump-enter'))
+  })
+  act(() => root.render(<Fixture key="far" count={100} from={0} />))
   paint()
-  expect(waiting()).toBe(0)
+  // One commit brought 80 rows: none of them rendered rich or measured.
+  for (const index of [0, 10, 40, 79]) {
+    expect(rich(index)).toBeNull()
+    expect(shell(index).style.height).toBe('0px')
+  }
   expect(gapIsHead()).toBe(true)
+  const step = () => {
+    let more = false
+    act(() => {
+      more = !shell(10).dispatchEvent(new Event('podium-transcript-fill', { bubbles: true, cancelable: true }))
+    })
+    paint()
+    return more
+  }
+  let steps = 0
+  while (step() && steps < 100) {
+    steps += 1
+    expect(gapIsHead()).toBe(true)
+  }
+  // More than one step: the jump spread the work over frames.
+  expect(steps).toBeGreaterThan(1)
+  expect(shell(10).style.height).not.toBe('0px')
+  for (const index of [11, 40, 79]) expect(shell(index).style.height).not.toBe('0px')
+  expect(gapIsHead()).toBe(true)
+  // The next rows to enter are not part of the jump: they enter as before.
+  act(() => root.render(<Fixture key="far" count={101} from={0} />))
+  expect(rich(100)).not.toBeNull()
 })
 
 it('draws a detached prompt above unmeasured rows, so the shelf can read it, and keeps the gap the head', () => {
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="detached-gap" count={100} open={16} detach operator />))
+  jumpGap('detached-gap', { count: 100, detach: true, operator: true })
   const row = shell(0)
   expect(row.hasAttribute('data-transcript-detached')).toBe(true)
   expect(row.hasAttribute('data-transcript-placeholder')).toBe(false)
@@ -684,8 +647,7 @@ it('draws a detached prompt above unmeasured rows, so the shelf can read it, and
 })
 
 it('counts an unmeasured prompt row as a prompt, so the shelf stops there and pins nothing older', () => {
-  top = 100 * 80 - 400
-  act(() => root.render(<Fixture key="unmeasured-prompt" count={100} open={16} detach operator promptAt={50} />))
+  jumpGap('unmeasured-prompt', { count: 100, detach: true, operator: true, promptAt: 50 })
   const row = shell(50)
   expect(row.style.height).toBe('0px')
   expect(rich(50)).toBeNull()
