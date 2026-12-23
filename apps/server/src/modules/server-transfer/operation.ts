@@ -284,7 +284,7 @@ function resumedPlan(
   operation: ProtocolOperation,
   journal: TransferJournalEntry,
 ): Pick<ProtocolOperation, 'steps' | 'details'> {
-  const { _handoff: _staleSeal, ...details } = operation.details ?? {}
+  const { _handoff: _staleSeal, ...details }: Record<string, unknown> = operation.details ?? {}
   const steps = operation.steps ?? []
   const copy =
     journal.record.hosted && journal.state !== 'preparing'
