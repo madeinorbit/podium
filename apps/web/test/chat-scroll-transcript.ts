@@ -174,7 +174,13 @@ export function generateTranscript(options: {
     turnStarts.push(items.length)
     const promptLines = chance(0.6) ? 1 : between(2, 40)
     const prompt = Array.from({ length: promptLines }, (_, n) =>
-      n === 0 ? sentence(4, 14) + foreign() : chance(0.3) ? `- ${sentence(3, 10)}` : sentence(),
+      // The turn number makes each prompt's first line unique: the shelf
+      // check matches prompts by it (POD-9198).
+      n === 0
+        ? `Turn ${turn}: ${sentence(4, 14)}${foreign()}`
+        : chance(0.3)
+          ? `- ${sentence(3, 10)}`
+          : sentence(),
     ).join('\n')
     const gallery = chance(0.04)
     if (gallery) imageCount.gallery += 1
