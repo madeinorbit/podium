@@ -815,7 +815,13 @@ async function restartRecoveryCase(
     (value) => value.transferStages.length === 0,
     'target stage dropped after recovery',
   )
-  await eventually(() => health(sourceUrl), Boolean, 'source serving after recovery')
+  // The recovered server restarts to serve again. Until then `/health` still answers, and every
+  // call but the recovery's own is refused with a plain 404.
+  await eventually(
+    () => source.machines.list.query(),
+    (machines) => machines.length > 0,
+    'source serving again after the restart that ends the recovery',
+  )
   const second = await source.machines.moveServer.mutate({
     targetMachineId: targetMachine.id,
     publicUrl: targetUrl,
