@@ -32,13 +32,13 @@ import {
 export interface PrepItem {
   /** The row's window key. */
   key: string
-  geometryKey: string
+  readonly geometryKey: string
   /** Absolute row index. */
   index: number
   /** The row opens a turn: a reveal may start here. */
   prompt: boolean
   /** What the row below it in the feed shows at its top edge. */
-  edge: RowEdge
+  edgeOf?: () => RowEdge
   element: ReactNode
 }
 
@@ -338,21 +338,24 @@ export const HistoryReveal = observer(function HistoryReveal({
       }}
     >
       <div className="feed-column flex min-w-0 flex-col">
-        {slice.map((item) => (
-          <div
-            key={item.key}
-            ref={(node) => {
-              if (node) nodes.current.set(item.key, node)
-              else nodes.current.delete(item.key)
-            }}
-            data-transcript-row={item.key}
-            data-next-work-line={item.edge.workLine ? '' : undefined}
-            data-next-quiet-ask={item.edge.quietAsk ? '' : undefined}
-            style={TRANSCRIPT_ROW_STYLE}
-          >
-            {item.element}
-          </div>
-        ))}
+        {slice.map((item) => {
+          const edge = item.edgeOf?.()
+          return (
+            <div
+              key={item.key}
+              ref={(node) => {
+                if (node) nodes.current.set(item.key, node)
+                else nodes.current.delete(item.key)
+              }}
+              data-transcript-row={item.key}
+              data-next-work-line={edge?.workLine ? '' : undefined}
+              data-next-quiet-ask={edge?.quietAsk ? '' : undefined}
+              style={TRANSCRIPT_ROW_STYLE}
+            >
+              {item.element}
+            </div>
+          )
+        })}
       </div>
     </div>
   )

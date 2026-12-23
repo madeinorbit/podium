@@ -1,4 +1,6 @@
 // Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
+
+import { compareShallow, reaction } from 'mobx'
 import type { JSX, ReactNode, RefObject } from 'react'
 import {
   useCallback,
@@ -1102,17 +1104,45 @@ export interface RowEdge {
 }
 const NO_EDGE: RowEdge = { workLine: false, quietAsk: false }
 
+/** The row below's edge, as part of a row's geometry key: the work-line
+ *  seams change the row's own padding. */
+export function edgeKey(edge: RowEdge): string {
+  return `${edge.workLine ? 'w' : ''}${edge.quietAsk ? 'a' : ''}`
+}
+
+/** WHAT THE ROW BELOW SHOWS, OBSERVED BY THIS ROW (POD-9198). The feed hands
+ *  over how to read it and reads no row content in its own render: a streamed
+ *  revision then renders only its own row, and the row above it only when the
+ *  face it shows really changes (compared by value). */
+function useNextEdge(edgeOf: (() => RowEdge) | undefined): RowEdge {
+  const [, changed] = useReducer((n: number) => n + 1, 0)
+  const edge = edgeOf?.() ?? NO_EDGE
+  const shown = useRef(edge)
+  shown.current = edge
+  useEffect(() => {
+    if (!edgeOf) return
+    return reaction(
+      edgeOf,
+      (next) => {
+        if (!compareShallow(next, shown.current)) changed()
+      },
+      { equals: compareShallow, fireImmediately: true },
+    )
+  }, [edgeOf])
+  return edge
+}
+
 /** A stable shell also lets the existing minimap and scroll controller address
  * off-window rows. Rich content is mounted only while needed by the reader. */
 export function TranscriptWindowRow({
   window: windowing,
   rowKey,
   index,
-  geometryKey,
+  geometryKey: ownGeometryKey,
   folded = false,
   detached = false,
   prompt = false,
-  edge = NO_EDGE,
+  edgeOf,
   children,
 }: {
   window: TranscriptWindow
@@ -1131,10 +1161,13 @@ export function TranscriptWindowRow({
   prompt?: boolean
   /** What the row below draws at its top edge, from the feed's row model: the
    *  work-line seams in styles.css read it here, so they hold the same way
-   *  while that row is a shell (POD-9198). */
-  edge?: RowEdge
+   *  while that row is a shell (POD-9198). It is part of the geometry key. */
+  edgeOf?: () => RowEdge
   children: ReactNode | ((remounted: boolean) => ReactNode)
 }): JSX.Element {
+  const edge = useNextEdge(edgeOf)
+  const geometryKey =
+    ownGeometryKey === undefined ? undefined : `${ownGeometryKey}:${edgeKey(edge)}`
   const ref = useRef<HTMLDivElement | null>(null)
   const proxy = useRef<HTMLDivElement | null>(null)
   // A row measured off-screen enters as a shell of its known height: older
