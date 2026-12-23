@@ -253,6 +253,8 @@ export interface ServerTransferHooks {
    * the seal is durable: from there only the move itself ends the move.
    */
   ended?: () => Exclude<MoveEnd, 'stopped'> | undefined
+  /** This server stops and the seal was not reached: what fails from now on says nothing. */
+  stopping?: () => boolean
   crash?: (point: ServerTransferCrashPoint) => void | Promise<void>
 }
 
@@ -272,6 +274,15 @@ const MOVE_END_MESSAGE: Record<MoveEnd, string> = {
 
 export function moveEnded(how: MoveEnd): ServerTransferError {
   return fail(TRANSFER_FAILURE_CODES.INTERNAL, MOVE_END_MESSAGE[how])
+}
+
+/**
+ * A failure while this server stops, before the seal: its database and links close under the
+ * move. The journal keeps the move as it is, and the next start resumes it. The one stop that
+ * ends a move is at its wait for the seal, which says so itself.
+ */
+function leftForNextStart(error: unknown, hooks: ServerTransferHooks): boolean {
+  return hooks.stopping?.() === true && classified(error).message !== MOVE_END_MESSAGE.stopped
 }
 
 function checkRunning(hooks: ServerTransferHooks): void {
@@ -655,7 +666,7 @@ export class ServerTransferService {
         checkRunning(hooks)
       } catch (error) {
         // A new move has touched nothing yet. A resumed one has a journal, machines and a stage.
-        if (!resumable) throw error
+        if (!resumable || leftForNextStart(error, hooks)) throw error
         return await this.abortMove(target, resumable.record, error)
       }
 
@@ -815,6 +826,7 @@ export class ServerTransferService {
         this.deps.afterCommitted?.(target.retirement(record))
         return this.outcome(record, true, 'committed', undefined, acknowledgementCleanup)
       } catch (error) {
+        if (leftForNextStart(error, hooks)) throw error
         const current = this.journal.read()
         record = current?.record ?? record
         const detail = classified(error)

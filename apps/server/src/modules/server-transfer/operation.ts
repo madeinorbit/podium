@@ -508,6 +508,7 @@ function ensureMoveRun(operation: ProtocolOperation, context: ServerMoveContext)
     // A stopping server ends only the wait at the seal: a move it interrupts earlier stays in
     // the journal for the next start to resume.
     ended: () => (run.seal === 'canceled' || run.seal === 'ended' ? run.seal : undefined),
+    stopping: () => run.seal === 'stopped',
     ...(context.crash ? { crash: context.crash } : {}),
     // AWAITED, not fired and forgotten [POD-3820]. Both calls are store writes;
     // the `void`-typed hook let them be dropped, which is the shape POD-3802

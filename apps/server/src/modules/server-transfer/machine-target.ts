@@ -166,6 +166,18 @@ function vaultCheckHolds(expected: string | undefined, observed: string | undefi
   return expected === undefined || observed === expected
 }
 
+/** The leg has no answer from the target: it is not connected, or its link closed or went quiet. */
+function lostTarget(result: { ok: true } | { ok: false; error: { code: string } }): boolean {
+  return (
+    !result.ok &&
+    (result.error.code === TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE ||
+      result.error.code === TRANSFER_FAILURE_CODES.ANSWER_UNKNOWN)
+  )
+}
+
+const targetLost = (detail: string): string =>
+  `the connection to the target machine was lost (${detail}). Nothing was moved; start the move again.`
+
 export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput): MoveTarget {
   const { machineId, publicUrl, bindHost, port } = input
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)))
@@ -266,8 +278,14 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       result.buildVersion.length === 0
     ) {
       throw fail(
-        TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
-        result.ok ? 'target prepare proof is incomplete' : result.error.detail,
+        lostTarget(result)
+          ? TRANSFER_FAILURE_CODES.TARGET_OFFLINE
+          : TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
+        result.ok
+          ? 'target prepare proof is incomplete'
+          : lostTarget(result)
+            ? targetLost(result.error.detail)
+            : result.error.detail,
       )
     }
     checkSpace(result.space)
@@ -446,7 +464,12 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
         machineId,
       )
       if (!status.ok) {
-        throw fail(TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED, status.error.detail)
+        throw fail(
+          lostTarget(status)
+            ? TRANSFER_FAILURE_CODES.TARGET_OFFLINE
+            : TRANSFER_FAILURE_CODES.TARGET_UNSUPPORTED,
+          lostTarget(status) ? targetLost(status.error.detail) : status.error.detail,
+        )
       }
       checkSpace(status.space)
       return { targetMachineId: machineId, publicUrl, bindHost, port }

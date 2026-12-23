@@ -94,8 +94,8 @@ const server = Bun.serve<ProxyPeer>({
         const frame = json(raw)
         const type = frame.type
 
-        // The reservation, before the fence: a cancel can still undo it (g6), and a restart
-        // resumes it (g11, which never releases it).
+        // The reservation, before the fence: a cancel can still undo it (g6), or a
+        // restart ends it (g11, which never releases it).
         if (
           (scenario === 'g6' || scenario === 'g11') &&
           type === 'serverTransferPrepareRequest' &&
@@ -160,7 +160,12 @@ const server = Bun.serve<ProxyPeer>({
         }
         downstream.send(raw)
       })
-      upstream.addEventListener('close', restartDownstream)
+      upstream.addEventListener('close', (event) => {
+        console.log(
+          `[transfer-fixture:control-proxy] ${path.split('?')[0]} closed by the source: ${event.code} ${event.reason}`,
+        )
+        restartDownstream()
+      })
       upstream.addEventListener('error', restartDownstream)
     },
     message(downstream, message) {

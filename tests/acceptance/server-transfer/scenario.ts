@@ -820,9 +820,61 @@ async function restartRecoveryCase(
 }
 
 /**
- * G11 and G12 (POD-9201): the source stops before its fence, and the same move goes on once its
- * machines are back. G11 restarts the whole server while the target prepares the copy; G12 kills
- * the server's machine process alone, after the validation.
+ * G11 (POD-9201): the whole server restarts while the target prepares the copy. A server that
+ * stops in order closes its machine links first, so the move sees its target go: it ends as
+ * failed with that reason and leaves nothing behind. The next move needs no other restart.
+ */
+async function restartDuringCopyCase(
+  source: ReturnType<typeof api>,
+  targetMachine: Awaited<ReturnType<typeof pairFleet>>,
+): Promise<Record<string, unknown>> {
+  await createLiveFixture(source)
+  const move = async () => {
+    const started = await source.machines.moveServer.mutate({
+      targetMachineId: targetMachine.id,
+      publicUrl: targetUrl,
+      bindHost: '0.0.0.0',
+      confirmation: 'TRANSFER SERVER',
+    })
+    assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
+    return started.operationId
+  }
+  const first = await move()
+  await eventually(() => existsSync('/coord/reservation-held'), Boolean, 'the held reservation')
+  writeCoord('restart-source', String(Date.now()))
+  await eventually(
+    () => existsSync('/coord/restart-source-ack'),
+    Boolean,
+    'source supervisor restart acknowledgement',
+  )
+  const failed = await eventually(
+    () => source.operations.history.query({ kind: 'server-move', limit: 20 }),
+    (rows) => rows.find((entry) => entry.id === first && entry.state === 'failed'),
+    'the interrupted move ended',
+  )
+  const ended = failed.find((entry) => entry.id === first)
+  assert(
+    ended?.error?.code === 'target-offline',
+    `the move does not say that its target went: ${JSON.stringify(ended?.error)}`,
+  )
+  await eventually(
+    () => source.machines.list.query(),
+    (machines) => machines.every((machine) => machine.online),
+    'every machine back after the restart',
+  )
+  await eventually(
+    () => evidence('target'),
+    (value) => value.transferStages.length === 0,
+    'target stage dropped once the target is back',
+  )
+  const second = await move()
+  const done = await waitForTargetDone(second)
+  return { ended, done, sourceDaemon: await waitForSourceDaemon() }
+}
+
+/**
+ * G12 (POD-9201): the server's machine process dies alone, after the validation and before the
+ * fence. The same move goes on once its machines are back.
  */
 async function resumeCase(
   source: ReturnType<typeof api>,
@@ -836,20 +888,11 @@ async function resumeCase(
     confirmation: 'TRANSFER SERVER',
   })
   assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
-  const stopped = scenario === 'g11' ? 'reservation-held' : 'source-fault-once'
   await eventually(
-    () => existsSync(`/coord/${stopped}`),
+    () => existsSync('/coord/source-fault-once'),
     Boolean,
-    'the point where the source stops',
+    'the crash of the machine process',
   )
-  if (scenario === 'g11') {
-    writeCoord('restart-source', String(Date.now()))
-    await eventually(
-      () => existsSync('/coord/restart-source-ack'),
-      Boolean,
-      'source supervisor restart acknowledgement',
-    )
-  }
   const done = await waitForTargetDone(started.operationId)
   return { started, done, sourceDaemon: await waitForSourceDaemon() }
 }
@@ -906,7 +949,8 @@ const result = await (async () => {
   if (scenario === 'g6') return cancelCase(source, targetMachine)
   if (scenario === 'g7') return retryCase(source, targetMachine)
   if (scenario === 'g8') return restartRecoveryCase(source, targetMachine)
-  if (scenario === 'g11' || scenario === 'g12') return resumeCase(source, targetMachine)
+  if (scenario === 'g11') return restartDuringCopyCase(source, targetMachine)
+  if (scenario === 'g12') return resumeCase(source, targetMachine)
   return reclaimCase(source, targetMachine)
 })()
 

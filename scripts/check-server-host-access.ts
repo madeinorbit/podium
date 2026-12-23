@@ -200,6 +200,10 @@ export const HOST_MACHINE_ALLOWLIST: readonly HostAccessException[] = [
     reason: 'Refuses server-move effects when there is no installation machine.',
   },
   {
+    path: 'modules/server-transfer/resume.ts',
+    reason: 'Resumes only a move whose journal names this installation as its source.',
+  },
+  {
     path: 'modules/server-transfer/service.ts',
     reason: 'Moves the installation and refuses transfers without its source machine.',
   },

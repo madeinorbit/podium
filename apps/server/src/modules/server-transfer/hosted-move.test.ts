@@ -17,6 +17,7 @@
  */
 
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto'
+import { existsSync } from 'node:fs'
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -1710,6 +1711,41 @@ describe('a hosted move whose operation ends before the seal (POD-9201)', () => 
       },
       60_000,
     )
+
+    it('goes on when its server stopped in the middle of the copy, whatever fails meanwhile', async () => {
+      const r = await rig()
+      const before = moveOperation(r.service(), r.input)
+      const forward = r.cloud.fetch
+      let stopped = false
+      const cloud = vi.spyOn(r.cloud, 'fetch').mockImplementation(async (url, init) => {
+        if (!stopped && init.method === 'PUT') {
+          stopped = true
+          before.engine.stop()
+        }
+        // The process is on its way out: its files and its database are closing.
+        if (stopped) throw new Error('the database is closed')
+        return await forward(url, init)
+      })
+      await before.start('op-1')
+      const lock = join(root, '.server-transfer', 'source.lock')
+      await vi.waitFor(() => expect(stopped).toBe(true), { timeout: 10_000 })
+      await vi.waitFor(() => expect(existsSync(lock)).toBe(false), { timeout: 10_000 })
+      expect(journalOf()?.state).toBe('preparing')
+      expect((await before.operation('op-1'))?.state).toBe('running')
+      expect(r.credentials.holdsGrant(r.grantSha256)).toBe(true)
+      cloud.mockImplementation(forward)
+
+      const after = moveOperation(r.service(), r.input, { after: before })
+      const interrupted = await after.adopt({ hostMachineId: SOURCE, linked: new Set() })
+      try {
+        interrupted.start()
+        await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+        expectMoved(r)
+      } finally {
+        interrupted.stop()
+        after.close()
+      }
+    }, 60_000)
 
     it('ends as failed with the reason when its grant is gone', async () => {
       const r = await rig()
