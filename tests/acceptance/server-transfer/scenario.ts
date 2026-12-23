@@ -608,13 +608,53 @@ async function waitForTargetDone(operationId: string) {
   return done
 }
 
-/** What a person sees before asking for the next move: every machine is online again. */
-async function everyMachineOnline(source: ReturnType<typeof api>): Promise<void> {
-  await eventually(
-    () => source.machines.list.query(),
-    (machines) => machines.length > 1 && machines.every((machine) => machine.online),
-    'every machine online before the next move',
-  )
+/** The refusals that a machine's daemon link, still on its way back, ends by itself. */
+const NOT_BACK_YET = ["this server's own machine is not connected yet", 'target machine is offline']
+
+/**
+ * The next move after one that ended, asked for as a person does it: a machine can show as online
+ * by its update supervisor while its daemon still dials, and the move then says that it is not
+ * connected yet. Ask again for up to 30 s; every other reason ends the case.
+ */
+async function moveAgain(
+  source: ReturnType<typeof api>,
+  targetMachine: Awaited<ReturnType<typeof pairFleet>>,
+  after: string,
+): Promise<{ operationId: string; after: string; refused: number }> {
+  const deadline = Date.now() + 30_000
+  for (let refused = 0; ; refused += 1) {
+    const started = await source.machines.moveServer.mutate({
+      targetMachineId: targetMachine.id,
+      publicUrl: targetUrl,
+      bindHost: '0.0.0.0',
+      confirmation: 'TRANSFER SERVER',
+    })
+    assert(started.started, `the next move did not start: ${JSON.stringify(started)}`)
+    const { operationId } = started
+    // Past its preflight, or gone with the source: the move is on its way.
+    const reason = await eventually(
+      async () => {
+        const rows = await source.operations.history
+          .query({ kind: 'server-move', limit: 20 })
+          .catch(() => undefined)
+        const failed = rows?.find((entry) => entry.id === operationId && entry.state === 'failed')
+        if (failed) return failed.error?.message ?? 'no reason'
+        const active = await source.operations.active
+          .query({ group: 'lifecycle' })
+          .catch(() => undefined)
+        const steps = active?.id === operationId ? active.steps : undefined
+        const started = steps?.some((step) => step.id === 'preflight' && step.state === 'done')
+        return !rows || started ? 'started' : undefined
+      },
+      (answer) => answer !== undefined,
+      'the next move past its preflight',
+    )
+    if (reason === 'started') return { operationId, after, refused }
+    const again = NOT_BACK_YET.some((words) => reason?.includes(words))
+    if (!again || Date.now() > deadline) throw new CaseFailed(`the next move failed: ${reason}`)
+    after = operationId
+    await Bun.sleep(500)
+  }
 }
 
 async function waitForSourceDaemon() {
@@ -752,16 +792,9 @@ async function retryCase(
     (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
     'first move validation failure',
   )
-  await everyMachineOnline(source)
-  const second = await source.machines.moveServer.mutate({
-    targetMachineId: targetMachine.id,
-    publicUrl: targetUrl,
-    bindHost: '0.0.0.0',
-    confirmation: 'TRANSFER SERVER',
-  })
-  assert(second.started, `retry server move did not start: ${JSON.stringify(second)}`)
+  const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
-  assert(done.retryOf === first.operationId, 'fresh retry did not link to the failed operation')
+  assert(done.retryOf === second.after, 'fresh retry did not link to the failed operation')
   return { first, failed, second, done, sourceEvidence: await waitForSourceDaemon() }
 }
 
@@ -858,14 +891,7 @@ async function restartRecoveryCase(
     (rows) => rows.find((entry) => entry.id === first.operationId && entry.state === 'failed'),
     'the recovered move ended',
   )
-  await everyMachineOnline(source)
-  const second = await source.machines.moveServer.mutate({
-    targetMachineId: targetMachine.id,
-    publicUrl: targetUrl,
-    bindHost: '0.0.0.0',
-    confirmation: 'TRANSFER SERVER',
-  })
-  assert(second.started, `the move after recovery did not start: ${JSON.stringify(second)}`)
+  const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
   return {
     first,
@@ -890,17 +916,14 @@ async function restartDuringCopyCase(
   targetMachine: Awaited<ReturnType<typeof pairFleet>>,
 ): Promise<Record<string, unknown>> {
   await createLiveFixture(source)
-  const move = async () => {
-    const started = await source.machines.moveServer.mutate({
-      targetMachineId: targetMachine.id,
-      publicUrl: targetUrl,
-      bindHost: '0.0.0.0',
-      confirmation: 'TRANSFER SERVER',
-    })
-    assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
-    return started.operationId
-  }
-  const first = await move()
+  const started = await source.machines.moveServer.mutate({
+    targetMachineId: targetMachine.id,
+    publicUrl: targetUrl,
+    bindHost: '0.0.0.0',
+    confirmation: 'TRANSFER SERVER',
+  })
+  assert(started.started, `server move did not start: ${JSON.stringify(started)}`)
+  const first = started.operationId
   await eventually(() => existsSync('/coord/reservation-held'), Boolean, 'the held reservation')
   writeCoord('restart-source', String(Date.now()))
   await eventually(
@@ -918,15 +941,14 @@ async function restartDuringCopyCase(
     ended?.error?.code === 'target-offline',
     `the move does not say that its target went: ${JSON.stringify(ended?.error)}`,
   )
-  await everyMachineOnline(source)
   await eventually(
     () => evidence('target'),
     (value) => value.transferStages.length === 0,
     'target stage dropped once the target is back',
   )
-  const second = await move()
-  const done = await waitForTargetDone(second)
-  return { ended, done, sourceDaemon: await waitForSourceDaemon() }
+  const second = await moveAgain(source, targetMachine, first)
+  const done = await waitForTargetDone(second.operationId)
+  return { ended, second, done, sourceDaemon: await waitForSourceDaemon() }
 }
 
 /**
@@ -982,16 +1004,9 @@ async function reclaimCase(
     (await evidence('target')).transferStages.length === 0,
     'reclaim left the failed target stage behind',
   )
-  await everyMachineOnline(source)
-  const second = await source.machines.moveServer.mutate({
-    targetMachineId: targetMachine.id,
-    publicUrl: targetUrl,
-    bindHost: '0.0.0.0',
-    confirmation: 'TRANSFER SERVER',
-  })
-  assert(second.started, `fresh move after reclaim did not start: ${JSON.stringify(second)}`)
+  const second = await moveAgain(source, targetMachine, first.operationId)
   const done = await waitForTargetDone(second.operationId)
-  assert(done.retryOf === first.operationId, 'post-reclaim retry did not link history')
+  assert(done.retryOf === second.after, 'post-reclaim retry did not link history')
   return { first, failed, sourceEvidence, second, done }
 }
 
