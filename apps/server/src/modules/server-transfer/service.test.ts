@@ -1667,6 +1667,49 @@ describe('a machine move whose operation ends before the seal (POD-9201)', {
     }
   })
 
+  it('a move started while the last one still cleans up waits for it, and runs', async () => {
+    const cleaning = gate()
+    const cleaned = gate()
+    const fake = fakeRpc()
+    const fleet = heldMachines()
+    let refuse = true
+    const abort = fake.rpc.serverTransferAbort
+    fake.rpc.serverTransferAbort = async (request, machineId) => {
+      if (refuse) {
+        cleaning.open()
+        await cleaned.passed
+      }
+      return await abort(request, machineId)
+    }
+    const move = moveOperation(makeService(fake.rpc, { endpointHandoff: fleet.handoff }), input, {
+      store: (store) => {
+        const update = store.update.bind(store)
+        store.update = async (operation) => {
+          if (refuse && operation.details?._handoff) throw new Error('database is locked')
+          await update(operation)
+        }
+        return store
+      },
+    })
+    try {
+      await move.start('op-1')
+      // The operation has ended: the person may start again, and the move is not done undoing.
+      await within(move.ended('op-1'), 'the failed operation')
+      await within(cleaning.passed, 'the cleanup')
+      expect(existsSync(join(root, '.server-transfer/source.lock'))).toBe(true)
+      refuse = false
+      await move.start('op-2')
+      await new Promise((resolve) => setTimeout(resolve, 100))
+      expect((await move.operation('op-2'))?.state).toBe('running')
+      cleaned.open()
+      await vi.waitFor(() => expect(journalOf()?.state).toBe('committed'), { timeout: 20_000 })
+      expect(journalOf()?.record.operationId).toBe('op-2')
+    } finally {
+      cleaned.open()
+      move.close()
+    }
+  })
+
   it('a machine that cannot reach the target fails the operation at once, with that reason', async () => {
     const fake = fakeRpc()
     const fleet = heldMachines()

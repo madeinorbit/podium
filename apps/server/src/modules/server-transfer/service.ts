@@ -444,8 +444,8 @@ export class ServerTransferService {
     }
   }
 
-  /** A release of machines under way here (`machineConnected`): a new move waits for its lock. */
-  private releasing: Promise<void> | undefined
+  /** Settled once this process let go of the move's lock (`afterLast`). */
+  private releasing: Promise<void> = Promise.resolve()
 
   // The host command and an already signed-in client can check the same move concurrently.
   private recovery?: ReturnType<ServerTransferService['recoverJournal']>
@@ -629,11 +629,7 @@ export class ServerTransferService {
     hooks: ServerTransferHooks = {},
   ): Promise<ServerTransferOutcome> {
     const target = this.targetFor(input)
-    try {
-      return await this.transferLocked(target, authorization, hooks)
-    } finally {
-      this.releaseConnected()
-    }
+    return await this.afterLast(async () => await this.transferLocked(target, authorization, hooks))
   }
 
   private async transferLocked(
@@ -641,7 +637,7 @@ export class ServerTransferService {
     authorization: ServerTransferAuthorization,
     hooks: ServerTransferHooks,
   ): Promise<ServerTransferOutcome> {
-    await this.takeLock()
+    await this.lock.acquire()
     try {
       const existing = this.journal.read()
       if (existing?.state === 'committed') {
@@ -859,6 +855,7 @@ export class ServerTransferService {
       }
     } finally {
       await this.lock.release()
+      this.releaseConnected()
     }
   }
 
@@ -918,15 +915,17 @@ export class ServerTransferService {
     }
     // Held: the move runs, here or in another process, and ends itself.
     if (!interrupted() || transferLockHeld(this.lock.path)) return undefined
-    await this.takeLock()
-    try {
-      const record = interrupted()
-      if (!record) return undefined
-      return (await this.abortMove(this.targetOf(record), record, moveEnded(how))).cleanup
-    } finally {
-      await this.lock.release()
-      this.releaseConnected()
-    }
+    return await this.afterLast(async () => {
+      await this.lock.acquire()
+      try {
+        const record = interrupted()
+        if (!record) return undefined
+        return (await this.abortMove(this.targetOf(record), record, moveEnded(how))).cleanup
+      } finally {
+        await this.lock.release()
+        this.releaseConnected()
+      }
+    })
   }
 
   /**
@@ -936,27 +935,34 @@ export class ServerTransferService {
    */
   async machineConnected(machineId: MachineId): Promise<void> {
     if (!this.owes(machineId)) return
-    const turn = (this.releasing ?? Promise.resolve())
-      .then(async () => {
-        if (!this.owes(machineId) || transferLockHeld(this.lock.path)) return
-        await this.lock.acquire()
-        try {
-          await this.recover()
-        } finally {
-          await this.lock.release()
-        }
+    await this.afterLast(async () => {
+      if (!this.owes(machineId) || transferLockHeld(this.lock.path)) return
+      await this.lock.acquire()
+      try {
+        await this.recover()
+      } finally {
+        await this.lock.release()
+      }
+    }).catch((error: unknown) => {
+      log.warn('a machine could not be released from an aborted server move', {
+        machineId,
+        err: error,
       })
-      .catch((error: unknown) => {
-        log.warn('a machine could not be released from an aborted server move', {
-          machineId,
-          err: error,
-        })
-      })
-      .finally(() => {
-        if (this.releasing === turn) this.releasing = undefined
-      })
-    this.releasing = turn
-    await turn
+    })
+  }
+
+  /**
+   * One use of the move's lock at a time in this process, each after the last one let go of it.
+   * An operation can end, and the person start the next move, while the last move still undoes
+   * what it did (POD-9201). Another process that holds the lock refuses, as before.
+   */
+  private afterLast<T>(work: () => Promise<T>): Promise<T> {
+    const turn = this.releasing.then(work)
+    this.releasing = turn.then(
+      () => undefined,
+      () => undefined,
+    )
+    return turn
   }
 
   /** The aborted move of the journal still has something to undo on this machine. */
@@ -969,24 +975,7 @@ export class ServerTransferService {
     )
   }
 
-  /** The move's lock, once this process released the machines of the last one. */
-  private async takeLock(): Promise<void> {
-    for (;;) {
-      await this.releasing
-      try {
-        await this.lock.acquire()
-        return
-      } catch (error) {
-        // A release that began meanwhile holds it for a moment; anyone else is another move.
-        if (!this.releasing) throw error
-      }
-    }
-  }
-
-  /**
-   * The machines that came back while their move was still aborting: `machineConnected` found the
-   * lock held and left them to its holder, and nothing else asks them again.
-   */
+  /** Machines that came back while their move was still aborting: nothing else asks them again. */
   private releaseConnected(): void {
     const entry = this.journal.read()
     if (entry?.state !== 'aborted') return

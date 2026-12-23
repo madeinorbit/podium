@@ -882,7 +882,7 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     file: 'apps/server/src/modules/server-transfer/service.ts',
     name: 'ServerTransferService.releasing',
     reason: 'own-transactions',
-    why: "Makes a new move of this process wait for its own release of an aborted move's machines instead of failing on the lock; between processes the transfer lock file, which the release holds, decides.",
+    why: "Queues this process's own uses of the transfer lock file, so a new move waits for the last one's cleanup instead of being refused; between processes the lock file decides.",
   },
   {
     file: 'apps/server/src/modules/server-transfer/portable-fence.ts',
