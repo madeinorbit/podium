@@ -5100,15 +5100,14 @@ button.pane-branch:hover {
   container-name: work-line;
   margin: 2px 0;
 }
-[data-transcript-row]:has(> .transcript-row > .transcript-body > .work-line):has(
-    + [data-transcript-row] > .transcript-row > .transcript-body > .work-line
-  )
+/* The row below is not looked at: the feed marks a row with what the next row
+   shows at its top edge (transcript-row-face.ts). A :has(+ …) look-ahead cost
+   WebKit about a second per commit at a deep window (POD-9198). */
+[data-transcript-row][data-next-work-line]:has(> .transcript-row > .transcript-body > .work-line)
   > .transcript-row {
   padding-bottom: 0;
 }
-[data-transcript-row]:has(> .transcript-row > .transcript-body > .work-line):has(
-    + [data-transcript-row] > .transcript-row > .transcript-body > .work-line
-  )
+[data-transcript-row][data-next-work-line]:has(> .transcript-row > .transcript-body > .work-line)
   > .transcript-row
   > .transcript-body
   > .work-line {
@@ -5126,14 +5125,10 @@ button.pane-branch:hover {
   > .work-line {
   margin-top: 2px;
 }
-[data-transcript-row]:has(+ [data-transcript-row] .quiet-ask)
-  > .transcript-row:has(> .transcript-body > .work-line) {
+[data-transcript-row][data-next-quiet-ask] > .transcript-row:has(> .transcript-body > .work-line) {
   padding-bottom: 0;
 }
-[data-transcript-row]:has(+ [data-transcript-row] .quiet-ask)
-  > .transcript-row
-  > .transcript-body
-  > .work-line {
+[data-transcript-row][data-next-quiet-ask] > .transcript-row > .transcript-body > .work-line {
   margin-bottom: 0;
 }
 [data-transcript-row]:has(> .transcript-row > .transcript-body > .work-line)

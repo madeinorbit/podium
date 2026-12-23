@@ -1078,6 +1078,13 @@ const DETACHED_CONTENT = {
   pointerEvents: 'none',
 } as const
 
+/** What the row below shows at its top edge (see TranscriptWindowRow). */
+export interface RowEdge {
+  readonly workLine: boolean
+  readonly quietAsk: boolean
+}
+const NO_EDGE: RowEdge = { workLine: false, quietAsk: false }
+
 /** A stable shell also lets the existing minimap and scroll controller address
  * off-window rows. Rich content is mounted only while needed by the reader. */
 export function TranscriptWindowRow({
@@ -1088,6 +1095,7 @@ export function TranscriptWindowRow({
   folded = false,
   detached = false,
   prompt = false,
+  edge = NO_EDGE,
   children,
 }: {
   window: TranscriptWindow
@@ -1104,6 +1112,10 @@ export function TranscriptWindowRow({
    *  then (unmeasured, POD-9198) the shelf's lookup still counts it, and
    *  stops there instead of pinning an older prompt above the gap. */
   prompt?: boolean
+  /** What the row below draws at its top edge, from the feed's row model: the
+   *  work-line seams in styles.css read it here, so they hold the same way
+   *  while that row is a shell (POD-9198). */
+  edge?: RowEdge
   children: ReactNode | ((remounted: boolean) => ReactNode)
 }): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
@@ -1296,6 +1308,8 @@ export function TranscriptWindowRow({
       data-transcript-operator={
         !detached && (entry.current?.operator ?? shell?.operator ?? prompt) ? '' : undefined
       }
+      data-next-work-line={edge.workLine ? '' : undefined}
+      data-next-quiet-ask={edge.quietAsk ? '' : undefined}
       data-block={!mounted ? index : undefined}
       data-row-key={!mounted ? rowKey : undefined}
       style={{
