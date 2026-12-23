@@ -35531,12 +35531,12 @@
       "file": "apps/web/src/features/chat/ChatView.tsx",
       "holder": "ConversationChatView/ConversationChatView/chat",
       "rule": "reader-summary",
-      "tokens": "a267f2d7a2e840d4b61b56abb164a511c6bad4727709c1de75b91d719ede9aa0",
+      "tokens": "a3c2489c9321a98c54e14cb8073beb16ffe0007dca2a686ba3409c8af4262e66",
       "gate": [],
       "origin": [
         "44118f193af3e5c903b1faaf2c4b518e087eb8281e12e9360f6ee2c7b8e3f93b"
       ],
-      "fingerprint": "50913a7e44ce6d6108c989a7958bac9a2fc3c22143a247235996edbe6654e3cf",
+      "fingerprint": "236684f07485b16aa49fabe8c3b3235177cecd702dc63a5b35fa63d622c3b5cf",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
