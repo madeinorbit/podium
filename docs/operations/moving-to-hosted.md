@@ -228,6 +228,11 @@ computer's address, such a machine needs the steps [by hand](#by-hand).
   the `.server-transfer/` folder out of the state directory, and start it again (`podium`).
   Once Podium Cloud lists the machine as online, delete what you moved. The old address keeps
   answering "moved" until you remove the install.
+- **To use the computer with another server of your own**, create a join command on that server and
+  run `podium setup --join <token>` here with its token. The computer gives up its credential for
+  Podium Cloud and joins as a new machine. Its entry in Settings → Machines on Podium Cloud stays
+  offline until you remove it. Do this only when every machine is online on Podium Cloud: from
+  then on the old address no longer leads a machine there.
 - **To retire the computer completely**, remove the machine from Settings → Machines on
   Podium Cloud. Then stop Podium on the computer (`podium stop`), remove its service and
   delete its state directory and key file.
