@@ -2,7 +2,7 @@
 // rendered here, so the runtime installer, release artifacts, and dev-host configuration share
 // one source (including the CPU/IO tiers from e4660620 and the health backstop from 54d60a8b).
 // Design: docs/internal/superpowers/specs/2026-07-06-headless-process-model-design.md
-import { execFileSync } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import {
   existsSync,
   lstatSync,
@@ -16,6 +16,7 @@ import {
 } from 'node:fs'
 import { userInfo } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
+import { promisify } from 'node:util'
 import type { PodiumConfig } from '@podium/runtime/config'
 import { DAEMON_BLOCKED_EXIT_CODE } from '@podium/runtime/connectivity'
 import {
@@ -524,6 +525,16 @@ function run(cmd: string, args: string[]): void {
   }
 }
 
+/** {@link run} for a command that waits for a systemd job: the caller's event loop stays free. */
+async function runWaiting(cmd: string, args: string[]): Promise<void> {
+  try {
+    await promisify(execFile)(cmd, args)
+  } catch (e) {
+    const detail = (e as { stderr?: string }).stderr?.trim().split('\n')[0]
+    throw new Error(detail ? `${cmd}: ${detail}` : (e as Error).message)
+  }
+}
+
 export function hasSystemctl(): boolean {
   try {
     execFileSync('systemctl', ['--version'], { stdio: 'ignore', timeout: 1_500 })
@@ -556,6 +567,23 @@ export function systemdUnitEnabled(unit: string): boolean {
         timeout: 1_500,
       }).trim() === 'enabled'
     )
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Whether this process belongs to the unit, whatever state systemd reports for it. A unit that
+ * is starting or stopping is not `active`, although the process asking is its main process.
+ */
+export function runsInSystemdUnit(
+  unit: string,
+  readCgroup: () => string = () => readFileSync('/proc/self/cgroup', 'utf8'),
+): boolean {
+  try {
+    return readCgroup()
+      .split('\n')
+      .some((line) => line.split(':').slice(2).join(':').split('/').includes(unit))
   } catch {
     return false
   }
@@ -894,9 +922,23 @@ export function unmaskSystemdUnits(units: string[], deps: RuntimeUnitDeps = {}):
   ;(deps.run ?? run)('systemctl', ['--user', '--runtime', 'unmask', ...units])
 }
 
-export function startSystemdUnits(units: string[]): void {
+/**
+ * Start the named user units. `--no-block` only queues the start: a Podium process that waited
+ * for it could be the very process the unit takes over from, or the one systemd is stopping,
+ * and then both sides wait until systemd kills it (POD-9232). Only a command that is not part
+ * of the running stack may wait.
+ */
+export function startSystemdUnits(
+  units: string[],
+  deps: { wait?: boolean; run?: (cmd: string, args: string[]) => void } = {},
+): void {
   if (units.length === 0) return
-  run('systemctl', ['--user', 'start', ...units])
+  ;(deps.run ?? run)('systemctl', [
+    '--user',
+    'start',
+    ...(deps.wait ? [] : ['--no-block']),
+    ...units,
+  ])
 }
 
 /** Start the named user units, or restart them when they already run. */
@@ -948,7 +990,7 @@ export async function removeUserUnits(
   deps: {
     unitDir?: () => string
     runtimeDir?: () => string
-    run?: (cmd: string, args: string[]) => void
+    run?: (cmd: string, args: string[]) => void | Promise<void>
     afterStop?: (unit: string, remaining: number) => void | Promise<void>
     beforeRemove?: () => void | Promise<void>
   } = {},
@@ -961,7 +1003,9 @@ export async function removeUserUnits(
     try {
       // One unit per transaction deliberately exposes the real crash boundary
       // between legacy stops; the healthy parent already owns the workload.
-      runCommand('systemctl', ['--user', 'disable', '--now', unit])
+      // Stopping a unit can take its whole stop timeout, and the parent waits here:
+      // it has to hear its own stop meanwhile.
+      await (deps.run ?? runWaiting)('systemctl', ['--user', 'disable', '--now', unit])
     } catch {
       // absent / already disabled — still unlink
     }

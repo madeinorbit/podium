@@ -24,6 +24,8 @@ import {
   renderServerUnit,
   renderSystemdFiles,
   renderTunnelUnit,
+  runsInSystemdUnit,
+  startSystemdUnits,
   systemdUnitEnabled,
   systemdUnitManaged,
   systemdUnitRuntimeMasked,
@@ -273,6 +275,31 @@ describe('migration systemd operations', () => {
       server: String(configuredPort),
       daemon: String(configuredPort),
     })
+  })
+
+  it('queues a start without waiting for it, unless a command asks to wait', () => {
+    const commands: string[][] = []
+    const run = (_cmd: string, args: string[]) => commands.push(args)
+    startSystemdUnits(['podium.service'], { run })
+    startSystemdUnits(['podium.service'], { run, wait: true })
+    expect(commands).toEqual([
+      ['--user', 'start', '--no-block', 'podium.service'],
+      ['--user', 'start', 'podium.service'],
+    ])
+  })
+
+  it('knows the unit a process runs in from its control group', () => {
+    const base = '/user.slice/user-1001.slice/user@1001.service/app.slice'
+    const inUnit = (cgroup: string) => runsInSystemdUnit('podium.service', () => cgroup)
+    expect(inUnit(`0::${base}/podium.service\n`)).toBe(true)
+    expect(inUnit(`12:pids:/x\n1:name=systemd:${base}/podium.service\n`)).toBe(true)
+    expect(inUnit(`0::${base}/podium-daemon.service\n`)).toBe(false)
+    expect(inUnit(`0::${base}/podium-blue.service\n`)).toBe(false)
+    expect(
+      runsInSystemdUnit('podium.service', () => {
+        throw new Error('no /proc here')
+      }),
+    ).toBe(false)
   })
 
   it('arms the parent without starting it; start is a separate migration step', () => {

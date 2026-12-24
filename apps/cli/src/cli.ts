@@ -2439,6 +2439,9 @@ export async function main(
         if (started.server.status === 'stopped' && started.daemon.status === 'stopped') throw error
         console.error('podium parent: a step after the boot failed (surviving):', error)
       }
+      // A parent that is stopping, or has handed over, no longer owns this start. What follows
+      // manages the unit systemd may be stopping right now (POD-9232).
+      if (parent.bootHealthSignal.aborted) return
       const { serveOldAddressWithoutDaemon } = await import('./parent-old-address')
       await serveOldAddressWithoutDaemon(children)
       // Health-gated unit retirement: only the NEW parent proving healthy may
@@ -2452,6 +2455,7 @@ export async function main(
           // of that unit: the canonical service must start and prove its own health.
           const canonicalParent = machineTopologyReport().parentUnit === 'active'
           await reconcileSupervision({
+            signal: parent.bootHealthSignal,
             ...(config.persistence !== 'systemd' || canonicalParent
               ? {
                   parentHealthy: () => parent.isBootHealthy(),
@@ -2729,7 +2733,7 @@ export async function main(
       const { reconcileSupervision } = await import('./topology-reconcile')
       const { reconcileSentences } = await import('./topology-reconcile-output')
       try {
-        const result = await reconcileSupervision()
+        const result = await reconcileSupervision({ waitForStart: true })
         for (const sentence of reconcileSentences(result)) console.log(sentence)
       } catch (error) {
         // The installer would overwrite a custom unit that reconciliation preserves.

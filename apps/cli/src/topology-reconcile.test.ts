@@ -53,6 +53,7 @@ function fixture() {
       unitActive: (unit: string) => active.has(unit),
       unitEnabled: (unit: string) => enabled.has(unit),
       unitMasked: (unit: string) => masked.has(unit),
+      runsInUnit: () => false,
       writeUnit: (unit: string, body: string) => {
         commands.push(`write:${unit}`)
         expect(body).toContain('Type=notify')
@@ -269,6 +270,36 @@ describe('reconcileSupervision', () => {
       'mask:podium-server.service,podium-janitor.service,podium-daemon.service',
       'start:podium.service',
     ])
+  })
+
+  it('never starts the unit it runs in, which is not active while it starts or stops', async () => {
+    const { deps, installed, enabled, commands } = fixture()
+    installed.clear()
+    installed.add('podium.service')
+    enabled.add('podium.service')
+    const result = await reconcileSupervision({
+      ...deps,
+      unitActive: () => false,
+      runsInUnit: (unit) => unit === 'podium.service',
+    })
+    expect(result.actions).toEqual(['await-healthy'])
+    expect(commands).toEqual([])
+  })
+
+  it('takes no further step once its caller is asked to stop', async () => {
+    const { deps, commands } = fixture()
+    const stop = new AbortController()
+    const result = await reconcileSupervision({
+      ...deps,
+      signal: stop.signal,
+      enableUnits: (units) => {
+        deps.enableUnits(units)
+        // As a signal handler does: only once the event loop turns.
+        setImmediate(() => stop.abort())
+      },
+    })
+    expect(result.actions).toEqual(['write-parent', 'enable-parent'])
+    expect(commands).toEqual(['write:podium.service', 'enable:podium.service'])
   })
 
   it('retires leftover units only after the new parent is healthy', async () => {

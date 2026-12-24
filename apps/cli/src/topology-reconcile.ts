@@ -34,6 +34,7 @@ import {
   reloadUserSystemd,
   removeUserUnits,
   renderParentUnit,
+  runsInSystemdUnit,
   startSystemdUnits,
   systemdUnitActive,
   systemdUnitEnabled,
@@ -58,9 +59,15 @@ export interface TopologyReconcileDeps {
   unitActive?: (unit: string) => boolean
   unitEnabled?: (unit: string) => boolean
   unitMasked?: (unit: string) => boolean
+  /** Whether the calling process belongs to the unit. */
+  runsInUnit?: (unit: string) => boolean
   writeUnit?: (unit: string, body: string) => string
   enableUnits?: (units: string[]) => void
   startUnits?: (units: string[]) => void
+  /** Wait until a started unit is up. Never for a process of the running stack (POD-9232). */
+  waitForStart?: boolean
+  /** Ends the reconciliation before its next step, for a caller that is asked to stop. */
+  signal?: AbortSignal
   disarmUnits?: (units: string[]) => void
   maskUnits?: (units: string[]) => void
   unmaskUnits?: (units: string[]) => void
@@ -154,7 +161,11 @@ export function observeTopology(deps: TopologyReconcileDeps = {}): TopologyObser
     instanceId,
     parentUnitPresent: installed.includes(desired),
     parentUnitEnabled: enabled.includes(desired),
-    parentUnitActive: active.includes(desired),
+    // THE PARENT NEVER STARTS THE UNIT IT RUNS IN (POD-9232). Its unit is not `active` while it
+    // starts or stops, and a `start` issued then waits for that very process.
+    parentUnitActive:
+      active.includes(desired) ||
+      (installed.includes(desired) && (deps.runsInUnit ?? runsInSystemdUnit)(desired)),
     parentProcessLive: parentLive,
     parentHealthy: false,
     cannotRestart: !parentIsRegistered(env),
@@ -188,6 +199,9 @@ export async function reconcileSupervision(
   const port = resolvePort(config, env)
   const maxSteps = deps.maxSteps ?? 12
   const actions: string[] = []
+  const start =
+    deps.startUnits ??
+    ((units: string[]) => startSystemdUnits(units, { wait: deps.waitForStart === true }))
   let obs = observeTopology(deps)
   if (obs.persistence === 'systemd' && !(deps.hasUserSystemd ?? hasUserSystemd)()) {
     const problem = userSystemdUnavailable()
@@ -207,6 +221,11 @@ export async function reconcileSupervision(
   let healthyCheckpointPassed = false
 
   for (let i = 0; i < maxSteps; i++) {
+    if (deps.signal) {
+      // The steps run systemctl synchronously; a signal that arrived meanwhile is delivered here.
+      await new Promise((resolve) => setImmediate(resolve))
+      if (deps.signal.aborted) return { actions, armed: armedIfKilled(obs), observation: obs }
+    }
     if (
       obs.persistence === 'systemd' &&
       obs.parentUnitActive &&
@@ -274,7 +293,6 @@ export async function reconcileSupervision(
         break
       }
       case 'start-parent': {
-        const start = deps.startUnits ?? startSystemdUnits
         start([desiredParentUnit(instanceId)])
         obs = {
           ...obs,
@@ -309,7 +327,6 @@ export async function reconcileSupervision(
       case 'abort-keep-legacy': {
         const legacy = enabledLegacyUnits(obs.enabledUnits, instanceId)
         const unmask = deps.unmaskUnits ?? unmaskSystemdUnits
-        const start = deps.startUnits ?? startSystemdUnits
         const disarm = deps.disarmUnits ?? disarmSystemdUnits
         unmask(legacy)
         start(legacy)
