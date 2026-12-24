@@ -80,11 +80,18 @@ loopback bind; a server bound to `0.0.0.0` must say so.
   neighbour.
 - Hashed assets as `public, max-age=31536000, immutable`, and everything else —
   `index.html`, the service worker, the manifest — as `no-cache`.
+- `Service-Worker-Allowed: /mobile` with `/mobile/sw.js`. Its folder covers only
+  `/mobile/…`, and the phone's page is `/mobile`; without the header the browser
+  refuses the phone's service worker, and the phone web app then needs a network
+  to start.
+- The phone shell at `/mobile-reload` too. Refresh goes there when a new service
+  worker does not take over in time.
 - An SPA fallback per tree: unmatched paths serve the web `index.html`, unmatched
   paths under `/mobile/` serve the phone one. Serve the API's own prefixes
   (`/trpc`, `/auth`, `/files`, `/client`, `/daemon`, `/setup`, `/readiness`,
   `/version`, `/health`, `/mcp`) as 404 rather than HTML, so a stray relative
-  fetch fails loudly instead of parsing a page as JSON.
+  fetch fails loudly instead of parsing a page as JSON. A missing script, style
+  or image is a 404 as well: a service worker saves whatever arrives with a 200.
 
 ## The desktop app
 
@@ -144,3 +151,4 @@ network error.
 | The socket never opens, everything else works | Same, on the WebSocket plane — check the 403 and the log line |
 | It works in Chrome over HTTP and fails over HTTPS | `PODIUM_TRUSTED_PROXY_HOPS` is unset behind the proxy, so the cookie lacks `Secure` |
 | The phone web app at `/mobile/` talks to the app host | The shell is missing `__PODIUM_SAME_SITE__` |
+| The phone web app does not open without a network | `/mobile/sw.js` is served without `Service-Worker-Allowed: /mobile` |

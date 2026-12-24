@@ -91,6 +91,9 @@ certificate authority trusted. `RIG_*` variables pass through; see each file's h
   opens; read them from the source database for the manifest's `queuedMailTo`.
 - `old-address.ts` needs neither host: browsers with a real previous build saved go back to the old
   address after a move, in Chromium and WebKit (its header has the settings).
+- `saved-website.ts` runs on host B alone, with `RIG_NO_APP=1 hosted-rig.ts up`: the hosted website's
+  saved copy in Chromium and WebKit. It starts without a network, takes a newer release, and shows no
+  data after a sign-out (its header has the settings).
 
 `rig.sh agents` lists the scripted agents' processes with their start times: the same
 processes before and after a move are the sessions that kept running.
