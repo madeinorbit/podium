@@ -1021,6 +1021,100 @@ describe('server move target daemon (POD-9043)', () => {
       })
     }
 
+    /**
+     * THE SERVER MOVES BACK (POD-9212): this machine still holds the journal of its own move away,
+     * which refuses every start of the server it retired. The server that arrives must start, and
+     * the retired one never may.
+     */
+    describe('on a machine the server once moved away from', () => {
+      const journalPath = () => join(stateRoot, '.server-transfer', 'journal.json')
+      const sourceJournal = (state: string) =>
+        `${JSON.stringify({ formatVersion: 2, state, record: { transferId: 'the-move-away' } })}\n`
+      async function movedAway(state = 'committed'): Promise<void> {
+        await liveOriginals()
+        await mkdir(join(stateRoot, '.server-transfer'), { recursive: true })
+        await writeFile(journalPath(), sourceJournal(state))
+      }
+
+      it('the arriving server starts without that journal, which stays beside the old database', async () => {
+        await movedAway()
+        const { transferId, manifestDigest } = await staged()
+        let heldAtStart: boolean | undefined
+        expect(
+          await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+            restartAfterTransfer: async (expected) => {
+              heldAtStart = existsSync(journalPath())
+              return expected
+            },
+          }),
+        ).toMatchObject({ ok: true, state: 'promoted' })
+        expect(heldAtStart).toBe(false)
+        await expectPromoted(transferId)
+        expect(
+          await readFile(stage(transferId, 'backup', '.server-transfer', 'journal.json'), 'utf8'),
+        ).toBe(sourceJournal('committed'))
+      })
+
+      for (const point of [
+        'before-backup',
+        'after-backup',
+        'after-promoting-journal',
+        'after-install-before-journal',
+        'after-install-before-config',
+        'after-config-before-health',
+      ] as const) {
+        it(`a crash at ${point} never leaves the retired database free to start`, async () => {
+          await movedAway()
+          const { transferId, manifestDigest } = await staged()
+          await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+            restartAfterTransfer: echo,
+            serverTransferCrashPoint: (observed) => {
+              if (observed === point) throw new Error(`simulated crash at ${point}`)
+            },
+          })
+          const database = await readFile(join(stateRoot, 'podium.db'), 'utf8')
+          const arrived = point === 'after-install-before-config' || point.startsWith('after-config')
+          expect(existsSync(journalPath())).toBe(!arrived)
+          if (arrived) expect(database).toBe('candidate-database')
+
+          expect(
+            await invoke(
+              'serverTransferPromoteRequest',
+              { ...promoteInput(transferId, manifestDigest), requestId: `again-${point}` },
+              { restartAfterTransfer: echo },
+            ),
+          ).toMatchObject({ ok: true, state: 'promoted' })
+          await expectPromoted(transferId)
+          expect(existsSync(journalPath())).toBe(false)
+        })
+      }
+
+      it('a move back that stops before the switch leaves the journal in force', async () => {
+        await movedAway()
+        const { transferId, manifestDigest } = await staged()
+        expect(
+          await invoke('serverTransferAbortRequest', {
+            type: 'serverTransferAbortRequest',
+            requestId: 'abort-move-back',
+            transferId,
+            manifestDigest,
+          }),
+        ).toMatchObject({ ok: true, state: 'aborted' })
+        expect(await readFile(journalPath(), 'utf8')).toBe(sourceJournal('committed'))
+        expect(await readFile(join(stateRoot, 'podium.db'), 'utf8')).toBe('original-database')
+      })
+
+      it('a journal of a move that has not ended is never moved aside', async () => {
+        await liveOriginals()
+        const { transferId, manifestDigest } = await staged()
+        await writeFile(journalPath(), sourceJournal('commit-uncertain'))
+        await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+          restartAfterTransfer: echo,
+        })
+        expect(await readFile(journalPath(), 'utf8')).toBe(sourceJournal('commit-uncertain'))
+      })
+    })
+
     it('acknowledges promoted proof durably and retires only after the reply', async () => {
       const { transferId, manifestDigest } = await staged()
       await liveOriginals()

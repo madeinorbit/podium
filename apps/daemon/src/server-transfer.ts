@@ -16,6 +16,7 @@
  *             is `validated`. A refused import is a refusal before commit.
  *   promote   the candidate's files move into the state folder one by one, each live original
  *             moved aside into the stage first (a rename on one file system, never a copy), then
+ *             the journal of this machine's own move away, if the server was here before, then
  *             the config, the restart into a server and the serving proof.
  *   abort / inspect / acknowledge: as their names say.
  *
@@ -62,6 +63,8 @@ import { fileKeyProvider, resolveVaultKeyPath, vaultCheckValue } from '@podium/r
 import type { ControlHandlers, DaemonContext } from './control/context'
 
 const TRANSFER_DIR = '.server-transfer'
+/** The server's own record of its last move away (`modules/server-transfer/journal.ts`). */
+const SOURCE_JOURNAL = 'journal.json'
 /** The package as received: `manifest.json` and `parts/NNNNNN`, the server's folder layout. */
 const PACKAGE_DIR = 'package'
 const MANIFEST_FILE = 'manifest.json'
@@ -436,18 +439,41 @@ function validateManifest(
     fail('digest-mismatch', 'manifest digest mismatch')
 }
 
-async function refuseLegacySourceJournal(): Promise<void> {
-  const path = join(stateDir(), TRANSFER_DIR, 'journal.json')
-  let state: unknown
+/** The state of this machine's own move away, from the time it was the server. */
+async function sourceJournalState(): Promise<unknown> {
   try {
-    state = (JSON.parse(await readFile(path, 'utf8')) as { state?: unknown }).state
+    return (JSON.parse(await readFile(join(root(), SOURCE_JOURNAL), 'utf8')) as { state?: unknown })
+      .state
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
     fail('refused', 'finish or clear the previous transfer, then update this machine')
   }
-  if (state !== 'aborted' && state !== 'committed') {
+}
+
+async function refuseLegacySourceJournal(): Promise<void> {
+  const state = await sourceJournalState()
+  if (state !== undefined && state !== 'aborted' && state !== 'committed') {
     fail('refused', 'finish or clear the previous transfer, then update this machine')
   }
+}
+
+/**
+ * THE SERVER IS BACK ON A MACHINE IT ONCE LEFT (POD-9212). The journal of that move away refuses
+ * every start of the database it retired. That database now lies in the stage's backup, so its
+ * journal goes there too, at the same relative path: whoever puts the one back puts both back.
+ * Only after the arriving files are in place and durable: until then the journal must refuse.
+ */
+async function retireSourceJournal(meta: StageMeta): Promise<void> {
+  if ((await sourceJournalState()) !== 'committed') return
+  const backupRoot = join(stageRoot(meta.transferId), BACKUP_DIR)
+  const backup = join(backupRoot, TRANSFER_DIR, SOURCE_JOURNAL)
+  if ((await lstatOrUndefined(backup)) !== undefined)
+    fail('uncertain-commit', "this machine's earlier move is on record twice")
+  await ensureRealDirectory(dirname(backup))
+  await fsyncPathAsync(backupRoot)
+  await rename(join(root(), SOURCE_JOURNAL), backup)
+  await fsyncPathAsync(dirname(backup))
+  await fsyncPathAsync(root())
 }
 
 function needsRecovery(state: StageState): boolean {
@@ -946,6 +972,7 @@ export type ServerTransferCrashPoint =
   | 'before-backup'
   | 'after-backup'
   | 'after-promoting-journal'
+  | 'after-install-before-journal'
   | 'after-install-before-config'
   | 'after-config-before-health'
   | 'after-health-before-proof'
@@ -1136,6 +1163,8 @@ async function promote(
     const touched = new Set<string>()
     for (const item of inventory) await installCandidateFile(meta, item, touched)
     for (const dir of touched) await fsyncPathAsync(dir)
+    await crashPoint(ctx, 'after-install-before-journal')
+    await retireSourceJournal(meta)
     await crashPoint(ctx, 'after-install-before-config')
 
     await stopCandidateListener(msg.transferId)
