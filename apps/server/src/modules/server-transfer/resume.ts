@@ -24,7 +24,13 @@ import type { TransferRecord } from './types'
 
 const log = createLogger('server:server-transfer')
 
-const POLL_MS = 50
+/**
+ * The pause between two looks. The wait lasts as long as a machine is away, which can be days, and
+ * a look can read the machines from the database, or log that it failed. A machine takes seconds
+ * to connect again and the move itself takes minutes, so nobody notices one second more. The first
+ * look does not wait.
+ */
+const POLL_MS = 1_000
 
 export interface InterruptedMoveDeps extends ServerMoveContextParts {
   hostMachineId: MachineId | undefined

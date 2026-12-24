@@ -224,6 +224,12 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: one deferred shutdown or restart of the source process.',
   },
   {
+    file: 'modules/server-transfer/resume.ts',
+    name: 'interruptedMove.watch:next',
+    reason:
+      'stays: armed only while a server move that a restart interrupted waits for its machines’ links to this process; it ends when the move goes on or has ended, or the server stops.',
+  },
+  {
     file: 'workspace-host.ts',
     name: 'setTimeout:handle',
     reason:
@@ -262,11 +268,6 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
   {
     file: 'installation.ts',
     name: 'startLiveInstallation:poll',
-    reason: 'stays, self-hosted only; the operator has not confirmed yet',
-  },
-  {
-    file: 'installation.ts',
-    name: 'startLiveInstallation.startDeferredSourceMovePoll:poll',
     reason: 'stays, self-hosted only; the operator has not confirmed yet',
   },
   {

@@ -2048,8 +2048,9 @@ describe('a machine move whose operation ends before the seal (POD-9201)', {
       )
       const interrupted = await after.adopt({ hostMachineId: SOURCE, linked })
       try {
-        interrupted.start()
+        // The first look, at once, finds the target back but not this server's own machine.
         linked.add(TARGET)
+        interrupted.start()
         await new Promise((resolve) => setTimeout(resolve, 150))
         expect(after.engine.isAdoptionDeferred('op-1')).toBe(true)
         expect(fleet.handoff.probeMachine).toHaveBeenCalledTimes(probed)
