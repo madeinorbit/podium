@@ -212,43 +212,41 @@ function specifiersOf(source: string): string[] {
 export interface Scanner {
   /** Transitive closure of `entry`, as repo-relative paths, excluding `entry` itself. */
   closure(entry: string): Set<string>
+  /** A repo-relative file's text, read once per scan; null when it cannot be read. */
+  source(path: string): string | null
+}
+
+function readSource(root: string, path: string): string | null {
+  try {
+    return readFileSync(join(root, path), 'utf8')
+  } catch {
+    return null
+  }
 }
 
 export function createScanner(root: string): Scanner {
   const packages = workspacePackages(root)
   const sourceCache = new Map<string, string | null>()
   const edgeCache = new Map<string, string[]>()
-  // A scan asks both questions about the same few thousand files once per test that reaches
-  // them. The lean gate runs a whole plan inside one test case, so neither is worked out twice.
+  // The lean gate runs a whole plan inside one test case, so nothing is worked out per edge
+  // or per closure that can be worked out per file: files are named by their repo-relative
+  // path throughout, and a target many files import is looked up on disk once.
   const resolvedCache = new Map<string, string | null>()
-  const relativeCache = new Map<string, string>()
 
   const resolveCached = (base: string): string | null => {
     let resolved = resolvedCache.get(base)
     if (resolved === undefined) {
-      resolved = resolveOnDisk(base)
+      const found = resolveOnDisk(base)
+      resolved = found === null ? null : relative(root, found)
       resolvedCache.set(base, resolved)
     }
     return resolved
   }
 
-  const relativeToRoot = (file: string): string => {
-    let path = relativeCache.get(file)
-    if (path === undefined) {
-      path = relative(root, file)
-      relativeCache.set(file, path)
-    }
-    return path
-  }
-
   const read = (file: string): string | null => {
     let cached = sourceCache.get(file)
     if (cached === undefined) {
-      try {
-        cached = readFileSync(file, 'utf8')
-      } catch {
-        cached = null
-      }
+      cached = readSource(root, file)
       sourceCache.set(file, cached)
     }
     return cached
@@ -256,7 +254,7 @@ export function createScanner(root: string): Scanner {
 
   const resolveSpecifier = (specifier: string, from: string): string | null => {
     if (specifier.startsWith('node:') || specifier.startsWith('bun:')) return null
-    if (specifier.startsWith('.')) return resolveCached(resolve(dirname(from), specifier))
+    if (specifier.startsWith('.')) return resolveCached(resolve(root, dirname(from), specifier))
     if (specifier.startsWith('@podium/')) {
       for (const [name, dir] of packages) {
         if (specifier === name) return resolveCached(join(root, dir, 'src', 'index'))
@@ -273,33 +271,36 @@ export function createScanner(root: string): Scanner {
   const edges = (file: string): string[] => {
     const cached = edgeCache.get(file)
     if (cached) return cached
-    const out: string[] = []
+    const out = new Set<string>()
     if (/\.tsx?$/.test(file)) {
       const source = read(file)
       if (source !== null) {
         for (const specifier of specifiersOf(source)) {
           const resolved = resolveSpecifier(specifier, file)
-          if (resolved) out.push(resolved)
+          if (resolved) out.add(resolved)
         }
       }
     }
-    edgeCache.set(file, out)
-    return out
+    const targets = [...out]
+    edgeCache.set(file, targets)
+    return targets
   }
 
   return {
+    source: read,
     closure(entry: string): Set<string> {
-      const absoluteEntry = join(root, entry)
-      const seen = new Set<string>()
-      const stack = [absoluteEntry]
+      const start = relative(root, join(root, entry))
+      const seen = new Set([start])
+      const stack = [start]
       while (stack.length > 0) {
-        const file = stack.pop() as string
-        if (seen.has(file)) continue
-        seen.add(file)
-        for (const next of edges(file)) stack.push(next)
+        for (const next of edges(stack.pop() as string)) {
+          if (seen.has(next)) continue
+          seen.add(next)
+          stack.push(next)
+        }
       }
-      seen.delete(absoluteEntry)
-      return new Set([...seen].map(relativeToRoot))
+      seen.delete(start)
+      return seen
     },
   }
 }
@@ -358,13 +359,12 @@ const REPOSITORY_PATH_LITERAL = /['"`](?:apps|packages|scripts|docs|tooling|test
 const FILESYSTEM_REACH =
   /\breadFileSync\b|\breaddirSync\b|\breadFile\b|\bBun\.Glob\b|\bglobSync\b|\bspawnSync\b|\bBun\.spawn\b|\bexecFileSync\b/
 
-export function scansRepositorySource(root: string, relativePath: string): boolean {
-  let source: string
-  try {
-    source = readFileSync(join(root, relativePath), 'utf8')
-  } catch {
-    return false
-  }
+export function scansRepositorySource(
+  root: string,
+  relativePath: string,
+  source: string | null = readSource(root, relativePath),
+): boolean {
+  if (source === null) return false
   return REPOSITORY_PATH_LITERAL.test(source) && FILESYSTEM_REACH.test(source)
 }
 
@@ -425,14 +425,12 @@ function trackedPaths(root: string): Set<string> | null {
   return paths
 }
 
-export function referencedRepositoryPaths(root: string, relativePath: string): string[] {
-  let source: string
-  try {
-    source = readFileSync(join(root, relativePath), 'utf8')
-  } catch {
-    return []
-  }
-  if (!FILESYSTEM_REACH.test(source)) return []
+export function referencedRepositoryPaths(
+  root: string,
+  relativePath: string,
+  source: string | null = readSource(root, relativePath),
+): string[] {
+  if (source === null || !FILESYSTEM_REACH.test(source)) return []
   const found = new Set<string>()
   PATH_LITERAL.lastIndex = 0
   for (const match of source.matchAll(PATH_LITERAL)) {
@@ -461,11 +459,16 @@ const inServerDir = (closure: Set<string>, dir: string): boolean => {
  * a named unit regardless of what their imports happen to look like today. Below that,
  * consumption decides, because that is what determines whether an edit can skip the shard.
  */
-export function shardOf(root: string, relativePath: string, closure: Set<string>): ShardId {
+export function shardOf(
+  root: string,
+  relativePath: string,
+  closure: Set<string>,
+  source?: string | null,
+): ShardId {
   // 1. The two serialized wire guards keep their own cache unit (POD-515 Keep item 5).
   if (normalizedWireTests.includes(relativePath)) return 'normalized-wire'
   // 2. Source audits read trees they do not import; only the broad shard can be honest.
-  if (scansRepositorySource(root, relativePath)) return 'boundary'
+  if (scansRepositorySource(root, relativePath, source)) return 'boundary'
   // 3. The review's "store and migrations" unit, by ownership.
   if (
     relativePath.startsWith(`${SERVER_PACKAGE}/src/store/`) ||
@@ -573,7 +576,8 @@ export function computePlan(root: string = repositoryRoot): ShardPlan[] {
 
   for (const file of files) {
     const closure = scanner.closure(file)
-    const id = shardOf(root, file, closure)
+    const source = scanner.source(file)
+    const id = shardOf(root, file, closure, source)
     ;(members.get(id) as string[]).push(file)
     const union = closures.get(id) as Set<string>
     // The test file itself is an input too — Turbo must replay a shard when one of its own
@@ -581,7 +585,7 @@ export function computePlan(root: string = repositoryRoot): ShardPlan[] {
     union.add(file)
     for (const dependency of closure) union.add(dependency)
     // Paths the test names as a string and reads or spawns rather than imports.
-    for (const referenced of referencedRepositoryPaths(root, file)) {
+    for (const referenced of referencedRepositoryPaths(root, file, source)) {
       union.add(referenced)
       // A named .ts file is executed or parsed, so its own imports are inputs too.
       if (/\.tsx?$/.test(referenced)) for (const dep of scanner.closure(referenced)) union.add(dep)
