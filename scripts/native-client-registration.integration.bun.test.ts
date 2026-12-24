@@ -135,6 +135,8 @@ const report = body => fetch('/probe', {method:'POST',body:JSON.stringify(body)}
       const built = await Bun.build({
         entrypoints: [entry],
         target: 'browser',
+        conditions: ['@podium/source'],
+        throw: false,
         plugins: [
           {
             name: 'web-alias',
