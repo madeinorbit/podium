@@ -211,6 +211,12 @@ stays as it was, frozen, and its installation identity is dropped, so self-hoste
 services (server updates, the installation signing key) stop. Its old web address
 answers "This workspace moved to <address>" until you remove the install.
 
+A browser that used the old address starts the website from its own saved copy. The old address
+takes that copy back: it answers the website's service worker script with one that deletes the
+copy and opens the page again. A phone's page then also shows the drafts and queued messages the
+old server never got, to copy. An older phone page that is still open offers Refresh when it
+comes back to the foreground, and Refresh opens the notice.
+
 A machine that was offline during the move follows on its own through that address. Just before
 the switch the server signs a statement with its update key: Podium Cloud's address, the
 workspace's id there and the time. The move's journal holds it before the switch, and

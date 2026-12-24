@@ -74,6 +74,24 @@ describe('a sign-in the server ended is not an outage (POD-6910)', () => {
     h.stop()
   })
 
+  it('says once that the workspace moved, also for a page that does not name its member (POD-9208)', async () => {
+    const hub = new FakeHub()
+    const move = {
+      source: 'https://old.example.test',
+      movedTo: 'https://api.example.test',
+      workspaceId: 'ws_moved',
+    }
+    const onMoved = vi.fn()
+    const onSignedOut = vi.fn()
+    watchSignIn(hub, { check: async () => ({ ...unreachable, move }), onMoved, onSignedOut })
+    hub.lost()
+    await settle()
+    hub.lost()
+    await settle()
+    expect(onMoved).toHaveBeenCalledExactlyOnceWith(move)
+    expect(onSignedOut).not.toHaveBeenCalled()
+  })
+
   it('a device sign-out: the server closes with signed_out and says not signed in', async () => {
     const { hub, reasons, check } = watch([expired()])
     hub.lost(SIGN_IN_ENDED_CLOSE.signedOut.code)

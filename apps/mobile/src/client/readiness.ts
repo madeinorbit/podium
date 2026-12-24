@@ -1,3 +1,4 @@
+import { readHostedMove } from '@podium/client-core/accounts'
 import { isServerReadiness, type ServerReadiness } from '@podium/model'
 
 const READINESS_TIMEOUT_MS = 10_000
@@ -32,11 +33,30 @@ export function readinessRecheckDelayMs(tick: number): number {
  */
 export class ReadinessAnswerError extends Error {}
 
+/** The address answered that its workspace moved to Podium Cloud (POD-9208). */
+export class WorkspaceMovedError extends ReadinessAnswerError {}
+
+/** Only the old address of a moved workspace refuses readiness so; `/version` says it in full. */
+async function workspaceMoved(httpOrigin: string): Promise<boolean> {
+  try {
+    const answer = await fetch(`${httpOrigin}/version`, {
+      cache: 'no-store',
+      signal: timeoutSignal(READINESS_TIMEOUT_MS),
+    })
+    return readHostedMove(httpOrigin, answer, await answer.json()) !== undefined
+  } catch {
+    return false
+  }
+}
+
 export async function fetchServerReadiness(httpOrigin: string): Promise<ServerReadiness> {
   const response = await fetch(`${httpOrigin}/readiness`, {
     credentials: 'include',
     signal: timeoutSignal(READINESS_TIMEOUT_MS),
   })
+  if (response.status === 410 && (await workspaceMoved(httpOrigin))) {
+    throw new WorkspaceMovedError('the workspace moved to Podium Cloud')
+  }
   // 503 carries the readiness body verbatim (PDM-26) — it is how a blocked data
   // plane reports itself to a status-code-only health check, and reading it as a
   // transport failure would cost the phone the screen that says what to do.

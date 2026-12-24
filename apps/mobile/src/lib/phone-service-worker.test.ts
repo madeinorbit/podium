@@ -2,6 +2,7 @@ import { RELOAD_HANDSHAKE_BUDGET_MS } from '@podium/client-core/service-worker'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { freshPhoneBuildUrl, restorePhoneReloadRoute } from './phone-reload-route'
 import {
+  openMovedNotice,
   PHONE_SERVICE_WORKER_SCOPE,
   PHONE_SERVICE_WORKER_URL,
   type PhoneServiceWorkerEnv,
@@ -172,6 +173,17 @@ describe('registerPhoneServiceWorker', () => {
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
     expect(page.location.reload).not.toHaveBeenCalled()
+  })
+})
+
+describe('openMovedNotice', () => {
+  it('leaves the saved copy once for the address itself, and no page of another origin', () => {
+    const page = env(undefined)
+    expect(openMovedNotice('https://elsewhere.example', page)).toBe(false)
+    expect(page.location.replace).not.toHaveBeenCalled()
+    expect(openMovedNotice('https://podium.example', page)).toBe(true)
+    openMovedNotice('https://podium.example', page)
+    expect(page.location.replace).toHaveBeenCalledExactlyOnceWith(freshPhoneBuildUrl(MOBILE_URL))
   })
 })
 

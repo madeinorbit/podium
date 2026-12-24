@@ -9,7 +9,9 @@ const seam = vi.hoisted(() => ({
   iteration: vi.fn(() => false),
   listen: vi.fn(),
   hold: vi.fn(() => false),
+  fresh: vi.fn(),
 }))
+vi.mock('./navigate', () => ({ navigateFreshInterface: seam.fresh }))
 vi.mock('./force-reload', () => ({ forceReload: seam.reload }))
 vi.mock('./reload-preparation', () => ({ prepareForReload: seam.save }))
 vi.mock('./update-takeover', () => ({ holdTakeoverWhileInUse: seam.hold }))
@@ -59,6 +61,33 @@ it('repairs a stale page before sign-in, once even when boot is requested twice'
   )
   expect(localStorage.getItem('unsent-draft')).toBe('keep')
   localStorage.removeItem('unsent-draft')
+})
+
+it('leaves a saved copy for the notice when the workspace moved to Podium Cloud', async () => {
+  const origin = window.location.origin
+  const moved = (error: string) =>
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Object.defineProperty(
+          Response.json(
+            { error, movedTo: 'https://api.example.test', workspaceId: 'ws_moved' },
+            { status: 410 },
+          ),
+          'url',
+          { value: `${origin}/version` },
+        ),
+      ),
+    )
+  moved('something-else')
+  let boot = await import('./boot-interface')
+  expect(await boot.repairInterfaceOnBoot(origin)).toBe('ready')
+  expect(seam.fresh).not.toHaveBeenCalled()
+  vi.resetModules()
+  moved('workspace-moved')
+  boot = await import('./boot-interface')
+  expect(await boot.repairInterfaceOnBoot(origin)).toBe('reloading')
+  expect(seam.fresh).toHaveBeenCalledExactlyOnceWith('workspace-moved')
 })
 
 it('keeps a matching interface and a different-origin website', async () => {

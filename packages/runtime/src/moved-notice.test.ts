@@ -33,6 +33,95 @@ describe('moved notice', () => {
     expect(page).toContain(`data-moved-to="${MOVED_TO}"`)
   })
 
+  it.each([
+    ['/mobile/sw.js', '/mobile', '/mobile/session/a'],
+    ['/sw.js', '/', '/workspace'],
+  ])('answers %s with a worker that hands its pages back to this address (POD-9208)', async (script, scopePath, path) => {
+    const origin = 'http://old.example.test'
+    const answer = movedNoticeResponse(notice, new Request(origin + script))
+    expect(answer.status).toBe(200)
+    expect(answer.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
+    expect(answer.headers.get('service-worker-allowed')).toBe(scopePath)
+    expect(answer.headers.get('cache-control')).toBe('no-store')
+
+    // Run it as the browser does: installed over the old worker, then activated.
+    const scope = origin + scopePath
+    const listeners: Record<string, (event: { waitUntil(work: Promise<unknown>): void }) => void> =
+      {}
+    const done: string[] = []
+    const url = origin + path
+    const self = {
+      skipWaiting: () => done.push('skip'),
+      addEventListener: (name: string, run: (typeof listeners)[string]) => {
+        listeners[name] = run
+      },
+      registration: { scope, unregister: async () => done.push('unregister') },
+      clients: {
+        claim: async () => done.push('claim'),
+        matchAll: async () => [{ url, navigate: async (to: string) => done.push(`open ${to}`) }],
+      },
+    }
+    const caches = {
+      keys: async () => [`workbox-precache-v2-${scope}`, 'workbox-precache-v2-http://other/', 'x'],
+      delete: async (name: string) => done.push(`delete ${name}`),
+    }
+    new Function('self', 'caches', await answer.text())(self, caches)
+    for (const name of ['install', 'activate']) {
+      let work: Promise<unknown> | undefined
+      listeners[name]?.({
+        waitUntil: (given) => {
+          work = given
+        },
+      })
+      await work
+    }
+    expect(done).toEqual([
+      'skip',
+      `delete workbox-precache-v2-${scope}`,
+      'claim',
+      'unregister',
+      `open ${url}`,
+    ])
+  })
+
+  it('answers with the page when an old worker with an emptied cache asks for its page by name', async () => {
+    const answer = movedNoticeResponse(
+      notice,
+      new Request('http://old.example.test/mobile/index.html', { headers: { accept: '*/*' } }),
+    )
+    expect(await answer.text()).toContain('This workspace moved to Podium Cloud')
+  })
+
+  it('opens the notice from a script an old page still asks for', async () => {
+    const answer = movedNoticeResponse(
+      notice,
+      new Request('http://old.example.test/mobile/_expo/static/js/web/index-1f8f5d3c.js'),
+    )
+    expect(answer.status).toBe(200)
+    expect(answer.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
+    const replace: string[] = []
+    new Function('location', await answer.text())({ replace: (to: string) => replace.push(to) })
+    expect(replace).toEqual(['/?moved'])
+  })
+
+  it.each(['/readiness', '/trpc/logs.forward'])(
+    'refuses %s without a body, which an old page would leave unread',
+    async (path) => {
+      const answer = movedNoticeResponse(notice, new Request(`http://old.example.test${path}`))
+      expect(answer.status).toBe(410)
+      expect(answer.body).toBeNull()
+    },
+  )
+
+  it('names another build to an open phone page, which then offers Refresh', async () => {
+    const answer = movedNoticeResponse(
+      notice,
+      new Request('http://old.example.test/mobile/podium-build.json'),
+    )
+    expect(answer.status).toBe(200)
+    expect(await answer.json()).toEqual({ appVersion: 'moved' })
+  })
+
   it('links the moved workspace on Podium Cloud by its slug (POD-9045)', async () => {
     const answer = movedNoticeResponse(
       { ...notice, workspaceSlug: 'acme team' },

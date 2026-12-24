@@ -178,6 +178,25 @@ export async function refreshPhoneBuild(
   })
 }
 
+/**
+ * The workspace moved to Podium Cloud, and the page that says so is what this address now serves
+ * (POD-9208). It is outside the worker's reach, as every network entry is. Answers false on a phone
+ * app, and on a page another origin serves.
+ */
+export function openMovedNotice(
+  httpOrigin: string,
+  env: PhoneServiceWorkerEnv | undefined = browserEnv(),
+): boolean {
+  const location = env?.location
+  if (!location || new URL(location.href).origin !== httpOrigin) return false
+  navigateOnce(() =>
+    navigatePhonePage('workspace-moved', () =>
+      location.replace(freshPhoneBuildUrl(location.href)),
+    ),
+  )
+  return true
+}
+
 async function recoverPhoneBuild(
   container: Container,
   location: PhoneServiceWorkerEnv['location'],
