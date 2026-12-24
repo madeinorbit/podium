@@ -1,7 +1,22 @@
+import {
+  preparePrincipalNamespace,
+  REPLICA_KEY_PREFIX,
+  replicaNamespaceKey,
+} from '@podium/client-core/replica'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { cloudServer } from '../test-support/auth-capabilities'
+
+// AsyncStorage's CommonJS entry loads Flow-typed React Native under vitest. On the phone web it IS
+// localStorage: read the markers the producer wrote there.
+vi.mock('@react-native-async-storage/async-storage', () => ({
+  default: {
+    getAllKeys: async () => Object.keys(window.localStorage),
+    multiGet: async (keys: readonly string[]) =>
+      keys.map((key) => [key, window.localStorage.getItem(key)] as const),
+  },
+}))
 
 vi.mock('./launch-ready', () => ({
   LaunchReadyView: ({ children }: { children: ReactNode }) => children,
@@ -23,7 +38,12 @@ vi.mock('../components/PressableScale', () => ({
   ),
 }))
 
-import { mobileWorkspaceUrl } from './HostedWorkspaceEntry'
+import { HOSTED_SIGN_IN_KEY, rememberSignedInReplica } from './hosted-sign-in-record'
+import {
+  mobileWorkspaceUrl,
+  rememberedWorkspaceId,
+  rememberWorkspaceName,
+} from './hosted-workspace-address'
 import { ReadinessGate } from './ReadinessGate'
 import { activeServerHttpOrigin, setActiveServerRuntime, setServerLogScope } from './trpc'
 
@@ -64,6 +84,7 @@ afterEach(() => {
   vi.unstubAllGlobals()
   setServerLogScope('', false)
   setActiveServerRuntime(undefined, null)
+  window.localStorage.clear()
   window.history.replaceState({}, '', '/')
 })
 
@@ -77,8 +98,11 @@ function open() {
 
 it('offers account sign-in before any workspace auth probe or phone navigation', async () => {
   const assign = vi.spyOn(window.location, 'assign').mockImplementation(() => {})
+  rememberSignedInReplica('["ws_team","mem_alice"]')
   open()
   fireEvent.click(await screen.findByRole('button', { name: 'Continue with Podium Cloud' }))
+  // Nobody is signed in: no workspace of the last person opens offline.
+  expect(window.localStorage.getItem(HOSTED_SIGN_IN_KEY)).toBeNull()
   expect(assign).toHaveBeenCalledWith(
     `${app}/account/sign-in?returnTo=%2Fmobile%2F&switchAccount=1`,
   )
@@ -131,6 +155,8 @@ it('resolves a workspace slug before mounting the app or dropping its query', as
   directory = () => Response.json([workspace])
   open()
   await waitFor(() => expect(replace).toHaveBeenCalledWith(`${app}/mobile/?workspaceId=ws_team`))
+  // The same link offline goes by this answer.
+  expect(rememberedWorkspaceId('team')).toBe('ws_team')
   expect(screen.queryByText('WORKSPACE DATA')).toBeNull()
 })
 
@@ -195,4 +221,51 @@ it('replaces a slug with an ID while preserving the mobile screen', () => {
   expect(
     mobileWorkspaceUrl(`${app}/mobile/session/s1?workspace=team&tab=files#recent`, 'ws_team'),
   ).toBe(`${app}/mobile/session/s1?tab=files&workspaceId=ws_team#recent`)
+})
+
+// POD-9211. The page is the browser's saved copy, and nothing answers.
+function holdOffline(...workspaces: string[]) {
+  for (const syncBoundaryId of workspaces) {
+    rememberSignedInReplica(
+      replicaNamespaceKey({ syncBoundaryId, memberId: `mem_${syncBoundaryId}` }),
+    )
+    preparePrincipalNamespace({
+      storage: window.localStorage,
+      enumerateKeys: () => Object.keys(window.localStorage),
+      basePrefix: REPLICA_KEY_PREFIX,
+      principal: replicaNamespaceKey({ syncBoundaryId, memberId: `mem_${syncBoundaryId}` }),
+    })
+  }
+  request.mockRejectedValue(new TypeError('Failed to fetch'))
+  return vi.spyOn(window.location, 'replace').mockImplementation(() => {})
+}
+
+it('offline: the bare phone address opens on the one workspace this browser holds', async () => {
+  const replace = holdOffline('ws_team')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile`)
+  open()
+  await waitFor(() => expect(replace).toHaveBeenCalledWith(`${app}/mobile?workspaceId=ws_team`))
+  expect(screen.queryByText('WORKSPACE DATA')).toBeNull()
+})
+
+it('offline: an address with the workspace id opens it, whatever else is held', async () => {
+  const replace = holdOffline('ws_team', 'ws_home')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile?workspaceId=ws_home`)
+  open()
+  expect(await screen.findByText('WORKSPACE DATA')).toBeTruthy()
+  expect(replace).not.toHaveBeenCalled()
+})
+
+it('offline: a workspace name opens what the directory last said it was, and no other', async () => {
+  rememberWorkspaceName('home', 'ws_home')
+  const replace = holdOffline('ws_team', 'ws_home')
+  window.history.replaceState({}, '', `${window.location.origin}/mobile?workspace=home`)
+  open()
+  await waitFor(() => expect(replace).toHaveBeenCalledWith(`${app}/mobile?workspaceId=ws_home`))
+  cleanup()
+  replace.mockClear()
+  window.history.replaceState({}, '', `${window.location.origin}/mobile?workspace=unknown`)
+  open()
+  expect(await screen.findByText('Cannot reach this Podium server')).toBeTruthy()
+  expect(replace).not.toHaveBeenCalled()
 })

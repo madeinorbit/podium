@@ -12,6 +12,7 @@ import { startupTiming } from '../lib/startup-timing'
 import { demoEnabled } from './demoData'
 import { HostedWorkspaceEntry } from './HostedWorkspaceEntry'
 import { heldOfflineStatus } from './held-offline'
+import { mobileWorkspaceUrl, rememberedWorkspaceId } from './hosted-workspace-address'
 import { LaunchReadyView } from './launch-ready'
 import { createPlatformConnectivity } from './platform-connectivity'
 import {
@@ -95,18 +96,36 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
           // No answer at all (no network, a timeout): open what this device
           // holds. The profile is read at failure time, not a dependency: a new
           // profile write must not re-ask the server.
+          const { workspaceSlug } = config
+          const workspaceId =
+            config.workspaceId ?? (workspaceSlug ? rememberedWorkspaceId(workspaceSlug) : undefined)
           const held =
-            cause instanceof ReadinessAnswerError
+            cause instanceof ReadinessAnswerError || (workspaceSlug && !workspaceId)
               ? undefined
-              : await heldOfflineStatus(profileRef.current)
+              : await heldOfflineStatus(profileRef.current, { workspaceId })
+          if (!alive) return
+          // Every hosted call names the workspace of the page's address. Without one, a message
+          // written here would be sent to no workspace once the network is back: open the page on
+          // the workspace it holds, as the directory does online.
+          if (!config.workspaceId && held?.syncBoundaryId?.startsWith('ws_')) {
+            window.location.replace(mobileWorkspaceUrl(window.location.href, held.syncBoundaryId))
+            return
+          }
           startupTiming.mark(held ? 'server.readiness.cached' : 'server.readiness.unreachable')
-          if (alive) setState(held ? 'offline' : 'unreachable')
+          setState(held ? 'offline' : 'unreachable')
         },
       )
     return () => {
       alive = false
     }
-  }, [attempt, config.httpOrigin, demo, serverProfile?.activation])
+  }, [
+    attempt,
+    config.httpOrigin,
+    config.workspaceId,
+    config.workspaceSlug,
+    demo,
+    serverProfile?.activation,
+  ])
 
   /**
    * AUTO-RECHECK WHILE PARKED ON `agent_unavailable` [perf/fluidity round].

@@ -14,6 +14,7 @@ import {
 import { UserId } from '@podium/model'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Platform } from 'react-native'
+import { HOSTED_SIGN_IN_KEY, parseSignedInReplicas } from './hosted-sign-in-record'
 
 /** The slice of AsyncStorage this reads; a fake in tests. */
 export interface HeldOfflineStorage {
@@ -39,14 +40,22 @@ export interface HeldOfflineStorage {
  * - web: the replica's principal namespace markers, which a replica writes
  *   only after the server named its member, and EXACTLY ONE of them
  *   (`resolveOfflinePrincipal`, the desktop's rule: two retained members on a
- *   shared browser fail closed).
+ *   shared browser fail closed). On Podium Cloud one browser holds a replica
+ *   per workspace, and a replica's sync boundary IS its workspace's id: an
+ *   address that names a workspace opens that one or none, and only while
+ *   its person is still signed in here (`hosted-sign-in-record.ts`).
  *
  * Undefined means the device holds nothing it may open, and the caller keeps
  * its unreachable screen.
  */
 export async function heldOfflineStatus(
   profile: ServerProfile | undefined,
-  options: { platform?: string; storage?: HeldOfflineStorage } = {},
+  options: {
+    platform?: string
+    storage?: HeldOfflineStorage
+    /** The hosted workspace this page is open on, when its address names one. */
+    workspaceId?: string | undefined
+  } = {},
 ): Promise<AuthStatus | undefined> {
   const platform = options.platform ?? Platform.OS
   if (platform !== 'web') {
@@ -59,7 +68,8 @@ export async function heldOfflineStatus(
     const keys = (await storage.getAllKeys()).filter((key) =>
       isPrincipalNamespaceMarkerKey(REPLICA_KEY_PREFIX, key),
     )
-    const markers = new Map(await storage.multiGet(keys))
+    const markers = new Map(await storage.multiGet([...keys, HOSTED_SIGN_IN_KEY]))
+    const signedIn = parseSignedInReplicas(markers.get(HOSTED_SIGN_IN_KEY) ?? null)
     const principal = resolveOfflinePrincipal(
       inspectPrincipalNamespaces({
         storage: {
@@ -69,6 +79,10 @@ export async function heldOfflineStatus(
         },
         enumerateKeys: () => [...keys],
         basePrefix: REPLICA_KEY_PREFIX,
+      }).filter((key) => {
+        const boundary = parseReplicaNamespaceKey(key)?.syncBoundaryId
+        if (boundary?.startsWith('ws_') && !signedIn.includes(key)) return false
+        return options.workspaceId === undefined || boundary === options.workspaceId
       }),
     )
     const identity = parseReplicaNamespaceKey(principal)

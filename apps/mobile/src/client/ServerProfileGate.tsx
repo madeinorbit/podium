@@ -10,6 +10,7 @@ import {
   withPairingIdentity,
   withProfileServerIdentity,
 } from '@podium/client-core/accounts'
+import { replicaNamespaceKey } from '@podium/client-core/replica'
 import { locateServer } from '@podium/client-core/server-follow'
 import {
   parseServerOrigin,
@@ -75,6 +76,7 @@ import {
   isHostedReturn,
   parseHostedReturn,
 } from './hosted-sign-in'
+import { forgetSignedInReplicas, rememberSignedInReplica } from './hosted-sign-in-record'
 import { hostedSignIn } from './hosted-sign-in-runtime'
 import { LaunchReadyView } from './launch-ready'
 import {
@@ -1245,6 +1247,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       },
       removeProfile: async (profileId) => {
         if (Platform.OS === 'web') {
+          forgetSignedInReplicas()
           await mobileBrowserAccounts(
             config.httpOrigin,
             config.workspaceId,
@@ -1370,16 +1373,19 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       },
       recordUser: async (userId, identity) => {
         if (Platform.OS === 'web') {
-          await mobileBrowserAccounts(
+          const principal = replicaNamespaceKey(identity)
+          const recorded = await mobileBrowserAccounts(
             config.httpOrigin,
             config.workspaceId,
             config.workspaceSlug,
           ).recordPrincipal(
-            JSON.stringify([identity.syncBoundaryId, identity.memberId]),
+            principal,
             () =>
               switchOperation.current === credentialOwnerOperation &&
               activeProfileIdRef.current === profile.id,
           )
+          if (recorded && identity.syncBoundaryId.startsWith('ws_'))
+            rememberSignedInReplica(principal)
           return
         }
         if (

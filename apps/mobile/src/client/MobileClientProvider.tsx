@@ -876,7 +876,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
                 // (POD-7176; the desktop's `resolveAccountPrincipal` rule). An
                 // answer, even a refusal, is never replaced by local identity.
                 if (cause instanceof ReplicaGateError) throw cause
-                const held = await heldOfflineStatus(serverProfileRef.current?.profile)
+                const held = await heldOfflineStatus(serverProfileRef.current?.profile, {
+                  workspaceId: config.workspaceId,
+                })
                 if (!held) throw cause
                 return held
               },

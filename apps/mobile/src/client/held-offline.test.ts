@@ -23,6 +23,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 }))
 
 import { heldOfflineStatus } from './held-offline'
+import { forgetSignedInReplicas, rememberSignedInReplica } from './hosted-sign-in-record'
 
 const ALICE = replicaNamespaceKey({ syncBoundaryId: 'installation-a', memberId: 'mem_alice' })
 const BOB = replicaNamespaceKey({ syncBoundaryId: 'installation-a', memberId: 'mem_bob' })
@@ -68,6 +69,39 @@ describe('heldOfflineStatus', () => {
     openReplicaFor(ALICE)
     openReplicaFor(BOB)
     await expect(heldOfflineStatus(undefined, { platform: 'web' })).resolves.toBeUndefined()
+  })
+
+  // POD-9211: on Podium Cloud the sync boundary is the workspace's id, and one browser holds a
+  // replica for each workspace it opened.
+  it('web: an address that names a workspace opens that one, or none', async () => {
+    const open = (syncBoundaryId: string, memberId: string) => {
+      const principal = replicaNamespaceKey({ syncBoundaryId, memberId })
+      openReplicaFor(principal)
+      rememberSignedInReplica(principal)
+    }
+    open('ws_team', 'mem_alice')
+    const held = (workspaceId: string) =>
+      heldOfflineStatus(undefined, { platform: 'web', workspaceId })
+    // The only replica here is another workspace's: never shown under this address.
+    await expect(held('ws_home')).resolves.toBeUndefined()
+    open('ws_home', 'mem_alice_home')
+    await expect(held('ws_home')).resolves.toMatchObject({
+      syncBoundaryId: 'ws_home',
+      memberId: 'mem_alice_home',
+    })
+    await expect(held('ws_team')).resolves.toMatchObject({ syncBoundaryId: 'ws_team' })
+    // Two people of one workspace on a shared browser still fail closed.
+    open('ws_team', 'mem_bob')
+    await expect(held('ws_team')).resolves.toBeUndefined()
+    // A sign-out keeps the replicas, which may hold unsent changes, and none of them opens offline
+    // until its person opened it online again; nor does the next account bring them back.
+    forgetSignedInReplicas()
+    await expect(held('ws_home')).resolves.toBeUndefined()
+    open('ws_other', 'mem_carol')
+    await expect(held('ws_home')).resolves.toBeUndefined()
+    await expect(heldOfflineStatus(undefined, { platform: 'web' })).resolves.toMatchObject({
+      memberId: 'mem_carol',
+    })
   })
 
   it('native: only a profile a verified connection completed may open offline', async () => {

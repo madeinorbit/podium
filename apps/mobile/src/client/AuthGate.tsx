@@ -24,6 +24,7 @@ import {
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
 import { mobileInvitationTarget } from './hosted-browser-sign-in'
+import { forgetSignedInReplicas } from './hosted-sign-in-record'
 import { LaunchReadyView } from './launch-ready'
 import { discardRefusedMember, refusedPrincipal } from './refused-member'
 import { useServerProfile } from './server-profile-context'
@@ -143,7 +144,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
             setFailure(decision.auth)
             setState('failed')
           } else setState('open')
-        } else setState(decision.kind)
+        } else {
+          if (decision.kind === 'login' && Platform.OS === 'web') forgetSignedInReplicas()
+          setState(decision.kind)
+        }
       })
       .catch((cause) => {
         if (!alive) return

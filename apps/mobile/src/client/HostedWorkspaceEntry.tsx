@@ -6,6 +6,8 @@ import { HostedSignInButton } from '../components/HostedSignInButton'
 import { PressableScale } from '../components/PressableScale'
 import { color, font, monoLabel, radius, sans, space } from '../theme/theme'
 import { hostedBrowserSignInUrl, mobileInvitationTarget } from './hosted-browser-sign-in'
+import { forgetSignedInReplicas } from './hosted-sign-in-record'
+import { mobileWorkspaceUrl, rememberWorkspaceName } from './hosted-workspace-address'
 import { LaunchReadyView } from './launch-ready'
 
 type Workspace = {
@@ -29,14 +31,6 @@ function isWorkspace(value: unknown): value is Workspace {
     typeof row.slug === 'string' &&
     row.slug.length > 0
   )
-}
-
-/** Keep Expo's /mobile base and the requested screen; never route it under /w/. */
-export function mobileWorkspaceUrl(current: string, workspaceId: string): string {
-  const url = new URL(current)
-  url.searchParams.delete('workspace')
-  url.searchParams.set('workspaceId', workspaceId)
-  return url.href
 }
 
 /** Hosted discovery precedes workspace auth, replica boot and Expo redirects. */
@@ -76,6 +70,7 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
       const directory = await request('/platform/workspaces', 'include')
       if (controller.signal.aborted) return
       if (directory.status === 401) {
+        forgetSignedInReplicas()
         setEntry({ kind: 'login', signInUrl })
         return
       }
@@ -89,6 +84,7 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
       if (controller.signal.aborted) return
       const selected = rows.find((row) => row.slug === config.workspaceSlug)
       if (selected && selected.status !== 'pending') {
+        rememberWorkspaceName(selected.slug, selected.id)
         window.location.replace(mobileWorkspaceUrl(window.location.href, selected.id))
         return
       }
