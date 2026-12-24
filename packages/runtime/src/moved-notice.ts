@@ -40,13 +40,71 @@ export interface MovedNoticeServer {
 const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
+/**
+ * A BROWSER THAT USED THE OLD ADDRESS HAS ITS OWN COPY OF THE WEBSITE (POD-9208). A service worker
+ * starts it from a cache, so the page below is never asked for: the old app starts, is refused and
+ * says it cannot reach the server. On each visit the browser asks here for the worker's script.
+ * This one takes the old one's place, deletes its cache, removes itself and opens the page again,
+ * now from here. What the person typed is in the origin's storage and stays: `moved-page.ts` reads it.
+ */
+const WORKER_SCOPES = new Map([
+  ['/sw.js', '/'],
+  ['/mobile/sw.js', '/mobile'],
+])
+const retiredWorker = `self.addEventListener('install', () => self.skipWaiting())
+self.addEventListener('activate', (event) => event.waitUntil((async () => {
+  const { scope } = self.registration
+  for (const name of await caches.keys()) if (name.endsWith(scope)) await caches.delete(name)
+  await self.clients.claim()
+  const pages = await self.clients.matchAll({ type: 'window' })
+  await self.registration.unregister()
+  // Not awaited: a page may not open while its worker is still being activated.
+  for (const page of pages) page.navigate(page.url).catch(() => {})
+})()))
+`
+
+/**
+ * The build an open phone page finds served when it comes back to the foreground: another one than
+ * its own, so the page offers Refresh, and Refresh takes the worker above.
+ */
+const PHONE_BUILD_STAMP = '/mobile/podium-build.json'
+
+/**
+ * Calls of an old page that never reads why it was refused. Chromium asks for a worker's script
+ * once the page's requests have ended, and one whose body nobody reads does not end: with a body
+ * here, more than half of the visits stayed on the old page. A client that wants to know where the
+ * workspace went asks `/auth/status` or `/version`.
+ */
+const UNREAD_ANSWERS = new Set(['/readiness', '/trpc/logs.forward'])
+
+/**
+ * A page whose worker was replaced while it loaded asks here for its own scripts, and would stay
+ * blank. What it gets opens the notice, at an address neither worker ever answered.
+ */
+const openNotice = "location.replace('/?moved')\n"
+
+/** An old worker whose cache was emptied asks for its page by name, accepting anything. */
+const asksForPage = (path: string, request: Request): boolean =>
+  (request.headers.get('accept') ?? '').includes('text/html') || path.endsWith('/index.html')
+
 /** The answer to one request at the old address. */
 export function movedNoticeResponse(
   { movedTo, appUrl, workspaceSlug, workspaceId, statement }: MovedNotice,
   request: Request,
 ): Response {
   const headers = { 'cache-control': 'no-store' }
-  if ((request.headers.get('accept') ?? '').includes('text/html')) {
+  const { pathname } = new URL(request.url)
+  const script = { ...headers, 'content-type': 'text/javascript; charset=utf-8' }
+  const workerScope = WORKER_SCOPES.get(pathname)
+  if (workerScope) {
+    return new Response(retiredWorker, {
+      headers: { ...script, 'service-worker-allowed': workerScope },
+    })
+  }
+  if (pathname.endsWith('.js')) return new Response(openNotice, { headers: script })
+  if (pathname === PHONE_BUILD_STAMP) return Response.json({ appVersion: 'moved' }, { headers })
+  if (UNREAD_ANSWERS.has(pathname)) return new Response(null, { status: 410, headers })
+  if (asksForPage(pathname, request)) {
     const valid =
       URL.canParse(appUrl) && new URL(appUrl).origin === appUrl && appUrl.startsWith('https://')
     // The app serves a workspace under /w/<slug>: link the moved one, not the bare app.

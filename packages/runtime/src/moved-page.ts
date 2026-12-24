@@ -7,6 +7,11 @@
  * web/lib/kernelReplica, sync/adapters/indexeddb/schema). Read only the active
  * principal. Erasure waits for an acknowledgement from the exact Cloud tab or
  * the desktop command, which separately verifies the notice and prompts.
+ *
+ * The phone website keeps its text under its own names, in the same formats
+ * (mobile/client/browser-accounts, replica-storage-constants). Podium Cloud's
+ * phone page is cross-origin isolated, so no tab can hand it anything: the text
+ * is shown here to copy, and nothing is erased (POD-9208).
  */
 export const movedPageScript = String.raw`
 (() => {
@@ -16,36 +21,75 @@ export const movedPageScript = String.raw`
   const source = location.origin
   const movedTo = document.body.dataset.movedTo
   const workspaceId = document.body.dataset.workspace
-  if (desktop) link.removeAttribute('href')
+  // Without a sign-in here the desktop cannot switch: the link opens the person's browser.
+  if (desktop) link.target = '_blank'
   if (!workspaceId || window !== top || !window.isSecureContext) return
-  const profileKey = 'podium.accounts.web.' + encodeURIComponent(JSON.stringify([source, ''])) + '.profiles.v1'
-  const saved = localStorage.getItem(profileKey)
-  const state = JSON.parse(saved || '{}')
-  const profile = state.profiles?.find(row => row.id === state.activeProfileId)
-  if (profile?.httpOrigin !== source || profile.signedOut || profile.mode !== 'protected' ||
-      !profile.syncBoundaryId || !profile.memberId || !document.body.dataset.signedIn) return
-  const memberId = profile.memberId
-  const principal = JSON.stringify([profile.syncBoundaryId, memberId])
-  const prefix = 'podium.kernel-replica.principal.' + encodeURIComponent(principal) + '.'
-  const range = IDBKeyRange.bound([principal], [principal, []])
+  function signedIn(accounts, replica) {
+    const profileKey = accounts + encodeURIComponent(JSON.stringify([source, ''])) + '.profiles.v1'
+    const saved = localStorage.getItem(profileKey)
+    const state = JSON.parse(saved || '{}')
+    const profile = state.profiles?.find(row => row.id === state.activeProfileId)
+    if (profile?.httpOrigin !== source || profile.signedOut || profile.mode !== 'protected' ||
+        !profile.syncBoundaryId || !profile.memberId || !document.body.dataset.signedIn) return
+    const memberId = profile.memberId
+    const principal = JSON.stringify([profile.syncBoundaryId, memberId])
+    return {
+      profileKey, saved, memberId, principal,
+      prefix: replica + encodeURIComponent(principal) + '.',
+      range: IDBKeyRange.bound([principal], [principal, []]),
+    }
+  }
   const read = request => new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject()
   })
+  const nonempty = s => typeof s === 'string' && s.length > 0
+  const savedDrafts = prefix => {
+    const settings = JSON.parse(localStorage.getItem(prefix + 'uistate.v1') || '{}')
+    return Object.values(JSON.parse(settings['podium.drafts.v1'] || '{}')).filter(r => nonempty(r.text))
+  }
+  async function savedQueue(db, range) {
+    const rows = db.objectStoreNames.contains('outbox')
+      ? await read(db.transaction('outbox').objectStore('outbox').getAll(range)) : []
+    return rows.sort((a,b) => a.ordinal - b.ordinal).map(row => row.record)
+      .filter(r => ['queued','sending','accepted'].includes(r.state) &&
+        ['sessions.sendText','sessions.resumeAndSend'].includes(r.command.name))
+      .map(r => r.input.text).filter(nonempty)
+  }
+  async function showText({prefix, range}, database) {
+    const show = text => {
+      const box = document.createElement('textarea')
+      box.readOnly = true
+      box.value = text
+      box.style.cssText = 'display:block;width:100%;box-sizing:border-box;margin:0 0 .75rem;padding:.5rem;font:inherit'
+      list.append(box)
+    }
+    const list = document.createElement('section')
+    const intro = document.createElement('p')
+    intro.textContent = 'Your drafts and queued messages on this phone. Copy anything you still need. Check the conversation before sending again.'
+    list.append(intro)
+    const put = texts => { texts.forEach(show); if (texts.length) document.body.append(list) }
+    // A draft the old server had confirmed moved with the workspace.
+    put(savedDrafts(prefix).filter(r => r.dirty !== false).map(r => r.text))
+    const db = await read(indexedDB.open(database))
+    try { put(await savedQueue(db, range)) } finally { db.close() }
+  }
+  const phone = !desktop && signedIn('podium.accounts.mobile-web.', 'podium.replica.principal.')
+  if (phone) showText(phone, 'podium-replica.db').catch(() => {})
+  const web = signedIn('podium.accounts.web.', 'podium.kernel-replica.principal.')
+  if (!web) return
+  // A phone that also used the desktop website: Podium Cloud opens its phone page there.
+  if (!desktop && /iPhone|iPod|Android.+Mobile/i.test(navigator.userAgent)) {
+    showText(web, 'podium-kernel-replica').catch(() => {})
+    return
+  }
+  if (desktop) link.removeAttribute('href')
+  const {profileKey, saved, memberId, principal, prefix, range} = web
   const assertCurrent = () => {
     if (localStorage.getItem(profileKey) !== saved) throw new Error()
   }
   async function snapshot(db) {
-    const settings = JSON.parse(localStorage.getItem(prefix + 'uistate.v1') || '{}')
-    const nonempty = s => typeof s === 'string' && s.length > 0
-    const drafts = Object.values(JSON.parse(settings['podium.drafts.v1'] || '{}')).map(r => r.text).filter(nonempty)
-    const rows = db.objectStoreNames.contains('outbox')
-      ? await read(db.transaction('outbox').objectStore('outbox').getAll(range)) : []
-    const queued = rows.sort((a,b) => a.ordinal - b.ordinal).map(row => row.record)
-      .filter(r => ['queued','sending','accepted'].includes(r.state) &&
-        ['sessions.sendText','sessions.resumeAndSend'].includes(r.command.name))
-      .map(r => r.input.text).filter(nonempty)
-    return {memberId, workspaceId, drafts, queued}
+    return {memberId, workspaceId, drafts: savedDrafts(prefix).map(r => r.text), queued: await savedQueue(db, range)}
   }
   async function erase(db) {
     assertCurrent()
