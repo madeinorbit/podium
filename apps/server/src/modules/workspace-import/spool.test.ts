@@ -1,4 +1,5 @@
-import { blobKey, type BlobStore, MemoryBlobStorage } from '@podium/blob-store'
+import { type BlobStore, blobKey } from '@podium/blob-store'
+import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asWorkspaceId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { removeFiles } from '../workspace-package/remove-files'
