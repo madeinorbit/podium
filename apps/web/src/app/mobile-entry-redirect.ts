@@ -10,6 +10,9 @@ import { nativeDesktopBridge } from '@/lib/nativeDesktop'
  * is the actual fix; this is the shell refusing to be the wrong app even when it
  * is the thing that got served.
  *
+ * On Podium Cloud it is the only defence [POD-9215]: that site's host redirects no
+ * phone, and the worker answers `/w/<name>` so the workspace opens offline.
+ *
  * Note what this does NOT do: a phone still carrying the pre-fix worker is also
  * carrying the pre-fix bundle, so it runs the old boot code and this function
  * with it. That device recovers when the new worker takes over (registerType is

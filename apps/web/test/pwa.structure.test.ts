@@ -36,18 +36,19 @@ describe('installable PWA wiring', () => {
     expect(denied('/desktop?e2e=1')).toBe(true)
   })
 
-  it('lets hosted workspace roots and session links reach the server [POD-9175]', () => {
+  // Offline they open the workspace; a phone is sent on by the shell [POD-9215].
+  it('opens the hosted workspace addresses from the saved copy', () => {
     for (const url of [
       '/w/acme',
       '/w/acme/',
       '/w/acme?server=wss://x',
       '/w/acme/workspace',
       '/w/acme/workspace?pane=s1',
+      '/w/acme/issues',
+      '/w/acme/issues/one',
     ]) {
-      expect(denied(url), url).toBe(true)
+      expect(denied(url), url).toBe(false)
     }
-    expect(denied('/w/acme/issues')).toBe(false)
-    expect(denied('/w/acme/issues/one')).toBe(false)
   })
 
   it('never shadows the backend routes or the Expo SPA', () => {

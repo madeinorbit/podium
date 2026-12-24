@@ -40,16 +40,15 @@ export function mobileRedirectLocation(
  *    forever (POD-359). The cost is that the bare root needs the network — an
  *    installed shell no longer cold-starts offline at `/`, which is fine
  *    because the app is inert without its server anyway, and every deep link
- *    (/workspace, /session/x) still falls back to the cached shell.
+ *    (/workspace, /session/x) still falls back to the cached shell. Podium
+ *    Cloud's workspace addresses (`/w/<name>`, `/w/<name>/workspace`) are such
+ *    deep links too: they must open offline, and the shell itself sends a phone
+ *    on to `/mobile` (src/app/mobile-entry-redirect.ts) [POD-9215].
  */
 export const NAVIGATION_FALLBACK_DENYLIST = [
   // Anchored at the end (or a query string) so only these exact endpoints
   // are withheld — /workspace and /desktops are ordinary SPA routes.
   /^\/(\?|$)/,
-  // Hosted workspace equivalents of `/` and `/workspace` [POD-9175]: the
-  // server must see the navigation so its phone redirect can run.
-  /^\/w\/[^/]+\/?(?:\?|$)/,
-  /^\/w\/[^/]+\/workspace\/?(?:\?|$)/,
   /^\/desktop(\?|$)/,
   /^\/desktop-stream\//,
   /^\/trpc/,
