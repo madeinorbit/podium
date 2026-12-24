@@ -1,5 +1,5 @@
 import { type AuthBootstrap, resolveAccountPrincipal } from '@podium/client-core/accounts'
-import { webAccountEraser, webAccounts } from './accounts'
+import { heldReplicas, webAccountEraser, webAccounts } from './accounts'
 
 export type { AuthBootstrap } from '@podium/client-core/accounts'
 
@@ -109,7 +109,8 @@ function authBootstrapSemantics(auth: AuthBootstrap | undefined): string {
  *
  * An authenticated HTTP answer is authoritative, including a refusal: a 401 or
  * a body without userId must never fall back to old device data. Only a network
- * failure may use durable namespace markers, and then exactly one marker must
+ * failure may use durable namespace markers, only those this page's address and
+ * sign-in allow (`heldReplicas`), and then exactly one must
  * exist. Multiple retained principals fail closed because choosing one would be
  * local visibility arbitration.
  */
@@ -121,14 +122,7 @@ export async function resolveReplicaPrincipal(
     (() => workspaceFetch(`${options.httpOrigin ?? ''}/auth/status`, { credentials: 'include' }))
   return resolveAccountPrincipal({
     fetchStatus,
-    inspectNamespaces:
-      options.inspectNamespaces ??
-      (() =>
-        inspectPrincipalNamespaces({
-          storage: globalThis.localStorage,
-          enumerateKeys: () => Object.keys(globalThis.localStorage),
-          basePrefix: KERNEL_SIDE_CACHE_PREFIX,
-        })),
+    inspectNamespaces: options.inspectNamespaces ?? (() => heldReplicas(options.httpOrigin ?? '')),
   })
 }
 

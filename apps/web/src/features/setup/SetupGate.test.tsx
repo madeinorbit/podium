@@ -473,6 +473,21 @@ describe('SetupGate', () => {
     expect(screen.queryByText('APP-READY')).toBeNull()
   })
 
+  it('at a Podium Cloud address, speaks of the connection and not of a server to restart', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', '/w/studio/issues')
+    try {
+      vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')))
+      render(<SetupGate>{child}</SetupGate>)
+      await exhaustRetries()
+      expect(screen.getByRole('heading', { name: 'Podium Cloud' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: /retry connection/i })).toBeTruthy()
+      expect(screen.queryByText(/podium status/)).toBeNull()
+    } finally {
+      history.replaceState(null, '', '/')
+    }
+  })
+
   it('keeps the recovery console when the device holds more than one principal', async () => {
     // The replica gate refuses to pick a slice owner offline when two are retained,
     // so falling through here would only trade this screen for its fatal one.

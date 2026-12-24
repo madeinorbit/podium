@@ -146,9 +146,9 @@ export function describeReplicaFailure(
     case 'offline-unknown':
       return {
         eyebrow: 'Offline / no local copy',
-        headline: 'You are offline, and\nthis browser is empty.',
+        headline: 'You are offline, and there\nis no copy to open here.',
         prose:
-          'Podium can work from a copy of your board held in this browser, but this one has never synced a board to work from. Connect to the server once and it keeps one from then on.',
+          'Podium can work from a copy of your board held in this browser, but it has none for this address that the person signed in here may open. Connect to the server once and it keeps one from then on.',
         fields: [target, { label: 'Local copy', value: 'none', tone: 'fault' }],
       }
     case 'offline-ambiguous':

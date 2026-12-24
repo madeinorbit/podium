@@ -1,3 +1,4 @@
+import { HOSTED_SIGN_IN_KEY, rememberSignedInReplica } from '@podium/client-core/accounts'
 import {
   preparePrincipalNamespace,
   REPLICA_KEY_PREFIX,
@@ -38,7 +39,6 @@ vi.mock('../components/PressableScale', () => ({
   ),
 }))
 
-import { HOSTED_SIGN_IN_KEY, rememberSignedInReplica } from './hosted-sign-in-record'
 import {
   mobileWorkspaceUrl,
   rememberedWorkspaceId,

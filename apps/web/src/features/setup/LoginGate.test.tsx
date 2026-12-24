@@ -1,9 +1,13 @@
+import { HOSTED_SIGN_IN_KEY } from '@podium/client-core/accounts'
+import { preparePrincipalNamespace } from '@podium/client-core/replica'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClientRegistration, clientRegistration } from '@/app/client-registration'
-import type { Trpc } from '@/app/trpc'
+import { serverConfig, type Trpc } from '@/app/trpc'
 import { useAccount } from '@/lib/account-context'
+import { heldReplicas } from '@/lib/accounts'
+import { KERNEL_SIDE_CACHE_PREFIX } from '@/lib/kernelReplica'
 import type { NativeClientRegistrationStatus, NativeDesktopBridge } from '@/lib/nativeDesktop'
 import {
   accountCapabilities,
@@ -603,6 +607,58 @@ describe('account capability sign-in', () => {
     )
     expect(screen.queryByLabelText('Password')).toBeNull()
     expect(screen.queryByText('APP-READY')).toBeNull()
+  })
+  // POD-9215. Offline nobody can be asked, so each answer online settles what may open later.
+  it.each([
+    ['nobody is signed in', { needsAuth: true, authed: false }, 200],
+    ['the person signed in is not a member', { error: 'workspace_not_found' }, 404],
+  ])('when %s, no workspace opens offline any more', async (_case, answer, status) => {
+    const principal = JSON.stringify(['ws_studio', 'alice'])
+    history.replaceState(null, '', '/w/studio')
+    vi.stubGlobal(
+      'fetch',
+      statusFetch({
+        needsAuth: true,
+        authed: true,
+        userId: 'alice',
+        memberId: 'alice',
+        syncBoundaryId: 'ws_studio',
+      }),
+    )
+    const first = render(<LoginGate>{child}</LoginGate>)
+    await screen.findByText('APP-READY')
+    first.unmount()
+    preparePrincipalNamespace({
+      storage: localStorage,
+      enumerateKeys: () => Object.keys(localStorage),
+      basePrefix: KERNEL_SIDE_CACHE_PREFIX,
+      principal,
+    })
+    const { httpOrigin } = serverConfig(window.location)
+    expect(heldReplicas(httpOrigin)).toEqual([principal])
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () =>
+        Response.json(
+          { capabilities: accountCapabilities, prompt: 'email-password', ...answer },
+          { status },
+        ),
+      ),
+    )
+    render(<LoginGate>{child}</LoginGate>)
+    await waitFor(() => expect(heldReplicas(httpOrigin)).toEqual([]))
+    expect(localStorage.getItem(HOSTED_SIGN_IN_KEY)).toBeNull()
+  })
+  it('keeps the other workspaces when an address was never opened here', async () => {
+    localStorage.setItem(HOSTED_SIGN_IN_KEY, '["[\\"ws_home\\",\\"alice\\"]"]')
+    history.replaceState(null, '', '/w/mistyped')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => Response.json({ error: 'workspace_not_found' }, { status: 404 })),
+    )
+    render(<LoginGate>{child}</LoginGate>)
+    await screen.findByRole('alert')
+    expect(localStorage.getItem(HOSTED_SIGN_IN_KEY)).not.toBeNull()
   })
   it('admits an authenticated member even if denial reporting remains', async () => {
     vi.stubGlobal(

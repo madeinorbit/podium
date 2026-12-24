@@ -3,6 +3,7 @@ import {
   type AuthStatus,
   accountPageUrl,
   eraseGoneWorkspace,
+  forgetSignedInReplicas,
   type SignInPrompt,
 } from '@podium/client-core/accounts'
 import {
@@ -32,6 +33,7 @@ import {
 import { webAccounts, webAuth } from '@/lib/accounts'
 import { WorkingMark } from '@/lib/motion/WorkingMark'
 import { nativeDesktopBridge } from '@/lib/nativeDesktop'
+import { hasSyncedReplica } from '@/lib/replica-presence'
 import { ServerAuthStatusContext } from '@/lib/server-auth-status'
 import type { AuthBootstrap } from '@/lib/use-kernel-replica'
 import { currentWorkspaceSlug, webWorkspace } from '@/lib/workspace-request'
@@ -661,6 +663,9 @@ export function LoginGate({
         if (!current()) return
         setStatus(decision.status)
         if (decision.kind !== 'ready') {
+          // Nobody is signed in on this browser, or not the person this address last opened
+          // for: none of their workspaces opens offline until they open it again (POD-9215).
+          if (decision.kind === 'login' || hasSyncedReplica(httpOrigin)) forgetSignedInReplicas()
           setMembershipError(decision.kind === 'membership-denied' ? decision.reason : undefined)
           setPhase('login')
           // The 404 is conclusive. Optional account-switch controls must not
@@ -702,6 +707,7 @@ export function LoginGate({
     signOut: async () => {
       setSignedOutReason(undefined)
       await webAuth.logout(httpOrigin)
+      forgetSignedInReplicas()
       await removeLocalAccount()
     },
   }
@@ -729,6 +735,7 @@ export function LoginGate({
         onDone={async (completed) => {
           if (completed) {
             await webAuth.logout(httpOrigin)
+            forgetSignedInReplicas()
             await webAccounts(httpOrigin).remove()
             clientRegistration.invalidateLogin()
           }

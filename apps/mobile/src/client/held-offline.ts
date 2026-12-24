@@ -1,7 +1,11 @@
 import {
   type AuthStatus,
   canOpenProfileOffline,
+  forgetSignedInReplicas,
+  HOSTED_SIGN_IN_KEY,
+  isHostedReplica,
   offlineProfileStatus,
+  parseSignedInReplicas,
   resolveOfflinePrincipal,
   type ServerProfile,
 } from '@podium/client-core/accounts'
@@ -14,7 +18,6 @@ import {
 import { UserId } from '@podium/model'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import { Platform } from 'react-native'
-import { HOSTED_SIGN_IN_KEY, parseSignedInReplicas } from './hosted-sign-in-record'
 
 /** The slice of AsyncStorage this reads; a fake in tests. */
 export interface HeldOfflineStorage {
@@ -43,7 +46,7 @@ export interface HeldOfflineStorage {
  *   shared browser fail closed). On Podium Cloud one browser holds a replica
  *   per workspace, and a replica's sync boundary IS its workspace's id: an
  *   address that names a workspace opens that one or none, and only while
- *   its person is still signed in here (`hosted-sign-in-record.ts`).
+ *   its person is still signed in here (client-core `hosted-sign-in-record.ts`).
  *
  * Undefined means the device holds nothing it may open, and the caller keeps
  * its unreachable screen.
@@ -80,8 +83,8 @@ export async function heldOfflineStatus(
         enumerateKeys: () => [...keys],
         basePrefix: REPLICA_KEY_PREFIX,
       }).filter((key) => {
+        if (isHostedReplica(key) && !signedIn.includes(key)) return false
         const boundary = parseReplicaNamespaceKey(key)?.syncBoundaryId
-        if (boundary?.startsWith('ws_') && !signedIn.includes(key)) return false
         return options.workspaceId === undefined || boundary === options.workspaceId
       }),
     )
@@ -98,4 +101,14 @@ export async function heldOfflineStatus(
     // No readable storage, no marker, or two of them: nothing this may open.
     return undefined
   }
+}
+
+/**
+ * The person signed in on this browser is not a member of a workspace it holds: they are somebody
+ * else, or they lost access. None of the held workspaces opens offline until it is opened online
+ * again. An address this browser never opened says nothing about them. [POD-9215]
+ */
+export async function forgetRefusedWorkspace(workspaceId: string | undefined): Promise<void> {
+  if (workspaceId && (await heldOfflineStatus(undefined, { platform: 'web', workspaceId })))
+    forgetSignedInReplicas()
 }

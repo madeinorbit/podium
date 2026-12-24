@@ -1,6 +1,7 @@
 import {
   type AuthBootstrap,
   eraseGoneWorkspace,
+  forgetSignedInReplicas,
   offlineProfileStatus,
 } from '@podium/client-core/accounts'
 import type { WorkspaceNoticeState } from '@podium/client-core/live-connection'
@@ -24,7 +25,6 @@ import {
 import { AuthStatusContext } from './auth-context'
 import { demoEnabled } from './demoData'
 import { mobileInvitationTarget } from './hosted-browser-sign-in'
-import { forgetSignedInReplicas } from './hosted-sign-in-record'
 import { LaunchReadyView } from './launch-ready'
 import { discardRefusedMember, refusedPrincipal } from './refused-member'
 import { useServerProfile } from './server-profile-context'
@@ -145,7 +145,13 @@ export function AuthGate({ children }: { children: ReactNode }) {
             setState('failed')
           } else setState('open')
         } else {
-          if (decision.kind === 'login' && Platform.OS === 'web') forgetSignedInReplicas()
+          if (Platform.OS === 'web') {
+            if (decision.kind === 'login') forgetSignedInReplicas()
+            else
+              void import('./held-offline').then(({ forgetRefusedWorkspace }) =>
+                forgetRefusedWorkspace(profile.workspaceId ?? config.workspaceId),
+              )
+          }
           setState(decision.kind)
         }
       })

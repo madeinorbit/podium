@@ -3,7 +3,11 @@
  * markers are written by the producer itself (`preparePrincipalNamespace`, what
  * a replica opening writes), into the storage the phone web reads them from.
  */
-import type { ServerProfile } from '@podium/client-core/accounts'
+import {
+  forgetSignedInReplicas,
+  rememberSignedInReplica,
+  type ServerProfile,
+} from '@podium/client-core/accounts'
 import {
   preparePrincipalNamespace,
   REPLICA_KEY_PREFIX,
@@ -22,8 +26,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }))
 
-import { heldOfflineStatus } from './held-offline'
-import { forgetSignedInReplicas, rememberSignedInReplica } from './hosted-sign-in-record'
+import { forgetRefusedWorkspace, heldOfflineStatus } from './held-offline'
 
 const ALICE = replicaNamespaceKey({ syncBoundaryId: 'installation-a', memberId: 'mem_alice' })
 const BOB = replicaNamespaceKey({ syncBoundaryId: 'installation-a', memberId: 'mem_bob' })
@@ -102,6 +105,17 @@ describe('heldOfflineStatus', () => {
     await expect(heldOfflineStatus(undefined, { platform: 'web' })).resolves.toMatchObject({
       memberId: 'mem_carol',
     })
+  })
+
+  it('web: a refusal at a held workspace closes them all; one at an unknown address, none', async () => {
+    const principal = replicaNamespaceKey({ syncBoundaryId: 'ws_team', memberId: 'mem_alice' })
+    openReplicaFor(principal)
+    rememberSignedInReplica(principal)
+    const held = () => heldOfflineStatus(undefined, { platform: 'web', workspaceId: 'ws_team' })
+    await forgetRefusedWorkspace('ws_mistyped')
+    await expect(held()).resolves.toMatchObject({ memberId: 'mem_alice' })
+    await forgetRefusedWorkspace('ws_team')
+    await expect(held()).resolves.toBeUndefined()
   })
 
   it('native: only a profile a verified connection completed may open offline', async () => {

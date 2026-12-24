@@ -1,3 +1,4 @@
+import { forgetSignedInReplicas } from '@podium/client-core/accounts'
 import type { ServerConfig } from '@podium/client-core/transport'
 import { useEffect, useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
@@ -6,7 +7,6 @@ import { HostedSignInButton } from '../components/HostedSignInButton'
 import { PressableScale } from '../components/PressableScale'
 import { color, font, monoLabel, radius, sans, space } from '../theme/theme'
 import { hostedBrowserSignInUrl, mobileInvitationTarget } from './hosted-browser-sign-in'
-import { forgetSignedInReplicas } from './hosted-sign-in-record'
 import { mobileWorkspaceUrl, rememberWorkspaceName } from './hosted-workspace-address'
 import { LaunchReadyView } from './launch-ready'
 

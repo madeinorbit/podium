@@ -4,7 +4,9 @@ import {
   adoptServerProfileMove,
   clearProfileIdentity,
   drainProfileCleanups,
+  forgetSignedInReplicas,
   profileServerIdentity,
+  rememberSignedInReplica,
   removeServerProfile,
   singleServerProfile,
   withPairingIdentity,
@@ -76,7 +78,6 @@ import {
   isHostedReturn,
   parseHostedReturn,
 } from './hosted-sign-in'
-import { forgetSignedInReplicas, rememberSignedInReplica } from './hosted-sign-in-record'
 import { hostedSignIn } from './hosted-sign-in-runtime'
 import { LaunchReadyView } from './launch-ready'
 import {
@@ -1384,8 +1385,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
               switchOperation.current === credentialOwnerOperation &&
               activeProfileIdRef.current === profile.id,
           )
-          if (recorded && identity.syncBoundaryId.startsWith('ws_'))
-            rememberSignedInReplica(principal)
+          if (recorded) rememberSignedInReplica(principal)
           return
         }
         if (

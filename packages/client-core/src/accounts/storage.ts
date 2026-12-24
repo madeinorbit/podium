@@ -9,9 +9,10 @@ export interface ProfileMetadataStorage {
  * metadata keys; credentials and UI state have separate persistence owners.
  * Resolve storage on access so native imports need no browser storage singleton.
  */
-const browserMetadataStorage = {
+export const browserMetadataStorage = {
   getItem: (key: string): string | null => globalThis.localStorage.getItem(key),
   setItem: (key: string, value: string): void => globalThis.localStorage.setItem(key, value),
+  removeItem: (key: string): void => globalThis.localStorage.removeItem(key),
 }
 
 export const browserProfileMetadataStorage: ProfileMetadataStorage = {

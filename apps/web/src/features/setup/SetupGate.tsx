@@ -218,8 +218,8 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
   // Snapshot this before any effects run. The parallel replica open can create a namespace
   // marker during this boot, but only a replica retained from an earlier boot makes offline
   // fall-through safe. Keep the evidence stable across manual retries too.
-  const [hadSyncedReplica] = useState(() => hasSyncedReplica())
-  const httpOrigin = serverConfig(window.location).httpOrigin
+  const { httpOrigin, workspaceSlug } = serverConfig(window.location)
+  const [hadSyncedReplica] = useState(() => hasSyncedReplica(httpOrigin))
 
   // `attempt` is a manual retry trigger: bumping it re-runs the probe from scratch after the
   // unreachable error. It isn't read in the body, so biome flags it as an extra dependency.
@@ -380,7 +380,8 @@ export function SetupGate({ children }: { children: ReactNode }): ReactNode {
   // round-trip. The reload-in-flight case stays on loading too, and a splash
   // beats a blank page there as well (POD-1249).
   if (phase === 'loading') return <LoadingScreen />
-  if (phase === 'unreachable' && authServer?.capabilities.hosted) {
+  // Only Podium Cloud names a workspace in the address, so this holds before any answer too.
+  if (phase === 'unreachable' && (authServer?.capabilities.hosted || workspaceSlug)) {
     return (
       <BootScreen
         eyebrow="Connection interrupted"
