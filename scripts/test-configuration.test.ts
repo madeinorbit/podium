@@ -1666,6 +1666,25 @@ describe('test lane configuration', () => {
     expect(tests, 'the rust lane would run no tests').toBeGreaterThan(10)
   })
 
+  it('has every file the desktop shell compiles in [POD-9222]', () => {
+    // No default lane compiles the crate. A JSON file moved out from under its build.rs passed
+    // every gate and stopped each desktop build from then on.
+    const crate = new URL('../apps/desktop/src-tauri/', import.meta.url)
+    const sources = ['build.rs', ...readdirSync(new URL('src', crate)).map((f) => `src/${f}`)]
+    const included = sources
+      .filter((file) => file.endsWith('.rs'))
+      .flatMap((file) => {
+        const url = new URL(file, crate)
+        return [
+          ...readFileSync(url, 'utf8').matchAll(/include_(?:str|bytes)!\(\s*"([^"]+)"/g),
+        ].map((match) => ({ file, path: match[1] as string, at: new URL(match[1] as string, url) }))
+      })
+    expect(included.length).toBeGreaterThan(3)
+    expect(included.filter(({ at }) => !existsSync(at)).map(({ at: _, ...rest }) => rest)).toEqual(
+      [],
+    )
+  })
+
   it('keeps parity release evidence fail-closed across native and packaged boundaries', () => {
     expect(inspectProofContract(fileURLToPath(repoRoot))).toEqual([])
 
