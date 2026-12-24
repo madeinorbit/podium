@@ -16,8 +16,11 @@ export function HostedMoveNotice({
   notice,
   onConfirm,
   switched,
+  savedText = true,
 }: {
   notice: HostedMove
+  /** False when this phone holds no sign-in for the old server, so no text either. */
+  savedText?: boolean
   onConfirm: () => Promise<void>
   switched: boolean
 }) {
@@ -55,7 +58,7 @@ export function HostedMoveNotice({
         </Text>
       </View>
       <Text style={{ ...sans(400), color: color.textDim, fontSize: 16, lineHeight: 23 }}>
-        {MOVE_COPY.text}
+        {savedText ? MOVE_COPY.text : 'Sign in there to keep working.'}
       </Text>
       <Pressable
         accessibilityRole="button"

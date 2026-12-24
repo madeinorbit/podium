@@ -1,3 +1,4 @@
+import { readHostedMove } from '@podium/client-core/accounts'
 import { serviceWorkerContainer } from '@podium/client-core/service-worker'
 import { INTERFACE_REPAIR_TARGET_KEY } from '@podium/client-core/ui-state'
 import { createLogger } from '@podium/logger'
@@ -6,6 +7,7 @@ import { forceReload } from './force-reload'
 import { isIterationMode } from './iteration-mode'
 import { pageBuildDigest, pageBundleVersion } from './logging/build-version'
 import { nativeDesktopBridge } from './nativeDesktop'
+import { navigateFreshInterface } from './navigate'
 import { prepareForReload } from './reload-preparation'
 import { servedWebsiteForPage } from './served-website'
 import { readServedWorkerIdentity } from './sw-identity'
@@ -65,6 +67,15 @@ async function checkInterface(httpOrigin: string): Promise<'ready' | 'reloading'
         cache: 'no-store',
         signal: controller.signal,
       })
+      if (
+        response.status === 410 &&
+        httpOrigin === window.location.origin &&
+        readHostedMove(httpOrigin, response, await response.json())
+      ) {
+        // This page is the browser's saved copy: the address itself says where it went (POD-9208).
+        navigateFreshInterface('workspace-moved')
+        return 'reloading'
+      }
       if (!response.ok) return 'ready'
       server = parseServerVersion(await response.json())
     } catch {

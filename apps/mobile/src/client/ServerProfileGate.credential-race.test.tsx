@@ -2279,6 +2279,35 @@ describe('hosted sign-in profile activation', () => {
     expect(seams.preflight.mock.calls.filter(([origin]) => origin === source)).toHaveLength(1)
     expect(seams.runtime).not.toContainEqual({ origin: movedTo, bearer: 'token-a' })
   })
+  it('says where the workspace went on a cold start without a sign-in here, and signs in there (POD-9208)', async () => {
+    const movedTo = 'https://cloud.example'
+    seams.credentials.delete('profile-a')
+    seams.preflight.mockResolvedValue({
+      ok: false,
+      kind: 'not-podium',
+      title: 'Not a Podium server',
+      detail: 'The server answered /version with HTTP 410.',
+      transport: 'trusted-https',
+      move: { source: 'https://a.example', movedTo, workspaceId: 'ws_cloud' },
+    })
+    render(
+      <ServerProfileGate>
+        <ProfileProbe />
+      </ServerProfileGate>,
+    )
+    fireEvent.click(await screen.findByText('Switch and sign in'))
+    expect(screen.queryByText('Not a Podium server')).toBeNull()
+    expect(screen.queryByText(/drafts and queued messages/)).toBeNull()
+    await waitFor(() =>
+      expect(seams.hostedBegin).toHaveBeenCalledExactlyOnceWith(
+        movedTo,
+        movedTo + '/account/sign-in',
+        'ws_cloud',
+      ),
+    )
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+    expect(seams.erasePrincipal).not.toHaveBeenCalled()
+  })
   it('receives a cold callback and saves the bearer beside pairing credentials', async () => {
     seams.getInitialUrl.mockResolvedValue(link)
     render(

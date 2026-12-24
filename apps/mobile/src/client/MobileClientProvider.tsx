@@ -7,6 +7,7 @@ import {
 } from '@podium/client-core/demo'
 import { useSocketHub } from '@podium/client-core/react'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
+import { openMovedNotice } from '../lib/phone-service-worker'
 import { startupTiming } from '../lib/startup-timing'
 import { mobileWorkspace } from './workspace-access'
 
@@ -552,9 +553,13 @@ function MobileHubAttach({
                     }),
                 }
               : {}),
+            // The website has no saved server to switch: the address itself says it (POD-9208).
+            ...(Platform.OS === 'web' && !hosted
+              ? { onMoved: () => void openMovedNotice(httpOrigin) }
+              : {}),
           })
         : undefined,
-    [hub, signIn, profile, capture, bearer, hosted],
+    [hub, signIn, profile, capture, bearer, hosted, httpOrigin],
   )
   useEffect(() => {
     if (!serverTransfer || !follow) return

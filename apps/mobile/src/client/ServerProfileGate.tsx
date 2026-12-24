@@ -62,7 +62,12 @@ import {
 } from './credential-ownership'
 import { HostedMoveNotice } from './HostedMoveNotice'
 import { hostedBuild } from './hosted-build'
-import { type PhoneMove, savedPhoneMove, switchPhoneToCloud } from './hosted-move'
+import {
+  type PhoneMove,
+  type PhoneMoveNotice,
+  savedPhoneMove,
+  switchPhoneToCloud,
+} from './hosted-move'
 import {
   type HostedReturn,
   type HostedSession,
@@ -287,7 +292,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   // forever on any cold start that raced a render (found 2026-08-27).
   const credentialWrites = useMemo(() => new CredentialWriteQueue(), [])
   const profileWrites = useMemo(() => new CredentialWriteQueue(), [])
-  const [cloudMove, setCloudMove] = useState<PhoneMove>()
+  const [cloudMove, setCloudMove] = useState<PhoneMove | PhoneMoveNotice>()
   const [switched, setSwitched] = useState(false)
   const consumedInitialPairing = initialWebPairing
   const initialWeb = Platform.OS === 'web' ? webProfile() : null
@@ -685,6 +690,14 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           setProfileState(startupState)
           setCredentialReleased(false)
           setCloudMove(move)
+          setReady(true)
+          return
+        }
+        // Signed out here, or saved before profiles named their member: say where it went too.
+        if (!result.ok && !intent && result.move) {
+          setProfileState(startupState)
+          setCredentialReleased(false)
+          setCloudMove({ notice: result.move })
           setReady(true)
           return
         }
@@ -1634,9 +1647,10 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         <HostedMoveNotice
           notice={notice}
           switched={switched}
+          savedText={cloudMove.text !== undefined}
           onConfirm={async () => {
             const operation = ++switchOperation.current
-            if (!switched) {
+            if (!switched && cloudMove.text) {
               clearUntrustedNativeCredentials()
               setCredentialReleased(false)
               const next = await profileWrites.run(() =>

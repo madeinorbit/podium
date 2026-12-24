@@ -55,6 +55,7 @@ export interface SignInWatchOptions {
   memberId?: string
   /** Fired at most once, when the server said this device's sign-in is gone. */
   onSignedOut(reason: SignedOutReason): void
+  /** The workspace moved to Podium Cloud. Given only by a host that has a signed-in runtime to end. */
   onMoved?(notice: HostedMove): void
   onWorkspaceClosed?(kind: 'suspended' | 'deleted'): void
   /** A status request that has not answered by then counts as no answer. Default 10 s. */
@@ -140,7 +141,6 @@ export function watchSignIn(hub: SignInWatchHub, options: SignInWatchOptions): (
         asked === epoch &&
         result.kind === 'unreachable' &&
         result.move &&
-        options.memberId &&
         options.onMoved
       ) {
         stop()

@@ -7,13 +7,19 @@ import type { ServerReadiness } from '@podium/model'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Platform } from 'react-native'
 import { type ReadinessDisplayState, ReadinessScreen } from '../components/ReadinessScreen'
+import { openMovedNotice } from '../lib/phone-service-worker'
 import { startupTiming } from '../lib/startup-timing'
 import { demoEnabled } from './demoData'
 import { HostedWorkspaceEntry } from './HostedWorkspaceEntry'
 import { heldOfflineStatus } from './held-offline'
 import { LaunchReadyView } from './launch-ready'
 import { createPlatformConnectivity } from './platform-connectivity'
-import { fetchServerReadiness, ReadinessAnswerError, readinessRecheckDelayMs } from './readiness'
+import {
+  fetchServerReadiness,
+  ReadinessAnswerError,
+  readinessRecheckDelayMs,
+  WorkspaceMovedError,
+} from './readiness'
 import { useOptionalServerProfile } from './server-profile-context'
 import { readServerConfig, setServerLogScope } from './trpc'
 
@@ -83,6 +89,9 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
           setState(readiness)
         },
         async (cause: unknown) => {
+          // This page is the browser's saved copy: the address itself says where the workspace is.
+          if (alive && cause instanceof WorkspaceMovedError && openMovedNotice(config.httpOrigin))
+            return
           // No answer at all (no network, a timeout): open what this device
           // holds. The profile is read at failure time, not a dependency: a new
           // profile write must not re-ask the server.

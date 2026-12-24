@@ -22,6 +22,12 @@ export interface PhoneMove {
   notice: HostedMove
   text: MoveText
 }
+
+/** A saved server this phone holds no sign-in for: it has no text to carry and nothing to retire. */
+export interface PhoneMoveNotice {
+  notice: HostedMove
+  text?: undefined
+}
 export const textKey = (origin: string, workspaceId: string, memberId: string) =>
   'podium.mobile.move.' + JSON.stringify([origin, workspaceId, memberId])
 

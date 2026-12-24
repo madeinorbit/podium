@@ -20,6 +20,9 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
   },
 }))
 
+const openMovedNotice = vi.hoisted(() => vi.fn(() => true))
+vi.mock('../lib/phone-service-worker', () => ({ openMovedNotice }))
+
 import { ReadinessGate } from './ReadinessGate'
 import { setServerLogScope } from './trpc'
 
@@ -94,6 +97,38 @@ describe('mobile server readiness gate', () => {
       </ReadinessGate>,
     )
     expect(await screen.findByText('Finish setup on the server')).toBeTruthy()
+    expect(screen.queryByText('OPERATOR PRODUCT')).toBeNull()
+  })
+
+  it('leaves for the address itself when it says the workspace moved, data held or not (POD-9208)', async () => {
+    holdReplica()
+    const origin = window.location.origin
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string) =>
+        input === `${origin}/readiness`
+          ? new Response(null, { status: 410 })
+          : Object.defineProperty(
+          Response.json(
+            {
+              error: 'workspace-moved',
+              movedTo: 'https://api.example.test',
+              workspaceId: 'ws_moved',
+            },
+            { status: 410 },
+          ),
+          'url',
+          { value: `${origin}/version` },
+        ),
+      ),
+    )
+    render(
+      <ReadinessGate>
+        <div>OPERATOR PRODUCT</div>
+      </ReadinessGate>,
+    )
+    await waitFor(() => expect(openMovedNotice).toHaveBeenCalledExactlyOnceWith(origin))
+    expect(screen.queryByText('Cannot reach this Podium server')).toBeNull()
     expect(screen.queryByText('OPERATOR PRODUCT')).toBeNull()
   })
 
