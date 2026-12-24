@@ -341,8 +341,9 @@ export function targetTransferRecovery(
 export interface SupervisorRoleOrigin {
   mode: NonNullable<PodiumConfig['mode']>
   /**
-   * `local` for a box that hosts its own server. Else the joined server's
-   * installation id, or `remote` when it was never probed.
+   * `local` for a box that hosts its own server. Else `workspace:<id>` for a workspace of
+   * Podium Cloud, which advertises no installation; else the joined server's installation
+   * id, or `remote` when it was never probed.
    */
   coordinator: string
 }
@@ -353,18 +354,27 @@ function hostsServer(mode: SupervisorRoleOrigin['mode']): boolean {
 
 export function configuredRoleOrigin(config: PodiumConfig): SupervisorRoleOrigin {
   const mode = config.mode ?? 'all-in-one'
-  return {
-    mode,
-    coordinator: hostsServer(mode) ? 'local' : (config.installationId ?? 'remote'),
-  }
+  // The workspace first: a hosted join is never probed for an installation, so an id
+  // beside it is the one of the server this machine was on before.
+  const joined = config.workspaceId
+    ? `${WORKSPACE_COORDINATOR}${config.workspaceId}`
+    : (config.installationId ?? 'remote')
+  return { mode, coordinator: hostsServer(mode) ? 'local' : joined }
 }
 
-function sameCoordinator(a: string, b: string): boolean {
-  if (a === b) return true
-  if (a === 'local' || b === 'local') return false
+const WORKSPACE_COORDINATOR = 'workspace:'
+
+function sameCoordinator(recorded: string, configured: string): boolean {
+  if (recorded === configured) return true
+  if (recorded === 'local' || configured === 'local') return false
+  // Every config of a hosted machine names its workspace, also after a new address. One that
+  // names another, or none, is another server (POD-9223).
+  if (recorded.startsWith(WORKSPACE_COORDINATOR)) return false
+  // An own server's workspace may have moved to Podium Cloud, and this machine's row with it.
+  if (configured.startsWith(WORKSPACE_COORDINATOR)) return true
   // An unprobed remote is not evidence of another server: `podium set-server` rotates
   // a tunnel URL without an identity, and must keep the pairing (issue #19).
-  return a === 'remote' || b === 'remote'
+  return recorded === 'remote' || configured === 'remote'
 }
 
 export function readRoleOrigin(dir = stateDir()): SupervisorRoleOrigin | undefined {
@@ -658,7 +668,8 @@ export function createMachineSupervisorConnection(
     NonNullable<SupervisorState['registration']>['recovery']
   > => {
     const key = readMachineCredential(deps.stateDir)
-    if (key?.pendingRotation || deps.state.setupEnrollment)
+    // The request of a setup this machine once ran as a server stays after its confirmation.
+    if (key?.pendingRotation || (deps.state.setupEnrollment && !deps.state.enrolledPublicKey))
       throw new Error('machine enrollment or rotation is awaiting confirmation')
     if (
       deps.state.enrolledPublicKey &&
@@ -764,6 +775,7 @@ export function createMachineSupervisorConnection(
     rotations: readonly UpdateKeyRotation[] = [],
     enrolledPublicKey?: string,
     acknowledgePairing = false,
+    pairedByCode = false,
   ): boolean => {
     if (enrolledPublicKey) {
       const key = readMachineCredential(deps.stateDir)
@@ -772,6 +784,8 @@ export function createMachineSupervisorConnection(
       deps.state.enrolledPublicKey = enrolledPublicKey
       delete deps.state.token
     } else if (issuedToken) deps.state.token = issuedToken
+    // Pairing takes the key of the server it pairs with; an earlier server's is no pin for it.
+    if (pairedByCode) delete deps.state.updatePubkey
     if (updatePubkey !== undefined) {
       if (
         deps.state.updatePubkey &&
@@ -1132,6 +1146,7 @@ export function createMachineSupervisorConnection(
                   (!deps.state.enrolledPublicKey ||
                     missingRegistrationReceipt ||
                     deps.state.registration?.pendingPairCode === deps.pairCode)),
+              hello?.credential.kind === 'pairCode',
             )
           ) {
             active.close()

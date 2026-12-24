@@ -359,9 +359,10 @@ describe('supervisor service assignment', () => {
     reconcileSupervisorAssignment(state, loadConfig(path), dir)
     // Written by a release that took what the server sent.
     saveSupervisorState(dir, { ...state, assignment: { server: true, agentExecution: true } })
-    expect(
-      reconcileSupervisorAssignment(loadSupervisorState(dir), loadConfig(path), dir),
-    ).toEqual({ server: false, agentExecution: true })
+    expect(reconcileSupervisorAssignment(loadSupervisorState(dir), loadConfig(path), dir)).toEqual({
+      server: false,
+      agentExecution: true,
+    })
   })
 
   it.each(['all-in-one', 'server'] as const)('is the server again once its mode is %s', (mode) => {
