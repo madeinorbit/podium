@@ -232,7 +232,11 @@ const checkpoint = async (value) => {
   await new Promise(() => {})
 }
 const parentHealthy = async () => {
-  if (phase === 'external-during-parent-health-wait') return false
+  if (phase === 'external-during-parent-health-wait') {
+    // Starting the parent does not wait for it (POD-9232): this is where the kill arrives.
+    await new Promise((resolve) => setTimeout(resolve, 15_000))
+    return false
+  }
   const deadline = Date.now() + 15_000
   while (Date.now() < deadline) {
     if (existsSync(notifyPath) && readFileSync(notifyPath, 'utf8').split('\\n').includes('READY=1')) {
