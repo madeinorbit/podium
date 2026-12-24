@@ -3,10 +3,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
-import type { SessionStore } from '../store'
+import { asMachineId } from '@podium/model'
+import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor'
+import { CAPTURE_TRIGGER_PREFIX, captureTriggerStatements } from '../sync/capture-triggers'
 import { openTestStore } from '../test-support/open-test-store'
-import { runDrizzleMigrations } from './index'
+import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
+import { latestAppliedMigration, runDrizzleMigrations } from './index'
 import { migrateStoreConnection, withMigrationForeignKeysDisabled } from './store-lifecycle'
 
 const rebuild = [
@@ -169,5 +173,109 @@ describe.skipIf(process.platform !== 'linux')('temp store: memory for traffic, f
     await store.refreshPlannerStatistics('periodic')
     expect(during).toEqual([1])
     expect(tempStore(database)).toBe(2)
+  })
+})
+
+// A server that a half-finished move paused opens its store with `queryOnly`, also right after an
+// update: its database is the one the older build left, change capture triggers included (POD-9233).
+describe('the start of a paused server after an update', () => {
+  const dirs: string[] = []
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+  })
+
+  const HOST = { id: asMachineId('paused-host') }
+  const DROP = DRIZZLE_MIGRATIONS.findIndex((m) => m.name.endsWith('_drop-server-terminal-proof'))
+  const OLD_TRIGGER = `${CAPTURE_TRIGGER_PREFIX}session__99__u`
+
+  /** What an older build's server leaves: its schema, a row, and a trigger of its capture. */
+  function olderDatabase(): { path: string; options: { vaultKeyFile: string } } {
+    const dir = mkdtempSync(join(tmpdir(), 'podium-paused-update-'))
+    dirs.push(dir)
+    const path = join(dir, 'podium.db')
+    const db = openDatabase(path)
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      withMigrationForeignKeysDisabled(db, () =>
+        runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, DROP)),
+      )
+      db.prepare(
+        `INSERT INTO session_observation_checkpoints (session_id, schema_version, provider,
+           provider_session_id, binding_version, observation_generation, checkpoint_json,
+           updated_at, workspace_id)
+         VALUES ('s-kept', 1, 'codex', 'thread-1', 3, 9, '{}', '2026-12-03T00:00:00.000Z', ?)`,
+      ).run(SELF_HOSTED_WORKSPACE_ID)
+      db.exec(
+        `CREATE TRIGGER "${OLD_TRIGGER}" AFTER UPDATE ON session_observation_checkpoints
+         FOR EACH ROW WHEN OLD.checkpoint_json IS NOT NEW.checkpoint_json
+         BEGIN INSERT INTO sync_capture (kind, source, op, old_key, new_key)
+           VALUES ('session', 99, 'u', json_array(OLD.session_id), json_array(NEW.session_id)); END`,
+      )
+    } finally {
+      db.close()
+    }
+    return { path, options: { vaultKeyFile: join(dir, 'vault.key') } }
+  }
+
+  function facts(path: string) {
+    const db = openDatabase(path, { readOnly: true })
+    try {
+      return {
+        head: latestAppliedMigration(db),
+        triggers: (
+          db
+            .prepare(
+              `SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name LIKE '${CAPTURE_TRIGGER_PREFIX}%'`,
+            )
+            .all() as { sql: string }[]
+        )
+          .map((row) => row.sql)
+          .sort(),
+        kept: db.prepare('SELECT session_id FROM session_observation_checkpoints').all(),
+      }
+    } finally {
+      db.close()
+    }
+  }
+
+  const upToDate = {
+    head: DRIZZLE_MIGRATIONS.at(-1)?.name,
+    triggers: captureTriggerStatements().sort(),
+    kept: [{ session_id: 's-kept' }],
+  }
+
+  it('migrates and leaves this build’s change capture on, so its machine child can open the file', async () => {
+    const { path, options } = olderDatabase()
+    const paused = await SessionStore.open(path, HOST, { ...options, queryOnly: true })
+    try {
+      expect(facts(path)).toEqual(upToDate)
+      // The capture has no log to drain into here: a write of a synced row cannot commit.
+      await expect(paused.repos.addRepo('/home/u/a', HOST.id)).rejects.toThrow()
+      expect(await paused.repos.listRepoPaths()).toEqual([])
+      const child = await SessionStore.open(path, HOST, {
+        ...options,
+        queryOnly: true,
+        secondWriter: true,
+      })
+      expect(await child.repos.listRepoPaths()).toEqual([])
+      await child.close()
+    } finally {
+      await paused.close()
+    }
+  })
+
+  it('serves again with its data once the move is undone, however often it started paused', async () => {
+    const { path, options } = olderDatabase()
+    for (let start = 0; start < 2; start++) {
+      await (await SessionStore.open(path, HOST, { ...options, queryOnly: true })).close()
+    }
+    const store = await SessionStore.open(path, HOST, options)
+    try {
+      expect(facts(path)).toEqual(upToDate)
+      await store.repos.addRepo('/home/u/a', HOST.id)
+      expect(await store.repos.listRepoPaths()).toEqual(['/home/u/a'])
+    } finally {
+      await store.close()
+    }
   })
 })

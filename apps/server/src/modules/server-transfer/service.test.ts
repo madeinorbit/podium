@@ -945,6 +945,38 @@ describe('ServerTransferService final-fence flow', () => {
     })
   })
 
+  // An update with a migration can reach the paused source, never the package it cut (POD-9233).
+  it.each([
+    { switched: 'the new server serves', promote: 'throw-once' as const },
+    { switched: 'the new server never got the switch', promote: 'throw-before-once' as const },
+  ])('a source updated to a later schema while the move is open finishes it ($switched)', async ({
+    promote,
+  }) => {
+    const target = fakeRpc({ promote })
+    expect((await makeService(target.rpc).transfer(input, allow)).state).toBe('commit-uncertain')
+
+    const demoteSource = vi.fn()
+    const updated = makeService(target.rpc, {
+      demoteSource,
+      sourceSchemaVersion: async () => 'schema-2',
+      machinePackage: { ...fakePackage().machinePackage, schemaLevel: () => 'level-1/schema-2' },
+    })
+    expect(await updated.recover()).toEqual({ outcome: 'resolved-committed' })
+    expect(demoteSource).toHaveBeenCalledOnce()
+  })
+
+  it('refuses a candidate of another schema than its package', async () => {
+    const target = fakeRpc()
+    const service = makeService(target.rpc, {
+      machinePackage: { ...fakePackage().machinePackage, schemaLevel: () => 'level-1/schema-0' },
+    })
+    expect(await service.transfer(input, allow)).toMatchObject({
+      ok: false,
+      state: 'aborted',
+      error: { message: 'target candidate proof is invalid' },
+    })
+  })
+
   it('drops the staged package and lifts the fence when the candidate fails its validation', async () => {
     // The reservation carries nothing to validate; the package is validated under the fence.
     const fake = fakeRpc({ validateOk: false })
