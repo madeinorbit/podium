@@ -252,8 +252,13 @@ export async function runHousekeeping(
       afterDays: policy.afterDays,
     }
     const runKey = worktreeGcRunKey(observed)
-    if (await store.maintenance.getCommand('worktree-gc', runKey))
-      return { again: { delayMs: HOUSEKEEPING_INTERVAL_MS } }
+    // Done already: nothing is owed until the receipt goes. A settings change re-arms every
+    // issue with a worktree, so looking again each hour would run them all for days (POD-9213).
+    const applied = await store.maintenance.commandAppliedAt('worktree-gc', runKey)
+    if (applied !== undefined)
+      return at(
+        Math.max(applied + MAINTENANCE_COMMAND_MAX_AGE_MS, nowMs + HOUSEKEEPING_INTERVAL_MS),
+      )
     return await ctx.commit(
       async () => {
         if (await store.maintenance.getCommand('worktree-gc', runKey))

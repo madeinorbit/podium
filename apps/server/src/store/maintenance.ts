@@ -20,6 +20,20 @@ const commandResult = prepared((db, t) =>
     .prepare(),
 )
 
+const commandTime = prepared((db, t) =>
+  db
+    .select({ appliedAt: t.maintenanceCommands.appliedAt })
+    .from(t.maintenanceCommands)
+    .where(
+      inWorkspace(
+        t.maintenanceCommands,
+        eq(t.maintenanceCommands.jobKind, param(t.maintenanceCommands.jobKind, 'jobKind')),
+        eq(t.maintenanceCommands.runKey, param(t.maintenanceCommands.runKey, 'runKey')),
+      ),
+    )
+    .prepare(),
+)
+
 const insertCommand = prepared((db, t) =>
   db
     .insert(t.maintenanceCommands)
@@ -94,6 +108,12 @@ export class MaintenanceRepository {
     // own idempotency ledger throws, which is the behaviour this column has and
     // which the conversion preserves (spec §6 rule 4).
     return MaintenanceCommandReply.parse(JSON.parse(row.resultJson))
+  }
+
+  /** When the command was applied, epoch ms; undefined when no receipt is kept. */
+  async commandAppliedAt(jobKind: string, runKey: string): Promise<number | undefined> {
+    const row = await commandTime(this.db).get({ jobKind, runKey })
+    return row === undefined ? undefined : Date.parse(row.appliedAt)
   }
 
   async recordCommand(reply: Reply, appliedAt: string): Promise<void> {

@@ -428,6 +428,10 @@ describe('stops and frees on rows', () => {
       await scheduleHousekeeping(store.database, store.workspaceId, 'worktree-gc', I)
       expect((await runner.runNow(kind.kind, store.workspaceId, I))?.error).toBeUndefined()
       expect(await commands('worktree.free')).toHaveLength(1)
+      // It looks again when its receipt goes, 14 days after the ask, not every hour.
+      expect((await store.database.jobs.get(store.workspaceId, kind.kind, I))?.dueAt).toBe(
+        Date.parse(AT) + (15 + 14) * 86400000,
+      )
     } finally {
       await runner.close(0)
     }
