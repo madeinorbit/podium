@@ -23,7 +23,11 @@ it('activates over an old non-responsive page while keeping a matching or unsave
   const current = client('/issues', { bundle: 'bundle+current', mayReload: true })
   const unsaved = client('/workspace?pane=editor', { bundle: 'bundle+earlier', mayReload: false })
   const phone = client('/mobile/')
-  const clients = [old, current, unsaved, phone]
+  // Podium Cloud's account pages are in this worker's scope and never answer it (POD-9211).
+  const account = ['/account/sign-in', '/org/acme/members', '/workspace-invitation'].map((path) =>
+    client(path),
+  )
+  const clients = [old, current, unsaved, phone, ...account]
   runInNewContext(
     readFileSync(new NodeURL('../../public/sw-interface-repair.js', import.meta.url), 'utf8'),
     {
@@ -52,5 +56,6 @@ it('activates over an old non-responsive page while keeping a matching or unsave
   await vi.advanceTimersByTimeAsync(3000)
   await finished
   expect(old.navigate).toHaveBeenCalledExactlyOnceWith(old.url)
-  for (const value of [current, unsaved, phone]) expect(value.navigate).not.toHaveBeenCalled()
+  for (const value of [current, unsaved, phone, ...account])
+    expect(value.navigate).not.toHaveBeenCalled()
 })

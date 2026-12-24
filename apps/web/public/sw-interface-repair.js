@@ -1,4 +1,7 @@
 /* Loaded by the generated worker, including when the page is an older build. */
+/* The phone website, and Podium Cloud's account pages: this worker saves neither, so a new one has
+ * nothing for them, and a page that cannot answer below would lose what is typed in it. */
+const OTHER_SITES = /^\/(?:mobile|account|org|workspace-invitation)(?:[/-]|$)/
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     (async () => {
@@ -19,7 +22,7 @@ self.addEventListener('activate', (event) => {
       await Promise.all(
         clients.map(async (client) => {
           const url = new URL(client.url)
-          if (url.origin !== self.location.origin || url.pathname.startsWith('/mobile')) return
+          if (url.origin !== self.location.origin || OTHER_SITES.test(url.pathname)) return
           const answer = await new Promise((resolve) => {
             const channel = new MessageChannel()
             const timer = setTimeout(() => {
