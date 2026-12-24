@@ -89,6 +89,8 @@ certificate authority trusted. `RIG_*` variables pass through; see each file's h
   verification mail from the hosted control port (`RIG_CONTROL`, `RIG_CONTROL_TOKEN`).
   `RIG_ENDED_CWD`, `RIG_ENDED_ISSUE` and `RIG_ENDED_TITLE` name the ended session the owner check
   opens; read them from the source database for the manifest's `queuedMailTo`.
+- `old-address.ts` needs neither host: browsers with a real previous build saved go back to the old
+  address after a move, in Chromium and WebKit (its header has the settings).
 
 `rig.sh agents` lists the scripted agents' processes with their start times: the same
 processes before and after a move are the sessions that kept running.
