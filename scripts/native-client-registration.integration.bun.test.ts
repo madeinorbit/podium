@@ -121,7 +121,7 @@ it.skipIf(!enabled)(
       writeFileSync(
         entry,
         `import { ClientRegistration } from ${JSON.stringify(join(repo, 'apps/web/src/app/client-registration.ts'))};
-import { createTRPCClient, httpBatchLink } from ${JSON.stringify(Bun.resolveSync('@trpc/client', repo))};
+import { createTRPCClient, httpBatchLink } from ${JSON.stringify(Bun.resolveSync('@trpc/client', join(repo, 'apps/web')))};
 const report = body => fetch('/probe', {method:'POST',body:JSON.stringify(body)});
 (async () => {
   const login = await fetch('/auth/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({password:'native-scratch-admin'})});

@@ -1395,6 +1395,19 @@ export function createMachineSupervisorConnection(
         log.error('this machine was removed from the server; it has to be let in again')
         refuseCredential('this machine was removed from the server')
         return
+      } else if (
+        answer.refusal === 'not-found' &&
+        selected.kind === 'machineKey' &&
+        !deps.state.enrolledPublicKey
+      ) {
+        // No server ever accepted this key as far as this machine knows: a desktop from before
+        // the enrollment receipt. Its person can sign in to enroll it. It keeps asking meanwhile,
+        // because the server may know the key after all (a lost answer, a clock that is off).
+        try {
+          registration('rejected', recoveryRequest())
+        } catch {
+          /* bounded local identity error */
+        }
       }
       if (answer.refusal === 'update-required') {
         // DESIGN SECTION 9: below the floor no live link opens, so the directory carries the

@@ -218,7 +218,7 @@ describe('the machine link asks the live directory before every dial', () => {
       body: { error: 'workspace_not_found', machine: 'removed' },
     }
 
-    function keyed(answers: LiveResolution[], pairCode?: string) {
+    function keyed(answers: LiveResolution[], pairCode?: string, enrolled = true) {
       vi.useFakeTimers()
       Socket.all = []
       vi.stubGlobal('WebSocket', Socket)
@@ -226,8 +226,10 @@ describe('the machine link asks the live directory before every dial', () => {
       dirs.push(dir)
       const state = loadSupervisorState(dir)
       const publicKey = machinePublicKeyWire(createMachineCredential(dir))
-      state.enrolledPublicKey = publicKey
-      state.registration = { state: 'enrolled', serverUrl: 'wss://podium.example' }
+      if (enrolled) {
+        state.enrolledPublicKey = publicKey
+        state.registration = { state: 'enrolled', serverUrl: 'wss://podium.example' }
+      }
       saveSupervisorState(dir, state)
       const keyFile = readFileSync(join(dir, 'machine.key'), 'utf8')
       const proofs: Array<string | undefined> = []
@@ -294,6 +296,28 @@ describe('the machine link asks the live directory before every dial', () => {
           enrolledPublicKey: publicKey,
           registration: { state: 'enrolled' },
         })
+        expect(keyKept()).toBe(true)
+      } finally {
+        connection.close()
+      }
+    })
+
+    it('whose key no server ever accepted: it asks to be let in, and keeps asking', async () => {
+      const { connection, dir, proofs, publicKey, keyKept } = keyed(
+        [NOT_FOUND, { ok: true, target: target('m1', 1) }],
+        undefined,
+        false,
+      )
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(loadSupervisorState(dir).registration).toMatchObject({
+          state: 'rejected',
+          recovery: { publicKey },
+        })
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(proofs).toEqual(['key', 'key'])
+        expect(Socket.all).toHaveLength(1)
         expect(keyKept()).toBe(true)
       } finally {
         connection.close()
