@@ -1,15 +1,16 @@
 import { createLogger } from '@podium/logger'
+import type { ServerStartReport } from '@podium/protocol'
 import { ServiceAssignment } from '@podium/runtime/lifecycle-channel'
 import { SUPERVISOR_SERVICE_ASSIGNMENT_ENV } from '@podium/runtime/machine-supervisor'
-import { requestParentTopology, signalParentTopology } from '@podium/runtime/parent-control'
+import { signalParentTopology, startServerUntilServing } from '@podium/runtime/parent-control'
 
 const log = createLogger('daemon:transfer-lifecycle')
 
 export interface TargetLifecycleDeps {
-  requestTopology?: typeof requestParentTopology
+  startServer?: typeof startServerUntilServing
 }
 
-export interface TargetRetirementDeps extends TargetLifecycleDeps {
+export interface TargetRetirementDeps {
   signalTopology?: typeof signalParentTopology
   /** Injected by tests; production uses a short response-flush delay. */
   schedule?: (callback: () => void | Promise<void>, delayMs: number) => void
@@ -33,14 +34,13 @@ function assignedAgentExecution(): boolean {
 /**
  * Start and prove the new server role without relinquishing the target daemon process. The caller
  * still needs this daemon to send the promotion result and to answer an idempotent retry if that
- * result is lost.
+ * result is lost. It takes as long as the server needs; `report` hears how the start goes.
  */
 export async function restartAsServer(
-  _input: { transferId: string },
+  report?: (start: ServerStartReport) => void,
   deps: TargetLifecycleDeps = {},
 ): Promise<void> {
-  const reconcile = deps.requestTopology ?? requestParentTopology
-  await reconcile({ children: ['server', 'daemon'], health: 'server' })
+  await (deps.startServer ?? startServerUntilServing)(report)
   // Deliberately retain this daemon after local serving proof. A timer cannot prove that the
   // promote reply reached the source; retaining the control channel makes a lost reply retryable.
   // Promotion disarms managed resurrection, and an explicit post-ack seam retires this process.

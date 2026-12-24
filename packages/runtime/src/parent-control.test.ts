@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   clearParentRequest,
   type ParentControlLink,
@@ -11,6 +11,7 @@ import {
   requestParentHandover,
   requestParentSwap,
   requestParentTopology,
+  startServerUntilServing,
   setParentControlLink,
   signalParentTopology,
   supervisorLineOpen,
@@ -124,6 +125,71 @@ describe('requestParentHandover', () => {
       if (prev === undefined) delete process.env.PODIUM_STATE_DIR
       else process.env.PODIUM_STATE_DIR = prev
     }
+  })
+})
+
+describe('startServerUntilServing', () => {
+  const starting = { state: 'starting' as const, runningMs: 1, quietMs: 1, failedStarts: 0 }
+  function line(answers: (object | null)[]) {
+    const kinds: unknown[] = []
+    return {
+      kinds,
+      link: {
+        open: () => true,
+        post: async () => {},
+        request: async (requestId: string, request: Record<string, unknown>) => {
+          kinds.push(request.kind)
+          return {
+            requestId,
+            kind: request.kind,
+            ok: true,
+            completedAt: '',
+            ...(request.kind === 'serverStart' ? { serverStart: answers.shift() } : {}),
+          }
+        },
+      },
+    }
+  }
+
+  it('waits as long as the server says it starts, and returns once it serves', async () => {
+    const heard: unknown[] = []
+    const { link, kinds } = line([...Array(500).fill(starting), null])
+    await startServerUntilServing((start) => heard.push(start), { link, sleep: async () => {} })
+    expect(heard).toHaveLength(500)
+    expect(kinds.filter((kind) => kind === 'topology')).toHaveLength(1)
+  })
+
+  it('asks again when the supervisor is too busy to answer', async () => {
+    vi.useFakeTimers()
+    try {
+      const { link } = line([null])
+      let silent = 2
+      const busy = {
+        ...link,
+        request: (requestId: string, request: Record<string, unknown>) =>
+          request.kind === 'serverStart' && silent-- > 0
+            ? new Promise<Record<string, unknown>>(() => {})
+            : link.request(requestId, request),
+      }
+      let done = false
+      const waiting = startServerUntilServing(undefined, { link: busy }).then(() => {
+        done = true
+      })
+      await vi.advanceTimersByTimeAsync(20_000)
+      expect(done).toBe(false)
+      await vi.advanceTimersByTimeAsync(20_000)
+      await waiting
+      expect(done).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('ends with what the server said when it failed', async () => {
+    const { link } = line([starting, { ...starting, state: 'failed', error: 'no space left' }])
+    await expect(
+      startServerUntilServing(undefined, { link, sleep: async () => {} }),
+    ).rejects.toThrow('no space left')
   })
 })
 

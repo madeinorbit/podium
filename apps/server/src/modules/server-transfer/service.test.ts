@@ -70,6 +70,7 @@ function fakePackage(order?: string[]) {
     files,
     sourceAvailableBytes: () => 2_000_000_000,
     validatePollMs: 0,
+    promotePollMs: 0,
     exportPackage: async (writer: PackageWriter) => {
       order?.push('export')
       const parts = [Buffer.from(state.content), Buffer.alloc(0), Buffer.alloc(700_000, 7)]
@@ -119,6 +120,8 @@ function fakeRpc(
     /** How many validate requests answer `importing` before the proof. */
     importing?: number
     promote?: 'ok' | 'throw' | 'throw-once' | 'throw-before-once'
+    /** What the first promotes answer, before the switch succeeds. */
+    promoteFirst?: Awaited<ReturnType<ServerTransferRpc['serverTransferPromote']>>[]
     acknowledge?: 'ok' | 'throw' | 'never'
     onAcknowledge?: () => void | Promise<void>
   } = {},
@@ -207,6 +210,8 @@ function fakeRpc(
     }),
     serverTransferPromote: vi.fn(async (input, targetMachineId) => {
       operations.push(`promote:${input.transferId}`)
+      const early = options.promoteFirst?.shift()
+      if (early) return early
       if (options.promote === 'throw') throw new Error('promotion reply lost')
       if (options.promote === 'throw-before-once' && !promoteReplyLost) {
         promoteReplyLost = true
@@ -842,6 +847,102 @@ describe('ServerTransferService final-fence flow', () => {
     const promoteCalls = vi.mocked(fake.rpc.serverTransferPromote).mock.calls
     expect(promoteCalls[1]?.[0]).toEqual(promoteCalls[0]?.[0])
     expect(demoteSource).toHaveBeenCalledOnce()
+  })
+
+  describe('a new server that starts slowly (POD-9224)', () => {
+    const starting = (over = {}) => ({
+      ok: true as const,
+      state: 'promoting' as const,
+      serverStart: {
+        state: 'starting' as const,
+        runningMs: 90_000,
+        quietMs: 1_000,
+        failedStarts: 0,
+        step: 'backfill',
+        ...over,
+      },
+    })
+    const unanswered = {
+      ok: false as const,
+      state: 'uncertain',
+      unanswered: true as const,
+      error: { code: 'commit-uncertain', detail: 'the link closed' },
+    }
+    const failed = {
+      ok: false as const,
+      state: 'promoting',
+      error: { code: 'uncertain-commit', detail: 'the port is taken' },
+    }
+
+    it('is asked until it serves, also across a lost link, and the move finishes', async () => {
+      const facts: (string | undefined)[] = []
+      const fake = fakeRpc({
+        promoteFirst: [...Array(30).fill(starting()), unanswered, unanswered, starting()],
+      })
+      const service = makeService(fake.rpc)
+      const result = await service.transfer(input, allow, {
+        onRecord: async (record) => {
+          if (record.newServer?.state !== facts.at(-1)) facts.push(record.newServer?.state)
+        },
+      })
+      expect(result).toMatchObject({ ok: true, state: 'committed' })
+      expect(facts.filter(Boolean)).toEqual(['starting', 'unreachable', 'starting'])
+      expect(fake.rpc.serverTransferPromote).toHaveBeenCalledTimes(34)
+    })
+
+    it('one that failed stops the move, still open, with the reason; a check starts it again', async () => {
+      const fake = fakeRpc({ promoteFirst: [starting(), failed] })
+      const service = makeService(fake.rpc)
+      expect(await service.transfer(input, allow)).toMatchObject({
+        state: 'commit-uncertain',
+        error: { message: 'the port is taken' },
+      })
+      expect(service.status()?.record.newServer).toMatchObject({
+        state: 'failed',
+        error: 'the port is taken',
+      })
+      await expect(service.check()).resolves.toEqual({ outcome: 'resolved-committed' })
+      expect(service.status()?.state).toBe('committed')
+    })
+
+    it('a check answers while the new server still starts, and finishes the move later', async () => {
+      const promoteFirst = [failed, starting()]
+      const fake = fakeRpc({ promoteFirst })
+      const machinePackage = { ...fakePackage().machinePackage, promotePollMs: 60 }
+      const service = makeService(fake.rpc, { machinePackage })
+      await service.transfer(input, allow)
+      await expect(service.check(20)).resolves.toEqual({ outcome: 'checking' })
+      expect(service.checking).toBe(true)
+      expect(service.status()?.record.newServer).toMatchObject({ state: 'starting' })
+      await vi.waitFor(() => expect(service.status()?.state).toBe('committed'))
+      expect(service.checking).toBe(false)
+    })
+
+    it('a new computer that connects while the switch is open is asked by itself', async () => {
+      const fake = fakeRpc({ promoteFirst: [failed] })
+      const service = makeService(fake.rpc)
+      await service.transfer(input, allow)
+      await service.machineConnected(asMachineId('another'))
+      expect(service.status()?.state).toBe('commit-uncertain')
+      await service.machineConnected(TARGET)
+      expect(service.status()?.state).toBe('committed')
+    })
+
+    it('a check says when the new computer gives no answer', async () => {
+      const fake = fakeRpc({ promoteFirst: [failed] })
+      const service = makeService(fake.rpc)
+      await service.transfer(input, allow)
+      vi.mocked(fake.rpc.inspectServerTransfer).mockResolvedValue({
+        ok: false,
+        state: 'idle',
+        error: { code: 'target-unreachable', detail: 'not connected' },
+      })
+      await expect(service.check()).resolves.toEqual({
+        outcome: 'still-uncertain',
+        detail: 'not connected',
+      })
+      expect(service.status()?.record.newServer).toMatchObject({ state: 'unreachable' })
+    })
   })
 
   it('drops the staged package and lifts the fence when the candidate fails its validation', async () => {

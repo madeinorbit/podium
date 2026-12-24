@@ -440,6 +440,12 @@ export function wireDaemonSocket(
         await registry.gateway.attachDaemon(principal, transport, [...acceptedCaps])
       }
       attached = true
+      // A server that only finishes its move announces no machine on the bus. Not awaited: the
+      // machine's answers come over this socket, behind this frame (POD-9224).
+      if (recoveryTransportOnly(registry))
+        void registry.live.serverTransfer
+          ?.machineConnected(principal.machine)
+          .catch((error: unknown) => log.warn('the open server move was not checked', { err: error }))
       // A machine that just paired reports an EMPTY agent list until install.sh finishes: the
       // daemon itself looks again every 10 s for its first three minutes and reports a change
       // (POD-8005). The server never asks.

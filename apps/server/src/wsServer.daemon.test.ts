@@ -103,6 +103,50 @@ it.each([
   }
 })
 
+// POD-9224: such a server announces no machine on the bus, so its open move was never asked about.
+it('a paused server asks about its open move when a machine links, without holding its frames', async () => {
+  const store = await openTestStore(':memory:')
+  const machineId = asMachineId('new-server-machine')
+  await store.machines.upsertMachine({
+    id: machineId,
+    name: 'box',
+    hostname: 'box',
+    tokenHash: sha256('move-token'),
+    ownerUserId: firstAdminMemberId(),
+  })
+  const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  const fence = vi.spyOn(store, 'transferFenceActive', 'get').mockReturnValue(true)
+  // Its answers arrive on this socket: a link that waited for the check would never end.
+  const machineConnected = vi.fn(() => new Promise<void>(() => {}))
+  Object.defineProperty(reg.live, 'serverTransfer', {
+    value: { machineConnected },
+    configurable: true,
+  })
+  const ws = fakeWs()
+  try {
+    wireDaemonSocket(ws as never, reg, reg.workspaceId)
+    await ws.emit(
+      'message',
+      frame({
+        type: 'peerHello',
+        v: DAEMON_WIRE_VERSION,
+        vmin: MIN_DAEMON_WIRE_VERSION,
+        peerRole: 'machine',
+        caps: [],
+        credential: { kind: 'machineToken', token: 'move-token', machineHint: machineId },
+        claims: { machineId, hostname: 'box' },
+      }),
+    )
+    await vi.waitFor(() => expect(machineConnected).toHaveBeenCalledWith(machineId))
+    expect(reg.live.machines.linkedHere(machineId)).toBe(true)
+  } finally {
+    fence.mockRestore()
+    await ws.emit('close')
+    await reg.dispose()
+    await store.close()
+  }
+})
+
 it('re-delivers an unacknowledged update grant after a link drop before any status', async () => {
   const store = await openTestStore(':memory:')
   const machineId = asMachineId('link-drop-machine')

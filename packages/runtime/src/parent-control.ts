@@ -1,8 +1,8 @@
-import { MachineChallenge } from '@podium/protocol'
+import { MachineChallenge, ServerStartReport } from '@podium/protocol'
 /**
  * Parent ←→ server control channel for update swap and self-handover [POD-2505].
  *
- * Three request kinds share one serialized parent channel:
+ * The request kinds share one serialized parent channel:
  *
  *  - `swap`     — the parent runs schema-gate-before-fetch, verified fetch,
  *                 atomic swap (retaining `.old`) and the post-swap VERSION
@@ -12,6 +12,9 @@ import { MachineChallenge } from '@podium/protocol'
  *                 the successor parent and waits for it to be healthy.
  *  - `topology` — the live parent reconciles its server/daemon child set and
  *                 answers only after the requested health boundary.
+ *  - `serverStart` — how the start of this machine's server goes, answered at
+ *                 once: a server may take minutes, and how long is not ours to
+ *                 decide (POD-9224).
  *
  * A `swap` needs an answer (a fetch can fail, and the operation's `server` step
  * has to report `download-failed` with a real reason rather than hanging), so
@@ -50,7 +53,14 @@ import { liveRecord } from './run-registry'
 
 export const PARENT_HANDOVER_SIGNAL: NodeJS.Signals = 'SIGUSR1'
 
-export const ParentRequestKind = z.enum(['swap', 'handover', 'topology', 'enrollment', 'signHello'])
+export const ParentRequestKind = z.enum([
+  'swap',
+  'handover',
+  'topology',
+  'serverStart',
+  'enrollment',
+  'signHello',
+])
 export type ParentRequestKind = z.infer<typeof ParentRequestKind>
 
 export const ParentRequest = z.object({
@@ -88,7 +98,7 @@ export const ParentRequest = z.object({
   releaseHadMigrations: z.boolean().optional(),
   children: z.array(z.enum(['server', 'daemon'])).optional(),
   restartDaemon: z.boolean().optional(),
-  topologyHealth: z.enum(['server', 'daemon', 'none']).optional(),
+  topologyHealth: z.enum(['daemon', 'none']).optional(),
   challenge: MachineChallenge.optional(),
   enrollment: z.object({
     action: z.enum(['prepare', 'confirm']),
@@ -121,6 +131,8 @@ export const ParentResult = z.object({
     preauthorized: z.boolean(),
   }).optional(),
   signature: z.string().optional(),
+  /** Answer to `serverStart`: null once the server serves. */
+  serverStart: ServerStartReport.nullable().optional(),
   completedAt: z.string(),
 })
 export type ParentResult = z.infer<typeof ParentResult>
@@ -328,7 +340,7 @@ interface ParentRequestBody {
   releaseHadMigrations?: boolean
   children?: Array<'server' | 'daemon'>
   restartDaemon?: boolean
-  topologyHealth?: 'server' | 'daemon' | 'none'
+  topologyHealth?: 'daemon' | 'none'
 }
 
 function buildRequest(
@@ -459,7 +471,7 @@ export async function signalParentTopology(
   request: {
     children: Array<'server' | 'daemon'>
     restartDaemon?: boolean
-    health: 'server' | 'daemon' | 'none'
+    health: 'daemon' | 'none'
   },
   opts: ParentRequestOptions = {},
 ): Promise<{ ok: true; pid?: number } | { ok: false; reason: string }> {
@@ -472,7 +484,7 @@ function topologyRequest(
   request: {
     children: Array<'server' | 'daemon'>
     restartDaemon?: boolean
-    health: 'server' | 'daemon' | 'none'
+    health: 'daemon' | 'none'
   },
   opts: ParentRequestOptions,
 ): ParentRequest {
@@ -493,7 +505,7 @@ export async function requestParentTopology(
   request: {
     children: Array<'server' | 'daemon'>
     restartDaemon?: boolean
-    health: 'server' | 'daemon' | 'none'
+    health: 'daemon' | 'none'
   },
   opts: ParentRequestOptions & { timeoutMs?: number } = {},
 ): Promise<void> {
@@ -516,6 +528,77 @@ export async function requestParentTopology(
         )
       })()
   if (!result.ok) throw new Error(result.error ?? 'the parent could not reconcile runtime topology')
+}
+
+/** The new server refused to start, or ended again and again. Its message says what it said. */
+export class ServerStartError extends Error {
+  constructor(readonly start: ServerStartReport) {
+    super(start.error ?? 'the new server ended before it served')
+    this.name = 'ServerStartError'
+  }
+}
+
+/** After this long without an answer the supervisor is asked again. It answers from memory. */
+const SERVER_START_ANSWER_MS = 15_000
+
+/** How the start goes, null once the server serves; undefined when no answer came in time. */
+async function requestServerStart(
+  opts: ParentRequestOptions,
+): Promise<ServerStartReport | null | undefined> {
+  const body = buildRequest(
+    'serverStart',
+    mintId('serverStart', opts),
+    { expectedVersion: 'topology' },
+    opts,
+  )
+  const link = onTheLine(opts)
+  let result: ParentResult | undefined
+  if (link) {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    result = await Promise.race([
+      askOnLine(link, body),
+      new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), SERVER_START_ANSWER_MS)
+      }),
+    ]).finally(() => clearTimeout(timer))
+    if (!result) return undefined
+  } else {
+    const posted = postFile(body, opts)
+    if (!posted.ok) throw new Error('machine-cannot-restart: no supervising parent is registered')
+    result = await awaitFileResult(
+      body,
+      posted.pid,
+      opts,
+      SERVER_START_ANSWER_MS,
+      'did not say how the server starts',
+    )
+  }
+  if (!result.ok || result.serverStart === undefined)
+    throw new Error(result.error ?? UNREADABLE_ANSWER)
+  return result.serverStart
+}
+
+/**
+ * START THIS MACHINE'S SERVER BESIDE ITS DAEMON, AND RETURN ONCE IT SERVES (POD-9224).
+ *
+ * No time limit: a first start loads the whole workspace, and a limit turned a slow one into a
+ * move that never finished. It ends by proof: the server serves, or it refused to start or kept
+ * ending ({@link ServerStartError}). `report` hears every look in between.
+ */
+export async function startServerUntilServing(
+  report: (start: ServerStartReport) => void = () => {},
+  opts: ParentRequestOptions = {},
+): Promise<void> {
+  await requestParentTopology({ children: ['server', 'daemon'], health: 'none' }, opts)
+  const sleep = opts.sleep ?? sleepMs
+  for (;;) {
+    const start = await requestServerStart(opts)
+    if (start === null) return
+    // A machine too busy to answer is busy, not failed: the start goes on, and so does this wait.
+    if (start) report(start)
+    if (start?.state === 'failed') throw new ServerStartError(start)
+    await sleep(500)
+  }
 }
 
 export async function requestParentSwap(

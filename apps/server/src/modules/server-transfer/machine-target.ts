@@ -15,7 +15,9 @@
  *   final-validate  the vault keys are handed over in the validate request; the target imports
  *              the package into a candidate (a fresh database of the same schema level) and
  *              proves it. A refusal here is before the commit: the move aborts.
- *   promote    the target moves the candidate into place and restarts as the server.
+ *   promote    the target moves the candidate into place and restarts as the server. It is asked
+ *              about until it serves or its machine says it failed, without a time limit: how
+ *              long a first start takes depends on the workspace (POD-9224).
  *
  * Every client app keeps its sign-in (people, logins, sign-ins and the identity signing secret
  * travel), and a browser gets its relocation claim as before; each one reloads from the start,
@@ -31,6 +33,7 @@ import {
   SERVER_TRANSFER_FORMAT_VERSION,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
   type ServerBindHost,
+  type ServerStartReport,
   type ServerTransferManifest as ServerTransferManifestBody,
 } from '@podium/protocol'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
@@ -43,6 +46,7 @@ import { notConnectedYet } from './machine-state'
 import { SourcePackage } from './source-package'
 import type { InspectOutcome, MoveRun, MoveTarget, PromoteOutcome } from './target'
 import {
+  type NewServerFact,
   type ServerTransferManifest,
   type ServerTransferRpc,
   type TargetHealthProof,
@@ -109,6 +113,8 @@ export interface MachineTargetDeps {
   /** How often the import at the target is asked about, and for how long. */
   validatePollMs?: number
   validateTimeoutMs?: number
+  /** How long to wait before the promotion is asked about again. */
+  promotePollMs?: number
 }
 
 export interface MachineTargetInput {
@@ -175,6 +181,21 @@ function lostTarget(result: { ok: true } | { ok: false; error: { code: string } 
     (result.error.code === TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE ||
       result.error.code === TRANSFER_FAILURE_CODES.ANSWER_UNKNOWN)
   )
+}
+
+/** The target's word on its server's start, on this server's clock. */
+function startingFact(start: ServerStartReport | undefined): NewServerFact {
+  const at = Date.now()
+  if (!start) return { state: 'starting', at }
+  return {
+    state: 'starting',
+    at,
+    startedAt: at - start.runningMs,
+    progressAt: at - start.quietMs,
+    failedStarts: start.failedStarts,
+    ...(start.step ? { step: start.step } : {}),
+    ...(start.error ? { error: start.error } : {}),
+  }
 }
 
 const targetLost = (detail: string): string =>
@@ -649,46 +670,62 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
     async promote(run): Promise<PromoteOutcome> {
       const record = run.record()
       const manifest = manifestOf(record)
-      const promoted = await deps.rpc.serverTransferPromote(
-        {
-          transferId: manifest.transferId,
-          manifestDigest: manifest.digest,
-          publicUrl,
-          bindHost,
-          port,
-          targetMode: 'server',
-          idempotencyKey: record.idempotencyKey,
-        },
-        machineId,
-      )
-      if (!promoted.ok && promoted.notSent === true) {
-        // Refused at the send, never queued: the target saw no promote, so the commit never
-        // began and the transfer aborts.
-        return {
-          kind: 'not-begun',
-          code: TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE,
-          message: promoted.error.detail,
-        }
-      }
-      if (
-        !promoted.ok ||
-        promoted.state !== 'promoted' ||
-        !healthProofMatches(
-          promoted.proof,
-          manifest,
+      const schemaVersion = await deps.sourceSchemaVersion()
+      // The same request each time: the target runs one promotion, and says how far it is.
+      for (let sent = false; ; sent = true) {
+        if (sent) await sleep(deps.promotePollMs ?? 1_000)
+        const promoted = await deps.rpc.serverTransferPromote(
+          {
+            transferId: manifest.transferId,
+            manifestDigest: manifest.digest,
+            publicUrl,
+            bindHost,
+            port,
+            targetMode: 'server',
+            idempotencyKey: record.idempotencyKey,
+          },
           machineId,
-          await deps.sourceSchemaVersion(),
-          publicUrl,
-          bindHost,
-          port,
         )
-      ) {
-        throw fail(
-          TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
-          promoted.ok ? 'target promotion proof is missing' : promoted.error.detail,
-        )
+        if (promoted.ok && promoted.state === 'promoting') {
+          run.update({ newServer: startingFact(promoted.serverStart) })
+          continue
+        }
+        if (!promoted.ok && promoted.notSent === true && !sent) {
+          // Refused at the send, never queued: the target saw no promote, so the commit never
+          // began and the transfer aborts.
+          return {
+            kind: 'not-begun',
+            code: TRANSFER_FAILURE_CODES.TARGET_UNREACHABLE,
+            message: promoted.error.detail,
+          }
+        }
+        if (!promoted.ok && (promoted.notSent === true || promoted.unanswered === true)) {
+          // The target may have the promotion, and gives no answer: only it can say how that
+          // ended, and it can run it again. `at` stays the time the answers stopped.
+          if (run.record().newServer?.state !== 'unreachable')
+            run.update({
+              newServer: { state: 'unreachable', at: Date.now(), error: promoted.error.detail },
+            })
+          continue
+        }
+        if (
+          promoted.ok &&
+          healthProofMatches(
+            promoted.proof,
+            manifest,
+            machineId,
+            schemaVersion,
+            publicUrl,
+            bindHost,
+            port,
+          )
+        ) {
+          return { kind: 'promoted' }
+        }
+        const error = promoted.ok ? 'target promotion proof is missing' : promoted.error.detail
+        run.update({ newServer: { state: 'failed', at: Date.now(), error } })
+        throw fail(TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN, error)
       }
-      return { kind: 'promoted' }
     },
 
     async inspect(record): Promise<InspectOutcome> {
@@ -728,6 +765,14 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
           )
         ) {
           return { kind: 'promoted' }
+        }
+        return {
+          kind: 'uncertain',
+          newServer: {
+            state: lostTarget(status) ? 'unreachable' : 'failed',
+            at: Date.now(),
+            ...(status.ok ? {} : { error: status.error.detail }),
+          },
         }
       } catch {
         // A missing/mismatched proof stays uncertain.

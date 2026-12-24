@@ -224,17 +224,35 @@ describe('the target legs', () => {
     await expect(lost.legs.rpc.serverTransferPromote(promote, TARGET)).resolves.toMatchObject({
       ok: false,
       state: 'uncertain',
+      unanswered: true,
       error: { code: 'commit-uncertain' },
     })
     expect(lost.sent).toHaveLength(1)
+
+    const serverStart = { state: 'starting', runningMs: 5, quietMs: 1, failedStarts: 0 }
+    const busy = harness({
+      source: SOURCE,
+      answer: transferAnswer({
+        operation: 'promote',
+        ok: true,
+        state: 'promoting',
+        manifestDigest: DIGEST,
+        serverStart,
+      }),
+    })
+    await expect(busy.legs.rpc.serverTransferPromote(promote, TARGET)).resolves.toEqual({
+      ok: true,
+      state: 'promoting',
+      serverStart,
+    })
   })
 
-  it("keeps each leg's time limit from before the move had its own transport", () => {
+  it("each leg's time limit", () => {
     expect(SERVER_MOVE_LEG_TIMEOUT_MS).toEqual({
       prepare: 120_000,
       chunk: 30_000,
       validate: 120_000,
-      promote: 120_000,
+      promote: 30_000,
       abort: 30_000,
       acknowledge: 10_000,
       inspect: 10_000,

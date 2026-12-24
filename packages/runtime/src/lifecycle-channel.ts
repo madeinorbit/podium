@@ -61,6 +61,11 @@ export const LIFECYCLE_PROTOCOL = 'podium-lifecycle/1'
  * below any watchdog window and costs one small frame.
  */
 export const LIFECYCLE_HEARTBEAT_MS = 5_000
+/**
+ * What a server says (`degraded`) that came up only to finish an open server move: it serves
+ * nobody, and this machine's own daemon has nothing to link to until the move is settled.
+ */
+export const RECOVERY_ONLY = 'recovery-only: serving without a local daemon'
 /** Node names its IPC descriptor here; Bun names it nowhere. Stripped from grandchildren. */
 export const NODE_CHANNEL_FD_ENV = 'NODE_CHANNEL_FD'
 

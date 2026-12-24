@@ -1614,8 +1614,8 @@ export async function createDaemonHostRuntime(args: {
     importServerMove: opts.importServerMove,
     restartAfterTransfer:
       opts.restartAfterTransfer ??
-      (async (expected) => {
-        await restartAsServer({ transferId: expected.transferId })
+      (async (expected, report) => {
+        await restartAsServer(report)
         return expected
       }),
     retireAfterTransfer: opts.retireAfterTransfer ?? retireTargetDaemonAfterAcknowledgement,

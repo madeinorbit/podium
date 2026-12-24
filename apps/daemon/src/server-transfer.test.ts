@@ -17,6 +17,7 @@ import {
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
   type ServerTransferManifest,
   type ServerTransferPart,
+  type ServerStartReport,
   type ServerTransferServingProof,
 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
@@ -125,17 +126,18 @@ async function invoke(
     importServerMove?: DaemonContext['importServerMove']
     restartAfterTransfer?: (
       expected: ServerTransferServingProof,
+      report: (start: ServerStartReport) => void,
     ) => Promise<ServerTransferServingProof>
     serverTransferCrashPoint?: DaemonContext['serverTransferCrashPoint']
     retireAfterTransfer?: DaemonContext['retireAfterTransfer']
-    importWaitMs?: number
+    answerWaitMs?: number
   } = {},
 ): Promise<Result> {
   return new Promise((resolve) => {
     const ctx = {
       machineId: targetMachineId,
       importServerMove: options.importServerMove ?? fakeImporter(),
-      serverTransferImportWaitMs: options.importWaitMs ?? 2_000,
+      serverTransferAnswerWaitMs: options.answerWaitMs ?? 30_000,
       send: (response: DaemonMessage) => {
         if (response.type === 'serverTransferResult') resolve(response)
       },
@@ -670,7 +672,7 @@ describe('server move target daemon (POD-9043)', () => {
           transferId,
           manifestDigest,
           {},
-          { importServerMove: importer, importWaitMs: 10 },
+          { importServerMove: importer, answerWaitMs: 10 },
         ),
       ).toMatchObject({ ok: true, state: 'importing' })
       expect(
@@ -687,7 +689,7 @@ describe('server move target daemon (POD-9043)', () => {
           transferId,
           manifestDigest,
           {},
-          { importServerMove: importer, importWaitMs: 2_000 },
+          { importServerMove: importer, answerWaitMs: 2_000 },
         ),
       ).toMatchObject({ ok: true, state: 'validated', proof: FACTS })
     })
@@ -744,7 +746,7 @@ describe('server move target daemon (POD-9043)', () => {
           transferId,
           manifestDigest,
           {},
-          { importServerMove: fakeImporter({ hold }), importWaitMs: 10 },
+          { importServerMove: fakeImporter({ hold }), answerWaitMs: 10 },
         ),
       ).toMatchObject({ state: 'importing' })
       const aborted = invoke('serverTransferAbortRequest', {
@@ -974,6 +976,123 @@ describe('server move target daemon (POD-9043)', () => {
       expect(served).toBe(1)
     })
 
+    /** A server that starts when `serve` is called and never by itself. */
+    function slowServer() {
+      let serve!: () => void
+      const serving = new Promise<void>((resolve) => {
+        serve = resolve
+      })
+      const starts: number[] = []
+      const report: ServerStartReport = {
+        state: 'starting',
+        runningMs: 70_000,
+        quietMs: 5_000,
+        failedStarts: 0,
+        step: 'backfill',
+      }
+      return {
+        serve: () => serve(),
+        starts,
+        report,
+        restartAfterTransfer: async (
+          expected: ServerTransferServingProof,
+          tell: (start: ServerStartReport) => void,
+        ) => {
+          starts.push(1)
+          tell(report)
+          await serving
+          return expected
+        },
+      }
+    }
+
+    it('a server that starts slowly is waited for: each answer says how far it is, the last one that it serves', async () => {
+      const { transferId, manifestDigest } = await staged()
+      await liveOriginals()
+      const server = slowServer()
+      const ask = async (answerWaitMs = 20) =>
+        await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+          restartAfterTransfer: server.restartAfterTransfer,
+          answerWaitMs,
+        })
+      await vi.waitFor(async () =>
+        expect(await ask()).toMatchObject({
+          ok: true,
+          state: 'promoting',
+          serverStart: server.report,
+        }),
+      )
+      expect(await ask()).toMatchObject({ ok: true, state: 'promoting' })
+      // Nothing else may take the machine meanwhile, and nothing may drop the move.
+      const other = randomUUID()
+      expect(await prepare(other, moveManifest(other, null))).toMatchObject({ ok: false })
+      expect(
+        await invoke('serverTransferPromoteRequest', {
+          ...promoteInput(transferId, manifestDigest),
+          port: 24_445,
+        }),
+      ).toMatchObject({ ok: false, errorCode: 'uncertain-commit' })
+      server.serve()
+      expect(await ask(30_000)).toMatchObject({ ok: true, state: 'promoted' })
+      expect(server.starts).toHaveLength(1)
+      await expectPromoted(transferId)
+    })
+
+    it('a server that does not start is reported with its reason, and the promotion can run again', async () => {
+      const { transferId, manifestDigest } = await staged()
+      await liveOriginals()
+      const input = promoteInput(transferId, manifestDigest)
+      expect(
+        await invoke('serverTransferPromoteRequest', input, {
+          restartAfterTransfer: async () => {
+            throw new Error('the port is taken')
+          },
+        }),
+      ).toMatchObject({ ok: false, state: 'promoting', error: 'the port is taken' })
+      // Still `promoting` on disk: a server that comes up later serves nobody before its proof.
+      expect(JSON.parse(await readFile(stage(transferId, 'state.json'), 'utf8')).state).toBe(
+        'promoting',
+      )
+      expect(
+        await invoke('serverTransferInspectRequest', {
+          type: 'serverTransferInspectRequest',
+          requestId: 'status-failed',
+          transferId,
+          manifestDigest,
+        }),
+      ).toMatchObject({ ok: false, state: 'promoting', error: 'the port is taken' })
+      expect(
+        await invoke('serverTransferPromoteRequest', input, { restartAfterTransfer: echo }),
+      ).toMatchObject({ ok: true, state: 'promoted' })
+      await expectPromoted(transferId)
+    })
+
+    it('a move an earlier daemon left `uncertain` can be finished', async () => {
+      const { transferId, manifestDigest } = await staged()
+      await liveOriginals()
+      const input = promoteInput(transferId, manifestDigest)
+      await invoke('serverTransferPromoteRequest', input, {
+        restartAfterTransfer: async () => {
+          throw new Error('topology health gate timed out')
+        },
+      })
+      const file = stage(transferId, 'state.json')
+      const meta = JSON.parse(await readFile(file, 'utf8'))
+      await writeFile(file, JSON.stringify({ ...meta, state: 'uncertain' }))
+      expect(
+        await invoke('serverTransferInspectRequest', {
+          type: 'serverTransferInspectRequest',
+          requestId: 'status-uncertain',
+          transferId,
+          manifestDigest,
+        }),
+      ).toMatchObject({ state: 'promoting' })
+      expect(
+        await invoke('serverTransferPromoteRequest', input, { restartAfterTransfer: echo }),
+      ).toMatchObject({ ok: true, state: 'promoted' })
+      await expectPromoted(transferId)
+    })
+
     it('a promote with another idempotency key or endpoint is refused', async () => {
       const { transferId, manifestDigest } = await staged()
       await liveOriginals()
@@ -1003,11 +1122,11 @@ describe('server move target daemon (POD-9043)', () => {
       )
       expect(response).toMatchObject({
         ok: false,
-        state: 'uncertain',
+        state: 'promoting',
         errorCode: 'uncertain-commit',
       })
       const journal = JSON.parse(await readFile(stage(transferId, 'state.json'), 'utf8'))
-      expect(journal).toMatchObject({ state: 'uncertain', manifestDigest })
+      expect(journal).toMatchObject({ state: 'promoting', manifestDigest })
       expect(journal).not.toHaveProperty('servingProof')
     })
 

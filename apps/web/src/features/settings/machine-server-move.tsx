@@ -7,7 +7,9 @@ import { Input } from '@/components/ui/input'
 import {
   HOSTED_MOVE_CONFIRMATION,
   SERVER_MOVE_CONFIRMATION,
+  serverMoveCheckCopy,
   serverMoveErrorCopy,
+  serverSwitchCopy,
   settleServerMoveRecovery,
   startServerMove,
 } from '@/features/machines/server-move'
@@ -53,6 +55,7 @@ function ServerMoveProgress({
   machineName: (id: string) => string
 }) {
   const facts = moveFacts(operation)
+  const open = serverSwitchCopy(operation, targetName)
   return (
     <div className="space-y-2" role="status" aria-live="polite">
       <p className="settings-label">
@@ -118,6 +121,13 @@ function ServerMoveProgress({
           </li>
         ))}
       </ol>
+      {open && (
+        <div className="space-y-1">
+          <p className={cn('settings-prose', open.problem && 'text-warning')}>{open.known}</p>
+          {open.reason && <p className="settings-micro break-words">Reason: {open.reason}</p>}
+          <p className="settings-prose">{open.next}</p>
+        </div>
+      )}
       {operation.error && (
         <div role="alert">
           <p className="settings-prose text-destructive">
@@ -146,6 +156,7 @@ export const ActiveServerMove = observer(function ActiveServerMove({
   const trpc = useSettingsTrpc()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [checked, setChecked] = useState<{ outcome: string | undefined }>()
   useEffect(() => status.watch(canRecover ? 'move' : undefined), [status, canRecover])
   const operation =
     status.operation?.kind === 'server-move'
@@ -166,11 +177,16 @@ export const ActiveServerMove = observer(function ActiveServerMove({
   if (!operation) return null
   const target = machines.find((machine) => machine.id === operation.details?.targetMachineId)
   const hostedOrigin = moveFacts(operation).hostedOrigin
+  const canCheck =
+    canRecover &&
+    operation.state !== 'failed' &&
+    operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') === true
+  const targetName = hostedOrigin ? 'Podium Cloud' : (target?.name ?? 'the new machine')
   return (
     <div className="mb-4 rounded-lg border border-border p-4">
       <ServerMoveProgress
         operation={operation}
-        targetName={hostedOrigin ? 'Podium Cloud' : (target?.name ?? 'the new machine')}
+        targetName={targetName}
         machineName={(id) => machines.find((machine) => machine.id === id)?.name ?? id}
       />
       {operation.state === 'done' && hostedOrigin && (
@@ -182,9 +198,7 @@ export const ActiveServerMove = observer(function ActiveServerMove({
           .
         </p>
       )}
-      {canRecover &&
-        operation.state !== 'failed' &&
-        operation.awaiting?.some((ask) => ask.id === 'server-move-recovery') && (
+      {canCheck && (
           <Button
             type="button"
             variant="outline"
@@ -194,8 +208,12 @@ export const ActiveServerMove = observer(function ActiveServerMove({
             onClick={() => {
               setBusy(true)
               setError(null)
+              setChecked(undefined)
               void settleServerMoveRecovery(trpc, operation.id)
-                .then(() => status.refresh())
+                .then(async (outcome) => {
+                  await status.refresh()
+                  setChecked({ outcome })
+                })
                 .catch((cause: unknown) =>
                   setError(cause instanceof Error ? cause.message : String(cause)),
                 )
@@ -205,6 +223,15 @@ export const ActiveServerMove = observer(function ActiveServerMove({
             {busy ? 'Checking…' : 'Check the new server'}
           </Button>
         )}
+      {checked && operation.state !== 'done' && (
+        <p className="settings-prose mt-2" role="status">
+          {/* A check that went on and has stopped since: the button is back. */}
+          {serverMoveCheckCopy(
+            checked.outcome === 'checking' && canCheck ? undefined : checked.outcome,
+            targetName,
+          )}
+        </p>
+      )}
       {error && (
         <p className="settings-prose mt-2 text-destructive" role="alert">
           {error}

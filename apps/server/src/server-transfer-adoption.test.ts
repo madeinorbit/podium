@@ -353,7 +353,7 @@ it('reaches the machine role from the operator CLI after an interrupted switch',
     handle = await boot()
     expect(handle.recoveryOnly).toBe(true)
     // An unreachable target cannot prove the switch either way. The fence must stay up.
-    await expect(recoverMove()).rejects.toThrow('still uncertain')
+    await expect(recoverMove()).rejects.toThrow('The move is not finished')
     expect(journal.read()?.state).toBe('commit-uncertain')
     await handle.close()
     handle = undefined

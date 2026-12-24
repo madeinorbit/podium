@@ -8,7 +8,9 @@
  * Every step is recorded in the journal before it is taken, so `recover()` can finish or abort
  * the move after a crash at any of them. Before `promote` the move aborts: the target drops what
  * it staged, the machines resume, the fence lifts and the source serves again. From `promote`
- * on it can only finish: a lost answer is `commit-uncertain` until the target is asked.
+ * on it can only finish: the target is asked until it serves, however long its start takes, and
+ * what stops that (it failed, or this process restarted) is `commit-uncertain` until somebody has
+ * the target asked again (`check()`).
  */
 
 import { randomUUID } from 'node:crypto'
@@ -55,6 +57,8 @@ const TARGET_ACKNOWLEDGEMENT_TIMEOUT_MS = 5_000
 /** How long a move that still serves waits for the link to this server's own machine. */
 const OWN_LINK_WAIT_MS = 30_000
 const OWN_LINK_POLL_MS = 100
+/** How long a person who asks about the new server waits before they hear that it is still open. */
+const CHECK_ANSWER_MS = 8_000
 
 export type ServerTransferTargetState = MachineTargetState
 
@@ -108,6 +112,7 @@ export interface ServerTransferDeps {
     | 'sourceAvailableBytes'
     | 'sleep'
     | 'validatePollMs'
+    | 'promotePollMs'
     | 'validateTimeoutMs'
   >
   /** This server's update key, for a move to a machine (`machine-target.ts`); none without one. */
@@ -458,6 +463,48 @@ export class ServerTransferService {
       this.recovery = undefined
     })
     return this.recovery
+  }
+
+  /** A check of the new server runs now. */
+  get checking(): boolean {
+    return this.recovery !== undefined
+  }
+
+  /**
+   * `recover()` for a person who asked and waits (POD-9224): its outcome, or `checking` when the
+   * new server needs longer. The check then goes on and finishes the move by itself; the journal's
+   * record says meanwhile what is known (`newServer`).
+   */
+  async check(answerMs = CHECK_ANSWER_MS): Promise<{
+    outcome: 'resolved-committed' | 'resolved-aborted' | 'still-uncertain' | 'checking'
+    detail?: string
+  }> {
+    const recovery = this.recover()
+    const settled = await Promise.race([
+      recovery,
+      new Promise<undefined>((resolve) => {
+        setTimeout(() => resolve(undefined), answerMs).unref?.()
+      }),
+    ])
+    if (!settled) {
+      recovery.catch((error: unknown) =>
+        log.warn('the check of the new server stopped', { err: error }),
+      )
+      return { outcome: 'checking' }
+    }
+    if (settled.outcome !== 'still-uncertain') return settled
+    const detail = this.journal.read()?.record.newServer?.error
+    return { ...settled, ...(detail ? { detail } : {}) }
+  }
+
+  /** The switch stopped open for a reason the target did not give itself. */
+  private noteUnfinished(error: { message: string }): void {
+    const record = this.journal.read()?.record
+    if (!record || record.newServer?.state === 'failed') return
+    this.journal.updateRecord({
+      ...record,
+      newServer: { state: 'unfinished', at: Date.now(), error: error.message },
+    })
   }
 
   private async cleanAbortedPackage(
@@ -872,6 +919,7 @@ export class ServerTransferService {
             code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
             message: detail.message,
           })
+          this.noteUnfinished(detail)
           return this.outcome(record, false, 'commit-uncertain', {
             code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
             message: detail.message,
@@ -956,11 +1004,22 @@ export class ServerTransferService {
   }
 
   /**
-   * A machine connected. If the last move aborted while it was away, it may still hold its reports
+   * A machine connected. If it is the new server's and the switch is still open, it is asked how
+   * that went, as a person would with "Check the new server": this server restarted meanwhile, or
+   * stopped asking after a failure that a restart over there may have ended (POD-9224).
+   *
+   * If the last move aborted while it was away, it may still hold its reports
    * for that move, or a copy the move staged on it: release both now, under the move's lock. A
    * move that runs has its own say over the machines, and one that starts meanwhile waits.
    */
   async machineConnected(machineId: MachineId): Promise<void> {
+    const open = this.journal.read()
+    if (open?.state === 'commit-uncertain' && open.record.targetMachineId === machineId) {
+      await this.check().catch((error: unknown) => {
+        log.warn('the new server could not be checked', { machineId, err: error })
+      })
+      return
+    }
     if (!this.owes(machineId)) return
     await this.afterLast(async () => {
       if (!this.owes(machineId) || transferLockHeld(this.lock.path)) return
@@ -1328,6 +1387,9 @@ export class ServerTransferService {
         message: classified(error).message,
       })
     }
+    // What an earlier look learned says nothing about this one.
+    record = { ...(this.journal.read()?.record ?? record), newServer: undefined }
+    this.journal.updateRecord(record)
     try {
       let seen = await target.inspect(record)
       if (seen.kind === 'replayable') {
@@ -1366,8 +1428,11 @@ export class ServerTransferService {
         this.deps.afterRecoveredAbort?.()
         return this.outcome(record, false, 'aborted', error, cleanup)
       }
-    } catch {
+      if (seen.kind === 'uncertain' && seen.newServer)
+        this.journal.updateRecord({ ...record, newServer: seen.newServer })
+    } catch (error) {
       // A missing/mismatched proof or failed source cutover stays uncertain.
+      this.noteUnfinished(classified(error))
     }
     return this.outcome(record, false, 'commit-uncertain', {
       code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,

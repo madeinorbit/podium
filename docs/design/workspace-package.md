@@ -439,7 +439,29 @@ free space against the workspace's measured size.
 | stage | Prepares a RESERVATION: a move manifest with no package | Takes the lock, refuses too little space (both figures), opens the candidate listener every machine probes |
 | final-stage (fenced) | Exports the package with its installation section, aborts the reservation, and prepares the package's stage under a new transfer id (as a changed copy always did); streams the package's manifest, then every part, over the chunk leg | Writes the stream in order; a part of no bytes is made, not sent; a chunk sent again is compared |
 | final-validate | Sends the workspace and install vault keys in the validate request; asks again while the answer is `importing` | Checks the keys against their check values, then runs the server's `importServerMove` (`modules/server-transfer/target-import.ts`), injected at the entry points: a fresh database at this build's schema level (migrating it seeds the self-hosted workspace; `clearSeededWorkspace` removes those rows on the offline file so the package's workspace takes the free id), the installation section, the workspace and its files into a candidate folder inside the stage, the server assignment moved to this machine. A refusal is reported before the commit, and the move aborts |
-| promote | Sends no keys | Lists the candidate's files once, then moves each into the state folder, a live original moved aside into the stage first; renames only, each safe to repeat. On a machine the server once left, the journal of that move away follows into the same backup, after the files: until then it still refuses to start the retired server. Then the config, the restart into a server and the serving proof. A target that crashed on the way answers `promoting`, and the check of the new server sends the promote again |
+| promote | Sends no keys; asks again while the answer is `promoting` | Lists the candidate's files once, then moves each into the state folder, a live original moved aside into the stage first; renames only, each safe to repeat. On a machine the server once left, the journal of that move away follows into the same backup, after the files: until then it still refuses to start the retired server. Then the config, the restart into a server and the serving proof. The work runs on after the answer (`promoting`, with how the server's start goes); a target that crashed on the way runs it again when it is asked again |
+
+**How long the switch takes** (POD-9224). A first start loads the whole workspace, so nothing
+puts a time limit on it. The target's supervisor answers how the start goes (`serverStart`: the
+last boot step, how long ago, how often the server ended), its daemon passes that on, and the
+source asks every few seconds, also after a lost link. The move ends by proof: the server serves,
+or it refused to start or ended three times (`commit-uncertain`, with the reason). The source keeps
+the last thing it learned in its journal (`newServer`), and the move screen says it in plain words.
+
+**When the switch stays open**, the source stays paused, because the new server may be running:
+
+| What the screen says | What a person does |
+|---|---|
+| Still starting | Nothing. The move finishes by itself. After five minutes without a boot step the screen says so; restarting Podium on the new computer is then safe, and the move goes on |
+| The new computer cannot be reached | Bring it back online. The move goes on by itself |
+| The new server did not start | Read `podium logs server` on the new computer, fix the cause, then press **Check the new server** or restart Podium on the new computer. Either starts it again |
+
+An old server that restarts meanwhile serves nobody, its web address answers "not found", and it
+asks the new computer again as soon as that connects. `podium move-recover` on the old computer
+says how it stands.
+
+There is no way back from here in the product: the new server may have run. A move an earlier
+version left hanging goes on the same way once the new computer runs this version.
 
 The move's wire is version 2 (`SERVER_TRANSFER_FORMAT_VERSION`, daemon capability
 `server-move.v2`): the manifest names the package by its manifest's digest and length, its parts'

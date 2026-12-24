@@ -140,7 +140,7 @@ export function controlRequest(
 
 export async function recoverMove(): Promise<string> {
   // The target may take longer than a local health probe to answer.
-  const { outcome } = await controlRequest(
+  const { outcome, detail } = await controlRequest(
     '/v1/move-recover',
     {},
     {
@@ -152,7 +152,11 @@ export async function recoverMove(): Promise<string> {
     return 'The move finished. Open the workspace on the new server.'
   if (outcome === 'resolved-aborted')
     return 'The move stopped. Reopen this workspace after the source restarts.'
-  throw new Error('The outcome is still uncertain. Run `podium move-recover` again later.')
+  if (outcome === 'checking')
+    return 'The new server is not ready yet. This server keeps asking and finishes the move once it is. Run `podium move-recover` again to look.'
+  throw new Error(
+    `The move is not finished${typeof detail === 'string' ? `: ${detail}` : ''}. Run \`podium move-recover\` again later.`,
+  )
 }
 
 export interface DiagnoseDeps {

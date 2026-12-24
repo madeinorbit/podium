@@ -17,7 +17,10 @@
  *   promote   the candidate's files move into the state folder one by one, each live original
  *             moved aside into the stage first (a rename on one file system, never a copy), then
  *             the journal of this machine's own move away, if the server was here before, then
- *             the config, the restart into a server and the serving proof.
+ *             the config, the restart into a server and the serving proof. It runs on after the
+ *             answer (`promoting`, with how the server's start goes): a first start takes as long
+ *             as the workspace needs (POD-9224). The source asks again until it is `promoted`, or
+ *             the server refused to start or kept ending.
  *   abort / inspect / acknowledge: as their names say.
  *
  * No path copies a database file: the candidate database is written by the importer and moved.
@@ -35,6 +38,7 @@ import {
   SERVER_TRANSFER_FORMAT_VERSION,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
   type ServerBindHost,
+  type ServerStartReport,
   type ServerTransferErrorCode,
   type ServerTransferManifest,
   type ServerTransferOperation,
@@ -76,12 +80,13 @@ const BACKUP_DIR = 'backup'
 const INVENTORY_FILE = 'inventory.json'
 /** A database's companions: moved aside with it, so an old journal never meets a new file. */
 const DATABASE_COMPANIONS = ['podium.db-wal', 'podium.db-shm', 'podium.db-journal'] as const
-/** How long a validate waits for an import before answering `importing`. */
-const IMPORT_ANSWER_WAIT_MS = 5_000
+/** How long a validate or a promote waits for its work before it answers that the work runs. */
+const ANSWER_WAIT_MS = 5_000
 
 const partName = (index: number): string => `parts/${String(index).padStart(6, '0')}`
 
-type StageState = 'staging' | 'importing' | 'validated' | 'promoting' | 'promoted' | 'uncertain'
+/** `promoting` stays until the server serves: every step of a promotion can be run again. */
+type StageState = 'staging' | 'importing' | 'validated' | 'promoting' | 'promoted'
 
 /** The stream cursor: the next byte expected, in the package's manifest or in a part. */
 interface StreamCursor {
@@ -112,6 +117,8 @@ interface StageMeta {
     port: number
     targetMode: 'server'
   }
+  /** Why the last run of the promotion stopped; gone once it runs again. */
+  promotionFailure?: string
   /**
    * The vault key file this machine wraps a handed-over data key with. Recorded BEFORE a missing
    * file is created, so an abort deletes exactly the file this move created, never one the
@@ -139,8 +146,17 @@ let candidateListener: { transferId: string; server: HttpServer } | undefined
 let importRun:
   | { transferId: string; done: Promise<void>; settled: boolean; aborted: boolean }
   | undefined
-/** The promotion running in this process. */
-let promotionRun: { transferId: string; done: Promise<void> } | undefined
+/** The promotion running in this process; it outlives the promote request that started it. */
+let promotionRun:
+  | {
+      transferId: string
+      /** What it was asked to do: a request that asks for something else is refused. */
+      asked: string
+      answer: Promise<ServerTransferResultMessage>
+      /** How the new server's start goes, once it was asked for. */
+      start?: ServerStartReport
+    }
+  | undefined
 /** The package's parts, read once from its manifest per transfer. */
 let partsCache: { transferId: string; parts: PackagePart[] } | undefined
 
@@ -329,6 +345,9 @@ async function readMeta(transferId: string): Promise<StageMeta> {
   const parsed = JSON.parse(await readFile(metaPath(transferId), 'utf8')) as StageMeta
   if (parsed.version !== 2 || parsed.transferId !== transferId)
     fail('invalid-request', 'invalid transfer journal')
+  // LEGACY(remove-after: 2027-03): earlier daemons marked a promotion that stopped 'uncertain'
+  // and ran it never again; dropping this leaves a move that hung there unfinished (POD-9224).
+  if ((parsed.state as string) === 'uncertain') parsed.state = 'promoting'
   return parsed
 }
 
@@ -347,6 +366,8 @@ async function acquireLock(transferId: string): Promise<void> {
   if (heldLock) fail('refused', `another transfer is active: ${heldLock.transferId}`)
   if (importRun && !importRun.settled && importRun.transferId !== transferId)
     fail('refused', `another transfer is importing: ${importRun.transferId}`)
+  if (promotionRun && promotionRun.transferId !== transferId)
+    fail('refused', `another transfer is becoming the server: ${promotionRun.transferId}`)
   await ensureRealDirectory(root())
   for (;;) {
     try {
@@ -478,8 +499,9 @@ async function retireSourceJournal(meta: StageMeta): Promise<void> {
   await fsyncPathAsync(root())
 }
 
+/** Past the switch, and not known to serve: only its promotion can finish it. */
 function needsRecovery(state: StageState): boolean {
-  return state === 'uncertain' || state === 'promoting'
+  return state === 'promoting'
 }
 
 async function prepare(
@@ -961,7 +983,7 @@ async function validate(
       await Promise.race([
         run.done,
         new Promise<void>((resolve) =>
-          setTimeout(resolve, ctx.serverTransferImportWaitMs ?? IMPORT_ANSWER_WAIT_MS).unref?.(),
+          setTimeout(resolve, ctx.serverTransferAnswerWaitMs ?? ANSWER_WAIT_MS).unref?.(),
         ),
       ])
     }
@@ -1086,34 +1108,58 @@ function exactServingProof(
 }
 
 /**
- * One promotion of a transfer at a time. A source that lost the answer asks again, and a daemon
- * that crashed in between has to run it again (POD-9212); one that still runs is waited for, and
- * the second request then reads what it did.
+ * One promotion of a transfer at a time. The source asks again until it is done, and a daemon
+ * that crashed in between has to run it again (POD-9212); a request that finds it running gets
+ * its answer, or how far it is.
  */
 async function promote(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'serverTransferPromoteRequest' }>,
 ): Promise<ServerTransferResultMessage> {
-  while (promotionRun?.transferId === msg.transferId) await promotionRun.done
-  const answer = runPromotion(ctx, msg)
-  const run = {
+  const { requestId, ...input } = msg
+  const asked = JSON.stringify(input, Object.keys(input).sort())
+  const running = promotionRun
+  if (running && running.transferId !== msg.transferId)
+    fail('refused', `another transfer is becoming the server: ${running.transferId}`)
+  if (running && running.asked !== asked)
+    fail('conflicting-digest', 'promotion idempotency key or input conflicts')
+  const run: NonNullable<typeof promotionRun> = running ?? {
     transferId: msg.transferId,
-    done: answer.then(
-      () => {},
-      () => {},
-    ),
+    asked,
+    answer: runPromotion(ctx, msg, (start) => {
+      run.start = start
+    }),
   }
-  promotionRun = run
-  try {
-    return await answer
-  } finally {
-    if (promotionRun === run) promotionRun = undefined
+  if (!running) {
+    promotionRun = run
+    const ended = () => {
+      if (promotionRun === run) promotionRun = undefined
+    }
+    run.answer.then(ended, ended)
   }
+  const answered = await Promise.race([
+    run.answer,
+    new Promise<undefined>((resolve) => {
+      setTimeout(
+        () => resolve(undefined),
+        ctx.serverTransferAnswerWaitMs ?? ANSWER_WAIT_MS,
+      ).unref?.()
+    }),
+  ])
+  if (answered) return { ...answered, requestId, ...(running ? { idempotent: true } : {}) }
+  return result(requestId, msg.transferId, 'promote', {
+    ok: true,
+    state: 'promoting',
+    manifestDigest: msg.manifestDigest,
+    publicUrl: msg.publicUrl,
+    ...(run.start ? { serverStart: run.start } : {}),
+  })
 }
 
 async function runPromotion(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'serverTransferPromoteRequest' }>,
+  report: (start: ServerStartReport) => void,
 ): Promise<ServerTransferResultMessage> {
   const checked = validatePublicUrl(msg.publicUrl.trim())
   if (!checked.ok) fail('invalid-request', checked.error)
@@ -1153,19 +1199,6 @@ async function runPromotion(
       idempotent: true,
     })
   }
-  if (meta.state === 'uncertain') {
-    await releaseLock(msg.transferId)
-    return result(msg.requestId, msg.transferId, 'promote', {
-      ok: false,
-      state: 'uncertain',
-      manifestDigest: meta.manifestDigest,
-      publicUrl: meta.publicUrl,
-      proof: meta.proof,
-      servingProof: meta.servingProof,
-      errorCode: 'uncertain-commit',
-      error: 'transfer requires recovery',
-    })
-  }
   if ((meta.state !== 'validated' && meta.state !== 'promoting') || !meta.proof)
     fail('invalid-request', `transfer is not validated: ${meta.state}`)
   if (meta.promotion && JSON.stringify(meta.promotion) !== JSON.stringify(promotion))
@@ -1174,6 +1207,7 @@ async function runPromotion(
   meta.promotion = promotion
   meta.publicUrl = checked.normalized
   meta.port = msg.port
+  delete meta.promotionFailure
   await writeJson(metaPath(msg.transferId), meta)
 
   try {
@@ -1209,7 +1243,9 @@ async function runPromotion(
       health: 'serving',
     }
     if (!ctx.restartAfterTransfer) fail('uncertain-commit', 'target has no serving health callback')
-    const observed = ServerTransferServingProof.parse(await ctx.restartAfterTransfer(expected))
+    const observed = ServerTransferServingProof.parse(
+      await ctx.restartAfterTransfer(expected, report),
+    )
     exactServingProof(expected, observed)
     await crashPoint(ctx, 'after-health-before-proof')
 
@@ -1229,18 +1265,21 @@ async function runPromotion(
   } catch (error) {
     if (error instanceof SimulatedPromotionCrash) throw error
     if (meta.state === 'promoting') {
-      meta.state = 'uncertain'
+      // The stage stays `promoting`: the new server serves nobody until its proof is on disk, and
+      // the source can ask for the promotion again.
+      const failure = (error instanceof Error ? error.message : String(error)).slice(0, 1_900)
+      meta.promotionFailure = failure
       await writeJson(metaPath(msg.transferId), meta).catch(() => {})
       await releaseLock(msg.transferId)
       return result(msg.requestId, msg.transferId, 'promote', {
         ok: false,
-        state: 'uncertain',
+        state: 'promoting',
         manifestDigest: meta.manifestDigest,
         publicUrl: meta.publicUrl,
         proof: meta.proof,
         servingProof: meta.servingProof,
         errorCode: 'uncertain-commit',
-        error: error instanceof Error ? error.message : 'promotion requires recovery',
+        error: failure,
       })
     }
     throw error
@@ -1384,7 +1423,10 @@ async function status(
     ...space,
     ...(meta.vaultCheck ? { vaultCheck: meta.vaultCheck } : {}),
     ...(needsRecovery(meta.state)
-      ? { errorCode: 'uncertain-commit' as const, error: 'transfer requires recovery' }
+      ? {
+          errorCode: 'uncertain-commit' as const,
+          error: meta.promotionFailure ?? 'transfer requires recovery',
+        }
       : {}),
   })
 }
@@ -1428,7 +1470,7 @@ async function handle(
       operation,
       ok: false,
       state,
-      errorCode: state === 'uncertain' || state === 'promoting' ? 'uncertain-commit' : failure.code,
+      errorCode: state === 'promoting' ? 'uncertain-commit' : failure.code,
       error: failure.message,
     }
   }

@@ -10,7 +10,7 @@
  *
  * Built once by the machine process (relay.ts), which routes the two answer frames to
  * {@link ServerMoveLegs.onResult} and its closed links to {@link ServerMoveLegs.linkClosed}.
- * The legs' time limits are the ones the request broker used before.
+ * Import and promotion take as long as they need: the target answers how far it is, in seconds.
  */
 import type { MachineId } from '@podium/model'
 import {
@@ -40,7 +40,7 @@ export const SERVER_MOVE_LEG_TIMEOUT_MS = {
   prepare: 120_000,
   chunk: 30_000,
   validate: 120_000,
-  promote: 120_000,
+  promote: 30_000,
   abort: 30_000,
   acknowledge: 10_000,
   inspect: 10_000,
@@ -302,6 +302,7 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         return {
           ok: false,
           state: 'uncertain',
+          unanswered: true,
           error: {
             code: TRANSFER_FAILURE_CODES.COMMIT_UNCERTAIN,
             detail: `target promotion: ${answer.detail}; inspect the target before promoting again`,
@@ -309,6 +310,18 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
         }
       }
       const reply = answer.reply
+      if (
+        reply.ok &&
+        reply.state === 'promoting' &&
+        reply.transferId === input.transferId &&
+        reply.manifestDigest === input.manifestDigest
+      ) {
+        return {
+          ok: true,
+          state: 'promoting',
+          ...(reply.serverStart ? { serverStart: reply.serverStart } : {}),
+        }
+      }
       if (
         !reply.ok ||
         reply.state !== 'promoted' ||

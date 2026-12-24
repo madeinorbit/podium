@@ -133,7 +133,9 @@ async function readJson(
  * Only the account running the source can reach this socket. A recovery boot
  * cannot issue sign-ins or run the ordinary control routes against its frozen store.
  */
-export function moveRecoveryHandler(recover: () => Promise<{ outcome: string }>): RequestListener {
+export function moveRecoveryHandler(
+  recover: () => Promise<{ outcome: string; detail?: string }>,
+): RequestListener {
   return (req, res) => {
     void (async () => {
       if (req.method !== 'POST' || req.url !== '/v1/move-recover') {
@@ -141,8 +143,8 @@ export function moveRecoveryHandler(recover: () => Promise<{ outcome: string }>)
         return
       }
       if (!(await readJson(req, res))) return
-      const { outcome } = await recover()
-      reply(res, 200, { ok: true, outcome })
+      const { outcome, detail } = await recover()
+      reply(res, 200, { ok: true, outcome, ...(detail ? { detail } : {}) })
     })().catch(() => {
       reply(res, 503, { ok: false, error: 'Could not check the new server. Try again later.' })
     })

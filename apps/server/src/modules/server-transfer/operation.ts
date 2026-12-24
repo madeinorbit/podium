@@ -1,7 +1,11 @@
 import { existsSync, writeFileSync } from 'node:fs'
 import { createLogger, describeError } from '@podium/logger'
 import type { MachineId } from '@podium/model'
-import type { Operation as ProtocolOperation, ServerBindHost } from '@podium/protocol'
+import type {
+  NewServerView,
+  Operation as ProtocolOperation,
+  ServerBindHost,
+} from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { OperationEngine } from '../operations/engine'
 import {
@@ -206,11 +210,31 @@ function patchStep(
   }
 }
 
+/** What is known of the new server, for the move screen: how long ago, not when (POD-9224). */
+function newServerDetails(record: TransferRecord, now: number): { newServer?: NewServerView } {
+  const fact = record.newServer
+  if (!fact) return {}
+  const ago = (at: number) => Math.max(0, Math.round(now - at))
+  return {
+    newServer: {
+      state: fact.state,
+      ageMs: ago(fact.at),
+      ...(fact.startedAt !== undefined ? { runningMs: ago(fact.startedAt) } : {}),
+      ...(fact.progressAt !== undefined ? { quietMs: ago(fact.progressAt) } : {}),
+      ...(fact.step !== undefined ? { step: fact.step } : {}),
+      ...(fact.failedStarts !== undefined ? { failedStarts: fact.failedStarts } : {}),
+      ...(fact.error !== undefined ? { error: fact.error } : {}),
+    },
+  }
+}
+
 export function projectRecoveryOperation(
   operation: ProtocolOperation,
   journal: TransferJournalEntry | undefined,
-  _now: number,
+  now: number,
   inFlightDrive = false,
+  /** A check of the new server runs in this process. */
+  checking = false,
 ): ProtocolOperation {
   if (!journal || journal.record.operationId !== operation.id) return operation
   // The sealed operation must stay frozen. The journal keeps advancing, even
@@ -262,14 +286,26 @@ export function projectRecoveryOperation(
       state: 'running',
       detail: 'switching servers',
     })
-    return { ...projected, ...(inFlightDrive ? {} : { awaiting: [ask] }) }
+    return {
+      ...projected,
+      details: { ...operation.details, ...newServerDetails(record, now) },
+      ...(inFlightDrive ? {} : { awaiting: [ask] }),
+    }
   }
   if (journal.state === 'commit-uncertain') {
+    const details = { ...operation.details, ...newServerDetails(record, now) }
+    if (checking) {
+      const running = patchStep(patchStep(operation, 'fence', { state: 'done' }), 'cutover', {
+        state: 'running',
+        detail: 'checking the new server',
+      })
+      return { ...running, details, state: 'running', awaiting: [] }
+    }
     const projected = patchStep(patchStep(operation, 'fence', { state: 'done' }), 'cutover', {
       state: 'stalled',
       detail: "the switch's outcome is unknown",
     })
-    return { ...projected, state: 'waiting', awaiting: [ask] }
+    return { ...projected, details, state: 'waiting', awaiting: [ask] }
   }
   return operation
 }
@@ -752,11 +788,17 @@ export function serverMoveOperationKind(
       '#cancel': { totalMs: 60_000 },
     },
     projectSealed: (operation, projection) =>
-      projectRecoveryOperation(operation, service.status(), Date.now(), projection.inFlightDrive),
+      projectRecoveryOperation(
+        operation,
+        service.status(),
+        Date.now(),
+        projection.inFlightDrive,
+        service.checking,
+      ),
     onAction: async ({ actionId }) => {
       if (actionId !== SERVER_MOVE_RECOVERY_ACTION) return { outcome: 'not-offered' }
       try {
-        return await service.recover()
+        return await service.check()
       } catch (error) {
         // After a restart the machines come back a moment after this server does. Nothing was
         // asked of the target, so nothing changed and the question stays open.

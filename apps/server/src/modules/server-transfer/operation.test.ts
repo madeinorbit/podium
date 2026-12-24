@@ -359,6 +359,30 @@ describe('server-move operation', () => {
     ])
   })
 
+  it('shows what is known of the new server, and takes the ask away while it is checked', () => {
+    const entry = journal('committing')
+    entry.record.newServer = {
+      state: 'starting',
+      at: 900,
+      startedAt: 100,
+      progressAt: 700,
+      failedStarts: 0,
+    }
+    const newServer = { state: 'starting', ageMs: 100, runningMs: 900, quietMs: 300, failedStarts: 0 }
+    expect(projectRecoveryOperation(operation(), entry, 1_000, true).details).toMatchObject({
+      newServer,
+    })
+    const checking = projectRecoveryOperation(
+      operation(),
+      { ...entry, state: 'commit-uncertain' },
+      1_000,
+      false,
+      true,
+    )
+    expect(checking).toMatchObject({ state: 'running', awaiting: [], details: { newServer } })
+    expect(checking.steps?.find((step) => step.id === 'cutover')?.state).toBe('running')
+  })
+
   it('strictly defers an exact promoting target, then settles only exact promoted proof', () => {
     const promoting = {
       operationId: 'operation-1',

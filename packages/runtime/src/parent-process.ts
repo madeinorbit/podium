@@ -23,6 +23,7 @@
  *     parent drained and exited the moment its last child died — which is
  *     precisely the crash the backoff ladder and the rollback exist for.
  */
+import type { ServerStartReport } from '@podium/protocol'
 import { type ChildProcess, type SpawnOptions, spawn } from 'node:child_process'
 import {
   existsSync,
@@ -51,6 +52,7 @@ import {
   type ChildLifecycleReport,
   NODE_CHANNEL_FD_ENV,
   type ParentIdentity,
+  RECOVERY_ONLY,
 } from './lifecycle-channel'
 import { PARENT_GENERATION_ENV } from './machine-supervisor'
 import {
@@ -145,6 +147,8 @@ const HANDOVER_MAX_MS = 10 * 60_000
  * then needs up to 5 s to stop its successor.
  */
 const PREDECESSOR_GONE_AFTER_MS = 30_000
+/** How often a server may end before it served until its start counts as failed (POD-9224). */
+const FAILED_SERVER_STARTS = 3
 /** How long a daemon may take to come back after a rollback before the machine says it did not. */
 const ROLLED_BACK_DAEMON_MS = 90_000
 export const PARENT_POST_UPDATE_ENV = 'PODIUM_PARENT_POST_UPDATE'
@@ -481,7 +485,10 @@ export function installInvocation(
  */
 async function defaultProbeServerReady(port: number): Promise<boolean> {
   try {
-    return (await fetch(`http://127.0.0.1:${port}/health`)).ok
+    // A server busy loading its workspace can take the connection and not answer it.
+    return (
+      await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(2_000) })
+    ).ok
   } catch {
     return false
   }
@@ -576,6 +583,8 @@ export class ParentProcess {
    */
   private readonly bootGeneration: number
   private readonly topologyStops = new Set<SupervisedChild>()
+  /** The server's start since a topology last asked for one (POD-9224). */
+  private serverStart: { startedAtMs: number; ended: number; error?: string } | undefined
   /** Fallback moved-notice listener when a committed move's topology cannot prove its child. */
   private movedNotice: MovedNoticeServer | undefined
   /**
@@ -1083,6 +1092,19 @@ export class ParentProcess {
       consume()
       return
     }
+    // How the server's start goes is asked while it goes, also of a busy parent.
+    if (request.kind === 'serverStart') {
+      const serverStart = await this.serverStartReport()
+      respond({
+        requestId: request.requestId,
+        kind: request.kind,
+        ok: true,
+        serverStart,
+        completedAt: new Date(this.deps.now()).toISOString(),
+      })
+      consume()
+      return
+    }
     if (request.kind === 'enrollment') {
       try {
         const input = request.enrollment
@@ -1223,9 +1245,48 @@ export class ParentProcess {
     }
   }
 
+  /**
+   * How the start of this machine's server goes; null once it serves (POD-9224). It fails by
+   * proof only: the server refused, or ended {@link FAILED_SERVER_STARTS} times. A server that
+   * runs is starting, however long it takes, and says itself how far it is.
+   */
+  private async serverStartReport(): Promise<ServerStartReport | null> {
+    const child = this.snap.children.server
+    if (child.status === 'running' && (await this.deps.probeServerReady(this.deps.port))) return null
+    const now = this.deps.now()
+    const start = this.serverStart ?? { startedAtMs: now, ended: 0 }
+    const progress = this.childProcs.has('server')
+      ? this.snap.lifecycle?.server?.progress
+      : undefined
+    const since = (atMs: number) => Math.max(0, Math.round(now - atMs))
+    const failed = child.status === 'refused' || start.ended >= FAILED_SERVER_STARTS
+    return {
+      state: failed ? 'failed' : 'starting',
+      runningMs: since(start.startedAtMs),
+      ...(progress ? { step: progress.stage.slice(0, 200) } : {}),
+      quietMs: since(progress?.atMs ?? start.startedAtMs),
+      failedStarts: start.ended,
+      ...(start.error ? { error: start.error } : {}),
+    }
+  }
+
+  /** The server process ended: what its start says about it. */
+  private noteServerEnded(
+    code: number | null,
+    signal: NodeJS.Signals | null,
+    reason?: string,
+  ): void {
+    const how = signal ? `it was ended by ${signal}` : `it ended with exit code ${code}`
+    this.serverStart = {
+      startedAtMs: this.serverStart?.startedAtMs ?? this.deps.now(),
+      ended: (this.serverStart?.ended ?? 0) + 1,
+      error: (reason ?? how).slice(0, 1_000),
+    }
+  }
+
   async reconcileTopology(
     requested: readonly SupervisedChild[],
-    health: 'server' | 'daemon' | 'none',
+    health: 'daemon' | 'none',
     restartDaemon = false,
   ): Promise<void> {
     const desired = CHILD_START_ORDER.filter((child) => requested.includes(child))
@@ -1245,6 +1306,11 @@ export class ParentProcess {
           !desired.includes(child) ||
           (child === 'daemon' && restartDaemon && desired.includes(child)),
       )
+    // Asked for again: earlier ends of the server do not count against this start.
+    if (desired.includes('server')) {
+      const { startedAtMs = this.deps.now() } = this.serverStart ?? {}
+      this.serverStart = { startedAtMs, ended: 0 }
+    }
     try {
       for (const child of toStop) await this.stopChildForTopology(child)
       for (const child of desired) {
@@ -1252,11 +1318,7 @@ export class ParentProcess {
       }
       const deadline = this.deps.now() + 45_000
       while (health !== 'none' && this.deps.now() < deadline) {
-        const healthy =
-          health === 'server'
-            ? await this.deps.probeServerReady(this.deps.port)
-            : (await this.deps.probeDaemonHealth()).connected
-        if (healthy) {
+        if ((await this.deps.probeDaemonHealth()).connected) {
           this.snap = {
             ...this.snap,
             phase: Object.keys(this.snap.refusals).length > 0 ? 'degraded' : 'running',
@@ -1769,8 +1831,13 @@ export class ParentProcess {
     const daemon = await this.deps.probeDaemonHealth(own.stack.daemon)
     return {
       // A target that restarted before its move was finished keeps its daemon on the old server,
-      // which has yet to finish it (POD-9212): that daemon never connects here.
-      healthy: isHandoverHealthy(own, probe, { requiresDaemon: this.daemonLocal }),
+      // which has yet to finish it (POD-9212): that daemon never connects here. Nor does the one
+      // of the old server, restarted while the switch is open: waiting for it had systemd stop
+      // that server every 90 seconds, and with it the only way to finish the move (POD-9224).
+      healthy: isHandoverHealthy(own, probe, {
+        requiresDaemon:
+          this.daemonLocal && this.snap.lifecycle?.server?.degraded?.reason !== RECOVERY_ONLY,
+      }),
       detail: {
         proved: own.stack,
         port: server.port,
@@ -1867,6 +1934,8 @@ export class ParentProcess {
       detached: detachSupervisedChild(this.deps.platform),
     })
     this.childProcs.set(child, proc)
+    if (child === 'server')
+      this.serverStart = { ended: 0, ...this.serverStart, startedAtMs: this.deps.now() }
     const bundle = bundleIdentity(this.installDir)
     if (bundle) this.childBundles.set(proc, bundle)
     if (proc.pid) {
@@ -1913,6 +1982,7 @@ export class ParentProcess {
         reason: channel.report().stopping?.reason,
         wasReady: channel.report().ready !== undefined,
       })
+      if (child === 'server') this.noteServerEnded(code, signal, channel.report().stopping?.reason)
       this.publish()
       log.warn('supervised child exited', {
         child,

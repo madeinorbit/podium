@@ -3,27 +3,22 @@ import { restartAsServer, retireTargetDaemonAfterAcknowledgement } from './trans
 
 describe('target transfer lifecycle parent seam', () => {
   it('retains the target daemon while the parent starts and proves the server', async () => {
-    const requestTopology = vi.fn(async () => {})
-    const input = { transferId: '11111111-1111-4111-8111-111111111111' }
+    const startServer = vi.fn(async () => {})
+    const report = () => {}
 
-    await restartAsServer(input, { requestTopology })
-    await restartAsServer(input, { requestTopology })
+    await restartAsServer(report, { startServer })
+    await restartAsServer(report, { startServer })
 
-    expect(requestTopology).toHaveBeenCalledTimes(2)
-    expect(requestTopology).toHaveBeenNthCalledWith(1, {
-      children: ['server', 'daemon'],
-      health: 'server',
-    })
+    expect(startServer).toHaveBeenCalledTimes(2)
+    expect(startServer).toHaveBeenNthCalledWith(1, report)
   })
 
   it('does not retire the in-flight daemon when parent health proof fails', async () => {
-    const requestTopology = vi.fn(async () => {
-      throw new Error('topology health gate timed out')
+    const startServer = vi.fn(async () => {
+      throw new Error('the port is taken')
     })
 
-    await expect(
-      restartAsServer({ transferId: '11111111-1111-4111-8111-111111111111' }, { requestTopology }),
-    ).rejects.toThrow('health gate timed out')
+    await expect(restartAsServer(undefined, { startServer })).rejects.toThrow('the port is taken')
   })
 
   it('removes the target daemon only after the acknowledgement flush delay', async () => {

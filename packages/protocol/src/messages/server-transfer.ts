@@ -340,6 +340,48 @@ export const ServerTransferState = z.enum([
 ])
 export type ServerTransferState = z.infer<typeof ServerTransferState>
 
+/**
+ * HOW THE NEW SERVER'S START GOES (POD-9224), as its own machine sees it, while it does not
+ * serve yet. A start takes as long as the workspace needs, so nobody puts a time limit on it:
+ * the source waits while this says `starting`, and stops when it says `failed`. Durations, not
+ * times: the two machines' clocks may differ.
+ */
+export const ServerStartReport = z.object({
+  /** `failed`: the server refused to start, or ended again and again before it served. */
+  state: z.enum(['starting', 'failed']),
+  /** How long the current server process has run. */
+  runningMs: z.number().int().nonnegative(),
+  /** The last boot step it finished, and how long ago it last reported one (or started). */
+  step: z.string().min(1).max(200).optional(),
+  quietMs: z.number().int().nonnegative(),
+  /** How often it ended before it served, since this start was asked for. */
+  failedStarts: z.number().int().nonnegative(),
+  /** What it said when it last ended. */
+  error: z.string().min(1).max(1_000).optional(),
+})
+export type ServerStartReport = z.infer<typeof ServerStartReport>
+
+/**
+ * What the paused server knows of the new one while the switch is open, as the move's operation
+ * shows it (`details.newServer`, POD-9224). Durations: a browser's clock may differ too.
+ */
+export const NewServerView = z.object({
+  /**
+   * `starting`: its machine says it is on its way. `unreachable`: that machine gives no answer.
+   * `failed`: it said the promotion stopped, with the reason. `unfinished`: the new server is not
+   * the problem; the rest of the switch is, for example a machine that did not follow.
+   */
+  state: z.enum(['starting', 'unreachable', 'failed', 'unfinished']),
+  /** How long ago it was learned; for `unreachable`, how long there was no answer. */
+  ageMs: z.number(),
+  runningMs: z.number().optional(),
+  quietMs: z.number().optional(),
+  step: z.string().optional(),
+  failedStarts: z.number().optional(),
+  error: z.string().optional(),
+})
+export type NewServerView = z.infer<typeof NewServerView>
+
 /** All target-daemon replies use one result family so correlation is single-path. */
 export const ServerTransferResultMessage = z.object({
   type: z.literal('serverTransferResult'),
@@ -366,6 +408,8 @@ export const ServerTransferResultMessage = z.object({
   servingProof: ServerTransferServingProof.optional(),
   /** Validate: the target's check value for the data key the candidate database stores. */
   vaultCheck: vaultCheck.optional(),
+  /** Promote, answered `promoting`: the new server is on its way; ask again. */
+  serverStart: ServerStartReport.optional(),
   errorCode: ServerTransferErrorCode.optional(),
   error: z.string().max(2_000).optional(),
 })

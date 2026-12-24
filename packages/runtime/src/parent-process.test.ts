@@ -30,6 +30,7 @@ import {
   encodeLifecycle,
   type LifecycleRole,
   type ParentIdentity,
+  RECOVERY_ONLY,
 } from './lifecycle-channel'
 import { configureProcessLogging } from './logging'
 import { PARENT_GENERATION_ENV } from './machine-supervisor'
@@ -322,10 +323,126 @@ describe('ParentProcess', () => {
     await parent.start()
     const promotionDaemon = spawned[0]?.child
 
-    await parent.reconcileTopology(['server', 'daemon'], 'server')
+    await parent.reconcileTopology(['server', 'daemon'], 'none')
 
     expect(spawned.map((entry) => entry.role)).toEqual(['daemon', 'server'])
     expect(promotionDaemon?.signalsReceived).toEqual([])
+  })
+
+  /** A joined machine that becomes the server: its daemon asks how the server's start goes. */
+  async function becomingServer() {
+    const clock = fakeClock()
+    const servers: FakeChild[] = []
+    let daemon: FakeChild | undefined
+    let serving = false
+    let nextPid = 700
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installBinary: '/opt/podium/podium',
+        children: ['daemon'],
+        env: { PODIUM_APP_VERSION: '1.0.0' },
+        spawn: ((_cmd, args, options) => {
+          if (args[0] === 'server') {
+            const child = new FakeChild(nextPid++)
+            servers.push(child)
+            return child as unknown as ReturnType<SpawnChildFn>
+          }
+          daemon = channelChild(nextPid++, args, options)
+          return daemon as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeDaemonHealth: async () => daemonHealthy('1.0.0'),
+        probeHealth: async () => healthy('1.0.0'),
+        probeServerReady: async () => serving,
+        notify: () => {},
+        sleep: async () => {},
+        now: clock.now,
+        exit: () => {},
+      }),
+    )
+    await parent.start()
+    await parent.reconcileTopology(['server', 'daemon'], 'none')
+    let asks = 0
+    return {
+      clock,
+      servers,
+      serve: () => {
+        serving = true
+      },
+      respawned: async (count: number) =>
+        await vi.waitFor(() => expect(servers).toHaveLength(count), { timeout: 5_000 }),
+      ask: async () => {
+        const requestId = `ask-${++asks}`
+        daemon?.deliver(
+          encodeLifecycle({
+            type: 'control-request',
+            requestId,
+            request: {
+              requestId,
+              kind: 'serverStart',
+              expectedVersion: 'topology',
+              requestedAt: '',
+            },
+          }),
+        )
+        return await vi.waitFor(() => {
+          const answer = (
+            daemon?.sent as { requestId?: string; result?: Record<string, unknown> }[]
+          ).find((frame) => frame.requestId === requestId)
+          expect(answer).toBeDefined()
+          return answer?.result?.serverStart
+        })
+      },
+    }
+  }
+
+  it('a new server that needs a quarter of an hour to start is starting, not failed', async () => {
+    const box = await becomingServer()
+    box.clock.advance(60_000)
+    box.servers[0]?.deliver(encodeLifecycle({ type: 'progress', stage: 'backfill' }))
+    box.clock.advance(14 * 60_000)
+    expect(await box.ask()).toEqual({
+      state: 'starting',
+      runningMs: 15 * 60_000,
+      step: 'backfill',
+      quietMs: 14 * 60_000,
+      failedStarts: 0,
+    })
+    box.serve()
+    expect(await box.ask()).toBeNull()
+    expect(box.servers).toHaveLength(1)
+  })
+
+  it('a new server that ends again and again has failed, with what it said last', async () => {
+    const box = await becomingServer()
+    for (const count of [1, 2]) {
+      box.servers.at(-1)?.reportStopping('no space left')
+      box.servers.at(-1)?.die(1)
+      expect(await box.ask()).toMatchObject({
+        state: 'starting',
+        failedStarts: count,
+        error: 'no space left',
+      })
+      box.clock.advance(60_000)
+      await box.respawned(count + 1)
+    }
+    box.servers.at(-1)?.die(1)
+    expect(await box.ask()).toMatchObject({
+      state: 'failed',
+      failedStarts: 3,
+      error: 'it ended with exit code 1',
+    })
+  })
+
+  it('a new server that refuses to start has failed at once', async () => {
+    const box = await becomingServer()
+    box.servers[0]?.reportStopping('the database is of a newer version')
+    box.servers[0]?.die(78)
+    expect(await box.ask()).toMatchObject({
+      state: 'failed',
+      failedStarts: 1,
+      error: 'the database is of a newer version',
+    })
   })
 
   it('retires the source server and restarts its daemon under remote config', async () => {
@@ -775,6 +892,40 @@ describe('ParentProcess', () => {
 
     expect(parent.isBootHealthy()).toBe(!daemonLocal)
     expect(notifications.includes('READY=1')).toBe(!daemonLocal)
+  })
+
+  it('a server that only finishes an open move starts without its daemon linked to it', async () => {
+    const clock = fakeClock()
+    const notifications: string[] = []
+    let nextPid = 170
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installBinary: '/opt/podium/podium',
+        env: { PODIUM_APP_VERSION: '2.0.0' },
+        spawn: ((_cmd, args, options) => {
+          const child = channelChild(nextPid++, args, options)
+          if (args[0] === 'server')
+            setTimeout(() =>
+              child.deliver(encodeLifecycle({ type: 'degraded', reason: RECOVERY_ONLY })),
+            )
+          return child as unknown as ReturnType<SpawnChildFn>
+        }) as SpawnChildFn,
+        probeHealth: async () => ({ ...healthy('2.0.0'), daemonConnected: false }),
+        notify: (state) => notifications.push(state),
+        sleep: async (ms) => {
+          clock.advance(ms)
+          await new Promise((resolve) => setTimeout(resolve))
+        },
+        now: clock.now,
+        exit: () => {},
+      }),
+    )
+
+    await parent.start()
+
+    expect(parent.isBootHealthy()).toBe(true)
+    expect(notifications).toContain('READY=1')
   })
 
   it('states the loop profile level to every child, over a stale inherited one', async () => {

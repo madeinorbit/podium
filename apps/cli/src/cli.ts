@@ -1366,7 +1366,7 @@ async function runInProcess(
   // `lifecycle?.` below is a no-op. Opened BEFORE binding so the parent's
   // identity and a stop that arrives mid-boot are not lost; the stop is acted
   // on once `shutdown` exists.
-  const { connectLifecycleChannel } = await import('@podium/runtime/lifecycle-channel')
+  const { connectLifecycleChannel, RECOVERY_ONLY } = await import('@podium/runtime/lifecycle-channel')
   const { resolveInstallDir } = await import('@podium/runtime/config')
   const lifecycle = connectLifecycleChannel({
     role: plan.claimRole === 'daemon' || !roles.server ? 'daemon' : 'server',
@@ -1536,7 +1536,7 @@ async function runInProcess(
     if (await finishIfStopped()) return
     serverPort = server.port
     recoveryOnly = server.recoveryOnly
-    if (recoveryOnly) lifecycle?.degraded('recovery-only: serving without a local daemon')
+    if (recoveryOnly) lifecycle?.degraded(RECOVERY_ONLY)
     console.log(`podium server up on ${localServerUrl(serverPort)}`)
     if (plan.showSetupHint) {
       console.log(`\n  → Open setup:  ${localServerUrl(serverPort)}/\n`)
@@ -2004,9 +2004,16 @@ export async function main(
       return
     }
     case 'server-transfer-promote': {
-      const { requestParentTopology } = await import('@podium/runtime/parent-control')
+      const { startServerUntilServing } = await import('@podium/runtime/parent-control')
       try {
-        await requestParentTopology({ children: ['server', 'daemon'], health: 'server' })
+        let last = ''
+        await startServerUntilServing((start) => {
+          const line = start.error
+            ? `The server ended before it served: ${start.error}`
+            : `The server is starting${start.step ? ` (last step: ${start.step})` : ''}`
+          if (line !== last) console.log(line)
+          last = line
+        })
       } catch (error) {
         console.error((error as Error).message)
         process.exit(2)

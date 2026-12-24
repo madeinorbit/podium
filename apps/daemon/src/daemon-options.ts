@@ -1,7 +1,7 @@
 import type { agentLaunchCommand } from '@podium/harness'
 import type { MachineId } from '@podium/model'
 import type { DurableProcess } from '@podium/process/durable'
-import type { ServerTransferServingProof } from '@podium/protocol'
+import type { ServerStartReport, ServerTransferServingProof } from '@podium/protocol'
 import type { DurableBackend } from './control/context'
 import type { DiscoveryWorkerClient } from './worker-client'
 
@@ -123,8 +123,10 @@ export interface DaemonOptions {
     installVaultDataKey: Buffer | null
     progress?: () => void
   }) => Promise<{ feedId: string; feedEpoch: string; schemaVersion: string }>
+  /** Start the promoted server; settles once it serves or failed, however long that takes. */
   restartAfterTransfer?: (
     expected: ServerTransferServingProof,
+    report: (start: ServerStartReport) => void,
   ) => Promise<ServerTransferServingProof> | ServerTransferServingProof
   /** Retires the retained daemon after a durable promoted-proof acknowledgement. */
   retireAfterTransfer?: () => void | Promise<void>

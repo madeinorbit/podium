@@ -1,7 +1,7 @@
 import type { agentLaunchCommand, HarnessLogin } from '@podium/harness'
 import type { AgentKind, MachineId, SessionId, UsageBucketWire } from '@podium/model'
 import type { DurableBackend, DurableProcess } from '@podium/process/durable'
-import type { ServerTransferServingProof } from '@podium/protocol'
+import type { ServerStartReport, ServerTransferServingProof } from '@podium/protocol'
 import type { ControlMessage, DaemonMessage } from '@podium/protocol/daemon'
 import type { ProvisionedAccountHome } from '../account-home'
 import type { AgentRelayHub } from '../agent-relay'
@@ -252,13 +252,15 @@ export interface DaemonContext {
     installVaultDataKey: Buffer | null
     progress?: () => void
   }) => Promise<{ feedId: string; feedEpoch: string; schemaVersion: string }>
+  /** Start the promoted server; settles once it serves or failed, however long that takes. */
   restartAfterTransfer?: (
     expected: ServerTransferServingProof,
+    report: (start: ServerStartReport) => void,
   ) => Promise<ServerTransferServingProof> | ServerTransferServingProof
   /** Retires the target daemon only after promoted proof is acknowledged. */
   retireAfterTransfer?: () => void | Promise<void>
-  /** Test-only: how long a validate waits for a running import before answering `importing`. */
-  serverTransferImportWaitMs?: number
+  /** Test-only: how long a validate or a promote waits for its work before it answers. */
+  serverTransferAnswerWaitMs?: number
   /** Test-only injected process-death boundary; production leaves this absent. */
   serverTransferCrashPoint?: (
     point: import('../server-transfer').ServerTransferCrashPoint,

@@ -3,6 +3,8 @@ import type {
   ServerTransferManifest as ProtocolServerTransferManifest,
   ServerBindHost,
   ServerTransferPart,
+  NewServerView,
+  ServerStartReport,
   ServerTransferProof,
   ServerTransferServingProof,
   TranscriptProof,
@@ -111,6 +113,22 @@ export type ServerTransferPhase =
 export type ServerTransferManifestBody = ProtocolServerTransferManifest
 export type ServerTransferManifest = ProtocolServerTransferManifest & { digest: string }
 
+/**
+ * WHAT THIS SERVER KNOWS OF THE NEW ONE while the switch is open (POD-9224): the last answer of
+ * the machine it moves to, for the person who waits. Times are this server's own clock.
+ */
+export type NewServerFact = {
+  state: NewServerView['state']
+  /** When it was learned; for `unreachable`, when the answers stopped. */
+  at: number
+  startedAt?: number
+  step?: string
+  /** When the new server last reported a step of its start. */
+  progressAt?: number
+  failedStarts?: number
+  error?: string
+}
+
 export interface TransferRecord {
   /** Signed before the commit; the retired source's old address serves it (POD-9199). */
   moveStatement?: MoveStatement
@@ -151,6 +169,8 @@ export interface TransferRecord {
   endpointLeftMachineIds?: MachineId[]
   /** Not connected when the move asked; told nothing. */
   offlineMachineIds?: MachineId[]
+  /** What is known of the new server while the switch is open (POD-9224). */
+  newServer?: NewServerFact
   probe?: { transferId: string; manifestDigest: string }
 }
 
@@ -258,6 +278,8 @@ export type ServerTransferPromoteRefusal = {
    * saw nothing, so the commit never began.
    */
   notSent?: true
+  /** The promote went out and no answer came: the target may have acted on it. */
+  unanswered?: true
 }
 
 /**
@@ -355,11 +377,9 @@ export interface ServerTransferRpc {
     },
     targetMachineId: MachineId,
   ): Promise<
-    | {
-        ok: true
-        state: 'prepared' | 'promoted' | 'uncertain'
-        proof?: TargetHealthProof
-      }
+    | { ok: true; state: 'promoted'; proof?: TargetHealthProof }
+    /** The target works on it: ask again. `serverStart` once its server was started. */
+    | { ok: true; state: 'promoting'; serverStart?: ServerStartReport }
     | ServerTransferPromoteRefusal
   >
   serverTransferAcknowledge(

@@ -17,6 +17,7 @@
 import type { MachineId } from '@podium/model'
 import type { MoveStatement } from '@podium/runtime/move-statement'
 import type {
+  NewServerFact,
   ServerEndpointTarget,
   ServerMoveStep,
   ServerTransferApplyPhase,
@@ -52,7 +53,8 @@ export type InspectOutcome =
   | { kind: 'replayable' }
   /** The target holds nothing of the move: it can be aborted at the source. */
   | { kind: 'absent' }
-  | { kind: 'uncertain' }
+  /** Not known; `newServer` says what is, when the target said something or gave no answer. */
+  | { kind: 'uncertain'; newServer?: NewServerFact }
 
 /** How the source retires after the commit. */
 export interface SourceRetirement {

@@ -1467,7 +1467,7 @@ export async function startLiveInstallation(
         if (capabilities.controlSocket) {
           recoverySocket = await listenUserSocket(
             serverControlSocketPath({ instanceId: process.instanceId, recovery: true }),
-            moveRecoveryHandler(() => serverTransferOf(registry).recover()),
+            moveRecoveryHandler(() => serverTransferOf(registry).check()),
             'server move recovery',
           )
         }

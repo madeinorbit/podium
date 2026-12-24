@@ -299,6 +299,41 @@ describe('add machine choices', () => {
     details: { hosted: { origin: 'https://cloud.example' } },
   }
 
+  it('says why the switch is open, and what pressing the button did', async () => {
+    client()
+    state.machines = [machine({ name: 'Studio' })]
+    const open: Operation = {
+      ...switching,
+      state: 'waiting',
+      steps: [{ ...cutover, state: 'stalled' }],
+      awaiting: [{ id: 'server-move-recovery' }],
+      details: {
+        targetMachineId: 'm-1',
+        newServer: { state: 'failed', ageMs: 5, error: 'the port is taken' },
+      },
+    }
+    vi.mocked(state.trpc.operations.active.query).mockResolvedValue(open)
+    const mutate = vi.fn(async () => ({ handled: true, result: { outcome: 'checking' } }))
+    Object.assign(state.trpc.operations, { settleAsk: { mutate } })
+    render()
+    await screen.findByText('The new server on Studio did not start.')
+    expect(screen.getByText('Reason: the port is taken')).toBeTruthy()
+    vi.mocked(state.trpc.operations.active.query).mockResolvedValue({
+      ...open,
+      state: 'running',
+      steps: [cutover],
+      awaiting: [],
+      details: {
+        targetMachineId: 'm-1',
+        newServer: { state: 'starting', ageMs: 0, runningMs: 4_000, quietMs: 0, failedStarts: 0 },
+      },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Check the new server' }))
+    await screen.findByText(/Checked: Studio has not taken over yet/)
+    await screen.findByText(/The new server on Studio is starting/)
+    expect(screen.queryByRole('button', { name: 'Check the new server' })).toBeNull()
+  })
+
   it('shows the moved notice even while tRPC is waiting for the retired server', async () => {
     client()
     vi.mocked(state.trpc.operations.active.query).mockResolvedValue(switching)
