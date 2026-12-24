@@ -174,10 +174,6 @@ describe('the API parent owns its machine child’s update backup', () => {
 describe('the API parent owns its machine child’s part of a server move (POD-9044)', () => {
   function store(calls: string[], who: string): TransferStoreOwner {
     return {
-      schemaVersionForTransfer: vi.fn(async () => {
-        calls.push(`${who}:schema`)
-        return '0420_newest'
-      }),
       checkpointForTransfer: vi.fn(async () => {
         calls.push(`${who}:checkpoint`)
       }),
@@ -205,7 +201,7 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
     })
   }
 
-  it('asks the owner for the schema level and checkpoint, and fences both writers', async () => {
+  it('asks the owner for the checkpoint, and fences both writers', async () => {
     const calls: string[] = []
     const parent = parentOwner(calls)
     const remote = machineChildTransferOwner({
@@ -216,12 +212,10 @@ describe('the API parent owns its machine child’s part of a server move (POD-9
         ),
     })
     const transfer = transferStoreOf(store(calls, 'child'), remote)
-    expect(await transfer.schemaVersionForTransfer()).toBe('0420_newest')
     await transfer.checkpointForTransfer()
     await transfer.beginTransferFence()
     await transfer.endTransferFence()
     expect(calls).toEqual([
-      'parent:schema',
       'parent:checkpoint',
       'parent:fence',
       'child:fence',

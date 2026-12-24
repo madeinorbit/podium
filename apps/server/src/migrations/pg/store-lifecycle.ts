@@ -199,9 +199,6 @@ export async function openPgStoreLifecycle(
     },
     async refreshPlannerStatistics() {},
     async serveTraffic() {},
-    async schemaVersionForTransfer() {
-      throw new PgStoreHasNoTransferError('schemaVersionForTransfer')
-    },
     async checkpointForTransfer() {
       throw new PgStoreHasNoTransferError('checkpointForTransfer')
     },

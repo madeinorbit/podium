@@ -452,7 +452,6 @@ async function rig(
       sourceInstanceId: 'instance-1',
       hostMachine: { id: SOURCE },
       sourceApplicationVersion: 'test',
-      sourceSchemaVersion: async () => 'schema-1',
       sourceWireSchemaDigest: 'wire-1',
       rpc: {} as never,
       targetState: () => ({ exists: false, online: false, capable: false, runsDaemon: false }),

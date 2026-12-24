@@ -74,7 +74,6 @@ export interface ServerTransferDeps {
   sourceInstanceId: string
   hostMachine: HostMachine
   sourceApplicationVersion: string
-  sourceSchemaVersion: () => Promise<string>
   sourceWireSchemaDigest: string
   sourceCapable?(): Promise<boolean>
   rpc: ServerTransferRpc
@@ -354,7 +353,6 @@ export class ServerTransferService {
         sourceMachineId: () => this.sourceMachineId(),
         sourceInstanceId: this.deps.sourceInstanceId,
         sourceApplicationVersion: this.deps.sourceApplicationVersion,
-        sourceSchemaVersion: this.deps.sourceSchemaVersion,
         sourceWireSchemaDigest: this.deps.sourceWireSchemaDigest,
         ...(this.deps.sourceCapable ? { sourceCapable: this.deps.sourceCapable } : {}),
         sourceHealthy: this.deps.sourceHealthy,

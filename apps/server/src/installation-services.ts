@@ -141,7 +141,6 @@ export const buildInstallationServices: BuildInstallationServices = (parts) => {
     sourceInstanceId: parts.instanceId,
     hostMachine: store.hostMachine,
     sourceApplicationVersion: parts.targetVersion?.() ?? 'dev',
-    sourceSchemaVersion: () => transferStore.schemaVersionForTransfer(),
     sourceWireSchemaDigest: wireSchemaDigest(),
     sourceCapable: async () => {
       if (!store.hostMachine) return false

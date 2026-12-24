@@ -81,6 +81,11 @@ export function buildSchemaLevel(): string {
   return `${SCHEMA_LEVEL}/${sqlite}`
 }
 
+/** The newest migration a schema level names: what a database made at that level has applied. */
+export function schemaLevelMigration(level: string): string {
+  return level.slice(level.indexOf('/') + 1)
+}
+
 const Sha = z.string().regex(/^[0-9a-f]{64}$/)
 
 export const PartEntry = z.discriminatedUnion('kind', [

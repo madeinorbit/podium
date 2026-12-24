@@ -1290,11 +1290,6 @@ export class StoreDatabase {
     })
   }
 
-  /** The exact newest migration identity the transfer target will verify. */
-  async schemaVersionForTransfer(): Promise<string> {
-    return await this.lifecycle.schemaVersionForTransfer()
-  }
-
   /** Force SQLite WAL contents into the portable database before a transfer snapshot. */
   async checkpointForTransfer(): Promise<void> {
     await this.lifecycle.checkpointForTransfer()
@@ -2210,10 +2205,6 @@ export class SessionStore {
   }
 
   // ---- the database's lifecycle, forwarded (see the class comment) ----
-
-  async schemaVersionForTransfer(): Promise<string> {
-    return await this.database.schemaVersionForTransfer()
-  }
 
   async checkpointForTransfer(): Promise<void> {
     await this.database.checkpointForTransfer()

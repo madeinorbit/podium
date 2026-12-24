@@ -14,7 +14,8 @@ import { PodiumSettings } from '@podium/runtime'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterAll, describe, expect, it } from 'vitest'
-import { DRIZZLE_MIGRATIONS } from './migrations/drizzle-manifest.generated'
+import { latestAppliedMigration } from './migrations'
+import { buildSchemaLevel, schemaLevelMigration } from './modules/workspace-package/format'
 import { deriveRepoId } from './repo-id'
 import type { SessionRow } from './store'
 import { openTestStore } from './test-support/open-test-store'
@@ -68,19 +69,13 @@ async function tmpDbPath(): Promise<string> {
 }
 
 describe('SessionStore repos', () => {
-  // The transfer's schema stamp and fence are a SQLite file's: hosted Postgres has no transfer
-  // (POD-6958 design 2.9).
+  // A server move compares the new server's schema with the level its package names (POD-9233).
+  // Hosted Postgres has no such move (POD-6958 design 2.9).
   it.skipIf(testStoreEngine() === 'pg')(
-    'reports the newest migration recorded by a real migrated store',
+    'a real migrated store has applied the migration this build’s schema level names',
     async () => {
       const store = await openTestStore(':memory:')
-      const expected = DRIZZLE_MIGRATIONS.filter(
-        (m) => !m.sql.startsWith('-- after-local-identity-import'),
-      )
-        .map(({ name }) => name)
-        .sort()
-        .at(-1)
-      expect(await store.schemaVersionForTransfer()).toBe(expected)
+      expect(latestAppliedMigration(store.db)).toBe(schemaLevelMigration(buildSchemaLevel()))
       await store.close()
     },
   )

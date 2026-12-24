@@ -37,7 +37,11 @@ import {
   type ServerTransferManifest as ServerTransferManifestBody,
 } from '@podium/protocol'
 import { vaultCheckValue } from '@podium/runtime/vault-key'
-import type { PackageManifest, PartEntry } from '../workspace-package/format'
+import {
+  type PackageManifest,
+  type PartEntry,
+  schemaLevelMigration,
+} from '../workspace-package/format'
 import type { PackageWriter } from '../workspace-package/package-io'
 import { ServerTransferError } from './errors'
 import { checkSourceSpace, estimateWorkspaceBytes, targetRequiredBytes } from './estimate'
@@ -87,8 +91,6 @@ export interface MachineTargetDeps {
   sourceMachineId(): MachineId
   sourceInstanceId: string
   sourceApplicationVersion: string
-  /** The source database's newest migration: the target's candidate must have the same. */
-  sourceSchemaVersion: () => Promise<string>
   sourceWireSchemaDigest: string
   sourceCapable?(): Promise<boolean>
   sourceHealthy(): Promise<void>
@@ -136,7 +138,6 @@ function proofMatches(
   proof: TransferProof | undefined,
   manifest: ServerTransferManifest,
   targetMachineId: MachineId,
-  schemaVersion: string,
 ): proof is TransferProof {
   return (
     proof !== undefined &&
@@ -146,7 +147,9 @@ function proofMatches(
     proof.targetMachineId === targetMachineId &&
     // The import starts a new feed: the candidate names its own, never the source's.
     proof.feedId.length > 0 &&
-    proof.schemaVersion === schemaVersion &&
+    // The level the package was cut at. The source may be at a later one by now: an update can
+    // reach it while the move is open (POD-9233).
+    proof.schemaVersion === schemaLevelMigration(manifest.schemaLevel) &&
     proof.buildVersion.length > 0
   )
 }
@@ -155,13 +158,12 @@ function healthProofMatches(
   proof: TargetHealthProof | undefined,
   manifest: ServerTransferManifest,
   targetMachineId: MachineId,
-  schemaVersion: string,
   publicUrl: string,
   bindHost: ServerBindHost,
   port: number,
 ): proof is TargetHealthProof {
   return (
-    proofMatches(proof, manifest, targetMachineId, schemaVersion) &&
+    proofMatches(proof, manifest, targetMachineId) &&
     proof.health === 'serving' &&
     proof.publicUrl === publicUrl &&
     proof.bindHost === bindHost &&
@@ -605,7 +607,6 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
       await run.reauthorize('validate')
       await assertTarget()
       const manifest = manifestOf(run.record())
-      const schemaVersion = await deps.sourceSchemaVersion()
       const pollMs = deps.validatePollMs ?? 2_000
       const deadline = Date.now() + (deps.validateTimeoutMs ?? 6 * 60 * 60 * 1000)
       for (;;) {
@@ -644,7 +645,7 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
           throw fail(code, result.error.detail)
         }
         if (
-          !proofMatches(result.proof, manifest, machineId, schemaVersion) ||
+          !proofMatches(result.proof, manifest, machineId) ||
           !vaultCheckHolds(vault.vaultCheck, result.vaultCheck)
         ) {
           throw fail(
@@ -670,7 +671,6 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
     async promote(run): Promise<PromoteOutcome> {
       const record = run.record()
       const manifest = manifestOf(record)
-      const schemaVersion = await deps.sourceSchemaVersion()
       // The same request each time: the target runs one promotion, and says how far it is.
       for (let sent = false; ; sent = true) {
         if (sent) await sleep(deps.promotePollMs ?? 1_000)
@@ -714,7 +714,6 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
             promoted.proof,
             manifest,
             machineId,
-            schemaVersion,
             publicUrl,
             bindHost,
             port,
@@ -758,7 +757,6 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
             status.proof,
             record.manifest,
             machineId,
-            await deps.sourceSchemaVersion(),
             record.publicUrl,
             record.bindHost,
             record.port,

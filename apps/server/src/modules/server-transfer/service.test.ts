@@ -339,7 +339,6 @@ function makeService(
     sourceInstanceId: 'instance-1',
     hostMachine: { id: asMachineId('source-1') },
     sourceApplicationVersion: 'test',
-    sourceSchemaVersion: async () => 'schema-1',
     sourceWireSchemaDigest: 'wire-1',
     rpc,
     targetState: () => ({ exists: true, online: true, capable: true, runsDaemon: true }),
@@ -958,7 +957,6 @@ describe('ServerTransferService final-fence flow', () => {
     const demoteSource = vi.fn()
     const updated = makeService(target.rpc, {
       demoteSource,
-      sourceSchemaVersion: async () => 'schema-2',
       machinePackage: { ...fakePackage().machinePackage, schemaLevel: () => 'level-1/schema-2' },
     })
     expect(await updated.recover()).toEqual({ outcome: 'resolved-committed' })

@@ -4,12 +4,11 @@ import type { ParentControlLink } from '@podium/runtime/parent-control'
 /**
  * THE DATABASE OWNER'S PART OF A SERVER MOVE (POD-9044). A self-hosted server runs its machine
  * role, and with it the operations engine and the server move, in a child process (POD-8168).
- * That child opens the SQLite file as a second writer; the file's schema level, its checkpoint
- * and the write fence on the owner's connection belong to the parent that booted it. The child
- * asks for them on its lifecycle line, as it does for an update's backup.
+ * That child opens the SQLite file as a second writer; its checkpoint and the write fence on
+ * the owner's connection belong to the parent that booted it. The child asks for them on its
+ * lifecycle line, as it does for an update's backup.
  */
 export interface TransferStoreOwner {
-  schemaVersionForTransfer(): Promise<string>
   checkpointForTransfer(): Promise<void>
   beginTransferFence(): Promise<void>
   endTransferFence(): Promise<void>
@@ -37,8 +36,6 @@ export async function answerTransferStoreRequest(
   request: Record<string, unknown>,
 ): Promise<unknown> {
   switch (request.action) {
-    case 'schema':
-      return await owner.schemaVersionForTransfer()
     case 'checkpoint':
       return await owner.checkpointForTransfer()
     case 'fence':
@@ -55,8 +52,8 @@ export async function answerTransferStoreRequest(
 
 /** What the parent answers its machine child with (server.ts). */
 export interface ChildTransferOwnerParts {
-  /** The file's schema level and checkpoint: the parent's own store. */
-  store: Pick<TransferStoreOwner, 'schemaVersionForTransfer' | 'checkpointForTransfer'>
+  /** The file's checkpoint: the parent's own store. */
+  store: Pick<TransferStoreOwner, 'checkpointForTransfer'>
   /**
    * The parent's writers, fenced in the order POD-7368 fixed: its background worker paused, the
    * portable fence written, its own connection fenced (`sourceTransferFence`).
@@ -99,7 +96,6 @@ export function ownerForChild(parts: ChildTransferOwnerParts): TransferOwnerLine
   }
   return {
     restartServer: async () => parts.restart(),
-    schemaVersionForTransfer: () => parts.store.schemaVersionForTransfer(),
     checkpointForTransfer: () => parts.store.checkpointForTransfer(),
     beginTransferFence: () =>
       inTurn(async () => {
@@ -142,7 +138,6 @@ export function machineChildTransferOwner(
     return answer.value as T
   }
   return {
-    schemaVersionForTransfer: () => ask('schema'),
     checkpointForTransfer: () => ask('checkpoint'),
     beginTransferFence: () => ask('fence'),
     endTransferFence: () => ask('release'),
@@ -152,7 +147,7 @@ export function machineChildTransferOwner(
 
 /**
  * The transfer's store calls. With no owner (one process) they are the store's own. With an
- * owner, the schema level and the checkpoint are the owner's, and the fence holds on both
+ * owner, the checkpoint is the owner's, and the fence holds on both
  * connections: the owner's first, then this process's own, so no writer of the file is left
  * open. The release always asks the owner too: after a restart of this process its own
  * fence is gone, the owner's may not be.
@@ -163,7 +158,6 @@ export function transferStoreOf(
 ): TransferStore {
   if (owner === undefined) return store
   return {
-    schemaVersionForTransfer: () => owner.schemaVersionForTransfer(),
     checkpointForTransfer: () => owner.checkpointForTransfer(),
     beginTransferFence: async () => {
       await owner.beginTransferFence()

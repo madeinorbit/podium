@@ -4,11 +4,10 @@
  * Everything a store does to its database besides running repository statements:
  * opening the connection and the executor over it, bringing the schema to this build's
  * head, the one-time boot imports, switching the change capture on, the planner's
- * statistics, the traffic temp store, the transfer checkpoint and fence, the schema
- * identity a transfer verifies, the pre-migration backup's free-space check and the
- * recovery snapshots. `store.ts` calls the port's methods and never asks which engine
- * it runs on; {@link openStoreLifecycle} chooses the implementation once, from the
- * store's location (`storeEngineFor`).
+ * statistics, the traffic temp store, the transfer checkpoint and fence, the pre-migration
+ * backup's free-space check and the recovery snapshots. `store.ts` calls the port's methods
+ * and never asks which engine it runs on; {@link openStoreLifecycle} chooses the
+ * implementation once, from the store's location (`storeEngineFor`).
  *
  * - SQLite ({@link openSqliteStoreLifecycle}, this file): the self-hosted and desktop
  *   store, exactly as it was before the port. Its steps are the functions below.
@@ -79,7 +78,12 @@ export type StoreLifecycleSinks = Pick<
 
 /** What a store's lifecycle is opened with. */
 export interface StoreLifecycleOptions {
-  /** A store that must not be written (a recovery-only boot): no capture switch-off. */
+  /**
+   * A store that must not be written: the start of a server that a server move paused. SQLite
+   * still brings the file to this build's schema (every reader of it needs that, and the server
+   * takes over again from it if the move is undone), and then leaves the change capture on with
+   * no log to drain into, so a write of a synced row cannot commit (POD-9233).
+   */
   readonly queryOnly: boolean
   /** Hosted has no legacy secret files; its first installation key is minted by the vault. */
   readonly legacyPlaintextSecrets?: boolean
@@ -165,8 +169,6 @@ export interface StoreLifecycle {
   refreshPlannerStatistics(when: 'open' | 'periodic'): Promise<void>
   /** The connection settings for serving traffic, once nothing in the boot builds an index. */
   serveTraffic(): Promise<void>
-  /** The newest applied migration's name, which a transfer target verifies. */
-  schemaVersionForTransfer(): Promise<string>
   /** Make the database file complete on its own before a transfer snapshot. */
   checkpointForTransfer(): Promise<void>
   /** Hold or release the transfer write fence, on the caller's exclusive-lane session. */
@@ -245,8 +247,9 @@ export async function openSqliteStoreLifecycle(
     applied = await executor.exclusive(async (session) => {
       // The change capture triggers come off before anything migrates or
       // repairs: those writes bump `sync_kind` rather than reach the log, and
-      // a trigger left by the last boot would refuse them (POD-6920).
-      if (!options.queryOnly) await dropChangeCapture(session)
+      // a trigger left by the last boot would refuse them (POD-6920). A trigger
+      // also refuses the drop of a column it reads, on a paused server too (POD-9233).
+      await dropChangeCapture(session)
       const migrationStarted = performance.now()
       const result = migrateStoreConnection(database, path)
       stage('migrations', migrationStarted)
@@ -266,8 +269,12 @@ export async function openSqliteStoreLifecycle(
           importUpdateSigningKey(database, directory)
         }
       }
+      // A normal boot turns the capture on at its end (`attachChangeCapture`), a paused server
+      // never does. So it goes back on here, as this build declares it: it is what refuses a
+      // write, and the machine child opens no file without it (`secondWriterGuard`).
+      if (options.queryOnly) await installChangeCapture(session)
       // Before anything else opens the file: the sweep checkpoints the WAL.
-      if (!options.queryOnly) sweepOldNativeLoginTransfers(database)
+      else sweepOldNativeLoginTransfers(database)
       stage('imports', importsStarted)
       return result
     })
@@ -311,13 +318,6 @@ export async function openSqliteStoreLifecycle(
     },
     async serveTraffic() {
       await store.exclusive(async (session) => await serveTrafficTempStore(session))
-    },
-    async schemaVersionForTransfer() {
-      return await store.exclusive(async () => {
-        const name = latestAppliedMigration(db)
-        if (name === undefined) throw new Error('database migration identity is unavailable')
-        return name
-      })
     },
     async checkpointForTransfer() {
       await store.exclusive(async (session) => await checkpointStore(session))
@@ -498,7 +498,6 @@ export async function openSqliteSecondWriterLifecycle(
     async attachChangeCapture() {},
     async refreshPlannerStatistics() {},
     async serveTraffic() {},
-    schemaVersionForTransfer: notHere('the transfer'),
     checkpointForTransfer: notHere('the transfer'),
     // A server move fences every writer of the file: the owner's connection on the owner's
     // word, this one here (transfer-store-control.ts, POD-9044).
@@ -584,7 +583,6 @@ export async function openSqliteReaderLifecycle(
     async attachChangeCapture() {},
     async refreshPlannerStatistics() {},
     async serveTraffic() {},
-    schemaVersionForTransfer: notHere('the transfer'),
     checkpointForTransfer: notHere('the transfer'),
     setTransferFence: notHere('the transfer fence'),
     async retireImportedIdentityStorage() {},
