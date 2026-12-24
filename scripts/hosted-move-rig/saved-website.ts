@@ -1,6 +1,6 @@
 /**
- * THE HOSTED WEBSITE'S SAVED COPY, IN REAL BROWSERS (POD-9211): the phone website of Podium Cloud
- * starts without a network, takes a newer release, and shows nobody another workspace's data.
+ * THE HOSTED WEBSITE'S SAVED COPY, IN REAL BROWSERS (POD-9211, POD-9215): Podium Cloud's two sites
+ * start without a network, take a newer release, and show nobody another workspace's data.
  *
  *   bun --conditions=@podium/source scripts/hosted-move-rig/saved-website.ts
  *     SITES     name=folder,name=folder: `new` and `newer` (two builds), and optionally `old`, a
@@ -8,7 +8,7 @@
  *               serve.ts, src/ and dist/. The rig's `up` runs with RIG_NO_APP=1; this script is the
  *               app host, so it can change the release and cut the network.
  *     CONTROL_TOKEN  the hosted rig's control token        RIG_TLS  its tls folder
- *     ENGINES   webkit,chromium      ONLY  phone,accounts,desktop,signed-out
+ *     ENGINES   webkit,chromium      ONLY  phone,accounts,desktop,web-accounts,web-starts,signed-out
  *     PODIUM_WEBKIT_EXECUTABLE   a WebKit launcher, where the host lacks its libraries
  *     FIXTURE   a file that keeps the accounts and workspaces for the next run
  *     OUT       results.json and screenshots
@@ -38,7 +38,7 @@ const OUT = need('OUT')
 const APP = 'https://localhost:7443'
 const API = 'https://localhost:7444'
 const ENGINES = (process.env.ENGINES ?? 'webkit,chromium').split(',')
-const ONLY = (process.env.ONLY ?? 'phone,accounts,desktop,signed-out').split(',')
+const ONLY = (process.env.ONLY ?? 'phone,accounts,desktop,web-accounts,web-starts,signed-out').split(',')
 const RUN = Date.now().toString(36)
 mkdirSync(OUT, { recursive: true })
 const { defaultBrowserType: _, ...iPhone } = devices['iPhone 13']
@@ -51,7 +51,7 @@ async function check(name: string, run: () => Promise<unknown>): Promise<void> {
   let pass = true
   const evidence = await run().catch((error: Error) => {
     pass = false
-    return String(error.message ?? error).slice(0, 600)
+    return String(error.message ?? error).slice(0, 4_000)
   })
   results.push({ check: name, pass, evidence })
   const s = ((Date.now() - began) / 1000).toFixed(0)
@@ -323,9 +323,33 @@ async function offline<T>(run: () => Promise<T>): Promise<T> {
     await connectNetwork()
   }
 }
+/** Now and then Chromium drops some of the saved copy's scripts, and the page offers Reload
+ * (`ONLY=web-starts` counts it). Press it once, as a person would, and say so in the evidence. */
+const reloaded = new WeakSet<Page>()
+async function reloadOnce(page: Page): Promise<boolean> {
+  if (reloaded.has(page) || !(await text(page)).includes('app did not start')) return false
+  reloaded.add(page)
+  await page.reload()
+  return true
+}
+/** Wait for the page's own screen, past one Reload. Whoever calls says what must be on it. */
+const started = (page: Page, expected: string) =>
+  until('the app starts', 20_000, async () => {
+    if ((await text(page)).includes(expected)) return true
+    return reloadOnce(page)
+  }).catch(() => {})
+/** What the desktop app's window tells the page about a server elsewhere (remote_injection_script). */
+const desktopApp = 'window.__PODIUM_SKIP_SETUP__ = true'
 /** Open an address in a new tab with no network and wait for what it must show. */
-async function startOffline(context: BrowserContext, path: string, expected: string, name: string) {
+async function startOffline(
+  context: BrowserContext,
+  path: string,
+  expected: string,
+  name: string,
+  inDesktopApp = false,
+) {
   const page = await context.newPage()
+  if (inDesktopApp) await page.addInitScript(desktopApp)
   const loads = documents(page)
   const answered: string[] = []
   page.on('response', (response) => {
@@ -334,12 +358,16 @@ async function startOffline(context: BrowserContext, path: string, expected: str
   try {
     const from = Date.now()
     await page.goto(APP + path)
+    await started(page, expected)
     await shows(page, expected)
     const ms = Date.now() - from
     await sleep(1_500)
     await shot(page, name)
     expect(answered.length === 0, `the API answered: ${answered[0]}`)
-    return { ms, url: page.url().replace(APP, ''), loads: loads.length, build: await buildOf(page) }
+    return {
+      ...{ ms, url: page.url().replace(APP, ''), loads: loads.length, build: await buildOf(page) },
+      ...(reloaded.has(page) ? { reloaded: true } : {}),
+    }
   } finally {
     await page.close()
   }
@@ -592,11 +620,11 @@ async function phone(): Promise<void> {
 /** "Use another account" signs the first one out, then opens the form at an address of its own. */
 async function signedOutForm(page: Page): Promise<void> {
   await page.goto(`${APP}/account/sign-in?switchAccount=1`)
-  await until(
-    'the account is signed out',
-    15_000,
-    async () => !page.url().includes('switchAccount'),
-  )
+  await until('the account is signed out', 15_000, async () => {
+    return !page.url().includes('switchAccount')
+  }).catch(async (error: Error) => {
+    throw new Error(`${error.message}: ${(await text(page)).slice(0, 300)}`)
+  })
   await page.locator('input[name="email"]').waitFor({ timeout: 15_000 })
 }
 
@@ -695,14 +723,36 @@ async function desktopSite(): Promise<void> {
       return { now, both }
     }),
   )
+  // The worker answers these addresses itself, so the page must send a phone on.
+  const signIns = new Map<string, string[]>()
+  for (const engine of ENGINES) signIns.set(engine, await signIn(alice.email))
+  await each((engine) =>
+    check(`${engine} phone with the web site saved: /w/<name> opens the phone app`, async () => {
+      const context = await open(engine, 'phone', alice, signIns.get(engine))
+      const page = await context.newPage()
+      await page.goto(APP + web(team.slug))
+      const now = await saved(page)
+      const ends: string[] = []
+      for (const path of ['', '/workspace?pane=none-such']) {
+        await page.goto(APP + web(team.slug, path))
+        await until('the phone app', 20_000, async () => page.url().startsWith(`${APP}/mobile`))
+        if (!path) await shows(page, team.title)
+        ends.push(page.url().replace(APP, ''))
+      }
+      await context.close()
+      return { now, ends }
+    }),
+  )
   await offline(() =>
     each(async (engine) => {
       const visit = async (path: string) => {
         const page = await contexts.get(engine)!.newPage()
         try {
           await page.goto(`${APP}/w/${team.slug}${path}`, { timeout: 10_000 })
+          await started(page, team.title)
           await shows(page, team.title)
           await shot(page, `${engine}-desktop-offline${path.replaceAll('/', '-')}`)
+          return reloaded.has(page) ? { reloaded: true } : {}
         } finally {
           await page.close()
         }
@@ -710,16 +760,8 @@ async function desktopSite(): Promise<void> {
       await check(`${engine} desktop offline: a page inside the workspace opens`, () =>
         visit('/issues'),
       )
-      // The web worker leaves these two to the server, for its phone redirect (POD-9175).
       for (const path of ['', '/workspace'])
-        await check(`${engine} desktop offline: /w/<name>${path} still needs a network`, () =>
-          visit(path).then(
-            () => {
-              throw new Error('it opened: say so in this check')
-            },
-            (error: Error) => error.message.split('\n')[0],
-          ),
-        )
+        await check(`${engine} desktop offline: /w/<name>${path} opens`, () => visit(path))
     }),
   )
   await each(async (engine) => {
@@ -767,6 +809,371 @@ async function desktopSite(): Promise<void> {
   await Promise.all(all.map((context) => context.close()))
 }
 
+/** The web site offline: whatever this address may not show, it shows none of it. */
+async function refusedOffline(
+  context: BrowserContext,
+  path: string,
+  name: string,
+  inDesktopApp = false,
+) {
+  const secrets = [team, home, other].map((space) => space.title)
+  const page = await context.newPage()
+  if (inDesktopApp) await page.addInitScript(desktopApp)
+  const said: string[] = []
+  page.on('pageerror', (error) => said.push(String(error)))
+  page.on('requestfailed', (request) => {
+    if (request.url().startsWith(APP)) said.push(`${request.url()} ${request.failure()?.errorText}`)
+  })
+  try {
+    await page.goto(APP + path, { timeout: 10_000 })
+    const from = Date.now()
+    const look = async () => {
+      const seen = await text(page)
+      const leaked = secrets.find((title) => seen.includes(title))
+      if (leaked) {
+        await shot(page, name)
+        throw new Error(`${path} shows "${leaked}" at ${page.url().replace(APP, '')}`)
+      }
+      return seen
+    }
+    let seen = ''
+    let settled = 0
+    // It tries the server for about eight seconds before it says so.
+    while (!settled && Date.now() - from < 30_000) {
+      seen = await look()
+      await reloadOnce(page)
+      // The browser's screen, or the desktop app's.
+      if (/retry|try again|^\s*offline/im.test(seen)) settled = Date.now() - from
+      await sleep(200)
+    }
+    if (!settled) await shot(page, name)
+    expect(settled, `${path} never said it has no connection: ${seen.slice(0, 200)} ${said}`)
+    await sleep(2_000)
+    seen = await look()
+    await shot(page, name)
+    return {
+      ...{ settled, seen: seen.replace(/\s+/g, ' ').slice(0, 120) },
+      ...(reloaded.has(page) ? { reloaded: true } : {}),
+    }
+  } finally {
+    await page.close()
+  }
+}
+const web = (slug: string, path = '/issues') => `/w/${slug}${path}`
+
+/** What a page of this site can still read from this browser's storage, whoever is signed in. */
+const leftBehind = (page: Page, titles: string[]) =>
+  page.evaluate(async (titles) => {
+    const holds = (value: unknown) => {
+      const row = JSON.stringify(value) ?? ''
+      return titles.some((title) => row.includes(title))
+    }
+    const stores: string[] = []
+    for (const { name } of await indexedDB.databases()) {
+      if (!name) continue
+      const db = await new Promise<IDBDatabase>((done, fail) => {
+        const opening = indexedDB.open(name)
+        opening.onsuccess = () => done(opening.result)
+        opening.onerror = () => fail(opening.error)
+      })
+      for (const store of db.objectStoreNames) {
+        const rows = await new Promise<unknown[]>((done, fail) => {
+          const reading = db.transaction(store).objectStore(store).getAll()
+          reading.onsuccess = () => done(reading.result)
+          reading.onerror = () => fail(reading.error)
+        })
+        const found = rows.filter(holds).length
+        if (found) stores.push(`${name}/${store}: ${found} of ${rows.length}`)
+      }
+      db.close()
+    }
+    const keys = Object.keys(localStorage)
+    return {
+      stores,
+      keys: keys.filter((key) => holds(localStorage.getItem(key))),
+      // Everything that is not under one person's own prefix.
+      shared: keys.filter((key) => !key.includes('.principal.')),
+    }
+  }, titles)
+
+/** The web site offline goes by its address, and only while its person is signed in here. */
+async function desktopAccounts(): Promise<void> {
+  await serve('new')
+  const byPage = new Map<string, BrowserContext>()
+  const byApp = new Map<string, BrowserContext>()
+  const elsewhere = new Map<string, { context: BrowserContext; cookies: string[] }>()
+  const ownAddress = new Map<string, { context: BrowserContext; cookies: string[] }>()
+  const signIns: string[][] = []
+  for (const _ of ENGINES) for (let i = 0; i < 4; i++) signIns.push(await signIn(alice.email))
+  const visit = async (context: BrowserContext, ...spaces: (typeof team)[]) => {
+    const page = await context.newPage()
+    for (const space of spaces) {
+      await page.goto(APP + web(space.slug))
+      await shows(page, space.title, 30_000)
+      // Going on before the first visit saved the site would stop the saving.
+      await saved(page)
+    }
+    // The replica writes behind the screen.
+    await sleep(2_000)
+    // WebKit drops a temporary browser's saved site with its last page. This one, which only the
+    // host answers, keeps it and runs nothing of the site.
+    await page.goto(`${APP}/health`)
+    await page.evaluate(async () => {
+      for (const name of await caches.keys()) await (await caches.open(name)).keys()
+    })
+  }
+  await each((engine) =>
+    check(`${engine} web: four browsers open workspaces of one account`, async () => {
+      const cookies = [signIns.pop()!, signIns.pop()!, signIns.pop()!, signIns.pop()!]
+      const [one, two, three, four] = [
+        await open(engine, 'desktop', alice, cookies[0]),
+        await open(engine, 'desktop', alice, cookies[1]),
+        await open(engine, 'desktop', alice, cookies[2]),
+        await open(engine, 'desktop', alice, cookies[3]),
+      ]
+      byPage.set(engine, one!)
+      byApp.set(engine, two!)
+      elsewhere.set(engine, { context: three!, cookies: cookies[2]! })
+      ownAddress.set(engine, { context: four!, cookies: cookies[3]! })
+      await Promise.all([
+        visit(one!, team),
+        visit(two!, team, home),
+        visit(three!, team),
+        visit(four!, team),
+      ])
+    }),
+  )
+  await offline(() =>
+    each(async (engine) => {
+      const one = byPage.get(engine)!
+      const two = byApp.get(engine)!
+      await Promise.all([
+        check(`${engine} web offline: the workspace's address`, () =>
+          startOffline(one, web(team.slug), team.title, `${engine}-web-team`),
+        ),
+        check(`${engine} web offline in the desktop app's window: the same`, async () => [
+          await startOffline(one, web(team.slug), team.title, `${engine}-app-team`, true),
+          await refusedOffline(one, web(home.slug), `${engine}-app-not-held`, true),
+        ]),
+        check(`${engine} web offline: another workspace's address shows no data`, () =>
+          refusedOffline(one, web(home.slug), `${engine}-web-not-held`),
+        ),
+        check(`${engine} web offline: each of two workspaces under its own address`, async () => [
+          await startOffline(two, web(team.slug), team.title, `${engine}-web-two-team`),
+          await startOffline(two, web(home.slug), home.title, `${engine}-web-two-home`),
+        ]),
+      ])
+    }),
+  )
+  await each((engine) =>
+    Promise.all([
+      check(`${engine} web: signs out on the account page`, async () => {
+        const page = await byPage.get(engine)!.newPage()
+        await signedOutForm(page)
+        const left = await leftBehind(page, [team.title, home.title])
+        await page.close()
+        return left
+      }),
+      check(`${engine} web: signs out in one of two workspaces`, async () => {
+        const page = await byApp.get(engine)!.newPage()
+        await page.goto(APP + web(team.slug, '/settings/account'))
+        try {
+          // The list names every sign-in of the account: the row of this one.
+          const row = '//*[text()="This device"]/ancestor::*[.//button][1]'
+          await page
+            .locator(row)
+            .getByRole('button', { name: 'Sign out' })
+            .click({ timeout: 15_000 })
+          const sure = page.getByRole('button', { name: /^Sign out (client app|anyway)$/ })
+          await sure.click({ timeout: 3_000 }).catch(() => {})
+          // The settings page says "sign in" too: it must be gone.
+          await until('the sign-in screen', 15_000, async () => {
+            const now = await text(page)
+            return !/Where you’re signed in/.test(now) && /Continue with|Sign in/i.test(now)
+          })
+          return await leftBehind(page, [team.title, home.title])
+        } catch (error) {
+          throw new Error(`${error} at ${page.url()}: ${(await text(page)).slice(0, 300)}`)
+        } finally {
+          await shot(page, `${engine}-web-signed-out`)
+          await page.close()
+        }
+      }),
+      check(`${engine} web: signed out from elsewhere, then the account page`, async () => {
+        const { context, cookies } = elsewhere.get(engine)!
+        await api('/platform/auth/sign-out', { method: 'POST', body: '{}' }, cookies.join('; '))
+        const page = await context.newPage()
+        // The form is there before the page knows whether somebody is signed in.
+        const answer = page.waitForResponse((response) => response.url().includes('/get-session'))
+        await page.goto(`${APP}/account/sign-in`)
+        const session = await (await answer).json()
+        await page.locator('input[name="email"]').waitFor({ timeout: 15_000 })
+        await sleep(1_000)
+        const kept = await page.evaluate(
+          () => Object.entries(localStorage).filter(([key]) => key.includes('signed-in')).length,
+        )
+        await page.close()
+        return { session, kept }
+      }),
+      check(`${engine} web: signed out from elsewhere, then the workspace's address`, async () => {
+        const { context, cookies } = ownAddress.get(engine)!
+        await api('/platform/auth/sign-out', { method: 'POST', body: '{}' }, cookies.join('; '))
+        const page = await context.newPage()
+        await page.goto(APP + web(team.slug))
+        await page
+          .getByText(/Continue with|Sign in/i)
+          .first()
+          .waitFor({ timeout: 20_000 })
+        await page.close()
+      }),
+    ]),
+  )
+  const nothing = (contexts: (engine: string) => BrowserContext, after: string) =>
+    each((engine) =>
+      check(`${engine} web offline after ${after}: neither workspace opens`, async () => [
+        await refusedOffline(contexts(engine), web(team.slug), `${engine}-web-after-${after}-team`),
+        await refusedOffline(contexts(engine), web(home.slug), `${engine}-web-after-${after}-home`),
+      ]),
+    )
+  await offline(() =>
+    Promise.all([
+      nothing((engine) => byPage.get(engine)!, 'account-page'),
+      nothing((engine) => byApp.get(engine)!, 'log-out'),
+      each((engine) =>
+        check(`${engine} web offline after account-page, in the desktop app's window`, () =>
+          refusedOffline(byPage.get(engine)!, web(team.slug), `${engine}-app-after`, true),
+        ),
+      ),
+      nothing((engine) => elsewhere.get(engine)!.context, 'ended-elsewhere'),
+      nothing((engine) => ownAddress.get(engine)!.context, 'ended-elsewhere-own-address'),
+    ]),
+  )
+  // The next person at the same browser.
+  await each((engine) =>
+    check(`${engine} web: the next person online sees only their own`, async () => {
+      const context = byPage.get(engine)!
+      await signInBrowser(context, bob.cookies)
+      const page = await context.newPage()
+      const seen: string[] = []
+      for (const space of [team, home]) {
+        await page.goto(APP + web(space.slug))
+        const until = Date.now() + 8_000
+        while (Date.now() < until) {
+          const now = await text(page)
+          expect(!now.includes(team.title) && !now.includes(home.title), `shows ${space.slug}`)
+          await sleep(100)
+        }
+        seen.push((await text(page)).replace(/\s+/g, ' ').slice(0, 120))
+        await shot(page, `${engine}-web-next-person-${space === team ? 'team' : 'home'}`)
+      }
+      await page.goto(APP + web(other.slug))
+      await shows(page, other.title, 30_000)
+      const left = await leftBehind(page, [team.title, home.title])
+      await sleep(2_000)
+      await page.close()
+      return { seen, left }
+    }),
+  )
+  await offline(() =>
+    each((engine) =>
+      check(`${engine} web offline: the next person's workspace only`, async () => [
+        await startOffline(
+          byPage.get(engine)!,
+          web(other.slug),
+          other.title,
+          `${engine}-web-next-person-offline`,
+        ),
+        await refusedOffline(byPage.get(engine)!, web(team.slug), `${engine}-web-next-person-team`),
+      ]),
+    ),
+  )
+  for (const context of [...byPage.values(), ...byApp.values()]) await context.close()
+  for (const { context } of [...elsewhere.values(), ...ownAddress.values()]) await context.close()
+}
+
+/** The web site starts offline again and again, each page running a while before the next one
+ * opens: how often its app does not come up, and what that page waits for. */
+async function webStarts(): Promise<void> {
+  const [times, side] = [Number(process.env.STARTS ?? 6), Number(process.env.SIDE ?? 8)]
+  const cookies = await signIn(alice.email)
+  for (const site of ['old', 'new'].filter((name) => SITES[name])) {
+    await serve(site)
+    const contexts = new Map<string, BrowserContext[]>()
+    await each(async (engine) => {
+      const all = await Promise.all(
+        Array.from({ length: side }, async () => {
+          const context = await open(engine, 'desktop', alice, cookies)
+          const page = await context.newPage()
+          await page.goto(APP + web(team.slug))
+          await shows(page, team.title, 45_000)
+          await saved(page)
+          await sleep(2_000)
+          await page.goto(`${APP}/health`)
+          return context
+        }),
+      )
+      contexts.set(engine, all)
+    })
+    const lost: unknown[] = []
+    const start = async (context: BrowserContext, turn: number) => {
+      const page = await context.newPage()
+      const said: string[] = []
+      const from = Date.now()
+      const note = (what: string) => said.push(`${Date.now() - from} ${what.slice(0, 200)}`)
+      page.on('pageerror', (error) => note(`error ${error.stack ?? error}`))
+      page.on('requestfailed', (request) => {
+        if (request.url().startsWith(APP))
+          note(`failed ${request.url().replace(APP, '')} ${request.failure()?.errorText}`)
+      })
+      await page
+        .goto(APP + web(team.slug), { timeout: 10_000, waitUntil: 'commit' })
+        .catch((error: Error) => note(`goto ${error.message}`))
+      const gone = () => !document.getElementById('app-start-fallback')
+      const up = await page.waitForFunction(gone, undefined, { timeout: 12_000 }).then(
+        () => true,
+        () => false,
+      )
+      if (up) await sleep(9_000)
+      else {
+        const state = await page
+          .evaluate(async () => {
+            const script = document.querySelector<HTMLScriptElement>('script[type=module][src]')?.src
+            const again = await Promise.race([
+              fetch(script ?? '').then((answer) => `${answer.status}`, String),
+              new Promise((done) => setTimeout(() => done('no answer in 3 s'), 3_000)),
+            ])
+            const rows = await navigator.serviceWorker.getRegistrations()
+            return {
+              ready: document.readyState,
+              script,
+              again,
+              controller: navigator.serviceWorker.controller?.state,
+              workers: rows.map((row) => [row.installing, row.waiting, row.active].map((w) => w?.state)),
+              loaded: performance.getEntriesByType('resource').length,
+            }
+          })
+          .catch(String)
+        lost.push({ turn, said, state })
+      }
+      await page.close()
+    }
+    await offline(() =>
+      each((engine) =>
+        check(`${engine} web offline, ${site}: ${times * side} starts`, async () => {
+          await Promise.all(
+            contexts.get(engine)!.map(async (context) => {
+              for (let turn = 0; turn < times; turn++) await start(context, turn)
+            }),
+          )
+          expect(lost.length === 0, `${lost.length} lost: ${JSON.stringify(lost)}`)
+          return times * side
+        }),
+      ),
+    )
+    await Promise.all([...contexts.values()].flat().map((context) => context.close()))
+  }
+}
+
 /** A signed-out phone page left open for a minute: how often it posts its log. */
 async function signedOut(): Promise<void> {
   for (const site of ['old', 'new'].filter((name) => SITES[name])) {
@@ -795,6 +1202,8 @@ try {
   if (ONLY.includes('phone')) await phone()
   if (ONLY.includes('accounts')) await accounts()
   if (ONLY.includes('desktop')) await desktopSite()
+  if (ONLY.includes('web-accounts')) await desktopAccounts()
+  if (ONLY.includes('web-starts')) await webStarts()
   if (ONLY.includes('signed-out')) await signedOut()
 } finally {
   host?.kill('SIGTERM')
