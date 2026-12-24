@@ -237,8 +237,12 @@ pub enum BackendExitDecision {
     },
 }
 
+/// The server's journal of its move away. Its `formatVersion` is deliberately not read
+/// (POD-9222): the payload that writes the journal updates apart from this shell, so a pinned
+/// number makes an installed shell deaf to the next one. The state, the transfer id and the
+/// address, which must match the config, say all this shell acts on; the shared vectors
+/// (`server-transfer-journal.vectors.json`) hold their shape.
 struct TransferMarker {
-    version: u64,
     transfer_id: String,
     public_url: String,
     state: String,
@@ -246,11 +250,6 @@ struct TransferMarker {
 
 fn parse_transfer_marker(raw: &str) -> Result<TransferMarker, String> {
     let value: serde_json::Value = serde_json::from_str(raw).map_err(|error| error.to_string())?;
-    let version = value
-        .get("formatVersion")
-        .or_else(|| value.get("version"))
-        .and_then(serde_json::Value::as_u64)
-        .ok_or_else(|| "server-transfer marker has no format version".to_string())?;
     let state = value
         .get("state")
         .and_then(serde_json::Value::as_str)
@@ -267,7 +266,6 @@ fn parse_transfer_marker(raw: &str) -> Result<TransferMarker, String> {
         .and_then(serde_json::Value::as_str)
         .ok_or_else(|| "server-transfer marker has no public URL".to_string())?;
     Ok(TransferMarker {
-        version,
         transfer_id: transfer_id.to_string(),
         public_url: public_url.to_string(),
         state: state.to_string(),
@@ -760,7 +758,9 @@ pub fn classify_backend_exit(
             }
         };
         return match marker.state.as_str() {
-            "preparing" | "staged" | "validated" | "aborted" => BackendExitDecision::Respawn,
+            "preparing" | "staged" | "validated" | "fence-pending" | "aborted" => {
+                BackendExitDecision::Respawn
+            }
             "source-fenced" | "committing" | "commit-uncertain" | "committed" => {
                 BackendExitDecision::Hold {
                     reason: format!(
@@ -798,10 +798,10 @@ pub fn classify_backend_exit(
             }
         }
     };
-    if marker.version != 1 || marker.state != "committed" || marker.transfer_id.is_empty() {
+    if marker.state != "committed" || marker.transfer_id.is_empty() {
         return BackendExitDecision::Hold {
             reason: format!(
-                "server-transfer marker is not a committed v1 transfer ({})",
+                "server-transfer marker is not a committed transfer ({})",
                 marker.state
             ),
         };

@@ -284,10 +284,9 @@ function localConstraint(
   }
   if (existsSync(join(transfer, 'journal.json'))) {
     const marker = JSON.parse(readFileSync(join(transfer, 'journal.json'), 'utf8'))
-    if (
-      (marker.formatVersion ?? marker.version) !== 1 ||
-      !['committed', 'aborted'].includes(marker.state)
-    )
+    // By its state alone, as the daemon reads it (POD-9222): a finished move stays on disk for
+    // good, so a number pinned here ends these updates at the journal's next format.
+    if (!['committed', 'aborted'].includes(marker.state))
       return 'server transfer recovery has priority'
     if (marker.state === 'aborted' && marker.cleanup?.result !== 'cleaned')
       return 'server transfer cleanup has priority'
