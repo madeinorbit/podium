@@ -460,6 +460,13 @@ An old server that restarts meanwhile serves nobody, its web address answers "no
 asks the new computer again as soon as that connects. `podium move-recover` on the old computer
 says how it stands.
 
+**An update of the paused server** (POD-9233), by the installer or `podium update`, brings its
+database to the new build's schema at the next start, with the usual backup. The change capture
+comes off for the migrations and goes back on, so the paused server still refuses writes, and it
+serves again from that database if the move is undone. The package is not touched: the new
+server's proof is compared with the schema level in the package's manifest, never with the level
+the old server has reached since.
+
 There is no way back from here in the product: the new server may have run. A move an earlier
 version left hanging goes on the same way once the new computer runs this version.
 
