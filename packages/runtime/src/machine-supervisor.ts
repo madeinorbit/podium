@@ -502,6 +502,14 @@ export function reconcileSupervisorAssignment(
     state.assignment = transferredAssignment(state.assignment, 'server')
     saveSupervisorState(dir, state)
   }
+  if (state.assignment?.server && !hostsServer(config.mode ?? 'all-in-one')) {
+    // The config says who the server is; the assignment only says whether agents run here
+    // (POD-9207). A server that took over a workspace can still hold this machine's assignment
+    // from before the move and send it. Taken, it starts the retired server at the next start:
+    // that one refuses, the daemon waits for it, and the machine stays offline.
+    state.assignment = { ...state.assignment, server: false }
+    saveSupervisorState(dir, state)
+  }
   return state.assignment ?? fallbackAssignment(config.mode ?? 'all-in-one')
 }
 

@@ -125,6 +125,11 @@ export interface ImportProgress {
   readonly bytes: number
 }
 
+/** By table and column: the value written in place of the package's, or how it is made from it. */
+export type ColumnResets = Readonly<
+  Record<string, Readonly<Record<string, Carried | ((value: Carried) => Carried)>>>
+>
+
 export interface ImportOptions {
   readonly database: StoreDatabase
   readonly reader: PackageReader
@@ -144,7 +149,7 @@ export interface ImportOptions {
    * verified) in place of the source's. A move to the hosted service drops the source's own
    * login ids and machine presence this way (POD-9040).
    */
-  readonly resetColumns?: Readonly<Record<string, Readonly<Record<string, Carried>>>>
+  readonly resetColumns?: ColumnResets
   /**
    * Called once every part is in, before finish verifies and opens the workspace, outside any
    * transaction; a throw stops the import there, `importing` still set, resumable (POD-9040: the
@@ -668,7 +673,7 @@ class Import {
     for (const [column, value] of Object.entries(this.options.resetColumns?.[table] ?? {})) {
       const i = at(column)
       if (i < 0) throw new Error(`workspace package: ${table} has no column ${column} to reset`)
-      out[i] = value
+      out[i] = typeof value === 'function' ? value(out[i] ?? null) : value
     }
     const accounts = this.options.accounts
     if (accounts !== undefined && table === 'identity_membership') {

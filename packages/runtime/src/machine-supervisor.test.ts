@@ -294,7 +294,7 @@ describe('supervisor service assignment', () => {
     })
     expect(loadSupervisorState(dir).assignment).toEqual({ server: false, agentExecution: true })
     expect(existsSync(join(dir, TRANSFER_ASSIGNMENT_FILE))).toBe(false)
-    const intentional = { server: true, agentExecution: false }
+    const intentional = { server: false, agentExecution: false }
     expect(
       reconcileSupervisorAssignment({ ...state, assignment: intentional }, config, dir),
     ).toEqual(intentional)
@@ -323,6 +323,52 @@ describe('supervisor service assignment', () => {
     // The machine that hands the server away becomes its mode's daemon.
     expect(transferredAssignment({ server: true, agentExecution: false }, 'daemon')).toEqual({
       server: false,
+      agentExecution: true,
+    })
+  })
+
+  it('hosts no server while its config names another one, whatever that server sends', () => {
+    const dir = stateDir()
+    const path = join(dir, 'config.json')
+    // As a move leaves the old server's computer: a machine of the new server.
+    saveConfig({ mode: 'daemon', serverUrl: 'wss://api.example', workspaceId: 'ws_a' }, path)
+    const state = loadSupervisorState(dir)
+    reconcileSupervisorAssignment(state, loadConfig(path), dir)
+    // The new server still held the assignment from before the move and sent it.
+    for (const agentExecution of [true, false]) {
+      const sent = { ...state, assignment: { server: true, agentExecution } }
+      const kept = { server: false, agentExecution }
+      expect(reconcileSupervisorAssignment(sent, loadConfig(path), dir)).toEqual(kept)
+      expect(loadSupervisorState(dir).assignment).toEqual(kept)
+    }
+  })
+
+  it('recovers a box that already stored the server role, at its next start', () => {
+    const dir = stateDir()
+    const path = join(dir, 'config.json')
+    saveConfig({ mode: 'daemon', serverUrl: 'wss://api.example', workspaceId: 'ws_a' }, path)
+    const state = loadSupervisorState(dir)
+    reconcileSupervisorAssignment(state, loadConfig(path), dir)
+    // Written by a release that took what the server sent.
+    saveSupervisorState(dir, { ...state, assignment: { server: true, agentExecution: true } })
+    expect(
+      reconcileSupervisorAssignment(loadSupervisorState(dir), loadConfig(path), dir),
+    ).toEqual({ server: false, agentExecution: true })
+  })
+
+  it.each(['all-in-one', 'server'] as const)('is the server again once its mode is %s', (mode) => {
+    const dir = stateDir()
+    const path = join(dir, 'config.json')
+    saveConfig({ mode: 'daemon', serverUrl: 'wss://api.example', workspaceId: 'ws_a' }, path)
+    const state = loadSupervisorState(dir)
+    reconcileSupervisorAssignment(state, loadConfig(path), dir)
+    saveConfig({ mode, publicUrl: 'https://again.example' }, path)
+    const again = reconcileSupervisorAssignment(loadSupervisorState(dir), loadConfig(path), dir)
+    expect(again).toEqual({ server: true, agentExecution: mode === 'all-in-one' })
+    // And it takes the server role from its own server.
+    const sent = { ...loadSupervisorState(dir), assignment: { server: true, agentExecution: true } }
+    expect(reconcileSupervisorAssignment(sent, loadConfig(path), dir)).toEqual({
+      server: true,
       agentExecution: true,
     })
   })

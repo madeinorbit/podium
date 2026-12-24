@@ -135,6 +135,13 @@ async function sourceWorkspace(
     tokenHash: 'a'.repeat(64),
     ownerUserId: null,
   })
+  await store.machines.setServiceAssignment('machine-1', { server: true, agentExecution: true })
+  await store.machines.setAvailability('machine-1', {
+    epoch: 'source-process',
+    server: true,
+    daemon: true,
+    supervisor: true,
+  })
   const files = new MemoryBlobStorage()
   for (const [key, bytes] of Object.entries(FILES)) {
     await files.forWorkspace(SOURCE).put(blobKey(key), bytes)
@@ -576,6 +583,19 @@ describe('the hosted import', () => {
       sql`SELECT id, token_hash FROM machines WHERE workspace_id = ${TARGET}`,
     )
     expect(machine).toEqual({ id: 'machine-1', token_hash: 'a'.repeat(64) })
+    // The source's own machine ran its server; here no machine does, and agents still run on it.
+    // It was linked to the source; it is not linked here until it connects.
+    const [facts] = await run.all<{ assignment: string; availability: string }>(
+      sql`SELECT service_assignment_json AS assignment, availability_json AS availability
+          FROM machines WHERE workspace_id = ${TARGET}`,
+    )
+    expect(JSON.parse(facts?.assignment ?? 'null')).toEqual({ server: false, agentExecution: true })
+    expect(JSON.parse(facts?.availability ?? 'null')).toEqual({
+      epoch: 'source-process',
+      server: false,
+      daemon: false,
+      supervisor: false,
+    })
     const rows = await rowsOf(hosted.target, TARGET)
     for (const table of source.manifest.tables) {
       if (table.rows > 0) expect([table.name, rows[table.name]]).toEqual([table.name, table.rows])

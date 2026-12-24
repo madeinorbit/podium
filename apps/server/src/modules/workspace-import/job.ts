@@ -20,8 +20,8 @@
  *   no grant   the platform already removed it: whatever the pools still hold goes.
  *
  * The rows are written with the hosted defaults (`HOSTED_RESETS`): a member keeps no login id of
- * the source (the platform binds hosted accounts), a machine no presence source. Every machine
- * keeps its id and credential, so its daemon connects with only its address and workspace
+ * the source (the platform binds hosted accounts), a machine no link of the source and no server
+ * role. Every machine keeps its id and credential, so its daemon connects with only its address and workspace
  * changed; the hosted hello answers it under the hosted update rules from the first frame.
  *
  * A secret never reaches the row: the payload is the workspace and grant ids. The vault key is
@@ -39,7 +39,12 @@ import { WorkspaceImportStatements } from '../../store/workspace-import'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import type { Carried } from '../workspace-package/format'
 import { WorkspacePackageRefusal } from '../workspace-package/format'
-import { abortImport, importPackage, readManifest } from '../workspace-package/importer'
+import {
+  abortImport,
+  type ColumnResets,
+  importPackage,
+  readManifest,
+} from '../workspace-package/importer'
 import { removeFiles } from '../workspace-package/remove-files'
 import {
   type ImportedMember,
@@ -58,10 +63,35 @@ const log = createLogger('server:workspace-import')
 export { WORKSPACE_IMPORT }
 
 /** Columns the hosted import writes in place of the source's (see the module comment). */
-export const HOSTED_RESETS: Readonly<Record<string, Readonly<Record<string, Carried>>>> = {
+export const HOSTED_RESETS: ColumnResets = {
   users: { account_id: null },
-  machines: { presence_source: null },
+  machines: {
+    presence_source: null,
+    service_assignment_json: withoutServer,
+    availability_json: unlinked,
+  },
 }
+
+/**
+ * No machine of a hosted workspace runs its server. The source's own machine did, and an
+ * assignment that still said so would have it start its retired server again (POD-9207).
+ */
+function withoutServer(assignment: Carried): Carried {
+  return typeof assignment === 'string' ? withFields(assignment, { server: false }) : assignment
+}
+
+/**
+ * Which links the source held. A machine connects here itself; one that does not follow would
+ * read as online for good, since only the end of a link of this server clears it.
+ */
+function unlinked(availability: Carried): Carried {
+  return typeof availability === 'string'
+    ? withFields(availability, { server: false, daemon: false, supervisor: false })
+    : availability
+}
+
+const withFields = (json: string, fields: Readonly<Record<string, boolean>>): string =>
+  JSON.stringify({ ...(JSON.parse(json) as object), ...fields })
 
 /** What an import run reaches outside the database. */
 export interface WorkspaceImportParts {
