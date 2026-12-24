@@ -30,6 +30,12 @@ It does not run the package sweep, repository rewrite audits, real processes, PT
 ports, browsers, performance probes, or agent CLIs. It deliberately does not take `test:heavy`: this bounded one-worker probe neither waits behind
 nor delays heavyweight suites.
 
+On Linux the gate puts its temp files in memory (`scripts/memory-tmp-root.ts`, a directory under
+`/dev/shm`, about 80 MB at its peak) and says so in its output. Its daemon and setup files open
+databases that sync every commit, and a sync on a disk waits for whatever else the host is
+writing: over 80% of those files' time, and time-outs in a different case each time (POD-9234).
+Without a memory filesystem that has 512 MB free it uses the default temp root.
+
 **Read the footer, and cite it as what it is** [POD-2728]. The lane runs through
 `scripts/test-lean.ts`, which measures `vitest.unit.config.ts` at the start of every run
 and closes with the ratio it actually covered:
