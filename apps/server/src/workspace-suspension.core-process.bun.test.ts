@@ -43,6 +43,7 @@ import {
 import type { CloseRecord } from './test-support/many-workspaces/driver'
 import { WorkspaceDriver } from './test-support/many-workspaces/driver'
 import { versionOf } from './test-support/many-workspaces/figures'
+import { operatorFetch } from './test-support/many-workspaces/operator-fetch'
 import type { WakeUpsDroppedAnswer } from './test-support/many-workspaces/process-hooks'
 import { provisionWorkspaces } from './test-support/many-workspaces/provision'
 import { TestRouter } from './test-support/many-workspaces/router'
@@ -92,7 +93,7 @@ async function until(
 /** The operator's suspension routes, on the api process. */
 async function operator(method: 'PUT' | 'DELETE', id: string, kind: 'abuse' | 'billing') {
   const { processes, token } = live()
-  const response = await fetch(
+  const response = await operatorFetch(
     `${processes.api.url}/operator/workspaces/${id}/suspensions/${kind}`,
     {
       method,
