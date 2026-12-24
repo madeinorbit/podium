@@ -19,6 +19,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig, saveConfig } from './config'
 import { clearConnectivity, readConnectivityForTest, writeConnectivity } from './connectivity'
+import { encodeJoin } from './join'
 import {
   createMachineCredential,
   machinePublicKeyWire,
@@ -40,8 +41,15 @@ import {
   targetTransferRecovery,
   transferredAssignment,
 } from './machine-supervisor'
-import { applyLocalSetupDefault, applyMode } from './setup'
+import {
+  applyJoin,
+  applyLocalSetupDefault,
+  applyMode,
+  applyServerMoveToWorkspace,
+  applyServerUrl,
+} from './setup'
 import { confirmSetupEnrollment, prepareSetupEnrollment } from './setup-enrollment'
+import { applySourceDemotion } from './transfer-lifecycle'
 
 const dirs: string[] = []
 
@@ -649,6 +657,119 @@ describe('a setup that changes the role outside a transfer (POD-5983)', () => {
       agentExecution: true,
     })
     expect(loadSupervisorState(dir).token).toBe('transferred-row-token')
+  })
+})
+
+/**
+ * THE COMPUTER A SERVER LEFT JOINS ANOTHER SERVER (POD-9223). Podium Cloud advertises no
+ * installation identity, so what names it as this machine's coordinator is the workspace.
+ */
+describe('a machine of a hosted workspace', () => {
+  const OWN = 'pdm_' + 'w'.repeat(43)
+  const OWN_KEY = `ed25519:${'k'.repeat(43)}`
+  const hosted = {
+    transferId: '7a5b8c1e-0000-4000-8000-000000009223',
+    serverUrl: 'https://api.cloud.example',
+    appUrl: 'https://app.cloud.example',
+    workspaceId: 'ws_hosted',
+  }
+  const joinOwn = (identity?: { installationId: string; installationPublicKey: string }) =>
+    applyJoin(
+      encodeJoin({ v: 1, serverUrl: 'wss://own.example', pairCode: 'OWN-CODE' }),
+      undefined,
+      identity,
+    )
+  /** What the parent does at every start. */
+  const start = (dir: string) => {
+    const state = loadSupervisorState(dir)
+    reconcileSupervisorAssignment(state, loadConfig(), dir)
+    return state
+  }
+
+  function movedToHosted() {
+    const dir = stateDir()
+    vi.stubEnv('PODIUM_STATE_DIR', dir)
+    expect(applyLocalSetupDefault()).toBe('applied')
+    const request = loadSupervisorState(dir).setupEnrollment!
+    confirmSetupEnrollment(request.requestId, request.publicKey, dir)
+    start(dir)
+    applySourceDemotion(hosted)
+    const state = start(dir)
+    state.updatePubkey = 'hosted-update-key'
+    state.workspaceId = hosted.workspaceId
+    state.registration = { serverUrl: 'wss://api.cloud.example', state: 'enrolled' }
+    saveSupervisorState(dir, state)
+    return dir
+  }
+
+  it('keeps its credential through the move and records the workspace it belongs to', () => {
+    const dir = movedToHosted()
+    const kept = start(dir)
+    expect(kept.enrolledPublicKey).toBeDefined()
+    // The local setup's own request stays, long confirmed.
+    expect(kept.setupEnrollment).toBeDefined()
+    expect(readRoleOrigin(dir)).toEqual({ mode: 'daemon', coordinator: 'workspace:ws_hosted' })
+  })
+
+  it.each([
+    ['named', { installationId: OWN, installationPublicKey: OWN_KEY }, OWN],
+    ['silent', undefined, 'remote'],
+  ] as const)('joins a %s own server as a new one, without the cloud credential', (_, identity, coordinator) => {
+    const dir = movedToHosted()
+    joinOwn(identity)
+    const state = start(dir)
+    for (const view of [state, loadSupervisorState(dir)]) {
+      expect(view.enrolledPublicKey).toBeUndefined()
+      expect(view.setupEnrollment).toBeUndefined()
+      expect(view.registration).toBeUndefined()
+      expect(view.updatePubkey).toBeUndefined()
+      expect(view.workspaceId).toBeUndefined()
+    }
+    expect(readRoleOrigin(dir)).toEqual({ mode: 'daemon', coordinator })
+  })
+
+  it('does so too when an earlier version wrote the role after the move', () => {
+    const dir = movedToHosted()
+    const raw = JSON.parse(readFileSync(join(dir, 'machine.json'), 'utf8'))
+    raw.role = { mode: 'daemon', coordinator: 'remote' }
+    writeFileSync(join(dir, 'machine.json'), JSON.stringify(raw))
+    // The start of the version that knows better, still on Podium Cloud.
+    expect(start(dir).enrolledPublicKey).toBeDefined()
+    joinOwn({ installationId: OWN, installationPublicKey: OWN_KEY })
+    expect(start(dir).enrolledPublicKey).toBeUndefined()
+  })
+
+  it('keeps the pairing over a changed address of the same workspace, not over another workspace', () => {
+    const dir = movedToHosted()
+    applyServerUrl('https://api2.cloud.example')
+    expect(start(dir).enrolledPublicKey).toBeDefined()
+    const token = (workspaceId: string) =>
+      encodeJoin({ v: 1, serverUrl: 'wss://api.cloud.example', pairCode: 'C', workspaceId })
+    applyServerUrl(token(hosted.workspaceId))
+    expect(start(dir).enrolledPublicKey).toBeDefined()
+    applyServerUrl(token('ws_other'))
+    expect(start(dir).enrolledPublicKey).toBeUndefined()
+  })
+
+  it('a paired machine that follows its server to Podium Cloud keeps its credential', () => {
+    const dir = stateDir()
+    vi.stubEnv('PODIUM_STATE_DIR', dir)
+    saveConfig({
+      mode: 'daemon',
+      serverUrl: 'wss://own.example',
+      installationId: OWN,
+      installationPublicKey: OWN_KEY,
+    })
+    const state = start(dir)
+    state.token = 'imported-row-token'
+    saveSupervisorState(dir, state)
+    expect(readRoleOrigin(dir)?.coordinator).toBe(OWN)
+    applyServerMoveToWorkspace(hosted.serverUrl, hosted.workspaceId)
+    expect(start(dir).token).toBe('imported-row-token')
+    expect(readRoleOrigin(dir)?.coordinator).toBe('workspace:ws_hosted')
+    // ...and is a stranger to its old server's address afterwards.
+    joinOwn({ installationId: OWN, installationPublicKey: OWN_KEY })
+    expect(start(dir).token).toBeUndefined()
   })
 })
 
@@ -1616,6 +1737,83 @@ describe('retained credential recovery', () => {
       })
     } finally {
       retry.close()
+    }
+  })
+  /** A computer that was a server, still holding its own setup's request (POD-9223). */
+  function formerServer(confirmed: boolean) {
+    const f = fixture()
+    const request = prepareSetupEnrollment(true, true, f.dir)
+    if (confirmed) confirmSetupEnrollment(request.requestId, request.publicKey, f.dir)
+    const state = loadSupervisorState(f.dir)
+    state.updatePubkey = 'old-server-update-key'
+    saveSupervisorState(f.dir, state)
+    const onPaired = vi.fn()
+    const connection = createMachineSupervisorConnection({
+      ...f.base,
+      state,
+      pairCode: 'NEW-CODE',
+      onPaired,
+    })
+    return { ...f, connection, onPaired }
+  }
+  it('pairs again on a former server whose own setup was confirmed, and takes the key of the server it paired with', () => {
+    const f = formerServer(true)
+    try {
+      f.connection.start()
+      const first = Socket.all.at(-1)!
+      first.open()
+      expect(first.sent[0].credential.kind).toBe('machineKey')
+      f.refuse(first)
+      const pair = Socket.all.at(-1)!
+      pair.open()
+      expect(pair.sent[0]?.credential).toEqual({
+        kind: 'pairCode',
+        code: 'NEW-CODE',
+        publicKey: f.publicKey,
+      })
+      pair.message({
+        type: 'peerHelloOk',
+        v: pair.sent[0].v,
+        caps: [],
+        enrolledPublicKey: f.publicKey,
+        updatePubkey: 'new-server-update-key',
+      })
+      expect(f.onPaired).toHaveBeenCalledOnce()
+      expect(loadSupervisorState(f.dir)).toMatchObject({
+        enrolledPublicKey: f.publicKey,
+        updatePubkey: 'new-server-update-key',
+        registration: { state: 'enrolled' },
+      })
+    } finally {
+      f.connection.close()
+    }
+  })
+  it('refuses another update key when the machine was let in without pairing', () => {
+    const f = formerServer(true)
+    try {
+      f.connection.start()
+      const socket = Socket.all.at(-1)!
+      socket.open()
+      f.prove(socket)
+      socket.message({
+        type: 'peerHelloOk',
+        v: socket.sent[0].v,
+        caps: [],
+        updatePubkey: 'new-server-update-key',
+      })
+      expect(f.onPaired).not.toHaveBeenCalled()
+      expect(loadSupervisorState(f.dir).updatePubkey).toBe('old-server-update-key')
+    } finally {
+      f.connection.close()
+    }
+  })
+  it('sends nothing while its own setup is not confirmed yet', () => {
+    const f = formerServer(false)
+    try {
+      f.connection.start()
+      expect(Socket.all).toHaveLength(0)
+    } finally {
+      f.connection.close()
     }
   })
   it('keeps a saved-code refusal recoverable after restart without reusing the failed authority', () => {
