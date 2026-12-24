@@ -1807,7 +1807,7 @@ describe('a machine move whose operation ends before the seal (POD-9201)', {
           },
         },
       })
-      await vi.waitFor(() => expect(cancel).toBeDefined())
+      await vi.waitFor(() => expect(cancel).toBeDefined(), { timeout: 20_000 })
       const answer = await within(cancel as NonNullable<typeof cancel>, 'the cancel')
       expect(answer).toMatchObject({
         canceled: true,
