@@ -495,6 +495,18 @@ it('pages from the chat to its deck and swaps the chat to a seat or task picked 
   )
   expect(onDeckPage()).toBe(false)
 
+  // The shell opens in the folder of the conversation on screen.
+  navigation.push.mockImplementationOnce(() => {})
+  await act(async () => fireEvent.click(screen.getByLabelText('Mission actions')))
+  await act(async () =>
+    fireEvent.click(
+      within(screen.getByTestId('mission-actions-sheet')).getByRole('button', {
+        name: 'Open Shell',
+      }),
+    ),
+  )
+  expect(navigation.push).toHaveBeenLastCalledWith('/session/child-lead/shell')
+
   // Launching an agent opens the native form sheet route over this chat, so
   // UIKit keeps the transcript in place under its dimming.
   await act(async () => fireEvent.click(screen.getByLabelText('Mission actions')))

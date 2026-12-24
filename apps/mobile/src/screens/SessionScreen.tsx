@@ -63,7 +63,12 @@ import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/S
 import { SessionConversation } from '../components/SessionConversation'
 import { EmptyState } from '../components/ui'
 import { WorkingMark } from '../components/WorkingMark'
-import { hasSessionBackTarget, sessionBackTarget, sessionHref } from '../lib/session-route'
+import {
+  hasSessionBackTarget,
+  sessionBackTarget,
+  sessionHref,
+  sessionShellHref,
+} from '../lib/session-route'
 import { DELETE_TASK_TITLE, deleteTaskSubtitle } from '../lib/task-delete'
 import { useHeaderInset } from '../navigation/header-inset'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
@@ -134,6 +139,9 @@ export function SessionScreen() {
   const openTerminal = useCallback(() => {
     if (sessionId) router.push(`/session/${encodeURIComponent(sessionId)}/terminal`)
   }, [router, sessionId])
+  const openShell = useCallback(() => {
+    if (sessionId) router.push(sessionShellHref(sessionId))
+  }, [router, sessionId])
   // Replica confirmation retires the engine-owned prompt in the same update
   // that replaces the provisional session. Keep the text until the transcript
   // itself proves the first turn landed.
@@ -167,8 +175,8 @@ export function SessionScreen() {
     if (next && next !== sessionId) router.replace(sessionHref(next, backTarget))
   }, [backTarget, readNextSession, router, sessionId])
   const menuHandlers = useMemo<SessionMenuHandlers>(
-    () => ({ nextSession, onFind: find, onDelete: confirmDelete, openTerminal }),
-    [confirmDelete, find, nextSession, openTerminal],
+    () => ({ nextSession, onFind: find, onDelete: confirmDelete, openTerminal, openShell }),
+    [confirmDelete, find, nextSession, openShell, openTerminal],
   )
 
   if (!sessionId || !session) {
@@ -272,6 +280,7 @@ interface SessionMenuHandlers {
   onFind: () => void
   onDelete: () => void
   openTerminal: () => void
+  openShell: () => void
 }
 
 /** The draft-delete confirmation, holding its own open state. */
@@ -369,6 +378,7 @@ function sessionMenuFacts(session: SessionView, issue: IssueViewModel | undefine
     draft: issue ? isDraftAgentVessel(issue, [session]) : false,
     pinned: issue?.pinned === true,
     archived: session.archived === true,
+    hasFolder: Boolean(session.cwd),
     workState: session.workState ?? null,
     snoozed: sessionValues(session).snoozedUntil !== undefined,
     errored: session.agentState?.phase === 'errored',
@@ -405,20 +415,31 @@ type SessionMenuStore = ReturnType<typeof useCommands<MobileTrpc>>
 function sessionMenuEntries(
   facts: SessionMenuFacts,
   store: SessionMenuStore,
-  { nextSession, onFind, onDelete }: SessionMenuHandlers,
+  { nextSession, onFind, onDelete, openShell }: SessionMenuHandlers,
 ): ScreenMenuEntry[] {
   const sessionId = facts.sessionId
+  // A session's folder exists from its first moment, a draft's too.
+  const shell: ScreenMenuEntry[] = facts.hasFolder
+    ? [
+        {
+          label: 'Open Shell',
+          hint: 'In the folder this session works in',
+          icon: SquareTerminal,
+          onPress: openShell,
+        },
+      ]
+    : []
   // A DRAFT'S CHAT GETS A DRAFT'S MENU (2026-08-27 device review). A draft
   // vessel has no worktree and no lifecycle yet — every session-scoped verb
   // below (archive, work state, snooze, next session) manages work that does
-  // not exist. The one decision a draft supports is discarding it.
+  // not exist. What a draft supports is a shell in its folder and discarding it.
   //
   // DISCARDING IT IS A TASK DELETE, NOT A SESSION DELETE. `deleteIssue`
   // tombstones the issue AND every member session, so this row must confirm
   // first with the same cascade sentence the desktop's task menu uses —
   // never silently from a session's own menu.
   if (facts.draft) {
-    return [{ label: 'Delete…', icon: Trash2, destructive: true, onPress: onDelete }]
+    return [...shell, { label: 'Delete…', icon: Trash2, destructive: true, onPress: onDelete }]
   }
   const issueId = facts.issueId
   return [
@@ -431,6 +452,7 @@ function sessionMenuEntries(
           icon: SkipForward,
           onPress: nextSession,
         },
+        ...shell,
       ],
     },
     {

@@ -9,8 +9,8 @@ import type { MobxPool } from '@podium/client-graph/pool'
  * A draft vessel's chat is reached straight from its Work row (the row IS its
  * agent), and this screen's menu is SESSION-scoped — archive, work state,
  * snooze all manage a session's lifecycle. A draft has no lifecycle to manage:
- * its menu is exactly one destructive Delete (of the draft issue) plus the
- * sheet's standard Cancel. An active session keeps the session-scoped verbs,
+ * its menu is a shell in its folder and one destructive Delete (of the draft
+ * issue), plus the sheet's standard Cancel. An active session keeps the session-scoped verbs,
  * including transcript search.
  */
 
@@ -29,6 +29,7 @@ beforeEach(() => {
 })
 
 const routerReplace = vi.fn()
+const routerPush = vi.fn()
 
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
@@ -39,7 +40,7 @@ vi.mock('expo-haptics', () => ({
 }))
 vi.mock('expo-router', () => ({
   useRouter: () => ({
-    push: vi.fn(),
+    push: routerPush,
     back: vi.fn(),
     replace: routerReplace,
     dismissTo: vi.fn(),
@@ -185,9 +186,10 @@ function vesselDeletedAt(seen: { deletedAt: string | null | undefined }) {
 }
 
 describe('the draft chat menu', () => {
-  it('is exactly destructive Delete plus Cancel', async () => {
+  it('is a shell in its folder, destructive Delete, and Cancel', async () => {
     await openMenu(vessel())
 
+    expect(screen.getByLabelText('Open Shell')).toBeTruthy()
     expect(screen.getByLabelText('Delete…')).toBeTruthy()
     expect(screen.getByLabelText('Cancel')).toBeTruthy()
     for (const gone of [
@@ -255,6 +257,12 @@ describe('the active-session chat menu', () => {
     expect(screen.getByLabelText('Archive')).toBeTruthy()
     expect(screen.getByLabelText('Work State…')).toBeTruthy()
     expect(screen.getByLabelText('Kill Session')).toBeTruthy()
+  })
+
+  it('opens the shell in the folder of the session', async () => {
+    await openMenu(vessel({ isDraftVessel: false, worktreePath: '/tmp/wt/vessel' }))
+    fireEvent.click(screen.getByLabelText('Open Shell'))
+    await waitFor(() => expect(routerPush).toHaveBeenCalledWith('/session/sess_menu/shell'))
   })
 })
 
