@@ -360,6 +360,11 @@ export class MachineUpdateExecutor {
       report(status: UpdateStatusMessage): void
       now?: () => number
       log?(phase: string, fields: Record<string, unknown>): void
+      /**
+       * Resolves once this machine may take the new version: the bundle is replaced and the
+       * parent hands over only then. The parent answers it (`ParentProcess.controlSettled`).
+       */
+      activationClear?(): Promise<void>
     },
   ) {
     this.journal = readMachineUpdateJournal(deps.runtimeDir)
@@ -674,6 +679,8 @@ export class MachineUpdateExecutor {
         journal = this.journal!
         if (!journal.prepared) throw new Error('missing prepared artifact identity')
         if (journal.phase === 'prepared' && journal.activationHeld) return
+        if (journal.phase === 'prepared') await this.deps.activationClear?.()
+        if (abort.signal.aborted) return
         if (journal.phase === 'prepared' || journal.phase === 'activating') {
           this.transition('activating')
           await this.deps.adapter.activate(journal.grant, journal.prepared)

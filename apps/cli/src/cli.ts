@@ -2290,6 +2290,7 @@ export async function main(
           ? withNativeMachineUpdates(payloadAdapter, nativeAdapter)
           : payloadAdapter,
         report: (status) => supervisorConnection?.send(status),
+        activationClear: () => parent.controlSettled(),
         log: (phase, fields) => console.error('[machine update]', phase, JSON.stringify(fields)),
       })
       parent.setUpdateReporter(

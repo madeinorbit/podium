@@ -1184,6 +1184,17 @@ export class ParentProcess {
     await this.handoverInFlight
   }
 
+  /**
+   * Resolves once no control request runs here (POD-9207). An update replaces the bundle and
+   * hands over only after this: the grant of the server a move went to arrives while this parent
+   * still stops the old server and starts its daemon. Taken at once, that daemon would start from
+   * the new bundle under this parent, and the end of the topology change would take the phase,
+   * and with it the supervision, back from the successor.
+   */
+  async controlSettled(): Promise<void> {
+    while (this.handoverInFlight) await this.handoverInFlight
+  }
+
   private async runTopologyRequest(
     request: ParentRequest,
     respond: (result: ParentResult) => void,

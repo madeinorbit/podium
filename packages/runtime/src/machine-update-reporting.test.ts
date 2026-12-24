@@ -79,3 +79,34 @@ it('a new terminal cause supersedes an older unsolicited observation during repl
   expect(statuses).toHaveLength(1)
   expect(statuses[0]).toMatchObject({ state: 'stuck', reasonCode: 'rollback-refused-no-bundle' })
 })
+
+it('replaces nothing until the parent is clear, and a cancel while it waits replaces nothing', async () => {
+  const { deps } = setup()
+  const steps: string[] = []
+  let clear!: () => void
+  const adapter = {
+    ...deps.adapter,
+    activate: async () => { steps.push('activate') },
+    restart: async () => { steps.push('restart'); return 'handover-pending' as const },
+  }
+  const waiting = () => new Promise<void>((resolve) => { steps.push('waits'); clear = resolve })
+  const runner = new MachineUpdateExecutor({ ...deps, adapter, activationClear: waiting })
+  const done = runner.accept(grant)
+  await expect.poll(() => steps).toEqual(['waits'])
+  expect(runner.snapshot()?.phase).toBe('prepared')
+  clear()
+  await done
+  expect(steps).toEqual(['waits', 'activate', 'restart'])
+
+  steps.length = 0
+  const second = setup()
+  const other = new MachineUpdateExecutor({ ...second.deps, adapter, activationClear: waiting })
+  const canceled = other.accept(grant, false)
+  await expect.poll(() => steps).toEqual(['waits'])
+  await canceled
+  const cancel = other.cancel(grant.grantId)
+  await new Promise((resolve) => setTimeout(resolve))
+  clear()
+  expect(await cancel).toBe(true)
+  expect(steps).toEqual(['waits'])
+})

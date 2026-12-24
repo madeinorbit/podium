@@ -2771,6 +2771,38 @@ describe('control requests on a child line', () => {
     }
   })
 
+  it('is not settled for an update while a request of a child still runs (POD-9207)', async () => {
+    let finish!: () => void
+    const { parent, server } = await parentWithChild({
+      performUpdateSwap: async () => {
+        await new Promise<void>((resolve) => {
+          finish = resolve
+        })
+        return { version: '2.0.0', swapped: true, releaseHadMigrations: false }
+      },
+    })
+    await parent.controlSettled()
+    server.deliver(
+      controlRequest({
+        requestId: 'req-1',
+        kind: 'swap',
+        expectedVersion: '2.0.0',
+        requestedAt: '2026-12-24T00:00:00.000Z',
+        target: { version: '2.0.0', artifacts: {} },
+      }),
+    )
+    await vi.waitFor(() => expect(finish).toBeTypeOf('function'))
+    let settled = false
+    const waiting = parent.controlSettled().then(() => {
+      settled = true
+    })
+    await new Promise((resolve) => setTimeout(resolve))
+    expect(settled).toBe(false)
+    finish()
+    await waiting
+    expect(answers(server)).toHaveLength(1)
+  })
+
   it('runs the same swap for a request that arrived on the line, and answers on it', async () => {
     const swapped: string[] = []
     const { server } = await parentWithChild({
