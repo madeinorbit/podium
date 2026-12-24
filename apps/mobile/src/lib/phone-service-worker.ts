@@ -31,7 +31,7 @@ import {
 } from '@podium/client-core/service-worker'
 import { createLogger } from '@podium/logger'
 import { navigatePhonePage } from './phone-page-lifecycle'
-import { freshPhoneBuildUrl } from './phone-reload-route'
+import { freshPhoneBuildUrl, openedFromNetworkEntry } from './phone-reload-route'
 
 export const PHONE_SERVICE_WORKER_URL = '/mobile/sw.js'
 export const PHONE_SERVICE_WORKER_SCOPE = '/mobile'
@@ -49,6 +49,8 @@ export interface PhoneServiceWorkerEnv {
   dev: boolean
   /** Register now (the document has loaded) or once it has. */
   whenLoaded: (run: () => void) => void
+  /** The document came through the network entry, so it already runs the served build. */
+  fromNetworkEntry?: boolean
   visibility?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>
 }
 
@@ -58,6 +60,7 @@ function browserEnv(): PhoneServiceWorkerEnv | undefined {
     container: serviceWorkerContainer(),
     location: window.location,
     visibility: document,
+    fromNetworkEntry: openedFromNetworkEntry(),
     dev: typeof __DEV__ !== 'undefined' && __DEV__,
     whenLoaded: (run) => {
       // After `load`, so the worker's precache downloads do not compete with
@@ -70,6 +73,9 @@ function browserEnv(): PhoneServiceWorkerEnv | undefined {
 
 let reloading = false
 let registered: Promise<ServiceWorkerRegistration | undefined> | undefined
+/** What `register()` answered. WebKit's `getRegistration` can answer nothing on a page this very
+ * worker controls: the first tab after one whose registration was refused is closed (POD-9211). */
+let held: ServiceWorkerRegistration | undefined
 let cancelTakeover: (() => void) | undefined
 
 /** Reload this document, at most once, whoever asks first. */
@@ -110,10 +116,16 @@ export function registerPhoneServiceWorker(
     return registered
   }
   const servedByWorker = container.controller !== null
+  // Its own build's worker taking over replaces nothing this page runs.
+  let ownTakeover = env.fromNetworkEntry === true
   container.addEventListener('controllerchange', () => {
     // A first install claims an uncontrolled page: nothing it runs came from an
     // older precache, so there is nothing to reload for.
     if (!servedByWorker) return
+    if (ownTakeover) {
+      ownTakeover = false
+      return
+    }
     if (reloading || cancelTakeover) return
     const visibility = env.visibility
     if (visibility?.visibilityState === 'visible') {
@@ -139,6 +151,8 @@ export function registerPhoneServiceWorker(
               controlled: container.controller !== null,
               waiting: registration.waiting?.state,
             })
+            held = registration
+            if (env.fromNetworkEntry) finishRefresh(registration)
             resolve(registration)
           },
           (error: unknown) => {
@@ -149,6 +163,34 @@ export function registerPhoneServiceWorker(
     })
   })
   return registered
+}
+
+/**
+ * REFRESH ON A SLOW NETWORK, ITS SECOND HALF (POD-9211). The handover ran out of
+ * time while the new worker was still downloading, so this document came through
+ * the network entry. That worker would then wait for good behind the old one, and
+ * the next time the phone opened Podium it would get the old build and the offer
+ * again. This page runs the new build already: its worker takes over as soon as
+ * it is installed.
+ */
+function finishRefresh(registration: ServiceWorkerRegistration): void {
+  const takeOver = (worker: ServiceWorker) => {
+    const ask = () => {
+      if (worker.state === 'installed') worker.postMessage({ type: 'SKIP_WAITING' })
+    }
+    worker.addEventListener('statechange', ask)
+    ask()
+  }
+  const next = registration.installing ?? registration.waiting
+  if (next) takeOver(next)
+  else
+    registration.addEventListener(
+      'updatefound',
+      () => {
+        if (registration.installing) takeOver(registration.installing)
+      },
+      { once: true },
+    )
 }
 
 /**
@@ -173,6 +215,7 @@ export async function refreshPhoneBuild(
     log: reloadLog,
     serviceWorker: container,
     trigger: 'panel',
+    registration: held ?? null,
     reload: () => reloadOnce(location, reason),
     recover: () => recoverPhoneBuild(container, location, reason),
   })
@@ -205,7 +248,7 @@ async function recoverPhoneBuild(
   let timer: ReturnType<typeof setTimeout> | undefined
   let expired = false
   const unregister = async () => {
-    const current = await container.getRegistration(PHONE_SERVICE_WORKER_SCOPE)
+    const current = held ?? (await container.getRegistration(PHONE_SERVICE_WORKER_SCOPE))
     // getRegistration can return the desktop worker if no phone worker exists.
     if (!expired && current && new URL(current.scope).pathname === PHONE_SERVICE_WORKER_SCOPE)
       await current.unregister()
@@ -238,4 +281,5 @@ export function resetPhoneServiceWorkerForTests(): void {
   cancelTakeover = undefined
   reloading = false
   registered = undefined
+  held = undefined
 }

@@ -213,6 +213,23 @@ describe('refreshPhoneBuild', () => {
     expect(page.location.reload).toHaveBeenCalledTimes(1)
   })
 
+  // POD-9211: WebKit, in the first tab after one whose registration was refused.
+  it('hands over with the registration it was given when the browser finds none', async () => {
+    const waiting = worker('installed')
+    const reg = registration({ active: worker('activated'), waiting })
+    const sw = container(worker('activated'), reg)
+    sw.getRegistration.mockResolvedValue(undefined as never)
+    const page = env(sw)
+    await registerPhoneServiceWorker(page)
+    const done = refreshPhoneBuild(page)
+    await vi.waitFor(() => expect(waiting.postMessage).toHaveBeenCalledOnce())
+    sw.controller = waiting
+    sw.dispatch('controllerchange')
+    await done
+    expect(page.location.reload).toHaveBeenCalledOnce()
+    expect(page.location.replace).not.toHaveBeenCalled()
+  })
+
   it('with no replacement, unregisters and navigates to the network entry', async () => {
     const active = worker('activated')
     const reg = registration({ active })
@@ -261,6 +278,32 @@ describe('refreshPhoneBuild', () => {
 })
 
 describe('phone reload route', () => {
+  // POD-9211: on a slow network the handover above ends at the network entry with the new worker
+  // still downloading. Nobody else would ever ask it to take over.
+  it('from the network entry, its worker takes over once installed, without another reload', async () => {
+    const installing = worker('installing')
+    const reg = registration({ active: worker('activated') })
+    reg.installing = installing
+    const sw = container(worker('activated'), reg)
+    const page = env(sw, { fromNetworkEntry: true })
+    await registerPhoneServiceWorker(page)
+    expect(installing.postMessage).not.toHaveBeenCalled()
+    installing.become('installed')
+    expect(installing.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' })
+    sw.dispatch('controllerchange')
+    expect(page.location.reload).not.toHaveBeenCalled()
+    // The next release, taken by another tab, is a takeover like any other.
+    sw.dispatch('controllerchange')
+    expect(page.location.reload).toHaveBeenCalledOnce()
+  })
+
+  it('an ordinary page leaves a new worker waiting', async () => {
+    const waiting = worker('installed')
+    const page = env(container(worker('activated'), registration({ waiting })))
+    await registerPhoneServiceWorker(page)
+    expect(waiting.postMessage).not.toHaveBeenCalled()
+  })
+
   it('restores the original path, query and fragment from the network-only entry', () => {
     const href = freshPhoneBuildUrl(MOBILE_URL)
     const replaceState = vi.fn()

@@ -7,6 +7,11 @@ export function freshPhoneBuildUrl(href: string): string {
   return entry.href
 }
 
+let fromNetworkEntry = false
+
+/** This document came from the server itself, past the browser's saved copy. */
+export const openedFromNetworkEntry = (): boolean => fromNetworkEntry
+
 /** Restore the deep link before Expo Router reads the first URL. */
 export function restorePhoneReloadRoute(
   win: {
@@ -16,6 +21,7 @@ export function restorePhoneReloadRoute(
 ): void {
   const entry = new URL(win.location.href)
   if (entry.pathname !== MOBILE_WEB_RELOAD_PATH) return
+  fromNetworkEntry = true
   let destination = '/mobile'
   try {
     const route = new URL(decodeURIComponent(entry.hash.slice(1)), entry.origin)
