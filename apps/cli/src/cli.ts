@@ -2407,6 +2407,8 @@ export async function main(
         if (started.server.status === 'stopped' && started.daemon.status === 'stopped') throw error
         console.error('podium parent: a step after the boot failed (surviving):', error)
       }
+      const { serveOldAddressWithoutDaemon } = await import('./parent-old-address')
+      await serveOldAddressWithoutDaemon(children)
       // Health-gated unit retirement: only the NEW parent proving healthy may
       // shed leftover units. A failed gate aborts onto the still-armed legacy set.
       // Skip when this parent is not a managed install (foreground tests, desktop).
