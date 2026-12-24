@@ -33,6 +33,7 @@ import type { BlobDeletionTargets } from './modules/files/immediate-blob-deletio
 import { seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import type { JobKindRef } from './modules/jobs/kinds'
 import { scheduleJob } from './modules/jobs/schedule'
+import { USAGE_MEASURE_JOB } from './modules/usage/measure-ref'
 import type { StoreDatabase } from './store'
 import { provisionImportingFeed, provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
@@ -469,7 +470,8 @@ export class WorkspaceLifecycle {
    * THE END OF AN IMPORT (POD-9039): in `id`'s system write, `write` (the importer's last writes),
    * then the `importing` suspension is lifted, the derived level written and `import finished`
    * recorded. After the commit every runner hears the workspace's job wake-up, so the jobs the
-   * import scheduled and the housekeeping seeded run. False when `id` is no longer importing (a
+   * import scheduled and the housekeeping seeded run. A storage count is due at once: the one
+   * seeded when the import began saw few of its files (POD-9213). False when `id` is no longer importing (a
    * repeated finish), and nothing is written.
    */
   async finishImport(
@@ -485,6 +487,12 @@ export class WorkspaceLifecycle {
       await write(queries)
       await this.statements.deleteSuspension(id, 'importing')
       await this.writeDerivedLevel(id, queries)
+      await this.usage.owe(id)
+      await scheduleJob(this.database, USAGE_MEASURE_JOB, {
+        workspaceId: id,
+        key: id,
+        payload: undefined,
+      })
       afterCommit(() => this.database.wakeUps.publishJob(id), 'job wake-up after an import')
       await this.event(id, {
         event: 'import finished',

@@ -110,6 +110,17 @@ const beginGeneration = preparedGlobal((db, t) =>
     .prepare(),
 )
 
+/** `measured_at` while a count is owed that nothing started yet: older than any cadence. */
+export const COUNT_OWED = '1970-01-01T00:00:00.000Z'
+
+const oweCount = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceUsage)
+    .set({ measuredAt: COUNT_OWED })
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
+)
+
 const adjustUsage = preparedGlobal((db, t) =>
   db
     .update(t.workspaceUsage)
@@ -187,7 +198,7 @@ export interface StoredWorkspaceUsage {
   readonly uploadGeneration: number
   /** The generation whose measured charges count. A pass corrects it in place. */
   readonly measuredUploadGeneration: number
-  /** When the last pass started; the row's creation while there was none. */
+  /** When the last pass started; the row's creation while there was none; or {@link COUNT_OWED}. */
   readonly measuredAt: string
 }
 
@@ -201,7 +212,9 @@ export class WorkspaceUsageStatements {
   async current(
     db: WorkspaceDb,
   ): Promise<{ machines: number; storedBytes: number; measuredAt: string | null }> {
-    return (await currentUsage(db).get()) ?? { machines: 0, storedBytes: 0, measuredAt: null }
+    const row = await currentUsage(db).get()
+    if (!row) return { machines: 0, storedBytes: 0, measuredAt: null }
+    return row.measuredAt === COUNT_OWED ? { ...row, measuredAt: null } : row
   }
 
   async read(workspace: WorkspaceId): Promise<StoredWorkspaceUsage | undefined> {
@@ -231,6 +244,12 @@ export class WorkspaceUsageStatements {
     const row = await beginGeneration(this.db).get({ workspace, at: passStartedAt ?? null })
     if (!row) throw new Error('workspace usage row missing before measurement')
     return row
+  }
+
+  /** The files changed outside the accounting: the next run of `usage.measure` may start a pass. */
+  async owe(workspace: WorkspaceId): Promise<void> {
+    await this.ensure(workspace, COUNT_OWED)
+    await oweCount(this.db).run({ workspace })
   }
 
   async reserve(workspace: WorkspaceId, bytes: number): Promise<void> {

@@ -794,7 +794,8 @@ export const IMPLIED_JOB_CASES = {
  */
 export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
   // Seeded by provisioning: `beginImport` calls `seedHousekeepingJobs`, as every new workspace.
-  'usage.measure': 'seeded when the import provisions the workspace (seedHousekeepingJobs)',
+  'usage.measure':
+    'seeded when the import provisions the workspace (seedHousekeepingJobs), and due again when it opens (finishImport)',
   'housekeeping.event-log-prune': 'seeded when the import provisions the workspace',
   'housekeeping.change-log-prune': 'seeded when the import provisions the workspace',
   'housekeeping.maintenance-commands-prune': 'seeded when the import provisions the workspace',

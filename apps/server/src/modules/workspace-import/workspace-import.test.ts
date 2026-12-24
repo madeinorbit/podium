@@ -22,7 +22,11 @@ import { randomBytes } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { MIN_ADMITTED_DAEMON_WIRE_VERSION, type TranscriptProof, UpdateKeyRotation } from '@podium/protocol'
+import {
+  MIN_ADMITTED_DAEMON_WIRE_VERSION,
+  type TranscriptProof,
+  UpdateKeyRotation,
+} from '@podium/protocol'
 import { acceptsUpdateKeyRotation } from '@podium/runtime/update-key-trust'
 import { mintUpdateSigningKey, signUpdateKeyRotation } from '@podium/runtime/update-signing-key'
 import { sealVaultKeyHandover } from '@podium/runtime/vault-key-handover'
@@ -34,6 +38,7 @@ import { SessionStore } from '../../store'
 import { hostedTransactionBudget, PgWriteTimeoutError } from '../../store/executor/pg-driver'
 import { INSTALL_JOB_SCOPE } from '../../store/jobs'
 import { MOVE_ROTATION_KEY, WorkspacePackageStatements } from '../../store/workspace-package'
+import { WorkspaceUsageStatements } from '../../store/workspace-usage'
 import { runJobNow } from '../../test-support/jobs'
 import {
   clonePgTestDatabase,
@@ -44,9 +49,11 @@ import {
 import { useRealMigrationChain } from '../../test-support/pre-migrated-store'
 import { storeSql } from '../../test-support/store-sql'
 import { countRows } from '../../test-support/workspace-package-fill'
+import { bindFileJobStorage } from '../files/job-storage'
 import { jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import { loadServerJobKinds } from '../jobs/server-kinds'
+import { USAGE_MEASURE_JOB } from '../usage/measure-ref'
 import { exportWorkspace } from '../workspace-package/exporter'
 import {
   buildSchemaLevel,
@@ -1003,6 +1010,55 @@ describe('the hosted import', () => {
       }
     })
   }
+
+  it('counts the stored files once the workspace is open, without the spool', async () => {
+    const source = await sourceWorkspace()
+    const hosted = await hostedSide()
+    const { database } = hosted.target
+    bindFileJobStorage(database, hosted.files, { runWriter: async (fn) => await fn() })
+    await send(source, hosted)
+    await hosted.call('POST', 'finish', { moverMemberId: 'm-owner' })
+    const count = async () =>
+      await runJobNow(database, jobKinds, {
+        kind: USAGE_MEASURE_JOB.kind,
+        workspace: TARGET,
+        key: TARGET,
+      })
+    const usage = new WorkspaceUsageStatements(database.queries.db)
+    const job = async () => await database.jobs.get(TARGET, USAGE_MEASURE_JOB.kind, TARGET)
+    const stored = Object.values(FILES).reduce((sum, bytes) => sum + bytes.length, 0)
+    // Just before it opens: a count then sees the spool, and the next is a cadence away.
+    const open = hosted.grants.open.bind(hosted.grants)
+    vi.spyOn(hosted.grants, 'open').mockImplementation(async (grant) => {
+      expect(await objectsOf(hosted.files, TARGET)).toContain('import-spool/manifest.json')
+      expect((await count())?.error).toBeUndefined()
+      expect((await usage.read(TARGET))?.storedBlobBytes).toBe(stored)
+      expect((await job())?.dueAt).toBeGreaterThan(Date.now() + 5 * 3_600_000)
+      return await open(grant)
+    })
+    const late = blobKey('artifacts/i1/a1/late')
+    const finished = hosted.grants.finished.bind(hosted.grants)
+    vi.spyOn(hosted.grants, 'finished').mockImplementation(async (grant, members) => {
+      await hosted.files.forWorkspace(TARGET).put(late, new Uint8Array(5))
+      return await finished(grant, members)
+    })
+    expect((await hosted.runImport())?.error).toBeUndefined()
+    // Open: a count is due now.
+    expect(await job()).toMatchObject({ payloadJson: null })
+    expect((await job())?.dueAt).toBeLessThanOrEqual(Date.now())
+    expect((await database.workspaceLifecycle.usageOf(TARGET)).measuredAt).toBeNull()
+    expect((await count())?.error).toBeUndefined()
+    expect((await usage.read(TARGET))?.storedBlobBytes).toBe(stored + 5)
+    // A repeated finish owes no other.
+    const after = await job()
+    expect(after?.dueAt).toBeGreaterThan(Date.now() + 5 * 3_600_000)
+    await scheduleJob(database, WORKSPACE_IMPORT, {
+      key: TARGET,
+      payload: { workspaceId: TARGET, grantId: 'grant-1' },
+    })
+    await hosted.runImport()
+    expect(await job()).toEqual(after)
+  })
 
   it('resumes an import stopped at a part, and fails a mover who is not an active member', async () => {
     const source = await sourceWorkspace()

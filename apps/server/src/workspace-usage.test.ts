@@ -186,6 +186,25 @@ describe(`workspace usage (${testStoreEngine()})`, () => {
     expect(f.list).toHaveBeenCalledTimes(4)
   })
 
+  it('starts an owed pass after the one in progress', async () => {
+    const f = await fixture()
+    await f.put('artifacts/a', 11)
+    let owed = false
+    f.duringList(async () => {
+      if (owed) return
+      owed = true
+      await f.statements.owe(WS)
+    })
+    await f.runEarly()
+    expect((await f.lifecycle.usageOf(WS)).measuredAt).toBeNull()
+    expect((await f.job())?.dueAt).toBeLessThanOrEqual(Date.now())
+    await f.runEarly()
+    expect(f.list).toHaveBeenCalledTimes(2)
+    expect((await f.lifecycle.usageOf(WS)).measuredAt).toBe(AT)
+    await f.runEarly()
+    expect(f.list).toHaveBeenCalledTimes(2)
+  })
+
   it('schedules no measurement for a deletion or a move', async () => {
     const f = await fixture()
     await f.put('artifacts/a', 11)

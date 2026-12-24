@@ -14,6 +14,10 @@
  * - a release removes a key the listing still saw: the page is listed again, at most
  *   {@link PAGE_REPEATS} times. After that it is applied as it is, which can charge a deleted
  *   file until the next pass, never miss a stored one.
+ *
+ * The end of a workspace import owes a pass (`WorkspaceUsageStatements.owe`): the next one starts
+ * at once, or after the pass in progress. The spool of an import is not the workspace's own
+ * storage and is never charged.
  */
 import { type BlobKey, blobKey } from '@podium/blob-store'
 import { systemWriteQueries, workspaceQueries } from '../../store/executor/sync-drizzle'
@@ -23,6 +27,7 @@ import { systemWrite } from '../../workspace-lifecycle'
 import { fileJobStorage } from '../files/job-storage'
 import type { JobKinds, JobOutcome, JobRunContext } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
+import { SPOOL_ROOT } from '../workspace-import/spool'
 import { USAGE_MEASURE_JOB, USAGE_PRUNE_JOB, type UsageMeasureState } from './measure-ref'
 
 export const DEFAULT_USAGE_MEASURE_HOURS = 6
@@ -50,12 +55,15 @@ export async function runUsageMeasure(
       payload,
       due: { delayMs },
     })
+  /** How long until the pass after the one started at `measuredAt` may start. */
+  const untilNext = (measuredAt: string) =>
+    Math.min(everyMs, Math.max(0, Date.parse(measuredAt) + everyMs - now()))
 
   if (ctx.payload === undefined) {
     const last = await statements.read(workspace)
     if (last && last.uploadGeneration > 0) {
-      const waitMs = Date.parse(last.measuredAt) + everyMs - now()
-      if (waitMs > 0) return { again: { delayMs: Math.min(waitMs, everyMs) } }
+      const delayMs = untilNext(last.measuredAt)
+      if (delayMs > 0) return { again: { delayMs } }
     }
   }
   const usage =
@@ -79,15 +87,16 @@ export async function runUsageMeasure(
       : await statements.begin(workspace)
 
   const after = ctx.payload?.after === undefined ? undefined : blobKey(ctx.payload.after)
-  const entries: { key: BlobKey; size: number }[] = []
+  const listed: { key: BlobKey; size: number }[] = []
   ctx.signal.throwIfAborted()
   const files = fileJobStorage(ctx.database).files.forWorkspace(workspace)
   for await (const entry of files.list(undefined, { after, limit: ctx.maxItems })) {
     ctx.signal.throwIfAborted()
-    entries.push({ key: entry.key, size: entry.size })
-    if (entries.length === ctx.maxItems) break
+    listed.push({ key: entry.key, size: entry.size })
+    if (listed.length === ctx.maxItems) break
   }
-  const through = entries.length === ctx.maxItems ? entries.at(-1)?.key : undefined
+  const through = listed.length === ctx.maxItems ? listed.at(-1)?.key : undefined
+  const entries = listed.filter(({ key }) => !key.startsWith(`${SPOOL_ROOT}/`))
   // Counts may scan a large workspace: keep them outside the short write transaction too.
   const rowBytes =
     through === undefined
@@ -113,7 +122,7 @@ export async function runUsageMeasure(
             return 'more' as const
           }
           await statements.publish(workspace, await charges.totals(workspace, measured), rowBytes)
-          await scheduleMeasure(undefined, everyMs)
+          await scheduleMeasure(undefined, untilNext(locked.measuredAt))
           return 'done' as const
         },
         (outcome) => outcome,
