@@ -75,7 +75,7 @@ describe('SessionStore repos', () => {
     'a real migrated store has applied the migration this build’s schema level names',
     async () => {
       const store = await openTestStore(':memory:')
-      expect(latestAppliedMigration(store.db)).toBe(schemaLevelMigration(buildSchemaLevel()))
+      expect(latestAppliedMigration(store.database.db)).toBe(schemaLevelMigration(buildSchemaLevel()))
       await store.close()
     },
   )
