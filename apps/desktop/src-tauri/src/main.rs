@@ -477,6 +477,19 @@ fn retarget_existing_window(
     if bootstrap::cloud_move::pending_desktop_source().is_some() {
         return Ok(());
     }
+    let target = Url::parse(&bootstrap::webview_http_url(server_url))
+        .map_err(|error| format!("invalid transfer target: {error}"))?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or_else(|| "main window is unavailable".to_string())?;
+    if window
+        .url()
+        .is_ok_and(|current| current.origin() == target.origin())
+    {
+        // The page followed its server by itself: it keeps its place and the sign-in it got there.
+        log::info!("the window is already on the transferred origin");
+        return grant_transfer_remote_capabilities(app, server_url);
+    }
     match retarget_session_cookie(app, source_url, server_url)? {
         true => {
             log::info!("copied the device sign-in cookie in memory for the transferred origin")
@@ -484,14 +497,29 @@ fn retarget_existing_window(
         false => log::info!("no local device sign-in cookie to transfer"),
     }
     grant_transfer_remote_capabilities(app, server_url)?;
-    let target = Url::parse(&bootstrap::webview_http_url(server_url))
-        .map_err(|error| format!("invalid transfer target: {error}"))?;
-    app.get_webview_window("main")
-        .ok_or_else(|| "main window is unavailable".to_string())?
+    window
         .navigate(target)
         .map_err(|error| format!("cannot navigate transferred window: {error}"))?;
     log::info!("existing window retargeted to transferred origin");
     Ok(())
+}
+
+/// The page follows its moved server by navigating itself. Give the address the server went to
+/// the shell's native rights (window controls, links, updates) before that page loads; without
+/// them it could not check for updates until the app was started again (POD-9222).
+fn grant_followed_move(app: &AppHandle, url: &Url) {
+    let Some(server_url) = bootstrap::finished_move_target() else {
+        return;
+    };
+    let moved_here = Url::parse(&bootstrap::webview_http_url(&server_url))
+        .is_ok_and(|target| target.origin() == url.origin());
+    if !moved_here {
+        return;
+    }
+    match grant_transfer_remote_capabilities(app, &server_url) {
+        Ok(()) => log::info!("the page follows its server to {server_url}"),
+        Err(error) => log::error!("{error}"),
+    }
 }
 
 /// How often a LOCAL window re-checks that the server it is loaded from is still there.
@@ -519,9 +547,9 @@ const LOCAL_BUILD_STAMP_REFRESH_POLLS: u32 = 30;
 ///
 /// Two rules keep this from being a footgun:
 ///
-/// - It only ever moves the window between THIS shell's own two documents. The moment the
-///   window is on anything else it stops: a runtime transfer retargets it to a REMOTE origin,
-///   which is not ours to move.
+/// - It moves the window between THIS shell's own two documents, and once to the server's new
+///   address when the server has moved away and the page did not follow by itself. The moment
+///   the window is on anything else it stops: a REMOTE origin is not ours to move.
 /// - The liveness poll is cheap (`/health`), but RETURNING to the served origin requires the
 ///   identity-checked probe, because that is a decision to LOAD a page from that origin.
 fn spawn_local_document_watchdog(
@@ -596,9 +624,17 @@ fn spawn_local_document_watchdog(
                 polls_since_stamp = 0;
                 bootstrap::record_local_build_stamp(port);
             }
-            let Some(target) = watch.observe(showing, healthy) else {
-                continue;
-            };
+            let target = watch.observe(showing, healthy);
+            if watch.ask_for_move() {
+                if let Some(server_url) = bootstrap::finished_move_target() {
+                    log::info!("the local server moved to {server_url}; the window follows it");
+                    match retarget_existing_window(&app, &served, &server_url) {
+                        Ok(()) => return,
+                        Err(error) => log::warn!("the window could not follow: {error}"),
+                    }
+                }
+            }
+            let Some(target) = target else { continue };
             let (url, label) = match target {
                 bootstrap::LocalDocument::Baked => (baked.clone(), "baked dist fallback"),
                 bootstrap::LocalDocument::Served => (served.clone(), "local server"),
@@ -2568,6 +2604,7 @@ fn main() {
                 let handle2 = handle.clone();
                 let _ = handle.run_on_main_thread(move || {
                     let navigation_app = handle2.clone();
+                    let hosts_server = wait_local_port.is_some();
                     let navigation_notice = navigation_notice_open.clone();
                     let window_builder = WebviewWindowBuilder::new(&handle2, "main", resolved_url)
                         .title("Podium ADE")
@@ -2580,6 +2617,9 @@ fn main() {
                         // too; the validator admits only its local about:blank/srcdoc forms.
                         .on_navigation(move |url| {
                             let Err(error) = bootstrap::validate_desktop_navigation(url) else {
+                                if hosts_server {
+                                    grant_followed_move(&navigation_app, url);
+                                }
                                 return true;
                             };
                             log::error!(

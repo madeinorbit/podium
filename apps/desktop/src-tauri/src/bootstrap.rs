@@ -834,6 +834,16 @@ pub fn backend_exit_decision(initial_action: &LaunchAction) -> BackendExitDecisi
     classify_backend_exit(initial_action, &config, journal.as_deref())
 }
 
+/// Where this computer's server went, once its move is finished. The backend's parent outlives a
+/// move, because it keeps the daemon running: a shell that asks only when the backend exits never
+/// learns of a move that went well (POD-9222).
+pub fn finished_move_target() -> Option<String> {
+    match backend_exit_decision(&LaunchAction::LocalAllInOne) {
+        BackendExitDecision::Retarget { server_url, .. } => Some(server_url),
+        _ => None,
+    }
+}
+
 /// This device's supervisor-owned machine identity, if any — lets
 /// the web UI mark "this machine" in the
 /// machines list and skip the standalone hosting card for already-paired devices.
@@ -1465,7 +1475,17 @@ pub struct ServedOriginWatch {
     ok_streak: u32,
 }
 
+/// How often, in failed probes, a window whose server is gone asks whether the server moved. A
+/// signed-in page follows its server within a second or two and keeps its place; this is for the
+/// window nobody is signed in to, so it comes later than that.
+pub const MOVED_SERVER_PROBES: u32 = 5;
+
 impl ServedOriginWatch {
+    /// Whether this failed probe is one at which to look for a finished move.
+    pub fn ask_for_move(&self) -> bool {
+        self.fail_streak > 0 && self.fail_streak % MOVED_SERVER_PROBES == 0
+    }
+
     /// Feed one probe result for the document currently shown. Returns the document to
     /// navigate to, or `None` to stay put.
     pub fn observe(&mut self, showing: LocalDocument, healthy: bool) -> Option<LocalDocument> {
@@ -2323,6 +2343,23 @@ mod tests {
     }
 
     #[test]
+    fn served_watch_asks_for_a_finished_move_long_before_it_falls_back() {
+        for showing in [LocalDocument::Served, LocalDocument::Baked] {
+            let mut watch = ServedOriginWatch::default();
+            assert!(!watch.ask_for_move());
+            let asked: Vec<u32> = (1..=2 * MOVED_SERVER_PROBES)
+                .filter(|_| {
+                    assert_eq!(watch.observe(showing, false), None);
+                    watch.ask_for_move()
+                })
+                .collect();
+            assert_eq!(asked, [MOVED_SERVER_PROBES, 2 * MOVED_SERVER_PROBES]);
+            watch.observe(showing, true);
+            assert!(!watch.ask_for_move(), "a server that answers has not moved");
+        }
+    }
+
+    #[test]
     fn served_watch_falls_back_only_after_a_sustained_outage() {
         let mut watch = ServedOriginWatch::default();
         for _ in 0..(SERVED_FALLBACK_STREAK - 1) {
@@ -2959,6 +2996,39 @@ mod tests {
                 );
             },
         );
+    }
+
+    /// The address is known while the backend still runs, and only once the move is finished.
+    #[test]
+    fn a_finished_move_names_its_target_without_a_backend_exit() {
+        for (name, config, state, expected) in [
+            (
+                "moved",
+                r#"{"mode":"daemon","serverUrl":"wss://new.example"}"#,
+                "committed",
+                Some("wss://new.example".to_string()),
+            ),
+            (
+                "moving",
+                r#"{"mode":"daemon","serverUrl":"wss://new.example"}"#,
+                "committing",
+                None,
+            ),
+            ("still-host", r#"{"mode":"all-in-one"}"#, "aborted", None),
+        ] {
+            with_state_dir(&format!("finished-move-{name}"), Some(config), || {
+                assert_eq!(finished_move_target(), None, "{name}: no journal");
+                let dir = PathBuf::from(std::env::var("PODIUM_STATE_DIR").unwrap())
+                    .join(".server-transfer");
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(
+                    dir.join("journal.json"),
+                    transfer_marker(state, "https://new.example"),
+                )
+                .unwrap();
+                assert_eq!(finished_move_target(), expected, "{name}");
+            });
+        }
     }
 
     #[test]
