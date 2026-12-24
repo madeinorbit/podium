@@ -35,6 +35,7 @@
       "import": "./dist/server-locate.js"
     },
     "./server-locate-vectors": "./src/server-locate.vectors.json",
+    "./server-transfer-journal-vectors": "./src/server-transfer-journal.vectors.json",
     "./update-refusal": {
       "@podium/source": "./src/update/refusal.ts",
       "types": "./dist/update/refusal.d.ts",

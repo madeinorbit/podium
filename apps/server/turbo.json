@@ -3477,6 +3477,7 @@
       "inputs": [
         "$TURBO_ROOT$/apps/cli/src/**",
         "$TURBO_ROOT$/apps/daemon/src/**",
+        "$TURBO_ROOT$/apps/desktop/src/**",
         "$TURBO_ROOT$/packages/blob-store/src/**",
         "$TURBO_ROOT$/packages/client-core/src/**",
         "$TURBO_ROOT$/packages/commands/src/**",
@@ -4333,6 +4334,7 @@
         "src/modules/server-transfer/hosted-grant.ts",
         "src/modules/server-transfer/hosted-target.ts",
         "src/modules/server-transfer/journal.ts",
+        "src/modules/server-transfer/journal.vectors.test.ts",
         "src/modules/server-transfer/legs.ts",
         "src/modules/server-transfer/lifecycle.ts",
         "src/modules/server-transfer/lock.ts",

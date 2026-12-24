@@ -13,6 +13,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import journalVectors from '@podium/protocol/server-transfer-journal-vectors'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   type DesktopPayloadStartupRequest,
@@ -488,18 +489,29 @@ describe('cold-start bundled payload source', () => {
     expect(await run()).toMatchObject({ outcome: 'preserved' })
   })
 
-  it.each([
-    'preparing',
-    'staged',
-    'commit-uncertain',
-    'committing',
-  ])('defers unfinished transfer %s', async (state) => {
+  // The vectors are written by the server's own journal class, for both kinds of move.
+  const journals = Object.entries(journalVectors).flatMap(([target, states]) =>
+    Object.entries(states).map(([name, entry]) => ({ target, name, entry })),
+  )
+  const atRest = new Set(['committed', 'committed, cleanup pending', 'aborted'])
+
+  it.each(
+    journals.filter(({ name }) => !atRest.has(name)),
+  )('defers a move to a $target that is $name', async ({ entry }) => {
     const { request, run } = fixture()
-    write(
-      join(request.stateDir, '.server-transfer/journal.json'),
-      JSON.stringify({ formatVersion: 1, state }),
-    )
-    expect(await run()).toMatchObject({ outcome: 'deferred' })
+    write(join(request.stateDir, '.server-transfer/journal.json'), JSON.stringify(entry))
+    expect(await run()).toMatchObject({
+      outcome: 'deferred',
+      reason: expect.stringMatching(/^server transfer (recovery|cleanup) has priority$/),
+    })
+  })
+
+  it.each(
+    journals.filter(({ name }) => atRest.has(name)),
+  )('installs the bundled runtime after a move to a $target that is $name', async ({ entry }) => {
+    const { request, run } = fixture()
+    write(join(request.stateDir, '.server-transfer/journal.json'), JSON.stringify(entry))
+    expect(await run()).toMatchObject({ outcome: 'replaced' })
   })
 
   it('defers target promotion until acknowledgment and preserves schema failures', async () => {

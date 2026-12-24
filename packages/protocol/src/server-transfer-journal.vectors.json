@@ -1,0 +1,668 @@
+{
+  "machine": {
+    "preparing": {
+      "formatVersion": 2,
+      "state": "preparing",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "staged": {
+      "formatVersion": 2,
+      "state": "staged",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "validated": {
+      "formatVersion": 2,
+      "state": "validated",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "fence-pending": {
+      "formatVersion": 2,
+      "state": "fence-pending",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "source-fenced": {
+      "formatVersion": 2,
+      "state": "source-fenced",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "committing": {
+      "formatVersion": 2,
+      "state": "committing",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "commit-uncertain": {
+      "formatVersion": 2,
+      "state": "commit-uncertain",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "commit-uncertain",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "error": {
+        "code": "commit-uncertain",
+        "message": "the answer was lost"
+      }
+    },
+    "committed": {
+      "formatVersion": 2,
+      "state": "committed",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "switching",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": true,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "committed, cleanup pending": {
+      "formatVersion": 2,
+      "state": "committed",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "switching",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": true,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "cleanup": {
+        "result": "pending",
+        "detail": "target acknowledgement was not confirmed"
+      }
+    },
+    "aborted, cleanup pending": {
+      "formatVersion": 2,
+      "state": "aborted",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "aborted",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "error": {
+        "code": "canceled",
+        "message": "canceled"
+      },
+      "cleanup": {
+        "result": "pending",
+        "detail": "offline"
+      }
+    },
+    "aborted": {
+      "formatVersion": 2,
+      "state": "aborted",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "aborted",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "targetMachineId": "machine-2",
+        "publicUrl": "https://new.example:55555",
+        "bindHost": "0.0.0.0",
+        "port": 55555,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "error": {
+        "code": "canceled",
+        "message": "canceled"
+      },
+      "cleanup": {
+        "result": "cleaned"
+      }
+    }
+  },
+  "cloud": {
+    "preparing": {
+      "formatVersion": 2,
+      "state": "preparing",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "staged": {
+      "formatVersion": 2,
+      "state": "staged",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "validated": {
+      "formatVersion": 2,
+      "state": "validated",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "fence-pending": {
+      "formatVersion": 2,
+      "state": "fence-pending",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "source-fenced": {
+      "formatVersion": 2,
+      "state": "source-fenced",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "committing": {
+      "formatVersion": 2,
+      "state": "committing",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "preparing",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "commit-uncertain": {
+      "formatVersion": 2,
+      "state": "commit-uncertain",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "commit-uncertain",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "error": {
+        "code": "commit-uncertain",
+        "message": "the answer was lost"
+      }
+    },
+    "committed": {
+      "formatVersion": 2,
+      "state": "committed",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "switching",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": true,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z"
+    },
+    "committed, cleanup pending": {
+      "formatVersion": 2,
+      "state": "committed",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "switching",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": true,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "cleanup": {
+        "result": "pending",
+        "detail": "target acknowledgement was not confirmed"
+      }
+    },
+    "aborted, cleanup pending": {
+      "formatVersion": 2,
+      "state": "aborted",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "aborted",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "error": {
+        "code": "canceled",
+        "message": "canceled"
+      },
+      "cleanup": {
+        "result": "pending",
+        "detail": "offline"
+      }
+    },
+    "aborted": {
+      "formatVersion": 2,
+      "state": "aborted",
+      "record": {
+        "operationId": "operation-1",
+        "phase": "aborted",
+        "bytesCopied": 0,
+        "totalBytes": 0,
+        "transferId": "11111111-1111-4111-8111-111111111111",
+        "publicUrl": "https://api.cloud.example",
+        "bindHost": "0.0.0.0",
+        "port": 443,
+        "sourceMachineId": "machine-1",
+        "sourceInstanceId": "instance-1",
+        "packageDir": "/state/.server-transfer/snapshots/operation-1",
+        "manifest": null,
+        "idempotencyKey": "key-1",
+        "targetProof": false,
+        "sourceConnected": false,
+        "hosted": {
+          "kind": "hosted",
+          "origin": "https://api.cloud.example",
+          "appUrl": "https://app.cloud.example",
+          "grantSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "moverMemberId": "member-1",
+          "workspaceId": "workspace-1",
+          "slug": "example"
+        }
+      },
+      "createdAt": "2026-01-02T03:04:05.000Z",
+      "updatedAt": "2026-01-02T03:04:05.000Z",
+      "error": {
+        "code": "canceled",
+        "message": "canceled"
+      },
+      "cleanup": {
+        "result": "cleaned"
+      }
+    }
+  }
+}

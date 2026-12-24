@@ -2857,27 +2857,83 @@ mod tests {
         assert!(session_cookie_for_target("secret-test-value", "not a URL").is_err());
     }
 
+    /// The journal as the server's own class writes it; the server's test keeps the file current
+    /// (`apps/server/src/modules/server-transfer/journal.vectors.test.ts`).
+    fn journal_vectors() -> serde_json::Value {
+        serde_json::from_str(include_str!(
+            "../../../../packages/protocol/src/server-transfer-journal.vectors.json"
+        ))
+        .unwrap()
+    }
+
+    const VECTOR_TRANSFER_ID: &str = "11111111-1111-4111-8111-111111111111";
+
     fn transfer_marker(state: &str, public_url: &str) -> String {
-        serde_json::json!({
-            "formatVersion": 1,
-            "state": state,
-            "record": {
-                "transferId": "transfer-1",
-                "targetMachineId": "machine-2",
-                "publicUrl": public_url
-            }
-        })
-        .to_string()
+        let mut entry = journal_vectors()["machine"][state].clone();
+        assert!(entry.is_object(), "the server writes no journal in state {state}");
+        entry["record"]["publicUrl"] = public_url.into();
+        entry.to_string()
     }
 
     #[test]
     fn transfer_marker_parser_accepts_the_coordinator_journal_shape() {
         let marker = parse_transfer_marker(&transfer_marker("committed", "https://new.example"))
             .expect("stable coordinator journal should parse");
-        assert_eq!(marker.version, 1);
         assert_eq!(marker.state, "committed");
-        assert_eq!(marker.transfer_id, "transfer-1");
+        assert_eq!(marker.transfer_id, VECTOR_TRANSFER_ID);
         assert_eq!(marker.public_url, "https://new.example");
+    }
+
+    /// Every journal the server writes, for both kinds of move, on a computer whose config the
+    /// move has already changed and on one whose config still names it the host.
+    #[test]
+    fn every_journal_the_server_writes_has_a_decision() {
+        for (target, states) in journal_vectors().as_object().unwrap() {
+            for (name, entry) in states.as_object().unwrap() {
+                let state = entry["state"].as_str().unwrap();
+                let public_url = entry["record"]["publicUrl"].as_str().unwrap();
+                let server_url = public_url.replacen("https://", "wss://", 1);
+                let journal = entry.to_string();
+                let moved = classify_backend_exit(
+                    &LaunchAction::LocalAllInOne,
+                    &DesktopConfig {
+                        mode: Some("daemon".to_string()),
+                        server_url: Some(server_url.clone()),
+                        ..DesktopConfig::default()
+                    },
+                    Some(&journal),
+                );
+                if state == "committed" {
+                    assert_eq!(
+                        moved,
+                        BackendExitDecision::Retarget {
+                            transfer_id: VECTOR_TRANSFER_ID.to_string(),
+                            server_url,
+                        },
+                        "{target}: {name}"
+                    );
+                } else {
+                    assert!(
+                        matches!(moved, BackendExitDecision::Hold { .. }),
+                        "{target}: {name}: {moved:?}"
+                    );
+                }
+                let still_host = classify_backend_exit(
+                    &LaunchAction::LocalAllInOne,
+                    &DesktopConfig::default(),
+                    Some(&journal),
+                );
+                let writable = matches!(
+                    state,
+                    "preparing" | "staged" | "validated" | "fence-pending" | "aborted"
+                );
+                assert_eq!(
+                    still_host == BackendExitDecision::Respawn,
+                    writable,
+                    "{target}: {name}: {still_host:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -2897,7 +2953,7 @@ mod tests {
                 assert_eq!(
                     backend_exit_decision(&LaunchAction::LocalAllInOne),
                     BackendExitDecision::Retarget {
-                        transfer_id: "transfer-1".to_string(),
+                        transfer_id: VECTOR_TRANSFER_ID.to_string(),
                         server_url: "wss://new.example:55555".to_string(),
                     }
                 );
@@ -2947,7 +3003,7 @@ mod tests {
     #[test]
     fn unchanged_local_role_respawns_for_safe_transfer_markers() {
         let config = DesktopConfig::default();
-        for state in ["preparing", "staged", "validated", "aborted"] {
+        for state in ["preparing", "staged", "validated", "fence-pending", "aborted"] {
             assert_eq!(
                 classify_backend_exit(
                     &LaunchAction::LocalAllInOne,
@@ -2973,7 +3029,7 @@ mod tests {
                 Some(&transfer_marker("committed", "https://new.example:55555")),
             ),
             BackendExitDecision::Retarget {
-                transfer_id: "transfer-1".to_string(),
+                transfer_id: VECTOR_TRANSFER_ID.to_string(),
                 server_url: "wss://new.example:55555".to_string(),
             }
         );
