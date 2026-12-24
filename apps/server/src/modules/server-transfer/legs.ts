@@ -389,10 +389,17 @@ export function serverMoveLegs(deps: ServerMoveLegsDeps): ServerMoveLegs {
       }))
       if (answer.kind !== 'answered') return unanswered(answer, 'idle')
       const reply = answer.reply
-      if (!reply.ok) return failure(reply, 'target-rejected', 'target status failed')
+      // Asked about one move, a stage left halfway through its promotion is an answer.
+      const interrupted =
+        input.transferId !== undefined &&
+        reply.state === 'promoting' &&
+        reply.manifestDigest !== undefined
+      if (!reply.ok && !interrupted)
+        return failure(reply, 'target-rejected', 'target status failed')
       return {
         ok: true,
         state:
+          reply.state === 'promoting' ||
           reply.state === 'promoted' ||
           reply.state === 'prepared' ||
           reply.state === 'staging' ||

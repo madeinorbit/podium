@@ -749,6 +749,34 @@ describe('ParentProcess', () => {
     expect(finalized).toEqual(['2.0.0'])
   })
 
+  // POD-9212: it stays linked to the server that moves here, which has to finish the move. Demanding
+  // it on the new server failed every start until then, and systemd stopped the service each time.
+  it.each([false, true])('a daemon of its own: %s; a start waits for it on this server only then', async (daemonLocal) => {
+    const clock = fakeClock()
+    const notifications: string[] = []
+    let nextPid = 170
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        installBinary: '/opt/podium/podium',
+        env: { PODIUM_APP_VERSION: '2.0.0' },
+        daemonLocal,
+        spawn: ((_cmd, args, options) =>
+          channelChild(nextPid++, args, options) as unknown as ReturnType<SpawnChildFn>) as SpawnChildFn,
+        probeHealth: async () => ({ ...healthy('2.0.0'), daemonConnected: false }),
+        notify: (state) => notifications.push(state),
+        sleep: async (ms) => clock.advance(ms),
+        now: clock.now,
+        exit: () => {},
+      }),
+    )
+
+    await parent.start()
+
+    expect(parent.isBootHealthy()).toBe(!daemonLocal)
+    expect(notifications.includes('READY=1')).toBe(!daemonLocal)
+  })
+
   it('states the loop profile level to every child, over a stale inherited one', async () => {
     // The parent resolves the level once and says it (loop profile levels
     // design §3.3). Its own environment can still hold the boolean flag this

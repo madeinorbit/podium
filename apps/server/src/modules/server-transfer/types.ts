@@ -400,6 +400,8 @@ export interface ServerTransferRpc {
         | 'staging'
         | 'importing'
         | 'validated'
+        /** The target stopped halfway through its promotion, which can be run again. */
+        | 'promoting'
         | 'promoted'
         | 'aborted'
         | 'uncertain'

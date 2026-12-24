@@ -139,6 +139,8 @@ let candidateListener: { transferId: string; server: HttpServer } | undefined
 let importRun:
   | { transferId: string; done: Promise<void>; settled: boolean; aborted: boolean }
   | undefined
+/** The promotion running in this process. */
+let promotionRun: { transferId: string; done: Promise<void> } | undefined
 /** The package's parts, read once from its manifest per transfer. */
 let partsCache: { transferId: string; parts: PackagePart[] } | undefined
 
@@ -1083,7 +1085,33 @@ function exactServingProof(
     fail('identity-mismatch', 'serving callback proof does not match the promoted transfer')
 }
 
+/**
+ * One promotion of a transfer at a time. A source that lost the answer asks again, and a daemon
+ * that crashed in between has to run it again (POD-9212); one that still runs is waited for, and
+ * the second request then reads what it did.
+ */
 async function promote(
+  ctx: DaemonContext,
+  msg: Extract<ControlMessage, { type: 'serverTransferPromoteRequest' }>,
+): Promise<ServerTransferResultMessage> {
+  while (promotionRun?.transferId === msg.transferId) await promotionRun.done
+  const answer = runPromotion(ctx, msg)
+  const run = {
+    transferId: msg.transferId,
+    done: answer.then(
+      () => {},
+      () => {},
+    ),
+  }
+  promotionRun = run
+  try {
+    return await answer
+  } finally {
+    if (promotionRun === run) promotionRun = undefined
+  }
+}
+
+async function runPromotion(
   ctx: DaemonContext,
   msg: Extract<ControlMessage, { type: 'serverTransferPromoteRequest' }>,
 ): Promise<ServerTransferResultMessage> {
@@ -1168,6 +1196,8 @@ async function promote(
     await crashPoint(ctx, 'after-install-before-config')
 
     await stopCandidateListener(msg.transferId)
+    // A daemon that started again since the prepare serves the old address's notice on this port.
+    await pauseMovedNotice()
     await persistTargetConfig(msg.transferId, checked.normalized, msg.bindHost, msg.port)
     await crashPoint(ctx, 'after-config-before-health')
 

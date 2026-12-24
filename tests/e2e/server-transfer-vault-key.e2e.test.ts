@@ -42,6 +42,7 @@ import { fileKeyProvider, readWrappedDataKey } from '@podium/runtime/vault-key'
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import type { DaemonContext } from '../../apps/daemon/src/control/context'
 import { serverEndpointHandlers } from '../../apps/daemon/src/control/server-endpoint'
+import type { ServerTransferCrashPoint } from '../../apps/daemon/src/server-transfer'
 import { sealCredentialSecret, withSecret } from '../../apps/server/src/modules/credentials/vault'
 import { TransferJournal } from '../../apps/server/src/modules/server-transfer/journal'
 import { serverMoveLegs } from '../../apps/server/src/modules/server-transfer/legs'
@@ -131,11 +132,14 @@ function inProcessLinks(
   options: {
     /** This machine's first commit answer is lost, and it stays on the link until released. */
     loseCommitAnswerOf?: string
+    /** The target's process dies here, once, while it becomes the server. */
+    crashTargetAt?: ServerTransferCrashPoint
   } = {},
 ) {
+  let targetCrashed = false
   let lostCommitAnswer = false
   let heldActivation: (() => void) | undefined
-  const linked = new Set([TARGET, ...OTHERS])
+  const linked = new Set([SOURCE, TARGET, ...OTHERS])
   const daemons = new Map<string, EndpointDaemon>(
     OTHERS.map((id) => [
       id,
@@ -204,6 +208,11 @@ function inProcessLinks(
     importServerMove,
     restartAfterTransfer: async (expected: unknown) => expected,
     retireAfterTransfer: () => {},
+    serverTransferCrashPoint: (point: ServerTransferCrashPoint) => {
+      if (targetCrashed || point !== options.crashTargetAt) return
+      targetCrashed = true
+      throw new Error(`the target died at ${point}`)
+    },
     send: (reply: DaemonMessage) => answer(TARGET, reply),
   } as unknown as DaemonContext
   const legs = serverMoveLegs({
@@ -315,6 +324,7 @@ function serviceFor(source: SessionStore, links: ReturnType<typeof inProcessLink
   const target = () => ({
     exists: true,
     online: true,
+    runsDaemon: true,
     capable: true,
     linkedHere: true,
     vaultKeyHandover: true,
@@ -576,6 +586,46 @@ describe('server transfer moves the vault key', () => {
     expectOthersOnTheNewServer(outcome.daemons)
     await source.close()
   }, 120_000)
+})
+
+/**
+ * THE TARGET DIES WHILE IT BECOMES THE SERVER (POD-9212). Its stage can no longer be dropped, so
+ * the one way on is to run its promotion again: the check of the new server does that.
+ */
+describe('a server move whose target crashes during its promotion', () => {
+  for (const point of [
+    'after-promoting-journal',
+    'after-install-before-journal',
+    'after-install-before-config',
+    'after-config-before-health',
+    'after-health-before-proof',
+  ] as const) {
+    it(`at ${point}: the check of the new server finishes the move`, async () => {
+      useFreshMachines()
+      const { source } = await openSource()
+      const { serverTransferHandlers } = await import('../../apps/daemon/src/server-transfer')
+      const links = inProcessLinks(serverTransferHandlers, { crashTargetAt: point })
+      const service = serviceFor(source, links)
+      expect(await service.transfer(MOVE_INPUT, { reauthorize: () => {} })).toMatchObject({
+        ok: false,
+        state: 'commit-uncertain',
+      })
+      await expect(service.recover()).resolves.toEqual({ outcome: 'resolved-committed' })
+      expectOthersOnTheNewServer(links.daemons)
+      await source.close()
+      const target = await SessionStore.open(
+        join(targetRoot, 'podium.db'),
+        { id: TARGET },
+        { vaultKeyFile: targetKeyPath },
+      )
+      try {
+        expect((await target.machines.getMachine(TARGET))?.serviceAssignment?.server).toBe(true)
+        expect((await target.machines.getMachine(SOURCE))?.serviceAssignment?.server).toBe(false)
+      } finally {
+        await target.close()
+      }
+    }, 120_000)
+  }
 })
 
 /** The target's move stages still on disk (each a folder named by its transfer id). */

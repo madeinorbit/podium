@@ -702,9 +702,11 @@ export function machineTarget(deps: MachineTargetDeps, input: MachineTargetInput
           status.ok &&
           status.transferId === record.transferId &&
           status.manifestDigest === record.manifest.digest
+        // `promoting`: the target stopped halfway. Each step of its promotion can be run again, and
+        // nothing else ends the move: the target can no longer drop it (POD-9212).
         if (
           ours &&
-          status.state === 'validated' &&
+          (status.state === 'validated' || status.state === 'promoting') &&
           status.publicUrl === record.publicUrl &&
           status.port === record.port &&
           vaultCheckHolds(expectedVaultCheck(record.transferId), status.vaultCheck)

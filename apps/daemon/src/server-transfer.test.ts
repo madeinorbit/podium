@@ -473,6 +473,28 @@ describe('server move target daemon (POD-9043)', () => {
       expect(loadConfig().serverMovedTo).toBeUndefined()
       expect(await answering()).toBe('nobody')
     })
+
+    it('a daemon that crashed and started again gives the address up when it promotes', async () => {
+      // As after the crash: no candidate listener in this process, and the notice answers.
+      vi.stubEnv('VITEST', 'true')
+      const { transferId, manifestDigest } = await staged()
+      await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+        serverTransferCrashPoint: (point) => {
+          if (point === 'after-install-before-config') throw new Error('crash')
+        },
+      })
+      expect(await answering()).toBe('notice')
+      let atRestart: string | undefined
+      expect(
+        await invoke('serverTransferPromoteRequest', promoteInput(transferId, manifestDigest), {
+          restartAfterTransfer: async (expected) => {
+            atRestart = await answering()
+            return expected
+          },
+        }),
+      ).toMatchObject({ ok: true, state: 'promoted' })
+      expect(atRestart).toBe('nobody')
+    })
   })
 
   describe('the stream', () => {
@@ -919,6 +941,37 @@ describe('server move target daemon (POD-9043)', () => {
         state: 'promoted',
         servingProof: { health: 'serving' },
       })
+    })
+
+    it('a promote asked again while the first one runs waits for it, and starts nothing twice', async () => {
+      const { transferId, manifestDigest } = await staged()
+      await liveOriginals()
+      let served = 0
+      let serve!: () => void
+      const serving = new Promise<void>((resolve) => {
+        serve = resolve
+      })
+      const options = {
+        restartAfterTransfer: async (expected: ServerTransferServingProof) => {
+          served += 1
+          await serving
+          return expected
+        },
+      }
+      const input = promoteInput(transferId, manifestDigest)
+      const first = invoke('serverTransferPromoteRequest', input, options)
+      await vi.waitFor(() => expect(served).toBe(1))
+      const second = invoke(
+        'serverTransferPromoteRequest',
+        { ...input, requestId: 'promote-meanwhile' },
+        options,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      expect(served).toBe(1)
+      serve()
+      expect(await first).toMatchObject({ ok: true, state: 'promoted', idempotent: false })
+      expect(await second).toMatchObject({ ok: true, state: 'promoted', idempotent: true })
+      expect(served).toBe(1)
     })
 
     it('a promote with another idempotency key or endpoint is refused', async () => {

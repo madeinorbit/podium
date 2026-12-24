@@ -1768,7 +1768,9 @@ export class ParentProcess {
     const probe = await this.deps.probeHealth(server.port)
     const daemon = await this.deps.probeDaemonHealth(own.stack.daemon)
     return {
-      healthy: isHandoverHealthy(own, probe, { requiresDaemon: true }),
+      // A target that restarted before its move was finished keeps its daemon on the old server,
+      // which has yet to finish it (POD-9212): that daemon never connects here.
+      healthy: isHandoverHealthy(own, probe, { requiresDaemon: this.daemonLocal }),
       detail: {
         proved: own.stack,
         port: server.port,
