@@ -212,6 +212,21 @@ type ImportState = z.infer<typeof ImportState>
 
 const decoder = new TextDecoder()
 
+/** Files stored at the same time, and the bytes after which no further one starts. */
+const FILES_AHEAD = 16
+const BYTES_AHEAD = 64 * 1024 * 1024
+
+type FileEntry = Extract<PartEntry, { kind: 'file' }>
+interface FileParts {
+  readonly first: FileEntry
+  readonly chunks: readonly FileEntry[]
+  readonly fileClass: FileClass
+}
+interface StoredFile {
+  readonly parts: FileParts
+  readonly stored: Promise<number>
+}
+
 /** Read and check a package's manifest; its digest. */
 export async function readManifest(
   reader: PackageReader,
@@ -379,6 +394,8 @@ class Import {
   private sealing: ResealContext | undefined
   rows = 0
   bytes = 0
+  /** The files being stored now, by the index of their first part ({@link storeAhead}). */
+  private readonly ahead = new Map<number, StoredFile>()
 
   constructor(
     readonly options: ImportOptions,
@@ -554,12 +571,18 @@ class Import {
   async parts(state: ImportState): Promise<ImportState> {
     let current = state
     const parts = this.manifest.parts
-    while (current.nextPart < parts.length) {
-      const entry = parts[current.nextPart] as PartEntry
-      this.report('parts', entry.index)
-      current =
-        entry.kind === 'rows' ? await this.rowsPart(current, entry) : await this.filePart(current)
-      this.options.hooks?.afterPart?.(entry.index)
+    try {
+      while (current.nextPart < parts.length) {
+        const entry = parts[current.nextPart] as PartEntry
+        this.report('parts', entry.index)
+        current =
+          entry.kind === 'rows' ? await this.rowsPart(current, entry) : await this.filePart(current)
+        this.options.hooks?.afterPart?.(entry.index)
+      }
+    } finally {
+      // No put may outlive this step: an abort lists and deletes the files next.
+      await Promise.allSettled([...this.ahead.values()].map((file) => file.stored))
+      this.ahead.clear()
     }
     return current
   }
@@ -786,14 +809,14 @@ class Import {
     return applied
   }
 
-  /** One file (its parts from `state.nextPart`), streamed to storage, then the progress row. */
-  private async filePart(state: ImportState): Promise<ImportState> {
+  /** The file whose first part is at `index`: its parts, checked against the class table. */
+  private fileAt(index: number): FileParts {
     const parts = this.manifest.parts
-    const first = parts[state.nextPart] as Extract<PartEntry, { kind: 'file' }>
+    const first = parts[index] as FileEntry
     if (first.offset !== 0) {
       throw new WorkspacePackageRefusal('format', `part ${first.index} starts in a file's middle`)
     }
-    const chunks: Extract<PartEntry, { kind: 'file' }>[] = []
+    const chunks: FileEntry[] = []
     for (let i = first.index; i < parts.length; i++) {
       const part = parts[i]
       if (part?.kind !== 'file' || part.key !== first.key || (i > first.index && part.offset === 0))
@@ -801,12 +824,17 @@ class Import {
       chunks.push(part)
     }
     const fileClass = fileClassOf(first.key)
-    if (fileClass !== first.class) {
+    if (fileClass === undefined || fileClass !== first.class) {
       throw new WorkspacePackageRefusal(
         'unknown-file',
         `${first.key} is not of class ${first.class}`,
       )
     }
+    return { first, chunks, fileClass }
+  }
+
+  /** Stream one file to storage, every part and the whole file verified. Its size. */
+  private async storeFile({ first, chunks }: FileParts): Promise<number> {
     const reader = this.options.reader
     const whole = createHash('sha256')
     let at = 0
@@ -842,6 +870,40 @@ class Import {
     })
     // OUTSIDE any transaction: storage is never called inside one.
     await this.options.files.put(blobKey(first.key), body)
+    return written
+  }
+
+  /**
+   * Start storing the files from part `index` on, a few at a time: with storage a round trip
+   * away, one file after another made a workspace of 80,000 small files wait for hours. The
+   * progress rows still move in order, so a crash puts at most these files again.
+   */
+  private storeAhead(index: number): void {
+    let at = index
+    let bytes = 0
+    for (let files = 0; files < FILES_AHEAD && bytes < BYTES_AHEAD; files++) {
+      if (this.manifest.parts[at]?.kind !== 'file') return
+      let file = this.ahead.get(at)
+      if (file === undefined) {
+        const parts = this.fileAt(at)
+        const stored = this.storeFile(parts)
+        // Its own turn throws it; until then a refusal must not count as unhandled.
+        stored.catch(() => {})
+        file = { parts, stored }
+        this.ahead.set(at, file)
+      }
+      bytes += file.parts.first.size
+      at = (file.parts.chunks.at(-1) as FileEntry).index + 1
+    }
+  }
+
+  /** One file (its parts from `state.nextPart`), streamed to storage, then the progress row. */
+  private async filePart(state: ImportState): Promise<ImportState> {
+    this.storeAhead(state.nextPart)
+    const { parts, stored } = this.ahead.get(state.nextPart) as StoredFile
+    const { first, chunks, fileClass } = parts
+    const written = await stored
+    this.ahead.delete(state.nextPart)
     this.bytes += written
     const last = chunks.at(-1) as PartEntry
     const advanced: ImportState = structuredClone(state)

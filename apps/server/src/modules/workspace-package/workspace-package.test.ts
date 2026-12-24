@@ -990,6 +990,54 @@ describe('a killed import', () => {
   })
 })
 
+describe('files are stored several at a time', () => {
+  it('overlaps the puts, and a refused one leaves none running', async () => {
+    const ws = asWorkspaceId('ws_src')
+    const source = await filledSource(engine, ws)
+    const vaultKey = (await source.store.database.workspace(ws)).vault.exportDataKey()
+    const exported = await exportOf(source.store, ws, source.files)
+    const slowed = (failAt?: number) => {
+      const store = new MemoryBlobStorage().forWorkspace(ws)
+      const seen = { running: 0, most: 0, puts: 0 }
+      const files = new Proxy(store, {
+        get(target, name) {
+          if (name !== 'put') {
+            const value = Reflect.get(target, name)
+            return typeof value === 'function' ? value.bind(target) : value
+          }
+          return async (...args: Parameters<typeof store.put>) => {
+            const turn = ++seen.puts
+            seen.most = Math.max(seen.most, ++seen.running)
+            try {
+              await new Promise((resolve) => setTimeout(resolve, 20))
+              if (turn === failAt) throw new Error('storage is away')
+              return await target.put(...args)
+            } finally {
+              seen.running--
+            }
+          }
+        },
+      })
+      return { files, seen }
+    }
+    const run = async (files: ReturnType<typeof slowed>['files']) =>
+      await importPackage({
+        database: (await openStore(engine, 'ws_boot')).database,
+        reader: exported.pkg,
+        files,
+        vaultKey,
+        check: 'sizes',
+      })
+    const whole = slowed()
+    await run(whole.files)
+    expect(whole.seen.most).toBeGreaterThan(1)
+    expect(whole.seen.most).toBeLessThanOrEqual(16)
+    const broken = slowed(2)
+    await expect(run(broken.files)).rejects.toThrow('storage is away')
+    expect(broken.seen.running).toBe(0)
+  })
+})
+
 describe('a refused import writes nothing', () => {
   async function refused(
     change: (pkg: MemoryPackage, manifest: PackageManifest) => Promise<void>,
