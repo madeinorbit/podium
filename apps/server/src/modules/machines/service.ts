@@ -650,7 +650,10 @@ export class MachinesService extends MachineReads {
    * credential write has. Built once so `./enrollment.ts` never reaches the
    * protected fields.
    */
-  private readonly revokedMachines = new Set<MachineId>()
+  /** The machines refused here, each with the revocation (`revoked_at`) that fences it. */
+  private readonly revokedMachines = new Map<MachineId, string>()
+  /** The revocation a pairing in this process replaced, until the refresh reads the live row. */
+  private readonly replacedRevocations = new Map<MachineId, string>()
   private readonly credentialEpochs = new Map<MachineId, number>()
   private readonly credentialConnections = new Map<MachineId, Set<() => void>>()
 
@@ -693,6 +696,18 @@ export class MachinesService extends MachineReads {
     for (const close of connections ?? []) close()
   }
 
+  /**
+   * A pairing in this process brought back the machine revoked at `revokedAt` (POD-9227). The
+   * links of the removed incarnation end, and its fence lifts AT ONCE: the gateway registers the
+   * link that paired right after this, long before the local refresh reads the live row, and would
+   * close it as one of the removed machine. Only that revocation's fence lifts: a newer one stays.
+   */
+  replaceIncarnation(id: MachineId, revokedAt: string): void {
+    this.retireIncarnation(id)
+    this.replacedRevocations.set(id, revokedAt)
+    if (this.revokedMachines.get(id) === revokedAt) this.revokedMachines.delete(id)
+  }
+
   private readonly enrollmentHost: EnrollmentHost
 
   private readonly offMachineRefresh: () => void
@@ -711,7 +726,7 @@ export class MachinesService extends MachineReads {
                   ...this.daemons.keys(),
                   ...this.supervisors.keys(),
                   ...this.updateParticipants.keys(),
-                  ...this.revokedMachines,
+                  ...this.revokedMachines.keys(),
                 ]),
               ]
             : change.kind === 'machineAccess'
@@ -726,7 +741,7 @@ export class MachinesService extends MachineReads {
     this.enrollmentHost = {
       deps,
       hasSupervisor: (machineId) => this.hasSupervisor(machineId),
-      retireIncarnation: (machineId) => this.retireIncarnation(machineId),
+      replaceIncarnation: (machineId, revokedAt) => this.replaceIncarnation(machineId, revokedAt),
     }
   }
 
@@ -734,17 +749,19 @@ export class MachinesService extends MachineReads {
    * A revocation fences and retires the
    * machine's live connections; a delete or a live row clears the fence.
    */
-  private applyMachineWrite(id: string, revokedAt: string | null): void {
+  private applyMachineWrite(rowId: string, revokedAt: string | null): void {
+    const id = asMachineId(rowId)
     if (revokedAt) {
-      if (!this.revokedMachines.has(asMachineId(id))) {
-        this.revokedMachines.add(asMachineId(id))
-        this.credentialEpochs.set(
-          asMachineId(id),
-          (this.credentialEpochs.get(asMachineId(id)) ?? 0) + 1,
-        )
-      }
-      this.retireIncarnation(asMachineId(id))
-    } else this.revokedMachines.delete(asMachineId(id))
+      // Read before the commit of the pairing that replaced this revocation.
+      if (this.replacedRevocations.get(id) === revokedAt) return
+      if (!this.revokedMachines.has(id))
+        this.credentialEpochs.set(id, (this.credentialEpochs.get(id) ?? 0) + 1)
+      this.revokedMachines.set(id, revokedAt)
+      this.retireIncarnation(id)
+    } else {
+      this.revokedMachines.delete(id)
+      this.replacedRevocations.delete(id)
+    }
   }
 
   /** Deployment label supplied by the composition root. */

@@ -290,7 +290,7 @@ export function coreTestMachineQueries(target: CoreMachineQueriesTarget) {
       const machineId = asMachineId(op.machineId)
       const machines = live().live.machines as unknown as {
         credentialConnections: ReadonlyMap<string, ReadonlySet<unknown>>
-        revokedMachines: ReadonlySet<string>
+        revokedMachines: ReadonlyMap<string, string>
       }
       return {
         connections: machines.credentialConnections.get(machineId)?.size ?? 0,

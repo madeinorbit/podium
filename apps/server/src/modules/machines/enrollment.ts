@@ -31,7 +31,8 @@ export interface MachineWriteHost {
 export interface EnrollmentHost extends MachineWriteHost {
   readonly deps: MachinesDeps
   hasSupervisor(machineId: MachineId): boolean
-  retireIncarnation(machineId: MachineId): void
+  /** A pairing replaced the revocation `revokedAt` of this machine: its fence here lifts now. */
+  replaceIncarnation(machineId: MachineId, revokedAt: string): void
 }
 
 /** Client-facing hello/pair refusal — identical for every denial (D19.4 / D20). */
@@ -201,6 +202,7 @@ export async function authenticateDaemon(
     }
     const now = new Date().toISOString()
     const publicKey = frame.publicKey
+    let replacedRevocation: string | undefined
     const enrolled = await deps.store.transact(async (): Promise<Enrolment> => {
       // Re-read in the enrollment transaction: minting a code does not freeze eligibility.
       // `get` answers nothing for a disabled or removed member, and a code minted
@@ -275,20 +277,22 @@ export async function authenticateDaemon(
         redactedPaths: [],
         createdAt: now,
       })
+      replacedRevocation = current?.revokedAt ?? undefined
       return current ? 'replaced' : 'enrolled'
     })
     if (enrolled === 'minter') return { ok: false, reason: 'invalid or expired code' }
     if (enrolled === 'taken') return { ok: false, reason: 'machine id already registered' }
     if (enrolled === 'limit' && limitRefusal)
       return { ok: false, reason: limitRefusal.message, peerMessage: limitRefusal.message }
-    // After the commit, in this process only, and only a second safety. A replacement
-    // is accepted only for a REVOKED row, and when that revoke committed every
-    // process's local refresh of the machine rows already retired the machine's links
-    // (MachinesService.applyMachineWrite). During a link hand-over the old link may sit
-    // on another machine process, where the refresh of the replaced row only lifts the
-    // fence: the revoke retired that link already. A process that dies before this line
+    // After the commit, in this process only. A replacement is accepted only for a REVOKED row,
+    // and when that revoke committed every process's local refresh of the machine rows retired
+    // the machine's links and fenced it (MachinesService.applyMachineWrite). The fence must lift
+    // before this answer: the gateway registers the pairing link next, and the refresh that reads
+    // the live row comes later (POD-9227). During a link hand-over the old link may sit on another
+    // machine process, where that refresh lifts the fence. A process that dies before this line
     // loses nothing saved.
-    if (enrolled === 'replaced') host.retireIncarnation(frame.machineId)
+    if (enrolled === 'replaced' && replacedRevocation)
+      host.replaceIncarnation(frame.machineId, replacedRevocation)
 
     return {
       ok: true,

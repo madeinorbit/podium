@@ -61,6 +61,7 @@ import {
   liveDialUrl,
   liveUpdateGrant,
   resolveLive,
+  saysMachineRemoved,
   workspaceEndpoint,
 } from './workspace-target'
 
@@ -724,6 +725,26 @@ export function createMachineSupervisorConnection(
     syncFile(deps.stateDir)
   }
 
+  /** The server refuses this machine's credential: stop, and keep its identity for a new sign-in. */
+  const refuseCredential = (reason: string): void => {
+    let recovery: NonNullable<SupervisorState['registration']>['recovery']
+    try {
+      // This is only a validated request to the authenticated page. The failed pending
+      // code remains fenced (`failedRecoveryAttempt`), while a new verified administrator
+      // sign-in can ask the server for fresh authority.
+      recovery = recoveryRequest()
+    } catch {
+      /* bounded local identity error */
+    }
+    registration('rejected', recovery)
+    closed = true
+    settleFirst(false)
+    reportConnectivity({
+      state: 'unauthorized',
+      authorizationReason: `peerHelloRejected: ${reason}`,
+    })
+  }
+
   const credential = (): PeerCredential => {
     // The parent can confirm setup while this connection is already waiting to dial.
     const persisted = loadSupervisorState(deps.stateDir)
@@ -1233,27 +1254,12 @@ export function createMachineSupervisorConnection(
             connect()
             return
           }
-          let recovery: NonNullable<SupervisorState['registration']>['recovery']
-          if (authFailed) {
-            try {
-              // This is only a validated request to the authenticated page. The
-              // failed pending code remains fenced above, while a new verified
-              // administrator sign-in can ask the server for fresh authority.
-              recovery = recoveryRequest()
-            } catch {
-              /* bounded local identity error */
-            }
-          }
-          registration('rejected', recovery)
           log.error('machine supervisor handshake refused', { step })
-          closed = true
-          settleFirst(false)
-          if (step.action === 'rejected' && step.reply.reason === 'auth-failed') {
-            reportConnectivity({
-              state: 'unauthorized',
-              authorizationReason: `peerHelloRejected: ${step.reply.message ?? step.reply.reason}`,
-            })
-          } else {
+          if (authFailed) refuseCredential(step.reply.message ?? step.reply.reason)
+          else {
+            registration('rejected')
+            closed = true
+            settleFirst(false)
             reportConnectivity({
               state: 'blocked',
               blockedReason:
@@ -1269,6 +1275,9 @@ export function createMachineSupervisorConnection(
       active.addEventListener('close', (event) => {
         if (socket !== active) return
         socket = undefined
+        // The code may be spent and this machine's key enrolled, with the answer lost on the way
+        // (POD-9227). The key says so: it goes first again, and the code after its refusal.
+        if (!connected && hello?.credential.kind === 'pairCode') usePairCode = false
         connected = false
         if (!closed) {
           if (event.code === WORKSPACE_DELETED_CLOSE.code) {
@@ -1371,13 +1380,12 @@ export function createMachineSupervisorConnection(
       } else if (answer.refusal === 'not-found' && selected.kind === 'pairCode') {
         // The directory refuses an unknown or expired pair code without saying whether the
         // workspace exists. A pairing client shows the ceremony's own refusal.
-        closed = true
-        registration('rejected', recoveryRequest())
-        reportConnectivity({
-          state: 'unauthorized',
-          authorizationReason: 'peerHelloRejected: invalid or expired code',
-        })
-        settleFirst(false)
+        refuseCredential('invalid or expired code')
+        return
+      } else if (saysMachineRemoved(answer)) {
+        // Any other not-found may be an unknown workspace or this machine's clock: asked again.
+        log.error('this machine was removed from the server; it has to be let in again')
+        refuseCredential('this machine was removed from the server')
         return
       }
       if (answer.refusal === 'update-required') {

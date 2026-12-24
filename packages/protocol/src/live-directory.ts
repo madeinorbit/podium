@@ -21,7 +21,8 @@
  * both editions.
  *
  * Every refusal is JSON `{ error, message? }`. A caller that may not dial the workspace gets
- * exactly what an unknown workspace answers: `404 workspace_not_found`.
+ * exactly what an unknown workspace answers: `404 workspace_not_found`. One caller is told more: a
+ * machine that proves the credential it had before it was removed ({@link MACHINE_REMOVED}).
  */
 import { z } from 'zod'
 import { machineHelloTranscript } from './handshake/envelope'
@@ -100,6 +101,16 @@ export type LiveWhereAnswer = z.infer<typeof LiveWhereAnswer>
  * or spends the pair code.
  */
 export const MACHINE_PROOF_HEADER = 'Podium-Machine-Proof'
+
+/**
+ * THE REMOVED MACHINE (POD-9227). A machine whose row is revoked, and that proves the credential
+ * of that row, gets the same `404 workspace_not_found` with `machine: 'removed'` beside it. It was
+ * a member of the workspace, so the field tells it nothing new; it stops and asks its person to
+ * let it in again. Everybody else gets the bare 404: an id without its key, a proof outside the
+ * skew, an unknown workspace. Optional: a machine from before the field reads the 404 as ever,
+ * which is what makes it try its pair code.
+ */
+export const MACHINE_REMOVED = 'removed'
 
 /** How far a `key` proof's time may lie from the server's clock, either way. */
 export const MACHINE_PROOF_SKEW_MS = 120_000

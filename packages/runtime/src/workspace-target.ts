@@ -9,6 +9,7 @@ import {
   type LiveUse,
   LiveWhereAnswer,
   LiveWhereUpdateRequired,
+  MACHINE_REMOVED,
   type UpdateGrantMessage,
   WORKSPACE_HOLDER_UNREACHABLE,
 } from '@podium/protocol'
@@ -57,6 +58,7 @@ export type LiveTarget = Pick<
 /**
  * The directory's answer, or why there is none.
  * - `not-found`: no such workspace, or this caller may not dial it (the same answer by design).
+ *   A removed machine is told so in the body ({@link saysMachineRemoved}).
  * - `deleted`, `suspended`: the workspace's state, as on today's live refusals.
  * - `unauthorized`: the directory refused the caller's own credential (401).
  * - `server-too-old`: the server has no live directory (a 404 that is not the directory's own
@@ -218,6 +220,14 @@ export function liveUpdateGrant(
   if (answer.refusal !== 'update-required') return undefined
   const parsed = LiveWhereUpdateRequired.safeParse(answer.body)
   return parsed.success ? parsed.data.updateGrant : undefined
+}
+
+/** Whether a not-found answer says this machine itself was removed (`MACHINE_REMOVED`). */
+export function saysMachineRemoved(answer: Extract<LiveResolution, { ok: false }>): boolean {
+  return (
+    answer.refusal === 'not-found' &&
+    (answer.body as { machine?: unknown } | undefined)?.machine === MACHINE_REMOVED
+  )
 }
 
 /** How often a caller asks again a server that has no live directory (it is older than the app). */

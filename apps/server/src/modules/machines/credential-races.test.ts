@@ -421,31 +421,20 @@ describe('S7: a removed machine pairs again on the link that carries the code', 
 
   test('a refresh that read the row before the replacement committed does not end the link', async () => {
     const { store, service, machineId } = await revoked()
-    await settleLocalRefresh(store)
-    const read = store.machines.getMachines
-    let release!: () => void
-    const released = new Promise<void>((resolve) => {
-      release = resolve
-    })
-    let held!: () => void
-    const reading = new Promise<void>((resolve) => {
-      held = resolve
-    })
-    store.machines.getMachines = async (...args) => {
-      const rows = await read.apply(store.machines, args)
-      held()
-      await released
-      return rows
-    }
     await service.revokeMachine(machineId, { by: ADMIN })
-    await reading
+    const revokedAt = (await store.machines.getMachine(machineId))?.revokedAt
+    await settleLocalRefresh(store)
     const link = await paired(
       service,
       machineId,
       await service.mintReplacementPairingCode(machineId, { ownerUserId: ADMIN }),
     )
-    release()
-    store.machines.getMachines = read
+    // What the refresh does with a row it read just before the replacement's commit.
+    const refresh = service as unknown as {
+      applyMachineWrite(id: string, revokedAt: string | null | undefined): void
+    }
+    refresh.applyMachineWrite(machineId, revokedAt)
+    expect(link.closed).toBe(0)
     await settleLocalRefresh(store)
     expect(link.closed).toBe(0)
     expect(connectionsOf(service, machineId)).toBe(1)

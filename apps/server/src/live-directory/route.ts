@@ -11,7 +11,8 @@
  * - anybody else with the sign-in a member route takes, resolved in the bound workspace.
  *
  * A caller that may not dial the workspace gets exactly what an unknown workspace answers:
- * `404 workspace_not_found`. The answer names the workspace by id, its live base and a connect
+ * `404 workspace_not_found`; a removed machine that proves the credential it had is told so beside
+ * it (`MACHINE_REMOVED`). The answer names the workspace by id, its live base and a connect
  * token for one dial (`connect-token.ts`). Hosted: the slot comes from the lease row, or is
  * placed (`directory.ts`). Self-hosted: its own origin, slot {@link SELF_HOSTED_SLOT}.
  */
@@ -33,6 +34,7 @@ import {
   liveWhereTranscript,
   MACHINE_PROOF_HEADER,
   MACHINE_PROOF_SKEW_MS,
+  MACHINE_REMOVED,
   negotiateVersion,
   parseMachineProof,
   SELF_HOSTED_SLOT,
@@ -106,12 +108,19 @@ function signedSelector(request: Request): string | undefined {
   return read.selectors[0]?.value ?? ''
 }
 
-/** Who the caller is in `composition`, or undefined when it proves nothing there. */
+/** The unknown workspace's answer, for a machine that proved it was a member of this one. */
+const machineRemoved = (): Response =>
+  json({ ...WORKSPACE_NOT_FOUND.body, machine: MACHINE_REMOVED }, WORKSPACE_NOT_FOUND.status)
+
+/**
+ * Who the caller is in `composition`; `removed` for a machine with the credential of its revoked
+ * row, or undefined when it proves nothing there.
+ */
 async function principalOf(
   request: Request,
   composition: DirectoryComposition,
   now: number,
-): Promise<ConnectPrincipal | undefined> {
+): Promise<ConnectPrincipal | 'removed' | undefined> {
   const header = request.headers.get(MACHINE_PROOF_HEADER)
   if (header !== null) {
     const proof = parseMachineProof(header)
@@ -128,12 +137,16 @@ async function principalOf(
       const open = await composition.store.machinePairingCodes.peek(proof.pairCode, now)
       return open === undefined ? undefined : { kind: 'pairing', id: proof.machineId }
     }
-    if (proof.kind === 'token') {
-      const proven = await composition.store.machines.proveCredential(machineId, {
-        token: proof.token,
-      })
-      return proven ? { kind: 'machine', id: proof.machineId } : undefined
-    }
+    const machine = (proven: 'proven' | 'removed' | 'refused') =>
+      proven === 'proven'
+        ? { kind: 'machine' as const, id: proof.machineId }
+        : proven === 'removed'
+          ? proven
+          : undefined
+    if (proof.kind === 'token')
+      return machine(
+        await composition.store.machines.proveCredential(machineId, { token: proof.token }),
+      )
     if (Math.abs(now - proof.issuedAtMs) > MACHINE_PROOF_SKEW_MS) return undefined
     const selector = signedSelector(request)
     if (selector === undefined) return undefined
@@ -145,7 +158,7 @@ async function principalOf(
       }),
       signature: proof.signature,
     })
-    return proven ? { kind: 'machine', id: proof.machineId } : undefined
+    return machine(proven)
   }
   const member = await composition.memberOfRequest(request)
   return member.kind === 'member' ? { kind: 'member', id: member.memberId } : undefined
@@ -218,6 +231,7 @@ export async function answerLiveWhere(
       400,
     )
   const principal = await principalOf(request, composition, now)
+  if (principal === 'removed') return machineRemoved()
   if (principal === undefined || (principal.kind === 'pairing' && use !== 'machine'))
     return notFound()
   if (principal.kind !== 'member') {

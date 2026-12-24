@@ -453,7 +453,14 @@ function credentialProves(
   row: MachineCredentialFacts,
   proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
 ): boolean {
-  if (row.revokedAt !== null) return false
+  return row.revokedAt === null && credentialMatches(row, proof)
+}
+
+/** Whether `proof` is made with this row's credential, revoked or not. */
+function credentialMatches(
+  row: MachineCredentialFacts,
+  proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
+): boolean {
   if ('signature' in proof)
     return (
       row.credentialKind === 'ed25519' &&
@@ -1069,14 +1076,16 @@ export class MachinesRepository {
   /**
    * A MACHINE'S PROOF OUTSIDE A SOCKET HELLO (POD-9106, the live directory): its key's signature
    * over `transcript`, or its bearer token, against its own row, as {@link proveMachineHello}.
+   * `removed`: the credential is that row's, and the row is revoked (a superseded one always is).
    * Reads one row; writes nothing.
    */
   async proveCredential(
     machineId: MachineId,
     proof: { readonly token: string } | { readonly transcript: string; readonly signature: string },
-  ): Promise<boolean> {
+  ): Promise<'proven' | 'removed' | 'refused'> {
     const row = await helloFactsOf(this.db).get({ id: machineId })
-    return row !== undefined && row.supersededBy === null && credentialProves(row, proof)
+    if (row === undefined || !credentialMatches(row, proof)) return 'refused'
+    return row.revokedAt === null && row.supersededBy === null ? 'proven' : 'removed'
   }
 
   /**
