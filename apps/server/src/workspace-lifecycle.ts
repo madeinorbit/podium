@@ -33,7 +33,6 @@ import type { BlobDeletionTargets } from './modules/files/immediate-blob-deletio
 import { seedHousekeepingJobs } from './modules/housekeeping/schedule'
 import type { JobKindRef } from './modules/jobs/kinds'
 import { scheduleJob } from './modules/jobs/schedule'
-import { USAGE_MEASURE_JOB } from './modules/usage/measure-ref'
 import type { StoreDatabase } from './store'
 import { provisionImportingFeed, provisionWorkspaceFeed } from './store/database'
 import { afterCommit } from './store/executor/executor'
@@ -751,8 +750,8 @@ export class WorkspaceLifecycle {
       const row = await this.usage.lock(id)
       const current = storedBytesOf(row)
       // Storage can expose the blob before put returns. Only its charge in the
-      // published generation is already in `current`; an unfinished or stale
-      // measurement must not grant admission credit.
+      // published generation is already in `current`; a row of another generation
+      // must not grant admission credit.
       const { measured } = await this.uploadCharges.credits(id, row.measuredUploadGeneration, [key])
       const additional = Math.max(0, bytes - measured)
       if (limit !== null && additional > limit - current) return { ok: false, current }
@@ -765,30 +764,42 @@ export class WorkspaceLifecycle {
   /**
    * Free only charges owned by these objects: measured bytes come off the baseline,
    * and outstanding reservations come off accepted bytes. Removal of the ownership
-   * rows makes a repeated deletion harmless.
+   * rows makes a repeated deletion harmless. The sums are exact afterwards, so nothing is
+   * measured again; a release that is lost with its process leaves its objects charged until
+   * the next pass (POD-9213).
+   *
+   * `before` ({@link uploadGenerationOf}, read before the files were deleted) spares an object
+   * written again under the same key since.
    */
   async releaseUploadBytes(
     id: WorkspaceId,
     bytes: number,
     targets: BlobDeletionTargets,
+    before?: number,
   ): Promise<void> {
     byteCount(bytes)
     if (!('prefix' in targets) && targets.length === 0) return
     await this.database.queries.createOrJoinTransaction(async () => {
       const usage = await this.usage.lockIfPresent(id)
       if (!usage) return
-      const credits = await this.uploadCharges.credits(id, usage.measuredUploadGeneration, targets)
-      await this.uploadCharges.drop(id, targets)
-      await this.usage.release(id, 1, credits.accepted, credits.measured)
-      await scheduleJob(this.database, USAGE_MEASURE_JOB, {
-        workspaceId: id,
-        key: id,
-        payload: undefined,
-      })
+      const measured = usage.measuredUploadGeneration
+      const credit = await this.uploadCharges.credits(id, measured, targets, before)
+      await this.uploadCharges.drop(id, targets, before)
+      await this.usage.release(id, credit)
     })
   }
 
-  /** Copies which replace their source transfer its charges, without new admission. */
+  /** The generation new reservations of `id` carry now. */
+  async uploadGenerationOf(id: WorkspaceId): Promise<number> {
+    return (await this.usage.read(id))?.uploadGeneration ?? 0
+  }
+
+  /**
+   * Copies which replace their source transfer its charges, without new admission. The
+   * destination holds them as a new reservation: a listing in progress leaves it alone, and so
+   * does the release of an older object of that key. A destination a listing already charged is
+   * not charged twice.
+   */
   async moveUploadBytes(
     id: WorkspaceId,
     bytes: number,
@@ -806,18 +817,16 @@ export class WorkspaceLifecycle {
     await this.database.queries.createOrJoinTransaction(async () => {
       const usage = await this.usage.lockIfPresent(id)
       if (!usage) return
-      await this.uploadCharges.move(
-        id,
-        usage.measuredUploadGeneration,
-        usage.uploadGeneration,
-        targets,
-        destination,
-      )
-      await this.usage.release(id, 1, 0, 0)
-      await scheduleJob(this.database, USAGE_MEASURE_JOB, {
-        workspaceId: id,
-        key: id,
-        payload: undefined,
+      const measured = usage.measuredUploadGeneration
+      const from = await this.uploadCharges.credits(id, measured, targets)
+      const to = await this.uploadCharges.credits(id, measured, [destination])
+      const held = Math.max(from.accepted + from.measured, to.accepted + to.measured)
+      await this.uploadCharges.drop(id, targets)
+      await this.uploadCharges.drop(id, [destination])
+      if (held > 0) await this.uploadCharges.reserve(id, destination, usage.uploadGeneration, held)
+      await this.usage.release(id, {
+        accepted: from.accepted + to.accepted - held,
+        measured: from.measured + to.measured,
       })
     })
   }

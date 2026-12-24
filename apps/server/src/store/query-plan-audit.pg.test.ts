@@ -557,6 +557,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'The recurring usage.measure worker job (POD-8505) deliberately counts every row of its workspace in each workspace table, using workspace-leading index ranges when they are cheaper than a scan. Aggregating the small pg_stats catalog also requires its catalog scans and a width-grouping sort. This complete-workspace estimate runs once per configured cadence, outside a write transaction; usageOf and all request paths read only the saved result.',
   ],
   [
+    'apps/server/src/store/upload-charges.ts:allCharges',
+    'The end of a usage.measure pass (POD-9213) sums every charge of its workspace once per configured cadence, so that a sum that drifted is right again. No request path runs it.',
+  ],
+  [
     'apps/server/src/store/credentials.ts:legacySends',
     'One-time pre-vault boot import of legacy account machine sends; never a per-session or per-command read.',
   ],
@@ -2335,7 +2339,7 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
   it('keeps upload charge reads and deletes on object or generation indexes', () => {
     const entries = audited.filter((entry) => entry.key.includes('store/upload-charges.ts:'))
     const nodes = (node: PlanNode): PlanNode[] => [node, ...(node.Plans ?? []).flatMap(nodes)]
-    expect(entries).toHaveLength(12)
+    expect(entries).toHaveLength(14)
     for (const entry of entries) {
       const plan = nodes(entry.plan)
       console.log(`CHARGE PLAN ${entry.key}: ${JSON.stringify(entry.plan)}`)
@@ -2355,14 +2359,14 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
           plan.filter((node) => node['Node Type'] === 'Seq Scan' || node['Node Type'] === 'Sort'),
           entry.key,
         ).toEqual([])
-      } else {
+      } else if (!entry.key.endsWith(':allCharges')) {
         expect(
           entry.findings.filter((finding) => finding.kind === 'scan'),
           entry.key,
         ).toEqual([])
       }
       if (
-        /(?:keyCredits|prefixCredits|dropKeyCharges|dropPrefixCharges|moveKeyCharges|movePrefixCharges)$/.test(
+        /(?:keyCredits|prefixCredits|dropKeyCharges|dropPrefixCharges|chargedSince|pageCharges|settlePage|chargePage)$/.test(
           entry.key,
         )
       ) {
@@ -2740,7 +2744,6 @@ describe.runIf(ENGINE === 'pg')('every Postgres query is served by an index (POD
     expect(keyedRead.findings).toEqual([])
   })
 })
-
 
 it.runIf(ENGINE !== 'pg')('runs its Postgres database checks on the Postgres leg only', () => {
   expect(ENGINE).toBe('sqlite')

@@ -86,18 +86,11 @@ async function fixture(limited = true) {
     now: () => 0,
   })
   const usage = new WorkspaceUsageStatements(store.database.queries.db)
-  const reading = async (bytes: number, baseline = 0) =>
-    await store.database.queries.createOrJoinTransaction(
-      async () =>
-        await usage.measured(
-          WS,
-          bytes,
-          0,
-          baseline,
-          AT,
-          (await usage.read(WS))?.releasedUploadBytes ?? 0,
-        ),
-    )
+  /** The reading of a finished pass that found `bytes`. */
+  const reading = async (bytes: number) => {
+    await usage.ensure(WS, AT)
+    await usage.publish(WS, { accepted: 0, measured: bytes }, 0)
+  }
   await reading(900)
   return {
     store,
@@ -258,7 +251,10 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
       { runWriter: (fn) => fn() },
     )
     const kinds = createJobKinds()
-    const measure = defineUsageMeasureJob(kinds, { maxItems: 1 })
+    // Every pass is due when it is asked for.
+    let clock = Date.now()
+    const now = () => (clock += 6 * 60 * 60_000)
+    const measure = defineUsageMeasureJob(kinds, { maxItems: 1, now })
     const run = async () => {
       const result = await runJobNow(f.store.database, kinds, {
         kind: measure.kind,
@@ -299,7 +295,9 @@ describe(`stored bytes at member upload (${testStoreEngine()})`, () => {
 
     expect(await f.pending.bytes(held)).toBeUndefined()
     expect((await usage.read(WS))?.acceptedUploadBytes).toBe(30)
-    expect((await f.store.database.jobs.get(WS, measure.kind, WS))?.payloadJson).toBeNull()
+    expect((await f.store.database.jobs.get(WS, measure.kind, WS))?.payloadJson).toBe(
+      JSON.stringify({ after: 'artifacts/a' }),
+    )
     await run()
     await run()
     await run()

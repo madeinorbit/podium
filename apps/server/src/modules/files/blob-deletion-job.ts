@@ -26,7 +26,10 @@ export function defineBlobDeletionJob(registry: JobKinds, now = Date.now) {
 async function run(ctx: JobRunContext<BlobDeleteCursor>, now: () => number) {
   const store = ctx.store
   if (!store) throw new Error('blob.delete-due requires a workspace')
+  const lifecycle = ctx.database.workspaceLifecycle
   const rows = await store.blobDeletions.due(now(), ctx.maxItems)
+  // A move may write a key again between its deletion here and the release below.
+  const before = await lifecycle.uploadGenerationOf(store.workspaceId)
   const files = fileJobStorage(ctx.database).files.forWorkspace(store.workspaceId)
   const completed: BlobDeletion[] = []
   const deleted: BlobKey[] = []
@@ -90,10 +93,7 @@ async function run(ctx: JobRunContext<BlobDeleteCursor>, now: () => number) {
     async () => {
       await store.blobDeletions.remove(completed)
       if (deleted.length)
-        await storedByteUploads(
-          store.workspaceId,
-          ctx.database.workspaceLifecycle,
-        ).releaseUploadBytes(0, deleted)
+        await storedByteUploads(store.workspaceId, lifecycle).releaseUploadBytes(0, deleted, before)
       const next = await store.blobDeletions.nextDue()
       await store.blobDeletions.progress(cursor)
       return next === undefined ? 'done' : { again: { at: next } }

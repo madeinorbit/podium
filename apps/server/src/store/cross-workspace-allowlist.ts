@@ -252,7 +252,7 @@ export const RELEASE_UPLOAD_BYTES: CrossWorkspaceAllowlistEntry = Object.freeze(
   file: 'apps/server/src/store/workspace-usage.ts',
   name: 'releaseUploadBytes',
   reason:
-    'Credits only measured bytes and outstanding reservations owned by deleted object keys, and invalidates an in-progress measurement, under the explicitly bound workspace usage row lock.',
+    'Credits only measured bytes and outstanding reservations owned by deleted or moved object keys, and counts the release so that a listing in progress repeats its page, under the explicitly bound workspace usage row lock.',
   index: 'workspace_usage primary key (workspace_id)',
   issue: 'POD-8979',
 })

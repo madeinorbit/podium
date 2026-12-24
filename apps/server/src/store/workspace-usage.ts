@@ -11,6 +11,7 @@ import {
   WORKSPACE,
   type WorkspaceDb,
 } from './executor/sync-drizzle'
+import type { Charged } from './upload-charges'
 import { classifyTable } from './workspace-manifest'
 
 const P = (name: string) => sql.placeholder(name)
@@ -81,12 +82,12 @@ const reserveUploadBytes = preparedGlobal((db, t) =>
     .prepare(),
 )
 
-/** Invalidate a listing without spending a reservation whose owner is unknown. */
+/** Move both sums and count the release: a listing in progress must not charge its objects again. */
 const releaseUploadBytes = preparedGlobal((db, t) =>
   db
     .update(t.workspaceUsage)
     .set({
-      releasedUploadBytes: sql`${t.workspaceUsage.releasedUploadBytes} + ${P('bytes')}`,
+      releasedUploadBytes: sql`${t.workspaceUsage.releasedUploadBytes} + 1`,
       acceptedUploadBytes: nonnegative(
         sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('accepted')}`,
       ),
@@ -96,43 +97,43 @@ const releaseUploadBytes = preparedGlobal((db, t) =>
     .prepare(),
 )
 
-const beginMeasurement = preparedGlobal((db, t) =>
+/** A new upload generation; `at` also marks the start of a pass. */
+const beginGeneration = preparedGlobal((db, t) =>
   db
     .update(t.workspaceUsage)
-    .set({ uploadGeneration: sql`${t.workspaceUsage.uploadGeneration} + 1` })
+    .set({
+      uploadGeneration: sql`${t.workspaceUsage.uploadGeneration} + 1`,
+      measuredAt: sql`COALESCE(${P('at')}, ${t.workspaceUsage.measuredAt})`,
+    })
     .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
     .returning()
     .prepare(),
 )
 
-const writeMeasurement = preparedGlobal((db, t) => {
-  return db
-    .insert(t.workspaceUsage)
-    .values({
-      workspaceId: P('workspace'),
-      storedBlobBytes: P('blobs'),
+const adjustUsage = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceUsage)
+    .set({
+      acceptedUploadBytes: nonnegative(
+        sql`${t.workspaceUsage.acceptedUploadBytes} + ${P('accepted')}`,
+      ),
+      storedBlobBytes: nonnegative(sql`${t.workspaceUsage.storedBlobBytes} + ${P('measured')}`),
+    })
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
+)
+
+const publishUsage = preparedGlobal((db, t) =>
+  db
+    .update(t.workspaceUsage)
+    .set({
+      acceptedUploadBytes: P('accepted'),
+      storedBlobBytes: P('measured'),
       storedRowBytes: P('rows'),
-      acceptedUploadBytes: 0,
-      measuredAt: P('at'),
     })
-    .onConflictDoUpdate({
-      target: t.workspaceUsage.workspaceId,
-      set: {
-        storedBlobBytes: sql`excluded.stored_blob_bytes`,
-        storedRowBytes: sql`excluded.stored_row_bytes`,
-        acceptedUploadBytes: nonnegative(
-          sql`${t.workspaceUsage.acceptedUploadBytes} - ${P('baseline')}`,
-        ),
-        measuredAt: sql`excluded.measured_at`,
-        measuredUploadGeneration: P('generation'),
-      },
-      // A deletion can race a held page and have its fresh job payload overwritten
-      // by the page's checkpoint. Reject the entire stale pass and start again.
-      where: sql`${t.workspaceUsage.releasedUploadBytes} = ${P('releasedAtStart')} AND ${t.workspaceUsage.uploadGeneration} = ${P('generation')}`,
-    })
-    .returning({ workspace: t.workspaceUsage.workspaceId })
-    .prepare()
-})
+    .where(eq(t.workspaceUsage.workspaceId, P('workspace')))
+    .prepare(),
+)
 
 /**
  * One count per workspace table, all in one statement, using workspace-leading indexes.
@@ -180,9 +181,13 @@ export interface StoredWorkspaceUsage {
   readonly storedBlobBytes: number
   readonly storedRowBytes: number
   readonly acceptedUploadBytes: number
+  /** How many releases and moves there were; only compared, never read as bytes. */
   readonly releasedUploadBytes: number
+  /** 0 until the first pass starts; raised before every listing. */
   readonly uploadGeneration: number
+  /** The generation whose measured charges count. A pass corrects it in place. */
   readonly measuredUploadGeneration: number
+  /** When the last pass started; the row's creation while there was none. */
   readonly measuredAt: string
 }
 
@@ -217,8 +222,13 @@ export class WorkspaceUsageStatements {
     return await lockUsage(this.db).get({ workspace })
   }
 
-  async begin(workspace: WorkspaceId): Promise<StoredWorkspaceUsage> {
-    const row = await beginMeasurement(this.db).get({ workspace })
+  /**
+   * Begin a new upload generation and read the row. Charges made from here on carry it, so a
+   * listing started after this tells them from the ones it answers for. `passStartedAt` marks
+   * the start of a full pass.
+   */
+  async begin(workspace: WorkspaceId, passStartedAt?: string): Promise<StoredWorkspaceUsage> {
+    const row = await beginGeneration(this.db).get({ workspace, at: passStartedAt ?? null })
     if (!row) throw new Error('workspace usage row missing before measurement')
     return row
   }
@@ -227,38 +237,22 @@ export class WorkspaceUsageStatements {
     await reserveUploadBytes(this.db).run({ workspace, bytes })
   }
 
-  async release(
-    workspace: WorkspaceId,
-    bytes: number,
-    accepted: number,
-    measured: number,
-  ): Promise<void> {
-    await releaseUploadBytes(this.db).run({ workspace, bytes, accepted, measured })
+  async release(workspace: WorkspaceId, credit: Charged): Promise<void> {
+    await releaseUploadBytes(this.db).run({ workspace, ...credit })
+  }
+
+  /** Move both sums by what one reconciled page changed. */
+  async adjust(workspace: WorkspaceId, change: Charged): Promise<void> {
+    if (change.accepted === 0 && change.measured === 0) return
+    await adjustUsage(this.db).run({ workspace, ...change })
+  }
+
+  /** The end of a pass: the exact sums of the charges, and the row estimate. */
+  async publish(workspace: WorkspaceId, totals: Charged, rows: number): Promise<void> {
+    await publishUsage(this.db).run({ workspace, ...totals, rows })
   }
 
   async measureRows(db: WorkspaceDb): Promise<number> {
     return (await estimateRowBytes(db).get())?.bytes ?? 0
-  }
-
-  async measured(
-    workspace: WorkspaceId,
-    blobs: number,
-    rows: number,
-    baseline: number,
-    at: string,
-    releasedAtStart = 0,
-    generation = 0,
-  ): Promise<boolean> {
-    return (
-      (await writeMeasurement(this.db).get({
-        workspace,
-        blobs,
-        rows,
-        baseline,
-        releasedAtStart,
-        at,
-        generation,
-      })) !== undefined
-    )
   }
 }

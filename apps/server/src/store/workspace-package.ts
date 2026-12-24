@@ -800,7 +800,7 @@ export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
   'housekeeping.maintenance-commands-prune': 'seeded when the import provisions the workspace',
   'housekeeping.applied-mutations-prune': 'seeded when the import provisions the workspace',
   'housekeeping.projector-lag': 'seeded when the import provisions the workspace',
-  'usage.prune': 'scheduled by usage.measure after each measurement',
+  'usage.prune': 'scheduled by usage.measure when a pass starts',
   // Armed by what happens next on the new home, not by stored rows.
   'housekeeping.connect-scans':
     "a machine's scans after it connects; every machine connects to the new home afresh",

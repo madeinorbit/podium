@@ -1080,7 +1080,7 @@ describe('POD-6148 — every repository query is served by an index', () => {
     )
     expect(result.buildErrors).toEqual([])
     expect(result.explainErrors).toEqual([])
-    expect(result.audited).toHaveLength(12)
+    expect(result.audited).toHaveLength(14)
     for (const entry of result.audited) {
       console.log(`CHARGE PLAN ${entry.key}: ${entry.plan.join(' | ')}`)
       expect(
@@ -1088,7 +1088,7 @@ describe('POD-6148 — every repository query is served by an index', () => {
         entry.key,
       ).toEqual([])
       if (
-        /(?:keyCredits|prefixCredits|dropKeyCharges|dropPrefixCharges|moveKeyCharges|movePrefixCharges)$/.test(
+        /(?:keyCredits|prefixCredits|dropKeyCharges|dropPrefixCharges|chargedSince|pageCharges|settlePage|chargePage)$/.test(
           entry.key,
         )
       ) {

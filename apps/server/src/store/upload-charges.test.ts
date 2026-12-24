@@ -43,8 +43,12 @@ async function fixture(maxItems = 1000) {
   const charges = new UploadChargeStatements(store.database.queries.db)
   bindFileJobStorage(store.database, { forWorkspace: () => files }, { runWriter: (fn) => fn() })
   const kinds = createJobKinds()
-  const measure = defineUsageMeasureJob(kinds, { maxItems })
+  let clock = Date.now()
+  const measure = defineUsageMeasureJob(kinds, { maxItems, now: () => clock })
+  /** One run of the job; one that starts a pass comes when the pass is due. */
   const run = async (kind = measure.kind) => {
+    if (kind === measure.kind && !(await store.database.jobs.get(WS, kind, WS))?.payloadJson)
+      clock += 6 * 60 * 60_000
     const result = await runJobNow(store.database, kinds, { kind, workspace: WS, key: WS })
     expect(result?.error).toBeUndefined()
     return result
@@ -210,7 +214,8 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
     await f.lifecycle.moveUploadBytes(WS, 100, { prefix: blobKey('artifacts/staged') }, destination)
     await f.files.delete(old)
     await f.files.delete(newer)
-    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 70, acceptedUploadBytes: 30 })
+    // The destination holds all of it as a reservation: a listing under way leaves it alone.
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 100 })
     await f.remove([destination], 100)
     expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 0 })
     await f.remove([destination], 100)
@@ -251,31 +256,42 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
     expect(await f.current()).toBe(current - 40)
   })
 
-  it.each([
-    'unfinished',
-    'stale',
-  ] as const)('does not grant credit for %s measurement charges', async (state) => {
-    const f = await fixture(1)
+  it('counts no charge of a generation the previous build left, and removes it in batches', async () => {
+    const f = await fixture()
     const key = blobKey('artifacts/observed')
-    await f.files.put(key, new Uint8Array(100))
+    const kept = blobKey('artifacts/kept')
+    await f.upload(kept, 70)
     await f.run()
-    if (state === 'stale') {
-      await f.files.delete(key)
-      // Abandon the observed page and publish a fresh empty generation. The
-      // old ownership row remains until the independently scheduled prune job.
-      await f.lifecycle.releaseUploadBytes(WS, 0, [blobKey('artifacts/unknown')])
-      await f.run()
-    }
-    expect(await f.charges.credits(WS, 1, [key])).toMatchObject({ measured: 100 })
-    expect(await f.usage.read(WS)).toMatchObject({
-      measuredUploadGeneration: state === 'stale' ? 2 : 0,
-    })
+    await f.upload(blobKey('artifacts/new'), 30)
+    // That build wrote a whole new generation per pass: one it replaced, one it abandoned.
+    await f.store.database.queries.rootDb.run(
+      sql`UPDATE workspace_usage SET measured_upload_generation = 5, upload_generation = 9 WHERE workspace_id = ${WS}`,
+    )
+    await f.store.database.queries.rootDb.run(
+      sql`UPDATE workspace_upload_charges SET generation = CASE WHEN kind = 'measured' THEN 5 ELSE 9 END WHERE workspace_id = ${WS}`,
+    )
+    for (const [kind, generation] of [
+      ['measured', 4],
+      ['measured', 7],
+      ['reserved', 3],
+    ] as const)
+      await f.store.database.queries.rootDb.run(
+        sql`INSERT INTO workspace_upload_charges (workspace_id, storage_key, kind, generation, bytes) VALUES (${WS}, ${key}, ${kind}, ${generation}, 100)`,
+      )
+    expect(await f.charges.credits(WS, 5, [key])).toEqual({ accepted: 0, measured: 0 })
     const current = await f.current()
     await expect(f.lifecycle.reserveUploadBytes(WS, 100, current + 99, key)).resolves.toEqual({
       ok: false,
       current,
     })
-    expect(await f.current()).toBe(current)
+    expect(
+      await f.store.database.queries.createOrJoinTransaction(() => f.charges.prune(WS, 5, 9, 1)),
+    ).toBe(1)
+    await f.run(USAGE_PRUNE_JOB.kind)
+    expect(await f.charges.prune(WS, 5, 9, 10)).toBe(0)
+    expect(await f.charges.totals(WS, 5)).toEqual({ measured: 70, accepted: 30 })
+    await f.remove([kept], 70)
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 30 })
   })
 
   it('does not borrow published admission credit from another key or workspace', async () => {
@@ -297,34 +313,6 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
     expect((await f.lifecycle.usageOf(other)).storedBytes).toBe(0)
   })
 
-  it('prunes old snapshots in bounded batches without removing live charge ownership', async () => {
-    const f = await fixture()
-    const old = blobKey('artifacts/measured')
-    const newer = blobKey('artifacts/new')
-    await f.upload(old, 70)
-    await f.run()
-    await f.run()
-    await f.upload(newer, 30)
-    const row = await f.usage.read(WS)
-    if (!row) throw new Error('missing usage')
-    await f.store.database.queries.createOrJoinTransaction(async () => {
-      expect(await f.charges.prune(WS, row.measuredUploadGeneration, row.uploadGeneration, 1)).toBe(
-        1,
-      )
-    })
-    expect(await f.charges.credits(WS, row.measuredUploadGeneration, [old, newer])).toEqual({
-      measured: 70,
-      accepted: 30,
-    })
-    await f.run(USAGE_PRUNE_JOB.kind)
-    expect(await f.charges.credits(WS, row.measuredUploadGeneration, [old, newer])).toEqual({
-      measured: 70,
-      accepted: 30,
-    })
-    await f.remove([old], 70)
-    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 30 })
-  })
-
   it('keeps admission and prefix release statement counts fixed across upload sizes', async () => {
     const f = await fixture()
     for (const size of [1, 20]) {
@@ -337,73 +325,133 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
       const released = await countStatements(f.store, () =>
         f.remove({ prefix: blobKey(`artifacts/${size}`) }, size),
       )
-      expect(released.statements).toBe(5)
+      expect(released.statements).toBe(4)
     }
     expect(await f.current()).toBe(0)
   })
 
-  it('reclaims abandoned pages while preserving the published baseline and current page', async () => {
-    const f = await fixture(1)
-    const first = blobKey('artifacts/a')
-    const last = blobKey('transcripts/z')
-    await f.upload(first, 70)
-    await f.upload(last, 30)
-    await f.run()
-    await f.run()
-    await f.run()
-    for (let pass = 0; pass < 3; pass++) {
-      await f.run()
-      await f.lifecycle.releaseUploadBytes(WS, 0, [blobKey('artifacts/unknown')])
-    }
-    const usage = await f.usage.read(WS)
-    if (!usage) throw new Error('missing usage')
-    const removed = await f.store.database.queries.createOrJoinTransaction(
-      async () =>
-        await f.charges.prune(WS, usage.measuredUploadGeneration, usage.uploadGeneration, 10),
-    )
-    expect(removed).toBe(4)
-    expect(await f.charges.credits(WS, usage.measuredUploadGeneration, [first, last])).toEqual({
-      measured: 100,
-      accepted: 0,
-    })
-    expect(
-      await f.charges.prune(WS, usage.measuredUploadGeneration, usage.uploadGeneration, 10),
-    ).toBe(0)
-  })
-
-  it('writes one statement per observed page and five per ownership transfer at any page size', async () => {
+  it('writes four statements per listed page and seven per ownership transfer at any page size', async () => {
     const f = await fixture()
     for (const size of [1, 20]) {
       const prefix = blobKey(`artifacts/transfer/${size}`)
       const entries = Array.from({ length: size }, (_, index) => ({
         key: blobKey(`${prefix}/${index}`),
         size: 1,
-      }))
+      })).sort((a, b) => (a.key < b.key ? -1 : 1))
       for (const entry of entries) await f.upload(entry.key, entry.size)
-      const observed = await countStatements(f.store, () => f.charges.observe(WS, 1, entries))
-      expect(observed.statements).toBe(1)
+      const page = {
+        after: undefined,
+        through: blobKey(`${prefix}/zz`),
+        before: 1,
+        entries,
+      }
+      const listed = await countStatements(f.store, () => f.charges.reconcile(WS, 0, page))
+      expect(listed.statements).toBe(4)
+      expect(listed.result).toEqual({ accepted: -size, measured: size })
+      await f.usage.adjust(WS, listed.result)
       const destination = blobKey(`artifacts/composed/${size}`)
       const moved = await countStatements(f.store, () =>
         f.lifecycle.moveUploadBytes(WS, size, { prefix }, destination),
       )
-      expect(moved.statements).toBe(5)
-      expect(
-        await f.charges.credits(
-          WS,
-          0,
-          entries.map((entry) => entry.key),
-        ),
-      ).toEqual({
-        accepted: 0,
-        measured: 0,
-      })
-      expect(await f.charges.credits(WS, 0, [destination])).toEqual({
-        accepted: size,
-        measured: 0,
-      })
+      expect(moved.statements).toBe(7)
+      const keys = entries.map((entry) => entry.key)
+      expect(await f.charges.credits(WS, 0, keys)).toEqual({ accepted: 0, measured: 0 })
+      expect(await f.charges.credits(WS, 0, [destination])).toEqual({ accepted: size, measured: 0 })
       await f.lifecycle.releaseUploadBytes(WS, size, [destination])
     }
     expect(await f.current()).toBe(0)
+  })
+
+  it('writes only the rows a listing changed', async () => {
+    const f = await fixture()
+    const entries = Array.from({ length: 300 }, (_, index) => ({
+      key: blobKey(`artifacts/page/${String(index).padStart(4, '0')}`),
+      size: index,
+    }))
+    const page = { after: undefined, through: undefined, before: 1, entries }
+    const rows = async () =>
+      (await f.store.database.queries.rootDb.all(
+        testStoreEngine() === 'pg'
+          ? sql`SELECT storage_key AS key, xmin::text || ctid::text AS version FROM workspace_upload_charges ORDER BY storage_key`
+          : sql`SELECT storage_key AS key, rowid || ':' || bytes AS version FROM workspace_upload_charges ORDER BY storage_key`,
+      )) as { key: string; version: string }[]
+    const written = async (listed: typeof entries) => {
+      const changes = async () =>
+        testStoreEngine() === 'pg'
+          ? 0
+          : (
+              (await f.store.database.queries.rootDb.all(sql`SELECT total_changes() AS n`)) as {
+                n: number
+              }[]
+            )[0]?.n
+      const before = new Map((await rows()).map((row) => [row.key, row.version]))
+      const from = await changes()
+      const change = await f.charges.reconcile(WS, 0, { ...page, entries: listed })
+      const to = await changes()
+      const after = new Map((await rows()).map((row) => [row.key, row.version]))
+      const keys = [...new Set([...before.keys(), ...after.keys()])]
+      const touched = keys.filter((key) => before.get(key) !== after.get(key))
+      if (testStoreEngine() !== 'pg') expect((to ?? 0) - (from ?? 0)).toBe(touched.length)
+      return { change, touched }
+    }
+    expect((await written(entries)).touched).toHaveLength(300)
+    expect(await written(entries)).toEqual({ change: { accepted: 0, measured: 0 }, touched: [] })
+    const [, second, third] = entries
+    if (!second || !third) throw new Error('no entries')
+    const grown = { key: third.key, size: 1000 }
+    expect(
+      await written(entries.filter((e) => e !== second).map((e) => (e === third ? grown : e))),
+    ).toEqual({ change: { accepted: 0, measured: 997 }, touched: [second.key, third.key] })
+  })
+
+  it('does not charge a moved file twice when a listing saw its copy first', async () => {
+    const f = await fixture()
+    const source = blobKey('pending-uploads/a')
+    const destination = blobKey('artifacts/a')
+    await f.upload(source, 70)
+    await f.files.put(destination, new Uint8Array(70))
+    await f.run()
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 140 })
+    await f.lifecycle.moveUploadBytes(WS, 70, [source], destination)
+    await f.files.delete(source)
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 70 })
+    // The move repeats after a crash: nothing is left to transfer.
+    await f.lifecycle.moveUploadBytes(WS, 70, [source], destination)
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 70 })
+  })
+
+  it('keeps a file moved during a listing that did not see it', async () => {
+    const f = await fixture()
+    const source = blobKey('pending-uploads/a')
+    const destination = blobKey('artifacts/a')
+    await f.upload(source, 70)
+    await f.run()
+    const list = f.files.list.bind(f.files)
+    vi.spyOn(f.files, 'list').mockImplementationOnce(async function* (...args) {
+      yield* list(...args)
+      await f.files.put(destination, new Uint8Array(70))
+      await f.lifecycle.moveUploadBytes(WS, 70, [source], destination)
+      await f.files.delete(source)
+    })
+    await f.run()
+    expect(await f.current()).toBe(70 + ((await f.usage.read(WS))?.storedRowBytes ?? 0))
+    await f.run()
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 70, acceptedUploadBytes: 0 })
+  })
+
+  it('spares a key written again between its deletion and the release', async () => {
+    const f = await fixture()
+    const key = blobKey('pending-uploads/a')
+    await f.upload(key, 70)
+    await f.run()
+    const before = await f.lifecycle.uploadGenerationOf(WS)
+    await f.files.delete(key)
+    await f.upload(blobKey('artifacts/a'), 70)
+    await f.files.put(key, new Uint8Array(70))
+    await f.lifecycle.moveUploadBytes(WS, 70, [blobKey('artifacts/a')], key)
+    await f.lifecycle.releaseUploadBytes(WS, 0, [key], before)
+    expect(await f.charges.credits(WS, 0, [key])).toEqual({ accepted: 70, measured: 0 })
+    expect(await f.usage.read(WS)).toMatchObject({ storedBlobBytes: 0, acceptedUploadBytes: 70 })
   })
 
   it('keeps retained backup bytes charged until physical deletion, then frees room immediately', async () => {
@@ -457,9 +505,10 @@ describe(`upload charge ownership (${testStoreEngine()})`, () => {
       key: blobKey(`artifacts/purge/${index}`),
       size: 1,
     }))
-    await f.charges.observe(WS, 0, entries)
+    const all = { after: undefined, through: undefined, before: 0 }
+    await f.charges.reconcile(WS, 0, { ...all, entries })
     const otherKey = blobKey('artifacts/purge/0')
-    await f.charges.observe(other, 0, [{ key: otherKey, size: 70 }])
+    await f.charges.reconcile(other, 0, { ...all, entries: [{ key: otherKey, size: 70 }] })
     const first = await countStatements(f.store, () => f.charges.purge(WS))
     expect(first.statements).toBe(1)
     expect(first.result).toBe(5000)

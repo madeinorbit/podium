@@ -310,8 +310,10 @@ describe('a suspension drains a loaded workspace in every role (Postgres)', () =
       'INSERT INTO machine_pairing_codes (workspace_id, code_hash, grant_json, created_at, expires_at) VALUES ($1, $2, $3, $4, $5)',
       [id, pairingCodeHash('SUSPENDEDCODE', EXPIRY_FIXTURE_KEY), '{}', now - 120_000, now - 60_000],
     )
+    // Its last pass started long enough ago for another (POD-9213).
     const usageBefore = await sql.unsafe<{ measured_at: string }>(
-      'SELECT measured_at FROM workspace_usage WHERE workspace_id = $1',
+      `UPDATE workspace_usage SET measured_at = '2026-01-01T00:00:00.000Z'
+       WHERE workspace_id = $1 RETURNING measured_at`,
       [id],
     )
     for (const [kind, key] of [

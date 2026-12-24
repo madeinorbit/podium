@@ -209,7 +209,7 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
     "One latest usage measurement and upload reservation per workspace; deleted by that workspace's purge.",
   ),
   workspace_upload_charges: pruned(
-    'The usage.prune job deletes reserved and old measured object charges in bounded batches as storage is measured (POD-8505), and a workspace purge removes its rows.',
+    'At most one measured row per stored object and one reservation per upload since the last pass: a deletion removes its rows, usage.measure those of objects gone from storage (POD-9213), usage.prune the old generations of the build before, and a workspace purge the rest.',
   ),
   workspace_state: bounded(
     'One lifecycle row per provisioned workspace; a deleted workspace keeps its tombstone to refuse reprovisioning.',

@@ -357,12 +357,17 @@ describe('workspace.purge', () => {
   it('deletes workspace_upload_charges rows of the purged workspace, and only those', async () => {
     const seeded = await openSeeded(undefined, [], new MemoryBlobStorage(), async (a) => {
       const charges = new UploadChargeStatements(a.database.queries.db)
-      await charges.observe(A, 0, [
-        { key: blobKey('artifacts/a/measured-1'), size: 11 },
-        { key: blobKey('artifacts/a/measured-2'), size: 22 },
-      ])
+      const all = { after: undefined, through: undefined, before: 0 }
+      await charges.reconcile(A, 0, {
+        ...all,
+        entries: [
+          { key: blobKey('artifacts/a/measured-1'), size: 11 },
+          { key: blobKey('artifacts/a/measured-2'), size: 22 },
+        ],
+      })
       await charges.reserve(A, blobKey('artifacts/a/reserved'), 1, 5)
-      await charges.observe(B, 0, [{ key: blobKey('artifacts/b/measured'), size: 33 }])
+      const entries = [{ key: blobKey('artifacts/b/measured'), size: 33 }]
+      await charges.reconcile(B, 0, { ...all, entries })
     })
     const { b, database } = seeded
     const chargesOf = async (id: WorkspaceId) =>

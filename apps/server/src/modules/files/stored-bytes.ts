@@ -13,7 +13,8 @@ export interface UploadBytes {
     bytes: number | undefined,
     memberStarted?: boolean,
   ): Promise<(storedBytes: number) => Promise<void>>
-  releaseUploadBytes(bytes: number, targets: BlobDeletionTargets): Promise<void>
+  /** `before`: `WorkspaceLifecycle.uploadGenerationOf`, read before the files were deleted. */
+  releaseUploadBytes(bytes: number, targets: BlobDeletionTargets, before?: number): Promise<void>
   moveUploadBytes(bytes: number, targets: BlobDeletionTargets, destination: BlobKey): Promise<void>
 }
 
@@ -45,10 +46,11 @@ export function storedByteUploads(
         }
       }
     },
-    async releaseUploadBytes(bytes, targets) {
-      const release = async () => await lifecycle.releaseUploadBytes(workspaceId, bytes, targets)
-      // Discard/expiry may remove a workspace row in a transaction. Request the fresh
-      // measurement after its commit; a rollback must not invalidate the current pass.
+    async releaseUploadBytes(bytes, targets, before) {
+      const release = async () =>
+        await lifecycle.releaseUploadBytes(workspaceId, bytes, targets, before)
+      // Discard/expiry may remove a workspace row in a transaction. Credit the bytes after
+      // its commit; a rollback must give none back.
       if (spanOpen()) afterCommit(release, 'uploads.release-bytes')
       else await release()
     },

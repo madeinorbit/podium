@@ -1,22 +1,40 @@
-/** Bounded storage measurement: every blob operation is outside the final transaction. */
+/**
+ * THE STORAGE COUNT (POD-8505, POD-9213): a full pass lists a workspace's files page by page and
+ * corrects their charges, `everyMs` after the last pass started and never sooner, whatever
+ * schedules the job. Uploads, deletions and moves keep the sums exact between passes
+ * (`workspace-lifecycle.ts`); a pass finds what they do not see: files written without a
+ * reservation, and files whose accounting was lost with its process.
+ *
+ * ONE PAGE is one run. Its listing is outside every transaction; one short commit then compares
+ * it with the stored charges of its key range and writes the rows that differ, so an unchanged
+ * page writes no charge. Two things can happen during a listing:
+ *
+ * - an upload or a move charges a key: its generation is not below the page's, and the page
+ *   leaves that key alone;
+ * - a release removes a key the listing still saw: the page is listed again, at most
+ *   {@link PAGE_REPEATS} times. After that it is applied as it is, which can charge a deleted
+ *   file until the next pass, never miss a stored one.
+ */
 import { type BlobKey, blobKey } from '@podium/blob-store'
 import { systemWriteQueries, workspaceQueries } from '../../store/executor/sync-drizzle'
 import { UploadChargeStatements } from '../../store/upload-charges'
 import { WorkspaceUsageStatements } from '../../store/workspace-usage'
 import { systemWrite } from '../../workspace-lifecycle'
 import { fileJobStorage } from '../files/job-storage'
-import type { JobKinds, JobRunContext } from '../jobs/kinds'
+import type { JobKinds, JobOutcome, JobRunContext } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import { USAGE_MEASURE_JOB, USAGE_PRUNE_JOB, type UsageMeasureState } from './measure-ref'
 
 export const DEFAULT_USAGE_MEASURE_HOURS = 6
 const HOUR_MS = 60 * 60_000
+/** How often one page is listed again because of releases during its listing. */
+export const PAGE_REPEATS = 3
 
 export async function runUsageMeasure(
   ctx: JobRunContext<UsageMeasureState>,
   everyMs: number,
   now: () => number = Date.now,
-): Promise<undefined> {
+): Promise<JobOutcome | undefined> {
   const workspace = ctx.workspaceId
   if (!workspace || ctx.key !== workspace)
     throw new Error('usage.measure requires its workspace id as the job key')
@@ -25,98 +43,89 @@ export async function runUsageMeasure(
   // Accounting must still finish under suspension. Only these short commits carry the pass;
   // listing and row estimation run before a transaction is opened.
   const queries = systemWriteQueries(ctx.database.queries, workspace, systemWrite)
-  const commit: typeof ctx.commit = async (write, outcome) =>
-    await queries.createOrJoinTransaction(async () => await ctx.commit(write, outcome))
-  // LEGACY(remove-after: 2027-03): restart checkpoints without a release baseline; removing this drops older workers' pages.
-  // Restart the listing so
-  // releases before this run cannot silently consume reservations behind its cursor.
-  let state = ctx.payload?.releasedAtStart === undefined ? undefined : ctx.payload
-  let startingUsage = await statements.read(workspace)
-  if (!startingUsage || startingUsage.uploadGeneration === startingUsage.measuredUploadGeneration)
-    state = undefined
-  if (state === undefined) {
-    startingUsage = await queries.createOrJoinTransaction(
-      async () =>
-        await ctx.checkpoint(async () => {
-          await statements.ensure(workspace, new Date(now()).toISOString())
-          await statements.lock(workspace)
-          const usage = await statements.begin(workspace)
-          await scheduleJob(ctx.database, USAGE_PRUNE_JOB, {
-            workspaceId: workspace,
-            key: workspace,
-            payload: undefined,
-          })
-          return usage
-        }),
-    )
+  const scheduleMeasure = async (payload: UsageMeasureState, delayMs: number) =>
+    await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
+      workspaceId: workspace,
+      key: workspace,
+      payload,
+      due: { delayMs },
+    })
+
+  if (ctx.payload === undefined) {
+    const last = await statements.read(workspace)
+    if (last && last.uploadGeneration > 0) {
+      const waitMs = Date.parse(last.measuredAt) + everyMs - now()
+      if (waitMs > 0) return { again: { delayMs: Math.min(waitMs, everyMs) } }
+    }
   }
-  if (!startingUsage) throw new Error('measurement has no usage row')
-  const generation = startingUsage.uploadGeneration
-  const acceptedAtStart = state?.acceptedAtStart ?? startingUsage?.acceptedUploadBytes ?? 0
-  const releasedAtStart = state?.releasedAtStart ?? startingUsage?.releasedUploadBytes ?? 0
-  let blobBytes = state?.blobBytes ?? 0
-  let after: BlobKey | undefined = state === undefined ? undefined : blobKey(state.after)
-  let listed = 0
+  const usage =
+    ctx.payload === undefined
+      ? await queries.createOrJoinTransaction(
+          async () =>
+            await ctx.checkpoint(async () => {
+              const at = new Date(now()).toISOString()
+              await statements.ensure(workspace, at)
+              const begun = await statements.begin(workspace, at)
+              // The pass has started: a failed first page goes on with it, and starts no other.
+              await scheduleMeasure({}, everyMs)
+              await scheduleJob(ctx.database, USAGE_PRUNE_JOB, {
+                workspaceId: workspace,
+                key: workspace,
+                payload: undefined,
+              })
+              return begun
+            }),
+        )
+      : await statements.begin(workspace)
+
+  const after = ctx.payload?.after === undefined ? undefined : blobKey(ctx.payload.after)
   const entries: { key: BlobKey; size: number }[] = []
   ctx.signal.throwIfAborted()
   const files = fileJobStorage(ctx.database).files.forWorkspace(workspace)
   for await (const entry of files.list(undefined, { after, limit: ctx.maxItems })) {
     ctx.signal.throwIfAborted()
-    blobBytes += entry.size
-    after = entry.key
-    listed++
     entries.push({ key: entry.key, size: entry.size })
-    if (listed === ctx.maxItems) break
+    if (entries.length === ctx.maxItems) break
   }
-  if (listed === ctx.maxItems && after !== undefined) {
-    const payload = { after, blobBytes, acceptedAtStart, releasedAtStart }
-    return await commit(async () => {
-      await statements.lock(workspace)
-      await charges.observe(workspace, generation, entries)
-      await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
-        workspaceId: workspace,
-        key: workspace,
-        payload,
-        due: { at: 0 },
-      })
-    }, 'more')
-  }
+  const through = entries.length === ctx.maxItems ? entries.at(-1)?.key : undefined
   // Counts may scan a large workspace: keep them outside the short write transaction too.
-  const rowBytes = await statements.measureRows(
-    workspaceQueries(ctx.database.queries, workspace).db,
-  )
+  const rowBytes =
+    through === undefined
+      ? await statements.measureRows(workspaceQueries(ctx.database.queries, workspace).db)
+      : 0
   ctx.signal.throwIfAborted()
-  return await commit(async () => {
-    await statements.lock(workspace)
-    await charges.observe(workspace, generation, entries)
-    const measured = await statements.measured(
-      workspace,
-      blobBytes,
-      rowBytes,
-      acceptedAtStart,
-      new Date(now()).toISOString(),
-      releasedAtStart,
-      generation,
-    )
-    await scheduleJob(ctx.database, USAGE_MEASURE_JOB, {
-      workspaceId: workspace,
-      key: workspace,
-      payload: undefined,
-      due: measured ? { delayMs: everyMs } : { at: 0 },
-    })
-    if (measured)
-      await scheduleJob(ctx.database, USAGE_PRUNE_JOB, {
-        workspaceId: workspace,
-        key: workspace,
-        payload: undefined,
-      })
-  }, 'done')
+
+  return await queries.createOrJoinTransaction(
+    async () =>
+      await ctx.commit(
+        async () => {
+          const locked = await statements.lock(workspace)
+          const repeats = ctx.payload?.repeats ?? 0
+          if (locked.releasedUploadBytes !== usage.releasedUploadBytes && repeats < PAGE_REPEATS) {
+            await scheduleMeasure({ ...ctx.payload, repeats: repeats + 1 }, 0)
+            return 'more' as const
+          }
+          const measured = locked.measuredUploadGeneration
+          const page = { after, through, before: usage.uploadGeneration, entries }
+          await statements.adjust(workspace, await charges.reconcile(workspace, measured, page))
+          if (through !== undefined) {
+            await scheduleMeasure({ after: through }, 0)
+            return 'more' as const
+          }
+          await statements.publish(workspace, await charges.totals(workspace, measured), rowBytes)
+          await scheduleMeasure(undefined, everyMs)
+          return 'done' as const
+        },
+        (outcome) => outcome,
+      ),
+  )
 }
 
 export function defineUsageMeasureJob(
   registry: JobKinds,
   { measureEveryHours = DEFAULT_USAGE_MEASURE_HOURS, maxItems = 1000, now = Date.now } = {},
 ) {
+  // LEGACY(remove-after: 2027-03): removes the old generations a build before POD-9213 left; without it they stay until the workspace's purge.
   registry.define({
     ...USAGE_PRUNE_JOB,
     maxItems: 2000,

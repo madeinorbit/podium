@@ -215,16 +215,9 @@ describe('artifact-add as an issue.artifactAdd record', () => {
   it('preserves the storedBytes plan refusal through the artifact effect and tRPC route', async () => {
     const { o, issueId } = await setup({ 'report.md': 'x'.repeat(200) })
     const workspaceId = o.store.workspaceId
-    await o.store.database.queries.createOrJoinTransaction(
-      async () =>
-        await new WorkspaceUsageStatements(o.store.database.queries.db).measured(
-          workspaceId,
-          900,
-          0,
-          0,
-          '2026-12-01T00:00:00.000Z',
-        ),
-    )
+    const usage = new WorkspaceUsageStatements(o.store.database.queries.db)
+    await usage.ensure(workspaceId, '2026-12-01T00:00:00.000Z')
+    await usage.publish(workspaceId, { accepted: 0, measured: 900 }, 0)
     const uploadBytes = storedByteUploads(
       workspaceId,
       o.store.database.workspaceLifecycle,

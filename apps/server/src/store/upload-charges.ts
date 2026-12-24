@@ -1,8 +1,21 @@
 // workspace-scoped (POD-6959)
-/** Durable ownership of quota charges; no file I/O and no process-local inventory. */
+/**
+ * WHAT EACH STORED OBJECT IS CHARGED (POD-8979, POD-9213). No file I/O, no copy in memory.
+ *
+ * An object's charge is what its workspace's stored bytes hold for it:
+ *
+ * - `measured`: a listing saw the object. Counted while its generation is the workspace's
+ *   published one (`measured_upload_generation`).
+ * - `reserved`: charged by an upload or a move since then. Its generation is the workspace's
+ *   `upload_generation` at that moment; counted from the published generation on.
+ *
+ * `stored_blob_bytes` is the sum of the measured rows, `accepted_upload_bytes` of the reserved
+ * ones. A measuring pass never rewrites the rows: {@link UploadChargeStatements.reconcile} takes
+ * one listed page, compares it with the rows of that key range and writes the rows that differ.
+ */
 import type { BlobKey } from '@podium/blob-store'
 import type { WorkspaceId } from '@podium/model'
-import { and, asc, eq, gte, inArray, lt, type SQL, sql } from 'drizzle-orm'
+import { and, asc, eq, gt, gte, inArray, lt, lte, notExists, or, type SQL, sql } from 'drizzle-orm'
 import type { BlobDeletionTargets } from '../modules/files/immediate-blob-deletions'
 import { dialectOf } from './executor/dialect-prepared'
 import {
@@ -31,17 +44,19 @@ function target(db: StoreDrizzle, c: Charges, shape: Shape): SQL | undefined {
   return pg ? sql`${c.storageKey} = ANY(ARRAY(${selected}))` : inArray(c.storageKey, selected)
 }
 
-const ownedBytes = (c: Charges, kind: 'reserved' | 'measured') =>
-  sql<number>`COALESCE(SUM(CASE WHEN ${and(
-    eq(c.kind, kind),
-    kind === 'reserved' ? gte(c.generation, P('measured')) : eq(c.generation, P('measured')),
-  )} THEN ${c.bytes} ELSE 0 END), 0)`
+const isMeasured = (c: Charges) => and(eq(c.kind, 'measured'), eq(c.generation, P('measured')))
+/** A reservation made before generation `before`: a later one is of a newer object. */
+const isReserved = (c: Charges) =>
+  and(eq(c.kind, 'reserved'), gte(c.generation, P('measured')), lt(c.generation, P('before')))
+
+const bytesWhere = (c: Charges, condition: SQL | undefined) =>
+  sql<number>`COALESCE(SUM(CASE WHEN ${condition} THEN ${c.bytes} ELSE 0 END), 0)`.mapWith(Number)
 
 function credits(db: StoreDrizzle, c: Charges, shape: Shape) {
   return db
     .select({
-      accepted: ownedBytes(c, 'reserved').mapWith(Number).as('accepted'),
-      measured: ownedBytes(c, 'measured').mapWith(Number).as('measured'),
+      accepted: bytesWhere(c, isReserved(c)).as('accepted'),
+      measured: bytesWhere(c, isMeasured(c)).as('measured'),
     })
     .from(c)
     .where(and(eq(c.workspaceId, P('workspace')), target(db, c, shape)))
@@ -68,27 +83,122 @@ const reserveCharge = preparedGlobal((db, t) => {
     .prepare()
 })
 
-const observeCharges = preparedGlobal((db, t) => {
+function drop(db: StoreDrizzle, c: Charges, shape: Shape) {
+  return db
+    .delete(c)
+    .where(
+      and(
+        eq(c.workspaceId, P('workspace')),
+        target(db, c, shape),
+        or(eq(c.kind, 'measured'), lt(c.generation, P('before'))),
+      ),
+    )
+    .prepare()
+}
+const dropKeyCharges = preparedGlobal((db, t) => drop(db, t.workspaceUploadCharges, 'keys'))
+const dropPrefixCharges = preparedGlobal((db, t) => drop(db, t.workspaceUploadCharges, 'prefix'))
+
+/** The keys one listed page answers for: after its cursor, up to its last key. */
+const inPage = (c: Charges) =>
+  and(
+    eq(c.workspaceId, P('workspace')),
+    gt(c.storageKey, P('after')),
+    lte(c.storageKey, P('through')),
+  )
+
+/** The keys of the page charged again after its listing began: the listing says nothing of them. */
+const chargedSince = preparedGlobal((db, t) => {
   const c = t.workspaceUploadCharges
+  return db
+    .select({ key: c.storageKey })
+    .from(c)
+    .where(and(inPage(c), eq(c.kind, 'reserved'), gte(c.generation, P('before'))))
+    .prepare()
+})
+
+/** The bound page (`listed`) as rows `entries(k, b)`. */
+function listedRows(db: StoreDrizzle) {
   const pg = dialectOf(db) === 'pg'
-  const rows = pg
-    ? sql`json_to_recordset(CAST(${P('rows')} AS json)) AS entries(k text, b bigint)`
-    : sql`json_each(${P('rows')}) AS entries`
-  const field = (name: string) =>
-    pg ? sql`entries.${sql.identifier(name)}` : sql`json_extract(entries.value, ${`$.${name}`})`
-  const selected = db
+  return {
+    from: pg
+      ? sql`json_to_recordset(CAST(${P('listed')} AS json)) AS entries(k text, b bigint)`
+      : sql`json_each(${P('listed')}) AS entries`,
+    key: pg ? sql`entries.k COLLATE "C"` : sql`json_extract(entries.value, '$.k')`,
+    bytes: pg ? sql`entries.b` : sql`json_extract(entries.value, '$.b')`,
+  }
+}
+
+function notSkipped(db: StoreDrizzle, c: Charges): SQL {
+  return dialectOf(db) === 'pg'
+    ? sql`${c.storageKey} NOT IN (SELECT json_array_elements_text(CAST(${P('skipped')} AS json)) COLLATE "C")`
+    : sql`${c.storageKey} NOT IN (SELECT value FROM json_each(${P('skipped')}))`
+}
+
+const pageCharges = preparedGlobal((db, t) => {
+  const c = t.workspaceUploadCharges
+  return db
+    .select({
+      accepted: bytesWhere(c, isReserved(c)).as('accepted'),
+      measured: bytesWhere(c, isMeasured(c)).as('measured'),
+    })
+    .from(c)
+    .where(and(inPage(c), notSkipped(db, c)))
+    .prepare()
+})
+
+/** The page's reservations end here; so does the measured charge of an object no longer listed. */
+const settlePage = preparedGlobal((db, t) => {
+  const c = t.workspaceUploadCharges
+  const listed = listedRows(db)
+  return db
+    .delete(c)
+    .where(
+      and(
+        inPage(c),
+        notSkipped(db, c),
+        or(
+          isReserved(c),
+          and(
+            isMeasured(c),
+            sql`${c.storageKey} NOT IN (SELECT ${listed.key} FROM ${listed.from})`,
+          ),
+        ),
+      ),
+    )
+    .prepare()
+})
+
+/** Write the listed objects whose measured charge is missing or differs; the rest stay untouched. */
+const chargePage = preparedGlobal((db, t) => {
+  const c = t.workspaceUploadCharges
+  const listed = listedRows(db)
+  // Filtered before the upsert: on Postgres an ON CONFLICT row that changes nothing is still
+  // locked, which writes to the row and to the write-ahead log.
+  // The key range keeps every plan of it, a hash join included, on the page's own rows.
+  const same = db
+    .select({ one: sql`1` })
+    .from(c)
+    .where(
+      and(
+        inPage(c),
+        sql`${c.storageKey} = ${listed.key}`,
+        isMeasured(c),
+        sql`${c.bytes} = ${listed.bytes}`,
+      ),
+    )
+  const changed = db
     .select({
       workspaceId: sql`${P('workspace')}`.as('workspace_id'),
-      storageKey: field('k').as('storage_key'),
+      storageKey: sql`${listed.key}`.as('storage_key'),
       kind: sql`'measured'`.as('kind'),
-      generation: sql`${P('generation')}`.as('generation'),
-      bytes: field('b').as('bytes'),
+      generation: sql`CAST(${P('measured')} AS bigint)`.as('generation'),
+      bytes: sql`${listed.bytes}`.as('bytes'),
     })
-    .from(rows)
-    .where(sql`true`)
+    .from(listed.from)
+    .where(notExists(same))
   return db
     .insert(c)
-    .select(selected as never)
+    .select(changed as never)
     .onConflictDoUpdate({
       target: [c.workspaceId, c.storageKey, c.kind, c.generation],
       set: { bytes: sql`excluded.bytes` },
@@ -96,47 +206,18 @@ const observeCharges = preparedGlobal((db, t) => {
     .prepare()
 })
 
-function drop(db: StoreDrizzle, c: Charges, shape: Shape) {
+/** Both sums over every charge of the workspace: once per pass, never on a request. */
+const allCharges = preparedGlobal((db, t) => {
+  const c = t.workspaceUploadCharges
   return db
-    .delete(c)
-    .where(and(eq(c.workspaceId, P('workspace')), target(db, c, shape)))
-    .prepare()
-}
-const dropKeyCharges = preparedGlobal((db, t) => drop(db, t.workspaceUploadCharges, 'keys'))
-const dropPrefixCharges = preparedGlobal((db, t) => drop(db, t.workspaceUploadCharges, 'prefix'))
-
-function move(db: StoreDrizzle, c: Charges, shape: Shape) {
-  // Two scalar aggregates keep every read on the source key range, without a
-  // generation-ordered walk or a grouping sort. The caller invalidates the
-  // current measurement, so its replacement consumes all transferred receipts.
-  const arm = (kind: 'reserved' | 'measured') => {
-    const bytes = ownedBytes(c, kind)
-    return db
-      .select({
-        workspaceId: sql`${P('workspace')}`.as('workspace_id'),
-        storageKey: sql`${P('destination')}`.as('storage_key'),
-        kind: sql`${kind}`.as('kind'),
-        generation: sql`CAST(${P(kind === 'reserved' ? 'generation' : 'measured')} AS bigint)`.as(
-          'generation',
-        ),
-        bytes: bytes.as('bytes'),
-      })
-      .from(c)
-      .where(and(eq(c.workspaceId, P('workspace')), target(db, c, shape)))
-      .having(sql`${bytes} > 0`)
-  }
-  const selected = arm('reserved').unionAll(arm('measured'))
-  return db
-    .insert(c)
-    .select(selected as never)
-    .onConflictDoUpdate({
-      target: [c.workspaceId, c.storageKey, c.kind, c.generation],
-      set: { bytes: sql`${c.bytes} + excluded.bytes` },
+    .select({
+      accepted: bytesWhere(c, isReserved(c)).as('accepted'),
+      measured: bytesWhere(c, isMeasured(c)).as('measured'),
     })
+    .from(c)
+    .where(eq(c.workspaceId, P('workspace')))
     .prepare()
-}
-const moveKeyCharges = preparedGlobal((db, t) => move(db, t.workspaceUploadCharges, 'keys'))
-const movePrefixCharges = preparedGlobal((db, t) => move(db, t.workspaceUploadCharges, 'prefix'))
+})
 
 type PruneKind = 'reserved' | 'old-measured' | 'abandoned-measured' | 'all'
 function prune(db: StoreDrizzle, c: Charges, kind: PruneKind) {
@@ -194,7 +275,29 @@ function parameters(workspace: WorkspaceId, targets: BlobDeletionTargets) {
   return { workspace, keys: JSON.stringify(targets) }
 }
 
-/** All mutations run with the usage row lock or the measurement job's guarded commit. */
+/** A generation above every stored one: every reservation counts. */
+const EVERY_GENERATION = Number.MAX_SAFE_INTEGER
+/** Above every blob key: their alphabet is ASCII and ends at `~`. */
+const AFTER_EVERY_KEY = '\u007f'
+
+export interface Charged {
+  readonly accepted: number
+  readonly measured: number
+}
+const NONE: Charged = { accepted: 0, measured: 0 }
+
+/** One listed page: every object with a key after `after`, up to and including `through`. */
+export interface ListedPage {
+  /** Undefined for the first page. */
+  readonly after: BlobKey | undefined
+  /** Undefined for the last page: it answers for every key to the end. */
+  readonly through: BlobKey | undefined
+  /** The generation begun before the listing: later reservations are not its business. */
+  readonly before: number
+  readonly entries: readonly { readonly key: BlobKey; readonly size: number }[]
+}
+
+/** All mutations run under the usage row lock. */
 export class UploadChargeStatements {
   constructor(private readonly db: StoreDb) {}
 
@@ -207,50 +310,63 @@ export class UploadChargeStatements {
     await reserveCharge(this.db).run({ workspace, key, generation, bytes })
   }
 
-  async observe(
-    workspace: WorkspaceId,
-    generation: number,
-    entries: readonly { key: BlobKey; size: number }[],
-  ): Promise<void> {
-    if (!entries.length) return
-    await observeCharges(this.db).run({
-      workspace,
-      generation,
-      rows: JSON.stringify(entries.map(({ key, size }) => ({ k: key, b: size }))),
-    })
-  }
-
+  /**
+   * What `targets` are charged. A reservation from generation `before` on is left out: it is of
+   * an object written after the caller looked.
+   */
   async credits(
     workspace: WorkspaceId,
     measured: number,
     targets: BlobDeletionTargets,
-  ): Promise<{ accepted: number; measured: number }> {
+    before = EVERY_GENERATION,
+  ): Promise<Charged> {
     const query = 'prefix' in targets ? prefixCredits(this.db) : keyCredits(this.db)
+    return (await query.get({ ...parameters(workspace, targets), measured, before })) ?? NONE
+  }
+
+  /** Remove the charges {@link credits} counts. */
+  async drop(
+    workspace: WorkspaceId,
+    targets: BlobDeletionTargets,
+    before = EVERY_GENERATION,
+  ): Promise<void> {
+    const query = 'prefix' in targets ? dropPrefixCharges(this.db) : dropKeyCharges(this.db)
+    await query.run({ ...parameters(workspace, targets), before })
+  }
+
+  /**
+   * Make the charges of one page's key range what its listing saw, writing only the rows that
+   * differ, and return how far the workspace's two sums move. A key reserved since the listing
+   * began keeps its charge as it is. Four statements, whatever the page holds.
+   */
+  async reconcile(workspace: WorkspaceId, measured: number, page: ListedPage): Promise<Charged> {
+    const range = {
+      workspace,
+      after: page.after ?? '',
+      through: page.through ?? AFTER_EVERY_KEY,
+      before: page.before,
+    }
+    const newer = new Set<string>((await chargedSince(this.db).all(range)).map((row) => row.key))
+    const entries = page.entries.filter((entry) => !newer.has(entry.key))
+    const skipped = JSON.stringify([...newer])
+    const listed = JSON.stringify(entries.map(({ key, size }) => ({ k: key, b: size })))
+    const charged = (await pageCharges(this.db).get({ ...range, measured, skipped })) ?? NONE
+    await settlePage(this.db).run({ ...range, measured, skipped, listed })
+    await chargePage(this.db).run({ ...range, measured, listed })
+    return {
+      accepted: 0 - charged.accepted,
+      measured: entries.reduce((sum, entry) => sum + entry.size, 0) - charged.measured,
+    }
+  }
+
+  /** The sums of every counted charge. */
+  async totals(workspace: WorkspaceId, measured: number): Promise<Charged> {
     return (
-      (await query.get({ ...parameters(workspace, targets), measured })) ?? {
-        accepted: 0,
-        measured: 0,
-      }
+      (await allCharges(this.db).get({ workspace, measured, before: EVERY_GENERATION })) ?? NONE
     )
   }
 
-  async drop(workspace: WorkspaceId, targets: BlobDeletionTargets): Promise<void> {
-    const query = 'prefix' in targets ? dropPrefixCharges(this.db) : dropKeyCharges(this.db)
-    await query.run(parameters(workspace, targets))
-  }
-
-  async move(
-    workspace: WorkspaceId,
-    measured: number,
-    generation: number,
-    targets: BlobDeletionTargets,
-    destination: BlobKey,
-  ): Promise<void> {
-    const query = 'prefix' in targets ? movePrefixCharges(this.db) : moveKeyCharges(this.db)
-    await query.run({ ...parameters(workspace, targets), measured, generation, destination })
-    await this.drop(workspace, targets)
-  }
-
+  /** Rows of generations no reading counts, at most `limit`: the previous build's snapshots. */
   async prune(
     workspace: WorkspaceId,
     measured: number,

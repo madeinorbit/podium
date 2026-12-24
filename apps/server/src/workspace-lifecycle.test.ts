@@ -596,13 +596,9 @@ describe(`a suspended workspace in the hosts and the job queue (POD-8491, ${engi
         return await system.createOrJoinTransaction(
           async () =>
             await ctx.commit(async () => {
-              await new WorkspaceUsageStatements(ctx.database.queries.db).measured(
-                id,
-                1,
-                2,
-                0,
-                new Date().toISOString(),
-              )
+              const usage = new WorkspaceUsageStatements(ctx.database.queries.db)
+              await usage.ensure(id, new Date().toISOString())
+              await usage.publish(id, { accepted: 0, measured: 1 }, 2)
             }, 'done'),
         )
       },
