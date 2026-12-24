@@ -2387,6 +2387,8 @@ describe('podium connect locator rescue (POD-4533)', () => {
     provers?: string[]
     /** The box has already seen its server prove itself once (spec §6). */
     proofVerified?: boolean
+    /** A parent owns the machine's identity, so no link state is written to machine.json. */
+    identityReadOnly?: boolean
   }) {
     const stateRoot = temp()
     vi.stubEnv('PODIUM_STATE_DIR', stateRoot)
@@ -2423,6 +2425,7 @@ describe('podium connect locator rescue (POD-4533)', () => {
         serverUrl: 'wss://old.example',
         identityDir: temp(),
         reconnectTimers: harness.timers,
+        ...(opts.identityReadOnly ? { identityReadOnly: true } : {}),
       },
       build: buildReport(process.env, undefined),
       machineId: MACHINE_ID,
@@ -2467,6 +2470,8 @@ describe('podium connect locator rescue (POD-4533)', () => {
   /**
    * One reconnect tick of a server that stays dead: fire the single pending
    * backoff timer, fail the dial it makes. Returns the backoff that elapsed.
+   * An ask starts its fetch inside the drop, so a tick without one has nothing
+   * to wait for; most ticks of a long outage ask nothing.
    */
   const failNextDial = async (h: ReturnType<typeof rescueHarness>): Promise<number> => {
     const pending = h.timers.pending()
@@ -2474,8 +2479,9 @@ describe('podium connect locator rescue (POD-4533)', () => {
     const timer = pending[0]!
     timer.cleared = true
     timer.fn()
+    const asked = h.fetchCalls.length
     dropSocket(h.sockets.at(-1)!)
-    await flush()
+    if (h.fetchCalls.length > asked) await flush()
     return timer.ms
   }
 
@@ -2752,6 +2758,9 @@ describe('podium connect locator rescue (POD-4533)', () => {
       recordEndpoints: [{ url: 'https://old.example', priority: 100 }],
       versions: {},
       identity: { installationId: INSTALLATION_ID, installationPublicKey: INSTALLATION_KEY },
+      // Each of the 123 ticks reports its link state twice, and each report of machine
+      // presence waits for the disk twice. This case is about the asks, not the reports.
+      identityReadOnly: true,
     })
     void h.state.start()
     dropSocket(h.sockets[0]!)

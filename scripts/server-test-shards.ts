@@ -218,6 +218,28 @@ export function createScanner(root: string): Scanner {
   const packages = workspacePackages(root)
   const sourceCache = new Map<string, string | null>()
   const edgeCache = new Map<string, string[]>()
+  // A scan asks both questions about the same few thousand files once per test that reaches
+  // them. The lean gate runs a whole plan inside one test case, so neither is worked out twice.
+  const resolvedCache = new Map<string, string | null>()
+  const relativeCache = new Map<string, string>()
+
+  const resolveCached = (base: string): string | null => {
+    let resolved = resolvedCache.get(base)
+    if (resolved === undefined) {
+      resolved = resolveOnDisk(base)
+      resolvedCache.set(base, resolved)
+    }
+    return resolved
+  }
+
+  const relativeToRoot = (file: string): string => {
+    let path = relativeCache.get(file)
+    if (path === undefined) {
+      path = relative(root, file)
+      relativeCache.set(file, path)
+    }
+    return path
+  }
 
   const read = (file: string): string | null => {
     let cached = sourceCache.get(file)
@@ -234,12 +256,12 @@ export function createScanner(root: string): Scanner {
 
   const resolveSpecifier = (specifier: string, from: string): string | null => {
     if (specifier.startsWith('node:') || specifier.startsWith('bun:')) return null
-    if (specifier.startsWith('.')) return resolveOnDisk(resolve(dirname(from), specifier))
+    if (specifier.startsWith('.')) return resolveCached(resolve(dirname(from), specifier))
     if (specifier.startsWith('@podium/')) {
       for (const [name, dir] of packages) {
-        if (specifier === name) return resolveOnDisk(join(root, dir, 'src', 'index'))
+        if (specifier === name) return resolveCached(join(root, dir, 'src', 'index'))
         if (specifier.startsWith(`${name}/`)) {
-          return resolveOnDisk(join(root, dir, 'src', specifier.slice(name.length + 1)))
+          return resolveCached(join(root, dir, 'src', specifier.slice(name.length + 1)))
         }
       }
     }
@@ -277,7 +299,7 @@ export function createScanner(root: string): Scanner {
         for (const next of edges(file)) stack.push(next)
       }
       seen.delete(absoluteEntry)
-      return new Set([...seen].map((file) => relative(root, file)))
+      return new Set([...seen].map(relativeToRoot))
     },
   }
 }

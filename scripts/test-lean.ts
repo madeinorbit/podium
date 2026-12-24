@@ -65,6 +65,7 @@
 import { mkdirSync, readFileSync, rmSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { openMemoryTmpRoot } from './memory-tmp-root'
 
 /**
  * Repository root, with a trailing separator, resolved from this file rather than cwd.
@@ -431,6 +432,11 @@ async function main() {
   rmSync(REPORT_PATH, { force: true })
   mkdirSync(dirname(REPORT_PATH), { recursive: true })
 
+  // Two of the files sync to disk thousands of times; see memory-tmp-root.ts.
+  const memoryTmp = openMemoryTmpRoot()
+  if (memoryTmp) process.once('exit', memoryTmp.release)
+  console.log(`Temp files: ${memoryTmp ? `in memory, ${memoryTmp.dir}` : 'the default temp root'}`)
+
   const proc = Bun.spawn(
     vitestCommand(
       [
@@ -443,7 +449,11 @@ async function main() {
       ],
       resolution.files,
     ),
-    { cwd: repositoryRoot, stdio: ['inherit', 'inherit', 'inherit'] },
+    {
+      cwd: repositoryRoot,
+      stdio: ['inherit', 'inherit', 'inherit'],
+      env: { ...process.env, ...(memoryTmp ? { TMPDIR: memoryTmp.dir } : {}) },
+    },
   )
   const code = await proc.exited
 
