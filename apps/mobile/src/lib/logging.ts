@@ -38,6 +38,7 @@ import mobileConfig from '../../app.json'
 import {
   type ClientLogging,
   installClientLogging,
+  LogForwardSignedOutError,
   type LogTransport,
   type UnloadLogTransport,
 } from '@podium/client-core/logging'
@@ -306,6 +307,7 @@ export function createFetchLogTransport(options: FetchTransportOptions): LogTran
         ? { keepalive: true }
         : {}),
     })
+    if (response.status === 401) throw new LogForwardSignedOutError(`${procedure}: not signed in`)
     if (!response.ok) throw new Error(`${procedure} failed: ${response.status}`)
   }
   return {

@@ -1,3 +1,4 @@
+import { LogForwardSignedOutError } from '@podium/client-core/logging'
 import type { LogsCrashInput, LogsForwardInput } from '@podium/commands'
 import { addSink, clearSinks, createLogger, type LogRecord, resetLogging } from '@podium/logger'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -221,6 +222,16 @@ describe('installGlobalErrorCapture', () => {
 })
 
 describe('createFetchLogTransport', () => {
+  it('says when the server knows nobody here, so the sink stops asking every few seconds', async () => {
+    const answer = (status: number) =>
+      createFetchLogTransport({
+        httpOrigin: () => 'http://h',
+        fetchImpl: (async () => new Response('{}', { status })) as unknown as typeof fetch,
+      }).forward({ origin: { role: 'mobile' }, records: [] } as never)
+    await expect(answer(401)).rejects.toBeInstanceOf(LogForwardSignedOutError)
+    await expect(answer(503)).rejects.not.toBeInstanceOf(LogForwardSignedOutError)
+  })
+
   it('keeps the newest crash and its stack within the keepalive byte limit for Unicode payloads', () => {
     const fetchImpl = vi.fn(
       async (_url: RequestInfo | URL, _init?: RequestInit) => ({ ok: true }) as Response,

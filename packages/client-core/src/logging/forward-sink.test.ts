@@ -1,7 +1,12 @@
 import { type ForwardedLogRecord, MAX_REPORTED_DROPS } from '@podium/commands'
 import { addSink, clearSinks, type LogRecord, resetLogging } from '@podium/logger'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createForwardingSink, type ForwardMeta, REPORTED_DROPS_CAP } from './forward-sink'
+import {
+  createForwardingSink,
+  type ForwardMeta,
+  LogForwardSignedOutError,
+  REPORTED_DROPS_CAP,
+} from './forward-sink'
 
 function record(msg: string, level: LogRecord['level'] = 'warn'): LogRecord {
   return { ts: '2026-08-12T00:00:00.000Z', level, ns: 'web', msg }
@@ -142,6 +147,38 @@ describe('forwarding sink', () => {
     expect(deferred.batches).toHaveLength(2)
     await vi.advanceTimersByTimeAsync(1)
     expect(deferred.batches).toHaveLength(3)
+  })
+
+  it('asks a server that knows nobody here once a minute, and delivers after the sign-in', async () => {
+    let signedIn = false
+    let asked = 0
+    const got: string[] = []
+    const sink = createForwardingSink({
+      send: async (records) => {
+        asked += 1
+        if (!signedIn) throw new LogForwardSignedOutError('401')
+        got.push(...records.map((r) => r.msg))
+      },
+      batchSize: 2,
+      flushIntervalMs: 5000,
+      jitter: () => 0.5, // exactly the base delay
+    })
+
+    // A sign-in page left open for ten minutes, writing a full batch every ten seconds.
+    for (let second = 0; second < 600; second += 10) {
+      sink.write(record(`a${second}`))
+      sink.write(record(`b${second}`))
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    expect(asked).toBeLessThanOrEqual(11)
+    await sink.flush()
+    expect(asked).toBeLessThanOrEqual(12)
+
+    signedIn = true
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(got).toContain('a0')
+    expect(got).toContain('b590')
+    expect(sink.dropped()).toBe(0)
   })
 
   it('gives up on a batch the server keeps refusing rather than retrying it forever', async () => {

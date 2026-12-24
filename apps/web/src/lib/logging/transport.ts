@@ -1,7 +1,16 @@
-import { workspaceFetch } from '@/lib/workspace-request'
+import { LogForwardSignedOutError } from '@podium/client-core/logging'
 import type { LogsCrashInput, LogsForwardInput } from '@podium/commands'
+import { TRPCClientError } from '@trpc/client'
 import { makeTrpc, serverConfig, type Trpc } from '@/app/trpc'
+import { workspaceFetch } from '@/lib/workspace-request'
 import type { LogTransport, UnloadLogTransport } from './install'
+
+/** A 401, from the router itself or from a gate in front of it that answers without tRPC's shape. */
+function signedOut(error: unknown): boolean {
+  if (!(error instanceof TRPCClientError)) return false
+  const response = error.meta?.response as { status?: unknown } | undefined
+  return error.data?.httpStatus === 401 || response?.status === 401
+}
 
 /**
  * `logs.forward` / `logs.crash` over the app's own tRPC client.
@@ -14,12 +23,17 @@ import type { LogTransport, UnloadLogTransport } from './install'
  * `/trpc` is gated by the login session cookie, so an unauthenticated page
  * forwards nothing. That is correct rather than a gap: before login there is no
  * session to attribute records to, and the crash reporter's own bounded retry
- * gives up rather than looping on the refusal.
+ * gives up rather than looping on the refusal. The forwarding sink is told that
+ * nobody is signed in, so it asks about once a minute.
  */
 export function trpcLogTransport(trpc: Trpc): LogTransport {
   return {
     forward: async (input: LogsForwardInput) => {
-      await trpc.logs.forward.mutate(input)
+      try {
+        await trpc.logs.forward.mutate(input)
+      } catch (error) {
+        throw signedOut(error) ? new LogForwardSignedOutError('not signed in') : error
+      }
     },
     crash: async (input: LogsCrashInput) => {
       await trpc.logs.crash.mutate(input)

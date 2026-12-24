@@ -14,6 +14,7 @@ export {
   createForwardingSink,
   type ForwardingSink,
   type ForwardingSinkOptions,
+  LogForwardSignedOutError,
   toForwarded,
 } from './forward-sink'
 export {

@@ -117,6 +117,17 @@ export interface ForwardingSink extends Sink {
   close(): Promise<void>
 }
 
+/**
+ * THE SERVER KNOWS NOBODY ON THIS PAGE YET (POD-9211): `send` rejects with this
+ * for a 401. The records are kept for the sign-in (the queue's own bound still
+ * drops the oldest), and asking again after a second or two cannot help, so the
+ * next attempt waits `retryMaxMs`. A sign-in page left open would otherwise be
+ * refused every few seconds.
+ */
+export class LogForwardSignedOutError extends Error {
+  override name = 'LogForwardSignedOutError'
+}
+
 const DEFAULTS = {
   flushIntervalMs: 5000,
   batchSize: 50,
@@ -212,6 +223,8 @@ export function createForwardingSink(options: ForwardingSinkOptions): Forwarding
    *  its attempt count belongs to it and not to whatever is behind it. */
   let current: ForwardedLogRecord[] | null = null
   let attempts = 0
+  /** The last answer was "not signed in". */
+  let signedOut = false
   let droppedCount = 0
   /** Drops not yet carried on a batch the server accepted. Reset only once such
    *  a batch has actually gone out, so a failed send does not lose the report —
@@ -238,7 +251,7 @@ export function createForwardingSink(options: ForwardingSinkOptions): Forwarding
   }
 
   function backoffMs(): number {
-    const base = Math.min(retryBaseMs * 2 ** (attempts - 1), retryMaxMs)
+    const base = signedOut ? retryMaxMs : Math.min(retryBaseMs * 2 ** (attempts - 1), retryMaxMs)
     // 0.5x–1.5x. A fleet that lost the same server in the same second must not
     // come back in lockstep.
     return Math.round(base * (0.5 + jitter()))
@@ -269,9 +282,12 @@ export function createForwardingSink(options: ForwardingSinkOptions): Forwarding
         await options.send(batch, reporting > 0 ? { dropped: reporting } : {})
         current = null
         attempts = 0
+        signedOut = false
         unreportedDrops -= reporting
       } catch (err) {
-        attempts += 1
+        signedOut = err instanceof LogForwardSignedOutError
+        // Not a refusal of this batch: it does not count towards giving it up.
+        attempts = signedOut ? 1 : attempts + 1
         notice(
           `[podium] log forwarding degraded (attempt ${attempts}): ${
             err instanceof Error ? err.message : String(err)
@@ -379,7 +395,7 @@ export function createForwardingSink(options: ForwardingSinkOptions): Forwarding
         disarm()
         const failedBefore = attempts
         await pump()
-        if (attempts > failedBefore) break
+        if (signedOut || attempts > failedBefore) break
       }
     },
     async close(): Promise<void> {
