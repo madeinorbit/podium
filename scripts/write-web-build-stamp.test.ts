@@ -346,14 +346,14 @@ describe('rewriteServiceWorkerIndexRevision', () => {
   const swWith = (...entries: string[]): string =>
     `self.__WB_MANIFEST;const e=[${entries.join(',')}];precacheAndRoute(e);`
   const INDEX_ENTRY = '{url:"index.html",revision:"856b900ae6d209eaaa37d643e2d6bb76"}'
-  const CHUNK_ENTRY = '{url:"assets/index-DHMkD0wf.js",revision:null}'
+  const CHUNK_ENTRY = '{url:"assets/index-DHMkD0wf.js",revision:"0f343b0931126a20f133d67c2b018a3b"}'
 
   it('rewrites the entry to the md5 of the bytes actually shipped', () => {
     const stamped = injectProductVersionMeta(BUILT_INDEX, '0.4.2')
     const out = rewriteServiceWorkerIndexRevision(swWith(CHUNK_ENTRY, INDEX_ENTRY), stamped)
     const md5 = createHash('md5').update(stamped).digest('hex')
     expect(out).toContain(`{url:"index.html",revision:"${md5}"}`)
-    // The content-hashed chunks carry their revision in the filename; nothing else moves.
+    // Nothing else moves.
     expect(out).toContain(CHUNK_ENTRY)
   })
 
@@ -378,7 +378,7 @@ describe('rewriteServiceWorkerIndexRevision', () => {
 
 describe('writeWebBuildStamp and the generated service worker', () => {
   const SW =
-    'const e=[{url:"assets/index-DHMkD0wf.js",revision:null},{url:"index.html",revision:"856b900ae6d209eaaa37d643e2d6bb76"}];'
+    'const e=[{url:"assets/index-DHMkD0wf.js",revision:"0f343b0931126a20f133d67c2b018a3b"},{url:"index.html",revision:"856b900ae6d209eaaa37d643e2d6bb76"}];'
   const distWithSw = (): string => {
     const dir = mkdtempSync(join(tmpdir(), 'podium-stamp-sw-'))
     writeFileSync(join(dir, 'index.html'), BUILT_INDEX)

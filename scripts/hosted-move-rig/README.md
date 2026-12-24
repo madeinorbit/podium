@@ -95,6 +95,8 @@ certificate authority trusted. `RIG_*` variables pass through; see each file's h
   saved copy in Chromium and WebKit, for the phone and for the web site. It starts without a network,
   takes a newer release, opens only the workspace its address names, and shows no data after a
   sign-out (its header has the settings).
+- `worker-starts.ts` needs neither host, only a built site: it counts the starts from the saved copy
+  that do not come up, with the worker's garbage collection forced if asked.
 - `self-hosted-offline.ts` needs neither host: the web site of a self-hosted server opens after its
   server stopped, in Chromium and WebKit.
 

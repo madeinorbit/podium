@@ -205,9 +205,7 @@ function sha256(bytes: Buffer | string): string {
 /**
  * The precache entry workbox writes for the SPA shell, in the generated `sw.js`.
  *
- * Every `assets/*` entry is `revision:null` — those filenames carry a content hash,
- * so the URL IS the revision. `index.html` does not, so workbox gives it an explicit
- * revision: the md5 of the file as it stood when the manifest was generated.
+ * Its revision is the md5 of the file as it stood when the manifest was generated.
  */
 const SW_INDEX_PRECACHE_ENTRY = /\{url:"index\.html",revision:"[0-9a-f]{32}"\}/g
 

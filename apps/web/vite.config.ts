@@ -246,6 +246,17 @@ export default defineConfig(({ command, mode }) => {
           // come from vite's `sourcemap: 'hidden'` below and are archived by
           // scripts/archive-web-sourcemaps.ts.
           sourcemap: false,
+          /**
+           * EVERY SAVED FILE GETS A REVISION, the content-hashed `assets/` too
+           * (POD-9221). vite-plugin-pwa leaves those without one, and workbox then
+           * saves them under the very address the page asks for. Chromium streams
+           * such a file through the worker, and a garbage collection in the worker
+           * while it streams aborts it: a script of the page fails, and the page
+           * says the app did not start. Under a revisioned key Chromium hands the
+           * page the stored file itself. The price is one more download of the
+           * first page's files, when a browser first saves the site.
+           */
+          dontCacheBustURLsMatching: /(?!)/,
           // Precache the built shell so an installed app cold-starts instantly.
           globPatterns: ['**/*.{js,css,html,svg,png,ico,woff2}'],
           // The main app chunk has grown past workbox's 2 MiB default; without a

@@ -7,7 +7,10 @@
  *   - a host-only source in any browser chunk, which throws when the chunk
  *     evaluates, so its routes are gone (POD-2176);
  *   - a singleton package (CodeMirror, Lezer, React) bundled from two
- *     installations, which breaks `instanceof` inside it (POD-2469).
+ *     installations, which breaks `instanceof` inside it (POD-2469);
+ *   - a service worker that saves a file without a revision, which Chromium now
+ *     and then fails to hand to the page (POD-9221, `dontCacheBustURLsMatching`
+ *     in apps/web/vite.config.ts).
  * It sets no size limit and checks no module's placement: the build stopped
  * limiting bundle size in POD-6423.
  *
@@ -76,6 +79,19 @@ if (hostile.length > 0) {
       `(@podium/harness/browser), or move the dependency behind a port the composition root ` +
       `injects: ${hostile.slice(0, 5).map(readableSource).join(', ')}` +
       (hostile.length > 5 ? `, and ${hostile.length - 5} more` : ''),
+  )
+}
+
+// A development build has no worker.
+const worker = join(dist, 'sw.js')
+const unrevisioned = existsSync(worker)
+  ? (readFileSync(worker, 'utf8').match(/revision:null/g)?.length ?? 0)
+  : 0
+if (unrevisioned > 0) {
+  errors.push(
+    `sw.js saves ${unrevisioned} file(s) without a revision. Chromium aborts such a file when ` +
+      `the worker collects garbage while it streams, and the app does not start (POD-9221). ` +
+      `Keep dontCacheBustURLsMatching in apps/web/vite.config.ts matching nothing.`,
   )
 }
 

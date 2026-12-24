@@ -50,6 +50,11 @@ describe('the phone service worker', () => {
     expect(sw).toContain('manifest.webmanifest')
   })
 
+  // Without one Chromium now and then fails to hand the file to the page [POD-9221].
+  it('gives every precached file a revision', () => {
+    expect(sw).not.toContain('revision:null')
+  })
+
   it('never precaches the build stamp, or compressed copies', () => {
     expect(sw).not.toContain('podium-build.json')
     expect(sw).not.toContain('.br"')
