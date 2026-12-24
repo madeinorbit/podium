@@ -84,6 +84,7 @@ import {
   WorkspacePackageRefusal,
 } from './format'
 import type { PackageReader } from './package-io'
+import { removeFiles } from './remove-files'
 import {
   addSealed,
   type ResealContext,
@@ -1153,15 +1154,8 @@ export async function abortImport(options: {
     own: { kind: '', key: '' },
     run: async (fn) => await fn(),
   })
-  // The files, outside any transaction, until a listing comes back empty.
-  for (;;) {
-    let listed = 0
-    for await (const entry of files.list(undefined, { limit: 500 })) {
-      await files.delete(entry.key)
-      listed++
-    }
-    if (listed === 0) break
-  }
+  // The files, outside any transaction.
+  await removeFiles(files)
   await files.abortUnfinishedUploads?.()
   return await lifecycle.forgetAbortedImport(workspaceId, async (queries) => {
     await new WorkspacePurgeStatements(queries.db).deleteFeed()

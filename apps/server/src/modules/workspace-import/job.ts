@@ -40,6 +40,7 @@ import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '..
 import type { Carried } from '../workspace-package/format'
 import { WorkspacePackageRefusal } from '../workspace-package/format'
 import { abortImport, importPackage, readManifest } from '../workspace-package/importer'
+import { removeFiles } from '../workspace-package/remove-files'
 import {
   type ImportedMember,
   type ImportFailure,
@@ -127,14 +128,7 @@ async function removeImport(database: StoreDatabase, workspaceId: WorkspaceId, f
   const store = files.forWorkspace(workspaceId)
   await abortImport({ database, workspaceId, files: store, by: 'workspace-import' })
   // An import the pools never began has only its spool; abortImport lists nothing of it then.
-  for (;;) {
-    let listed = 0
-    for await (const entry of store.list(undefined, { limit: 500 })) {
-      await store.delete(entry.key)
-      listed++
-    }
-    if (listed === 0) break
-  }
+  await removeFiles(store)
   await store.abortUnfinishedUploads?.()
 }
 
@@ -223,7 +217,7 @@ export async function runWorkspaceImport(
       // Check presence from one paginated listing for this run, instead of a serial
       // HEAD per part. The importer still reads and verifies each part as it applies it.
       if (manifest.transcripts) await new TranscriptStage(store).bind(manifest.transcripts)
-      const held = await spool.heldParts()
+      const held = await spool.heldParts(manifest.parts.length)
       ctx.signal.throwIfAborted()
       await importPackage({
         database: ctx.database,

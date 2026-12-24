@@ -20,6 +20,7 @@
  */
 import { BlobConditionFailed, type BlobStore, blobKey } from '@podium/blob-store'
 import { MANIFEST_NAME, type PackageReader, partName } from '../workspace-package/package-io'
+import { removeFiles } from '../workspace-package/remove-files'
 
 export const SPOOL_ROOT = 'import-spool'
 const manifestKey = () => blobKey(`${SPOOL_ROOT}/${MANIFEST_NAME}`)
@@ -31,6 +32,10 @@ const partIndexKey = (digest: string) => blobKey(`${SPOOL_ROOT}/part-index-${dig
 
 /** One part's record in the part index: its length (8 bytes, big-endian), then its SHA-256. */
 export const PART_RECORD_BYTES = 40
+
+/** Parts one listing call asks for, and how many calls run at once ({@link ImportSpool.heldParts}). */
+const LISTED_PARTS = 1_000
+const LISTINGS_AT_ONCE = 16
 
 /** What the part index says of one part. */
 export interface PartRecord {
@@ -121,13 +126,32 @@ export class ImportSpool implements PackageReader {
     }
   }
 
-  /** The parts held, by index, read from one listing of the spool. */
-  async heldParts(): Promise<Set<number>> {
+  /**
+   * The parts held, by index, of a package of `count` parts. Read by listing the spool, a range
+   * of indexes at a time and several ranges at once: 84,000 parts listed one page after another
+   * took longer than the source server waits for its answer.
+   */
+  async heldParts(count: number): Promise<Set<number>> {
     const held = new Set<number>()
-    for await (const entry of this.store.list(partsPrefix())) {
-      const index = Number(entry.key.slice(partsPrefix().length + 1))
-      if (Number.isInteger(index)) held.add(index)
+    let next = 0
+    const lister = async () => {
+      while (next < count) {
+        const from = next
+        next += LISTED_PARTS
+        const to = Math.min(next, count)
+        const entries = this.store.list(partsPrefix(), {
+          limit: to - from,
+          ...(from === 0 ? {} : { after: partKey(from - 1) }),
+        })
+        for await (const entry of entries) {
+          const index = Number(entry.key.slice(partsPrefix().length + 1))
+          if (!Number.isInteger(index)) continue
+          if (index >= to) break
+          held.add(index)
+        }
+      }
     }
+    await Promise.all(Array.from({ length: LISTINGS_AT_ONCE }, lister))
     return held
   }
 
@@ -174,17 +198,9 @@ export class ImportSpool implements PackageReader {
     return (await this.store.head(partKey(index))) !== undefined
   }
 
-  /** Delete every spool object, in pages, until a listing comes back empty. */
+  /** Delete every spool object. */
   async remove(): Promise<void> {
-    const root = blobKey(SPOOL_ROOT)
-    for (;;) {
-      let listed = 0
-      for await (const entry of this.store.list(root, { limit: 500 })) {
-        await this.store.delete(entry.key)
-        listed++
-      }
-      if (listed === 0) return
-    }
+    await removeFiles(this.store, blobKey(SPOOL_ROOT))
   }
 }
 

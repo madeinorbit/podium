@@ -455,7 +455,7 @@ export class WorkspaceImportService {
     }
     await this.putPartIndex(spool, digest, manifest)
     const publicKey = await this.handoverKey(grant, spool)
-    const held = await spool.heldParts()
+    const held = await spool.heldParts(manifest.parts.length)
     return {
       workspaceId,
       slug: grant.slug,
@@ -640,25 +640,24 @@ export class WorkspaceImportService {
     if (grant.state === 'importing' || grant.state === 'failed') {
       const spool = this.spool(grant)
       // Avoid listing the entire spool every two seconds for the duration of the job.
-      // Keep the actual listing for failures and imports begun without an index.
-      const count =
-        grant.state === 'importing' ? await spool.partCount(grant.packageDigest) : undefined
+      // Keep the actual listing for failures.
+      const count = await spool.partCount(grant.packageDigest)
       return {
         ...target,
         state: grant.state,
         ...(grant.state === 'failed' && grant.failure ? { failure: grant.failure } : {}),
         held:
-          count === undefined
-            ? rangesOf(await spool.heldParts())
-            : count > 0
-              ? [[0, count - 1]]
-              : [],
+          count === undefined || count === 0
+            ? []
+            : grant.state === 'failed'
+              ? rangesOf(await spool.heldParts(count))
+              : [[0, count - 1]],
         missing: 0,
         vaultKeyHeld: await spool.hasSealedVaultKey(),
       }
     }
     const { manifest, spool } = await this.boundManifest(grant)
-    const held = await spool.heldParts()
+    const held = await spool.heldParts(manifest.parts.length)
     // Once the rows are in, the spool is gone and every part counts as held.
     const finishedRows = grant.state === 'finished'
     return {
@@ -729,7 +728,7 @@ export class WorkspaceImportService {
       return 'importing'
     }
     const { manifest, spool } = await this.boundManifest(grant)
-    const held = await spool.heldParts()
+    const held = await spool.heldParts(manifest.parts.length)
     const missing = manifest.parts.filter((p) => !held.has(p.index)).length
     if (missing > 0) {
       throw new ImportRefusal(
