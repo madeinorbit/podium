@@ -5,6 +5,7 @@ import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it } from 'vitest'
 import { asMachineId } from '@podium/model'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { SessionRegistry } from '../live/relay'
 import { SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor'
 import { CAPTURE_TRIGGER_PREFIX, captureTriggerStatements } from '../sync/capture-triggers'
@@ -270,11 +271,14 @@ describe('the start of a paused server after an update', () => {
       await (await SessionStore.open(path, HOST, { ...options, queryOnly: true })).close()
     }
     const store = await SessionStore.open(path, HOST, options)
+    // The registry reads the change log, as a server does: a write drains its capture into it.
+    const registry = await SessionRegistry.create(store, undefined, { instanceId: 'resumed' })
     try {
       expect(facts(path)).toEqual(upToDate)
       await store.repos.addRepo('/home/u/a', HOST.id)
       expect(await store.repos.listRepoPaths()).toEqual(['/home/u/a'])
     } finally {
+      await registry.dispose()
       await store.close()
     }
   })
