@@ -158,7 +158,9 @@ On the old computer, these stay:
   `record.hosted.transcripts`.
 - **Your own backup** from before the move.
 - **The daemon.** The computer is now a machine of the hosted workspace and runs sessions as
-  any machine does.
+  any machine does. It takes Podium Cloud's updates, often within a minute of the move. If it ran
+  no agents while it was the server, it runs none from its next start on; turn agents on for it in
+  Settings → Machines.
 - **The old address.** It answers every request with "This workspace moved to …". Browsers get
   a short page with a link, and apps and machines get the same answer as data. The answer
   carries a statement of the move that your server signed before the switch. A machine that was
