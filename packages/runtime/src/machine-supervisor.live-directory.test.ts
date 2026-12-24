@@ -4,7 +4,7 @@
  * The supervisor's `/machine` dial resolves first, with this machine's own proof, and follows the
  * wait/avoid table. The directory is a stub; the socket is a stub that records where it went.
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -16,7 +16,8 @@ import {
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { loadConfig, saveConfig } from './config'
-import { createMachineCredential } from './machine-credential'
+import { readConnectivityForTest } from './connectivity'
+import { createMachineCredential, machinePublicKeyWire } from './machine-credential'
 import {
   createMachineSupervisorConnection,
   loadSupervisorState,
@@ -203,6 +204,171 @@ describe('the machine link asks the live directory before every dial', () => {
     } finally {
       connection.close()
     }
+  })
+
+  describe('a machine with a key', () => {
+    const NOT_FOUND = {
+      ok: false,
+      refusal: 'not-found',
+      status: 404,
+      error: 'workspace_not_found',
+    } as const
+    const removed: LiveResolution = {
+      ...NOT_FOUND,
+      body: { error: 'workspace_not_found', machine: 'removed' },
+    }
+
+    function keyed(answers: LiveResolution[], pairCode?: string) {
+      vi.useFakeTimers()
+      Socket.all = []
+      vi.stubGlobal('WebSocket', Socket)
+      const dir = mkdtempSync(join(tmpdir(), 'podium-supervisor-key-'))
+      dirs.push(dir)
+      const state = loadSupervisorState(dir)
+      const publicKey = machinePublicKeyWire(createMachineCredential(dir))
+      state.enrolledPublicKey = publicKey
+      state.registration = { state: 'enrolled', serverUrl: 'wss://podium.example' }
+      saveSupervisorState(dir, state)
+      const keyFile = readFileSync(join(dir, 'machine.key'), 'utf8')
+      const proofs: Array<string | undefined> = []
+      const onPaired = vi.fn()
+      const service = {
+        policy: 'disabled' as const,
+        state: 'stopped' as const,
+        observedAt: new Date().toISOString(),
+      }
+      const connection = createMachineSupervisorConnection({
+        stateDir: dir,
+        state,
+        serverUrl: 'wss://podium.example',
+        ...(pairCode ? { pairCode } : {}),
+        onPaired,
+        build: { appVersion: 'test' },
+        deliveryCaps: [],
+        report: () => ({ server: service, agentExecution: service }),
+        onGrant: () => {},
+        liveDirectory: async (_ask, proof) => {
+          proofs.push(parseMachineProof(proof[MACHINE_PROOF_HEADER] ?? null)?.kind)
+          const answer = answers.shift()
+          if (!answer) throw new Error('the directory was asked more often than scripted')
+          return answer
+        },
+      })
+      const keyKept = () => readFileSync(join(dir, 'machine.key'), 'utf8') === keyFile
+      return { connection, dir, proofs, onPaired, publicKey, keyKept }
+    }
+
+    it('is told it was removed: it stops, keeps its key and asks to be let in again', async () => {
+      const { connection, dir, proofs, publicKey, keyKept } = keyed([removed])
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(proofs).toEqual(['key'])
+        expect(await connection.waitUntilConnected(null)).toBe(false)
+        expect(connection.linkState()).toMatchObject({
+          accepted: false,
+          refused: expect.stringContaining('removed'),
+        })
+        expect(loadSupervisorState(dir)).toMatchObject({
+          enrolledPublicKey: publicKey,
+          registration: { state: 'rejected', recovery: { publicKey } },
+        })
+        expect(readConnectivityForTest(dir)?.state).toBe('unauthorized')
+        expect(keyKept()).toBe(true)
+      } finally {
+        connection.close()
+      }
+    })
+
+    it('keeps asking when the directory only knows no such workspace', async () => {
+      const { connection, dir, proofs, publicKey, keyKept } = keyed([
+        NOT_FOUND,
+        { ok: true, target: target('m1', 1) },
+      ])
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(proofs).toEqual(['key', 'key'])
+        expect(Socket.all).toHaveLength(1)
+        expect(loadSupervisorState(dir)).toMatchObject({
+          enrolledPublicKey: publicKey,
+          registration: { state: 'enrolled' },
+        })
+        expect(keyKept()).toBe(true)
+      } finally {
+        connection.close()
+      }
+    })
+
+    it('joins again with a new code after it was removed', async () => {
+      const { connection, proofs } = keyed(
+        [removed, { ok: true, target: target('m1', 1) }],
+        'NEW-CODE',
+      )
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        expect(proofs).toEqual(['key', 'pair'])
+        expect(Socket.all).toHaveLength(1)
+      } finally {
+        connection.close()
+      }
+    })
+
+    it('a pairing whose answer was lost comes back with its key before the used code', async () => {
+      const { connection, dir, proofs, onPaired, publicKey, keyKept } = keyed(
+        [removed, { ok: true, target: target('m1', 1) }, { ok: true, target: target('m1', 2) }],
+        'NEW-CODE',
+      )
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        // The server enrolled the key, and the link broke before its answer.
+        Socket.all[0]?.end(1006, true)
+        await vi.advanceTimersByTimeAsync(1_000)
+        expect(proofs).toEqual(['key', 'pair', 'key'])
+        const socket = Socket.all[1]!
+        const sent: Array<{ v: number }> = []
+        socket.send = ((raw: string) => {
+          sent.push(JSON.parse(raw))
+        }) as typeof socket.send
+        socket.dispatchEvent(new Event('open'))
+        socket.receive({
+          type: 'machineChallenge',
+          machineId: loadSupervisorState(dir).machineId,
+          installationId: 'installation',
+          connectionId: 'connection',
+          nonce: 'nonce',
+          expiresAtMs: Date.now() + 60_000,
+        })
+        socket.receive({ type: 'peerHelloOk', v: sent[0]?.v, caps: [] })
+        expect(connection.linkState()).toEqual({ accepted: true })
+        expect(onPaired).toHaveBeenCalledTimes(1)
+        expect(loadSupervisorState(dir)).toMatchObject({
+          enrolledPublicKey: publicKey,
+          registration: { state: 'enrolled' },
+        })
+        expect(keyKept()).toBe(true)
+      } finally {
+        connection.close()
+      }
+    })
+
+    it('a used or unknown code is refused once the key is refused too', async () => {
+      const { connection, dir, proofs, keyKept } = keyed([removed, NOT_FOUND], 'OLD-CODE')
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(proofs).toEqual(['key', 'pair'])
+        expect(connection.linkState()).toMatchObject({
+          refused: 'peerHelloRejected: invalid or expired code',
+        })
+        expect(loadSupervisorState(dir).registration?.state).toBe('rejected')
+        expect(keyKept()).toBe(true)
+      } finally {
+        connection.close()
+      }
+    })
   })
 
   it('acceptance 10: a self-hosted server answers its own origin', async () => {

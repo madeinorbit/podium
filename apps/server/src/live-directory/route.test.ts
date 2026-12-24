@@ -34,7 +34,7 @@ const key = mintSigningKeyPair()
 const publicKey = machinePublicKeyWire(key)
 
 function composition(
-  over: { member?: boolean; holder?: string; address?: string } = {},
+  over: { member?: boolean; holder?: string; address?: string; removed?: boolean } = {},
 ): DirectoryComposition & { proveCredential: ReturnType<typeof vi.fn> } {
   // The machine row accepts exactly the signature `key` makes and the token `secret`.
   const proveCredential = vi.fn(
@@ -42,9 +42,12 @@ function composition(
       machineId: string,
       proof: { token: string } | { transcript: string; signature: string },
     ) => {
-      if (machineId !== MACHINE) return false
-      if ('token' in proof) return proof.token === 'secret'
-      return verifyWithMachineKey(publicKey, proof.transcript, proof.signature)
+      const proven =
+        machineId === MACHINE &&
+        ('token' in proof
+          ? proof.token === 'secret'
+          : verifyWithMachineKey(publicKey, proof.transcript, proof.signature))
+      return proven ? (over.removed ? 'removed' : 'proven') : 'refused'
     },
   )
   return {
@@ -174,6 +177,37 @@ describe('GET /live/where', () => {
       hosted,
     )
     expect(bearer.status).toBe(200)
+  })
+
+  it('tells a removed machine so only when it proves the credential it had', async () => {
+    const signed = (signer: typeof key, issuedAtMs: number) =>
+      machineKeyProofHeader({
+        machineId: MACHINE,
+        issuedAtMs,
+        signature: signWithMachine(
+          signer,
+          liveWhereTranscript({ machineId: MACHINE, selector: WS, issuedAtMs }),
+        ),
+      })
+    const ask = async (header: string) => {
+      const response = await answerLiveWhere(
+        request('&use=machine', { [MACHINE_PROOF_HEADER]: header }),
+        composition({ removed: true }),
+        hosted,
+      )
+      return { status: response.status, body: await response.json() }
+    }
+    // Still the unknown workspace's status and error, which every released machine reads.
+    const removed = { status: 404, body: { error: 'workspace_not_found', machine: 'removed' } }
+    expect(await ask(signed(key, NOW))).toEqual(removed)
+    expect(await ask(machineTokenProofHeader(MACHINE, 'secret'))).toEqual(removed)
+    for (const header of [
+      signed(mintSigningKeyPair(), NOW), // the id without its key
+      signed(key, NOW - 200_000), // outside the skew
+      machineTokenProofHeader(MACHINE, 'wrong'),
+      machinePairProofHeader(MACHINE, 'closed-code'),
+    ])
+      expect(await ask(header)).toEqual({ status: 404, body: { error: 'workspace_not_found' } })
   })
 
   it('a pairing machine with an open pair code gets a token for /machine only', async () => {

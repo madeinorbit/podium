@@ -128,6 +128,7 @@ it('requires actual current administrator HTTP login for revoked recovery, prese
         state: current,
         stateDir: clientDir,
         serverUrl,
+        liveDirectory: true,
         ...(pairCode ? { pairCode } : {}),
         onPaired,
         build: {
@@ -414,6 +415,7 @@ for (const release of historical) {
             state,
             stateDir: selectedDir,
             serverUrl,
+            liveDirectory: true,
             pairCode,
             onPaired: ack,
             build: { appVersion: 'current-recovery' },

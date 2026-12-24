@@ -16,6 +16,8 @@
  *    "machine id already registered", its code used up.
  *  - S6: replacement codes for one revoked credential, minted and paired on the two instances:
  *    one replacement wins; the other pair answers one of the two named refusals.
+ *  - S7: the link a replacement pairs on stays, whenever the local refresh reads the row; a later
+ *    revoke still ends it (POD-9227).
  *  - Two workspaces in one process with the same machine id: a revoke in one does not close the
  *    other's link.
  *
@@ -375,6 +377,88 @@ describe('S2: a hello that read the row before the revoke committed', () => {
     // The revoking instance held no connection of the machine at any point.
     expect(connectionsOf(second.a, second.machineId)).toBe(0)
     expect(connectionsOf(second.b, second.machineId)).toBe(0)
+  })
+})
+
+describe('S7: a removed machine pairs again on the link that carries the code', () => {
+  async function paired(service: MachinesService, machineId: MachineId, code: string) {
+    // As the gateway does: the fence before the handshake, the registration right after it.
+    const fence = service.credentialFence()
+    const answer = await service.authenticateDaemon(pairFrame(code, machineId))
+    expect(answer).toMatchObject({ ok: true })
+    expect(fence(machineId)).toBe(true)
+    const link = { closed: 0 }
+    service.registerCredentialConnection(machineId, () => link.closed++)
+    return link
+  }
+
+  async function revoked() {
+    const store = await prepared(await openTestStore(':memory:', HOST))
+    opened.push(store)
+    const service = instance(store, 'one', {})
+    const machineId = newMachineId()
+    await paired(service, machineId, await service.mintPairingCode({ ownerUserId: ADMIN }))
+    return { store, service, machineId }
+  }
+
+  test('the link stays, attaches, and ends at the next revoke', async () => {
+    const { store, service, machineId } = await revoked()
+    await service.revokeMachine(machineId, { by: ADMIN })
+    await vi.waitFor(() => expect(connectionsOf(service, machineId)).toBe(0), REFRESHED)
+    const link = await paired(
+      service,
+      machineId,
+      await service.mintReplacementPairingCode(machineId, { ownerUserId: ADMIN }),
+    )
+    expect(link.closed).toBe(0)
+    expect(await service.attachSupervisor(machineId, () => {}, {}, [])).toBe('attached')
+    await settleLocalRefresh(store)
+    expect(link.closed).toBe(0)
+
+    await service.revokeMachine(machineId, { by: ADMIN })
+    await vi.waitFor(() => expect(link.closed).toBe(1), REFRESHED)
+  })
+
+  test('a refresh that read the row before the replacement committed does not end the link', async () => {
+    const { store, service, machineId } = await revoked()
+    await settleLocalRefresh(store)
+    const read = store.machines.getMachines
+    let release!: () => void
+    const released = new Promise<void>((resolve) => {
+      release = resolve
+    })
+    let held!: () => void
+    const reading = new Promise<void>((resolve) => {
+      held = resolve
+    })
+    store.machines.getMachines = async (...args) => {
+      const rows = await read.apply(store.machines, args)
+      held()
+      await released
+      return rows
+    }
+    await service.revokeMachine(machineId, { by: ADMIN })
+    await reading
+    const link = await paired(
+      service,
+      machineId,
+      await service.mintReplacementPairingCode(machineId, { ownerUserId: ADMIN }),
+    )
+    release()
+    store.machines.getMachines = read
+    await settleLocalRefresh(store)
+    expect(link.closed).toBe(0)
+    expect(connectionsOf(service, machineId)).toBe(1)
+  })
+
+  test('a revoke newer than the replaced one keeps its fence', async () => {
+    const { store, service, machineId } = await revoked()
+    await service.revokeMachine(machineId, { by: ADMIN })
+    await settleLocalRefresh(store)
+    service.replaceIncarnation(machineId, '2020-01-01T00:00:00.000Z')
+    let closed = 0
+    service.registerCredentialConnection(machineId, () => closed++)
+    expect(closed).toBe(1)
   })
 })
 
