@@ -659,12 +659,19 @@ export function createMachineSupervisorConnection(
     }
   }
 
+  /**
+   * The code this process may pair with, until a pairing consumed it (POD-9227). A machine removed
+   * later must not try the spent code, nor name it in its recovery request: the config no longer
+   * holds it, and the desktop shell takes a code that differs from the config's as a pairing that
+   * is still to come.
+   */
+  let pairCode = deps.pairCode
   let usePairCode = false
   const missingRegistrationReceipt = deps.state.registration === undefined
   const failedRecoveryAttempt =
     deps.state.registration?.state === 'rejected' &&
-    !!deps.pairCode &&
-    deps.state.registration.pendingPairCode === deps.pairCode
+    !!pairCode &&
+    deps.state.registration.pendingPairCode === pairCode
   const recoveryRequest = (): NonNullable<
     NonNullable<SupervisorState['registration']>['recovery']
   > => {
@@ -692,7 +699,7 @@ export function createMachineSupervisorConnection(
       throw new Error('existing machine key unavailable')
     return {
       ...(key ? { publicKey: machinePublicKeyWire(key) } : {}),
-      ...(deps.pairCode ? { pairCode: deps.pairCode } : {}),
+      ...(pairCode ? { pairCode } : {}),
     }
   }
   const registration = (
@@ -703,8 +710,8 @@ export function createMachineSupervisorConnection(
       serverUrl: resolveServerUrl(),
       state,
       ...(recovery ? { recovery } : {}),
-      ...(state === 'pairing' && deps.pairCode
-        ? { pendingPairCode: deps.pairCode }
+      ...(state === 'pairing' && pairCode
+        ? { pendingPairCode: pairCode }
         : deps.state.registration?.pendingPairCode
           ? { pendingPairCode: deps.state.registration.pendingPairCode }
           : {}),
@@ -754,13 +761,13 @@ export function createMachineSupervisorConnection(
     }
     if (persisted.setupEnrollment && !persisted.enrolledPublicKey)
       throw new Error('setup enrollment is awaiting confirmation')
-    if (usePairCode && deps.pairCode) {
+    if (usePairCode && pairCode) {
       recoveryRequest()
       const enrollmentKey = createMachineCredential(deps.stateDir)
       registration('pairing')
       return {
         kind: 'pairCode',
-        code: deps.pairCode,
+        code: pairCode,
         publicKey: machinePublicKeyWire(enrollmentKey),
       }
     }
@@ -776,13 +783,13 @@ export function createMachineSupervisorConnection(
     const key = readMachineCredential(deps.stateDir)
     if (!usePairCode && key && deps.state.registration?.state !== 'unregistered')
       return { kind: 'machineKey', machineHint: deps.state.machineId }
-    if (deps.pairCode) {
+    if (pairCode) {
       recoveryRequest() // Missing/corrupt existing keys are never silently replaced.
       const enrollmentKey = createMachineCredential(deps.stateDir)
       registration('pairing')
       return {
         kind: 'pairCode',
-        code: deps.pairCode,
+        code: pairCode,
         publicKey: machinePublicKeyWire(enrollmentKey),
       }
     }
@@ -820,7 +827,7 @@ export function createMachineSupervisorConnection(
     deps.state.registration = {
       state: 'enrolled',
       serverUrl: activeServerUrl,
-      ...(acknowledgePairing && deps.pairCode ? { pendingPairCode: deps.pairCode } : {}),
+      ...(acknowledgePairing && pairCode ? { pendingPairCode: pairCode } : {}),
     }
     const persistedState = loadSupervisorState(deps.stateDir)
     deps.state.assignment = persistedState.assignment
@@ -843,6 +850,7 @@ export function createMachineSupervisorConnection(
         log.error('machine pairing receipt could not be consumed', { err: error })
         return false
       }
+      pairCode = undefined
       delete deps.state.registration.pendingPairCode
       saveSupervisorState(deps.stateDir, deps.state)
       syncFile(join(deps.stateDir, STATE_FILE))
@@ -1163,10 +1171,10 @@ export function createMachineSupervisorConnection(
               acceptedPublicKey,
               hello?.credential.kind === 'pairCode' ||
                 (!!acceptedPublicKey &&
-                  !!deps.pairCode &&
+                  !!pairCode &&
                   (!deps.state.enrolledPublicKey ||
                     missingRegistrationReceipt ||
-                    deps.state.registration?.pendingPairCode === deps.pairCode)),
+                    deps.state.registration?.pendingPairCode === pairCode)),
               hello?.credential.kind === 'pairCode',
             )
           ) {
@@ -1242,7 +1250,7 @@ export function createMachineSupervisorConnection(
           if (
             authFailed &&
             hello?.credential.kind !== 'pairCode' &&
-            deps.pairCode &&
+            pairCode &&
             !usePairCode &&
             !failedRecoveryAttempt
           ) {
@@ -1368,7 +1376,7 @@ export function createMachineSupervisorConnection(
       if (
         answer.refusal === 'not-found' &&
         selected.kind !== 'pairCode' &&
-        deps.pairCode &&
+        pairCode &&
         !usePairCode &&
         !failedRecoveryAttempt
       ) {

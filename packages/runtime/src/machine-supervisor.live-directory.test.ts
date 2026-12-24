@@ -354,6 +354,43 @@ describe('the machine link asks the live directory before every dial', () => {
       }
     })
 
+    it('removed after it joined with a code: it asks again without the spent code', async () => {
+      const { connection, dir, proofs, onPaired, publicKey } = keyed(
+        [removed, { ok: true, target: target('m1', 1) }, removed],
+        'NEW-CODE',
+      )
+      try {
+        connection.start()
+        await vi.advanceTimersByTimeAsync(0)
+        const socket = Socket.all[0]!
+        const sent: Array<{ v: number }> = []
+        socket.send = ((raw: string) => {
+          sent.push(JSON.parse(raw))
+        }) as typeof socket.send
+        socket.dispatchEvent(new Event('open'))
+        socket.receive({
+          type: 'peerHelloOk',
+          v: sent[0]?.v,
+          caps: [],
+          enrolledPublicKey: publicKey,
+        })
+        expect(connection.linkState()).toEqual({ accepted: true })
+        expect(onPaired).toHaveBeenCalledTimes(1)
+        // The server ends the link of a machine it removes.
+        socket.end(1006, false)
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(proofs).toEqual(['key', 'pair', 'key'])
+        // No code in the request: the shell compares it with the config, where it is consumed.
+        expect(loadSupervisorState(dir).registration).toEqual({
+          serverUrl: 'wss://podium.example',
+          state: 'rejected',
+          recovery: { publicKey },
+        })
+      } finally {
+        connection.close()
+      }
+    })
+
     it('a used or unknown code is refused once the key is refused too', async () => {
       const { connection, dir, proofs, keyKept } = keyed([removed, NOT_FOUND], 'OLD-CODE')
       try {
