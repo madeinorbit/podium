@@ -52,6 +52,7 @@
     "./vault-key": "./src/vault-key.ts",
     "./vault-key-handover": "./src/vault-key-handover.ts",
     "./moved-notice": "./src/moved-notice.ts",
+    "./old-server-move": "./src/old-server-move.ts",
     "./move-statement": "./src/move-statement.ts",
     "./follow-move": "./src/follow-move.ts",
     "./endpoint-probe": "./src/endpoint-probe.ts",

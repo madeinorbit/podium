@@ -824,6 +824,11 @@ describe('resolvePlan — utility subcommands', () => {
   })
   it('limits move-recover to an operator checking the local journal', () => {
     expect(plan({}, ['move-recover'])).toEqual({ kind: 'move-recover' })
+    expect(plan({}, ['move-recover', '--stay-here'])).toEqual({
+      kind: 'move-recover',
+      stayHere: true,
+    })
+    expect(plan({}, ['move-recover', '--stay-here', 'id'])).toMatchObject({ kind: 'usage-error' })
     expect(plan({}, ['move-recover', 'id'])).toMatchObject({ kind: 'usage-error' })
     expect(plan({}, ['move-recover', '--force'])).toMatchObject({ kind: 'usage-error' })
     const agent = { PODIUM_AGENT_RELAY: 'http://127.0.0.1:1/agent/s1' }

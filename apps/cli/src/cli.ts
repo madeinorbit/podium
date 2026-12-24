@@ -36,6 +36,7 @@ import {
   parseServerProcessRoles,
   profileSamplerEnv,
   resolveAgentRelay,
+  resolveBindHost,
   resolveFeatureOverrides,
   resolveInstanceId,
   resolveLoggingMode,
@@ -110,7 +111,7 @@ const SELF_PARSED_FLAGS: Readonly<Record<string, FlagDeclaration>> = {
   restart: declareFlags({ known: [] }),
   doctor: declareFlags({ known: [], booleans: ['fix', 'report'] }),
   'join-config': declareFlags({ known: [] }),
-  'move-recover': declareFlags({ known: [] }),
+  'move-recover': declareFlags({ known: [], booleans: ['stay-here'] }),
   'set-server': declareFlags({ known: [] }),
   'server-transfer-promote': declareFlags({ known: [] }),
   'server-transfer-retire-daemon': declareFlags({ known: [] }),
@@ -246,7 +247,7 @@ export type LaunchPlan =
   /** `podium vault status|reset --confirm`: the credential vault's key (POD-6889). */
   | { kind: 'vault'; args: string[] }
   | { kind: 'join-config'; token: string }
-  | { kind: 'move-recover' }
+  | { kind: 'move-recover'; stayHere?: true }
   | { kind: 'set-server'; target: string }
   | { kind: 'server-transfer-promote'; transferId: string }
   | { kind: 'server-transfer-retire-daemon' }
@@ -809,9 +810,10 @@ export function resolvePlan(
         }
   }
   if (argv[0] === 'move-recover') {
-    return argv.length === 1
-      ? { kind: 'move-recover' }
-      : { kind: 'usage-error', message: 'usage: podium move-recover' }
+    if (argv.length === 1) return { kind: 'move-recover' }
+    return argv.length === 2 && argv[1] === '--stay-here'
+      ? { kind: 'move-recover', stayHere: true }
+      : { kind: 'usage-error', message: 'usage: podium move-recover [--stay-here]' }
   }
   if (argv[0] === 'server-transfer-promote') {
     return argv[1]
@@ -1366,7 +1368,9 @@ async function runInProcess(
   // `lifecycle?.` below is a no-op. Opened BEFORE binding so the parent's
   // identity and a stop that arrives mid-boot are not lost; the stop is acted
   // on once `shutdown` exists.
-  const { connectLifecycleChannel, RECOVERY_ONLY } = await import('@podium/runtime/lifecycle-channel')
+  const { connectLifecycleChannel, RECOVERY_ONLY } = await import(
+    '@podium/runtime/lifecycle-channel'
+  )
   const { resolveInstallDir } = await import('@podium/runtime/config')
   const lifecycle = connectLifecycleChannel({
     role: plan.claimRole === 'daemon' || !roles.server ? 'daemon' : 'server',
@@ -1375,7 +1379,7 @@ async function runInProcess(
   })
   let stopRequested: string | undefined
   let startupSettled = false
-  let serverHandle: Awaited<ReturnType<HostModules['startServer']>> | undefined
+  let serverHandle: Pick<Awaited<ReturnType<HostModules['startServer']>>, 'close'> | undefined
   let daemonHandle: Awaited<ReturnType<HostModules['startDaemon']>> | undefined
   let stopWatchdog: (() => void) | undefined
   let stopSupervisorWatch: (() => void) | undefined
@@ -1492,7 +1496,7 @@ async function runInProcess(
   if (await finishIfStopped()) return
   if (roles.server && host) {
     const { startServer, isAddressInUseError } = host
-    let server: Awaited<ReturnType<typeof startServer>>
+    let server: Pick<Awaited<ReturnType<typeof startServer>>, 'port' | 'recoveryOnly' | 'close'>
     try {
       // NOTHING SUPERVISES A FOREGROUND `podium` (POD-7924): no parent line, not the
       // desktop sidecar. Its setup page's "Restart Podium now" hands the activation
@@ -1526,11 +1530,29 @@ async function runInProcess(
         console.error(portInUseMessage(port))
         process.exit(1)
       }
-      // Startup is not a recoverable request handler. Letting this escape to
-      // the process safety net keeps an unbound server alive indefinitely.
-      const reason = err instanceof Error ? err.message : String(err)
-      console.error(`Podium server failed to start: ${reason}`)
-      return await failStart(reason, 78)
+      // LEGACY(remove-after: 2027-06): only the person can end this one, so its address says how.
+      const { serveUndecidedMove, UndecidedMoveError } = await import(
+        '@podium/runtime/old-server-move'
+      )
+      const notice =
+        err instanceof UndecidedMoveError
+          ? serveUndecidedMove(err.move, {
+              hostname: resolveBindHost({ host: loadConfig().bindHost }),
+              port,
+              appVersion: process.env.PODIUM_APP_VERSION ?? 'dev',
+            })
+          : undefined
+      if (notice && (await notice.ready)) {
+        const reason = (err as Error).message
+        console.error(`Podium server is paused: ${reason}`)
+        server = { port, recoveryOnly: true, close: () => notice.stop() }
+      } else {
+        // Startup is not a recoverable request handler. Letting this escape to
+        // the process safety net keeps an unbound server alive indefinitely.
+        const reason = err instanceof Error ? err.message : String(err)
+        console.error(`Podium server failed to start: ${reason}`)
+        return await failStart(reason, 78)
+      }
     }
     serverHandle = server
     if (await finishIfStopped()) return
@@ -1968,7 +1990,7 @@ export async function main(
     case 'move-recover': {
       const { recoverMove } = await import('./cli-doctor')
       try {
-        console.log(await recoverMove())
+        console.log(await recoverMove(plan.stayHere === true))
       } catch (error) {
         const { code, message } = error as NodeJS.ErrnoException
         console.error(
@@ -2028,6 +2050,9 @@ export async function main(
     case 'parent': {
       claimInstanceStateRoot({ instanceId: resolveInstanceId() })
       const parentLogging = configureProcessLogging({ role: 'parent' })
+      // LEGACY(remove-after: 2027-06): a server that moved here under Podium 0.4.0.
+      const { finishOldPromotion } = await import('@podium/runtime/old-server-move')
+      if (finishOldPromotion(stateDir())) config = loadConfig()
       const { liveRecord, registerProcess } = await import('@podium/runtime/run-registry')
       const { ParentProcess, PARENT_SUCCESSOR_ENV } = await import('@podium/runtime/parent-process')
       const { createParentUpdateSwap } = await import('@podium/runtime/parent-update-swap')

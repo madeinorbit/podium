@@ -37,7 +37,7 @@ export interface MovedNoticeServer {
   stop(): Promise<void>
 }
 
-const escapeHtml = (text: string): string =>
+export const escapeHtml = (text: string): string =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 /**
@@ -84,16 +84,18 @@ const UNREAD_ANSWERS = new Set(['/readiness', '/trpc/logs.forward'])
 const openNotice = "location.replace('/?moved')\n"
 
 /** An old worker whose cache was emptied asks for its page by name, accepting anything. */
-const asksForPage = (path: string, request: Request): boolean =>
+export const asksForPage = (path: string, request: Request): boolean =>
   (request.headers.get('accept') ?? '').includes('text/html') || path.endsWith('/index.html')
 
-/** The answer to one request at the old address. */
-export function movedNoticeResponse(
-  { movedTo, appUrl, workspaceSlug, workspaceId, statement }: MovedNotice,
-  request: Request,
-): Response {
+/**
+ * What a page of the website that was here before gets, so that it makes room for the notice;
+ * undefined for every other request.
+ */
+export function answerOldPage(
+  pathname: string,
+  notice: { status: number; build: string },
+): Response | undefined {
   const headers = { 'cache-control': 'no-store' }
-  const { pathname } = new URL(request.url)
   const script = { ...headers, 'content-type': 'text/javascript; charset=utf-8' }
   const workerScope = WORKER_SCOPES.get(pathname)
   if (workerScope) {
@@ -102,8 +104,24 @@ export function movedNoticeResponse(
     })
   }
   if (pathname.endsWith('.js')) return new Response(openNotice, { headers: script })
-  if (pathname === PHONE_BUILD_STAMP) return Response.json({ appVersion: 'moved' }, { headers })
-  if (UNREAD_ANSWERS.has(pathname)) return new Response(null, { status: 410, headers })
+  if (pathname === PHONE_BUILD_STAMP) {
+    return Response.json({ appVersion: notice.build }, { headers })
+  }
+  if (UNREAD_ANSWERS.has(pathname)) {
+    return new Response(null, { status: notice.status, headers })
+  }
+  return undefined
+}
+
+/** The answer to one request at the old address. */
+export function movedNoticeResponse(
+  { movedTo, appUrl, workspaceSlug, workspaceId, statement }: MovedNotice,
+  request: Request,
+): Response {
+  const headers = { 'cache-control': 'no-store' }
+  const { pathname } = new URL(request.url)
+  const forOldPage = answerOldPage(pathname, { status: 410, build: 'moved' })
+  if (forOldPage) return forOldPage
   if (asksForPage(pathname, request)) {
     const valid =
       URL.canParse(appUrl) && new URL(appUrl).origin === appUrl && appUrl.startsWith('https://')
@@ -144,9 +162,20 @@ export function movedNoticeResponse(
 
 /** Serve the notice on the old listen address. */
 export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer {
+  return serveNotice(options, (request) => movedNoticeResponse(options, request), {
+    status: '410 Gone',
+    body: { error: 'workspace-moved', movedTo: options.movedTo, appUrl: options.appUrl },
+  })
+}
+
+/** Answer every request at an address with a notice, and refuse every socket upgrade there. */
+export function serveNotice(
+  at: { hostname: string; port: number },
+  answerTo: (request: Request) => Response,
+  upgrade: { status: string; body: unknown },
+): MovedNoticeServer {
   const server = createServer((req, res) => {
-    const answer = movedNoticeResponse(
-      options,
+    const answer = answerTo(
       new Request(`http://${req.headers.host ?? 'localhost'}${req.url ?? '/'}`, {
         headers: { accept: String(req.headers.accept ?? ''), cookie: req.headers.cookie ?? '' },
       }),
@@ -156,15 +185,12 @@ export function serveMovedNotice(options: MovedNoticeOptions): MovedNoticeServer
       res.end(body)
     })
   })
-  // A socket upgrade at the old address is refused with the same answer.
   server.on('upgrade', (_req, socket) => {
     socket.end(
-      `HTTP/1.1 410 Gone\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n${JSON.stringify(
-        { error: 'workspace-moved', movedTo: options.movedTo, appUrl: options.appUrl },
-      )}`,
+      `HTTP/1.1 ${upgrade.status}\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n${JSON.stringify(upgrade.body)}`,
     )
   })
-  return listening(server, options)
+  return listening(server, at)
 }
 
 /**

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId } from '@podium/model'
 import type { Operation } from '@podium/protocol'
+import { convertOldServerMove } from '@podium/runtime/old-server-move'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   assertWritableServerBoot,
@@ -316,5 +317,52 @@ describe('PortableStateFence', () => {
 
     fence.release()
     await expect(fence.runWriter(async () => 'open')).resolves.toBe('open')
+  })
+})
+
+/** A server that starts on a move record of Podium 0.4.0, format 1 (POD-9229). */
+describe('a journal that 0.4.0 wrote', () => {
+  async function old(state: string) {
+    const { root, journal, record } = await fixture()
+    journal.begin({
+      ...record,
+      packageDir: join(root, '.server-transfer', 'snapshots', 'x', 'final'),
+    })
+    const now = JSON.parse(await readFile(journal.path, 'utf8'))
+    await writeFile(journal.path, JSON.stringify({ ...now, formatVersion: 1, state }))
+    expect(() => serverTransferBootMode(root)).toThrow(/unsupported version/)
+    return { root, journal, record }
+  }
+
+  it.each([
+    'aborted',
+    'preparing',
+    'staged',
+    'validated',
+    'fence-pending',
+    'source-fenced',
+  ])('%s: the server starts, and its next move can begin', async (state) => {
+    const { root, journal, record } = await old(state)
+    expect(convertOldServerMove(root)).toBeUndefined()
+    expect(serverTransferBootMode(root)).toBe('writable')
+    expect(() => assertWritableServerBoot(root)).not.toThrow()
+    // Its operation is still active in the database: the old move is not taken up again.
+    expect(reconcileSafeServerTransferBoot(root, activeMove(record))?.state).toBe('aborted')
+    expect(legacyTransferInProgress(root)).toBe(false)
+    expect(journal.begin(record).state).toBe('preparing')
+  })
+
+  it('committed: the retired server still refuses', async () => {
+    const { root } = await old('committed')
+    expect(convertOldServerMove(root)).toBeUndefined()
+    expect(serverTransferBootMode(root)).toBe('daemon-only')
+    expect(() => assertWritableServerBoot(root)).toThrow(/refusing writable server boot/)
+  })
+
+  it.each(['committing', 'commit-uncertain'])('%s: no server starts', async (state) => {
+    const { root } = await old(state)
+    expect(convertOldServerMove(root)).toBeDefined()
+    expect(() => serverTransferBootMode(root)).toThrow()
+    expect(() => assertWritableServerBoot(root)).toThrow()
   })
 })

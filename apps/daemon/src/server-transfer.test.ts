@@ -15,9 +15,9 @@ import {
   MACHINE_PROOF_HEADER,
   SERVER_TRANSFER_FORMAT_VERSION,
   SERVER_TRANSFER_MAX_CHUNK_BYTES,
+  type ServerStartReport,
   type ServerTransferManifest,
   type ServerTransferPart,
-  type ServerStartReport,
   type ServerTransferServingProof,
 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
@@ -1245,7 +1245,8 @@ describe('server move target daemon (POD-9043)', () => {
             },
           })
           const database = await readFile(join(stateRoot, 'podium.db'), 'utf8')
-          const arrived = point === 'after-install-before-config' || point.startsWith('after-config')
+          const arrived =
+            point === 'after-install-before-config' || point.startsWith('after-config')
           expect(existsSync(journalPath())).toBe(!arrived)
           if (arrived) expect(database).toBe('candidate-database')
 
@@ -1337,6 +1338,33 @@ describe('server move target daemon (POD-9043)', () => {
         }),
       ).toMatchObject({ ok: false, errorCode: 'committed' })
       expect(await readFile(join(stateRoot, 'podium.db'), 'utf8')).toBe('candidate-database')
+    })
+
+    // POD-9229: a stage of 0.4.0 (version 1) that had begun to take over keeps the originals too.
+    it.each([
+      ['validated', true],
+      ['promoting', false],
+      ['uncertain', false],
+      ['promoted', false],
+    ])('the abort of a %s stage that 0.4.0 wrote clears it: %s', async (state, cleared) => {
+      const transferId = randomUUID()
+      const original = join(stage(transferId), 'backup', 'originals', 'portable', 'podium.db')
+      await mkdir(join(original, '..'), { recursive: true })
+      await writeFile(original, 'the original')
+      await writeFile(
+        join(stage(transferId), 'state.json'),
+        JSON.stringify({ version: 1, transferId, manifestDigest: 'digest-1', state }),
+      )
+      expect(
+        await invoke('serverTransferAbortRequest', {
+          type: 'serverTransferAbortRequest',
+          requestId: 'abort-old-stage',
+          transferId,
+          manifestDigest: 'digest-1',
+          reason: 'boot-recovery',
+        }),
+      ).toMatchObject({ ok: cleared })
+      expect(existsSync(original)).toBe(!cleared)
     })
   })
 })

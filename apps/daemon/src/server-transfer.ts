@@ -351,6 +351,25 @@ async function readMeta(transferId: string): Promise<StageMeta> {
   return parsed
 }
 
+/**
+ * LEGACY(remove-after: 2027-06): the stage of a move that Podium 0.4.0 staged here (version 1),
+ * which only an abort still reads: one that had begun to take over keeps its files, the originals
+ * it moved aside among them, like one of today's.
+ */
+async function readOldStage(
+  transferId: string,
+): Promise<
+  Pick<StageMeta, 'state' | 'manifestDigest' | 'proof' | 'servingProof' | 'vault'> | undefined
+> {
+  const parsed = await readFile(metaPath(transferId), 'utf8')
+    .then((raw) => JSON.parse(raw) as { version?: unknown; transferId?: unknown })
+    .catch(() => undefined)
+  if (parsed?.version !== 1 || parsed.transferId !== transferId) return undefined
+  const stage = parsed as unknown as StageMeta
+  // 0.4.0 called a promotion that stopped halfway `uncertain`.
+  return (stage.state as string) === 'uncertain' ? { ...stage, state: 'promoting' } : stage
+}
+
 async function readRequestMeta(transferId: string): Promise<StageMeta> {
   try {
     return await readMeta(transferId)
@@ -787,7 +806,7 @@ function handedKey(
 }
 
 /** Delete the key file this move created; never one the machine already had. */
-async function removeCreatedKeyFile(meta: StageMeta): Promise<void> {
+async function removeCreatedKeyFile(meta: Pick<StageMeta, 'vault'>): Promise<void> {
   if (!meta.vault?.keyFileCreated) return
   await rm(meta.vault.keyPath, { force: true })
 }
@@ -1290,7 +1309,7 @@ async function abort(
   msg: Extract<ControlMessage, { type: 'serverTransferAbortRequest' }>,
 ): Promise<ServerTransferResultMessage> {
   await acquireLock(msg.transferId)
-  const meta = await readMeta(msg.transferId).catch(() => undefined)
+  const meta = await readMeta(msg.transferId).catch(() => readOldStage(msg.transferId))
   if (meta && meta.manifestDigest !== msg.manifestDigest)
     fail('conflicting-digest', 'abort manifest digest does not own this stage')
   if (meta?.state === 'promoted' || (meta && needsRecovery(meta.state))) {

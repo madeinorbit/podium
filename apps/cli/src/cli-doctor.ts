@@ -138,7 +138,13 @@ export function controlRequest(
   })
 }
 
-export async function recoverMove(): Promise<string> {
+export async function recoverMove(stayHere = false): Promise<string> {
+  // LEGACY(remove-after: 2027-06): a move that stopped halfway under Podium 0.4.0.
+  const { settleOldServerMove } = await import('@podium/runtime/old-server-move')
+  const old = await settleOldServerMove(stateDir(), { stayHere })
+  if (old && (old.outcome === 'moved' || old.outcome === 'stays-here')) return old.message
+  if (old) throw new Error(old.message)
+  if (stayHere) throw new Error('This server has no move that Podium 0.4.0 left unfinished.')
   // The target may take longer than a local health probe to answer.
   const { outcome, detail } = await controlRequest(
     '/v1/move-recover',
@@ -227,11 +233,18 @@ export async function diagnose(deps: DiagnoseDeps = {}): Promise<Diagnosis> {
   const validVersion = (v: Record<string, unknown> | undefined): boolean =>
     typeof v?.wireVersion === 'number' && typeof v.appVersion === 'string'
   const serverHealthy = health?.status === 'ok' && validVersion(local)
+  // LEGACY(remove-after: 2027-06): the notice of a move that 0.4.0 left halfway (old-server-move.ts).
+  const waitsForMove = local?.waitsForMoveDecision === true
   add(
     'server',
     'Server',
     serverHealthy,
-    serverHealthy ? `Answering on port ${port}.` : `The server is not answering on port ${port}.`,
+    serverHealthy
+      ? `Answering on port ${port}.`
+      : waitsForMove
+        ? 'The server is paused: a move to another computer did not finish.'
+        : `The server is not answering on port ${port}.`,
+    waitsForMove ? `${command} move-recover` : fix,
   )
   const cloudflared = managed ? (deps.cloudflared ?? (() => resolveCloudflared(env)))() : undefined
   if (managed) {

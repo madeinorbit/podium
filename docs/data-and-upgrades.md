@@ -178,6 +178,16 @@ stops when the server moves back to it. A machine needs this release before the 
 use the old address. If neither way works, run `podium set-server <address>` on the machine
 and restart Podium there.
 
+**A move that 0.4.0 left behind.** The first start after an update from 0.4.0 reads the record
+of its last server move once. A move that was canceled or had finished changes nothing. One
+that stopped before the switch is ended, and the server goes on here; start the move again. If
+0.4.0 stopped during the switch itself, only the new computer knows whether it took over: this
+server then stays paused, its database untouched, and its address shows a page that says so.
+Run `podium move-recover` on this computer. If your workspace is served at the new address, it
+finishes the move and makes this computer one of the new server's machines. If not, it changes
+nothing and tells you how to keep the server here (`podium move-recover --stay-here`). Do that
+only when Podium will not run as the server on the other computer again.
+
 **Moving the server to Podium Cloud.** Settings → Machines → **Move server** offers
 Podium Cloud beside the workspace's own machines (the button is shown on a self-hosted
 server only, to an administrator). Copy an import grant from your Podium Cloud account

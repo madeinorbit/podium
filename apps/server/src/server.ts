@@ -57,6 +57,7 @@ import {
   type LoopProfileCapture,
   takeProfileRequest,
 } from '@podium/runtime/loop-profile-capture'
+import { convertOldServerMove, UndecidedMoveError } from '@podium/runtime/old-server-move'
 import { supervisorLineOpen } from '@podium/runtime/parent-control'
 import {
   drainHeavyStatementReads,
@@ -1039,6 +1040,12 @@ async function bootServer(
   const isHostLocal = (request: Request): boolean =>
     capabilities.sameMachineTrust &&
     (opts.asMachineChild ? readRelayFacts(request).sameMachine : isHostLocalRequest(request))
+  // LEGACY(remove-after: 2027-06): a move that Podium 0.4.0 left behind, settled before anything
+  // reads the move's journal or opens the database.
+  if (capabilities.serverTransfer) {
+    const undecided = convertOldServerMove(stateDir())
+    if (undecided) throw new UndecidedMoveError(undecided)
+  }
   const transferBootMode = capabilities.serverTransfer
     ? serverTransferBootMode(stateDir())
     : undefined
