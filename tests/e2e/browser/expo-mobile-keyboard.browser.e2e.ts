@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { startNewTask } from './_new-task'
+import { openPhoneTerminal, terminalText } from './_phone-terminal'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -32,30 +33,7 @@ test('Expo terminal keyboard is compact, mono, and visibly scrollable', async ({
     ).SpeechRecognition = SpeechRecognitionFake
   })
 
-  await page.goto(`/mobile?server=${RELAY}&e2e=1`)
-  await page.getByRole('button', { name: 'New work' }).click()
-  const launcher = page.getByRole('dialog')
-  // The sheet preselects the only project there is; Start launches straight
-  // from it rather than routing through a list of one [POD-1354].
-  await launcher.getByRole('button', { name: /^Start in / }).click()
-  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
-
-  const sessionUrl = new URL(page.url())
-  sessionUrl.searchParams.set('e2e', '1')
-  await page.goto(sessionUrl.href)
-  await page.getByRole('button', { name: 'Native agent view' }).click()
-  await page.waitForFunction(
-    () =>
-      /keyecho/.test(
-        (
-          window as unknown as {
-            __podium?: { screenText(): string }
-          }
-        ).__podium?.screenText() ?? '',
-      ),
-    undefined,
-    { timeout: 30_000 },
-  )
+  await openPhoneTerminal(page, await startNewTask(page, 'Terminal keyboard proof'))
 
   await page.setViewportSize({ width: 390, height: 659 })
   const keyboard = page.locator('.mobile-terminal-keyboard')
@@ -114,16 +92,5 @@ test('Expo terminal keyboard is compact, mono, and visibly scrollable', async ({
   await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-terminal-keyboard-scrolled.png') })
 
   await actions.getByRole('button', { name: /Submit/ }).click()
-  await expect
-    .poll(() =>
-      page.evaluate(
-        () =>
-          (
-            window as unknown as {
-              __podium?: { screenText(): string }
-            }
-          ).__podium?.screenText() ?? '',
-      ),
-    )
-    .toMatch(/Enter|Return|\b0d\b/i)
+  await expect.poll(() => terminalText(page)).toMatch(/Enter|Return|\b0d\b/i)
 })

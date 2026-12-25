@@ -58,11 +58,11 @@ test('the composer floats, grows through six lines, then scrolls', async ({ page
   expect(resting.left).toBeGreaterThanOrEqual(12)
   expect(resting.right).toBeLessThanOrEqual(393 - 12)
   expect(Math.round(resting.bottom)).toBeLessThan(659)
-  // A one-line composer rests in the 50-56pt band, not the old 45px slab plus
-  // full-width chrome. The activity caption shares the surface on this screen.
+  // One line of text over one row of 44 px controls, and the card's own padding:
+  // the field no longer shares its line with a control.
   const restingHeight = Math.round(resting.bottom - resting.top)
   expect(restingHeight).toBeGreaterThanOrEqual(46)
-  expect(restingHeight).toBeLessThanOrEqual(80)
+  expect(restingHeight).toBeLessThanOrEqual(90)
   await expect.poll(fieldHeight, SETTLE).toBe(LINE)
   const restingSendToBottom = Math.round(resting.bottom) - (await sendBottom())
 

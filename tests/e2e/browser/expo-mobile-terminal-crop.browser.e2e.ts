@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { devices, expect, test } from '@playwright/test'
-import { newSession, openApp, podium, RELAY } from './_harness'
+import { newSession, openApp, podium } from './_harness'
+import { openPhoneTerminal } from './_phone-terminal'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -37,13 +38,7 @@ test('phone follows an active desktop grid, then auto-fits when it is the sole r
     expect(desktopState.role).toBe('controller')
     expect(desktopState.cols).toBeGreaterThan(90)
 
-    await phone.goto(`/mobile/session/${desktopState.sessionId}?server=${RELAY}&e2e=1`)
-    await phone.getByRole('button', { name: 'Open terminal' }).click({ timeout: 30_000 })
-    await phone.waitForFunction(
-      () => !!(window as unknown as { __podium?: unknown }).__podium,
-      undefined,
-      { timeout: 30_000 },
-    )
+    await openPhoneTerminal(phone, desktopState.sessionId)
 
     await expect
       .poll(
@@ -156,6 +151,11 @@ test('phone follows an active desktop grid, then auto-fits when it is the sole r
       fullPage: true,
     })
 
+    // The crop says so, and offers the way out of it.
+    await expect(
+      phone.getByRole('button', { name: 'Fit the terminal to this phone' }),
+    ).toBeVisible()
+
     // Attaching/looking from the phone did not silently take control or shrink
     // the desktop's PTY.
     await expect
@@ -198,8 +198,11 @@ test('phone follows an active desktop grid, then auto-fits when it is the sole r
     const fitted = await phoneState()
     if (!fitted) throw new Error('phone terminal state disappeared after control transfer')
     await expect(
-      phone.getByText(new RegExp(`In control — phone grid ${fitted.cols}×${fitted.rows}`)),
+      phone.getByText(new RegExp(`In control · ${fitted.cols}×${fitted.rows}`)),
     ).toBeVisible()
+    await expect(phone.getByRole('button', { name: 'Fit the terminal to this phone' })).toHaveCount(
+      0,
+    )
     await phone.screenshot({
       path: resolve(ARTIFACTS, 'mobile-terminal-auto-fit.png'),
       fullPage: true,

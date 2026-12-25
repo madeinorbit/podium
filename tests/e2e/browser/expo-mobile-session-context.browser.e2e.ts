@@ -90,7 +90,10 @@ async function conversation(page: Page, sessionId: string) {
   await page.goto(`/mobile/session/${sessionId}?server=${RELAY}&e2e=1`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.getByText(title, { exact: true }).first()).toBeVisible({ timeout: 60_000 })
+  // The Work row under this screen carries the same words; the heading is this screen's.
+  await expect(page.getByRole('heading', { name: title, exact: true })).toBeVisible({
+    timeout: 60_000,
+  })
   await expect(page.getByLabel('Session actions')).toBeVisible()
   const input = page.getByRole('textbox').last()
   await expect(input).toBeVisible()
@@ -145,7 +148,7 @@ test('seeded production phone keeps session identity, draft and terminal attachm
   await page.goto(`/mobile/session/${session.sessionId}/terminal?server=${RELAY}&e2e=1`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.getByRole('button', { name: /^Task .* — open$/ })).toBeVisible({
+  await expect(page.getByRole('button', { name: /^Open task / })).toBeVisible({
     timeout: 60_000,
   })
   await expect

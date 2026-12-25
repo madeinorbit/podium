@@ -11,7 +11,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { startNewTask } from './_new-task'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -26,12 +26,10 @@ const PIXEL =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='
 
 async function launchSession(page: import('@playwright/test').Page): Promise<void> {
-  await page.goto(`/mobile?server=${RELAY}&e2e=1`)
-  await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'New work' }).click()
-  await page.getByRole('button', { name: /^Start in / }).click()
-  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
-  await expect(page.getByLabel(/^Message/)).toBeVisible({ timeout: 30_000 })
+  await startNewTask(page, 'Composer media proof')
+  await expect(page.getByTestId('composer-bar').getByRole('textbox')).toBeVisible({
+    timeout: 30_000,
+  })
 }
 
 test('a pasted image becomes an attachment the prompt can send', async ({ page }) => {
@@ -60,7 +58,7 @@ test('a pasted image becomes an attachment the prompt can send', async ({ page }
   await expect(send).toBeEnabled({ timeout: 30_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, 'composer-pasted-image.png'), fullPage: true })
 
-  await page.getByLabel(/^Message/).fill('what is this?')
+  await page.getByTestId('composer-bar').getByRole('textbox').fill('what is this?')
   await send.click()
 
   // The optimistic row carries the words and the picture, not the raw path the
