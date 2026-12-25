@@ -166,7 +166,7 @@ function MountedTerminal({
       },
       onState: (state) => {
         setControlView(terminalControlView(state))
-        setOutcome(state.outcome)
+        setOutcome(state.outcome ?? null)
       },
     })
 
