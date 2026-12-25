@@ -48,7 +48,7 @@ import { TaskSheet } from '../components/TaskSheet'
 import { sentenceCaseEntries } from '../components/task-detail/web-task-menu'
 import { EmptyState } from '../components/ui'
 import { WorkIssueMenu, type WorkMenuSheet } from '../components/WorkIssueMenu'
-import { launchAgentHref } from '../lib/session-route'
+import { issueShellHref, launchAgentHref, sessionShellHref } from '../lib/session-route'
 import { deckBackReturnsToChat } from '../navigation/back-targets'
 import { useHeaderInset } from '../navigation/header-inset'
 import { type DeckOpen, deckTaskOpen } from '../navigation/mission-deck-targets'
@@ -267,6 +267,15 @@ export const MissionScreen = observer(function MissionScreen() {
   const sessionCount = useMobilePoolProjection(readSessionCount, 0)
   useRevealSeat(paged ? screen : null, currentId)
 
+  // The folder of the conversation on screen, as the desktop dock follows the
+  // active session; a mission nobody works on yet has the task's own worktree.
+  const shellTask = headerIssue ?? root
+  const shellHref = currentId
+    ? sessionShellHref(currentId)
+    : shellTask?.worktreePath
+      ? issueShellHref(shellTask.id)
+      : null
+
   // One list for every platform: iOS draws it as the bar button's native
   // pull-down (label colours, SF Symbols, divided groups); Android and web
   // draw it as the action sheet (Screen does both).
@@ -307,6 +316,15 @@ export const MissionScreen = observer(function MissionScreen() {
             icon: UserPlus,
             onPress: () => router.push(launchAgentHref(root.id)),
           },
+          ...(shellHref
+            ? [
+                {
+                  label: 'Open Shell',
+                  icon: SquareTerminal,
+                  onPress: () => router.push(shellHref),
+                },
+              ]
+            : []),
         ],
       },
       ...(current && !onDeck
@@ -329,7 +347,7 @@ export const MissionScreen = observer(function MissionScreen() {
           ]
         : []),
     ]
-  }, [current, headerIssue, onDeck, openDeck, root, router, store])
+  }, [current, headerIssue, onDeck, openDeck, root, router, shellHref, store])
   const menuTitle = root ? `${issueDisplayRef(root)} ${root.title}` : ''
   const menuBarActions = useMemo<readonly ScreenAction[] | undefined>(
     () =>

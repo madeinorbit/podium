@@ -104,7 +104,12 @@ import { useCollapsed } from '../hooks/useCollapsed'
 import { useKeyboardLift } from '../hooks/useKeyboardHeight'
 import { TASK_DETAILS_FOLD_KEY } from '../lib/fold-keys'
 import { issueCommands, issueProcs, type RunMutation } from '../lib/issue-detail'
-import { launchAgentHref, sessionHref } from '../lib/session-route'
+import {
+  issueShellHref,
+  launchAgentHref,
+  sessionHref,
+  sessionShellHref,
+} from '../lib/session-route'
 import { DELETE_TASK_TITLE, deleteTaskSubtitle } from '../lib/task-delete'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
 import { color, space } from '../theme/theme'
@@ -396,7 +401,18 @@ const IssueContent = observer(function IssueContent({
   // leaves the chat two screens down, where the stack freezes it blank.
   const launch = () =>
     dismiss ? router.replace(launchAgentHref(issue.id)) : router.push(launchAgentHref(issue.id))
-  menuRun.current = { commands, onBack, launch }
+  // The task's worktree, else the folder its open agent works in (a task run in
+  // the repository checkout has no worktree of its own).
+  const shellHref = issue.worktreePath
+    ? issueShellHref(issue.id)
+    : active[0]?.cwd
+      ? sessionShellHref(active[0].sessionId)
+      : null
+  const openShell = () => {
+    // From the inspector sheet the root router closes the sheet first.
+    if (shellHref) router.push(shellHref)
+  }
+  menuRun.current = { commands, onBack, launch, openShell }
   const menuKey = JSON.stringify({
     live: !issue.deletedAt,
     noAgents: !seatsLoading && agents.length === 0,
@@ -406,6 +422,7 @@ const IssueContent = observer(function IssueContent({
     hasMates,
     snoozed: issue.deferred === true,
     branch: issue.branch ?? null,
+    hasShell: shellHref !== null,
   })
   const menuTitle = issueDisplayRef(issue)
   const menuCacheKey = `${menuKey}\u0000${menuTitle}`
@@ -943,6 +960,8 @@ interface IssueMenuFacts {
   archived: boolean
   finished: boolean
   hasMates: boolean
+  /** There is a folder to open the shell in. */
+  hasShell: boolean
 }
 
 /**
@@ -959,6 +978,7 @@ function issueMenuEntries(
       commands: ReturnType<typeof issueCommands>
       onBack: () => void
       launch: () => void
+      openShell: () => void
     }
   },
   setSheet: (sheet: OpenSheet) => void,
@@ -988,7 +1008,15 @@ function issueMenuEntries(
               },
             ]
           : []),
-        { label: 'Add a Shell', icon: SquareTerminal, onPress: () => commands().addShell() },
+        // With a folder, the shell the desktop dock shows. A stopped task has
+        // none until its worktree is cut again, which starting a shell does.
+        facts.hasShell
+          ? {
+              label: 'Open Shell',
+              icon: SquareTerminal,
+              onPress: () => run.current.openShell(),
+            }
+          : { label: 'Add a Shell', icon: SquareTerminal, onPress: () => commands().addShell() },
         { label: 'Add sub-task', icon: Plus, onPress: () => setSheet({ kind: 'add-child' }) },
         ...(WEB
           ? [
