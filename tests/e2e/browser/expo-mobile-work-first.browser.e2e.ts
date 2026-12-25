@@ -33,7 +33,7 @@ test('Expo opens on Work and keeps decisions in their source context', async ({ 
   // details page, reached through the mission's real actions menu.
   await expect(page).toHaveURL(/\/mobile\/mission\/demo-issue-auth(?:\?|$)/)
   await page.getByRole('button', { name: 'Mission actions', exact: true }).click()
-  await page.getByRole('button', { name: 'Task Details', exact: true }).click()
+  await page.getByRole('button', { name: 'Task details', exact: true }).click()
   await expect(page.getByTestId('issue-question-card')).toContainText(
     'Should refresh tokens rotate on every use, or only on expiry?',
   )
