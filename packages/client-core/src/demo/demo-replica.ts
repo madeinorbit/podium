@@ -34,7 +34,13 @@ import {
 import type { EntityRecord } from '@podium/sync/replica'
 import { memoryStorage } from '../replica/contract'
 import { createKernelReplica, createSideCache, type KernelBackedReplica } from '../replica/kernel'
-import { DEMO_ISSUES, DEMO_MACHINES, DEMO_REPO_PATHS, DEMO_SESSIONS } from './demo-data'
+import {
+  DEMO_ISSUES,
+  DEMO_MACHINES,
+  DEMO_QUESTION,
+  DEMO_REPO_PATHS,
+  DEMO_SESSIONS,
+} from './demo-data'
 
 /** The demo principal. Named rather than borrowed from a real id so nothing in
  *  a demo run can land under a person's namespace. */
@@ -183,6 +189,7 @@ export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityR
         branch: 'main',
       })
   }
+  put(records, 'pendingInteraction', DEMO_QUESTION.id, DEMO_QUESTION)
   return [...records.values()]
 }
 

@@ -692,7 +692,89 @@ export const DEMO_TRANSCRIPTS: Record<string, TranscriptItem[]> = {
       ts: min(2),
     },
   ],
+  // A long read with everything a transcript can hold, on the hibernated session.
+  'demo-docs': [
+    {
+      id: 'd1',
+      role: 'user',
+      text: 'Rewrite the API reference. Keep every endpoint, and show me the auth change as a diff before you touch the generated files.',
+      ts: min(60 * 27),
+    },
+    {
+      id: 'd2',
+      role: 'tool',
+      text: '',
+      toolName: 'Bash',
+      toolInput: 'rg --files docs/api | sort | head -40',
+      toolResult: 'docs/api/auth.md\ndocs/api/sessions.md\ndocs/api/webhooks.md',
+      toolUseId: 'dx1',
+      durationMs: 420,
+      ts: min(60 * 27 - 1),
+    },
+    {
+      id: 'd3',
+      role: 'tool',
+      text: '',
+      toolName: 'Bash',
+      toolInput: 'bun run docs:check --strict --all-workspaces',
+      toolResult: 'Error: Exit code 1\n3 broken links in docs/api/webhooks.md',
+      toolUseId: 'dx2',
+      durationMs: 5_200,
+      ts: min(60 * 27 - 2),
+    },
+    {
+      id: 'd4',
+      role: 'assistant',
+      text: "The reference is split by resource now. The client setup looks like this:\n\n```ts\nimport { createClient } from '@podium/sdk'\n\nconst client = createClient({ baseUrl: process.env.PODIUM_URL, token: process.env.PODIUM_TOKEN, retries: 3 })\nfor await (const session of client.sessions.list({ status: 'live' })) console.log(session.title)\n```\n\nThe auth change as a diff:\n\n```diff\n@@ -12,3 +12,4 @@\n-const token = readToken()\n+const token = await refreshToken({ graceSeconds: 30 })\n+audit('token_rotated')\n```\n\n| Endpoint | Method | Auth | Rate limit | Since | Notes |\n| --- | --- | --- | --- | --- | --- |\n| /v1/sessions | GET | token | 60 per minute | 1.0 | Paged by cursor |\n| /v1/sessions/{id}/messages | POST | token | 30 per minute | 1.2 | Queued while the agent works |\n\n![Reference overview](https://example.com/reference-overview.png)\n\nSee the [style guide](https://example.com/style) and `docs/api/a-very-long-generated-file-name-that-does-not-fit-on-a-phone.generated.md`.",
+      ts: min(60 * 26),
+    },
+    {
+      id: 'd5',
+      role: 'user',
+      text: 'Looks right. Fix the broken links and stop there.',
+      ts: min(100),
+    },
+    {
+      id: 'd6',
+      role: 'assistant',
+      text: '1. Fixed the three links in `webhooks.md`\n2. Left the generated files alone\n   - they are rebuilt on release\n\nNothing else is open.',
+      ts: min(95),
+    },
+  ],
 }
+
+/** The open question of `demo-auth` as its driver reports it: without this
+ *  record its card can only wait, and never be answered. */
+export const DEMO_QUESTION = {
+  id: 'demo-question-auth',
+  sessionId: asSessionId('demo-auth'),
+  askedAt: min(2),
+  source: 'hook',
+  answerable: 'keystroke-emulated',
+  fingerprint: 'demo-question-auth',
+  kind: 'question',
+  status: 'asked',
+  payload: {
+    v: 1,
+    questions: [
+      {
+        question: 'Should refresh tokens rotate on every use, or only on expiry?',
+        options: [
+          {
+            label: 'Rotate every use (recommended)',
+            description: 'Best security; needs the 30s grace window to fix multi-tab.',
+          },
+          {
+            label: 'Rotate on expiry only',
+            description: 'Simpler; slightly weaker against token theft.',
+          },
+        ],
+        multiSelect: false,
+        previewLayout: false,
+      },
+    ],
+  },
+} as const
 
 // ---------------------------------------------------------------------------
 // Pulse fixtures [POD-662]
