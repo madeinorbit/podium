@@ -317,12 +317,32 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
       '@lazy get mark(): TaskRowMark {',
     ),
   ),
-  ...reader(
-    'BoardTask.childIds',
-    ['issue.treeChildren'],
-    CHILDREN,
-    'mobile-tasks.ts',
-    '@lazy({ equals: compareShallow }) get childIds(): readonly string[] {',
+  ...['BoardTask.childIds', 'BoardTask@*.childIds'].flatMap((name) =>
+    reader(
+      name,
+      ['issue.treeChildren'],
+      CHILDREN,
+      'mobile-tasks.ts',
+      '@lazy({ equals: compareShallow }) get childIds(): readonly string[] {',
+    ),
+  ),
+  // The sub-task a phone search names under its task (`firstResidentChildMatch`).
+  ...[
+    ['PhoneSearchHit.childId', 'worklist/phone.ts', '@lazy get childId(): string | null {'],
+    ['PhoneSearchHit@*.childId', 'worklist/phone.ts', '@lazy get childId(): string | null {'],
+    ['BoardTask.childHit', 'mobile-tasks.ts', '@lazy get childHit(): string | null {'],
+    ['BoardTask@*.childHit', 'mobile-tasks.ts', '@lazy get childHit(): string | null {'],
+  ].flatMap(([name, file, declaration]) =>
+    reader(
+      name!,
+      ['issue.treeChildren'],
+      {
+        ...CHILDREN,
+        why: "A search names the matching sub-task the policy holds. One closed and unchanged for N days is the server search's to find, and that hit keeps a row of its own; a hold per row would download every tree on each keystroke.",
+      },
+      file!,
+      declaration!,
+    ),
   ),
   ...reader(
     'observerTaskRow',

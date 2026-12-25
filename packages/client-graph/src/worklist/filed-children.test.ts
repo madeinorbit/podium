@@ -160,15 +160,20 @@ it('preserves nesting and order through hidden ancestors, cycles, moves, seats a
   }
 })
 
-it('activates the filed answer while a nested reader observes it and releases it afterwards', async () => {
+it('borrows the filed answer while a list holds the filing, and never starts it alone', async () => {
   const pool = poolWith([issue('root'), issue('child', { parentId: 'root' })], true)
   const root = worklistView(pool).knownRow('root')!
   let children: readonly string[] = []
   const stop = autorun(() => {
     children = sidebarNested(root, pool)
   })
+  // A nested answer rides the list: it does not file every task by itself.
+  expect(children).toEqual([])
+  const release = pool.worklist.retain()
   expect(children).toEqual(['child'])
-  stop()
+  release()
   await Promise.resolve()
   expect(pool.worklist.children('root')).toEqual([])
+  expect(children).toEqual([])
+  stop()
 })
