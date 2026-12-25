@@ -811,9 +811,16 @@ const styles = StyleSheet.create({
   input: {
     ...sans(400),
     // The keyboard and the caret are the focus signal on a touch field; the
-    // browser's own ring would draw a second, competing one.
+    // browser's own ring would draw a second, competing one. Positioned, or the
+    // wrapper's touch area is painted over the text and takes every press: no
+    // caret where the finger lands, no selection, no paste menu.
     ...(Platform.OS === 'web'
-      ? ({ outlineStyle: 'none', overflowY: 'auto', resize: 'none' } as object)
+      ? ({
+          position: 'relative',
+          outlineStyle: 'none',
+          overflowY: 'auto',
+          resize: 'none',
+        } as object)
       : null),
     color: color.text,
     fontSize: font.body,

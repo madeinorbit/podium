@@ -87,5 +87,11 @@ test('Enter makes a newline on a touch keyboard instead of sending', async ({ pa
   // Still in the field, both lines intact — the whole point: a soft keyboard has
   // no Shift to reach for, and the message used to fire half-written.
   await expect(field).toHaveValue('first line\nsecond line')
+
+  // A press on the text is the text's own: it puts the caret there.
+  await field.click({ position: { x: 2, y: 6 } })
+  expect(await field.evaluate((node) => (node as HTMLTextAreaElement).selectionStart)).toBeLessThan(
+    3,
+  )
   await page.screenshot({ path: resolve(ARTIFACTS, 'composer-enter-newline.png'), fullPage: true })
 })
