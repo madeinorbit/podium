@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
+import { newTaskPrompt } from './_new-task'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -96,15 +97,10 @@ test('the production phone preserves its pool screens with zero legacy derivatio
     await page.screenshot({ path: resolve(directory, `${screen}.png`), fullPage: true })
   }
   await page.goto(`/mobile/new-issue?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('New task', { exact: true })).toBeVisible({ timeout: 60_000 })
-  await expect(page.getByRole('radio', { name: /^Repository / }).first()).toBeVisible({
-    timeout: 60_000,
-  })
-  for (const field of ['Agent', 'Model', 'Machine'])
-    await expect(page.getByRole('button', { name: `${field}, Auto`, exact: true })).toBeVisible()
-  // The accepted default form has no authoritative effort catalog yet.
-  await expect(page.getByRole('button', { name: /^Effort, / })).toHaveCount(0)
-  await expect(page.getByLabel('Task title', { exact: true })).toBeVisible()
+  await expect(newTaskPrompt(page)).toBeVisible({ timeout: 60_000 })
+  // Model and effort are in the Agent row's own menu.
+  for (const field of ['Project', 'Agent', 'Machine'])
+    await expect(page.getByRole('button', { name: new RegExp(`^${field}, `) })).toBeVisible()
   await save('new-task')
   await page.goto(`/mobile/issue/${issue.id}?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByText('Phone reader retirement task', { exact: true })).toBeVisible({
@@ -113,10 +109,7 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   await expect(page.getByText('Accepted phone task details.', { exact: true })).toBeVisible()
   await save('task-details')
   await page.getByRole('button', { name: 'More actions', exact: true }).click()
-  await page.getByRole('button', { name: 'Start an agent', exact: true }).click()
-  await expect(
-    page.getByText('Choose how and where this task starts.', { exact: true }),
-  ).toBeVisible()
+  await page.getByRole('button', { name: /^Start an agent/ }).click()
   for (const field of ['Agent', 'Model', 'Machine'])
     await expect(page.getByRole('button', { name: new RegExp(`^${field}, `) })).toBeVisible()
   await expect(page.getByRole('button', { name: /^Effort, / })).toHaveCount(0)

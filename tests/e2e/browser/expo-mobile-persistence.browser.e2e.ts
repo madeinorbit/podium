@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test'
 import { RELAY } from './_harness'
+import { newTaskPrompt, newTaskReady } from './_new-task'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -59,15 +60,14 @@ test('Expo mobile replica survives reload or surfaces degraded storage', async (
     .toEqual({ isolated: true, sharedArrayBuffer: 'function' })
 
   await page.getByRole('button', { name: 'Tasks', exact: true }).click()
-  await page.getByRole('button', { name: 'New task' }).click()
-  await expect(page.getByLabel(/^Repository /).first()).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('button', { name: 'New task', exact: true }).first().click()
+  await newTaskReady(page)
 
   const title = `Expo persistence reload ${Date.now()}`
-  await page.getByLabel('Task title').fill(title)
-  await page.getByRole('button', { name: 'Agent will start now' }).click()
-  await page.getByRole('button', { name: 'Create task' }).click()
+  await newTaskPrompt(page).fill(title)
+  await page.getByRole('button', { name: 'Save to backlog', exact: true }).click()
 
-  await expect(page.getByRole('button', { name: 'Task title — edit' })).toContainText(title, {
+  await expect(page.getByRole('button', { name: 'Task title', exact: true })).toContainText(title, {
     timeout: 30_000,
   })
   // A phone uses the durable compatibility queue rather than web's kernel
