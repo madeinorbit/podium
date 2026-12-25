@@ -192,7 +192,7 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   await expect(page.getByText('E2E Identity', { exact: true })).toBeVisible({ timeout: 60_000 })
   await expect(page.getByText('Memory', { exact: true }).first()).toBeVisible()
   await save('pulse')
-  await page.goto(`/mobile/settings?server=${RELAY}&mobxMobile=0&mobxSidebar=0`, {
+  await page.goto(`/mobile/settings/version?server=${RELAY}&mobxMobile=0&mobxSidebar=0`, {
     waitUntil: 'domcontentloaded',
   })
   await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })

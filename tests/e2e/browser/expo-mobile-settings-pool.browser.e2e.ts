@@ -11,8 +11,10 @@ test.setTimeout(180_000)
 test.use({ serviceWorkers: 'block' })
 
 async function launch(page: Page) {
-  await page.goto(`/mobile/settings?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Settings', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await page.goto(`/mobile/settings/version?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('heading', { name: 'Version', exact: true })).toBeVisible({
+    timeout: 60_000,
+  })
   await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })
 }
 async function value(page: Page, label: string) {
@@ -28,15 +30,7 @@ test('the production phone Settings preserves diagnostic rows after the pool att
   page.on('pageerror', (error) => errors.push(error.message))
   await launch(page)
   await expect.poll(() => value(page, 'Sync cursor'), { timeout: 30_000 }).not.toBe('none')
-  const labels = [
-    'Visible fleet',
-    'Updates',
-    'Sessions',
-    'Tasks',
-    'Conversations',
-    'Queued sends',
-    'Needs recovery',
-  ]
+  const labels = ['Queued sends', 'Needs recovery']
   const before = await Promise.all(labels.map((label) => value(page, label)))
   await expect(page.getByLabel('MobX pilot', { exact: true })).toHaveCount(0)
   await launch(page)

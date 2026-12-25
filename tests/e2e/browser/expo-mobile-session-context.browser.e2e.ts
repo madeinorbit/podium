@@ -82,7 +82,7 @@ async function observe(page: Page) {
   return { errors, resource401: () => resource401 }
 }
 async function settings(page: Page) {
-  await page.goto(`/mobile/settings?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`/mobile/settings/version?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByLabel('MobX pilot', { exact: true })).toHaveCount(0)
 }

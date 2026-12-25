@@ -47,7 +47,7 @@ test('phone refusal rolls back, marks the row, copies preserved input, and retry
   const evidence = resolve('.artifacts/POD-5490')
   mkdirSync(evidence, { recursive: true })
   try {
-    await page.goto(`/mobile/settings?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+    await page.goto(`/mobile/settings/version?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
     await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })
     await replicaDurable(page)
     await page.goto(`/mobile/work?server=${RELAY}`, { waitUntil: 'domcontentloaded' })

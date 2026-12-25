@@ -21,12 +21,14 @@ test('mobile web is served through the backend with desktop escape', async ({ pa
 
   await page.goto('/', { waitUntil: 'domcontentloaded' })
   await expectMobileRoute(page)
-  await expect(page).toHaveTitle(/Podium Mobile/i)
-  await expect(page.getByText('Inbox', { exact: true }).first()).toBeVisible({ timeout: 30_000 })
+  await expect(page).toHaveTitle('Work · Podium')
+  await expect(page.getByRole('tab', { name: 'Work', exact: true })).toBeVisible({
+    timeout: 30_000,
+  })
 
   await page.goto('/mobile/settings', { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Settings', { exact: true })).toBeVisible()
-  const desktopEscape = page.getByRole('button', { name: 'Open desktop' })
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible()
+  const desktopEscape = page.getByRole('button', { name: 'Open the desktop version' })
   await expect(desktopEscape).toBeVisible()
 
   await page.goto('/mobile/session/podium-mobile-smoke-missing', {
@@ -41,7 +43,7 @@ test('mobile web is served through the backend with desktop escape', async ({ pa
   await expect(page.locator('body')).not.toContainText(/Podium could not start|Application error/i)
 
   await page.goto('/mobile/settings', { waitUntil: 'domcontentloaded' })
-  await page.getByRole('button', { name: 'Open desktop' }).click()
+  await page.getByRole('button', { name: 'Open the desktop version' }).click()
   await page.waitForURL((url) => url.pathname === '/', { timeout: 30_000 })
   await expect(page).toHaveTitle(/^Podium$/)
 

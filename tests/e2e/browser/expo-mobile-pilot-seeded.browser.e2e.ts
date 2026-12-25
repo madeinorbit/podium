@@ -30,7 +30,7 @@ const ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-5370')
 const TITLE = 'Seeded phone start proof'
 
 async function settings(page: Page): Promise<void> {
-  await page.goto(`/mobile/settings?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`/mobile/settings/version?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })
 }
 

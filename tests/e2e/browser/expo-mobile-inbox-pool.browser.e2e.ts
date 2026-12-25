@@ -116,7 +116,7 @@ test('seeded proposals, live health and addressed references survive the pool-on
   await expect(page.getByText('Memory', { exact: true }).first()).toBeVisible()
   await expect(page.getByText('No visible machines', { exact: true })).toHaveCount(0)
   await page.screenshot({ path: resolve(artifacts, 'pulse.png') })
-  await page.goto(`/mobile/settings?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+  await page.goto(`/mobile/settings/version?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })
   await expect(page.getByLabel('MobX pilot', { exact: true })).toHaveCount(0)
   expect(errors).toEqual([])

@@ -16,7 +16,7 @@ async function launch(page: Page, override = '') {
   }
   page.on('request', track)
   try {
-    await page.goto(`/mobile/settings?server=${RELAY}${override}`, {
+    await page.goto(`/mobile/settings/version?server=${RELAY}${override}`, {
       waitUntil: 'domcontentloaded',
     })
     await expect(page.getByText('Sync cursor')).toBeVisible({ timeout: 60_000 })
