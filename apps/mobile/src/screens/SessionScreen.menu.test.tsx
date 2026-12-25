@@ -191,15 +191,16 @@ describe('the draft chat menu', () => {
     expect(screen.getByLabelText('Delete…')).toBeTruthy()
     expect(screen.getByLabelText('Cancel')).toBeTruthy()
     for (const gone of [
-      'Find in Transcript',
+      'Find in transcript',
       'Pin',
       'Unpin',
-      'Next Session',
+      'Next session',
       'Archive',
       'Unarchive',
-      'Work State…',
+      'Work state…',
       'Snooze…',
-      'Kill Session',
+      'End session',
+      'Delete session…',
     ]) {
       expect(screen.queryByLabelText(gone)).toBeNull()
     }
@@ -455,20 +456,20 @@ describe('session menu snooze from the acting user home', () => {
     const stored = replica.rows('sessions')[0]
     fireEvent.click(await screen.findByLabelText('Session actions'))
     fireEvent.click(await screen.findByLabelText('Snooze…'))
-    expect(await screen.findByLabelText('Clear Snooze')).toBeTruthy()
+    expect(await screen.findByLabelText('Clear snooze')).toBeTruthy()
     await act(async () => {
       replica.applyChanges('sessionUserStates', [personal()], [])
     })
-    await waitFor(() => expect(screen.queryByLabelText('Clear Snooze')).toBeNull())
+    await waitFor(() => expect(screen.queryByLabelText('Clear snooze')).toBeNull())
     await act(async () => {
       replica.applyChanges('sessionUserStates', [personal(null)], [])
     })
-    fireEvent.click(await screen.findByLabelText('Clear Snooze'))
+    fireEvent.click(await screen.findByLabelText('Clear snooze'))
     await waitFor(() => expect(clear).toHaveBeenCalled())
     fireEvent.click(await screen.findByLabelText('Session actions'))
     fireEvent.click(await screen.findByLabelText('Snooze…'))
-    expect(await screen.findByLabelText('Until Next Message')).toBeTruthy()
-    await waitFor(() => expect(screen.queryByLabelText('Clear Snooze')).toBeNull())
+    expect(await screen.findByLabelText('Until next message')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByLabelText('Clear snooze')).toBeNull())
     expect(replica.rows('sessions')[0]).toBe(stored)
   })
 
@@ -480,8 +481,8 @@ describe('session menu snooze from the acting user home', () => {
     })
     fireEvent.click(await screen.findByLabelText('Session actions'))
     fireEvent.click(await screen.findByLabelText('Snooze…'))
-    expect(await screen.findByLabelText('Until Next Message')).toBeTruthy()
-    expect(screen.queryByLabelText('Clear Snooze')).toBeNull()
+    expect(await screen.findByLabelText('Until next message')).toBeTruthy()
+    expect(screen.queryByLabelText('Clear snooze')).toBeNull()
   })
 
   it('ignores a stale snooze until the acting user home arrives', async () => {
@@ -491,12 +492,12 @@ describe('session menu snooze from the acting user home', () => {
     })
     fireEvent.click(await screen.findByLabelText('Session actions'))
     fireEvent.click(await screen.findByLabelText('Snooze…'))
-    expect(await screen.findByLabelText('Until Next Message')).toBeTruthy()
-    expect(screen.queryByLabelText('Clear Snooze')).toBeNull()
+    expect(await screen.findByLabelText('Until next message')).toBeTruthy()
+    expect(screen.queryByLabelText('Clear snooze')).toBeNull()
     await act(async () => {
       replica.applyChanges('sessionUserStates', [personal(null)], [])
     })
-    expect(await screen.findByLabelText('Clear Snooze')).toBeTruthy()
+    expect(await screen.findByLabelText('Clear snooze')).toBeTruthy()
   })
 })
 

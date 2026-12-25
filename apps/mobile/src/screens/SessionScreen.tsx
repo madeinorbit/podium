@@ -5,6 +5,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { sessionValues } from '@podium/client-core/session-values'
 import {
   isDraftAgentVessel,
+  isSessionWorking,
   readoutModel,
   sessionTerminalOutlook,
   sessionTitle,
@@ -26,7 +27,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { StyleSheet, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { useScreenReadFocus } from '../client/screen-read-focus'
 import { useSessionCredentialLabel } from '../client/session-credential'
 import type { MobileTrpc } from '../client/trpc'
@@ -45,6 +46,7 @@ import { SessionCommandStatus } from '../components/CommandStatusStrip'
 import {
   Archive,
   ArchiveRestore,
+  Moon,
   MoonZzz,
   MoreVertical,
   Pin,
@@ -52,6 +54,7 @@ import {
   RefreshCw,
   Search,
   SkipForward,
+  Square,
   SquareStack,
   SquareTerminal,
   Trash2,
@@ -59,14 +62,19 @@ import {
 } from '../components/icons'
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
 import { OpenTerminalContext } from '../components/open-terminal'
+import { PressableScale } from '../components/PressableScale'
+import { QuickNote, useQuickNote } from '../components/QuickNote'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
+import { isMenuSection } from '../components/screen-actions'
 import { EmptyState } from '../components/ui'
 import { WorkingMark } from '../components/WorkingMark'
+import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { hasSessionBackTarget, sessionBackTarget, sessionHref } from '../lib/session-route'
 import { DELETE_TASK_TITLE, deleteTaskSubtitle } from '../lib/task-delete'
 import { useHeaderInset } from '../navigation/header-inset'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
+import { color, font, radius, sans, space } from '../theme/theme'
 import { sessionAbsence, sessionAbsenceShowsLoader, sessionLinkAbsence } from './session-absence'
 import { useSessionLink } from './session-link'
 
@@ -114,7 +122,10 @@ export function SessionScreen() {
   const booting = useBooting()
   // A short id or birth ref in the route is answered by the server (POD-4637);
   // a `session` answer is the full id this route should have named.
-  const link = useSessionLink(rawSessionId, { present: session !== undefined, spawnPending })
+  const { link, retry: askAgain } = useSessionLink(rawSessionId, {
+    present: session !== undefined,
+    spawnPending,
+  })
   const resolvedSessionId = link.kind === 'session' ? link.sessionId : undefined
   useEffect(() => {
     if (resolvedSessionId && resolvedSessionId !== sessionId) {
@@ -128,7 +139,9 @@ export function SessionScreen() {
   // re-sends the header's options to the native bar (that churn moved the
   // transcript).
   const menus = useRef<SessionMenusHandle>(null)
-  const confirmDelete = useCallback(() => menus.current?.confirmDelete(), [])
+  const confirmDelete = useCallback(() => menus.current?.confirm('draft'), [])
+  const confirm = useCallback((what: SessionConfirm) => menus.current?.confirm(what), [])
+  const { note, show: showNote } = useQuickNote()
   const [findRequest, setFindRequest] = useState(0)
   const find = useCallback(() => setFindRequest((request) => request + 1), [])
   const openTerminal = useCallback(() => {
@@ -165,10 +178,11 @@ export function SessionScreen() {
     if (!sessionId) return
     const next = readNextSession(sessionId)
     if (next && next !== sessionId) router.replace(sessionHref(next, backTarget))
-  }, [backTarget, readNextSession, router, sessionId])
+    else if (Platform.OS === 'web') showNote('No other session is waiting on you.')
+  }, [backTarget, readNextSession, router, sessionId, showNote])
   const menuHandlers = useMemo<SessionMenuHandlers>(
-    () => ({ nextSession, onFind: find, onDelete: confirmDelete, openTerminal }),
-    [confirmDelete, find, nextSession, openTerminal],
+    () => ({ nextSession, onFind: find, onDelete: confirmDelete, openTerminal, confirm }),
+    [confirm, confirmDelete, find, nextSession, openTerminal],
   )
 
   if (!sessionId || !session) {
@@ -198,6 +212,15 @@ export function SessionScreen() {
               ) : undefined
             }
           />
+          {Platform.OS === 'web' && absence.state !== 'resolving' && !spawnPending ? (
+            <AbsentSessionActions
+              leaveLabel={hasBackTarget ? 'Go back' : 'Go to Work'}
+              onLeave={goBack}
+              onRetry={
+                absence.state === 'pending' && link.kind === 'unanswered' ? askAgain : undefined
+              }
+            />
+          ) : null}
         </BootstrapCrossfade>
       </Screen>
     )
@@ -231,10 +254,62 @@ export function SessionScreen() {
           deferInitialTranscript={spawnPending}
         />
       </OpenTerminalContext.Provider>
-      <SessionMenus ref={menus} issue={issue} onDeleted={goBack} />
+      <SessionMenus ref={menus} issue={issue} session={session} onDeleted={goBack} />
+      <QuickNote note={note} lift={NOTE_LIFT} />
     </SessionChrome>
   )
 }
+
+/** Clear of a resting composer. */
+const NOTE_LIFT = 140
+
+/** The ways on from a session that is not here (web). The header's back button
+ *  is easy to miss on a page that was opened from a link. */
+function AbsentSessionActions({
+  leaveLabel,
+  onLeave,
+  onRetry,
+}: {
+  leaveLabel: string
+  onLeave: () => void
+  onRetry: (() => void) | undefined
+}) {
+  return (
+    <View style={absentStyles.actions}>
+      {onRetry ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel="Try again"
+          onPress={onRetry}
+          style={({ pressed }) => [absentStyles.action, pressed && absentStyles.pressed]}
+        >
+          <Text style={absentStyles.label}>Try again</Text>
+        </PressableScale>
+      ) : null}
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={leaveLabel}
+        onPress={onLeave}
+        style={({ pressed }) => [absentStyles.action, pressed && absentStyles.pressed]}
+      >
+        <Text style={absentStyles.label}>{leaveLabel}</Text>
+      </PressableScale>
+    </View>
+  )
+}
+
+const absentStyles = StyleSheet.create({
+  actions: { flexDirection: 'row', justifyContent: 'center', gap: space.sm, marginTop: -space.xl },
+  action: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: space.lg,
+    borderRadius: radius.control,
+    backgroundColor: color.surfaceHigh,
+  },
+  pressed: { backgroundColor: color.surfacePressed },
+  label: { ...sans(600), color: color.text, fontSize: font.small },
+})
 
 /**
  * The transcript runs under the transparent navigation bar (POD-2387): the
@@ -245,11 +320,13 @@ export function SessionScreen() {
 function HeaderInsetConversation(props: ComponentProps<typeof SessionConversation>) {
   const topInset = useHeaderInset()
   const [commandHeight, setCommandHeight] = useState(0)
+  const layoutMargin = useLayoutMargin()
+  const edges = Platform.OS === 'web' ? { left: layoutMargin, right: layoutMargin } : null
   return (
     <View style={commandStyles.conversation}>
       <SessionConversation {...props} topInset={topInset + commandHeight} />
       <View
-        style={[commandStyles.layer, { top: topInset }]}
+        style={[commandStyles.layer, edges, { top: topInset }]}
         onLayout={(event) => setCommandHeight(event.nativeEvent.layout.height)}
       >
         <SessionCommandStatus key={props.session.sessionId} sessionId={props.session.sessionId} />
@@ -263,8 +340,11 @@ const commandStyles = StyleSheet.create({
   layer: { position: 'absolute', left: 16, right: 16 },
 })
 
+/** What the ••• menu asks about before it acts. */
+type SessionConfirm = 'draft' | 'delete' | 'end' | 'archive'
+
 interface SessionMenusHandle {
-  confirmDelete(): void
+  confirm(what: SessionConfirm): void
 }
 
 interface SessionMenuHandlers {
@@ -272,23 +352,66 @@ interface SessionMenuHandlers {
   onFind: () => void
   onDelete: () => void
   openTerminal: () => void
+  confirm: (what: SessionConfirm) => void
 }
 
-/** The draft-delete confirmation, holding its own open state. */
+/** The confirmations of the ••• menu, holding their own open state. */
 const SessionMenus = forwardRef<
   SessionMenusHandle,
   {
     issue: IssueViewModel | undefined
+    session: SessionView
     onDeleted: () => void
   }
->(function SessionMenus({ issue, onDeleted }, ref) {
+>(function SessionMenus({ issue, session, onDeleted }, ref) {
   const store = useCommands<MobileTrpc>()
-  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false)
-  useImperativeHandle(ref, () => ({ confirmDelete: () => setConfirmDeleteOpen(true) }), [])
+  const [asked, setAsked] = useState<SessionConfirm | null>(null)
+  const confirmDeleteOpen = asked === 'draft'
+  const setConfirmDeleteOpen = (open: boolean) => setAsked(open ? 'draft' : null)
+  useImperativeHandle(ref, () => ({ confirm: setAsked }), [])
   // How many agents the draft-delete confirm names. Task scope, counted live:
   // the vessel can hold more than the one session this sheet opened from, and
   // the sentence must say so before anything is removed.
   const draftAgentCount = useSessionContextIssueAgentCount(issue?.id, confirmDeleteOpen)
+  if (asked !== null && asked !== 'draft') {
+    const sessionId = session.sessionId
+    const working = isSessionWorking(session)
+    const question = {
+      delete: {
+        title: 'Delete this session?',
+        subtitle: working
+          ? 'The agent is still working. The session and its transcript are removed for good.'
+          : 'The session and its transcript are removed for good. End session keeps them.',
+        label: 'Delete session',
+        run: () => {
+          void store.sessions.killSession(sessionId)
+          onDeleted()
+        },
+      },
+      end: {
+        title: 'End this session?',
+        subtitle: 'The agent is still working. Ending it now stops its turn.',
+        label: 'End session',
+        run: () => void store.sessions.stop(sessionId),
+      },
+      archive: {
+        title: 'Archive this session?',
+        subtitle: 'The agent is still working. Archiving it now ends its turn.',
+        label: 'Archive',
+        run: () => void store.sessions.archive(sessionId, true),
+      },
+    }[asked]
+    return (
+      <ActionSheet
+        key={asked}
+        visible
+        title={question.title}
+        subtitle={question.subtitle}
+        actions={[{ label: question.label, destructive: true, onPress: question.run }]}
+        onClose={() => setAsked(null)}
+      />
+    )
+  }
   return (
     // A true confirmation: the system sheet in system colours.
     <ActionSheet
@@ -335,6 +458,11 @@ const SessionChrome = observer(function SessionChrome({
   const credential = useSessionCredentialLabel(session.credentialId)
   const provenance = `${issueAgentLabel(session.agentKind, served)}${kind && selectedModel ? ` · ${modelName(kind, selectedModel, undefined, served)}` : ''}${credential && session.agentKind !== 'shell' ? ` · ${credential}` : ''}`
   const entries = useSessionMenuEntries(session, issue, menu)
+  // The phone web header names the task and the agent. The model is on the
+  // composer below, and the login is account data, not part of the task's name.
+  const webSubtitle = [issue && issueDisplayRef(issue), issueAgentLabel(session.agentKind, served)]
+    .filter(Boolean)
+    .join(' · ')
   const menuTitle = sessionTitle(session)
   // A headless session has no terminal (POD-7988): offering one opened a pane
   // the server refuses to attach. `unknown` keeps the action, as the desktop does.
@@ -354,7 +482,11 @@ const SessionChrome = observer(function SessionChrome({
       {...screen}
       actions={actions}
       title={issue?.title ?? sessionTitle(session)}
-      subtitle={`${issue ? `${issueDisplayRef(issue)}   ` : ''}${provenance}`}
+      subtitle={
+        Platform.OS === 'web'
+          ? webSubtitle
+          : `${issue ? `${issueDisplayRef(issue)}   ` : ''}${provenance}`
+      }
     >
       {children}
     </Screen>
@@ -375,6 +507,9 @@ function sessionMenuFacts(session: SessionView, issue: IssueViewModel | undefine
     live:
       // A reconnecting session is a live or starting one (isSessionReconnecting).
       session.status === 'live' || session.status === 'starting',
+    working: isSessionWorking(session),
+    canHibernate:
+      session.status === 'live' && session.resumable === true && !isSessionWorking(session),
   }
 }
 type SessionMenuFacts = ReturnType<typeof sessionMenuFacts>
@@ -397,7 +532,24 @@ function useSessionMenuEntries(
   const current = facts.get()
   const key = JSON.stringify(current)
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `current` by value.
-  return useMemo(() => sessionMenuEntries(current, store, handlers), [handlers, key, store])
+  return useMemo(() => {
+    const entries = sessionMenuEntries(current, store, handlers)
+    return Platform.OS === 'web' ? sentenceCase(entries) : entries
+  }, [handlers, key, store])
+}
+
+/** iOS menus are in title case, the web app's in sentence case. */
+function sentenceCase(entries: readonly ScreenMenuEntry[]): ScreenMenuEntry[] {
+  const lower = (text: string) => text.replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
+  return entries.map((entry) =>
+    isMenuSection(entry)
+      ? {
+          ...entry,
+          ...(entry.title ? { title: lower(entry.title) } : {}),
+          items: sentenceCase(entry.items),
+        }
+      : { ...entry, label: lower(entry.label) },
+  )
 }
 
 type SessionMenuStore = ReturnType<typeof useCommands<MobileTrpc>>
@@ -405,7 +557,7 @@ type SessionMenuStore = ReturnType<typeof useCommands<MobileTrpc>>
 function sessionMenuEntries(
   facts: SessionMenuFacts,
   store: SessionMenuStore,
-  { nextSession, onFind, onDelete }: SessionMenuHandlers,
+  { nextSession, onFind, onDelete, confirm }: SessionMenuHandlers,
 ): ScreenMenuEntry[] {
   const sessionId = facts.sessionId
   // A DRAFT'S CHAT GETS A DRAFT'S MENU (2026-08-27 device review). A draft
@@ -447,7 +599,10 @@ function sessionMenuEntries(
         {
           label: facts.archived ? 'Unarchive' : 'Archive',
           icon: facts.archived ? ArchiveRestore : Archive,
-          onPress: () => void store.sessions.archive(sessionId, !facts.archived),
+          onPress: () =>
+            Platform.OS === 'web' && facts.working && !facts.archived
+              ? confirm('archive')
+              : void store.sessions.archive(sessionId, !facts.archived),
         },
         {
           title: 'Work State',
@@ -510,7 +665,44 @@ function sessionMenuEntries(
           },
         ]
       : []),
-    ...(facts.live
+    // The ways out, as on the desktop: End keeps the chat, Delete removes it and
+    // asks first. iOS still has its one Kill row.
+    ...(Platform.OS === 'web'
+      ? [
+          {
+            items: [
+              ...(facts.canHibernate
+                ? [
+                    {
+                      label: 'Hibernate',
+                      hint: 'Frees memory. The next message wakes it.',
+                      icon: Moon,
+                      onPress: () => void store.sessions.hibernate(sessionId),
+                    },
+                  ]
+                : []),
+              ...(facts.live
+                ? [
+                    {
+                      label: 'End Session',
+                      hint: 'Stops the agent and keeps the chat.',
+                      icon: Square,
+                      onPress: () =>
+                        facts.working ? confirm('end') : void store.sessions.stop(sessionId),
+                    },
+                  ]
+                : []),
+              {
+                label: 'Delete Session…',
+                icon: Trash2,
+                destructive: true,
+                onPress: () => confirm('delete'),
+              },
+            ],
+          },
+        ]
+      : []),
+    ...(facts.live && Platform.OS !== 'web'
       ? [
           {
             items: [

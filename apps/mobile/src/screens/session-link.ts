@@ -9,38 +9,42 @@
  *
  * NOT ASKED while the row is present, or while an optimistic spawn is arriving
  * (the server has not confirmed that id yet, and "absent" would be a lie).
- * A failed request leaves the answer `idle`: offline, the replica's own copy
- * stands.
+ * A failed request answers `unanswered`: the replica's own copy stands, and the
+ * screen can offer to ask again.
  */
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useTrpc } from '../client/hooks'
 import type { SessionLinkState } from './session-absence'
 
 export function useSessionLink(
   identifier: string | undefined,
   opts: { present: boolean; spawnPending: boolean },
-): SessionLinkState {
+): { link: SessionLinkState; retry: () => void } {
   const trpc = useTrpc()
   const ask = identifier !== undefined && !opts.present && !opts.spawnPending
   const [answer, setAnswer] = useState<{ identifier: string; state: SessionLinkState } | null>(null)
+  const [attempt, setAttempt] = useState(0)
+  const retry = useCallback(() => setAttempt((count) => count + 1), [])
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` asks again.
   useEffect(() => {
     if (!ask || identifier === undefined) return
     let live = true
     setAnswer({ identifier, state: { kind: 'resolving' } })
-    trpc.sessions.resolve.query({ identifier }).then(
+    const question = async () => trpc.sessions.resolve.query({ identifier })
+    question().then(
       (state) => {
         if (live) setAnswer({ identifier, state })
       },
       () => {
-        if (live) setAnswer({ identifier, state: { kind: 'idle' } })
+        if (live) setAnswer({ identifier, state: { kind: 'unanswered' } })
       },
     )
     return () => {
       live = false
     }
-  }, [ask, identifier, trpc])
+  }, [ask, attempt, identifier, trpc])
   if (!ask || !answer || answer.identifier !== identifier) {
-    return ask ? { kind: 'resolving' } : { kind: 'idle' }
+    return { link: ask ? { kind: 'resolving' } : { kind: 'idle' }, retry }
   }
-  return answer.state
+  return { link: answer.state, retry }
 }

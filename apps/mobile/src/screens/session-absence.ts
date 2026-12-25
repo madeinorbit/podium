@@ -115,9 +115,11 @@ export const SESSION_NOT_FOUND: SessionAbsence = {
   body: 'No session you can see matches this link.',
 }
 
-/** What the server said about the route's id; `idle` when nobody asked. */
+/** What the server said about the route's id; `idle` when nobody asked,
+ *  `unanswered` when the question never reached it. */
 export type SessionLinkState =
   | { kind: 'idle' }
+  | { kind: 'unanswered' }
   | { kind: 'resolving' }
   | SessionIdentifierResolution
 
