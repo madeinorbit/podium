@@ -58,6 +58,8 @@ describe('composer attachment session boundary', () => {
       filename: 'chat.png',
       mimeType: 'image/png',
       dataBase64: 'bytes:chat.png',
+      // Asked for in a chat too: its start may still be on the way to the server.
+      pending: true,
     })
     expect(compose?.ready()[0]?.ref?.id).toBe('held-new-task')
   })

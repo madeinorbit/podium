@@ -32,10 +32,7 @@ async function launchSession(page: import('@playwright/test').Page): Promise<voi
   })
 }
 
-test('a pasted image becomes an attachment the prompt can send', async ({ page }) => {
-  mkdirSync(ARTIFACTS, { recursive: true })
-  await launchSession(page)
-
+async function pastePixel(page: import('@playwright/test').Page): Promise<void> {
   // The composer's own node, not the document: the handler is bound there so a
   // paste into the PROMPT is distinguishable from a paste anywhere else.
   await page.evaluate((base64) => {
@@ -49,6 +46,13 @@ test('a pasted image becomes an attachment the prompt can send', async ({ page }
       new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }),
     )
   }, PIXEL)
+}
+
+test('a pasted image becomes an attachment the prompt can send', async ({ page }) => {
+  mkdirSync(ARTIFACTS, { recursive: true })
+  await launchSession(page)
+
+  await pastePixel(page)
 
   const chip = page.getByTestId('composer-attachment')
   await expect(chip).toHaveCount(1, { timeout: 20_000 })
@@ -69,6 +73,38 @@ test('a pasted image becomes an attachment the prompt can send', async ({ page }
     path: resolve(ARTIFACTS, 'composer-sent-with-image.png'),
     fullPage: true,
   })
+})
+
+test('a picture pasted before the server knows the new chat is held for its message', async ({
+  page,
+}) => {
+  // The chat opens as soon as its start is queued on the phone. Hold that start
+  // back, so the picture reaches the server first.
+  let started = false
+  let uploadedFirst = false
+  await page.route(/trpc\/sync\.submit/, async (route) => {
+    if ((route.request().postData() ?? '').includes('effects.create')) {
+      await new Promise((resolve) => setTimeout(resolve, 6_000))
+      started = true
+    }
+    await route.continue()
+  })
+  page.on('request', (request) => {
+    if (request.url().includes('sessions.uploadImage')) uploadedFirst = !started
+  })
+  let answer = ''
+  page.on('response', async (response) => {
+    if (response.url().includes('sessions.uploadImage')) answer = await response.text()
+  })
+  await launchSession(page)
+  await pastePixel(page)
+
+  await expect(page.getByTestId('composer-attachment')).toHaveCount(1, { timeout: 20_000 })
+  const send = page.getByRole('button', { name: 'Send', exact: true })
+  await expect(send, `the upload's answer: ${answer}`).toBeEnabled({ timeout: 20_000 })
+  expect(uploadedFirst).toBe(true)
+  // Held for the message that claims it, not written to some machine.
+  expect(answer).toContain('"attachment"')
 })
 
 test('Enter makes a newline on a touch keyboard instead of sending', async ({ page }) => {

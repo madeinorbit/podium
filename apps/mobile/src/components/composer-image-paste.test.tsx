@@ -312,12 +312,14 @@ describe('pasted image attachment intake', () => {
         filename: 'pasted.png',
         mimeType: 'image/png',
         dataBase64: 'cG5n',
+        pending: true,
       },
       {
         sessionId: 'paste-session',
         filename: 'pasted.heic',
         mimeType: 'image/heic',
         dataBase64: 'cG5n',
+        pending: true,
       },
     ])
     expect(screen.getByLabelText('pasted.png')).toBeTruthy()

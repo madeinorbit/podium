@@ -231,7 +231,9 @@ export function useComposerAttachments(
           filename: file.name,
           mimeType: file.mimeType,
           dataBase64: file.dataBase64,
-          ...(options.destination === 'issue' ? { pending: true as const } : {}),
+          // Held on the server when it does not know the session yet: a chat opens
+          // while its start is still on the way there. A known one ignores this.
+          ...(options.destination === 'issue' || inChat ? { pending: true as const } : {}),
         })
         if (result && 'refusal' in result) {
           throw new Error(result.refusal.detail ?? 'This file could not be attached.')
@@ -268,7 +270,7 @@ export function useComposerAttachments(
         )
       }
     },
-    [trpc, options.destination, changeAttachments, held],
+    [trpc, options.destination, inChat, changeAttachments, held],
   )
 
   const startUploads = useCallback(
