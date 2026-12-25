@@ -100,6 +100,8 @@ export async function openDemo(context, origin, route) {
     if (now.trim() && now === before && i > 3) break
     before = now
   }
+  // The text is there before its fade-in ends, later still on a busy machine.
+  await page.waitForTimeout(800)
   return { page, errors }
 }
 
