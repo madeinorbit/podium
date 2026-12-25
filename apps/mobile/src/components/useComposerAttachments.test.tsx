@@ -1,19 +1,18 @@
+import { useClientRuntime } from '@podium/client-core/react'
 import { asSessionId } from '@podium/model'
 import { act, cleanup, waitFor } from '@testing-library/react'
+import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithMobileStore } from '../client/test-support'
 import type { PickedFile } from '../lib/composer-media'
 import { openNativePicker } from '../lib/composer-picker-errors'
 import {
   type ComposerAttachmentsApi,
-  forgetHeldChips,
+  heldChipsOf,
   useComposerAttachments,
 } from './useComposerAttachments'
 
-afterEach(() => {
-  cleanup()
-  forgetHeldChips()
-})
+afterEach(cleanup)
 
 const picked = (name: string): PickedFile => ({
   name,
@@ -97,6 +96,33 @@ describe('composer attachment session boundary', () => {
     expect(api?.ready()).toEqual([{ ref, previewUri: 'file:///one.png', name: 'one.png' }])
   })
 
+  /** A chat that can be left and opened again within one signed-in app. */
+  function chatApp(uploadImage: ReturnType<typeof vi.fn>, id = 'session:left') {
+    const app: {
+      api?: ComposerAttachmentsApi
+      show?: (open: boolean) => void
+      runtime?: ReturnType<typeof useClientRuntime>
+    } = {}
+    function Chat() {
+      app.api = useComposerAttachments(asSessionId(id))
+      return null
+    }
+    function App() {
+      const [open, setOpen] = useState(true)
+      app.show = setOpen
+      app.runtime = useClientRuntime()
+      return open ? <Chat /> : null
+    }
+    return {
+      app,
+      mount: () =>
+        renderWithMobileStore(<App />, {
+          api: { sessions: { uploadImage: { mutate: uploadImage } } },
+        }),
+      held: () => [...heldChipsOf(app.runtime as object).keys()],
+    }
+  }
+
   it("keeps a chat's files when the person leaves it and comes back (web)", async () => {
     let finish: ((answer: { path: string }) => void) | undefined
     const uploadImage = vi.fn(
@@ -105,22 +131,49 @@ describe('composer attachment session boundary', () => {
           finish = resolve
         }),
     )
-    let api: ComposerAttachmentsApi | undefined
-    function Harness() {
-      api = useComposerAttachments(asSessionId('session:left'))
-      return null
-    }
-    const options = { api: { sessions: { uploadImage: { mutate: uploadImage } } } }
-    const first = await renderWithMobileStore(<Harness />, options)
-    act(() => api?.accept([picked('one.png')]))
+    const { app, mount } = chatApp(uploadImage)
+    await mount()
+    act(() => app.api?.accept([picked('one.png')]))
     await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce())
-    first.unmount()
+    act(() => app.show?.(false))
     // The upload ends while another screen is up.
     await act(async () => finish?.({ path: '/uploads/one.png' }))
-    await renderWithMobileStore(<Harness />, options)
-    expect(api?.ready()).toEqual([
+    act(() => app.show?.(true))
+    expect(app.api?.ready()).toEqual([
       { path: '/uploads/one.png', previewUri: 'file:///one.png', name: 'one.png' },
     ])
+  })
+
+  it('leaves nothing behind for a chat that holds no files (web)', async () => {
+    const { app, mount, held } = chatApp(vi.fn(async () => ({ path: '/uploads/one.png' })))
+    await mount()
+    act(() => app.show?.(false))
+    expect(held()).toEqual([])
+    act(() => app.show?.(true))
+    act(() => app.api?.accept([picked('one.png')]))
+    await waitFor(() => expect(app.api?.attachments[0]?.state).toBe('ready'))
+    act(() => app.show?.(false))
+    expect(held()).toEqual(['session:left'])
+    act(() => app.show?.(true))
+    // Sent: the composer clears its chips.
+    act(() => app.api?.clear())
+    act(() => app.show?.(false))
+    expect(held()).toEqual([])
+  })
+
+  it("never shows one person's files to the next one signed in (web)", async () => {
+    const upload = vi.fn(async () => ({ path: '/uploads/one.png' }))
+    const first = chatApp(upload)
+    const page = await first.mount()
+    act(() => first.app.api?.accept([picked('one.png')]))
+    await waitFor(() => expect(first.app.api?.attachments).toHaveLength(1))
+    // Signing out retires the runtime; the next person gets another.
+    page.unmount()
+    const next = chatApp(upload)
+    await next.mount()
+    expect(next.app.runtime).not.toBe(first.app.runtime)
+    expect(next.app.api?.attachments).toEqual([])
+    expect(next.held()).toEqual(['session:left'])
   })
 
   it('uploads a refused file again on request (web)', async () => {

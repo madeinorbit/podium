@@ -3,6 +3,7 @@ import {
   updateFirstTaskDraftAttachments,
 } from '@podium/client-core/first-task-draft'
 import { randomUUID } from '@podium/client-core/id'
+import { useClientRuntime } from '@podium/client-core/react'
 import type { UiState } from '@podium/client-core/ui-state'
 import type { SessionId } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
@@ -92,26 +93,35 @@ export interface SentAttachment {
  * the typed words come back from the session's draft, and the files picked with
  * them used to be gone. They stay here, by session, while the page is open. An
  * upload that ends while nobody looks still lands on its chip.
+ *
+ * They belong to one signed-in person: a runtime is built per person and
+ * retired on sign-out, so its chips go with it and the next person has none. A
+ * chat that holds nothing leaves no entry behind; phone pages die of memory.
  */
 interface HeldChips {
   list: ComposerAttachment[]
   /** The bytes of refused files, for "Try again". Dropped with the chip. */
   readonly files: Map<string, PickedFile & { dataBase64: string }>
-  /** Repaints the composer showing this session, when there is one. */
-  repaint?: () => void
+  /** Repaints the composers showing it: a task and its chat can both be open. */
+  readonly shownBy: Set<() => void>
 }
-const heldChips = new Map<string, HeldChips>()
+const noChips = (): HeldChips => ({ list: [], files: new Map(), shownBy: new Set() })
+const heldChips = new WeakMap<object, Map<string, HeldChips>>()
 
-/** Forgets every chat's chips. A test starts from none. */
-export function forgetHeldChips(): void {
-  heldChips.clear()
-}
-
-function chipsOf(sessionId: string): HeldChips {
-  const known = heldChips.get(sessionId)
+/** The chats this person's runtime holds chips for, by session. */
+export function heldChipsOf(runtime: object): Map<string, HeldChips> {
+  const known = heldChips.get(runtime)
   if (known) return known
-  const held: HeldChips = { list: [], files: new Map() }
-  heldChips.set(sessionId, held)
+  const chats = new Map<string, HeldChips>()
+  heldChips.set(runtime, chats)
+  return chats
+}
+
+function chipsOf(chats: Map<string, HeldChips>, sessionId: string): HeldChips {
+  const known = chats.get(sessionId)
+  if (known) return known
+  const held = noChips()
+  chats.set(sessionId, held)
   return held
 }
 
@@ -133,21 +143,26 @@ export function useComposerAttachments(
   const trpc = useTrpc()
   // A New Task composer has a draft of its own, or no session yet: it keeps its
   // chips itself.
-  const [own] = useState<HeldChips>(() => ({ list: [], files: new Map() }))
+  const [own] = useState(noChips)
   const inChat =
     Platform.OS === 'web' &&
     !options.draft &&
     !options.prepareSession &&
     options.destination !== 'issue'
-  const held = inChat && sessionId ? chipsOf(sessionId) : own
+  const chats = heldChipsOf(useClientRuntime())
+  const chat = inChat ? sessionId : undefined
+  const held = chat ? chipsOf(chats, chat) : own
   const [, repaint] = useReducer((count: number) => count + 1, 0)
   const shown = held.list
   // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is this mount's paint, compared once for an upload that ended in between.
   useEffect(() => {
-    held.repaint = repaint
+    held.shownBy.add(repaint)
+    // The last composer to leave may have dropped the entry since the render.
+    if (chat) chats.set(chat, held)
     if (held.list !== shown) repaint()
     return () => {
-      if (held.repaint === repaint) held.repaint = undefined
+      held.shownBy.delete(repaint)
+      if (chat && held.shownBy.size === 0 && held.list.length === 0) chats.delete(chat)
     }
   }, [held])
   const attachments = options.draft?.attachments ?? shown
@@ -169,7 +184,7 @@ export function useComposerAttachments(
       held.list = next
       for (const id of held.files.keys())
         if (!next.some((file) => file.id === id)) held.files.delete(id)
-      held.repaint?.()
+      for (const show of held.shownBy) show()
     },
     [held],
   )
