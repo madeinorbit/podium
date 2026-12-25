@@ -65,12 +65,7 @@ const onMission = async (page: Page, id: string) => {
 }
 const onDetails = async (page: Page, id: string) => {
   await expect(page).toHaveURL(new RegExp(`/mobile/mission/${id}/details(?:\\?|$)`))
-  await expect(
-    page
-      .getByLabel(/^(Fold|Expand) every branch$/)
-      .filter({ visible: true })
-      .first(),
-  ).toBeVisible()
+  await expect(page.getByTestId('mission-deck').filter({ visible: true })).toBeVisible()
 }
 
 test('back and forward between Work, a mission and its details keep the app and its replica', async ({

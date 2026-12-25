@@ -1,6 +1,6 @@
 import type { IssueViewModel } from '@podium/client-core/replica'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { describe, expect, it, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('expo-haptics', () => ({
   ImpactFeedbackStyle: { Light: 'light' },
@@ -13,6 +13,8 @@ const issue = {
   id: 'issue-1',
   asked: { question: 'Which navigation should ship?', options: ['Work first', 'Tasks first'] },
 } as unknown as IssueViewModel
+
+afterEach(cleanup)
 
 describe('IssueQuestionCard', () => {
   it('answers or resolves a question from its task context', async () => {
@@ -39,5 +41,20 @@ describe('IssueQuestionCard', () => {
 
     fireEvent.click(screen.getByLabelText('Mark question resolved'))
     await waitFor(() => expect(onResolve).toHaveBeenCalledOnce())
+  })
+
+  it('says what was answered, and asks again only when the question changes', async () => {
+    const onAnswer = vi.fn(async () => {})
+    const card = (asking: IssueViewModel) => (
+      <IssueQuestionCard issue={asking} onAnswer={onAnswer} onResolve={async () => {}} />
+    )
+    const view = render(card(issue))
+    fireEvent.click(view.getByLabelText('Work first'))
+    await waitFor(() => expect(view.getByText('You answered: Work first')).toBeTruthy())
+    expect(view.queryByLabelText('Tasks first')).toBeNull()
+    view.rerender(
+      card({ ...issue, asked: { question: 'And the second?', options: ['Pulse'] } } as never),
+    )
+    expect(view.getByLabelText('Pulse')).toBeTruthy()
   })
 })
