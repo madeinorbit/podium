@@ -1,102 +1,102 @@
-import { mkdirSync } from 'node:fs'
-import { resolve } from 'node:path'
-import { expect, test } from '@playwright/test'
+import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 
+/** New Task on the phone web, against a real server: what is written there is
+ * kept until it is used, and using it makes exactly one session or one task. */
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
   'Pixel Chromium proof',
 )
 test.setTimeout(120_000)
 
-const ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-1087')
-const TRACKED_TASK_ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-1096')
+const HTTP = RELAY.replace(/^ws/, 'http')
 
-async function openPicker(page: import('@playwright/test').Page): Promise<void> {
-  await page.goto(`/mobile?server=${RELAY}&e2e=1`)
-  await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({
-    timeout: 60_000,
-  })
-  const newWork = page.getByRole('button', { name: 'New work' })
-  const title = page.getByText('New work', { exact: true })
-  await expect(async () => {
-    if (!(await title.isVisible())) await newWork.click()
-    await expect(title).toBeVisible({ timeout: 1_500 })
-  }).toPass({ timeout: 30_000 })
-  await expect(page.getByRole('button', { name: 'Model, Auto' })).toBeVisible()
-  // ONE PROJECT IS PRESELECTED, NOT ASKED FOR [POD-1354]: the sheet names where
-  // this lands on the Start control instead of collecting a tap for a list of
-  // one.
-  await expect(page.getByRole('button', { name: /^Start in / })).toBeVisible()
-  await expect(page.getByRole('button', { name: 'New task' })).toHaveCount(0)
+async function list<T>(request: APIRequestContext, procedure: string, input = {}): Promise<T[]> {
+  const result = await request.get(
+    `${HTTP}/trpc/${procedure}?input=${encodeURIComponent(JSON.stringify(input))}`,
+    { headers: TRPC_REQUEST_HEADERS },
+  )
+  if (!result.ok()) throw new Error(`${procedure}: ${result.status()} ${await result.text()}`)
+  return (await result.json()).result.data as T[]
+}
+const sessionIds = async (request: APIRequestContext) =>
+  (await list<{ sessionId: string }>(request, 'sessions.list')).map((row) => row.sessionId)
+
+const prompt = (page: Page) => page.getByRole('textbox', { name: 'Task prompt', exact: true })
+const start = (page: Page) => page.getByRole('button', { name: 'Start', exact: true })
+
+async function openNewTask(page: Page): Promise<void> {
+  await page.goto(`/mobile/new-issue?server=${RELAY}&e2e=1`, { waitUntil: 'domcontentloaded' })
+  await expect(prompt(page)).toBeVisible({ timeout: 60_000 })
+  // Enabled means the project, the machine and a ready agent have all arrived.
+  await expect(start(page)).toBeEnabled({ timeout: 60_000 })
 }
 
-test('Expo plus keeps tracked task creation on the Tasks tab', async ({ page }) => {
-  mkdirSync(TRACKED_TASK_ARTIFACTS, { recursive: true })
-  await openPicker(page)
-  await page.screenshot({
-    path: resolve(TRACKED_TASK_ARTIFACTS, 'mobile-new-work-picker.png'),
-    fullPage: true,
-  })
-  await page.keyboard.press('Escape').catch(() => {})
-  await page.getByRole('button', { name: 'Tasks' }).click()
-  await page.getByRole('button', { name: 'New task' }).click()
+test('a draft survives closing and reloading, and a double tap starts it once', async ({
+  page,
+  request,
+}) => {
+  const text = `Draft launch ${Date.now().toString(36)}`
+  await openNewTask(page)
+  await prompt(page).fill(text)
 
-  await expect(page).toHaveURL(/\/mobile\/new-issue(?:\?|$)/)
-  await expect(page.getByText('New task', { exact: true })).toBeVisible()
-  await expect(page.getByLabel('Task title')).toBeVisible()
-  await page.screenshot({
-    path: resolve(TRACKED_TASK_ARTIFACTS, 'mobile-new-task-route.png'),
-    fullPage: true,
-  })
+  // Closed without starting: a direct link has no page behind it, so it goes to Work.
+  await page.getByRole('button', { name: 'Close', exact: true }).click()
+  await expect(page).toHaveURL(/\/mobile\/work(?:\?|$)/)
+  await openNewTask(page)
+  await expect(prompt(page)).toHaveValue(text)
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(prompt(page)).toHaveValue(text, { timeout: 60_000 })
+  await expect(start(page)).toBeEnabled({ timeout: 60_000 })
+
+  const before = new Set(await sessionIds(request))
+  const started = async () => (await sessionIds(request)).filter((id) => !before.has(id))
+  await start(page).dblclick()
+  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
+  await expect.poll(async () => (await started()).length, { timeout: 30_000 }).toBe(1)
+  const [sessionId] = await started()
+  expect(page.url()).toContain(sessionId)
+  // A second launch would be on its way by now; give it the time to show.
+  await page.waitForTimeout(2_000)
+  expect(await started()).toEqual([sessionId])
+
+  // Used once, it is gone: the next New Task starts empty.
+  await openNewTask(page)
+  await expect(prompt(page)).toHaveValue('')
 })
 
-test('Expo plus launches inside a draft task through the desktop spawn path', async ({ page }) => {
-  mkdirSync(ARTIFACTS, { recursive: true })
-  await openPicker(page)
-  await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-harness-picker.png'), fullPage: true })
+test('Save to backlog files one task and opens it, with no agent', async ({ page, request }) => {
+  const title = `Backlog from phone ${Date.now().toString(36)}`
+  await openNewTask(page)
+  await prompt(page).fill(title)
+  const before = await sessionIds(request)
+  await page.getByRole('button', { name: 'Save to backlog', exact: true }).dblclick()
 
-  await page.getByRole('button', { name: /^Start in / }).click()
-
-  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
-  // The session header's task control opens the MISSION and has said so since
-  // POD-724; this locator still read `peek`, so it could only ever fail.
-  await expect(page.getByRole('button', { name: /Task \d+ — open the mission/ })).toBeVisible({
-    timeout: 30_000,
-  })
-  await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-draft-session.png'), fullPage: true })
+  await expect(page).toHaveURL(/\/mobile\/issue\//, { timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'Task title', exact: true })).toContainText(title)
+  await expect(page.getByRole('button', { name: 'Start with agent', exact: true })).toBeVisible()
+  await page.waitForTimeout(2_000)
+  const filed: { title: string }[] = []
+  for (const repoPath of await list<string>(request, 'repos.list'))
+    filed.push(...(await list<{ title: string }>(request, 'issues.list', { repoPath })))
+  expect(filed.filter((issue) => issue.title === title)).toHaveLength(1)
+  expect(await sessionIds(request)).toEqual(before)
 })
 
-test('Expo plus exposes machine choice for a repository on multiple hosts', async ({ page }) => {
-  mkdirSync(ARTIFACTS, { recursive: true })
-  await openPicker(page)
-  const machineField = page.getByRole('button', { name: /^Machine,/ })
-  test.skip((await machineField.count()) === 0, 'requires PODIUM_E2E_MULTI_MACHINE=1')
-  await machineField.click()
-
-  await expect(page.getByText('Machine', { exact: true })).toBeVisible()
-  const dialog = page.getByRole('dialog')
-  const localMachine = dialog
-    .getByRole('button')
-    .filter({ hasNotText: /E2E Target|Back/ })
-    .first()
-  await expect(localMachine).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'E2E Target', exact: true })).toBeVisible()
-  await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-machine-picker.png'), fullPage: true })
-
-  await localMachine.click()
-  // More than one repo on this host, so the project IS a list — open it, pick,
-  // and start from the sheet.
-  const projectField = page.getByRole('button', { name: /^Project,/ })
-  if ((await projectField.count()) > 0) {
-    await projectField.click()
-    const shared = page.getByRole('button', { name: 'shared', exact: true })
-    if ((await shared.count()) > 0) await shared.click()
-    else await page.getByRole('button', { name: 'podium', exact: true }).click()
-  }
-  await page.getByRole('button', { name: /^Start in / }).click()
-  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
-  await expect(page.getByRole('button', { name: /Task \d+ — open the mission/ })).toBeVisible({
-    timeout: 30_000,
+test('a project on two hosts lets the machine be chosen', async ({ page }) => {
+  test.skip(process.env.PODIUM_E2E_MULTI_MACHINE !== '1', 'requires PODIUM_E2E_MULTI_MACHINE=1')
+  await openNewTask(page)
+  const machine = page.getByRole('button', { name: /^Machine, / })
+  await page.getByRole('button', { name: /^Project, / }).click()
+  await page.getByRole('button', { name: 'shared', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Project, shared' })).toBeVisible()
+  await machine.click()
+  await page.getByRole('button', { name: 'E2E Target', exact: true }).click()
+  await expect(page.getByRole('button', { name: 'Machine, E2E Target' })).toBeVisible()
+  // The pick is part of the draft.
+  await page.reload({ waitUntil: 'domcontentloaded' })
+  await expect(page.getByRole('button', { name: 'Machine, E2E Target' })).toBeVisible({
+    timeout: 60_000,
   })
 })
