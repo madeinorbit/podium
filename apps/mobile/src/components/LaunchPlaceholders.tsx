@@ -1,8 +1,11 @@
 import { type ReactNode, useEffect, useRef, useState } from 'react'
-import { Animated, Easing, ScrollView, StyleSheet, View } from 'react-native'
+import { Animated, Easing, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { useReduceMotion } from '../hooks/useReduceMotion'
 import { useHeaderInset } from '../navigation/header-inset'
 import { color, radius, space } from '../theme/theme'
+import { GUTTER } from './list-controls'
+
+const WEB = Platform.OS === 'web'
 
 /**
  * Paint content in its final flex frame while a page-shaped placeholder sits
@@ -103,6 +106,14 @@ function SectionRule({ width = '28%' }: { width?: `${number}%` }) {
 }
 
 function Row({ compact = false }: { compact?: boolean }) {
+  // The web lists draw two lines of text on the ground, not cards.
+  if (WEB)
+    return (
+      <View style={styles.webRow}>
+        <Bar width="72%" />
+        <Bar width="39%" height={7} />
+      </View>
+    )
   return (
     <View style={[styles.row, compact && styles.rowCompact]}>
       <View style={styles.square} />
@@ -145,6 +156,16 @@ function SkeletonViewport({
     >
       {children}
     </ScrollView>
+  )
+}
+
+/** The search field and the segmented control, before the list can answer them. */
+export function ListControlsSkeleton() {
+  return (
+    <View style={styles.controls} accessibilityElementsHidden aria-hidden>
+      <View style={styles.control} />
+      <View style={[styles.control, styles.segments]} />
+    </View>
   )
 }
 
@@ -234,12 +255,27 @@ const styles = StyleSheet.create({
   placeholderContent: { flexGrow: 1 },
   placeholderLayer: { backgroundColor: color.bg },
   page: { flex: 1, paddingTop: space.sm },
+  controls: { gap: space.sm, paddingTop: space.xs, paddingBottom: space.sm },
+  control: {
+    height: 44,
+    marginHorizontal: GUTTER,
+    borderRadius: radius.lg,
+    backgroundColor: color.surface,
+  },
+  segments: { height: 46 },
+  webRow: {
+    minHeight: 56,
+    justifyContent: 'center',
+    gap: 9,
+    paddingLeft: 40,
+    paddingRight: GUTTER,
+  },
   bar: { borderRadius: radius.xs, backgroundColor: color.elevated },
   sectionRule: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingHorizontal: space.lg,
+    paddingHorizontal: GUTTER,
     paddingTop: space.lg,
     paddingBottom: 5,
   },

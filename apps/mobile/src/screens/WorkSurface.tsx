@@ -1,50 +1,78 @@
+import { headerView } from '@podium/client-graph/header-views'
+import type { MobxPool } from '@podium/client-graph/pool'
 import { observer } from '@podium/client-graph/react'
-import type { MobileWorkRef } from '@podium/client-graph/worklist/mobile'
-import type { PhoneListSection, PhoneWorkSection } from '@podium/client-graph/worklist/phone'
+import { type MobileWorkRef, mobileWorkView } from '@podium/client-graph/worklist/mobile'
+import type {
+  PhoneListSection,
+  PhoneWorklist,
+  PhoneWorkSection,
+} from '@podium/client-graph/worklist/phone'
 import { useFocusEffect } from 'expo-router'
-import { useCallback, useEffect, useId, useMemo, useRef } from 'react'
-import { SectionList, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useCallback, useEffect, useId, useRef } from 'react'
+import { SectionList, StyleSheet, Text, View } from 'react-native'
+import { useMobilePoolProjection } from '../client/mobile-pool'
+import { UPDATING_SUBTITLE } from '../client/workspace-refresh'
 import { Icon } from '../components/Icon'
-import { ChevronDown, ChevronRight, Search, X } from '../components/icons'
+import { ChevronDown, ChevronRight, Plus } from '../components/icons'
 import { BootstrapCrossfade, WorkSkeleton } from '../components/LaunchPlaceholders'
+import { GUTTER, ListSearchField, SegmentedControl } from '../components/list-controls'
+import { ListEmpty } from '../components/list-empty'
 import { listWindow } from '../components/list-window'
-import { NewWorkButton } from '../components/NewWorkButton'
+import { NewWorkButton, useOpenNewWork } from '../components/NewWorkButton'
 import { NoticeBell } from '../components/NoticeBell'
 import { PressableScale } from '../components/PressableScale'
 import { PullToRefreshBoundary } from '../components/PullToRefreshBoundary'
 import { Screen } from '../components/Screen'
 import { useMinimizeTabBarOnScroll } from '../hooks/useMinimizeTabBarOnScroll'
-import { color, mono, radius, sans } from '../theme/theme'
+import { quietProjectsLabel, workSubtitle } from '../lib/work-row-copy'
+import { color, font, mono, sans, space } from '../theme/theme'
 import { PoolWorkRowSlot } from './WorkListRow'
 import { WORK_LANE_LABELS, WORK_LANES, type WorkSurfaceProps } from './WorkSurface.types'
 import { restoreWorkFocus } from './work-restoration'
+
+const readNeedYouCount = (pool: MobxPool) => mobileWorkView(pool).mobileSections().attentionCount
+const readWorkingCount = (pool: MobxPool) => headerView(pool).workingCount()
 
 /** Web keeps the desktop row grammar; iOS resolves WorkSurface.ios instead. */
 export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps) {
   const { phone, collapsed, onToggle, pendingNav, refresh, bottomInset } = props
   const searching = Boolean(phone.needle)
-  const sections = phone.listSections
-  const display = useMemo(
-    () =>
-      sections.map((section) =>
-        !searching && collapsed.has(section.key) ? section.source.foldedListSection : section,
-      ),
-    [sections, collapsed, searching],
+  const quiet = phone.quietSections
+  const shown =
+    phone.quietExpanded && quiet.length ? [...phone.activeSections, ...quiet] : phone.activeSections
+  const sections = shown.map((section) =>
+    !searching && collapsed.has(section.key) ? section.foldedListSection : section.listSection,
   )
+  const needYou = useMobilePoolProjection(readNeedYouCount, 0)
+  const working = useMobilePoolProjection(readWorkingCount, 0)
+  const openNewWork = useOpenNewWork()
   const minimizeOnScroll = useMinimizeTabBarOnScroll()
   // A stack may retain an older Work screen with the same task IDs.
   const focusPrefix = useId()
+  // The saved place belongs to ONE return from an opened row. The route keeps
+  // its parameters afterwards, so coming back from another tab, or a live
+  // update after the row has gone, must not jump to it again.
   const restored = useRef(false)
+  useEffect(() => {
+    if (pendingNav) restored.current = false
+  }, [pendingNav])
   const restore = useCallback(() => {
     if (restored.current || !props.returnFocus) return
     const scroller = refresh.listRef.current?.getScrollResponder?.()
     if (!scroller) return
     scroller.scrollTo({ y: props.returnOffset, animated: false })
-    restored.current = restoreWorkFocus(`${focusPrefix}--${props.returnFocus}`)
-  }, [props.returnFocus, props.returnOffset, refresh.listRef, focusPrefix])
+    const focused = restoreWorkFocus(`${focusPrefix}--${props.returnFocus}`)
+    const top = (
+      scroller as { getScrollableNode?(): { scrollTop?: number } | null }
+    ).getScrollableNode?.()?.scrollTop
+    const arrived = top !== undefined && Math.abs(top - props.returnOffset) <= 2
+    restored.current = focused || (arrived && !props.loading)
+  }, [props.returnFocus, props.returnOffset, props.loading, refresh.listRef, focusPrefix])
+  const keepPlace = useCallback(() => {
+    restored.current = true
+  }, [])
   useFocusEffect(
     useCallback(() => {
-      restored.current = false
       const frame = requestAnimationFrame(restore)
       return () => cancelAnimationFrame(frame)
     }, [restore]),
@@ -54,13 +82,8 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
     if (previousLane.current === phone.lane) return
     previousLane.current = phone.lane
     props.scrollOffset.current = 0
-    if (display.length)
-      refresh.listRef.current?.scrollToLocation?.({
-        sectionIndex: 0,
-        itemIndex: 0,
-        animated: false,
-      })
-  }, [phone.lane, display.length, refresh.listRef, props.scrollOffset])
+    refresh.listRef.current?.getScrollResponder?.()?.scrollTo({ y: 0, animated: false })
+  }, [phone.lane, refresh.listRef, props.scrollOffset])
   const renderItem = useCallback(
     ({ item }: { item: MobileWorkRef }) => (
       <PoolWorkRowSlot
@@ -91,6 +114,13 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
     <Screen
       large
       title="Work"
+      subtitle={
+        phone.refreshing
+          ? UPDATING_SUBTITLE
+          : props.loading
+            ? 'Loading…'
+            : (workSubtitle(needYou, working) ?? 'Nothing needs you')
+      }
       refreshing={phone.refreshing}
       right={
         <>
@@ -101,47 +131,21 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
       }
     >
       <View style={styles.controls}>
-        <View style={styles.search}>
-          <Icon as={Search} size={16} color={color.textFaint} />
-          <TextInput
-            accessibilityLabel="Search work"
-            placeholder="Filter tasks"
-            value={phone.query}
-            onChangeText={(text) => phone.setQuery(text)}
-            placeholderTextColor={color.textFaint}
-            autoCorrect={false}
-            autoCapitalize="none"
-            returnKeyType="search"
-            style={styles.input}
-          />
-          {phone.query ? (
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel="Clear search"
-              onPress={() => phone.setQuery('')}
-              style={styles.clear}
-            >
-              <Icon as={X} size={15} color={color.textDim} />
-            </PressableScale>
-          ) : null}
-        </View>
-        <View accessibilityRole="tablist" style={styles.lanes}>
-          {WORK_LANES.map((lane) => (
-            <PressableScale
-              key={lane}
-              accessibilityRole="tab"
-              accessibilityState={{ selected: phone.lane === lane }}
-              aria-selected={phone.lane === lane}
-              onPress={() => phone.setLane(lane)}
-              scaleTo={1}
-              style={[styles.lane, phone.lane === lane && styles.laneSelected]}
-            >
-              <Text style={[styles.laneLabel, phone.lane === lane && styles.laneLabelSelected]}>
-                {WORK_LANE_LABELS[lane]} <Text style={styles.count}>{phone.counts[lane]}</Text>
-              </Text>
-            </PressableScale>
-          ))}
-        </View>
+        <ListSearchField
+          label="Search work"
+          value={phone.query}
+          onChange={(text) => phone.setQuery(text)}
+        />
+        <SegmentedControl
+          label="Work list"
+          value={phone.lane}
+          onChange={(lane) => phone.setLane(lane)}
+          options={WORK_LANES.map((lane) => ({
+            value: lane,
+            label: WORK_LANE_LABELS[lane],
+            count: phone.counts[lane],
+          }))}
+        />
       </View>
       <BootstrapCrossfade resolved={!props.loading} placeholder={<WorkSkeleton />}>
         <PullToRefreshBoundary
@@ -158,8 +162,10 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
               minimizeOnScroll.onScroll?.(event)
             }}
             onContentSizeChange={restore}
+            onTouchStart={keepPlace}
+            onEndReached={() => phone.moreSearch()}
             ref={refresh.listRef as never}
-            sections={display}
+            sections={sections}
             keyExtractor={(ref) => ref.listKey}
             renderItem={renderItem}
             refreshControl={refresh.refreshControl}
@@ -167,13 +173,14 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
             keyboardShouldPersistTaps="handled"
             contentInsetAdjustmentBehavior="automatic"
             stickySectionHeadersEnabled
-            contentContainerStyle={{ paddingBottom: bottomInset + 24 }}
+            contentContainerStyle={{ paddingBottom: bottomInset + space.xl }}
             ListHeaderComponent={<View>{props.notices}</View>}
             renderSectionHeader={({ section }) => (
               <WebGroupHeader
                 section={section.source}
                 collapsed={!searching && collapsed.has(section.key)}
-                onToggle={onToggle}
+                onToggle={searching ? undefined : onToggle}
+                onNew={openNewWork}
               />
             )}
             renderSectionFooter={({ section }) =>
@@ -181,43 +188,22 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
                 <Text style={styles.emptyProject}>No open tasks</Text>
               ) : null
             }
-            ListEmptyComponent={
-              <View style={styles.empty}>
-                <Text style={styles.emptyTitle}>
-                  {searching
-                    ? 'No matching tasks'
-                    : phone.lane === 'open'
-                      ? 'No work yet'
-                      : `No ${phone.lane} tasks`}
-                </Text>
-                <Text style={styles.emptyBody}>
-                  {searching
-                    ? 'Try a title, reference or status.'
-                    : phone.lane === 'closed'
-                      ? 'Tasks closed in the last 7 days appear here.'
-                      : phone.lane === 'snoozed'
-                        ? 'Snoozed tasks will appear here until they return to Open.'
-                        : 'Your tasks will appear here, grouped by project.'}
-                </Text>
-              </View>
-            }
+            ListEmptyComponent={<WorkEmpty phone={phone} onNew={openNewWork} />}
             ListFooterComponent={
               <View style={styles.footer}>
-                {phone.lane === 'closed' && sections.length ? (
+                {quiet.length ? <QuietProjects phone={phone} count={quiet.length} /> : null}
+                {phone.searchMore && sections.length ? (
+                  <FooterButton label="Show more results" onPress={() => phone.moreSearch()} />
+                ) : null}
+                {phone.lane === 'closed' && sections.length && !searching ? (
                   <Text style={styles.note}>Closed in the last 7 days</Text>
                 ) : null}
                 {WORK_LANES.filter((lane) => phone.otherLaneHits[lane] > 0).map((lane) => (
-                  <PressableScale
+                  <FooterButton
                     key={lane}
-                    accessibilityRole="button"
+                    label={`${phone.otherLaneHits[lane]} in ${WORK_LANE_LABELS[lane]}`}
                     onPress={() => phone.setLane(lane)}
-                    style={styles.otherLane}
-                  >
-                    <Text style={styles.otherLaneLabel}>
-                      {phone.otherLaneHits[lane]} in {WORK_LANE_LABELS[lane]}
-                    </Text>
-                    <Icon as={ChevronRight} size={14} color={color.textFaint} />
-                  </PressableScale>
+                  />
                 ))}
               </View>
             }
@@ -228,107 +214,179 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
   )
 })
 
-const WebGroupHeader = observer(function WebGroupHeader({
-  section,
-  collapsed,
-  onToggle,
+const WorkEmpty = observer(function WorkEmpty({
+  phone,
+  onNew,
 }: {
-  section: PhoneWorkSection
-  collapsed: boolean
-  onToggle: (key: string) => void
+  phone: PhoneWorklist
+  onNew: () => void
+}) {
+  if (phone.needle) {
+    // The server searches history after the device answers: not "no" yet.
+    if (phone.searchResults.pending) return <ListEmpty title="Searching…" />
+    return (
+      <ListEmpty
+        title="No matching tasks"
+        body="Try a title, reference or status."
+        action={{ label: 'Clear search', onPress: () => phone.setQuery('') }}
+      />
+    )
+  }
+  if (phone.lane === 'closed')
+    return <ListEmpty title="No closed tasks" body="Tasks closed in the last 7 days appear here." />
+  if (phone.lane === 'snoozed')
+    return (
+      <ListEmpty title="No snoozed tasks" body="A snoozed task waits here until it is due again." />
+    )
+  return (
+    <ListEmpty
+      title={phone.quietSections.length ? 'No open tasks' : 'No work yet'}
+      body="Your tasks appear here, grouped by project."
+      action={{ label: 'New task', onPress: () => onNew() }}
+    />
+  )
+})
+
+function FooterButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      onPress={onPress}
+      scaleTo={1}
+      style={({ pressed }) => [styles.footerButton, pressed && styles.pressed]}
+    >
+      <Text style={styles.footerLabel}>{label}</Text>
+      <Icon as={ChevronRight} size={14} color={color.textFaint} />
+    </PressableScale>
+  )
+}
+
+/** Projects with nothing open share one row, as on iOS; a press shows them. */
+const QuietProjects = observer(function QuietProjects({
+  phone,
+  count,
+}: {
+  phone: PhoneWorklist
+  count: number
 }) {
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`${section.label} · ${section.ids.length}`}
-      accessibilityState={{ expanded: !collapsed }}
-      aria-expanded={!collapsed}
-      onPress={() => onToggle(section.key)}
+      accessibilityState={{ expanded: phone.quietExpanded }}
+      aria-expanded={phone.quietExpanded}
+      onPress={() => phone.toggleQuiet()}
       scaleTo={1}
-      style={styles.group}
+      style={({ pressed }) => [styles.quiet, pressed && styles.pressed]}
     >
-      <Icon as={collapsed ? ChevronRight : ChevronDown} size={11} color={color.textFaint} />
-      <Text style={styles.groupLabel} numberOfLines={1}>
-        {section.label}
-      </Text>
-      <Text style={styles.count}>{section.ids.length}</Text>
+      <Icon
+        as={phone.quietExpanded ? ChevronDown : ChevronRight}
+        size={14}
+        color={color.textFaint}
+      />
+      <Text style={styles.quietLabel}>{quietProjectsLabel(count)}</Text>
     </PressableScale>
   )
 })
 
+const WebGroupHeader = observer(function WebGroupHeader({
+  section,
+  collapsed,
+  onToggle,
+  onNew,
+}: {
+  section: PhoneWorkSection
+  collapsed: boolean
+  /** Absent while a search holds every group open. */
+  onToggle: ((key: string) => void) | undefined
+  onNew: (repoPath: string) => void
+}) {
+  const repoPath = section.repoPath
+  return (
+    <View style={styles.group}>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={`${section.label} · ${section.ids.length}`}
+        accessibilityState={{ expanded: !collapsed }}
+        aria-expanded={!collapsed}
+        disabled={!onToggle}
+        onPress={() => onToggle?.(section.key)}
+        scaleTo={1}
+        style={({ pressed }) => [styles.groupFold, pressed && styles.pressed]}
+      >
+        <Icon as={collapsed ? ChevronRight : ChevronDown} size={14} color={color.textFaint} />
+        <Text style={styles.groupLabel} numberOfLines={1}>
+          {section.label}
+        </Text>
+        <Text style={styles.count}>{section.ids.length}</Text>
+      </PressableScale>
+      {repoPath ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`New work in ${section.label}`}
+          onPress={() => onNew(repoPath)}
+          style={({ pressed }) => [styles.groupNew, pressed && styles.pressed]}
+        >
+          <Icon as={Plus} size={18} color={color.textFaint} />
+        </PressableScale>
+      ) : null}
+    </View>
+  )
+})
+
 const styles = StyleSheet.create({
-  controls: { gap: 12, paddingTop: 4 },
-  search: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: 16,
-    paddingHorizontal: 12,
-    minHeight: 44,
-    borderRadius: radius.lg,
-    backgroundColor: color.bgSunken,
-    gap: 9,
-  },
-  input: {
-    ...sans(400),
-    flex: 1,
-    minWidth: 0,
-    color: color.body,
-    fontSize: 15,
-    paddingVertical: 10,
-    outlineWidth: 0,
-  },
-  clear: { minWidth: 32, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  lanes: {
-    flexDirection: 'row',
-    backgroundColor: color.bgSunken,
-    padding: 3,
-    borderRadius: radius.md,
-  },
-  lane: {
-    flex: 1,
-    minHeight: 38,
-    justifyContent: 'center',
-    alignItems: 'center',
-    borderRadius: radius.sm,
-  },
-  laneSelected: { backgroundColor: color.surfaceHigh },
-  laneLabel: { ...sans(400), color: color.textDim, fontSize: 13 },
-  laneLabelSelected: { ...sans(600), color: color.text },
-  count: { ...mono(400), fontSize: 11, color: color.textFaint },
+  controls: { gap: space.sm, paddingTop: space.xs, paddingBottom: space.sm },
+  count: { ...mono(400), fontSize: font.micro, color: color.textFaint },
+  // Sticky, so it is as opaque as the ground it covers.
   group: {
-    minHeight: 44,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 7,
-    paddingHorizontal: 16,
-    backgroundColor: color.bgSunken,
+    backgroundColor: color.bg,
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.border,
   },
-  groupLabel: { ...sans(500), color: color.body, fontSize: 13, flexShrink: 1 },
+  groupFold: {
+    flex: 1,
+    minWidth: 0,
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingLeft: GUTTER,
+    paddingRight: space.sm,
+  },
+  groupLabel: { ...sans(600), color: color.body, fontSize: font.tiny, flexShrink: 1 },
+  // The glyph ends on the gutter; the target runs to the screen edge.
+  groupNew: { width: 58, height: 44, alignItems: 'center', justifyContent: 'center' },
+  pressed: { backgroundColor: color.quaternaryFill },
   emptyProject: {
     ...sans(400),
-    paddingLeft: 34,
-    paddingVertical: 14,
+    paddingLeft: GUTTER + 20,
+    paddingBottom: space.md,
     color: color.textFaint,
-    fontSize: 13,
+    fontSize: font.tiny,
   },
-  empty: { paddingHorizontal: 24, paddingVertical: 48, gap: 8, alignItems: 'center' },
-  emptyTitle: { ...sans(500), fontSize: 16, color: color.body },
-  emptyBody: {
+  footer: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.border },
+  note: {
     ...sans(400),
-    fontSize: 14,
-    color: color.textDim,
-    textAlign: 'center',
-    lineHeight: 21,
+    color: color.textFaint,
+    fontSize: font.tiny,
+    paddingHorizontal: GUTTER,
+    paddingVertical: space.lg,
   },
-  footer: { paddingHorizontal: 16 },
-  note: { ...sans(400), color: color.textFaint, fontSize: 12, paddingVertical: 18 },
-  otherLane: {
+  footerButton: {
     minHeight: 48,
+    paddingHorizontal: GUTTER,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  otherLaneLabel: { ...sans(400), fontSize: 14, color: color.textDim },
+  footerLabel: { ...sans(400), fontSize: font.small, color: color.textDim },
+  quiet: {
+    minHeight: 44,
+    paddingHorizontal: GUTTER,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  quietLabel: { ...sans(400), fontSize: font.tiny, color: color.textFaint },
 })

@@ -7,13 +7,12 @@ import { unreadNoticeCount } from '@podium/client-graph/notice-inbox'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { useRouter } from 'expo-router'
 import { observer } from 'mobx-react-lite'
-import { StyleSheet, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 import { useMobilePoolProjection } from '../client/mobile-pool'
-import { color } from '../theme/theme'
+import { color, mono } from '../theme/theme'
 import { Icon } from './Icon'
 import { Bell, BellRing } from './icons'
 import { HeaderButton } from './Screen'
-import { CountPill } from './StatusGlyphs'
 
 const readUnread = (pool: MobxPool) => unreadNoticeCount(pool)
 
@@ -32,10 +31,10 @@ export const NoticeBell = observer(function NoticeBell({ size = 34 }: { size?: 2
       onPress={() => router.push('/inbox')}
     >
       <View testID="notice-bell">
-        <Icon as={unread > 0 ? BellRing : Bell} size={17} color={color.textDim} />
+        <Icon as={unread > 0 ? BellRing : Bell} size={18} color={color.text} />
         {unread > 0 ? (
           <View style={styles.pill} testID="notice-bell-count">
-            <CountPill count={unread} size={14} />
+            <Text style={styles.count}>{unread > 99 ? '99+' : unread}</Text>
           </View>
         ) : null}
       </View>
@@ -44,9 +43,18 @@ export const NoticeBell = observer(function NoticeBell({ size = 34 }: { size?: 2
 })
 
 const styles = StyleSheet.create({
+  // Over the button's corner, clear of the bell itself.
   pill: {
     position: 'absolute',
-    top: -7,
-    right: -10,
+    top: -13,
+    left: 11,
+    minWidth: 17,
+    height: 17,
+    paddingHorizontal: 4,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.needsYou,
   },
+  count: { ...mono(700), color: color.onAccent, fontSize: 10, lineHeight: 13 },
 })

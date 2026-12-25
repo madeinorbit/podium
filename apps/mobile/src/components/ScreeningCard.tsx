@@ -5,7 +5,7 @@ import { LOADING } from '@podium/client-graph/loading'
 import { childProgressOf } from '@podium/client-graph/lookup'
 import { observer } from '@podium/client-graph/react'
 import * as Haptics from 'expo-haptics'
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, {
   cancelAnimation,
@@ -38,6 +38,9 @@ import { BodyPending } from './BodyPending'
 import { IdSquare } from './IdSquare'
 import { PressableScale } from './PressableScale'
 import { Pill } from './ui'
+
+/** On web the browser scrolls the deck, so the card may be as tall as its text. */
+const WEB = Platform.OS === 'web'
 
 /** Horizontal travel that skips the card (a flick past it also skips). */
 const COMMIT_PX = 96
@@ -75,7 +78,7 @@ export const ScreeningCard = issueObserver(function ScreeningCard({
   onOpen: () => void
 }) {
   const { width, fontScale } = useWindowDimensions()
-  const expanded = fontScale >= 1.6
+  const expanded = fontScale >= 1.6 || WEB
   const codingHarness = useMyCodingHarness()
   const reduceMotion = useReduceMotion()
   const translateX = useSharedValue(0)
@@ -229,7 +232,7 @@ export const ScreeningCard = issueObserver(function ScreeningCard({
     .join(' · ')
 
   return (
-    <GestureDetector gesture={pan} touchAction="none" userSelect="none">
+    <GestureDetector gesture={pan} touchAction={WEB ? 'pan-y' : 'none'} userSelect="none">
       <Animated.View
         testID="screening-card"
         accessibilityLabel={`Proposal ${issue.displayRef ?? `#${issue.seq}`}: ${issue.title}`}
@@ -268,8 +271,9 @@ export const ScreeningCard = issueObserver(function ScreeningCard({
             accessibilityLabel={`Open task ${issue.displayRef ?? `#${issue.seq}`}`}
             onPress={onOpen}
             hitSlop={10}
+            style={WEB ? styles.openTarget : undefined}
           >
-            <Text style={styles.open}>Open ↗</Text>
+            <Text style={styles.open}>{WEB ? 'Open task' : 'Open ↗'}</Text>
           </PressableScale>
         </View>
 
@@ -303,7 +307,7 @@ export const ScreeningCard = issueObserver(function ScreeningCard({
           ) : brief ? (
             <View style={styles.briefBlock}>
               <Text style={styles.briefLabel}>BRIEF</Text>
-              <Text style={styles.brief} numberOfLines={5}>
+              <Text style={styles.brief} numberOfLines={WEB ? 10 : 5}>
                 {brief}
               </Text>
             </View>
@@ -383,6 +387,14 @@ const styles = StyleSheet.create({
     color: color.textFaint,
     fontSize: font.micro,
   },
+  // The full target, without pushing the ID row apart.
+  openTarget: {
+    minHeight: 44,
+    marginVertical: -10,
+    marginRight: -space.md,
+    paddingHorizontal: space.md,
+    justifyContent: 'center',
+  },
   open: {
     // Deliberately not the accent: the one lit action on this screen is
     // Start (The Signal Rule), so the escape hatch stays quiet.
@@ -393,7 +405,8 @@ const styles = StyleSheet.create({
   title: {
     ...sans(600),
     fontSize: font.title,
-    lineHeight: leading(font.body),
+    // 22px type on a 22px line touches itself when the title wraps.
+    lineHeight: leading(WEB ? font.title : font.body),
     letterSpacing: -0.3,
   },
   pills: {

@@ -89,10 +89,13 @@ export const WorkIssueMenu = observer(function WorkIssueMenu({
     void result?.catch(() => {})
   }
 
-  const rootActions = actionIds.flatMap((id): SheetAction[] => {
-    const action = actionFor(id)
-    return action ? [action] : []
-  })
+  // The Deleted filter lists tasks whose one act is coming back.
+  const rootActions: SheetAction[] = issue.deletedAt
+    ? [{ label: 'Restore', onPress: () => finish(store.issues.restore(issue.id)) }]
+    : actionIds.flatMap((id): SheetAction[] => {
+        const action = actionFor(id)
+        return action ? [action] : []
+      })
 
   return (
     <>

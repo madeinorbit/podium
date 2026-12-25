@@ -1,5 +1,10 @@
 import { relativeTime } from '@podium/client-core/focus'
-import { type RankedTaskIssue, taskStateWord } from '@podium/client-core/values'
+import {
+  type BoardFilter,
+  type RankedTaskIssue,
+  type TaskStateWord,
+  taskStateWord,
+} from '@podium/client-core/values'
 import type { BoardListRow } from '@podium/client-graph/issue-board-schema'
 import { here } from '@podium/client-graph/lookup'
 import type {
@@ -14,10 +19,14 @@ import { issueDisplayRef } from '@podium/protocol'
 import { Stack } from 'expo-router'
 import { observer } from 'mobx-react-lite'
 import { useCallback, useState } from 'react'
-import { SectionList, StyleSheet, Text, TextInput, View } from 'react-native'
+import { ScrollView, SectionList, StyleSheet, Text, View } from 'react-native'
+import { ActionSheet } from '../components/ActionSheet'
+import { AssigneeName } from '../components/AssigneeName'
 import { Icon } from '../components/Icon'
-import { ChevronDown, ChevronRight, Filter, Plus, Search, X } from '../components/icons'
+import { ChevronDown, ChevronRight, Filter, Plus, X } from '../components/icons'
 import { BootstrapCrossfade, TasksSkeleton } from '../components/LaunchPlaceholders'
+import { GUTTER, ListSearchField } from '../components/list-controls'
+import { ListEmpty } from '../components/list-empty'
 import { listWindow } from '../components/list-window'
 import { NotSavedMark } from '../components/NotSavedMark'
 import { PressableScale } from '../components/PressableScale'
@@ -25,7 +34,7 @@ import { PullToRefreshBoundary } from '../components/PullToRefreshBoundary'
 import { RefreshOffer } from '../components/RefreshOffer'
 import { HeaderButton, Screen } from '../components/Screen'
 import { StorageNoticeAlert } from '../components/StorageNoticeAlert'
-import { EmptyState } from '../components/ui'
+import { ANY, useProjectFacet } from '../components/task-filter-facets'
 import { WorkspaceContinuityNotice } from '../components/WorkspaceContinuityNotice'
 import { useRowPress } from '../hooks/useRowPress'
 import { useAgeNow } from '../lib/clock-hooks'
@@ -33,8 +42,11 @@ import { taskRowAccessibilityProps } from '../lib/task-row-accessibility'
 import { color, font, mono, radius, sans, space } from '../theme/theme'
 import { type TasksSurfaceProps, taskRowFigure, tasksSubtitle } from './TasksSurface.types'
 import { useStageFolds } from './tasks-folds'
+import { ChildHitLine } from './WorkListRow'
+import { workRowMenuEvents } from './work-row-menu-events'
 
 const usesNativeHeader = process.env.EXPO_OS !== 'web'
+const NO_FILTER: BoardFilter = {}
 
 interface Section {
   key: IssueBoardStage
@@ -47,70 +59,56 @@ interface Section {
 }
 
 /**
- * THE TASKS TAB, shared virtualized rows on iOS, Android and web:
- * stage groups as inset cards of 44pt rows, a chevron + name + count header
- * that folds the group, and Proposed as one folded group with "Screen".
+ * THE TASKS TAB off iOS, under Work's own header: title and counts, the search
+ * field, then the scope (the project picker and one chip per filter). Below
+ * them stage groups as inset cards, each behind a chevron + name + count header
+ * that folds it, and Proposed as one folded group with "Screen".
  */
 export const TasksSurface = observer(function TasksSurface(props: TasksSurfaceProps) {
-  const { board, chips } = props
-  const [searchOpen, setSearchOpen] = useState(false)
+  const { board, filterCount } = props
+  const counts = board?.stageCounts ?? LOADING
+  const subtitle = tasksSubtitle(board?.filter.projectPaths, counts === LOADING ? null : counts)
   return (
     <Screen
       grouped
       large
       title="Tasks"
-      refreshing={props.board?.refreshing ?? false}
-      subtitle={<TasksSubtitle board={board} onProject={props.onFilters} />}
+      refreshing={board?.refreshing ?? false}
+      subtitle={subtitle.counts || 'Loading…'}
       right={
         <>
-          {usesNativeHeader ? null : (
-            <HeaderButton
-              label={searchOpen ? 'Close task search' : 'Search tasks'}
-              onPress={() => {
-                setSearchOpen((open) => !open)
-                if (searchOpen) board?.search('')
-              }}
-            >
-              <Icon as={searchOpen ? X : Search} size={18} color={color.textDim} />
-            </HeaderButton>
-          )}
           <HeaderButton
+            size={34}
             label={
-              chips.length > 0 ? `Filter and display, ${chips.length} active` : 'Filter and display'
+              filterCount > 0 ? `Filter and display, ${filterCount} active` : 'Filter and display'
             }
             onPress={props.onFilters}
           >
-            <Icon as={Filter} size={19} color={chips.length > 0 ? color.accentTint : color.text} />
+            <Icon as={Filter} size={18} color={filterCount > 0 ? color.accentTint : color.text} />
           </HeaderButton>
-          <HeaderButton label="New task" onPress={props.onNewTask}>
+          <HeaderButton size={34} label="New task" onPress={props.onNewTask}>
             <Icon as={Plus} size={19} color={color.text} />
           </HeaderButton>
         </>
       }
     >
-      {usesNativeHeader ? (
-        <Stack.SearchBar
-          placeholder="Search tasks or ID"
-          hideWhenScrolling
-          onChangeText={(event) => board?.search(event.nativeEvent.text)}
-          onCancelButtonPress={() => board?.search('')}
-        />
-      ) : null}
-      {!usesNativeHeader && searchOpen ? (
-        <View style={styles.searchBand}>
-          <Icon as={Search} size={15} color={color.textFaint} />
-          <TextInput
-            autoFocus
-            accessibilityLabel="Search tasks"
-            value={board?.query ?? ''}
-            onChangeText={(text) => board?.search(text)}
-            placeholder="Search tasks or ID…"
-            placeholderTextColor={color.textFaint}
-            style={styles.searchInput}
-            returnKeyType="search"
+      <View style={styles.controls}>
+        {usesNativeHeader ? (
+          <Stack.SearchBar
+            placeholder="Search tasks or ID"
+            hideWhenScrolling
+            onChangeText={(event) => board?.search(event.nativeEvent.text)}
+            onCancelButtonPress={() => board?.search('')}
           />
-        </View>
-      ) : null}
+        ) : (
+          <ListSearchField
+            label="Search tasks"
+            value={board?.searchFilter.text ?? ''}
+            onChange={(text) => searchBoard(board, text)}
+          />
+        )}
+        <TaskScope {...props} project={subtitle.project} />
+      </View>
       <PullToRefreshBoundary
         connected={props.refresh.connected}
         refreshing={props.refresh.refreshing}
@@ -122,37 +120,80 @@ export const TasksSurface = observer(function TasksSurface(props: TasksSurfacePr
   )
 })
 
-/**
- * "All projects · 5 in progress · 11 in review". The project scope opens the
- * filter sheet, whose first row is the project filter.
- */
-const TasksSubtitle = observer(function TasksSubtitle({
+/** The field shows typed and saved text alike, so clearing it clears both. */
+function searchBoard(board: MobileTasksBoard | null, text: string): void {
+  board?.search(text)
+  if (!text && board?.filter.text) board.clearFilter('text')
+}
+
+/** Which tasks the list holds: the project, then a chip for every other filter. */
+const TaskScope = observer(function TaskScope({
   board,
-  onProject,
-}: {
-  board: MobileTasksBoard | null
-  onProject: () => void
-}) {
-  const counts = board?.stageCounts ?? LOADING
-  const subtitle = tasksSubtitle(board?.filter.projectPaths, counts === LOADING ? null : counts)
+  chips,
+  onRemoveFilter,
+  project,
+}: TasksSurfaceProps & { project: string }) {
+  const [picking, setPicking] = useState(false)
+  const facet = useProjectFacet({
+    filter: board?.filter ?? NO_FILTER,
+    onFilter: (filter) => board?.setFilter(filter),
+  })
   return (
-    <Text style={styles.subtitle}>
-      <Text
-        accessibilityRole="button"
-        accessibilityHint="Opens the project filter"
-        onPress={onProject}
-        style={styles.subtitleProject}
+    <>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
+        style={styles.scope}
+        contentContainerStyle={styles.scopeContent}
       >
-        {subtitle.project}
-      </Text>
-      {subtitle.counts ? ` · ${subtitle.counts}` : ''}
-    </Text>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`Project: ${project}`}
+          onPress={() => setPicking(true)}
+          style={styles.chipTarget}
+        >
+          <View style={styles.chip}>
+            <Text style={styles.chipProject} numberOfLines={1}>
+              {project}
+            </Text>
+            <Icon as={ChevronDown} size={14} color={color.textDim} />
+          </View>
+        </PressableScale>
+        {chips
+          .filter((chip) => chip.key !== 'projectPaths')
+          .map((chip) => (
+            <PressableScale
+              key={chip.key}
+              accessibilityRole="button"
+              accessibilityLabel={`Remove ${chip.label} filter`}
+              onPress={() => onRemoveFilter(chip.key)}
+              style={styles.chipTarget}
+            >
+              <View style={styles.chip}>
+                <Text style={styles.chipText}>{chip.label}</Text>
+                <Icon as={X} size={13} color={color.textDim} />
+              </View>
+            </PressableScale>
+          ))}
+      </ScrollView>
+      <ActionSheet
+        visible={picking}
+        title="Project"
+        actions={facet.options.map((option) => ({
+          label: option.value === ANY ? 'All projects' : option.label,
+          selected: option.value === facet.value,
+          onPress: () => facet.apply(option.value),
+        }))}
+        onClose={() => setPicking(false)}
+      />
+    </>
   )
 })
 
 /** The list, below the header. */
 const StageSections = observer(function StageSections(props: TasksSurfaceProps) {
-  const { board, chips } = props
+  const { board, filterCount } = props
   const folds = useStageFolds()
   const onToggleExpanded = useCallback((id: string) => board?.toggleExpanded(id), [board])
   // The shared board's groups: non-empty lanes plus the Proposed screening group.
@@ -179,7 +220,8 @@ const StageSections = observer(function StageSections(props: TasksSurfaceProps) 
         keyExtractor={(row) => row.id}
         stickySectionHeadersEnabled={false}
         contentInsetAdjustmentBehavior="automatic"
-        keyboardDismissMode="interactive"
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
         refreshControl={props.refresh.refreshControl}
         contentContainerStyle={[
           styles.listContent,
@@ -193,22 +235,6 @@ const StageSections = observer(function StageSections(props: TasksSurfaceProps) 
             <StorageNoticeAlert />
             <RefreshOffer />
             <WorkspaceContinuityNotice />
-            {chips.length > 0 ? (
-              <View style={styles.filterSummary} accessibilityRole="summary">
-                {chips.map((chip) => (
-                  <PressableScale
-                    key={chip.key}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Remove ${chip.label} filter`}
-                    onPress={() => props.onRemoveFilter(chip.key)}
-                    style={({ pressed }) => [styles.filterChip, pressed && styles.pressed]}
-                  >
-                    <Text style={styles.filterChipText}>{chip.label}</Text>
-                    <Icon as={X} size={11} color={color.textDim} />
-                  </PressableScale>
-                ))}
-              </View>
-            ) : null}
           </>
         }
         renderSectionHeader={({ section }) => (
@@ -216,7 +242,10 @@ const StageSections = observer(function StageSections(props: TasksSurfaceProps) 
             title={section.title}
             count={section.total}
             collapsed={section.folded}
-            onToggle={() => board?.toggleFold(folds[section.stage][1])}
+            // A search holds every group open, so there is nothing to fold.
+            onToggle={
+              board?.searching ? undefined : () => board?.toggleFold(folds[section.stage][1])
+            }
             {...(section.stage === 'proposed' && screenable
               ? { onScreen: props.onScreenProposals }
               : {})}
@@ -240,8 +269,24 @@ const StageSections = observer(function StageSections(props: TasksSurfaceProps) 
         ListEmptyComponent={
           // `ListEmptyComponent` renders whenever data is empty, with no notion
           // of loading; without the guard it sits under the placeholder.
-          pending ? null : (
-            <EmptyState title="No tasks" body="Tasks filed in your repos show up here." />
+          pending ? null : board?.searching ? (
+            <ListEmpty
+              title="No matching tasks"
+              body="Try another title or ID, or clear a filter."
+              action={{ label: 'Clear search', onPress: () => searchBoard(board, '') }}
+            />
+          ) : filterCount > 0 ? (
+            <ListEmpty
+              title="No matching tasks"
+              body="No task fits every filter you set."
+              action={{ label: 'Change filters', onPress: props.onFilters }}
+            />
+          ) : (
+            <ListEmpty
+              title="No tasks"
+              body="Tasks filed in your projects appear here."
+              action={{ label: 'New task', onPress: props.onNewTask }}
+            />
           )
         }
       />
@@ -262,7 +307,7 @@ function GroupHeader({
   /** Null while the count over all history is on its way. */
   count: number | null
   collapsed: boolean
-  onToggle: () => void
+  onToggle: (() => void) | undefined
   onScreen?: () => void
 }) {
   return (
@@ -279,10 +324,10 @@ function GroupHeader({
             : `${title}, ${count} task${count === 1 ? '' : 's'}`
         }
         accessibilityHint={collapsed ? 'Show this group' : 'Fold this group away'}
+        disabled={!onToggle}
         onPress={onToggle}
-        hitSlop={8}
         scaleTo={1}
-        style={styles.headerFold}
+        style={({ pressed }) => [styles.headerFold, pressed && styles.headerPressed]}
       >
         <Icon as={collapsed ? ChevronRight : ChevronDown} size={14} color={color.textFaint} />
         <Text style={styles.headerTitle}>{title}</Text>
@@ -298,8 +343,7 @@ function GroupHeader({
               : `Decide on ${count} proposal${count === 1 ? '' : 's'} one at a time`
           }
           onPress={onScreen}
-          hitSlop={8}
-          style={styles.screen}
+          style={({ pressed }) => [styles.screen, pressed && styles.headerPressed]}
         >
           <Text style={styles.screenText}>Screen</Text>
         </PressableScale>
@@ -309,9 +353,10 @@ function GroupHeader({
 }
 
 /**
- * One 44pt row: mark, ref, title, then child progress ("21/25") or age. On a
- * parent the progress figure is also the disclosure that reveals its children
- * in place; the row itself opens the task.
+ * One task: mark, title and age, then its ID and why it stands out (needs you,
+ * blocked, working), whose it is and where it came from. A parent also gets its
+ * progress ("21/25") as a second button beside the row, which shows its
+ * children in place; the row itself opens the task.
  */
 const TaskRow = observer(function TaskRow({
   row,
@@ -336,7 +381,6 @@ const TaskRow = observer(function TaskRow({
     () => onOpen(issue.id),
     () => onOpenActions(issue),
   )
-  const expandPress = useRowPress(() => onToggleExpanded(issue.id))
   const loaded = here(issue.row)
   const edge = [styles.rowWrap, first && styles.rowFirst, last && styles.rowLast]
   // The shared load window resolves just this drawn row; membership stays live.
@@ -355,6 +399,9 @@ const TaskRow = observer(function TaskRow({
   const parent = issue.treeParent
   const parentModel = parent === LOADING ? null : parent
   const childCount = row.childCount
+  const unread = Boolean((issue as unknown as { unread?: boolean }).unread)
+  const ref = issueDisplayRef(issue)
+  const childHit = board.task(issue.id).childHit
   const accessibility = taskRowAccessibilityProps({
     seq: issue.seq,
     title: issue.title,
@@ -370,30 +417,15 @@ const TaskRow = observer(function TaskRow({
     onShowActions: () => onOpenActions(issue),
   })
   return (
-    <View style={edge}>
+    <View style={[edge, styles.rowLine]}>
+      {first ? null : <View style={styles.separator} />}
       <PressableScale
         accessibilityRole="button"
+        {...workRowMenuEvents(() => onOpenActions(issue))}
         {...accessibility}
-        // THE DISCLOSURE IS AN ACTION ON THE ROW, not a button inside it: a
-        // nested pressable inside an `accessible` parent is unreachable on iOS.
-        accessibilityState={childCount > 0 ? { expanded: row.expanded } : undefined}
-        aria-expanded={childCount > 0 ? row.expanded : undefined}
-        accessibilityActions={
-          childCount > 0
-            ? [
-                ...(accessibility.accessibilityActions ?? []),
-                { name: 'expand', label: row.expanded ? 'Hide sub-tasks' : 'Show sub-tasks' },
-              ]
-            : accessibility.accessibilityActions
-        }
-        onAccessibilityAction={(event) => {
-          if (event.nativeEvent.actionName === 'expand') {
-            onToggleExpanded(issue.id)
-            return
-          }
-          accessibility.onAccessibilityAction?.(event)
-        }}
+        {...(unread ? { accessibilityLabel: `${accessibility.accessibilityLabel}, unread` } : {})}
         {...press}
+        delayLongPress={450}
         scaleTo={1}
         style={({ pressed }) => [
           styles.row,
@@ -401,43 +433,62 @@ const TaskRow = observer(function TaskRow({
           pressed && styles.pressed,
         ]}
       >
-        {first ? null : <View style={[styles.separator, { left: SEPARATOR_INSET }]} />}
         <View style={styles.gutter}>
           <Mark mark={mark} />
         </View>
-        <Text style={styles.ref} numberOfLines={1}>
-          {issueDisplayRef(issue)}
-        </Text>
-        <Text style={[styles.title, finished && styles.titleFinished]} numberOfLines={1}>
-          {parentModel && row.depth === 0
-            ? `${issue.title} · from ${issueDisplayRef(parentModel)}`
-            : issue.title}
-        </Text>
-        <NotSavedMark kind="issue" id={issue.id} />
-        {childCount > 0 ? (
-          <PressableScale
-            // The row carries this control's accessibility (its `expand` action).
-            accessibilityElementsHidden
-            importantForAccessibility="no-hide-descendants"
-            {...expandPress}
-            hitSlop={10}
-            scaleTo={0.94}
-            style={styles.disclosure}
-          >
-            <TaskFigure issue={issue} board={board} />
-            <Icon
-              as={row.expanded ? ChevronDown : ChevronRight}
-              size={12}
-              color={color.textFaint}
-            />
-          </PressableScale>
-        ) : (
-          <TaskFigure issue={issue} board={board} />
-        )}
+        <View style={styles.rowText}>
+          <View style={styles.titleLine}>
+            <Text
+              style={[styles.title, unread && styles.titleUnread, finished && styles.titleFinished]}
+              numberOfLines={1}
+            >
+              {issue.title}
+            </Text>
+            {unread ? <View style={styles.unreadDot} /> : null}
+            {childCount > 0 ? null : <TaskFigure issue={issue} board={board} />}
+          </View>
+          <View style={styles.factLine}>
+            <Text style={styles.ref}>{ref}</Text>
+            {state && state.tone !== 'quiet' ? (
+              <Text style={[styles.fact, { color: STATE_COLOR[state.tone] }]} numberOfLines={1}>
+                {state.text}
+              </Text>
+            ) : null}
+            <AssigneeName assignee={issue.assignee} style={styles.fact} />
+            {parentModel && row.depth === 0 ? (
+              <Text style={styles.fact} numberOfLines={1}>
+                from {issueDisplayRef(parentModel)}
+              </Text>
+            ) : null}
+            <NotSavedMark kind="issue" id={issue.id} />
+          </View>
+          {childHit ? <ChildHitLine id={childHit} /> : null}
+        </View>
       </PressableScale>
+      {childCount > 0 ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={`${row.expanded ? 'Hide' : 'Show'} sub-tasks of ${ref}`}
+          accessibilityState={{ expanded: row.expanded }}
+          aria-expanded={row.expanded}
+          onPress={() => onToggleExpanded(issue.id)}
+          scaleTo={1}
+          style={({ pressed }) => [styles.disclosure, pressed && styles.pressed]}
+        >
+          <TaskFigure issue={issue} board={board} />
+          <Icon as={row.expanded ? ChevronDown : ChevronRight} size={14} color={color.textFaint} />
+        </PressableScale>
+      ) : null}
     </View>
   )
 })
+
+const STATE_COLOR: Record<TaskStateWord['tone'], string> = {
+  alert: color.dangerText,
+  attention: color.needsYouText,
+  live: color.workingText,
+  quiet: color.textFaint,
+}
 
 const TaskFigure = observer(function TaskFigure({
   issue,
@@ -476,98 +527,121 @@ function Mark({ mark }: { mark: TaskRowMark }) {
 
 /** How far a revealed child sits in from its parent. */
 const CHILD_INDENT = space.md
-/** Separators start where the title column does: 12 inset + 14 mark + 8 gap. */
-const SEPARATOR_INSET = 34
 
 const styles = StyleSheet.create({
-  listContent: { flexGrow: 1 },
-  subtitle: { ...sans(400), color: color.textDim, fontSize: font.small },
-  subtitleProject: { ...sans(500), color: color.text },
-  searchBand: {
-    minHeight: 44,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingHorizontal: space.lg,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: color.border,
-    backgroundColor: color.bgSunken,
-  },
-  searchInput: { ...sans(400), flex: 1, minHeight: 44, color: color.text, fontSize: font.body },
-  filterSummary: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: space.sm,
-    paddingHorizontal: space.lg,
-    paddingTop: space.sm,
-  },
-  filterChip: {
+  controls: { paddingTop: space.xs, gap: 2 },
+  scope: { flexGrow: 0, flexShrink: 0 },
+  scopeContent: { paddingHorizontal: GUTTER, gap: space.sm },
+  chipTarget: { minHeight: 44, justifyContent: 'center' },
+  chip: {
     minHeight: 32,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.xs,
+    gap: 6,
     paddingHorizontal: space.md,
-    borderRadius: radius.sm,
+    borderRadius: radius.lg,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.border,
     backgroundColor: color.surface,
   },
-  filterChipText: { ...sans(500), color: color.textDim, fontSize: font.tiny },
+  chipProject: { ...sans(600), maxWidth: 220, color: color.text, fontSize: font.tiny },
+  chipText: { ...sans(400), color: color.body, fontSize: font.tiny },
+  listContent: { flexGrow: 1 },
   pressed: { backgroundColor: color.surfacePressed },
   // Compact headers retain a full 44pt control target.
   header: {
     minHeight: 44,
-    marginTop: 0,
-    marginBottom: 0,
-    marginHorizontal: space.lg,
-    paddingHorizontal: space.md,
+    marginHorizontal: GUTTER,
     flexDirection: 'row',
     alignItems: 'center',
   },
   headerFold: {
     flex: 1,
+    minWidth: 0,
     minHeight: 44,
+    paddingHorizontal: space.md,
+    borderRadius: radius.md,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
   },
+  headerPressed: { backgroundColor: color.quaternaryFill },
   headerTitle: { ...sans(600), color: color.textDim, fontSize: font.tiny },
-  headerCount: { ...mono(400), color: color.textFaint, fontSize: 12 },
-  screen: { minHeight: 44, justifyContent: 'center' },
-  screenText: { ...sans(500), color: color.accentTint, fontSize: font.tiny },
+  headerCount: { ...mono(400), color: color.textFaint, fontSize: font.micro },
+  screen: {
+    minHeight: 44,
+    paddingHorizontal: space.md,
+    borderRadius: radius.md,
+    justifyContent: 'center',
+  },
+  screenText: { ...sans(600), color: color.accentTint, fontSize: font.tiny },
   rowWrap: {
-    marginHorizontal: space.lg,
+    marginHorizontal: GUTTER,
     backgroundColor: color.surface,
     overflow: 'hidden',
   },
-  rowFirst: { borderTopLeftRadius: 8, borderTopRightRadius: 8 },
-  rowLast: { borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
-  rowPlaceholder: { height: 44 },
+  rowFirst: { borderTopLeftRadius: radius.card, borderTopRightRadius: radius.card },
+  rowLast: { borderBottomLeftRadius: radius.card, borderBottomRightRadius: radius.card },
+  rowPlaceholder: { height: 56 },
+  rowLine: { flexDirection: 'row', alignItems: 'stretch' },
   row: {
-    minHeight: 44,
+    flex: 1,
+    minWidth: 0,
+    minHeight: 56,
     flexDirection: 'row',
-    alignItems: 'center',
     gap: space.sm,
     paddingHorizontal: space.md,
+    paddingVertical: 9,
   },
+  // Separators start where the title does: 12 inset + 14 mark + 8 gap.
   separator: {
     position: 'absolute',
     top: 0,
+    left: 34,
     right: 0,
     height: StyleSheet.hairlineWidth,
     backgroundColor: color.hairline,
   },
-  gutter: { width: 14, alignItems: 'center', justifyContent: 'center' },
+  // The mark centres on the title's line, not on the row.
+  gutter: { width: 14, height: 20, alignItems: 'center', justifyContent: 'center' },
   dot: { width: 8, height: 8, borderRadius: 4 },
   ring: { width: 8, height: 8, borderRadius: 4, borderWidth: 1.5 },
-  ref: { ...mono(400), width: 60, color: color.textFaint, fontSize: font.micro },
-  title: { ...sans(400), flex: 1, minWidth: 0, color: color.text, fontSize: font.small },
+  rowText: { flex: 1, minWidth: 0, gap: 3 },
+  titleLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  title: {
+    ...sans(400),
+    flex: 1,
+    minWidth: 0,
+    color: color.text,
+    fontSize: font.small,
+    lineHeight: 20,
+  },
+  titleUnread: { ...sans(600) },
   titleFinished: { color: color.textDim },
-  disclosure: { flexDirection: 'row', alignItems: 'center', gap: 2 },
+  unreadDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: color.workingText },
+  factLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
+  ref: { ...mono(400), color: color.textFaint, fontSize: font.micro, lineHeight: 16 },
+  fact: {
+    ...sans(400),
+    flexShrink: 1,
+    color: color.textFaint,
+    fontSize: font.tiny,
+    lineHeight: 16,
+  },
+  disclosure: {
+    minWidth: 60,
+    paddingLeft: space.sm,
+    paddingRight: space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: space.xs,
+  },
   figure: {
     ...mono(400),
-    minWidth: 32,
     textAlign: 'right',
     color: color.textFaint,
-    fontSize: 12,
+    fontSize: font.micro,
     fontVariant: ['tabular-nums'],
   },
 })

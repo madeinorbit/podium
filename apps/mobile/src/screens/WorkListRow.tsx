@@ -2,6 +2,7 @@
 
 import { relativeTime } from '@podium/client-core/focus'
 import type { IssueNavigationModel } from '@podium/client-core/values'
+import { omitGone } from '@podium/client-graph/lookup'
 import { useWorklistModel } from '@podium/client-graph/react'
 import type { WorklistIssue } from '@podium/client-graph/worklist/issue'
 import type { MobileWorkRef } from '@podium/client-graph/worklist/mobile'
@@ -17,6 +18,7 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { useMobilePool } from '../client/mobile-pool'
 import { AssigneeName } from '../components/AssigneeName'
 import { DeliveryFailureMark } from '../components/DeliveryFailureMark'
+import { GUTTER } from '../components/list-controls'
 import { NotSavedMark } from '../components/NotSavedMark'
 import { PressableScale } from '../components/PressableScale'
 import { WorkingMark } from '../components/WorkingMark'
@@ -24,7 +26,7 @@ import { useRowPress } from '../hooks/useRowPress'
 import { useAgeNow } from '../lib/clock-hooks'
 import { mobileRowStamp } from '../lib/work-sections'
 import { alpha } from '../theme/mix'
-import { color, mono, sans } from '../theme/theme'
+import { color, font, mono, sans, space } from '../theme/theme'
 import { workRowMenuEvents } from './work-row-menu-events'
 
 export const NAV_LOADER_DELAY_MS = 150
@@ -50,6 +52,8 @@ export interface WorkListRowProps {
   onLongPress: () => void
   onRestore?: () => void
   focusId?: string
+  /** The sub-task a search matched, named under its task. */
+  childHit?: string | null
 }
 
 export const WorkRow = observer(function WorkRow({
@@ -60,6 +64,7 @@ export const WorkRow = observer(function WorkRow({
   onLongPress,
   onRestore,
   focusId,
+  childHit,
 }: WorkListRowProps) {
   const ownFocusId = useId()
   const press = useRowPress(onOpen, onLongPress)
@@ -157,7 +162,26 @@ export const WorkRow = observer(function WorkRow({
         <View style={rowStyles.spacer} />
         <Text style={rowStyles.ref}>{ref}</Text>
       </View>
+      {childHit ? <ChildHitLine id={childHit} /> : null}
     </PressableScale>
+  )
+})
+
+/** Why a search shows this task: the sub-task that matched. */
+export const ChildHitLine = observer(function ChildHitLine({ id }: { id: string }) {
+  const pool = useMobilePool()
+  const issue = pool ? omitGone(pool.model('issue', id)) : undefined
+  if (!issue || typeof issue === 'symbol') return null
+  return (
+    <View style={rowStyles.statusLine}>
+      <Text accessibilityElementsHidden style={rowStyles.ref}>
+        ↳
+      </Text>
+      <Text style={rowStyles.ref}>{issue.displayRef}</Text>
+      <Text style={rowStyles.fact} numberOfLines={1}>
+        {issue.title}
+      </Text>
+    </View>
   )
 })
 
@@ -190,36 +214,36 @@ export function StatusMark({ tone }: { tone: RowTone }) {
 const rowStyles = StyleSheet.create({
   row: {
     minHeight: 56,
-    paddingLeft: 32,
-    paddingRight: 16,
-    paddingVertical: 10,
-    gap: 5,
-    backgroundColor: color.bgSunken,
+    // Titles start where the group's name does, past its chevron.
+    paddingLeft: GUTTER + 20,
+    paddingRight: GUTTER,
+    paddingVertical: 9,
+    gap: space.xs,
   },
   selected: { backgroundColor: alpha(color.body, 0.045) },
   pressed: { backgroundColor: alpha(color.body, 0.07) },
-  titleLine: { flexDirection: 'row', alignItems: 'center', gap: 7 },
-  title: { ...sans(400), flex: 1, minWidth: 0, color: color.body, fontSize: 15 },
-  unread: { ...sans(600) },
-  closed: { color: color.textFaint },
-  unreadDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: color.info },
-  statusLine: { flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 5 },
-  status: { ...sans(400), flexShrink: 1, color: color.textDim, fontSize: 12 },
+  titleLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  title: { ...sans(400), flex: 1, minWidth: 0, color: color.body, fontSize: font.small },
+  unread: { ...sans(600), color: color.text },
+  closed: { color: color.textDim },
+  unreadDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: color.workingText },
+  statusLine: { flexDirection: 'row', alignItems: 'center', minWidth: 0, gap: 6 },
+  status: { ...sans(400), flexShrink: 1, color: color.textDim, fontSize: font.tiny },
   needs: { color: color.needsYouText },
   error: { color: color.dangerText },
-  fact: { ...sans(400), color: color.textFaint, fontSize: 11, flexShrink: 1 },
+  fact: { ...sans(400), color: color.textFaint, fontSize: font.tiny, flexShrink: 1 },
   spacer: { flex: 1 },
-  ref: { ...mono(400), color: color.textMicro, fontSize: 10 },
-  stamp: { ...mono(400), color: color.textFaint, fontSize: 10 },
+  ref: { ...mono(400), color: color.textFaint, fontSize: font.micro },
+  stamp: { ...mono(400), color: color.textFaint, fontSize: font.micro },
   workingStamp: { color: color.workingText },
-  mark: { width: 6, height: 6, borderRadius: 3, borderWidth: 1, borderColor: color.textMicro },
+  mark: { width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: color.textMicro },
   activeMark: { borderColor: color.workingText },
   needsMark: { backgroundColor: color.needsYouText, borderColor: color.needsYouText },
   errorMark: { backgroundColor: color.dangerText, borderColor: color.dangerText },
   settledMark: { backgroundColor: color.textFaint, borderColor: color.textFaint },
   draftMark: { borderStyle: 'dashed' },
-  markText: { width: 9, fontSize: 10, color: color.textMicro, lineHeight: 12 },
-  blue: { color: color.info },
+  markText: { width: 9, fontSize: font.micro, color: color.textMicro, lineHeight: 13 },
+  blue: { color: color.workingText },
 })
 
 export const PoolWorkRowSlot = memo(
@@ -273,6 +297,7 @@ export const PoolWorkRowSlot = memo(
         onOpen={openRow}
         onLongPress={longPress}
         onTuck={row.canTuck ? tuck : undefined}
+        childHit={model?.phone.childHit(item.id)}
       />
     )
   }),

@@ -27,6 +27,7 @@ import {
   issueDescriptionText,
   issueUserStateRowId,
   machineAccessRowId,
+  noticeRowId,
   pinRowId,
   SlimIssueProjection,
   type UserId,
@@ -37,6 +38,7 @@ import { createKernelReplica, createSideCache, type KernelBackedReplica } from '
 import {
   DEMO_ISSUES,
   DEMO_MACHINES,
+  DEMO_NOTICES,
   DEMO_QUESTION,
   DEMO_REPO_PATHS,
   DEMO_SESSIONS,
@@ -190,6 +192,11 @@ export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityR
       })
   }
   put(records, 'pendingInteraction', DEMO_QUESTION.id, DEMO_QUESTION)
+  for (const notice of DEMO_NOTICES)
+    put(records, 'inboxNotice', noticeRowId(userId, notice.noticeId), {
+      ...notice,
+      recipientUserId: userId,
+    })
   return [...records.values()]
 }
 

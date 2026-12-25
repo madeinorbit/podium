@@ -10,11 +10,12 @@ import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { parseIssueStatusValue, type SessionId } from '@podium/model'
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 import { useMobileMemberRoster } from '../client/member-roster'
 import { useMobilePool, useMobilePoolProjection } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
 import { useIssueCloseGuard } from '../client/use-issue-close'
-import { WorkSkeleton } from '../components/LaunchPlaceholders'
+import { ListControlsSkeleton, WorkSkeleton } from '../components/LaunchPlaceholders'
 import { RefreshOffer } from '../components/RefreshOffer'
 import { Screen } from '../components/Screen'
 import { StorageNoticeAlert } from '../components/StorageNoticeAlert'
@@ -206,7 +207,9 @@ const PoolWorkScreen = observer(function PoolWorkScreen() {
 
   if (!phone)
     return (
-      <Screen large title="Work">
+      <Screen large title="Work" {...(Platform.OS === 'web' ? { subtitle: 'Loading…' } : {})}>
+        {/* The list's own controls land in this space, so nothing moves. */}
+        {Platform.OS === 'web' ? <ListControlsSkeleton /> : null}
         <WorkSkeleton />
       </Screen>
     )

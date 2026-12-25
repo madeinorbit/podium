@@ -207,6 +207,10 @@ export class ProposalScreening {
   @action advance() {
     this.index = Math.min(this.index + 1, this.order.length)
   }
+  /** Return to the card before this one: a skip changed nothing, so it can be taken back. */
+  @action back() {
+    this.index = Math.max(0, this.index - 1)
+  }
   @action restart(ids: readonly string[]) {
     this.order = ids
     this.index = 0

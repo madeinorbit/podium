@@ -13,14 +13,13 @@ import { useOpeningView } from '@podium/client-graph/react'
 import { router } from 'expo-router'
 import { observer } from 'mobx-react-lite'
 import { useCallback, useMemo, useState } from 'react'
-import { Platform, Pressable, ScrollView, StyleSheet, Text } from 'react-native'
+import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { DEMO_HOST_METRICS, DEMO_MACHINES, demoEnabled } from '../client/demoData'
 import { useMobilePool } from '../client/mobile-pool'
 import { usePulseLive } from '../client/use-pool-links'
-import { NativePicker } from '../components/action-sheet-native'
-import { Icon } from '../components/Icon'
 import { ChevronDown } from '../components/icons'
 import { SectionHeader } from '../components/instruments'
+import { GUTTER, SegmentedControl } from '../components/list-controls'
 import { PullToRefreshBoundary } from '../components/PullToRefreshBoundary'
 import { Screen } from '../components/Screen'
 import { useContentBottomInset } from '../hooks/useContentBottomInset'
@@ -28,7 +27,7 @@ import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { useMinimizeTabBarOnScroll } from '../hooks/useMinimizeTabBarOnScroll'
 import { useRefreshableTab } from '../hooks/useRefreshableTab'
 import { useBuildStamp } from '../lib/build-stamp'
-import { color, font, sans, space } from '../theme/theme'
+import { color, space } from '../theme/theme'
 import { Machines, PulseBody } from './PulseBody'
 import {
   PULSE_RANGES,
@@ -122,7 +121,8 @@ export const PulseScreen = observer(function PulseScreen() {
       grouped
       large
       subtitle={cold && pulse?.usageFailed ? 'No reading' : pulseSubtitle(hero, range, cold)}
-      // iOS: a native pull-down bar item. Web and Android keep the drawn button.
+      // iOS: a native pull-down bar item. Elsewhere the two windows are the
+      // segmented control below, where Work and Tasks have theirs.
       {...(Platform.OS === 'ios'
         ? {
             actions: [
@@ -138,8 +138,18 @@ export const PulseScreen = observer(function PulseScreen() {
               },
             ],
           }
-        : { right: <RangeButton range={range} onChange={setRange} /> })}
+        : {})}
     >
+      {Platform.OS === 'ios' ? null : (
+        <View style={styles.controls}>
+          <SegmentedControl
+            label="Range"
+            options={PULSE_RANGES}
+            value={range}
+            onChange={setRange}
+          />
+        </View>
+      )}
       <PullToRefreshBoundary connected={connected} refreshing={refreshing} onRefresh={onRefresh}>
         <ScrollView
           style={styles.scroll}
@@ -150,7 +160,10 @@ export const PulseScreen = observer(function PulseScreen() {
           // took its taps (POD-2347 "Pulse segments hidden under the status bar").
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
-            { paddingHorizontal: layoutMargin, paddingBottom: bottomInset + space.lg },
+            {
+              paddingHorizontal: Platform.OS === 'web' ? GUTTER : layoutMargin,
+              paddingBottom: bottomInset + space.lg,
+            },
           ]}
           {...refreshAccessibilityProps}
           {...minimizeOnScroll}
@@ -267,59 +280,7 @@ const NO_TASKS: never[] = []
 const NO_MODELS: never[] = []
 const EMPTY_SUMMARY = { ...usageSummary([], 0), days: [] }
 
-// ---------------------------------------------------------------------------
-// Range button
-// ---------------------------------------------------------------------------
-
-/**
- * "7 days ⌄" on the title row. On iOS a real UIMenu with a checked picker; on
- * web and Android, where the native menu does not exist, a tap flips between
- * the only two windows there are.
- */
-function RangeButton({
-  range,
-  onChange,
-}: {
-  range: PulseRange
-  onChange: (range: PulseRange) => void
-}) {
-  return (
-    <NativePicker
-      label="Range"
-      options={PULSE_RANGES.map((r) => ({ value: r.value, label: r.label }))}
-      selected={range}
-      onSelect={(value) => onChange(value as PulseRange)}
-      onOpenFallback={() => onChange(range === 'week' ? 'fiveHour' : 'week')}
-    >
-      {(onPress) => (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={`Range: ${rangeLabel(range)}`}
-          onPress={onPress}
-          style={styles.rangeButton}
-        >
-          <Text style={styles.rangeText}>{rangeShort(range)}</Text>
-          <Icon as={ChevronDown} size={11} color={color.text} />
-        </Pressable>
-      )}
-    </NativePicker>
-  )
-}
-
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.groupedBg },
-  rangeButton: {
-    minHeight: 44,
-    minWidth: 44,
-    paddingHorizontal: space.sm,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: space.xs,
-  },
-  rangeText: {
-    ...sans(400),
-    color: color.text,
-    fontSize: font.small,
-  },
+  controls: { paddingTop: space.xs, paddingBottom: space.md },
 })

@@ -186,7 +186,11 @@ export function SectionHeader({
       aria-expanded={open}
       accessibilityLabel={`${title}${trailing ? `, ${trailing}` : ''}, ${open ? 'expanded' : 'collapsed'}`}
       onPress={onToggle}
-      style={[styles.section, expanded && styles.sectionExpanded]}
+      style={({ pressed }) => [
+        styles.section,
+        expanded && styles.sectionExpanded,
+        pressed && styles.sectionPressed,
+      ]}
     >
       <Icon
         as={open ? ChevronDown : ChevronRight}
@@ -289,7 +293,12 @@ const styles = StyleSheet.create({
     marginTop: space.lg,
     marginBottom: space.xs,
     paddingHorizontal: CARD_INSET,
+    // The same rhythm, with the space inside the target instead of around it.
+    ...(Platform.OS === 'web'
+      ? { minHeight: 44, marginTop: space.sm, marginBottom: 0, borderRadius: radius.md }
+      : {}),
   },
+  sectionPressed: Platform.OS === 'web' ? { backgroundColor: color.quaternaryFill } : {},
   sectionTitle: {
     ...sans(600),
     color: color.textDim,

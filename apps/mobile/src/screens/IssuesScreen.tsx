@@ -12,7 +12,7 @@ import { MobileTasksBoard } from '@podium/client-graph/mobile-tasks'
 import { useRouter } from 'expo-router'
 import { observer } from 'mobx-react-lite'
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { useBooting } from '../client/hooks'
 import { useMobileMemberRoster } from '../client/member-roster'
 import { useMobilePool } from '../client/mobile-pool'
@@ -134,7 +134,13 @@ export const IssuesScreen = observer(function IssuesScreen() {
         onStatus={onStatus}
         onClose={onClose}
         onFilters={() => setFiltersOpen(true)}
-        onNewTask={() => router.push('/new-issue')}
+        onNewTask={() =>
+          router.push(
+            Platform.OS === 'web'
+              ? { pathname: '/new-issue', params: { backTo: '/issues' } }
+              : '/new-issue',
+          )
+        }
       />
       {/* Mounted only while open: a sheet failure can never take the tab down
           with it, and a closed sheet costs nothing. */}
@@ -172,7 +178,8 @@ export const IssuesScreen = observer(function IssuesScreen() {
           onClose={() => setMenu(null)}
         />
       ) : null}
-      {actionError ? (
+      {/* On web the shell's banner already shows every refused change, with a way to dismiss it. */}
+      {actionError && Platform.OS !== 'web' ? (
         <View style={styles.errorBand} accessibilityLiveRegion="assertive">
           <Text selectable style={styles.errorText}>
             {actionError}

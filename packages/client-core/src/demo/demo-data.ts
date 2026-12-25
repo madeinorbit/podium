@@ -10,6 +10,7 @@ import {
   type HostMetricsWire,
   type MachineQuotaWire,
   type MachineWire,
+  type NoticeWire,
   type QuotaWindowHistoryWire,
   type QuotaWindowWire,
   type SessionId,
@@ -293,6 +294,37 @@ function missionTask(
     ...partial,
   } as DemoIssue
 }
+
+/** Notices for the demo principal: one per look the inbox draws. */
+export const DEMO_NOTICES: readonly Omit<NoticeWire, 'recipientUserId'>[] = [
+  {
+    noticeId: 'demo-mention',
+    kind: 'mention',
+    subjectKind: 'issue',
+    subjectId: 'demo-issue-auth',
+    title: 'Sam mentioned you on POD-87: OAuth refresh loop logs users out',
+    body: '@Demo can you confirm the refresh window before this lands?',
+    createdAt: min(12),
+  },
+  {
+    noticeId: 'demo-credential',
+    kind: 'credential-attention',
+    subjectKind: 'credential',
+    subjectId: 'demo-credential',
+    title: 'Claude account "Work" needs you to sign in again',
+    body: 'Its sign-in expired on build-server. Agents on that machine cannot start until you renew it.',
+    createdAt: min(190),
+  },
+  {
+    noticeId: 'demo-install',
+    kind: 'harness-install-failing',
+    subjectKind: 'machine',
+    subjectId: 'demo-machine',
+    title: 'Codex has not updated on build-server for three days',
+    createdAt: min(2900),
+    readAt: min(2800),
+  },
+]
 
 const DEMO_MISSION: DemoIssue[] = [
   missionTask({

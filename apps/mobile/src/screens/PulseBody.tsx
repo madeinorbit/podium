@@ -18,7 +18,7 @@ import { isGone } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { observer } from 'mobx-react-lite'
 import { memo, type ReactNode, useState } from 'react'
-import { Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import {
   CARD_INSET,
   Card,
@@ -45,6 +45,8 @@ import {
  * in the pool; the WebKit harness supplies a synthetic pool for the same path.
  * PulseScreen owns the opening, feed and native header.
  */
+
+const WEB = Platform.OS === 'web'
 
 export type Fleet = ReturnType<typeof visibleFleetOperations>
 type SectionKey = 'quota' | 'projects' | 'tasks' | 'models' | 'machines'
@@ -80,8 +82,8 @@ export interface PulseBodyProps {
 
 export const PulseBody = memo(function PulseBody(props: PulseBodyProps) {
   const { range, hero, summary, cold } = props
-  const { fontScale } = useWindowDimensions()
-  const stackedStats = fontScale >= STACKED_STATS_SCALE
+  const { fontScale, width } = useWindowDimensions()
+  const stackedStats = fontScale >= STACKED_STATS_SCALE || (WEB && width < NARROW_WIDTH)
   const [closed, setClosed] = useState<ReadonlySet<SectionKey>>(new Set())
   const toggle = (key: SectionKey) =>
     setClosed((current) => {
@@ -167,7 +169,13 @@ export const PulseBody = memo(function PulseBody(props: PulseBodyProps) {
         open={open('projects')}
         onToggle={() => toggle('projects')}
         trailing={
-          [weekNote, attributedLabel(props.projects)].filter(Boolean).join(' · ') || undefined
+          [
+            weekNote,
+            // "0% attributed" over an empty card reads as a fault.
+            WEB && !props.projects?.rows.length ? undefined : attributedLabel(props.projects),
+          ]
+            .filter(Boolean)
+            .join(' · ') || undefined
         }
       />
       {open('projects') ? (
@@ -351,8 +359,13 @@ function ReadingFailure({
         {stale ? `Couldn’t refresh ${label}. Showing the last reading.` : `Couldn’t read ${label}.`}
       </Text>
       {onRetry ? (
-        <Pressable accessibilityRole="button" onPress={onRetry} hitSlop={8}>
-          <Text style={styles.retry}>Try Again</Text>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onRetry}
+          hitSlop={8}
+          style={WEB ? styles.retryTarget : undefined}
+        >
+          <Text style={styles.retry}>{WEB ? 'Try again' : 'Try Again'}</Text>
         </Pressable>
       ) : null}
     </View>
@@ -588,7 +601,9 @@ export function Machines({ fleet, onRetry }: { fleet: Fleet; onRetry?: () => voi
           onPress={() => setVisible((n) => n + PREVIEW_MACHINES)}
           style={({ pressed }) => [styles.more, rowDivider, pressed && styles.pressed]}
         >
-          <Text style={styles.moreText}>Show {Math.min(PREVIEW_MACHINES, remaining)} More</Text>
+          <Text style={styles.moreText}>
+            Show {Math.min(PREVIEW_MACHINES, remaining)} {WEB ? 'more' : 'More'}
+          </Text>
         </Pressable>
       ) : null}
     </Card>
@@ -645,7 +660,11 @@ function MachineRow({
             {machine.capacityError}
           </Text>
           {onRetry ? (
-            <Pressable accessibilityRole="button" onPress={onRetry}>
+            <Pressable
+              accessibilityRole="button"
+              onPress={onRetry}
+              style={WEB ? styles.retryTarget : undefined}
+            >
               <Text style={styles.moreText}>Try again</Text>
             </Pressable>
           ) : null}
@@ -715,6 +734,9 @@ const AXIS_MAX_SCALE = 1.35
 
 /** From the first accessibility size the three stats stack instead of truncating. */
 const STACKED_STATS_SCALE = 1.6
+
+/** Below this the three stats share too little width for "Per active day". */
+const NARROW_WIDTH = 360
 
 const styles = StyleSheet.create({
   page: {
@@ -956,6 +978,7 @@ const styles = StyleSheet.create({
     fontSize: font.small,
     lineHeight: 20,
   },
+  retryTarget: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   retry: {
     ...sans(400),
     color: color.accentTint,
