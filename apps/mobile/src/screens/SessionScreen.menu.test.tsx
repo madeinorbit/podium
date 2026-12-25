@@ -17,7 +17,8 @@ import type { MobxPool } from '@podium/client-graph/pool'
 import { asIssueId, asSessionId, asUserId } from '@podium/model'
 import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
-import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Platform } from 'react-native'
+import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 
 afterEach(cleanup)
 // Cold graph imports can exceed the default one-second attachment wait.
@@ -514,6 +515,12 @@ it.each([
   observedModel,
   expected,
 }) => {
+  // Only the iOS header names the model; on the web the composer does.
+  const os = Platform.OS
+  Platform.OS = 'ios'
+  onTestFinished(() => {
+    Platform.OS = os
+  })
   await renderWithMobileStore(<SessionScreen />, {
     sessions: [session({ model: 'claude-haiku-4-5', requestedModel, observedModel })],
     issues: [vessel()],
@@ -521,4 +528,13 @@ it.each([
   expect(await screen.findByText(new RegExp(expected, 'i'))).toBeTruthy()
   expect(screen.queryByText(/haiku/i)).toBeNull()
   expect(screen.queryByText(/claude-/i)).toBeNull()
+})
+
+it('names the task and the agent in the web header, never the model', async () => {
+  await renderWithMobileStore(<SessionScreen />, {
+    sessions: [session({ model: 'claude-haiku-4-5' })],
+    issues: [vessel()],
+  })
+  expect(await screen.findByText('#7 · Claude Code')).toBeTruthy()
+  expect(screen.queryByText(/haiku/i)).toBeNull()
 })
