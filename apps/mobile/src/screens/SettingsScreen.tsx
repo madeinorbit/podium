@@ -294,7 +294,7 @@ function DetailScreen({ title, children }: { title: string; children: ReactNode 
           ? () => (router.canGoBack() ? router.back() : router.replace('/settings'))
           : undefined
       }
-      backLabel="Back to Settings"
+      {...(Platform.OS === 'web' ? { backLabel: 'Back to Settings' } : {})}
       grouped={Platform.OS === 'web'}
       underHeader
     >
