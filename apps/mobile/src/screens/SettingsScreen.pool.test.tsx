@@ -127,8 +127,13 @@ vi.mock('../components/Screen', () => ({
   ),
 }))
 vi.mock('../components/Icon', () => ({ Icon: () => null }))
-const { SettingsScreen, SettingsDevicesScreen, SettingsServersScreen, SettingsVersionScreen } =
-  await import('./SettingsScreen')
+const {
+  SettingsScreen,
+  SettingsDevicesScreen,
+  SettingsMachinesScreen,
+  SettingsServersScreen,
+  SettingsVersionScreen,
+} = await import('./SettingsScreen')
 const { SettingsOpening } = await import('./settings-opening')
 const { createMobilePool, useMobilePool } = await import('../client/mobile-pool')
 
@@ -220,6 +225,8 @@ async function mount(
         {SettingsDevicesScreen()}
         {SettingsServersScreen()}
         {SettingsVersionScreen()}
+        {/* The website keeps its machines on a page of their own. */}
+        {Platform.OS === 'web' ? SettingsMachinesScreen() : null}
       </>
     ))
   }

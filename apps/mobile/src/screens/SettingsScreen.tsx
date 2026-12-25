@@ -68,6 +68,8 @@ import {
   useSettingsUnsyncedChangeCount,
 } from './settings-readers'
 
+const web = Platform.OS === 'web'
+
 function openDesktop() {
   // The web shell is the default at / for every device now; /desktop is
   // just a stable link back, no opt-out cookie involved.
@@ -685,7 +687,14 @@ const MachinesSection = observer(function MachinesSection() {
   return (
     <>
       <Card>
-        <Row label="Visible fleet" value={demoFleet?.fleetLabel ?? fleetLabel} />
+        <Row
+          label={web ? 'Online' : 'Visible fleet'}
+          value={
+            web
+              ? (demoFleet?.fleetLabel ?? fleetLabel).replace(/ visible machines? online$/, '')
+              : (demoFleet?.fleetLabel ?? fleetLabel)
+          }
+        />
         <Row label="Updates" value={demoFleet?.updateLabel ?? updateLabel} />
         {demoFleet
           ? demoFleet.machines
@@ -699,7 +708,9 @@ const MachinesSection = observer(function MachinesSection() {
       <Text style={styles.footer}>
         {hosted
           ? 'Manage machines and apply machine updates in the web or desktop app.'
-          : 'This phone shows status only. Fleet, network, host, and update changes stay on authorized desktop or server surfaces.'}
+          : web
+            ? 'Add, remove and update machines in the desktop version.'
+            : 'This phone shows status only. Fleet, network, host, and update changes stay on authorized desktop or server surfaces.'}
       </Text>
     </>
   )
@@ -873,7 +884,9 @@ const ConnectedDeviceActivity = observer(function ConnectedDeviceActivity({
     !device.current && !!device.lastSeenAt,
   )
   const activity = device.current
-    ? 'This device · active now'
+    ? web
+      ? 'Active now' // The row says "This phone" at its end.
+      : 'This device · active now'
     : device.lastSeenAt
       ? `Active ${relativeTime(device.lastSeenAt, now)}`
       : 'No activity reported'
@@ -941,7 +954,7 @@ function Row({ label, value }: { label: string; value: string }) {
  */
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.groupedBg },
-  content: { paddingTop: grid(2) },
+  content: { paddingTop: web ? grid(4) : grid(2) },
   navTrail: {
     marginLeft: 'auto',
     flexShrink: 1,
