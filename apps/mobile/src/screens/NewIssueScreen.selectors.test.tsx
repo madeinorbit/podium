@@ -432,9 +432,9 @@ describe('native New Task sheet logic', () => {
     const input = prompt()
     fireEvent.change(input, { target: { value: 'Keep this unsent draft' } })
     fireEvent.click(screen.getByRole('button', { name: /^Project, / }))
-    const choices = within(screen.getByRole('menu', { name: 'Project' })).getAllByRole(
-      'menuitemradio',
-    )
+    const choices = within(screen.getByRole('menu', { name: 'Project' }))
+      .getAllByRole('menuitemradio')
+      .filter((choice) => choice.textContent !== 'Add a project…')
     expect(choices).toHaveLength(3)
     expect(new Set(choices.map((choice) => choice.textContent)).size).toBe(3)
     const other = choices.find((choice) => choice.textContent?.includes('github.com/another/pipp'))
@@ -471,9 +471,9 @@ describe('native New Task sheet logic', () => {
     })
     await ready()
     fireEvent.click(screen.getByRole('button', { name: /^Project, / }))
-    const choices = within(screen.getByRole('menu', { name: 'Project' })).getAllByRole(
-      'menuitemradio',
-    )
+    const choices = within(screen.getByRole('menu', { name: 'Project' }))
+      .getAllByRole('menuitemradio')
+      .filter((choice) => choice.textContent !== 'Add a project…')
     expect(choices).toHaveLength(2)
     expect(choices.map((choice) => choice.textContent)).toEqual(
       expect.arrayContaining([
@@ -816,7 +816,7 @@ describe('native New Task sheet logic', () => {
     fireEvent.click(screen.getByRole('button', { name: /Agent, Claude Code/ }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Shell' }))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Agent, Shell' })).toBeTruthy())
-    fireEvent.click(screen.getByRole('button', { name: 'Start' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Open shell' }))
     await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ agentKind: 'shell' }))
     expect(seams.replace.mock.calls[0]?.[0]).toMatchObject({
       pathname: '/session/[sessionId]/terminal',
@@ -856,7 +856,9 @@ describe('native New Task sheet logic', () => {
         screen.getByText('A shell cannot take files. Remove them, or pick an agent.'),
       ).toBeTruthy(),
     )
-    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
+    expect((screen.getByRole('button', { name: 'Open shell' }) as HTMLButtonElement).disabled).toBe(
+      true,
+    )
     fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }))
     await ready()
     expect(prompt().value).toBe('Keep the attached file')
@@ -891,6 +893,7 @@ describe('native New Task sheet logic', () => {
       within(screen.getByRole('menu', { name: 'Project' }))
         .getAllByRole('menuitemradio')
         .map((item) => item.firstElementChild?.textContent)
+        .filter((name) => name !== 'Add a project…')
     fireEvent.click(projectButton())
     expect(names()).toEqual(['alpha', 'beta'])
     repos = [...repos, repository('/repo/gamma')]
@@ -931,6 +934,7 @@ describe('native New Task sheet logic', () => {
       within(screen.getByRole('menu', { name: 'Project' }))
         .getAllByRole('menuitemradio')
         .map((item) => item.firstElementChild?.textContent)
+        .filter((name) => name !== 'Add a project…')
     fireEvent.click(projectButton())
     expect(names()).toEqual(['alpha', 'beta'])
     await act(async () => {
@@ -1030,12 +1034,12 @@ describe('native New Task sheet logic', () => {
     })
   })
 
-  it('shows desktop permission copy and permits Save while Start is blocked', async () => {
+  it('names the machine it may not use and permits Save while Start is blocked', async () => {
     await mount({ machines: [machine({ use: 'denied' })] })
     fireEvent.change(prompt(), { target: { value: 'File this for later' } })
     expect(
       screen.getByText(
-        'You do not have access to run work on this machine. Ask its owner for access, or pick another machine.',
+        'You do not have access to run work on Studio. Ask its owner, or pick another machine.',
       ),
     ).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(true)
@@ -1126,9 +1130,9 @@ describe('native New Task sheet logic', () => {
   it('inserts the coordinator prompt once and treats Return as a newline', async () => {
     await mount()
     await ready()
-    fireEvent.click(screen.getByRole('button', { name: 'Try adding a coordinator prompt' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Add a coordinator prompt' }))
     await waitFor(() => expect(prompt().value).toBe(COORDINATOR_PROMPT))
-    expect(screen.queryByRole('button', { name: 'Try adding a coordinator prompt' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Add a coordinator prompt' })).toBeNull()
     fireEvent.keyDown(prompt(), { key: 'Enter' })
     expect(seams.replace).not.toHaveBeenCalled()
     fireEvent.keyDown(prompt(), { key: 'Enter', metaKey: true })

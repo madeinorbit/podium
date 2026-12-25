@@ -240,7 +240,11 @@ it.each([
     vi.spyOn(menus, 'ComposeMenu').mockImplementation(({ children }) => children(undefined))
   }
   vi.spyOn(icons, 'Icon').mockImplementation(({ as, size }) => (
-    <span data-testid="picker-indicator" data-symbol={as} data-size={size} />
+    <span
+      data-testid="picker-indicator"
+      data-symbol={typeof as === 'string' ? as : as.ios}
+      data-size={size}
+    />
   ))
   const machineId = asMachineId('launch-machine')
   const machineName = 'MBP-Cofo.local with a long machine name'

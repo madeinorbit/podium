@@ -86,7 +86,6 @@ it('refreshes the grouped reference background while keeping its expanded descri
       />
     </ReferenceGroup>,
   )
-  fireEvent.click(screen.getByRole('button', { name: 'More description' }))
   const group = screen.getByTestId('issue-reference-group')
   const ground = group.firstElementChild
   const text = screen.getByText('this description')

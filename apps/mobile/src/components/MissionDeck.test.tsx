@@ -217,9 +217,8 @@ describe('MissionDeck', () => {
     expect(done.getAttribute('aria-label')).toBe('Done tasks, 0')
     expect(done.getAttribute('aria-checked')).toBe('false')
     expect(done.textContent).toBe('Show done')
-    // The selected segment's thumb is drawn inside its 44pt hit area.
-    const thumb = screen.getByTestId('deck-filter-all').firstElementChild
-    if (!(thumb instanceof HTMLElement)) throw new Error('Missing segment thumb')
+    // The whole segment is the thumb on the phone web, as on Work.
+    const thumb = screen.getByTestId('deck-filter-all')
     expect(getComputedStyle(thumb).backgroundColor).not.toBe('rgba(0, 0, 0, 0.00)')
     expect(getComputedStyle(done).backgroundColor).not.toBe(getComputedStyle(thumb).backgroundColor)
     await act(async () => fireEvent.click(screen.getByTestId('deck-filter-active')))

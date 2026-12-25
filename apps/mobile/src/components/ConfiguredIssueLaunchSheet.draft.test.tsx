@@ -21,6 +21,9 @@ vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
   useCommands: () => ({ sessions: { startIssueSession } }),
 }))
+vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
+}))
 vi.mock('../client/hooks', () => ({ useTrpc: () => api }))
 vi.mock('./PressableScale', () => ({
   PressableScale: ({

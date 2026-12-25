@@ -11,9 +11,33 @@ vi.mock('expo-haptics', () => ({ ImpactFeedbackStyle: { Light: 'light' } }))
 import { ReferenceGroup } from './chrome'
 import { IssueBrief, IssueDescriptionPreview } from './IssueBody'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.restoreAllMocks()
+})
+
+/** A browser's answer for a clamped text: more content than its box shows. */
+function layout(content: number, box: number) {
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(content)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(box)
+}
+
+it('offers no More for a description that already shows whole', () => {
+  layout(44, 44)
+  render(
+    <IssueDescriptionPreview
+      issue={{ description: 'One line.' } as IssueWithBodies}
+      busy={false}
+      commands={{ commitDescription: vi.fn() } as never}
+    />,
+  )
+  expect(screen.queryByRole('button', { name: 'More description' })).toBeNull()
+  // It is the tap-to-edit field at once.
+  expect(screen.getByRole('button', { name: 'Task description' })).toBeTruthy()
+})
 
 it('keeps description context and folded reference rows in one group, with More revealing the editable Markdown', () => {
+  layout(120, 66)
   const issue = {
     description: 'Context with **emphasis**.\n\n- First bullet\n- Second bullet',
     brief: 'Agent instructions',

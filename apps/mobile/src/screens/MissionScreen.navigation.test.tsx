@@ -552,6 +552,8 @@ it('web keeps an explicit chat-to-deck URL push and returns to the selected conv
   await waitFor(() => expect(screen.getByTestId('deck-seat')).toBeTruthy())
   fireEvent.click(screen.getByLabelText('Screen proposals'))
   expect(navigation.push).toHaveBeenLastCalledWith('/screen-proposed')
+  await act(async () => navigation.back())
+  await waitFor(() => expect(screen.getByTestId('deck-task')).toBeTruthy())
   fireEvent.click(screen.getByTestId('deck-task'))
   // Pushed, not replaced: Back from the task returns to the deck.
   expect(navigation.push).toHaveBeenLastCalledWith('/inspect/child')

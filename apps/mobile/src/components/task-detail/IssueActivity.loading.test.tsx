@@ -104,5 +104,5 @@ it('shows the shared retry state instead of claiming failed activity is empty', 
   await waitFor(() => expect(request.events).toHaveBeenCalledOnce())
   await act(async () => request.reject(new Error('History unavailable')))
   expect(screen.queryByText(/Nothing has happened/)).toBeNull()
-  expect(screen.getByText(/Could not load earlier activity: History unavailable/)).toBeTruthy()
+  expect(screen.getByText(/Earlier activity did not load\. History unavailable\./)).toBeTruthy()
 })

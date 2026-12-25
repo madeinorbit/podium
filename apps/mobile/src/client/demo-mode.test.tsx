@@ -3,6 +3,7 @@ import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
  * product. These literal counts and connectivity expectations are the final
  * green demo controls, with only their legacy read arm retired. */
 
+import { here } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { cleanup, render, screen, waitFor } from '@testing-library/react'
 import { act } from 'react'
@@ -25,7 +26,7 @@ vi.mock('@react-native-async-storage/async-storage', () => ({
 vi.mock('./ServerProfileGate', () => ({ useOptionalServerProfile: () => null }))
 
 import { useIssues, useSessions } from '../../test/roster-hooks'
-import { DEMO_ISSUES, DEMO_SESSIONS, demoEnabled } from './demoData'
+import { DEMO_ISSUES, DEMO_MACHINES, DEMO_SESSIONS, demoEnabled } from './demoData'
 import { markFirstRoute } from './first-route'
 import { useConnected, useMissionOpening } from './hooks'
 import { MobileClientProvider } from './MobileClientProvider'
@@ -57,11 +58,13 @@ function DemoProbe() {
   const sessions = useSessions()
   const issues = useIssues()
   const connected = useConnected()
+  const machines = useMobilePoolProjection(readMachines, '')
   return (
     <div>
       <span data-testid="sessions">{String(sessions.length)}</span>
       <span data-testid="issues">{String(issues.length)}</span>
       <span data-testid="slice-rows">{String(rowCount)}</span>
+      <span data-testid="machines">{machines}</span>
       <span data-testid="connected">{String(connected)}</span>
       <span data-testid="mission-ready">{String(resolved && mission?.ready === true)}</span>
     </div>
@@ -73,6 +76,15 @@ function readRowCount(pool: MobxPool) {
     .mobileSections()
     .sectionKeys.map((key) => mobileWorkView(pool).mobileSections().section(key))
     .reduce((count, section) => count + section.data.length, 0)
+}
+
+function readMachines(pool: MobxPool) {
+  return DEMO_MACHINES.map(({ id }) => {
+    const machine = here(pool.model('machine', id))
+    return machine?.onlineKnown
+      ? String(machine.online)
+      : `unknown, live ${pool.live?.onlineOf(id)}`
+  }).join()
 }
 
 async function mountDemo() {
@@ -113,6 +125,11 @@ describe('demo fixtures under the real store', () => {
   it('paints the fixture rows through the pool', async () => {
     await mountDemo()
     expect(Number(screen.getByTestId('slice-rows').textContent)).toBeGreaterThan(0)
+  })
+
+  it('shows its machines as online or away, never as reconnecting', async () => {
+    await mountDemo()
+    await waitFor(() => expect(screen.getByTestId('machines').textContent).toBe('true,false'))
   })
 
   it('opens the seeded mission without waiting for a nonexistent collection loader', async () => {

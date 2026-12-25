@@ -48,8 +48,12 @@ vi.mock('./ComposeMenu', () => ({
   ComposeMenu: ({ children }: { children: () => ReactNode }) => children(),
 }))
 vi.mock('../Icon', () => ({
-  Icon: ({ as, size }: { as: string; size: number }) => (
-    <span data-testid={as} style={{ width: size, height: size }} />
+  // The glyph iOS draws: a symbol may name its web twin beside it.
+  Icon: ({ as, size }: { as: string | { ios: string }; size: number }) => (
+    <span
+      data-testid={typeof as === 'string' ? as : as.ios}
+      style={{ width: size, height: size }}
+    />
   ),
 }))
 vi.mock('expo-haptics', () => ({

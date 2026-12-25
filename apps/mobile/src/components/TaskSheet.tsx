@@ -251,7 +251,11 @@ const SheetHead = observer(function SheetHead({
   const asking = mine.filter((session) => session.attention)
   const op = operationalState(issue, mine)
   const presence = detail?.presence
+  // An open seat only: a task whose agents all ended can be run again.
+  const active = unavailable ? NO_SESSIONS : (detail?.dockActiveSessions ?? NO_SESSIONS)
+  const seat = typeof active === 'symbol' ? undefined : active[0]
   const question = issue.needsHuman ? issue.asked?.question?.trim() : undefined
+  const act = asking.length > 0 || question ? 'Answer' : seat ? 'Open chat' : 'Run now'
 
   return (
     <View style={styles.head}>
@@ -303,19 +307,19 @@ const SheetHead = observer(function SheetHead({
           <PressableScale
             style={styles.primary}
             accessibilityRole="button"
-            accessibilityLabel={asking.length > 0 || question ? 'Answer' : 'Run now'}
+            accessibilityLabel={act}
             onPress={() => {
               const target = asking[0]
               if (target) return onOpenSession(target)
               if (question) return onOpenPage()
+              // Somebody is on it: Run now would start a second agent beside them.
+              if (seat) return onOpenSession(seat)
               // An `issue.begin` record (POD-6526): the session paints at once and
               // a failure is told once, on the shell's banner.
               startIssueSession({ issueId: issue.id as IssueId, mode: 'begin' })
             }}
           >
-            <Text style={styles.primaryText}>
-              {asking.length > 0 || question ? 'Answer' : 'Run now'}
-            </Text>
+            <Text style={styles.primaryText}>{act}</Text>
           </PressableScale>
         )}
       </View>

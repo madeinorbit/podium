@@ -22,7 +22,10 @@ const opening = vi.hoisted(() => ({
   seatMemory: { recall: () => null, remember: () => {} },
 }))
 
-vi.mock('expo-haptics', () => ({ selectionAsync: async () => {} }))
+vi.mock('expo-haptics', () => ({
+  ImpactFeedbackStyle: { Light: 'light' },
+  selectionAsync: async () => {},
+}))
 vi.mock('expo-router', () => ({
   useLocalSearchParams: () => ({ missionId: 'iss_root' }),
   useRouter: () => opening.router,
