@@ -14,8 +14,6 @@ vi.mock('react-native', async (importOriginal) => {
   const { useSyncExternalStore } = await import('react')
   return {
     ...actual,
-    // The strip measured here is the native one; the website's is a 44px target.
-    Platform: Object.assign(Object.create(actual.Platform), { OS: 'ios' }),
     useWindowDimensions: () => ({
       width: 402,
       height: 874,
