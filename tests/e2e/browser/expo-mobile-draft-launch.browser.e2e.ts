@@ -1,7 +1,7 @@
 import { type APIRequestContext, expect, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
-import { newTaskPrompt, newTaskReady, newTaskStart, openNewTask } from './_new-task'
+import { newTaskPrompt, newTaskReady, newTaskStart, openNewTask, startNewTask } from './_new-task'
 
 /** New Task on the phone web, against a real server: what is written there is
  * kept until it is used, and using it makes exactly one session or one task. */
@@ -57,6 +57,11 @@ test('a draft survives closing and reloading, and a double tap starts it once', 
   await expect(newTaskPrompt(page)).toHaveValue('')
 })
 
+test('a started task opens the chat of the session it made', async ({ page, request }) => {
+  const sessionId = await startNewTask(page, `Started from phone ${Date.now().toString(36)}`)
+  await expect.poll(async () => await sessionIds(request), { timeout: 30_000 }).toContain(sessionId)
+})
+
 test('Save to backlog files one task and opens it, with no agent', async ({ page, request }) => {
   const title = `Backlog from phone ${Date.now().toString(36)}`
   await openNewTask(page)
@@ -84,8 +89,18 @@ test('a project on two hosts lets the machine be chosen', async ({ page }) => {
   await page.getByRole('button', { name: /^Project, / }).click()
   await page.getByRole('button', { name: 'shared', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Project, shared' })).toBeVisible()
-  await machine.click()
-  await page.getByRole('button', { name: 'E2E Target', exact: true }).click()
+  // A menu lists what was known when it opened, so a host that arrives a
+  // moment later needs it opened again.
+  const target = page.getByRole('button', { name: 'E2E Target', exact: true })
+  await expect(async () => {
+    if (!(await target.isVisible())) {
+      const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
+      if (await cancel.isVisible()) await cancel.click()
+      await machine.click({ timeout: 2_000 })
+    }
+    await expect(target).toBeVisible({ timeout: 2_000 })
+  }).toPass({ timeout: 30_000 })
+  await target.click()
   await expect(page.getByRole('button', { name: 'Machine, E2E Target' })).toBeVisible()
   // The pick is part of the draft.
   await page.reload({ waitUntil: 'domcontentloaded' })
