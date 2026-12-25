@@ -201,7 +201,7 @@ test('mission actions reopen the same live terminal with its input and picture',
     let pictureReadyMs: number | undefined
     let scroll: { before: number; after: number; maximum: number } | undefined
     await page
-      .getByRole('button', { name: 'Open Native CLI', exact: true })
+      .getByRole('button', { name: 'Open native CLI', exact: true })
       .click({ timeout: remaining() })
     try {
       await expect(page).toHaveURL(new RegExp(`/session/${session.sessionId}/terminal`), {

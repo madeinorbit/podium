@@ -38,7 +38,21 @@ test('a second phone sees the same running terminal', async ({ page, context }) 
 test('a session ended from its menu says so in the terminal, and offers no keys', async ({
   page,
 }) => {
-  const sessionId = await startNewTask(page, 'Terminal of an ended session')
+  // A task with an agent: a draft's menu has only Delete.
+  const repos = await serverCall<string[]>(page, 'repos.list')
+  const cwd = repos.find((repo) => repo.includes('zz-podium-e2e-repo-')) ?? repos[0]
+  const title = 'Terminal of an ended session'
+  const issue = await serverCall<{ id: string }>(page, 'issues.create', {
+    repoPath: cwd,
+    title,
+    startNow: false,
+  })
+  const { sessionId } = await serverCall<{ sessionId: string }>(page, 'sessions.create', {
+    cwd,
+    issueId: issue.id,
+    agentKind: 'claude-code',
+    title,
+  })
   await openPhoneTerminal(page, sessionId)
   await page.goto(`/mobile/session/${sessionId}?server=${RELAY}&e2e=1`, {
     waitUntil: 'domcontentloaded',

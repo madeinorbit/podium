@@ -86,8 +86,19 @@ test('Expo New Work, task agent creation, and full terminal keyboard work end to
         'sessions.list',
       )
     ).find((row) => row.issueId === issueId && row.status === 'live')?.sessionId
-  await expect.poll(sessionOfTask, { timeout: 60_000 }).toBeDefined()
-  const sessionId = (await sessionOfTask()) as string
+  // A start that fails is told once and then gone: keep every word, so a failure
+  // here names its reason.
+  const told = new Set<string>()
+  let sessionId: string | undefined
+  for (const until = Date.now() + 45_000; !sessionId && Date.now() < until; ) {
+    for (const words of await page
+      .locator('[role=alert],[role=status],[role=dialog],[aria-live]')
+      .allInnerTexts())
+      if (words.trim()) told.add(words.trim())
+    sessionId = await sessionOfTask()
+    if (!sessionId) await page.waitForTimeout(250)
+  }
+  if (!sessionId) throw new Error(`The task got no agent. The app said: ${[...told].join(' | ')}`)
 
   // The real harness program in a real terminal. The controls below are
   // clicked, not invoked via APIs.

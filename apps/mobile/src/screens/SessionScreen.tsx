@@ -66,7 +66,7 @@ import { ProblemPage } from '../components/ProblemPage'
 import { QuickNote, useQuickNote } from '../components/QuickNote'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
-import { isMenuSection } from '../components/screen-actions'
+import { sentenceCaseEntries } from '../components/task-detail/web-task-menu'
 import { EmptyState } from '../components/ui'
 import { WorkingMark } from '../components/WorkingMark'
 import { useLayoutMargin } from '../hooks/useLayoutMargin'
@@ -499,22 +499,8 @@ function useSessionMenuEntries(
   // biome-ignore lint/correctness/useExhaustiveDependencies: `key` is `current` by value.
   return useMemo(() => {
     const entries = sessionMenuEntries(current, store, handlers)
-    return Platform.OS === 'web' ? sentenceCase(entries) : entries
+    return Platform.OS === 'web' ? sentenceCaseEntries(entries) : entries
   }, [handlers, key, store])
-}
-
-/** iOS menus are in title case, the web app's in sentence case. */
-function sentenceCase(entries: readonly ScreenMenuEntry[]): ScreenMenuEntry[] {
-  const lower = (text: string) => text.replace(/ [A-Z](?=[a-z])/g, (start) => start.toLowerCase())
-  return entries.map((entry) =>
-    isMenuSection(entry)
-      ? {
-          ...entry,
-          ...(entry.title ? { title: lower(entry.title) } : {}),
-          items: sentenceCase(entry.items),
-        }
-      : { ...entry, label: lower(entry.label) },
-  )
 }
 
 type SessionMenuStore = ReturnType<typeof useCommands<MobileTrpc>>
@@ -570,7 +556,7 @@ function sessionMenuEntries(
               : void store.sessions.archive(sessionId, !facts.archived),
         },
         {
-          title: 'Work State',
+          title: Platform.OS === 'web' ? 'Work state' : 'Work State',
           icon: SquareStack,
           submenu: true,
           items: WORK_STATES.map((ws) => ({
