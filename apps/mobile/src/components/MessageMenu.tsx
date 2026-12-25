@@ -1,5 +1,5 @@
 import * as Haptics from 'expo-haptics'
-import { Pressable } from 'react-native'
+import { Platform, Pressable } from 'react-native'
 import type { MessageMenuProps } from './message-menu.types'
 
 /**
@@ -10,6 +10,9 @@ import type { MessageMenuProps } from './message-menu.types'
 export function MessageMenu({ text, onAction, children }: MessageMenuProps) {
   return (
     <Pressable
+      // Not a control of its own: without this every message is an unnamed stop
+      // for a keyboard or a screen reader on the web.
+      tabIndex={Platform.OS === 'web' ? -1 : undefined}
       accessibilityActions={[
         { name: 'copy', label: 'Copy message' },
         { name: 'quote', label: 'Quote in reply' },

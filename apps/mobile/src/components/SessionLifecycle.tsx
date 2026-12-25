@@ -2,7 +2,7 @@ import type { SessionResurrectionResult } from '@podium/client-core/commands'
 import { type ExitedAction, exitedRecovery } from '@podium/client-core/values'
 import type { SessionMeta } from '@podium/model'
 import { type JSX, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import { Moon, RotateCcw } from './icons'
@@ -246,6 +246,12 @@ export function MobileSessionLifecycle({
   )
 }
 
+/** A button addresses a person, so the web sets it in the sans face. */
+const ACTION_TYPE =
+  Platform.OS === 'web'
+    ? { ...sans(600), fontSize: font.small }
+    : { ...mono(700), fontSize: font.micro }
+
 const styles = StyleSheet.create({
   notice: {
     alignItems: 'center',
@@ -286,11 +292,22 @@ const styles = StyleSheet.create({
     backgroundColor: color.surfacePressed,
   },
   action: {
-    alignSelf: 'flex-start',
     backgroundColor: color.accent,
     borderRadius: radius.sm,
-    paddingHorizontal: space.md,
-    paddingVertical: space.xs + 2,
+    // The one thing to press on this pane; iOS gives every press 44 anyway.
+    ...(Platform.OS === 'web'
+      ? {
+          alignSelf: 'center',
+          minHeight: 44,
+          alignItems: 'center',
+          justifyContent: 'center',
+          paddingHorizontal: space.lg,
+        }
+      : {
+          alignSelf: 'flex-start',
+          paddingHorizontal: space.md,
+          paddingVertical: space.xs + 2,
+        }),
   },
   actionPressed: {
     backgroundColor: color.accentTint,
@@ -303,21 +320,14 @@ const styles = StyleSheet.create({
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.borderStrong,
   },
-  actionText: {
-    ...mono(700),
-    color: color.onAccent,
-    fontSize: font.micro,
-  },
-  removeText: {
-    ...mono(700),
-    color: color.body,
-    fontSize: font.micro,
-  },
+  actionText: { ...ACTION_TYPE, color: color.onAccent },
+  removeText: { ...ACTION_TYPE, color: color.body },
   error: {
     ...sans(500),
     color: color.dangerText,
-    fontSize: font.micro,
-    lineHeight: leading(font.micro, 'prose'),
+    ...(Platform.OS === 'web'
+      ? { fontSize: font.tiny, lineHeight: leading(font.tiny), textAlign: 'center' as const }
+      : { fontSize: font.micro, lineHeight: leading(font.micro, 'prose') }),
     paddingTop: space.xs,
   },
   pane: {

@@ -15,11 +15,11 @@ import {
   toolVerdict,
 } from '@podium/client-core/values'
 import { streamItemIdOf } from '@podium/harness/browser'
-import * as Clipboard from 'expo-clipboard'
 import { observer } from 'mobx-react-lite'
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { useClock } from '../lib/clock-hooks'
+import { copyText } from '../lib/copy-text'
 import { color, mono, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import {
@@ -145,7 +145,8 @@ function ThoughtText({ text, summary }: { text: string; summary: boolean }) {
     [],
   )
   const copy = useCallback(() => {
-    void Clipboard.setStringAsync(text.trim()).then(() => {
+    void copyText(text.trim()).then((done) => {
+      if (!done) return
       setCopied(true)
       if (ack.current) clearTimeout(ack.current)
       ack.current = setTimeout(() => setCopied(false), COPY_ACK_MS)
@@ -249,7 +250,12 @@ function CallRow({ block }: { block: ChatBlock }) {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', minHeight: 32, gap: space.sm },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: Platform.OS === 'web' ? 44 : 32,
+    gap: space.sm,
+  },
   body: { flex: 1, minWidth: 0 },
   pressed: { opacity: 0.6 },
   meta: { ...mono(400), color: color.textMicro, fontSize: 11 },
@@ -259,7 +265,7 @@ const styles = StyleSheet.create({
   preview: { marginLeft: 22, gap: space.xs },
   showAll: {
     alignSelf: 'flex-start',
-    minHeight: 32,
+    minHeight: Platform.OS === 'web' ? 44 : 32,
     paddingHorizontal: space.sm,
     justifyContent: 'center',
     borderRadius: radius.control,
@@ -269,7 +275,7 @@ const styles = StyleSheet.create({
   thoughtBody: {
     marginLeft: 6,
     paddingLeft: 15,
-    paddingRight: 34,
+    paddingRight: Platform.OS === 'web' ? 44 : 34,
     borderLeftWidth: StyleSheet.hairlineWidth,
     borderLeftColor: color.hairline,
     marginBottom: space.xs,
@@ -278,10 +284,10 @@ const styles = StyleSheet.create({
   // The copy action rides the text's first line instead of a row of its own.
   thoughtCopy: {
     position: 'absolute',
-    top: -4,
+    top: Platform.OS === 'web' ? -12 : -4,
     right: 0,
-    minWidth: 32,
-    minHeight: 28,
+    minWidth: Platform.OS === 'web' ? 44 : 32,
+    minHeight: Platform.OS === 'web' ? 44 : 28,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: radius.control,

@@ -7,7 +7,7 @@
  */
 import type { SessionView } from '@podium/client-core/session-values'
 import { type SessionTransition, sessionTransitionLabel } from '@podium/client-core/values'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import { color, font, leading, sans, space } from '../theme/theme'
 
 export function MobileLifecycleTransition({
@@ -52,6 +52,7 @@ export function MobileLifecycleTransition({
           accessibilityRole="button"
           testID="lifecycle-retry"
           hitSlop={8}
+          style={lifecycleBarStyles.target}
         >
           <Text style={lifecycleBarStyles.transitionAction}>{retry.label}</Text>
         </Pressable>
@@ -92,10 +93,16 @@ export const lifecycleBarStyles = StyleSheet.create({
     color: color.dangerText,
     fontSize: font.tiny,
   },
+  /** A banner's action. The web has no hit slop on a bare Pressable. */
+  target:
+    Platform.OS === 'web'
+      ? { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm }
+      : {},
   offlineBanner: {
     flexShrink: 0,
     flexDirection: 'row',
     alignItems: 'center',
+    ...(Platform.OS === 'web' ? { gap: space.sm } : null),
     backgroundColor: color.dangerSoft,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.danger,

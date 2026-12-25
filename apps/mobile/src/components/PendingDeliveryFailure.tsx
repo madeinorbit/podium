@@ -1,7 +1,21 @@
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native'
 import { color, sans } from '../theme/theme'
 import { pendingFailure } from './pending-delivery'
 import type { PendingTurn } from './TranscriptList'
+
+/** The iOS app writes these like Messages does; the web app in plain sentences. */
+const IOS_WORDS = {
+  unknown: 'Not Confirmed',
+  failed: 'Not Delivered',
+  retry: 'Not Delivered — Tap to retry',
+  review: 'Not Confirmed — Tap to review before sending again',
+}
+const WEB_WORDS = {
+  unknown: 'Not confirmed',
+  failed: 'Not delivered',
+  retry: 'Not delivered. Tap to retry',
+  review: 'Not confirmed. Tap to review before sending again',
+}
 
 /** Presentation only: retries retain the conversation controller's distinction
  * between a local retry and restoring a server notice to the composer. */
@@ -19,19 +33,14 @@ export function PendingDeliveryFailure({
   const unknown = turn.delivery === 'unknown'
   const action =
     turn.notice !== undefined ? onSendAgain : turn.retryable !== false ? onRetry : undefined
-  const label = unknown
-    ? 'Not Confirmed'
-    : action
-      ? 'Not Delivered — Tap to retry'
-      : 'Not Delivered'
+  const words = Platform.OS === 'web' ? WEB_WORDS : IOS_WORDS
+  const label = unknown ? words.unknown : action ? words.retry : words.failed
   return (
     <View style={styles.failure}>
       {action ? (
         <Pressable
           accessibilityRole="button"
-          accessibilityLabel={
-            unknown ? 'Not Confirmed — Tap to review before sending again' : label
-          }
+          accessibilityLabel={unknown ? words.review : label}
           accessibilityHint={
             turn.notice !== undefined
               ? 'Opens this message in the composer. Review it before sending.'

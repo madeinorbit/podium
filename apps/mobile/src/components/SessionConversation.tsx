@@ -964,7 +964,9 @@ const SessionConversationBody = observer(function SessionConversationBody({
             accessibilityRole="alert"
           >
             <Text style={lifecycleBarStyles.offlineText}>
-              {`machine '${offlineMachineName}' is offline — showing last known transcript.`}
+              {Platform.OS === 'web'
+                ? `${offlineMachineName} is offline. This is the last known transcript.`
+                : `machine '${offlineMachineName}' is offline — showing last known transcript.`}
             </Text>
           </View>
         </View>
@@ -1100,6 +1102,7 @@ const MobileInterruptStuck = observer(function MobileInterruptStuck({
         accessibilityRole="button"
         testID="interrupt-kill"
         hitSlop={8}
+        style={lifecycleBarStyles.target}
       >
         <Text style={lifecycleBarStyles.transitionAction}>Kill</Text>
       </Pressable>
@@ -1109,6 +1112,7 @@ const MobileInterruptStuck = observer(function MobileInterruptStuck({
           accessibilityRole="button"
           testID="interrupt-dismiss"
           hitSlop={8}
+          style={lifecycleBarStyles.target}
         >
           <Text style={lifecycleBarStyles.transitionAction}>Dismiss</Text>
         </Pressable>

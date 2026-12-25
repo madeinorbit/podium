@@ -21,7 +21,6 @@ import {
 } from '@podium/client-core/values'
 import { storedBodyBytes, type TranscriptOutputBody } from '@podium/model'
 import { fetch as expoFetch } from 'expo/fetch'
-import * as Clipboard from 'expo-clipboard'
 import { createContext, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   type NativeScrollEvent,
@@ -37,6 +36,8 @@ import {
 import { authenticatedAssetHeaders } from '../client/authenticated-assets'
 import { useHttpOrigin } from '../client/hooks'
 import { useOptionalServerProfile } from '../client/server-profile-context'
+import { copyTextLater } from '../lib/copy-text'
+import { shareFile } from '../lib/share-file'
 import { color, mono, radius, sans, space } from '../theme/theme'
 
 /** Chunks held at once on the phone. */
@@ -91,11 +92,42 @@ export function LongOutputView({
   const [full, setFull] = useState(false)
   const [note, setNote] = useState<string | undefined>()
   const facts = longOutputFacts(body)
-  const whole = async (): Promise<string | undefined> => {
+  /** The whole text, or a throw whose message says why there is none. */
+  const whole = async (): Promise<string> => {
     const read = await readBody(fetcher, url)
     if (read.state === 'bytes') return new TextDecoder().decode(read.bytes)
-    setNote(read.state === 'pending' ? 'The full output is on its way.' : 'Not available.')
-    return undefined
+    throw new Error(read.state === 'pending' ? 'The full output is on its way.' : 'Not available.')
+  }
+  // Read once: Safari can ask for a second tap before it opens the share sheet.
+  const file = useRef<File | null>(null)
+  const copyAll = async (): Promise<void> => {
+    let why = 'Not copied. Try again.'
+    const copied = await copyTextLater(() =>
+      whole().catch((error: Error) => {
+        why = error.message
+        throw error
+      }),
+    )
+    setNote(copied ? 'Copied.' : why)
+  }
+  const share = async (): Promise<void> => {
+    try {
+      if (Platform.OS !== 'web') {
+        await shareText(await whole(), body.sha256)
+        return
+      }
+      file.current ??= new File([await whole()], outputName(body.sha256), { type: 'text/plain' })
+      const result = await shareFile(file.current)
+      setNote(
+        result === 'tap-again'
+          ? 'Ready. Tap Share again.'
+          : result === 'saved'
+            ? 'Saved to your downloads.'
+            : undefined,
+      )
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : 'Not available.')
+    }
   }
   return (
     <View style={styles.box} testID="long-output">
@@ -127,30 +159,29 @@ export function LongOutputView({
       <View style={styles.actions}>
         <Pressable
           accessibilityRole="button"
-          onPress={() => {
-            void whole().then((text) => {
-              if (text === undefined) return
-              void Clipboard.setStringAsync(text).then(() => setNote('Copied.'))
-            })
-          }}
+          onPress={() => void copyAll()}
+          style={styles.actionButton}
         >
           <Text style={styles.action}>Copy all</Text>
         </Pressable>
         <Pressable
           accessibilityRole="button"
-          onPress={() => {
-            void whole().then((text) => {
-              if (text !== undefined) void shareText(text, body.sha256)
-            })
-          }}
+          onPress={() => void share()}
+          style={styles.actionButton}
         >
           <Text style={styles.action}>Share</Text>
         </Pressable>
-        {note ? <Text style={styles.note}>{note}</Text> : null}
+        {note ? (
+          <Text accessibilityLiveRegion="polite" style={[styles.note, styles.actionNote]}>
+            {note}
+          </Text>
+        ) : null}
       </View>
     </View>
   )
 }
+
+const outputName = (sha256: string): string => `output-${sha256.slice(0, 12)}.txt`
 
 /** The body as a text file, handed to the share sheet; the text itself where there are no files. */
 async function shareText(text: string, sha256: string): Promise<void> {
@@ -166,7 +197,7 @@ async function shareText(text: string, sha256: string): Promise<void> {
       }
       Paths: { cache: unknown }
     }
-    const file = new File(Paths.cache, `output-${sha256.slice(0, 12)}.txt`)
+    const file = new File(Paths.cache, outputName(sha256))
     file.create({ overwrite: true })
     file.write(text)
     await Share.share({ url: file.uri })
@@ -308,13 +339,18 @@ function LongOutputScroll({
   )
 }
 
+/** iOS keeps its line height; a finger on the web needs the full target. */
+const TARGET = Platform.OS === 'web' ? ({ minHeight: 44, justifyContent: 'center' } as const) : {}
+
 const styles = StyleSheet.create({
   box: { gap: space.sm },
   output: { ...mono(400), color: color.textDim, fontSize: 12, lineHeight: 16 },
   scroll: { height: 360, borderRadius: radius.control },
-  open: { paddingVertical: space.xs },
+  open: { paddingVertical: space.xs, ...TARGET },
   openText: { ...sans(600), color: color.textDim, fontSize: 13, lineHeight: 18 },
   actions: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  actionButton: TARGET,
+  actionNote: { flex: 1, minWidth: 0 },
   action: { ...sans(600), color: color.text, fontSize: 13, lineHeight: 18 },
   note: { ...sans(400), color: color.textDim, fontSize: 12, lineHeight: 16 },
 })

@@ -146,7 +146,7 @@ describe('phone session offline banner (POD-4873)', () => {
     expect(first?.contains(banner)).toBe(false)
     expect(banner.textContent).toContain('desk')
     expect(banner.textContent?.toLowerCase()).toContain('offline')
-    expect(banner.textContent).toContain('showing last known transcript')
+    expect(banner.textContent).toContain('is offline. This is the last known transcript.')
 
     await act(async () => {
       view.emitMachines(ONLINE)

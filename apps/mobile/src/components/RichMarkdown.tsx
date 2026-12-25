@@ -1,6 +1,5 @@
 import { codeBlockIdentity } from '@podium/client-core/code-highlight'
 import { parseAnyRef, soleRefToken } from '@podium/protocol'
-import * as Clipboard from 'expo-clipboard'
 import * as Haptics from 'expo-haptics'
 import { LinearGradient } from 'expo-linear-gradient'
 import { memo, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -18,6 +17,7 @@ import {
 } from 'react-native'
 import { useOptionalServerProfile } from '../client/server-profile-context'
 import { useCodeHighlight } from '../hooks/useCodeHighlight'
+import { copyText } from '../lib/copy-text'
 import {
   type MarkdownTableCell,
   type MarkdownToken,
@@ -34,7 +34,7 @@ import { useLiveInk } from '../theme/use-live-ink'
 import { HighlightedCode } from './HighlightedCode'
 import { Icon } from './Icon'
 import { ImageLightbox } from './ImageLightbox'
-import { Check, Copy } from './icons'
+import { Check, Copy, X } from './icons'
 import { PressableScale } from './PressableScale'
 import { RefChip } from './RefChip'
 
@@ -227,27 +227,33 @@ function Inline({
 }
 
 /** Copy for a code block (desktop `code-copy`): the glyph turns into a check
- *  for a moment so the tap reads as done, with a success haptic. */
+ *  for a moment so the tap reads as done, with a success haptic. A copy the
+ *  browser refused turns red instead of claiming it. */
 function CopyCodeButton({ source }: { source: string }) {
-  const [copied, setCopied] = useState(false)
+  const [copied, setCopied] = useState<'yes' | 'no' | null>(null)
   useEffect(() => {
     if (!copied) return
-    const timer = setTimeout(() => setCopied(false), 1500)
+    const timer = setTimeout(() => setCopied(null), 1500)
     return () => clearTimeout(timer)
   }, [copied])
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={copied ? 'Copied' : 'Copy code'}
+      accessibilityLabel={
+        copied === 'yes' ? 'Copied' : copied === 'no' ? 'Not copied' : 'Copy code'
+      }
       hitSlop={8}
       onPress={() => {
-        void Clipboard.setStringAsync(source)
+        void copyText(source).then((done) => setCopied(done ? 'yes' : 'no'))
         void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success).catch(() => {})
-        setCopied(true)
       }}
       style={styles.codeCopy}
     >
-      <Icon as={copied ? Check : Copy} size={14} color={color.textMicro} />
+      <Icon
+        as={copied === 'yes' ? Check : copied === 'no' ? X : Copy}
+        size={14}
+        color={copied === 'no' ? color.dangerText : color.textMicro}
+      />
     </PressableScale>
   )
 }
@@ -707,7 +713,11 @@ const styles = StyleSheet.create({
   strong: { ...sans(600), color: color.text },
   em: { fontStyle: 'italic' },
   del: { textDecorationLine: 'line-through', color: color.textDim },
-  link: { color: color.info, textDecorationLine: 'underline' },
+  // The info blue is a fill: as text on the dark ground it is 3.4:1.
+  link: {
+    color: Platform.OS === 'web' ? color.successText : color.info,
+    textDecorationLine: 'underline',
+  },
   inlineCode: {
     ...mono(400),
     // POD-725: a change of ink and face, never a boxed chip.
@@ -750,7 +760,7 @@ const styles = StyleSheet.create({
   },
   // Language leading, Copy trailing — no fake window chrome (iOS draws none).
   codeBar: {
-    height: 28,
+    height: Platform.OS === 'web' ? 36 : 28,
     paddingHorizontal: space.md,
     flexDirection: 'row',
     alignItems: 'center',
@@ -765,8 +775,10 @@ const styles = StyleSheet.create({
   },
   codeCopy: {
     marginLeft: 'auto',
-    width: 28,
-    height: 28,
+    // The web button takes the bar's corner: 44 wide, the bar's height and slop.
+    ...(Platform.OS === 'web'
+      ? { width: 44, height: 36, marginRight: -space.md }
+      : { width: 28, height: 28 }),
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -790,9 +802,16 @@ const styles = StyleSheet.create({
   },
   codeScroller: { width: '100%' },
   codeContent: { flexDirection: 'row', flexGrow: 1, alignItems: 'flex-start' },
-  diffAdd: { color: '#22c55e', backgroundColor: 'rgba(34, 197, 94, 0.08)' },
-  diffDel: { color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.08)' },
-  diffHunk: { color: '#06b6d4' },
+  // On the web a diff speaks the tool calls' colours: blue adds, red removes.
+  diffAdd:
+    Platform.OS === 'web'
+      ? { color: color.workingText, backgroundColor: color.workingSoft }
+      : { color: '#22c55e', backgroundColor: 'rgba(34, 197, 94, 0.08)' },
+  diffDel:
+    Platform.OS === 'web'
+      ? { color: color.dangerText, backgroundColor: color.dangerSoft }
+      : { color: '#ef4444', backgroundColor: 'rgba(239, 68, 68, 0.08)' },
+  diffHunk: { color: Platform.OS === 'web' ? color.textDim : '#06b6d4' },
   tableScroller: { marginVertical: space.sm },
   tableFade: {
     position: 'absolute',
