@@ -559,6 +559,23 @@ it('opens exactly the advertised screening selection, including saved text filte
   expect(board.groups).toMatchObject([{ stage: 'proposed', total: 1, rows: [] }])
 })
 
+it('takes back a skip by returning to the card before it, never past the first', async () => {
+  const { pool } = await setup([])
+  const deck = new ProposalScreening(pool)
+  deck.restart(['one', 'two'])
+  deck.advance()
+  expect(deck.currentId).toBe('two')
+  deck.back()
+  deck.back()
+  expect(deck.currentId).toBe('one')
+  // The end of the deck is one step past the last card, so it can be left too.
+  deck.advance()
+  deck.advance()
+  expect(deck.currentId).toBeUndefined()
+  deck.back()
+  expect(deck.currentId).toBe('two')
+})
+
 it('scopes screening eligibility and order reads before a nonmatching pending ancestor', async () => {
   const { pool, load } = await setup([
     issue('match', { title: 'iOS follow-up', stage: 'proposed' }),

@@ -129,7 +129,8 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
           ? UPDATING_SUBTITLE
           : props.loading
             ? 'Loading…'
-            : (workSubtitle(needYou, working) ?? 'Nothing needs you')
+            : (workSubtitle(needYou, working)?.replace(/^1 need /, '1 needs ') ??
+              'Nothing needs you')
       }
       refreshing={phone.refreshing}
       right={
@@ -198,7 +199,9 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
                 <Text style={styles.emptyProject}>No open tasks</Text>
               ) : null
             }
-            ListEmptyComponent={<WorkEmpty phone={phone} onNew={openNewWork} />}
+            ListEmptyComponent={
+              <WorkEmpty phone={phone} connected={refresh.connected} onNew={openNewWork} />
+            }
             ListFooterComponent={
               <View style={styles.footer}>
                 {quiet.length ? <QuietProjects phone={phone} count={quiet.length} /> : null}
@@ -226,9 +229,11 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
 
 const WorkEmpty = observer(function WorkEmpty({
   phone,
+  connected,
   onNew,
 }: {
   phone: PhoneWorklist
+  connected: boolean
   onNew: () => void
 }) {
   if (phone.needle) {
@@ -237,7 +242,11 @@ const WorkEmpty = observer(function WorkEmpty({
     return (
       <ListEmpty
         title="No matching tasks"
-        body="Try a title, reference or status."
+        body={
+          connected
+            ? 'Try a title, reference or status.'
+            : 'You are offline, so only the tasks on this phone were searched.'
+        }
         action={{ label: 'Clear search', onPress: () => phone.setQuery('') }}
       />
     )
