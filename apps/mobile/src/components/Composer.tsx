@@ -27,6 +27,7 @@ import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { useReduceMotion } from '../hooks/useReduceMotion'
 import { useVoiceInput, type VoiceInput } from '../hooks/useVoiceInput'
 import { onMediaPaste } from '../lib/composer-media'
+import { webHitArea } from '../lib/web-hit-area'
 import { alpha } from '../theme/mix'
 import { color, font, leading, radius, sans, space, spring } from '../theme/theme'
 import { AttachmentStrip } from './AttachmentStrip'
@@ -452,7 +453,12 @@ export function Composer({
             sight (2026-08-29, device). Native grows from its own content and is
             capped by `maxHeight`; react-native-web's <textarea> cannot do that,
             so it keeps the measured height (see ./composer-measure.web). */}
-        <Reanimated.View style={[styles.fieldWrap, CONTROLLED_HEIGHT ? { height } : collapseStyle]}>
+        <Reanimated.View
+          // One line of text is half a thumb. A press around it is meant for it.
+          {...webHitArea({ top: 11, bottom: 11 })}
+          {...webOnly({ onClick: () => inputRef.current?.focus() })}
+          style={[styles.fieldWrap, CONTROLLED_HEIGHT ? { height } : collapseStyle]}
+        >
           <TextInput
             ref={inputRef}
             {...composerFieldProps}

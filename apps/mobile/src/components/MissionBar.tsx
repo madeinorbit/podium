@@ -54,6 +54,7 @@ export const MissionBar = observer(function MissionBar({
       onPress={onOpen}
       scaleTo={1}
       haptic={false}
+      hitSlop={{ top: 4, bottom: 4 }}
       style={({ pressed }) => [
         styles.bar,
         { paddingHorizontal: layoutMargin },

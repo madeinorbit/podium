@@ -118,7 +118,9 @@ function audit() {
   // (src/lib/web-hit-area.ts), and a neighbour may take part of that back.
   const answers = (el, x, y) => {
     const hit = document.elementFromPoint(x, y)
-    return hit === null || el.contains(hit)
+    // A field has no ::before of its own: its marked box passes the press on.
+    const field = el.matches('input,textarea') ? el.closest('[data-hit]') : null
+    return hit === null || el.contains(hit) || hit === field
   }
   const tooSmall = (el, box) => {
     const x = box.x + box.width / 2

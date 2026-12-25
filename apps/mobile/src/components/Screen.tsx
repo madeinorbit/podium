@@ -181,6 +181,7 @@ export function Screen({
                 accessibilityRole="button"
                 accessibilityHint="Opens task details"
                 haptic={false}
+                hitSlop={4}
                 onPress={onTitlePress}
                 style={styles.titles}
               >
@@ -339,7 +340,8 @@ const styles = StyleSheet.create({
   right: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: space.sm,
+    // Two 34px buttons with less between them take from each other's 44px.
+    gap: 10,
   },
   headerBtn: {
     width: 34,

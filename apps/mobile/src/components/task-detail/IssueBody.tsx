@@ -286,7 +286,7 @@ const styles = StyleSheet.create({
     gap: WEB ? 4 : 8,
   },
   previewLabel: { ...sans(400), fontSize: font.tiny, color: color.textDim },
-  previewMore: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  previewMore: { minWidth: 44, minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   previewMoreText: { ...sans(400), fontSize: font.body, color: color.accentTint },
   title: {
     ...sans(700),
