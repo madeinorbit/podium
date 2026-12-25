@@ -246,8 +246,12 @@ describe('phone Work list folds and child search (data plan W4, W7)', () => {
     expect(phone.activeSections.map((section) => section.label)).not.toContain('empty')
     expect(phone.activeSections.length + phone.quietSections.length).toBe(phone.sections.length)
     expect(phone.quietExpanded).toBe(false)
+    // The web list draws exactly these, quiet projects last once unfolded.
+    const active = phone.activeSections.map((section) => section.label)
+    expect(phone.listSections.map((section) => section.label)).toEqual(active)
     phone.toggleQuiet()
     expect(phone.quietExpanded).toBe(true)
+    expect(phone.listSections.map((section) => section.label)).toEqual([...active, 'empty'])
   })
 
   it('has no quiet group while searching or outside Open', () => {
