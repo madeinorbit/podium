@@ -62,14 +62,21 @@ function PageRegion({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!focused) return
     // The first page of a launch has nothing to take focus from.
-    const first = !opened.current && document.activeElement === document.body
+    const launching =
+      !opened.current && document.querySelector('[data-page-region][inert]') === null
     opened.current = true
-    if (first && !document.querySelector('[data-page-region][inert]')) return
-    const node = region.current
-    const active = document.activeElement
-    if (!node || (active && active !== document.body && !active.closest('[inert]'))) return
-    const target = last.current?.isConnected && !isField(last.current) ? last.current : node
-    target.focus({ preventScroll: true })
+    if (launching) return
+    // Next frame: the page this one covers turns inert in the same navigation,
+    // and only then is its focus free to take.
+    const frame = requestAnimationFrame(() => {
+      const node = region.current
+      const active = document.activeElement
+      if (!node || (active && active !== document.body && !active.closest('[inert]'))) return
+      const back = last.current
+      const target = back?.isConnected && !isField(back) ? back : node
+      target.focus({ preventScroll: true })
+    })
+    return () => cancelAnimationFrame(frame)
   }, [focused])
 
   return (
