@@ -19,7 +19,7 @@ import { useMobilePool } from '../client/mobile-pool'
 import { usePulseLive } from '../client/use-pool-links'
 import { ChevronDown } from '../components/icons'
 import { SectionHeader } from '../components/instruments'
-import { GUTTER, SegmentedControl } from '../components/list-controls'
+import { SegmentedControl } from '../components/list-controls'
 import { PullToRefreshBoundary } from '../components/PullToRefreshBoundary'
 import { Screen } from '../components/Screen'
 import { useContentBottomInset } from '../hooks/useContentBottomInset'
@@ -161,7 +161,7 @@ export const PulseScreen = observer(function PulseScreen() {
           contentInsetAdjustmentBehavior="automatic"
           contentContainerStyle={[
             {
-              paddingHorizontal: Platform.OS === 'web' ? GUTTER : layoutMargin,
+              paddingHorizontal: layoutMargin,
               paddingBottom: bottomInset + space.lg,
             },
           ]}

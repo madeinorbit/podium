@@ -15,7 +15,7 @@ import { UPDATING_SUBTITLE } from '../client/workspace-refresh'
 import { Icon } from '../components/Icon'
 import { ChevronDown, ChevronRight, Plus } from '../components/icons'
 import { BootstrapCrossfade, WorkSkeleton } from '../components/LaunchPlaceholders'
-import { GUTTER, ListSearchField, SegmentedControl } from '../components/list-controls'
+import { ListSearchField, SegmentedControl } from '../components/list-controls'
 import { ListEmpty } from '../components/list-empty'
 import { listWindow } from '../components/list-window'
 import { NewWorkButton, useOpenNewWork } from '../components/NewWorkButton'
@@ -25,7 +25,7 @@ import { PullToRefreshBoundary } from '../components/PullToRefreshBoundary'
 import { Screen } from '../components/Screen'
 import { useMinimizeTabBarOnScroll } from '../hooks/useMinimizeTabBarOnScroll'
 import { quietProjectsLabel, workSubtitle } from '../lib/work-row-copy'
-import { color, font, mono, sans, space } from '../theme/theme'
+import { color, font, gutter, mono, sans, space } from '../theme/theme'
 import { PoolWorkRowSlot } from './WorkListRow'
 import { WORK_LANE_LABELS, WORK_LANES, type WorkSurfaceProps } from './WorkSurface.types'
 import { restoreWorkFocus } from './work-restoration'
@@ -370,7 +370,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    paddingLeft: GUTTER,
+    paddingLeft: gutter,
     paddingRight: space.sm,
   },
   groupLabel: { ...sans(600), color: color.body, fontSize: font.tiny, flexShrink: 1 },
@@ -379,7 +379,7 @@ const styles = StyleSheet.create({
   pressed: { backgroundColor: color.quaternaryFill },
   emptyProject: {
     ...sans(400),
-    paddingLeft: GUTTER + 20,
+    paddingLeft: gutter + 20,
     paddingBottom: space.md,
     color: color.textFaint,
     fontSize: font.tiny,
@@ -389,12 +389,12 @@ const styles = StyleSheet.create({
     ...sans(400),
     color: color.textFaint,
     fontSize: font.tiny,
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     paddingVertical: space.lg,
   },
   footerButton: {
     minHeight: 48,
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -402,7 +402,7 @@ const styles = StyleSheet.create({
   footerLabel: { ...sans(400), fontSize: font.small, color: color.textDim },
   quiet: {
     minHeight: 44,
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

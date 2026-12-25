@@ -26,7 +26,7 @@ export function useOpenNewWork(repoPath?: string | null): (tappedRepoPath?: stri
 
 /** Both entry points open the same native New Task compose sheet. */
 export function NewWorkButton({
-  size = 28,
+  size = 34,
   renderTrigger,
   repoPath,
 }: {

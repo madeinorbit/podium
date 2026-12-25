@@ -18,7 +18,6 @@ import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { useMobilePool } from '../client/mobile-pool'
 import { AssigneeName } from '../components/AssigneeName'
 import { DeliveryFailureMark } from '../components/DeliveryFailureMark'
-import { GUTTER } from '../components/list-controls'
 import { NotSavedMark } from '../components/NotSavedMark'
 import { PressableScale } from '../components/PressableScale'
 import { WorkingMark } from '../components/WorkingMark'
@@ -26,7 +25,7 @@ import { useRowPress } from '../hooks/useRowPress'
 import { useAgeNow } from '../lib/clock-hooks'
 import { mobileRowStamp } from '../lib/work-sections'
 import { alpha } from '../theme/mix'
-import { color, font, mono, sans, space } from '../theme/theme'
+import { color, font, gutter, mono, sans, space } from '../theme/theme'
 import { workRowMenuEvents } from './work-row-menu-events'
 
 export const NAV_LOADER_DELAY_MS = 150
@@ -215,8 +214,8 @@ const rowStyles = StyleSheet.create({
   row: {
     minHeight: 56,
     // Titles start where the group's name does, past its chevron.
-    paddingLeft: GUTTER + 20,
-    paddingRight: GUTTER,
+    paddingLeft: gutter + 20,
+    paddingRight: gutter,
     paddingVertical: 9,
     gap: space.xs,
   },

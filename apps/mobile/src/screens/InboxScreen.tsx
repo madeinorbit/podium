@@ -33,14 +33,13 @@ import {
   Users,
 } from '../components/icons'
 import { TasksSkeleton } from '../components/LaunchPlaceholders'
-import { GUTTER } from '../components/list-controls'
 import { listWindow } from '../components/list-window'
 import { HeaderButton, Screen } from '../components/Screen'
 import { EmptyState } from '../components/ui'
 import { useContentBottomInset } from '../hooks/useContentBottomInset'
 import { useAgeNow } from '../lib/clock-hooks'
 import { sessionHref } from '../lib/session-route'
-import { color, font, leading, mono, sans, space } from '../theme/theme'
+import { color, font, gutter, leading, mono, sans, space } from '../theme/theme'
 
 const WEB = Platform.OS === 'web'
 
@@ -178,7 +177,7 @@ export const InboxScreen = observer(function InboxScreen() {
       backLabel="Back"
       right={
         unread > 0 ? (
-          <HeaderButton size={34} label="Mark all as read" onPress={markAll}>
+          <HeaderButton label="Mark all as read" onPress={markAll}>
             <Icon as={CheckCircle2} size={18} color={color.text} />
           </HeaderButton>
         ) : undefined
@@ -195,7 +194,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: WEB ? space.md : space.sm,
-    paddingHorizontal: WEB ? GUTTER : space.md + 2,
+    paddingHorizontal: WEB ? gutter : space.md + 2,
     paddingVertical: WEB ? space.md : space.sm + 2,
   },
   noticePressed: { backgroundColor: color.hairline },
@@ -226,7 +225,7 @@ const styles = StyleSheet.create({
   },
   failed: {
     ...sans(400),
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     paddingVertical: space.md,
     color: color.dangerText,
     fontSize: font.tiny,

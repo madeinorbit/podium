@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { Platform, StyleSheet, Text, TextInput, View } from 'react-native'
-import { color, font, mono, radius, sans, space } from '../theme/theme'
+import { color, font, gutter, mono, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import { Search, X } from './icons'
 import { PressableScale } from './PressableScale'
@@ -10,9 +10,6 @@ import { PressableScale } from './PressableScale'
  * segmented control, on one side margin, so Work, Tasks and Pulse read as the
  * same screen. iOS draws the system's own.
  */
-
-/** Side margin of the web screens. iOS keeps its bar's own margin. */
-export const GUTTER = Platform.OS === 'web' ? 20 : space.lg
 
 export function ListSearchField({
   value,
@@ -107,7 +104,7 @@ const styles = StyleSheet.create({
   search: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginHorizontal: GUTTER,
+    marginHorizontal: gutter,
     paddingLeft: space.md,
     minHeight: 44,
     borderRadius: radius.lg,
@@ -131,7 +128,7 @@ const styles = StyleSheet.create({
   clear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   segments: {
     flexDirection: 'row',
-    marginHorizontal: GUTTER,
+    marginHorizontal: gutter,
     padding: 3,
     borderRadius: radius.lg,
     backgroundColor: color.surface,

@@ -2,8 +2,7 @@ import { type ReactNode, useEffect, useRef, useState } from 'react'
 import { Animated, Easing, Platform, ScrollView, StyleSheet, View } from 'react-native'
 import { useReduceMotion } from '../hooks/useReduceMotion'
 import { useHeaderInset } from '../navigation/header-inset'
-import { color, radius, space } from '../theme/theme'
-import { GUTTER } from './list-controls'
+import { color, gutter, radius, space } from '../theme/theme'
 
 const WEB = Platform.OS === 'web'
 
@@ -258,7 +257,7 @@ const styles = StyleSheet.create({
   controls: { gap: space.sm, paddingTop: space.xs, paddingBottom: space.sm },
   control: {
     height: 44,
-    marginHorizontal: GUTTER,
+    marginHorizontal: gutter,
     borderRadius: radius.lg,
     backgroundColor: color.surface,
   },
@@ -268,14 +267,14 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     gap: 9,
     paddingLeft: 40,
-    paddingRight: GUTTER,
+    paddingRight: gutter,
   },
   bar: { borderRadius: radius.xs, backgroundColor: color.elevated },
   sectionRule: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     paddingTop: space.lg,
     paddingBottom: 5,
   },

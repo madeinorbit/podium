@@ -23,13 +23,12 @@ import { useMobilePool } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
 import { Icon } from '../components/Icon'
 import { Check, Inbox, Play, RotateCcw, SkipForward, X } from '../components/icons'
-import { GUTTER } from '../components/list-controls'
 import { PressableScale } from '../components/PressableScale'
 import { HeaderButton, Screen } from '../components/Screen'
 import { ScreeningCard } from '../components/ScreeningCard'
 import { EmptyState } from '../components/ui'
 import { applyScreeningDecision, type ScreeningOutcome, screeningTally } from '../lib/screening'
-import { color, font, leading, mono, monoLabel, radius, sans, space } from '../theme/theme'
+import { color, font, gutter, leading, mono, monoLabel, radius, sans, space } from '../theme/theme'
 
 const WEB = Platform.OS === 'web'
 /** Past this many cards one segment each is thinner than its own gap. */
@@ -322,7 +321,7 @@ export const ProposalScreeningScreen = observer(function ProposalScreeningScreen
       backLabel="Back to Tasks"
       right={
         undoSkip ? (
-          <HeaderButton size={34} label="Undo skip" onPress={undoSkip}>
+          <HeaderButton label="Undo skip" onPress={undoSkip}>
             <Icon as={RotateCcw} size={18} color={color.text} />
           </HeaderButton>
         ) : undefined
@@ -462,7 +461,7 @@ const styles = StyleSheet.create({
   },
   deck: {
     flex: 1,
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     paddingTop: space.sm,
     gap: space.sm,
   },
@@ -560,7 +559,7 @@ const styles = StyleSheet.create({
   actions: {
     flexDirection: 'row',
     gap: space.sm,
-    paddingHorizontal: GUTTER,
+    paddingHorizontal: gutter,
     paddingTop: space.sm + 2,
   },
   action: {

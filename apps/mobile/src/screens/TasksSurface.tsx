@@ -25,7 +25,7 @@ import { AssigneeName } from '../components/AssigneeName'
 import { Icon } from '../components/Icon'
 import { ChevronDown, ChevronRight, Filter, Plus, X } from '../components/icons'
 import { BootstrapCrossfade, TasksSkeleton } from '../components/LaunchPlaceholders'
-import { GUTTER, ListSearchField } from '../components/list-controls'
+import { ListSearchField } from '../components/list-controls'
 import { ListEmpty } from '../components/list-empty'
 import { listWindow } from '../components/list-window'
 import { NotSavedMark } from '../components/NotSavedMark'
@@ -39,7 +39,7 @@ import { WorkspaceContinuityNotice } from '../components/WorkspaceContinuityNoti
 import { useRowPress } from '../hooks/useRowPress'
 import { useAgeNow } from '../lib/clock-hooks'
 import { taskRowAccessibilityProps } from '../lib/task-row-accessibility'
-import { color, font, mono, radius, sans, space } from '../theme/theme'
+import { color, font, gutter, mono, radius, sans, space } from '../theme/theme'
 import { type TasksSurfaceProps, taskRowFigure, tasksSubtitle } from './TasksSurface.types'
 import { useStageFolds } from './tasks-folds'
 import { ChildHitLine } from './WorkListRow'
@@ -78,7 +78,6 @@ export const TasksSurface = observer(function TasksSurface(props: TasksSurfacePr
       right={
         <>
           <HeaderButton
-            size={34}
             label={
               filterCount > 0 ? `Filter and display, ${filterCount} active` : 'Filter and display'
             }
@@ -86,7 +85,7 @@ export const TasksSurface = observer(function TasksSurface(props: TasksSurfacePr
           >
             <Icon as={Filter} size={18} color={filterCount > 0 ? color.accentTint : color.text} />
           </HeaderButton>
-          <HeaderButton size={34} label="New task" onPress={props.onNewTask}>
+          <HeaderButton label="New task" onPress={props.onNewTask}>
             <Icon as={Plus} size={19} color={color.text} />
           </HeaderButton>
         </>
@@ -538,7 +537,7 @@ const CHILD_INDENT = space.md
 const styles = StyleSheet.create({
   controls: { paddingTop: space.xs, gap: 2 },
   scope: { flexGrow: 0, flexShrink: 0 },
-  scopeContent: { paddingHorizontal: GUTTER, gap: space.sm },
+  scopeContent: { paddingHorizontal: gutter, gap: space.sm },
   chipTarget: { minHeight: 44, justifyContent: 'center' },
   chip: {
     minHeight: 32,
@@ -558,7 +557,7 @@ const styles = StyleSheet.create({
   // Compact headers retain a full 44pt control target.
   header: {
     minHeight: 44,
-    marginHorizontal: GUTTER,
+    marginHorizontal: gutter,
     flexDirection: 'row',
     alignItems: 'center',
   },
@@ -583,7 +582,7 @@ const styles = StyleSheet.create({
   },
   screenText: { ...sans(600), color: color.accentTint, fontSize: font.tiny },
   rowWrap: {
-    marginHorizontal: GUTTER,
+    marginHorizontal: gutter,
     backgroundColor: color.surface,
     overflow: 'hidden',
   },
