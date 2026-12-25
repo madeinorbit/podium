@@ -36049,12 +36049,12 @@
       "file": "apps/mobile/src/components/SessionConversation.tsx",
       "holder": "SessionConversationBody/SessionConversationBody/attachments",
       "rule": "reader-summary",
-      "tokens": "3b07b1d632737583883422d88580bbe0c44260eee47aba051e372d7e5b2328c7",
+      "tokens": "dbae8091f705804db5c22b017e561ab600af3dd9c72f25b38981a27a41719cd4",
       "gate": [],
       "origin": [
         "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
       ],
-      "fingerprint": "b605190bcadf8c48a64901652b963deae97d47fa7c56aab24062c65e5ca04c7e",
+      "fingerprint": "1948e07f4f49e185f90fde65e9b9e0922ada92cbd5f754c5c57b13820b60cb90",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -36162,7 +36162,7 @@
       "file": "apps/mobile/src/screens/IssueScreen.tsx",
       "holder": "IssueContent/IssueContent/commands",
       "rule": "helper-consumer",
-      "tokens": "108f6f3ae8f40e868ce6fa9bd8c310870c32d85cf4458368c5097a7d9f529433",
+      "tokens": "baa63b75b1592271b0961bff3348ca103a230e98028b1b6c49ef5890986c0262",
       "gate": [],
       "origin": [
         "2da686ae13c8d602a2f6590aaa5f967dd5f4f634022be47a4f93180d9b8541cf",
@@ -36175,7 +36175,7 @@
         "d05c1e54e8eac028d5312ed64716bf92cfd5382d32a6f6292799a6ea5677ddac",
         "f54332cb25c02ffc0d4f9a7d3d69d15a6ba8995dc995a2f574baacfdf994dea4"
       ],
-      "fingerprint": "56baf69f871c4710bb46237880c1f0b7d8e303532b3ad51f295b05dbc99e25d6",
+      "fingerprint": "925e972eaae6f0ab5c5d2daa54cc351c2e0a037fca18adf4b1db9f000d2e5216",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
@@ -40351,12 +40351,12 @@
       "file": "apps/mobile/src/screens/NewIssueScreen.tsx",
       "holder": "NewIssueScreen/NewIssueScreen/attachments",
       "rule": "reader-summary",
-      "tokens": "f220d8ca53e2069ba2c4c1dd389997b4a3970e5e76a0735bfd1f47831094bdbd",
+      "tokens": "5651ac3078595343b6769347c0896cf12d1282fb4249910e86c01e3a341781aa",
       "gate": [],
       "origin": [
         "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
       ],
-      "fingerprint": "8d38041ab1239a550b79eeec36ac88d35d1021b8e142264b8269f42782d4c4ee",
+      "fingerprint": "20e5dce92c2117468e1c1564a1ec259bebac9259fe67270d090a20bf2fd3865d",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-2441",
@@ -43184,6 +43184,24 @@
       "bound": "One identifier sent to sessions.resolve, answered with one session or none.",
       "reason": "The origin is the procedure group trpc.sessions, matched by name; no session collection is read.",
       "guard": "Exact fingerprint and multiplicity only; no test names this reader."
+    },
+    {
+      "file": "apps/mobile/src/components/task-detail/FailedStart.tsx",
+      "holder": "failedStart",
+      "rule": "loop:for-of",
+      "tokens": "892d72e4dc66463796c29e197c05246599c51e98bbf05e02f4cc0a8fae4753d8",
+      "gate": [],
+      "origin": [
+        "a983a9c8ef4755444b3a7299080188e0f38e0c5547fae8e3881f2af78e86cdd4"
+      ],
+      "fingerprint": "fb7df5d1c7df3ab7130018ea86f102f0c8c07918ef98fc0ae93a8a9ca1f4d5f3",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9241",
+      "trigger": "A task page or the task sheet renders on the phone web.",
+      "bound": "One task's own sessions, once each.",
+      "reason": "Finds the newest session of the open task, to say why its start failed. Both callers pass one task's sessions.",
+      "guard": "apps/mobile/src/components/task-detail/FailedStart.test.tsx covers the answer; no test counts the walk."
     }
   ]
 }
