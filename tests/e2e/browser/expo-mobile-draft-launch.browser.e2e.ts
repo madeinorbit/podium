@@ -1,6 +1,7 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import { type APIRequestContext, expect, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
+import { newTaskPrompt, newTaskReady, newTaskStart, openNewTask } from './_new-task'
 
 /** New Task on the phone web, against a real server: what is written there is
  * kept until it is used, and using it makes exactly one session or one task. */
@@ -23,36 +24,26 @@ async function list<T>(request: APIRequestContext, procedure: string, input = {}
 const sessionIds = async (request: APIRequestContext) =>
   (await list<{ sessionId: string }>(request, 'sessions.list')).map((row) => row.sessionId)
 
-const prompt = (page: Page) => page.getByRole('textbox', { name: 'Task prompt', exact: true })
-const start = (page: Page) => page.getByRole('button', { name: 'Start', exact: true })
-
-async function openNewTask(page: Page): Promise<void> {
-  await page.goto(`/mobile/new-issue?server=${RELAY}&e2e=1`, { waitUntil: 'domcontentloaded' })
-  await expect(prompt(page)).toBeVisible({ timeout: 60_000 })
-  // Enabled means the project, the machine and a ready agent have all arrived.
-  await expect(start(page)).toBeEnabled({ timeout: 60_000 })
-}
-
 test('a draft survives closing and reloading, and a double tap starts it once', async ({
   page,
   request,
 }) => {
   const text = `Draft launch ${Date.now().toString(36)}`
   await openNewTask(page)
-  await prompt(page).fill(text)
+  await newTaskPrompt(page).fill(text)
 
   // Closed without starting: a direct link has no page behind it, so it goes to Work.
   await page.getByRole('button', { name: 'Close', exact: true }).click()
   await expect(page).toHaveURL(/\/mobile\/work(?:\?|$)/)
   await openNewTask(page)
-  await expect(prompt(page)).toHaveValue(text)
+  await expect(newTaskPrompt(page)).toHaveValue(text)
   await page.reload({ waitUntil: 'domcontentloaded' })
-  await expect(prompt(page)).toHaveValue(text, { timeout: 60_000 })
-  await expect(start(page)).toBeEnabled({ timeout: 60_000 })
+  await newTaskReady(page)
+  await expect(newTaskPrompt(page)).toHaveValue(text)
 
   const before = new Set(await sessionIds(request))
   const started = async () => (await sessionIds(request)).filter((id) => !before.has(id))
-  await start(page).dblclick()
+  await newTaskStart(page).dblclick()
   await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
   await expect.poll(async () => (await started()).length, { timeout: 30_000 }).toBe(1)
   const [sessionId] = await started()
@@ -63,13 +54,13 @@ test('a draft survives closing and reloading, and a double tap starts it once', 
 
   // Used once, it is gone: the next New Task starts empty.
   await openNewTask(page)
-  await expect(prompt(page)).toHaveValue('')
+  await expect(newTaskPrompt(page)).toHaveValue('')
 })
 
 test('Save to backlog files one task and opens it, with no agent', async ({ page, request }) => {
   const title = `Backlog from phone ${Date.now().toString(36)}`
   await openNewTask(page)
-  await prompt(page).fill(title)
+  await newTaskPrompt(page).fill(title)
   const before = await sessionIds(request)
   await page.getByRole('button', { name: 'Save to backlog', exact: true }).dblclick()
 
