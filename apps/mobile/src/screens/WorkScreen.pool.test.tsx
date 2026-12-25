@@ -42,6 +42,7 @@ const state = vi.hoisted(() => ({
 const router = vi.hoisted(() => ({
   push: vi.fn(),
   back: vi.fn(),
+  canGoBack: () => true,
   replace: vi.fn(),
   setParams: vi.fn(),
 }))
