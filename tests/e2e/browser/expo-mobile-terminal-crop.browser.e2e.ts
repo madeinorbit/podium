@@ -192,11 +192,15 @@ test('phone follows an active desktop grid, then auto-fits when it is the sole r
         { timeout: 30_000, message: 'the phone becomes controller at its own, narrower grid' },
       )
       .toBe(true)
-    const fitted = await phoneState()
-    if (!fitted) throw new Error('phone terminal state disappeared after control transfer')
-    await expect(
-      phone.getByText(new RegExp(`In control · ${fitted.cols}×${fitted.rows}`)),
-    ).toBeVisible()
+    // The header names the grid the terminal has. The grid moves once more when the
+    // "Fit" band leaves and gives its rows back, so read both together.
+    await expect
+      .poll(async () => {
+        const fitted = await phoneState()
+        const header = await phone.getByText(/In control · \d+×\d+/).innerText()
+        return fitted !== undefined && header.endsWith(`${fitted.cols}×${fitted.rows}`)
+      })
+      .toBe(true)
     await expect(phone.getByRole('button', { name: 'Fit the terminal to this phone' })).toHaveCount(
       0,
     )

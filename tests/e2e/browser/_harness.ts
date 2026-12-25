@@ -99,7 +99,16 @@ export async function gotoWorkspace(page: Page): Promise<void> {
   const mobileShell = page.locator('.mobile-shell')
   // The loading element can disappear before the React shell mounts. Wait for
   // either real layout instead of guessing mobile when desktop is merely slow.
-  await sidebar.or(mobileShell).first().waitFor({ state: 'visible', timeout: 60_000 })
+  await sidebar
+    .or(mobileShell)
+    .first()
+    .waitFor({ state: 'visible', timeout: 60_000 })
+    .catch(async (cause: unknown) => {
+      const said = await page.locator('body').innerText()
+      throw new Error(`The app showed no workspace. The page said: ${said.slice(0, 600)}`, {
+        cause,
+      })
+    })
   const onDesktop = await sidebar.isVisible()
   const list = onDesktop ? sidebar : mobileShell
   if (!onDesktop) await page.locator('button[title="Tasks"]').click({ timeout: 15_000 })
