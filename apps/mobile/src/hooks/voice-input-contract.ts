@@ -22,7 +22,8 @@ export interface VoiceInput {
   /** Platform-specific preparation progress, from zero through one. */
   progress?: number
   start: () => void
-  /** Ends capture now, keeps final text, and discards interim text. */
+  /** Ends capture now. iOS keeps final text and discards interim text; the web
+   *  keeps every word it showed, since Safari marks none final before the end. */
   stop: () => void
   /** Ends capture now and discards the entire recognition session. */
   clear: () => void

@@ -141,9 +141,19 @@ function sessionSnapshot(session: ActiveSession, includeInterim: boolean): Voice
   }
 }
 
+/**
+ * What stays in the field once a session ends: every word it showed, now final.
+ *
+ * A browser may hold all of them provisional until the end (Safari marks no
+ * result final before `stop`), so dropping provisional words here erased the
+ * whole dictation the moment the person pressed Stop.
+ */
 function finalSnapshot(session: ActiveSession): VoiceInputSession | null {
-  const withInterim = sessionSnapshot(session, true)
-  if (withInterim.interimText) session.revision += 1
+  for (const part of session.results.values()) {
+    if (part.final) continue
+    part.final = true
+    session.revision += 1
+  }
   const final = sessionSnapshot(session, false)
   return final.finalText ? final : null
 }

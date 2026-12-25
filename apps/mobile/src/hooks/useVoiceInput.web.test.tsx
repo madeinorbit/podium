@@ -102,6 +102,22 @@ describe('useVoiceInput web adapter', () => {
     expect(hook.current.session?.interimText).toBe('still speaking')
   })
 
+  it('keeps the words on screen on stop, which Safari never marked final', () => {
+    install()
+    const { result: hook } = renderHook(() => useVoiceInput())
+    act(() => hook.current.start())
+    const recognition = FakeSpeechRecognition.instances[0]
+    act(() => recognition.onstart?.())
+    act(() =>
+      recognition.onresult?.({
+        resultIndex: 0,
+        results: [result('fix the header', false)],
+      }),
+    )
+    act(() => hook.current.stop())
+    expect(hook.current.session).toMatchObject({ finalText: 'fix the header', interimText: '' })
+  })
+
   it('does not create a second recognizer for a double start', () => {
     install()
     const { result: hook } = renderHook(() => useVoiceInput())

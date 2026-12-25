@@ -1,9 +1,9 @@
-import { Image, Linking, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { color, font, radius, sans, space } from '../theme/theme'
+import { Image, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { color, font, leading, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import { FileText, X } from './icons'
 import { PressableScale } from './PressableScale'
-import type { ComposerAttachment } from './useComposerAttachments'
+import type { ComposerAttachment, ComposerAttachmentsApi } from './useComposerAttachments'
 
 /**
  * The chips above the composer field: what is about to ride with this prompt.
@@ -18,11 +18,15 @@ import type { ComposerAttachment } from './useComposerAttachments'
 export function AttachmentStrip({
   attachments,
   onRemove,
+  retry,
 }: {
   attachments: readonly ComposerAttachment[]
   onRemove: (id: string) => void
+  /** Upload a refused file again (web). */
+  retry?: ComposerAttachmentsApi['retry']
 }) {
   if (attachments.length === 0) return null
+  const uploading = attachments.filter((attachment) => attachment.state === 'uploading').length
   return (
     <View>
       <ScrollView
@@ -55,7 +59,7 @@ export function AttachmentStrip({
                   </Text>
                 </View>
               )}
-              {failed && !attachment.planLimitReached ? (
+              {failed && !attachment.planLimitReached && Platform.OS !== 'web' ? (
                 <Text
                   accessibilityLabel={`${attachment.name}: ${attachment.error ?? 'Upload failed.'}`}
                   style={styles.failedMark}
@@ -79,6 +83,34 @@ export function AttachmentStrip({
           )
         })}
       </ScrollView>
+      {/* On the web a reason gets a line of its own: over the thumbnail it was
+          9 px type, and a refused file had no way on but Remove. */}
+      {Platform.OS === 'web' ? (
+        <>
+          <Text accessibilityLiveRegion="polite" style={uploading ? styles.status : styles.silent}>
+            {uploading ? (uploading === 1 ? 'Uploading…' : `Uploading ${uploading} files…`) : ''}
+          </Text>
+          {attachments
+            .filter((attachment) => attachment.state === 'failed' && !attachment.planLimitReached)
+            .map((attachment) => (
+              <View key={attachment.id} style={styles.failure}>
+                <Text accessibilityRole="alert" style={styles.failureText}>
+                  {failureLine(attachment)}
+                </Text>
+                {retry?.has(attachment.id) ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    accessibilityLabel={`Try ${attachment.name} again`}
+                    onPress={() => retry.run(attachment.id)}
+                    style={styles.retry}
+                  >
+                    <Text style={styles.retryText}>Try again</Text>
+                  </PressableScale>
+                ) : null}
+              </View>
+            ))}
+        </>
+      ) : null}
       {attachments
         .filter((attachment) => attachment.state === 'failed' && attachment.planLimitReached)
         .map((attachment) => (
@@ -101,6 +133,12 @@ export function AttachmentStrip({
         ))}
     </View>
   )
+}
+
+/** Names the file once, whoever wrote the reason. */
+function failureLine({ name, error }: ComposerAttachment): string {
+  const reason = error ?? 'Not uploaded.'
+  return reason.includes(name) ? reason : `${name}: ${reason}`
 }
 
 const CHIP = 52
@@ -156,6 +194,31 @@ const styles = StyleSheet.create({
   pending: {
     opacity: 0.5,
   },
+  status: {
+    ...sans(400),
+    color: color.textDim,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+    paddingHorizontal: space.xs,
+    paddingBottom: space.sm,
+  },
+  silent: { position: 'absolute', width: 1, height: 1, overflow: 'hidden' },
+  failure: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.xs,
+  },
+  failureText: {
+    ...sans(400),
+    flex: 1,
+    minWidth: 0,
+    color: color.dangerText,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+  },
+  retry: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm },
+  retryText: { ...sans(600), color: color.accentTint, fontSize: font.tiny },
   failedMark: {
     ...sans(600),
     position: 'absolute',

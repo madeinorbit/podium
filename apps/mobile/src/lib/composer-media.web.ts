@@ -15,30 +15,54 @@
  *
  * See `./composer-media.ts` for the native half.
  */
+import {
+  type AttachmentReadSource,
+  MAX_ATTACHMENTS_PER_PICK,
+  readAttachmentsSequentially,
+} from './composer-media-limits'
 import type { PickedFile } from './composer-media-types'
 
 export type { PickedFile } from './composer-media-types'
 
-async function readFile(file: File): Promise<PickedFile> {
-  const dataUrl = await new Promise<string>((resolve, reject) => {
+const readDataUrl = (file: File): Promise<string> =>
+  new Promise((resolve, reject) => {
     const reader = new FileReader()
     reader.onload = () => resolve(String(reader.result ?? ''))
-    reader.onerror = () => reject(new Error('could not read the file'))
+    reader.onerror = () => reject(new Error('the browser refused it'))
     reader.readAsDataURL(file)
   })
-  const dataBase64 = dataUrl.includes(',') ? (dataUrl.split(',')[1] ?? '') : dataUrl
-  return {
-    name: file.name || 'pasted-file',
-    mimeType: file.type || 'application/octet-stream',
-    dataBase64,
-    previewUri: file.type.startsWith('image/') ? dataUrl : '',
-    size: file.size,
-  }
-}
 
+/**
+ * Reads the files one after another under the native app's limits. The size is
+ * checked before any byte is read: a phone page that loads a large video into
+ * memory is a page the browser reloads. A refused or unreadable file keeps a
+ * chip that says why.
+ */
 async function readAll(files: readonly File[]): Promise<PickedFile[]> {
-  const read = await Promise.allSettled(files.map(readFile))
-  return read.flatMap((result) => (result.status === 'fulfilled' ? [result.value] : []))
+  const kept = files.slice(0, MAX_ATTACHMENTS_PER_PICK)
+  const urls = new Map<AttachmentReadSource, string>()
+  const sources = files.map(
+    (file): AttachmentReadSource => ({
+      uri: '',
+      name: file.name || 'pasted-file',
+      mimeType: file.type || 'application/octet-stream',
+      previewUri: '',
+      size: file.size,
+    }),
+  )
+  const read = await readAttachmentsSequentially(sources, {
+    sizeOf: async (source) => source.size,
+    base64Of: async (source) => {
+      const url = await readDataUrl(kept[sources.indexOf(source)] as File)
+      urls.set(source, url)
+      return url.includes(',') ? (url.split(',')[1] ?? '') : url
+    },
+  })
+  return read.map((file, index) => {
+    const source = sources[index]
+    const url = source && urls.get(source)
+    return url && file.mimeType.startsWith('image/') ? { ...file, previewUri: url } : file
+  })
 }
 
 export const canPickFiles = true

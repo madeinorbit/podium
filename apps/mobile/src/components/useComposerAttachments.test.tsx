@@ -4,9 +4,16 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderWithMobileStore } from '../client/test-support'
 import type { PickedFile } from '../lib/composer-media'
 import { openNativePicker } from '../lib/composer-picker-errors'
-import { type ComposerAttachmentsApi, useComposerAttachments } from './useComposerAttachments'
+import {
+  type ComposerAttachmentsApi,
+  forgetHeldChips,
+  useComposerAttachments,
+} from './useComposerAttachments'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  forgetHeldChips()
+})
 
 const picked = (name: string): PickedFile => ({
   name,
@@ -88,6 +95,55 @@ describe('composer attachment session boundary', () => {
     act(() => api?.accept([picked('one.png')]))
     await waitFor(() => expect(api?.attachments[0]?.state).toBe('ready'))
     expect(api?.ready()).toEqual([{ ref, previewUri: 'file:///one.png', name: 'one.png' }])
+  })
+
+  it("keeps a chat's files when the person leaves it and comes back (web)", async () => {
+    let finish: ((answer: { path: string }) => void) | undefined
+    const uploadImage = vi.fn(
+      () =>
+        new Promise<{ path: string }>((resolve) => {
+          finish = resolve
+        }),
+    )
+    let api: ComposerAttachmentsApi | undefined
+    function Harness() {
+      api = useComposerAttachments(asSessionId('session:left'))
+      return null
+    }
+    const options = { api: { sessions: { uploadImage: { mutate: uploadImage } } } }
+    const first = await renderWithMobileStore(<Harness />, options)
+    act(() => api?.accept([picked('one.png')]))
+    await waitFor(() => expect(uploadImage).toHaveBeenCalledOnce())
+    first.unmount()
+    // The upload ends while another screen is up.
+    await act(async () => finish?.({ path: '/uploads/one.png' }))
+    await renderWithMobileStore(<Harness />, options)
+    expect(api?.ready()).toEqual([
+      { path: '/uploads/one.png', previewUri: 'file:///one.png', name: 'one.png' },
+    ])
+  })
+
+  it('uploads a refused file again on request (web)', async () => {
+    const uploadImage = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('The connection dropped.'))
+      .mockResolvedValueOnce({ path: '/uploads/one.png' })
+    let api: ComposerAttachmentsApi | undefined
+    function Harness() {
+      api = useComposerAttachments(asSessionId('session:retry'))
+      return null
+    }
+    await renderWithMobileStore(<Harness />, {
+      api: { sessions: { uploadImage: { mutate: uploadImage } } },
+    })
+    act(() => api?.accept([picked('one.png')]))
+    await waitFor(() => expect(api?.attachments[0]?.state).toBe('failed'))
+    const id = api?.attachments[0]?.id ?? ''
+    expect(api?.retry?.has(id)).toBe(true)
+    act(() => api?.retry?.run(id))
+    await waitFor(() => expect(api?.attachments[0]?.state).toBe('ready'))
+    expect(api?.attachments[0]?.error).toBeUndefined()
+    expect(api?.retry?.has(id)).toBe(false)
   })
 
   it('shares one target and serializes uploads across overlapping picker batches', async () => {

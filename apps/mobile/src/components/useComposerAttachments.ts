@@ -6,7 +6,8 @@ import { randomUUID } from '@podium/client-core/id'
 import type { UiState } from '@podium/client-core/ui-state'
 import type { SessionId } from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useRef, useState } from 'react'
+import { Platform } from 'react-native'
 import { useTrpc } from '../client/hooks'
 import { mobilePlanLimitCopy } from '../client/plan-limits'
 import {
@@ -59,6 +60,8 @@ export interface ComposerAttachmentsApi {
   /** Reserve a chip now; serialize preparation, reads and upload for every source. */
   fromSource: (source: () => Promise<PickedFile[]>) => void
   remove: (id: string) => void
+  /** Upload a refused file again, while this page still holds its bytes. */
+  retry?: { has: (id: string) => boolean; run: (id: string) => void }
   clear: () => void
   /** The uploaded files ready to ride into the prompt, in the order attached. */
   ready: () => SentAttachment[]
@@ -84,6 +87,34 @@ export interface SentAttachment {
   name: string
 }
 
+/**
+ * THE CHIPS A CHAT IS STILL HOLDING (web). Leaving a chat unmounts its composer;
+ * the typed words come back from the session's draft, and the files picked with
+ * them used to be gone. They stay here, by session, while the page is open. An
+ * upload that ends while nobody looks still lands on its chip.
+ */
+interface HeldChips {
+  list: ComposerAttachment[]
+  /** The bytes of refused files, for "Try again". Dropped with the chip. */
+  readonly files: Map<string, PickedFile & { dataBase64: string }>
+  /** Repaints the composer showing this session, when there is one. */
+  repaint?: () => void
+}
+const heldChips = new Map<string, HeldChips>()
+
+/** Forgets every chat's chips. A test starts from none. */
+export function forgetHeldChips(): void {
+  heldChips.clear()
+}
+
+function chipsOf(sessionId: string): HeldChips {
+  const known = heldChips.get(sessionId)
+  if (known) return known
+  const held: HeldChips = { list: [], files: new Map() }
+  heldChips.set(sessionId, held)
+  return held
+}
+
 export function useComposerAttachments(
   sessionId: SessionId | undefined,
   options: {
@@ -100,8 +131,26 @@ export function useComposerAttachments(
   } = {},
 ): ComposerAttachmentsApi {
   const trpc = useTrpc()
-  const [localAttachments, setAttachments] = useState<ComposerAttachment[]>([])
-  const attachments = options.draft?.attachments ?? localAttachments
+  // A New Task composer has a draft of its own, or no session yet: it keeps its
+  // chips itself.
+  const [own] = useState<HeldChips>(() => ({ list: [], files: new Map() }))
+  const inChat =
+    Platform.OS === 'web' &&
+    !options.draft &&
+    !options.prepareSession &&
+    options.destination !== 'issue'
+  const held = inChat && sessionId ? chipsOf(sessionId) : own
+  const [, repaint] = useReducer((count: number) => count + 1, 0)
+  const shown = held.list
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `shown` is this mount's paint, compared once for an upload that ended in between.
+  useEffect(() => {
+    held.repaint = repaint
+    if (held.list !== shown) repaint()
+    return () => {
+      if (held.repaint === repaint) held.repaint = undefined
+    }
+  }, [held])
+  const attachments = options.draft?.attachments ?? shown
   const draftRef = useRef(options.draft)
   draftRef.current = options.draft
   // The send reads paths at the instant of the press, and `ready()` must not be
@@ -113,12 +162,16 @@ export function useComposerAttachments(
       const draft = draftRef.current
       const next = draft
         ? updateFirstTaskDraftAttachments(draft.uiState, change)
-        : change(latest.current)
+        : change(held.list)
       latest.current = next
       // The draft is device state; its subscription repaints the chips.
-      if (!draft) setAttachments(next)
+      if (draft) return
+      held.list = next
+      for (const id of held.files.keys())
+        if (!next.some((file) => file.id === id)) held.files.delete(id)
+      held.repaint?.()
     },
-    [],
+    [held],
   )
   const sessionRef = useRef(sessionId)
   sessionRef.current = sessionId
@@ -180,6 +233,7 @@ export function useComposerAttachments(
         )
       } catch (error) {
         const limit = await mobilePlanLimitCopy(error, trpc) // plan_limit_reached for phone uploads.
+        if (Platform.OS === 'web') held.files.set(id, file)
         const message = limit?.message ?? (error instanceof Error ? error.message : String(error))
         changeAttachments((prev) =>
           prev.map((a) =>
@@ -196,7 +250,31 @@ export function useComposerAttachments(
         )
       }
     },
-    [trpc, options.destination, changeAttachments],
+    [trpc, options.destination, changeAttachments, held],
+  )
+
+  const startUploads = useCallback(
+    (ready: { id: string; file: PickedFile & { dataBase64: string } }[]) => {
+      const resolveSession = resolverRef.current as () => Promise<SessionId>
+      uploadQueueRef.current = uploadQueueRef.current
+        .then(() =>
+          uploadWithResolvedSession(ready, resolveSession, (entry, targetSessionId) =>
+            upload(entry.id, entry.file, targetSessionId),
+          ),
+        )
+        .catch((error: unknown) => {
+          const message = error instanceof Error ? error.message : String(error)
+          const ids = new Set(ready.map((entry) => entry.id))
+          changeAttachments((prev) =>
+            prev.map((attachment) =>
+              ids.has(attachment.id)
+                ? { ...attachment, state: 'failed', error: message }
+                : attachment,
+            ),
+          )
+        })
+    },
+    [upload, changeAttachments],
   )
 
   const accept = useCallback(
@@ -222,29 +300,24 @@ export function useComposerAttachments(
           : [...prev, ...chips],
       )
       const ready = added.flatMap((entry) =>
-        pickedFileReady(entry.file) ? [{ chip: entry.chip, file: entry.file }] : [],
+        pickedFileReady(entry.file) ? [{ id: entry.chip.id, file: entry.file }] : [],
       )
-      if (ready.length === 0) return
-      const resolveSession = resolverRef.current as () => Promise<SessionId>
-      uploadQueueRef.current = uploadQueueRef.current
-        .then(() =>
-          uploadWithResolvedSession(ready, resolveSession, (entry, targetSessionId) =>
-            upload(entry.chip.id, entry.file, targetSessionId),
-          ),
-        )
-        .catch((error: unknown) => {
-          const message = error instanceof Error ? error.message : String(error)
-          const ids = new Set(ready.map((entry) => entry.chip.id))
-          changeAttachments((prev) =>
-            prev.map((attachment) =>
-              ids.has(attachment.id)
-                ? { ...attachment, state: 'failed', error: message }
-                : attachment,
-            ),
-          )
-        })
+      if (ready.length > 0) startUploads(ready)
     },
-    [upload, changeAttachments],
+    [startUploads, changeAttachments],
+  )
+
+  const retryUpload = useCallback(
+    (id: string) => {
+      const file = held.files.get(id)
+      if (!file) return
+      held.files.delete(id)
+      changeAttachments((prev) =>
+        prev.map((a) => (a.id === id ? { ...a, state: 'uploading', error: undefined } : a)),
+      )
+      startUploads([{ id, file }])
+    },
+    [held, changeAttachments, startUploads],
   )
 
   const fromSource = useCallback(
@@ -293,6 +366,9 @@ export function useComposerAttachments(
     ...(canPasteMedia ? { paste: () => fromSource(pasteMedia) } : {}),
     accept,
     fromSource,
+    ...(Platform.OS === 'web'
+      ? { retry: { has: (id: string) => held.files.has(id), run: retryUpload } }
+      : {}),
     remove: useCallback(
       (id: string) => changeAttachments((prev) => prev.filter((a) => a.id !== id)),
       [changeAttachments],
