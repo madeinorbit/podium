@@ -96,10 +96,14 @@ ${startupImages}
         font-size: 16px !important;
       }
       /* A small control that asked for a bigger touch area: see
-         src/lib/web-hit-area.ts. Drawn under its children, over nothing. */
+         src/lib/web-hit-area.ts. The area lies under every child, so a press in
+         a field or a nested button is theirs. z-index does that, and isolation
+         keeps it above whatever the control itself is drawn on. */
+      [data-hit] { isolation: isolate; }
       [data-hit]::before {
         content: "";
         position: absolute;
+        z-index: -1;
         top: min(0px, calc((100% - 44px) / 2));
         bottom: min(0px, calc((100% - 44px) / 2));
         left: min(0px, calc((100% - 44px) / 2));

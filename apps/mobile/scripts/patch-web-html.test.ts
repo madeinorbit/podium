@@ -1,4 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -44,5 +46,24 @@ describe.skipIf(!existsSync(index))('the exported dist installs as an app', () =
     // Without viewport-fit=cover every env(safe-area-inset-*) resolves to 0 and
     // the chrome sits under the notch and the home indicator.
     expect(html()).toMatch(/<meta name="viewport" content="[^"]*viewport-fit=cover/)
+  })
+})
+
+describe('the shell style', () => {
+  it('lays a grown touch area under every child of its control', () => {
+    // Over them, it took the presses of a text field: no caret, no long press.
+    const dir = mkdtempSync(join(tmpdir(), 'podium-shell-style-'))
+    try {
+      writeFileSync(
+        join(dir, 'index.html'),
+        '<head><meta name="viewport" content="x" /><title>x</title></head>',
+      )
+      execFileSync('bun', [join(import.meta.dirname, 'patch-web-html.ts'), dir])
+      const html = readFileSync(join(dir, 'index.html'), 'utf8')
+      expect(html).toMatch(/\[data-hit\] \{ isolation: isolate; \}/)
+      expect(html).toMatch(/\[data-hit\]::before \{[^}]*z-index: -1;/)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 })
