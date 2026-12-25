@@ -209,7 +209,10 @@ vi.mock('../components/WorkspaceContinuityNotice', () => ({
 vi.mock('../components/PullToRefreshBoundary', () => ({
   PullToRefreshBoundary: ({ children }: { children: ReactNode }) => children,
 }))
-vi.mock('../components/NewWorkButton', () => ({ NewWorkButton: () => null }))
+vi.mock('../components/NewWorkButton', () => ({
+  NewWorkButton: () => null,
+  useOpenNewWork: () => () => {},
+}))
 vi.mock('../hooks/useContentBottomInset', () => ({ useContentBottomInset: () => 0 }))
 vi.mock('../hooks/useMinimizeTabBarOnScroll', () => ({ useMinimizeTabBarOnScroll: () => ({}) }))
 vi.mock('../hooks/useReduceMotion', () => ({ useReduceMotion: () => true }))

@@ -117,6 +117,7 @@ vi.mock('react-native', async (importOriginal) => {
       renderItem,
       renderSectionHeader,
       ListHeaderComponent,
+      ListEmptyComponent,
     }: {
       sections: { key: string; data: { id: string }[] }[]
       renderItem: (input: {
@@ -126,11 +127,13 @@ vi.mock('react-native', async (importOriginal) => {
       }) => ReactNode
       renderSectionHeader: (input: { section: unknown }) => ReactNode
       ListHeaderComponent: ReactNode
+      ListEmptyComponent: ReactNode
     }) => {
       state.lists++
       return (
         <div>
           {ListHeaderComponent}
+          {sections.length === 0 ? ListEmptyComponent : null}
           {sections.map((section) => (
             <div key={section.key}>
               {renderSectionHeader({ section })}
@@ -252,7 +255,7 @@ it('redraws only the changed task row and keeps the folded proposals and expansi
   expect(state.counts.get('Task 4') ?? 0).toBe(0)
   expect(state.lists).toBe(lists)
   // The proposed child is outside accepted progress; the count still discloses children.
-  expect(screen.getByRole('button', { name: 'Task 1: Renamed task, 0/1' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Task 1: Renamed task, 0/1, unread' })).toBeTruthy()
   fireEvent.click(screen.getByText('0/1'))
   expect(screen.getByRole('button', { name: /Task 3: child/ })).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: /Task 3: child/ }))

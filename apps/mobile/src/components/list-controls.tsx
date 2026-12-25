@@ -129,13 +129,13 @@ const styles = StyleSheet.create({
   segments: {
     flexDirection: 'row',
     marginHorizontal: gutter,
-    padding: 3,
+    padding: 2,
     borderRadius: radius.lg,
     backgroundColor: color.surface,
   },
   segment: {
     flex: 1,
-    minHeight: 40,
+    minHeight: 44,
     paddingHorizontal: space.xs,
     justifyContent: 'center',
     alignItems: 'center',

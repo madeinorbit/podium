@@ -315,7 +315,7 @@ export const ProposalScreeningScreen = observer(function ProposalScreeningScreen
           ? undefined
           : current && current !== LOADING
             ? `${deck.index + 1} of ${deck.total === LOADING ? deck.order.length : Math.max(deck.total, deck.order.length)} · ${repoName(current)}`
-            : `${tally.total} decided`
+            : `${tally.total} ${WEB ? 'seen' : 'decided'}`
       }
       onBack={() => leave()}
       backLabel="Back to Tasks"

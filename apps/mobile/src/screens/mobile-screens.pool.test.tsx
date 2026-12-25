@@ -584,7 +584,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     fireEvent.click(screen.getByLabelText('Filter and display'))
   })
   await act(async () => {
-    fireEvent.click(screen.getByRole('switch', { name: 'Show done' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Show done' }))
     fireEvent.click(screen.getByLabelText('Close sheet'))
   })
   await act(async () => {

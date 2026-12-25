@@ -261,7 +261,7 @@ const styles = StyleSheet.create({
     borderRadius: radius.lg,
     backgroundColor: color.surface,
   },
-  segments: { height: 46 },
+  segments: { height: 48 },
   webRow: {
     minHeight: 56,
     justifyContent: 'center',

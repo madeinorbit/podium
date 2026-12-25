@@ -98,7 +98,7 @@ const InboxNoticeRow = observer(function InboxNoticeRow({ id }: { id: string }) 
       <View style={styles.noticeText}>
         <Text
           style={[styles.noticeTitle, notice.unread && styles.noticeTitleUnread]}
-          numberOfLines={2}
+          numberOfLines={WEB ? 3 : 2}
         >
           {notice.title}
         </Text>
