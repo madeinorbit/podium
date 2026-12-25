@@ -1,6 +1,6 @@
 import { useState } from 'react'
-import { StyleSheet, Switch, Text, View } from 'react-native'
-import { color, font, mono, monoLabel, radius, sans, space } from '../theme/theme'
+import { StyleSheet, Text, View } from 'react-native'
+import { color, font, monoLabel, radius, sans, space } from '../theme/theme'
 import { NativePicker, type NativePickerOption } from './action-sheet-native'
 import { BottomSheet } from './BottomSheet'
 import { Icon } from './Icon'
@@ -63,6 +63,11 @@ export function TaskFiltersSheet(props: TaskFiltersSheetProps) {
               <Text style={styles.clearText}>Reset</Text>
             </PressableScale>
           ) : null}
+          {current ? null : (
+            <PressableScale accessibilityRole="button" onPress={close} style={styles.clear}>
+              <Text style={styles.doneText}>Done</Text>
+            </PressableScale>
+          )}
         </View>
       }
     >
@@ -175,19 +180,26 @@ export function ToggleRow({
   value: boolean
   onChange: (value: boolean) => void
 }) {
+  // The whole row is the switch: the drawn one alone is too small for a thumb.
   return (
-    <View style={[styles.row, styles.divider]}>
+    <PressableScale
+      accessibilityRole="switch"
+      accessibilityLabel={label}
+      accessibilityHint={hint}
+      accessibilityState={{ checked: value }}
+      aria-checked={value}
+      onPress={() => onChange(!value)}
+      scaleTo={1}
+      style={({ pressed }) => [styles.row, styles.divider, pressed && styles.pressed]}
+    >
       <View style={styles.toggleCopy}>
-        <Text style={styles.rowLabel}>{label}</Text>
+        <Text style={[styles.rowLabel, styles.toggleLabel]}>{label}</Text>
         {hint ? <Text style={styles.hint}>{hint}</Text> : null}
       </View>
-      <Switch
-        accessibilityLabel={label}
-        accessibilityHint={hint}
-        value={value}
-        onValueChange={onChange}
-      />
-    </View>
+      <View style={[styles.track, value && styles.trackOn]}>
+        <View style={[styles.thumb, value && styles.thumbOn]} />
+      </View>
+    </PressableScale>
   )
 }
 
@@ -225,7 +237,7 @@ function OptionList({
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: space.md, paddingBottom: space.sm },
+  content: { paddingHorizontal: space.lg, paddingBottom: space.sm },
   head: {
     minHeight: 44,
     flexDirection: 'row',
@@ -243,9 +255,10 @@ const styles = StyleSheet.create({
   },
   headCopy: { flex: 1, minWidth: 0, gap: 2 },
   title: { ...sans(600), color: color.text, fontSize: font.body },
-  summary: { ...mono(400), color: color.textFaint, fontSize: font.micro },
+  summary: { ...sans(400), color: color.textFaint, fontSize: font.tiny },
   clear: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.sm },
-  clearText: { ...sans(500), color: color.accentTint, fontSize: font.small },
+  clearText: { ...sans(400), color: color.textDim, fontSize: font.small },
+  doneText: { ...sans(600), color: color.accentTint, fontSize: font.small },
   groups: { gap: space.md },
   group: {
     overflow: 'hidden',
@@ -264,14 +277,21 @@ const styles = StyleSheet.create({
   },
   divider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: color.hairline },
   pressed: { backgroundColor: color.surfacePressed },
-  rowLabel: { ...sans(500), flex: 1, color: color.text, fontSize: font.small },
-  rowValue: {
-    ...mono(400),
-    maxWidth: '48%',
-    color: color.textDim,
-    fontSize: font.micro,
-  },
+  rowLabel: { ...sans(400), flex: 1, color: color.text, fontSize: font.small },
+  rowValue: { ...sans(400), maxWidth: '56%', color: color.textDim, fontSize: font.small },
   toggleCopy: { flex: 1, minWidth: 0, gap: 2 },
+  // A column gives the label its own height; the row's label fills the row.
+  toggleLabel: { flex: 0 },
+  track: {
+    width: 44,
+    height: 26,
+    padding: 3,
+    borderRadius: 13,
+    backgroundColor: color.fill,
+  },
+  trackOn: { backgroundColor: color.accent },
+  thumb: { width: 20, height: 20, borderRadius: 10, backgroundColor: color.textDim },
+  thumbOn: { marginLeft: 18, backgroundColor: color.onAccent },
   hint: { ...sans(400), color: color.textFaint, fontSize: font.tiny },
   check: { ...monoLabel(), color: color.accentTint },
 })
