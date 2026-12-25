@@ -19,6 +19,9 @@ vi.mock('react-native-gesture-handler', () => ({
   GestureHandlerRootView: ({ children }: { children: ReactNode }) => <div>{children}</div>,
 }))
 vi.mock('./ZoomableImage', () => ({ ZoomableImage: () => null }))
+vi.mock('react-native-safe-area-context', () => ({
+  useSafeAreaInsets: () => ({ top: 0, right: 0, bottom: 0, left: 0 }),
+}))
 vi.mock('./Icon', () => ({ Icon: () => null }))
 vi.mock('../navigation/use-dismiss-on-root-leave', () => ({ useDismissOnRootLeave: () => {} }))
 vi.mock('../client/ServerProfileGate', () => ({ useServerProfile: () => ({ bearer: null }) }))
@@ -116,7 +119,8 @@ it('keeps every modal primitive on the shared coverage wrapper', () => {
   for (const file of [
     'ArtifactViewer',
     'ImageLightbox',
-    'SelectTextSheet',
+    'SelectTextSheet.native',
+    'SelectTextSheet.web',
     'SharedFiles',
     'BottomSheet',
   ]) {

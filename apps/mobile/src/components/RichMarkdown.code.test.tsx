@@ -49,9 +49,11 @@ it('colours fenced source and preserves patch lines, headings and whitespace', (
     return element
   }
   expect(leaf('const')?.style.color).toBe('rgba(187, 154, 247, 1.00)')
-  expect(getComputedStyle(leaf('+new')).color).toBe('rgba(34, 197, 94, 1.00)')
-  expect(getComputedStyle(leaf('-old\n')).color).toBe('rgba(239, 68, 68, 1.00)')
-  expect(getComputedStyle(leaf('@@ -1 +1 @@\n')).color).toBe('rgba(6, 182, 212, 1.00)')
+  // The web draws a diff in the theme's own colours, as the tool calls do.
+  const ink = (text: string) => processColor(getComputedStyle(leaf(text)).color)
+  expect(ink('+new')).toBe(processColor(color.workingText))
+  expect(ink('-old\n')).toBe(processColor(color.dangerText))
+  expect(ink('@@ -1 +1 @@\n')).toBe(processColor(color.textDim))
   expect(leaf('+++ b/file\n')?.style.color ?? '').toBe('')
 })
 
@@ -78,12 +80,27 @@ it('distinguishes inline symbols from bold prose without a chip', () => {
 it('gives a code block a Copy button instead of window dots', async () => {
   const clipboard = await import('expo-clipboard')
   const copy = vi.spyOn(clipboard, 'setStringAsync').mockResolvedValue(true)
-  const { getByLabelText } = render(<RichMarkdown text={'```sh\nbun run test\n```'} />)
+  const { getByLabelText, findByLabelText } = render(
+    <RichMarkdown text={'```sh\nbun run test\n```'} />,
+  )
   act(() => {
     getByLabelText('Copy code').click()
   })
   expect(copy).toHaveBeenCalledWith('bun run test')
-  expect(getByLabelText('Copied')).toBeTruthy()
+  expect(await findByLabelText('Copied')).toBeTruthy()
+})
+
+it('never claims a copy the browser refused', async () => {
+  const clipboard = await import('expo-clipboard')
+  vi.spyOn(clipboard, 'setStringAsync').mockResolvedValue(false)
+  const { getByLabelText, findByLabelText, queryByLabelText } = render(
+    <RichMarkdown text={'```sh\nbun run test\n```'} />,
+  )
+  act(() => {
+    getByLabelText('Copy code').click()
+  })
+  expect(await findByLabelText('Not copied')).toBeTruthy()
+  expect(queryByLabelText('Copied')).toBeNull()
 })
 
 it('requires a tap without an active server and keeps inline images as text links', () => {

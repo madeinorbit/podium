@@ -1,5 +1,5 @@
 import { markdownPlainText } from '@podium/client-core/markdown-plain-text'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, useEffect, useMemo, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { selectableProps } from '../lib/selectable'
@@ -25,12 +25,30 @@ function selectedIn(body: HTMLElement | null): string {
  */
 export function SelectTextSheet({
   text,
+  ...actions
+}: Omit<ComponentProps<typeof SelectTextPage>, 'text'> & {
+  /** The message's raw text; `null` hides the sheet. */
+  text: string | null
+}) {
+  useDismissOnRootLeave(actions.onClose, text !== null)
+  // The page keeps its words while it slides away.
+  const [shown, setShown] = useState(text)
+  if (text !== null && text !== shown) setShown(text)
+  return (
+    <Modal visible={text !== null} animationType="slide" onRequestClose={actions.onClose}>
+      <SelectTextPage text={text ?? shown ?? ''} {...actions} />
+    </Modal>
+  )
+}
+
+/** Mounted only while the sheet is up. */
+function SelectTextPage({
+  text,
   onClose,
   onCopy,
   onQuote,
 }: {
-  /** The message's raw text; `null` hides the sheet. */
-  text: string | null
+  text: string
   onClose: () => void
   onCopy: (text: string) => void
   /** Absent where the host has no composer to quote into. */
@@ -39,10 +57,9 @@ export function SelectTextSheet({
   const insets = useSafeAreaInsets()
   const words = useRef<View>(null)
   const [selected, setSelected] = useState('')
-  useDismissOnRootLeave(onClose, text !== null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new message starts with nothing selected
   useEffect(() => {
     setSelected('')
-    if (text === null) return
     let drop: ReturnType<typeof setTimeout> | undefined
     const read = () => {
       clearTimeout(drop)
@@ -56,60 +73,58 @@ export function SelectTextSheet({
       document.removeEventListener('selectionchange', read)
     }
   }, [text])
-  const body = useMemo(() => markdownPlainText(text ?? ''), [text])
+  const body = useMemo(() => markdownPlainText(text), [text])
   const part = selected.trim().length > 0
   const finish = (act: (value: string) => void) => {
     act(part ? selected : body)
     onClose()
   }
   return (
-    <Modal visible={text !== null} animationType="slide" onRequestClose={onClose}>
-      <View style={styles.root}>
-        <View style={[styles.bar, { paddingTop: insets.top }]}>
-          <View style={styles.barSide} />
-          <Text style={styles.title} accessibilityRole="header">
-            Select text
-          </Text>
-          <View style={[styles.barSide, styles.barTrailing]}>
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel="Done"
-              onPress={onClose}
-              style={styles.barButton}
-            >
-              <Text style={styles.done}>Done</Text>
-            </PressableScale>
-          </View>
-        </View>
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.words}>
-          <View ref={words} {...selectableProps}>
-            <Text selectable style={styles.text}>
-              {body}
-            </Text>
-          </View>
-        </ScrollView>
-        <View style={[styles.toolbar, { paddingBottom: insets.bottom + space.md }]}>
+    <View style={styles.root}>
+      <View style={[styles.bar, { paddingTop: insets.top }]}>
+        <View style={styles.barSide} />
+        <Text style={styles.title} accessibilityRole="header">
+          Select text
+        </Text>
+        <View style={[styles.barSide, styles.barTrailing]}>
           <PressableScale
             accessibilityRole="button"
-            accessibilityLabel={part ? 'Copy selection' : 'Copy message'}
-            onPress={() => finish(onCopy)}
-            style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+            accessibilityLabel="Done"
+            onPress={onClose}
+            style={styles.barButton}
           >
-            <Text style={styles.actionLabel}>{part ? 'Copy selection' : 'Copy all'}</Text>
+            <Text style={styles.done}>Done</Text>
           </PressableScale>
-          {onQuote ? (
-            <PressableScale
-              accessibilityRole="button"
-              accessibilityLabel={part ? 'Quote selection' : 'Quote message'}
-              onPress={() => finish(onQuote)}
-              style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
-            >
-              <Text style={styles.actionLabel}>{part ? 'Quote selection' : 'Quote all'}</Text>
-            </PressableScale>
-          ) : null}
         </View>
       </View>
-    </Modal>
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.words}>
+        <View ref={words} {...selectableProps}>
+          <Text selectable style={styles.text}>
+            {body}
+          </Text>
+        </View>
+      </ScrollView>
+      <View style={[styles.toolbar, { paddingBottom: insets.bottom + space.md }]}>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel={part ? 'Copy selection' : 'Copy message'}
+          onPress={() => finish(onCopy)}
+          style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+        >
+          <Text style={styles.actionLabel}>{part ? 'Copy selection' : 'Copy all'}</Text>
+        </PressableScale>
+        {onQuote ? (
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel={part ? 'Quote selection' : 'Quote message'}
+            onPress={() => finish(onQuote)}
+            style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+          >
+            <Text style={styles.actionLabel}>{part ? 'Quote selection' : 'Quote all'}</Text>
+          </PressableScale>
+        ) : null}
+      </View>
+    </View>
   )
 }
 

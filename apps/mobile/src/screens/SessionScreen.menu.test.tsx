@@ -251,12 +251,22 @@ describe('the active-session chat menu', () => {
   it('keeps transcript search and the session verbs', async () => {
     await openMenu(vessel({ isDraftVessel: false, worktreePath: '/tmp/wt/vessel' }))
 
-    expect(screen.getByLabelText('Find in Transcript')).toBeTruthy()
+    expect(screen.getByLabelText('Find in transcript')).toBeTruthy()
     expect(screen.queryByLabelText('Delete…')).toBeNull()
-    expect(screen.getByLabelText('Next Session')).toBeTruthy()
+    expect(screen.getByLabelText('Next session')).toBeTruthy()
     expect(screen.getByLabelText('Archive')).toBeTruthy()
-    expect(screen.getByLabelText('Work State…')).toBeTruthy()
-    expect(screen.getByLabelText('Kill Session')).toBeTruthy()
+    expect(screen.getByLabelText('Work state…')).toBeTruthy()
+    expect(screen.getByLabelText('End session')).toBeTruthy()
+  })
+
+  it('asks before it deletes a session, and names what is lost', async () => {
+    await openMenu(vessel({ isDraftVessel: false, worktreePath: '/tmp/wt/vessel' }))
+    expect(screen.queryByLabelText(/kill session/i)).toBeNull()
+    fireEvent.click(screen.getByLabelText('Delete session…'))
+    expect(await screen.findByText('Delete this session?')).toBeTruthy()
+    expect(screen.getByText(/transcript are removed for good/)).toBeTruthy()
+    // Nothing is deleted yet: the session is still on the screen.
+    expect(screen.getByLabelText('Session actions')).toBeTruthy()
   })
 })
 
@@ -312,10 +322,10 @@ describe('addressed phone menu demand', () => {
     })
     expect(next).not.toHaveBeenCalled()
     fireEvent.click(screen.getByLabelText('Session actions'))
-    await screen.findByLabelText('Next Session')
+    await screen.findByLabelText('Next session')
     expect(next).not.toHaveBeenCalled()
     rows.mockClear()
-    fireEvent.click(screen.getByLabelText('Next Session'))
+    fireEvent.click(screen.getByLabelText('Next session'))
     await waitFor(() =>
       expect(routerReplace).toHaveBeenCalledWith({
         pathname: '/session/[sessionId]',
