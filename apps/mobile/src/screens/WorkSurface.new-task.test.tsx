@@ -55,6 +55,12 @@ vi.mock('react-native-reanimated', async () => {
       finish?.(true)
       return next
     },
+    // The website closes a sheet on a timer.
+    withTiming: (next: number, _config: unknown, finish?: (done: boolean) => void) => {
+      finish?.(true)
+      return next
+    },
+    Easing: { out: (curve: unknown) => curve, cubic: () => 0 },
     interpolate: () => 1,
     Extrapolation: { CLAMP: 'clamp' },
     ReduceMotion: { System: 'system' },
