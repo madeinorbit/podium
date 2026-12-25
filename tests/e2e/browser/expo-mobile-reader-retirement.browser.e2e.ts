@@ -141,9 +141,12 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   ).toBeVisible({ timeout: 60_000 })
   await save('work')
   await page.goto(`/mobile/issues?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Phone reader retirement task', { exact: true }).first()).toBeVisible(
-    { timeout: 60_000 },
-  )
+  await expect(
+    page
+      .getByText('Phone reader retirement task', { exact: true })
+      .filter({ visible: true })
+      .first(),
+  ).toBeVisible({ timeout: 60_000 })
   await save('tasks')
   const inProgress = page.getByRole('button', { name: /^In Progress, \d+ tasks?$/ })
   await expect(inProgress).toHaveAttribute('aria-expanded', 'true')
@@ -173,7 +176,10 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   await page.goto(`/mobile/mission/${issue.id}?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
   await expect(page.getByLabel('Mission actions', { exact: true })).toBeVisible({ timeout: 60_000 })
   await expect(
-    page.getByText('Phone reader retirement task', { exact: true }).first(),
+    page
+      .getByText('Phone reader retirement task', { exact: true })
+      .filter({ visible: true })
+      .first(),
   ).toBeVisible()
   await save('mission')
   await page.goto(`/mobile/mission/${issue.id}/details?server=${RELAY}`, {
@@ -183,7 +189,10 @@ test('the production phone preserves its pool screens with zero legacy derivatio
     timeout: 60_000,
   })
   await expect(
-    page.getByText('Phone reader retirement task', { exact: true }).first(),
+    page
+      .getByText('Phone reader retirement task', { exact: true })
+      .filter({ visible: true })
+      .first(),
   ).toBeVisible()
   await save('mission-details')
   await page.goto(`/mobile/session/${session.sessionId}?server=${RELAY}`, {

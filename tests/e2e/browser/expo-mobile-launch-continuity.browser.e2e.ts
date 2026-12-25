@@ -81,7 +81,7 @@ test('replacing skeletons with content does not shift the page', async ({ page }
     timeout: 60_000,
   })
   // Let the crossfade finish and any late replica rows land before scoring.
-  await expect(page.getByLabel('Podium')).toHaveCount(0)
+  await expect(page.getByLabel('Podium', { exact: true })).toHaveCount(0)
   await page.waitForTimeout(1_000)
 
   const score = await readLayoutShift(page)
@@ -110,12 +110,12 @@ test('a slow cold launch has one uninterrupted brand transition', async ({ page 
   })
 
   await page.goto(`/mobile?server=${RELAY}`)
-  await expect(page.getByLabel('Podium')).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByLabel('Podium', { exact: true })).toBeVisible({ timeout: 15_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, '01-slow-server-brand.png'), fullPage: true })
   await expect(page.getByRole('button', { name: 'New work', exact: true })).toBeVisible({
     timeout: 60_000,
   })
-  await expect(page.getByLabel('Podium')).toHaveCount(0)
+  await expect(page.getByLabel('Podium', { exact: true })).toHaveCount(0)
 
   const probe = await page.evaluate(
     () =>
