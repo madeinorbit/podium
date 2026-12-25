@@ -232,7 +232,7 @@ const rowStyles = StyleSheet.create({
   error: { color: color.dangerText },
   fact: { ...sans(400), color: color.textFaint, fontSize: font.tiny, flexShrink: 1 },
   spacer: { flex: 1 },
-  ref: { ...mono(400), color: color.textFaint, fontSize: font.micro },
+  ref: { ...mono(400), flexShrink: 0, color: color.textFaint, fontSize: font.micro },
   stamp: { ...mono(400), color: color.textFaint, fontSize: font.micro },
   workingStamp: { color: color.workingText },
   mark: { width: 7, height: 7, borderRadius: 4, borderWidth: 1, borderColor: color.textMicro },

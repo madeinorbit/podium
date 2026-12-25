@@ -626,7 +626,13 @@ const styles = StyleSheet.create({
   titleFinished: { color: color.textDim },
   unreadDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: color.workingText },
   factLine: { flexDirection: 'row', alignItems: 'center', gap: space.sm, minWidth: 0 },
-  ref: { ...mono(400), color: color.textFaint, fontSize: font.micro, lineHeight: 16 },
+  ref: {
+    ...mono(400),
+    flexShrink: 0,
+    color: color.textFaint,
+    fontSize: font.micro,
+    lineHeight: 16,
+  },
   fact: {
     ...sans(400),
     flexShrink: 1,
