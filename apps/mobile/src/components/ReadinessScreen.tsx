@@ -1,6 +1,6 @@
 import type { ServerReadinessState } from '@podium/model'
 import { StyleSheet, Text, View } from 'react-native'
-import { color, font, monoLabel, radius, sans, space } from '../theme/theme'
+import { color, font, monoLabel, radius, sans, space, webTarget } from '../theme/theme'
 import { PressableScale } from './PressableScale'
 
 export type ReadinessDisplayState =
@@ -55,7 +55,9 @@ export function ReadinessScreen({
   return (
     <View style={styles.root}>
       <Text style={styles.label}>{copy.label}</Text>
-      <Text style={styles.heading}>{copy.heading}</Text>
+      <Text accessibilityRole="header" style={styles.heading}>
+        {copy.heading}
+      </Text>
       <Text style={styles.body}>{copy.body}</Text>
       <View style={styles.actions}>
         <PressableScale onPress={onRetry} style={styles.button} accessibilityRole="button">
@@ -102,6 +104,7 @@ const styles = StyleSheet.create({
   },
   actions: { marginTop: space.md, flexDirection: 'row', gap: space.sm },
   button: {
+    ...webTarget,
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
     borderRadius: radius.md,

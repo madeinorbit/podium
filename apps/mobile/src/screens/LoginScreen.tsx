@@ -13,7 +13,7 @@ import { HostedSignInButton } from '../components/HostedSignInButton'
 import { KeyboardAvoidingRoot } from '../components/KeyboardAvoidingRoot'
 import { PressableScale } from '../components/PressableScale'
 import { WorkingMark } from '../components/WorkingMark'
-import { color, font, mono, monoLabel } from '../theme/theme'
+import { color, font, mono, monoLabel, webTarget } from '../theme/theme'
 
 /**
  * The web login screen (LoginGate spec 2b) ported 1:1 [POD-131]: ASCII
@@ -33,6 +33,8 @@ const C = {
   error: color.danger,
   errorText: color.dangerText,
   waiting: color.needsYouText,
+  // Blue is what moves; the website drops the one green in the app.
+  verifying: Platform.OS === 'web' ? color.workingText : '#34d399',
   text: color.text,
   textDim: color.textDim,
   textFaint: color.textFaint,
@@ -156,7 +158,7 @@ export function LoginScreen({
       : state === 'error'
         ? C.errorText
         : state === 'busy'
-          ? '#34d399'
+          ? C.verifying
           : state === 'typing'
             ? C.textDim
             : C.waiting
@@ -234,6 +236,7 @@ export function LoginScreen({
               placeholder="Password"
               placeholderTextColor={C.placeholder}
               secureTextEntry
+              {...(Platform.OS === 'web' ? { autoComplete: 'current-password' as const } : {})}
               autoCapitalize="none"
               autoCorrect={false}
               onSubmitEditing={() => void submit()}
@@ -286,7 +289,7 @@ export function LoginScreen({
           {capabilities.passwordReset === 'mail' && (
             <Text
               accessibilityRole="link"
-              style={styles.status}
+              style={[styles.status, styles.link]}
               onPress={() => {
                 const url = accountPageUrl(capabilities, 'forgot-password')
                 if (url) void Linking.openURL(url)
@@ -298,7 +301,7 @@ export function LoginScreen({
           {capabilities.selfSignUp && (
             <Text
               accessibilityRole="link"
-              style={styles.status}
+              style={[styles.status, styles.link]}
               onPress={() => {
                 const url = accountPageUrl(capabilities, 'sign-up')
                 if (url) void Linking.openURL(url)
@@ -398,6 +401,7 @@ const styles = StyleSheet.create({
     color: C.textDim,
     fontSize: font.tiny,
   },
+  link: Platform.OS === 'web' ? { ...webTarget, lineHeight: 44, color: color.accentTint } : {},
   changeServer: {
     minHeight: 44,
     justifyContent: 'center',

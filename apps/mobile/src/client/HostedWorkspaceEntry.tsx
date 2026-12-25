@@ -154,6 +154,7 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
               {entry.rows.length === 0 && <Text style={styles.body}>No workspaces yet.</Text>}
               <PressableScale
                 accessibilityRole="link"
+                hitSlop={10}
                 onPress={() => {
                   const url = new URL(entry.signInUrl)
                   url.pathname = '/account/workspaces'

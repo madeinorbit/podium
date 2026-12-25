@@ -3,8 +3,12 @@ import { ActivityIndicator, Platform, Text, View } from 'react-native'
 import { hostedBrowserSignInUrl } from '../client/hosted-browser-sign-in'
 import { hostedBuild } from '../client/hosted-build'
 import { hostedSignIn } from '../client/hosted-sign-in-runtime'
-import { color, font, radius, sans, space } from '../theme/theme'
+import { color, font, radius, sans, space, webTarget } from '../theme/theme'
 import { PressableScale } from './PressableScale'
+
+/** The website's Geist has no real semibold unless it is named. */
+const webLabel = Platform.OS === 'web' ? { ...sans(600), fontSize: font.small } : {}
+
 export function HostedSignInButton({
   server = hostedBuild.hostedOrigins.api,
   signInUrl = hostedBuild.hostedOrigins.signIn,
@@ -47,7 +51,7 @@ export function HostedSignInButton({
                 backgroundColor: color.accent,
                 opacity: busy ? 0.7 : 1,
               }
-            : { padding: space.md, borderRadius: 8, backgroundColor: color.claude }
+            : { ...webTarget, padding: space.md, borderRadius: 8, backgroundColor: color.claude }
         }
         onPress={() => {
           if (Platform.OS === 'web' && !onBegin) {
@@ -99,7 +103,7 @@ export function HostedSignInButton({
             </Text>
           </>
         ) : (
-          <Text style={{ color: color.bg }}>{label}</Text>
+          <Text style={{ ...webLabel, color: color.bg }}>{label}</Text>
         )}
       </PressableScale>
       {status ? (

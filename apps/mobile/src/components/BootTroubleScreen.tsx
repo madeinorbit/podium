@@ -4,7 +4,7 @@ import { httpsRequiredRefusal } from '@podium/protocol'
 import { Linking, Platform, StyleSheet, Text, View } from 'react-native'
 import type { MobileVersionNotice } from '../client/mobile-live-connection'
 import { refreshToServedBuild } from '../lib/served-build'
-import { color, font, mono, monoLabel, radius, sans, space } from '../theme/theme'
+import { color, font, mono, monoLabel, radius, sans, space, webTarget } from '../theme/theme'
 import { PressableScale } from './PressableScale'
 
 /**
@@ -142,6 +142,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   button: {
+    ...webTarget,
     marginTop: space.md,
     paddingHorizontal: space.lg,
     paddingVertical: space.sm,
