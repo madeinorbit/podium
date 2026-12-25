@@ -110,20 +110,25 @@ test('a project on two hosts lets the machine be chosen', async ({ page }) => {
   await page.getByRole('button', { name: /^Project, / }).click()
   await page.getByRole('button', { name: 'shared', exact: true }).click()
   await expect(page.getByRole('button', { name: 'Project, shared' })).toBeVisible()
+  // A menu covers the page until it has closed.
+  const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
+  await expect(cancel).toBeHidden()
+  const target = page.getByRole('button', { name: 'E2E Target', exact: true })
   // A menu lists what was known when it opened, so a host that arrives a
   // moment later needs it opened again.
-  // The test server's second machine is a stand-in, so it may be marked offline.
-  const target = page.getByRole('button', { name: /^E2E Target/ })
-  const offered = async () => (await page.getByRole('button').allInnerTexts()).join(' | ')
   await expect(async () => {
-    if (!(await target.isVisible())) {
-      const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
-      if (await cancel.isVisible()) await cancel.click()
-      await machine.click({ timeout: 2_000 })
-    }
-    await expect(target, await offered()).toBeVisible({ timeout: 2_000 })
+    await machine.click({ timeout: 2_000 })
+    if (
+      await target.click({ timeout: 2_000 }).then(
+        () => true,
+        () => false,
+      )
+    )
+      return
+    await cancel.click({ timeout: 2_000 })
+    await expect(cancel).toBeHidden()
+    throw new Error('E2E Target is not offered yet')
   }).toPass({ timeout: 30_000 })
-  await target.click()
   await expect(page.getByRole('button', { name: 'Machine, E2E Target' })).toBeVisible()
   // The pick is part of the draft.
   await page.reload({ waitUntil: 'domcontentloaded' })
