@@ -75,30 +75,32 @@ test('Expo New Work, task agent creation, and full terminal keyboard work end to
   await expect(page).toHaveURL(/\/mobile\/issue\//, { timeout: 30_000 })
   const issueId = decodeURIComponent(new URL(page.url()).pathname.split('/issue/')[1] ?? '')
   expect(issueId).not.toBe('')
+  // The harness's default parent branch is a commit of the Podium checkout. This
+  // task lives in the scratch repo, whose only branch to start from is `main`.
+  await serverCall(page, 'issues.update', { id: issueId, patch: { parentBranch: 'main' } })
   await page.getByRole('button', { name: 'Start with agent', exact: true }).click()
   await page.screenshot({ path: resolve(ARTIFACTS, 'add-agent-to-task.png'), fullPage: true })
   await page.getByRole('button', { name: 'Start agent', exact: true }).click({ timeout: 30_000 })
 
-  const sessionOfTask = async () =>
-    (
-      await serverCall<{ sessionId: string; issueId?: string; status: string }[]>(
-        page,
-        'sessions.list',
-      )
-    ).find((row) => row.issueId === issueId && row.status === 'live')?.sessionId
-  // A start that fails is told once and then gone: keep every word, so a failure
-  // here names its reason.
-  const told = new Set<string>()
-  let sessionId: string | undefined
-  for (const until = Date.now() + 45_000; !sessionId && Date.now() < until; ) {
-    for (const words of await page
-      .locator('[role=alert],[role=status],[role=dialog],[aria-live]')
-      .allInnerTexts())
-      if (words.trim()) told.add(words.trim())
-    sessionId = await sessionOfTask()
-    if (!sessionId) await page.waitForTimeout(250)
+  type TaskSession = {
+    sessionId: string
+    issueId?: string
+    status: string
+    spawnFailure?: string
   }
-  if (!sessionId) throw new Error(`The task got no agent. The app said: ${[...told].join(' | ')}`)
+  let started: TaskSession | undefined
+  await expect
+    .poll(
+      async () => {
+        const rows = await serverCall<TaskSession[]>(page, 'sessions.list')
+        started = rows.find((row) => row.issueId === issueId)
+        // A failed start names its reason here instead of timing out unexplained.
+        return started?.spawnFailure ?? started?.status
+      },
+      { timeout: 60_000 },
+    )
+    .toBe('live')
+  const sessionId = (started as TaskSession | undefined)?.sessionId ?? ''
 
   // The real harness program in a real terminal. The controls below are
   // clicked, not invoked via APIs.
