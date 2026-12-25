@@ -486,9 +486,11 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
                 ? `Not installed on ${machine?.name ?? 'this machine'}`
                 : state.state === 'offline'
                   ? `${machine?.name ?? 'This machine'} is offline`
-                  : state.state === 'unauthorized'
-                    ? 'No access to this machine'
-                    : 'Not ready on this machine',
+                  : WEB && state.state === 'reconnecting'
+                    ? `Reconnecting to ${machine?.name ?? 'this machine'}`
+                    : state.state === 'unauthorized'
+                      ? 'No access to this machine'
+                      : 'Not ready on this machine',
           }
         : {}),
       onPress: () => write({ agent: kind, model: AUTO, effort: AUTO, launchPickTouched: false }),
@@ -587,7 +589,14 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         label="Agent"
         value={shell ? 'Shell' : issueAgentLabel(agent, served)}
         agent={shell ? 'shell' : agent}
-        detail={shell ? undefined : `${modelText} · ${effortLabel(agent, draft.effort)}`}
+        // Two Autos say one thing, and at 320px they cut the agent's own name.
+        detail={
+          shell
+            ? undefined
+            : WEB && draft.model === AUTO && draft.effort === AUTO
+              ? 'Auto'
+              : `${modelText} · ${effortLabel(agent, draft.effort)}`
+        }
         items={agentItems}
         disabled={busy}
       />

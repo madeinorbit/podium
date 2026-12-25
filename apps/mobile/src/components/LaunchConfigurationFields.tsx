@@ -15,6 +15,7 @@ import {
   agentCapabilityRejection,
   isMachineOfflineForLiveTerminal,
   type MachineId,
+  machinePresence,
   machinesForRepoOrClone,
 } from '@podium/model'
 import { observer } from 'mobx-react-lite'
@@ -106,7 +107,9 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
           : isMachineOfflineForLiveTerminal(machine)
             ? `${machine.name} is offline.`
             : rejection !== undefined
-              ? `${machine.name} cannot run ${issueAgentLabel(value.agentKind, served)}.`
+              ? WEB && rejection === 'reconnecting'
+                ? `Reconnecting to ${machine.name}…`
+                : `${machine.name} cannot run ${issueAgentLabel(value.agentKind, served)}.`
               : undefined
       return {
         value: machine.id,
@@ -184,6 +187,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
     machines: machines.map((machine) => ({
       name: machine.name,
       online: !isMachineOfflineForLiveTerminal(machine),
+      reconnecting: machinePresence(machine) === 'Reconnecting',
       denied: machine.use === 'denied',
     })),
   })

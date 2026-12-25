@@ -444,7 +444,14 @@ export function ComposeBody({
         style={[styles.toolbar, { paddingBottom: keyboardLift > 0 ? 8 : Math.max(8, bottomInset) }]}
       >
         {WEB ? (
-          <Tool symbol={Files} label="Attach photos or files" onPress={onAttach} disabled={busy} />
+          <View style={styles.attach}>
+            <Tool
+              symbol={Files}
+              label="Attach photos or files"
+              onPress={onAttach}
+              disabled={busy}
+            />
+          </View>
         ) : (
           <Glass interactive style={styles.tools}>
             <Tool symbol={Photos} label="Photo library" onPress={onPhotos} disabled={busy} />
@@ -680,6 +687,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
+  // The glyph sits on the text column; its 44px target reaches past it.
+  attach: { marginLeft: -12 },
   tools: { flexDirection: 'row', borderRadius: 6 },
   tool: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   wordCount: {

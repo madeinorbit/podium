@@ -4,6 +4,8 @@ export type LaunchWayForward = 'any-machine' | 'set-up-agents'
 export interface RefusedMachine {
   name: string
   online: boolean
+  /** The link is down, so whether the machine is on is not known yet. */
+  reconnecting: boolean
   denied: boolean
 }
 
@@ -33,13 +35,22 @@ export function launchRefusal(args: {
     return {
       text: 'You do not have access to a machine with this project. Ask the owner of one for access.',
     }
-  if (allowed.every((machine) => !machine.online))
+  if (allowed.every((machine) => machine.reconnecting || !machine.online)) {
+    const waiting = allowed.filter((machine) => machine.reconnecting)
+    if (waiting.length)
+      return {
+        text:
+          waiting.length === 1
+            ? `Reconnecting to ${waiting[0]?.name}…`
+            : 'Reconnecting to the machines that have this project…',
+      }
     return {
       text:
         allowed.length === 1
           ? `${allowed[0]?.name} is offline, and no other machine has this project.`
           : 'Every machine with this project is offline.',
     }
+  }
   return {
     text: `${args.agentLabel} is not ready on a machine that has this project. Set it up, or pick another agent.`,
     action: 'set-up-agents',

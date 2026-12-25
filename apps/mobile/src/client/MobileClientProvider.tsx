@@ -99,7 +99,7 @@ export { BOOT_STALL_MS, STORE_REFRESH_NOTICE } from '@podium/client-core/replica
 
 import { setClockWakeSource } from '@podium/mobx-helpers'
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import { runInAction } from 'mobx'
+import { autorun, runInAction } from 'mobx'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Platform } from 'react-native'
 import { BootSplash } from '../components/BootSplash'
@@ -470,25 +470,28 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
       fullDevice(pool)
       published.current = true
       publishDemoSlice(replica)
-      // Online is a live reading, not a record: without it every demo machine is away.
-      runInAction(() => {
-        for (const { id, online, lastSeenAt } of DEMO_MACHINES)
-          pool.live?.applyTopic(
-            'machine.condition',
-            id,
-            knownReading(
-              {
-                online,
-                since: null,
-                lastSeenAt,
-                availability: { epoch: 'demo', server: false, daemon: online, supervisor: online },
-              },
-              Date.now(),
-            ),
-          )
-      })
     }
   }, [pool, replica])
+  // Online is a live reading, not a record. The demo has no socket, so its feed
+  // answers every machine unknown; this answers in its place, each time.
+  useEffect(() => {
+    if (!pool) return
+    return autorun(() => {
+      const live = pool.live
+      if (!live) return
+      for (const { id, online, lastSeenAt } of DEMO_MACHINES) {
+        if (live.onlineOf(id) !== undefined) continue
+        const availability = { epoch: 'demo', server: false, daemon: online, supervisor: online }
+        runInAction(() =>
+          live.applyTopic(
+            'machine.condition',
+            id,
+            knownReading({ online, since: null, lastSeenAt, availability }, Date.now()),
+          ),
+        )
+      }
+    })
+  }, [pool])
   return null
 }
 
@@ -504,7 +507,22 @@ const DEMO_SHELL: MobileShell = {
 function demoTrpc(): MobileTrpc {
   const noop = async () => {}
   return {
-    repos: { list: { query: async () => ['/home/dev/src/podium'] } },
+    repos: {
+      list: { query: async () => ['/home/dev/src/podium'] },
+      add: { mutate: noop },
+    },
+    discovery: {
+      refreshRepos: { mutate: async () => ({ diagnostics: [] }) },
+      scanMachine: {
+        mutate: async () => ({
+          diagnostics: [],
+          repos: [
+            { path: '/home/dev/src/podium', status: 'registered', alsoOn: [] },
+            { path: '/home/dev/src/marketing-site', status: 'candidate', alsoOn: [] },
+          ],
+        }),
+      },
+    },
     sessions: {
       // Every demo session is in the replica: an id that is not does not exist.
       resolve: { query: async () => ({ kind: 'absent' }) },
