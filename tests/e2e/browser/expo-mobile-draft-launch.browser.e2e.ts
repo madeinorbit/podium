@@ -77,10 +77,12 @@ test('Save to backlog files one task and opens it, with no agent', async ({ page
   await expect(page.getByRole('button', { name: 'Task title', exact: true })).toContainText(title)
   await expect(page.getByRole('button', { name: 'Start with agent', exact: true })).toBeVisible()
   await page.waitForTimeout(2_000)
-  const filed: { title: string }[] = []
+  // Two checkouts of one project list the same task, so count tasks, not rows.
+  const filed: { id: string; title: string }[] = []
   for (const repoPath of await list<string>(request, 'repos.list'))
-    filed.push(...(await list<{ title: string }>(request, 'issues.list', { repoPath })))
-  expect(filed.filter((issue) => issue.title === title)).toHaveLength(1)
+    filed.push(...(await list<{ id: string; title: string }>(request, 'issues.list', { repoPath })))
+  const ids = filed.filter((issue) => issue.title === title).map((issue) => issue.id)
+  expect(new Set(ids).size).toBe(1)
   expect(await sessionIds(request)).toEqual(before)
 })
 
