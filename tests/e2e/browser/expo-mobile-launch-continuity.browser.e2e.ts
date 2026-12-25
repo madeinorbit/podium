@@ -1,6 +1,7 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { newTaskPrompt, newTaskReady } from './_new-task'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -11,6 +12,8 @@ test.setTimeout(180_000)
 const ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD-503')
 const RELAY = process.env.PODIUM_RELAY ?? `ws://localhost:${Number(process.env.PORT ?? 8799)}`
 const DEAD_SERVER = 'ws://127.0.0.1:1'
+/** What Work says once it knows there is nothing: with and without a project. */
+const EMPTY_WORK = /^(No open tasks|No work yet)$/
 /**
  * A stand-in principal for the COLD cases only.
  *
@@ -120,20 +123,18 @@ test('a slow cold launch has one uninterrupted brand transition', async ({ page 
   /*
     The SETTLED frame, not the first one.
 
-    The first frame here is the Work silhouette, which is already captured by
-    the cold-offline case — photographing it twice produced two byte-identical
-    screenshots and no evidence of what happens next. What is worth showing is
+    The first frame here is the Work silhouette. What is worth showing is
     the other end of the transition, and it doubles as the control for the
     suppression this issue adds: the empty state must still ARRIVE once the
     replica resolves. A launch that never showed it would satisfy every
     "no empty state" assertion in this file while being plainly broken.
   */
   await expect(page.getByLabel('Loading work')).toHaveCount(0, { timeout: 30_000 })
-  await expect(page.getByText(/No work yet/)).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText(EMPTY_WORK)).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, '02-cold-settled-frame.png'), fullPage: true })
 })
 
-test('a cold offline launch paints the Work silhouette, never its empty state', async ({
+test('a cold offline launch says the server is unreachable, never that there is no work', async ({
   page,
 }) => {
   await page.route('http://127.0.0.1:1/auth/status', (route) =>
@@ -145,11 +146,15 @@ test('a cold offline launch paints the Work silhouette, never its empty state', 
   )
   await page.goto(`/mobile?server=${encodeURIComponent(DEAD_SERVER)}`)
 
-  await expect(page.getByLabel('Loading work')).toBeVisible({ timeout: 30_000 })
-  await expect(page.getByText(/No work yet/)).toHaveCount(0)
+  // This browser holds nothing of its own, so there is nothing to open (POD-7176).
+  await expect(page.getByRole('heading', { name: 'Cannot reach this Podium server' })).toBeVisible({
+    timeout: 30_000,
+  })
+  await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
+  await expect(page.getByText(EMPTY_WORK)).toHaveCount(0)
   expect(new URL(page.url()).pathname).toBe('/mobile/work')
   await page.screenshot({
-    path: resolve(ARTIFACTS, '03-cold-offline-skeleton.png'),
+    path: resolve(ARTIFACTS, '03-cold-offline.png'),
     fullPage: true,
   })
 })
@@ -168,14 +173,14 @@ function visibleText(page: Page, text: string) {
 async function createTaskAndOpenIt(page: Page): Promise<string> {
   await page.goto(`/mobile?server=${RELAY}`)
   await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({ timeout: 60_000 })
-  await page.getByRole('button', { name: 'Tasks' }).click()
-  await page.getByRole('button', { name: 'New task' }).click()
-  await expect(page.getByLabel(/^Repository /).first()).toBeVisible({ timeout: 30_000 })
+  await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
+  await page.getByRole('button', { name: 'New task', exact: true }).first().click()
+  await newTaskReady(page)
 
   const title = `Launch cache ${Date.now()}`
-  await page.getByLabel('Task title').fill(title)
-  await page.getByRole('button', { name: 'Agent will start now' }).click()
-  await page.getByRole('button', { name: 'Create task' }).click()
+  await newTaskPrompt(page).fill(title)
+  await page.getByRole('button', { name: 'Save to backlog', exact: true }).click()
+  await expect(page).toHaveURL(/\/mobile\/issue\//, { timeout: 30_000 })
   await expect(visibleText(page, title)).toBeVisible({ timeout: 30_000 })
   return title
 }
@@ -196,9 +201,8 @@ test('a warm relaunch paints cached task detail', async ({ page }) => {
  *     fails identically for an entirely different reason.
  *   - The task is created seconds earlier and arrives over the live feed, so a
  *     short persistence race is not the explanation.
- * The control is the cold-offline test above: under an unrelated principal it
- * gets booting=true and a skeleton, while this gets booting=false — so the
- * replica does resolve with data, and this row simply is not in it.
+ * The control is the cold-offline test above: a browser that holds no replica
+ * is told the server is unreachable, while this one opens what it holds.
  */
 test('an offline relaunch paints cached task detail', async ({ page }) => {
   const title = await createTaskAndOpenIt(page)

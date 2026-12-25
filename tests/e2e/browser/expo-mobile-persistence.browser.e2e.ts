@@ -45,7 +45,7 @@ test('Expo mobile replica survives reload or surfaces degraded storage', async (
     'cross-origin-embedder-policy': 'credentialless',
     'cross-origin-resource-policy': 'same-origin',
   })
-  await expect(page.getByRole('button', { name: 'Tasks', exact: true })).toBeVisible({
+  await expect(page.getByRole('tab', { name: 'Tasks', exact: true })).toBeVisible({
     timeout: 60_000,
   })
   await expect
@@ -59,7 +59,7 @@ test('Expo mobile replica survives reload or surfaces degraded storage', async (
     )
     .toEqual({ isolated: true, sharedArrayBuffer: 'function' })
 
-  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
   await page.getByRole('button', { name: 'New task', exact: true }).first().click()
   await newTaskReady(page)
 
@@ -85,14 +85,14 @@ test('Expo mobile replica survives reload or surfaces degraded storage', async (
   await context.setOffline(false)
   await expect.poll(() => issueUpdateRequests, { timeout: 30_000 }).toBeGreaterThan(0)
   await page.getByRole('button', { name: 'Back', exact: true }).click()
-  await page.getByRole('button', { name: 'Work', exact: true }).click()
+  await page.getByRole('tab', { name: 'Work', exact: true }).click()
   const taskRow = page.getByRole('button', { name: new RegExp(title) })
   await expect(taskRow).toBeVisible({ timeout: 30_000 })
 
   blockFeed = true
   await page.reload({ waitUntil: 'domcontentloaded' })
 
-  await expect(page.getByRole('button', { name: 'Work', exact: true })).toBeVisible({
+  await expect(page.getByRole('tab', { name: 'Work', exact: true })).toBeVisible({
     timeout: 60_000,
   })
   const storageNotice = page.getByText(

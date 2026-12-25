@@ -76,7 +76,7 @@ test('production pool mobile menu renames optimistically, rewinds refusal, and o
         /^Failed to load resource: the server responded with a status of 401\b/.test(
           message.text(),
         ) ||
-        (path === '/trpc/issues.update' &&
+        (path === '/trpc/sync.submit' &&
           /^Failed to load resource: the server responded with a status of 400\b/.test(
             message.text(),
           ))
@@ -118,8 +118,11 @@ test('production pool mobile menu renames optimistically, rewinds refusal, and o
       const renamed = `${title} renamed`
       const renamedLabel = `${ref} ${renamed}`
       let held: Route | undefined
-      await page.route('**/trpc/issues.update*', (route) => {
-        held = route
+      // A title is a plain field of the record: its edit goes out on sync.submit,
+      // which carries this page's other writes too.
+      await page.route('**/trpc/sync.submit*', (route) => {
+        if (held === undefined && route.request().postData()?.includes(renamed)) held = route
+        else void route.continue()
       })
       await longPress(page, cdp, label)
       await page.getByRole('button', { name: 'Rename', exact: true }).tap({ timeout: 15_000 })
@@ -187,7 +190,7 @@ test('production pool mobile menu renames optimistically, rewinds refusal, and o
           error: {
             message: 'Synthetic refusal',
             code: -32600,
-            data: { code: 'BAD_REQUEST', httpStatus: 400, path: 'issues.update' },
+            data: { code: 'BAD_REQUEST', httpStatus: 400, path: 'sync.submit' },
           },
         }),
       })
@@ -195,7 +198,7 @@ test('production pool mobile menu renames optimistically, rewinds refusal, and o
         timeout: 15_000,
       })
       await expect(page.getByRole('button', { name: renamedLabel, exact: true })).toHaveCount(0)
-      await page.unroute('**/trpc/issues.update*')
+      await page.unroute('**/trpc/sync.submit*')
       await page.getByRole('button', { name: label, exact: true }).tap()
       await expect(page).toHaveURL(/\/mobile\/mission\//)
       await expect(page.getByLabel('Mission actions', { exact: true })).toBeVisible({

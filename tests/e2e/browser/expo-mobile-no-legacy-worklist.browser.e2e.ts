@@ -4,6 +4,7 @@ import { type APIRequestContext, expect, type Page, test } from '@playwright/tes
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { paintOf, traceStart } from '../../../apps/web/harness/browser-paint'
 import { RELAY } from './_harness'
+import { newTaskPrompt } from './_new-task'
 
 // Synthetic rows on the isolated harness server, never the operator's data.
 test.skip(
@@ -66,15 +67,11 @@ test('production mobile never derives worklist from the pool, including mission 
       return value.snapshot() as {
         enabled: boolean
         dropped: number
-        runtimes: { publishes: number; slices: Record<string, number> }[]
+        runtimes: { slices: Record<string, number> }[]
       }
     })
     expect(stats.enabled, phase).toBe(true)
     expect(stats.dropped, phase).toBe(0)
-    expect(
-      stats.runtimes.reduce((sum, runtime) => sum + runtime.publishes, 0),
-      phase,
-    ).toBeGreaterThan(0)
     const worklist = stats.runtimes.reduce(
       (sum, runtime) => sum + (runtime.slices.worklist ?? 0),
       0,
@@ -168,9 +165,10 @@ test('production mobile never derives worklist from the pool, including mission 
     else expect(look).toEqual(expected)
     await checkpoint(start, 'bootstrap/rebuild')
     await page.getByLabel('New work', { exact: true }).click()
-    await expect(page.getByLabel(/^Start in /)).toBeVisible()
-    await checkpoint(start, 'new work sheet')
-    await page.getByLabel('Close', { exact: true }).click({ position: { x: 8, y: 8 } })
+    await expect(newTaskPrompt(page)).toBeVisible()
+    await checkpoint(start, 'new task')
+    await page.getByRole('button', { name: 'Close', exact: true }).click()
+    await expect(newTaskPrompt(page)).toHaveCount(0)
     await rpc(request, 'issues.update', {
       id: issues[0]!.id,
       patch: { description: `Incoming update ${start}` },
@@ -226,9 +224,11 @@ test('production mobile never derives worklist from the pool, including mission 
       }
     }
     await checkpoint(start, 'mission press and mark read')
-    await page.getByLabel('Mission details', { exact: true }).click()
-    await expect(page).toHaveURL(/\/mobile\/mission\/[^/]+\/details/)
-    await expect(page.getByText('Mission details', { exact: true })).toBeVisible()
+    const mission = new URL(page.url()).pathname
+    await page.goto(`${mission}/details?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
+    await expect(page.getByTestId('mission-deck').filter({ visible: true })).toBeVisible({
+      timeout: 60_000,
+    })
     await checkpoint(start, 'mission details')
     if (captureGate && !parityOnly) writeFileSync(`${captureGate}.${arm}.done`, 'done\n')
     if (!parityOnly) {

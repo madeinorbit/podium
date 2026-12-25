@@ -170,7 +170,9 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   await page.goto(`/mobile/mission/${issue.id}/details?server=${RELAY}`, {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.getByText('Mission details', { exact: true })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByTestId('mission-deck').filter({ visible: true })).toBeVisible({
+    timeout: 60_000,
+  })
   await expect(
     page.getByText('Phone reader retirement task', { exact: true }).first(),
   ).toBeVisible()
