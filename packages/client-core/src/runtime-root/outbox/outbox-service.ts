@@ -29,6 +29,7 @@ import type { LiveFrameQueue } from '../../live/frame-queue'
 import type { LiveStore } from '../../live/live-store'
 import type { NoticeSink } from '../../notices'
 import type { OnlineEvents, OutboxEntry } from '../../outbox'
+import { inputOnLatest } from '../../record-revisions'
 import type { Replica } from '../../replica/kernel/facade'
 import {
   type CreateEngineOutbox,
@@ -69,6 +70,11 @@ export type OutboxOutcome =
 /** A person's answers to a parked write (the recovery surface's buttons). */
 export interface OutboxRecovery {
   retry(id: MutationId, satisfaction: RetrySatisfaction): unknown
+  /** "Retry on latest": send a write that was refused because somebody else
+   *  saved first, on top of the version this device holds now. */
+  retryOnLatest(id: MutationId): Promise<void>
+  /** Send it with revised input. After a conflict that is on the latest version
+   *  too: the author was told, and rewrote it since. */
   edit(id: MutationId, input: unknown): unknown
   discard(id: MutationId): unknown
 }
@@ -165,7 +171,13 @@ export class OutboxService {
     })
     this.recovery = {
       retry: (id, satisfaction) => this.queue.retry(id, satisfaction),
-      edit: (id, input) => this.queue.edit(id, input),
+      retryOnLatest: (id) => this.retryOnLatest(id),
+      edit: (id, input) => {
+        const conflict = this.parkedAsConflict(id)
+        return conflict === undefined
+          ? this.queue.edit(id, input)
+          : this.editOnLatest(id, conflict.kind, input)
+      },
       discard: (id) => this.queue.discard(id),
     }
     // Hydrate-first, like the entity slices: the queue's constructor has
@@ -173,6 +185,28 @@ export class OutboxService {
     // the parked writes without waiting for start() or a queue notification.
     // Restored unsent writes must also be counted before sign-out is available.
     options.live.setOutbox({ pending: this.queue.size(), deadLetters: this.queue.deadLetters() })
+  }
+
+  private parkedAsConflict(id: MutationId): OutboxEntry | undefined {
+    const parked = this.queue.deadLetters().find((dead) => dead.entry.mutationId === id)
+    return parked?.reason.code === 'conflict' ? parked.entry : undefined
+  }
+
+  private async retryOnLatest(id: MutationId): Promise<void> {
+    const entry = this.parkedAsConflict(id)
+    if (entry === undefined) throw new Error('This change is no longer waiting for a retry.')
+    const latest = await inputOnLatest(entry.kind, entry.input, this.options.replica)
+    // Another revision is another input, and an id names one input (ADR 3
+    // D11.7): that is an edit, under a new id. The same input keeps its id.
+    if (latest === entry.input) {
+      await this.queue.retry(id, { expectedRevision: undefined })
+    } else {
+      await this.queue.edit(id, latest)
+    }
+  }
+
+  private async editOnLatest(id: MutationId, kind: string, input: unknown): Promise<void> {
+    await this.queue.edit(id, await inputOnLatest(kind, input, this.options.replica))
   }
 
   /** Follow the queue and the connection, and start draining. Idempotent;

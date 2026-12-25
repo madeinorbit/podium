@@ -1,15 +1,18 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { asMutationId, firstAdminMemberId } from '@podium/model'
+import { asMutationId, firstAdminMemberId, type IssueId } from '@podium/model'
 import { InMemoryOutboxStore, type OutboxRecord } from '@podium/sync/outbox'
 import { fetchRequestHandler } from '@trpc/server/adapters/fetch'
 import ts from 'typescript'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PodiumClientApi } from '../../../packages/client-core/src/api'
+import { LiveFrameQueue } from '../../../packages/client-core/src/live/frame-queue'
+import { LiveStore } from '../../../packages/client-core/src/live/live-store'
 import type { NoticeSink } from '../../../packages/client-core/src/notices'
 import { classifyRefusal } from '../../../packages/client-core/src/outbox'
 import type { Replica } from '../../../packages/client-core/src/replica/contract'
 import { openKernelEngineOutbox } from '../../../packages/client-core/src/runtime-root/outbox/kernel-outbox'
+import { OutboxService } from '../../../packages/client-core/src/runtime-root/outbox/outbox-service'
 import { SessionRegistry } from './live/relay'
 import { appRouter } from './router'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
@@ -63,11 +66,11 @@ describe('definitive issue refusals (POD-5429)', () => {
     await refuse('update', { id, patch: { title: 'refused' } }, message)
   }
 
-  async function request(command: string, input: unknown) {
+  async function request(command: string, input: unknown, router = 'issues') {
     const response = await fetchRequestHandler({
       endpoint: '/trpc',
       router: appRouter,
-      req: new Request(`http://localhost/trpc/issues.${command}`, {
+      req: new Request(`http://localhost/trpc/${router}.${command}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify(input),
@@ -454,6 +457,160 @@ describe('definitive issue refusals (POD-5429)', () => {
     } finally {
       outbox.dispose()
     }
+  })
+
+  describe('Retry on latest', () => {
+    /** The shipped outbox service over the real server, holding one record row. */
+    async function recovering(held: () => { revision?: number } | undefined) {
+      const sent: { id: string; expectedRevision?: number }[] = []
+      const api = {
+        sync: {
+          submit: {
+            mutate: async (envelope: { input: { id: string; expectedRevision?: number } }) => {
+              sent.push(envelope.input)
+              const { body } = await request('submit', envelope, 'sync')
+              if (body.error)
+                throw Object.assign(new Error(body.error.message), { data: body.error.data })
+              return body.result.data
+            },
+          },
+        },
+      } as unknown as PodiumClientApi
+      const service = new OutboxService({
+        api,
+        replica: { row: held } as unknown as Replica,
+        live: new LiveStore({ now: () => 1 }),
+        frames: new LiveFrameQueue({ enqueue: () => {}, dispose: () => {} }),
+        notices: { error: () => {}, info: () => {} } as unknown as NoticeSink,
+        connection: { onReconnected: () => () => {} },
+        networkEnabled: true,
+        isOnline: () => true,
+        createOutboxFn: await openKernelEngineOutbox({
+          store: new InMemoryOutboxStore([]),
+          principal: firstAdminMemberId(),
+          api,
+          now: () => 5_000,
+          onDegraded: (detail) => {
+            throw detail
+          },
+        }),
+      })
+      return { service, queue: service.queue, sent }
+    }
+    const parkedReasons = (queue: OutboxService['queue']) =>
+      queue.deadLetters().map((parked) => parked.reason.code)
+    const someoneElseSaves = async (id: IssueId, title: string) => {
+      await registry.issues.crud.update(registry.issues.reports.store.serverWriter, id, { title })
+      return await projection(id)
+    }
+
+    it('goes through on the current revision; a second conflict in between keeps the Retry', async () => {
+      const issue = await seed()
+      let held = await someoneElseSaves(issue.id, 'theirs')
+      const { service, queue, sent } = await recovering(() => held)
+      try {
+        await queue.enqueue('recordEdit', {
+          kind: 'issueProjection',
+          id: issue.id,
+          patch: { title: 'mine' },
+          expectedRevision: issue.revision,
+        })
+        await queue.drain()
+        expect(parkedReasons(queue)).toEqual(['conflict'])
+
+        const now = await someoneElseSaves(issue.id, 'theirs again')
+        await service.recovery.retryOnLatest(queue.deadLetters()[0]!.entry.mutationId)
+        expect(parkedReasons(queue)).toEqual(['conflict'])
+        expect((await projection(issue.id)).title).toBe('theirs again')
+
+        const second = held.revision
+        held = now
+        await service.recovery.retryOnLatest(queue.deadLetters()[0]!.entry.mutationId)
+        expect(parkedReasons(queue)).toEqual([])
+        expect((await projection(issue.id)).title).toBe('mine')
+        expect(sent.map((input) => input.expectedRevision)).toEqual([
+          issue.revision,
+          second,
+          now.revision,
+        ])
+      } finally {
+        queue.dispose()
+      }
+    })
+
+    it('a title goes without a revision when the device does not hold the task', async () => {
+      const issue = await seed()
+      await someoneElseSaves(issue.id, 'theirs')
+      const { service, queue, sent } = await recovering(() => undefined)
+      try {
+        await queue.enqueue('recordEdit', {
+          kind: 'issueProjection',
+          id: issue.id,
+          patch: { title: 'mine' },
+          expectedRevision: issue.revision,
+        })
+        await queue.drain()
+        await service.recovery.retryOnLatest(queue.deadLetters()[0]!.entry.mutationId)
+        expect(parkedReasons(queue)).toEqual([])
+        expect((await projection(issue.id)).title).toBe('mine')
+        expect(sent[1]).not.toHaveProperty('expectedRevision')
+      } finally {
+        queue.dispose()
+      }
+    })
+
+    it('a task deleted since is refused again, says so, and keeps the words and the Retry', async () => {
+      const issue = await seed()
+      await someoneElseSaves(issue.id, 'theirs')
+      const { service, queue } = await recovering(() => undefined)
+      try {
+        await queue.enqueue('recordEdit', {
+          kind: 'issueProjection',
+          id: issue.id,
+          patch: { title: 'mine' },
+          expectedRevision: issue.revision,
+        })
+        await queue.drain()
+        expect(parkedReasons(queue)).toEqual(['conflict'])
+        await registry.services.issueSessions.deleteIssue(
+          registry.issues.reports.store.serverWriter,
+          issue.id,
+        )
+        await service.recovery.retryOnLatest(queue.deadLetters()[0]!.entry.mutationId)
+        const [parked] = queue.deadLetters()
+        expect(parked?.reason).toEqual({
+          code: 'conflict',
+          message: `issue ${issue.id} is deleted and cannot be updated`,
+        })
+        expect(parked?.entry.input).toMatchObject({ patch: { title: 'mine' } })
+      } finally {
+        queue.dispose()
+      }
+    })
+
+    it('edited words go on the latest version too', async () => {
+      const issue = await seed()
+      const held = await someoneElseSaves(issue.id, 'theirs')
+      const { service, queue } = await recovering(() => held)
+      try {
+        await queue.enqueue('recordEdit', {
+          kind: 'issueProjection',
+          id: issue.id,
+          patch: { title: 'mine' },
+          expectedRevision: issue.revision,
+        })
+        await queue.drain()
+        const { entry } = queue.deadLetters()[0]!
+        await service.recovery.edit(entry.mutationId, {
+          ...(entry.input as object),
+          patch: { title: 'mine, reworded' },
+        })
+        expect(parkedReasons(queue)).toEqual([])
+        expect((await projection(issue.id)).title).toBe('mine, reworded')
+      } finally {
+        queue.dispose()
+      }
+    })
   })
 
   it('bounds refusal row reads and projection derivations at 1x and 4x', async () => {

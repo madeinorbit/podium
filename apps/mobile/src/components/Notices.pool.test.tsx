@@ -407,12 +407,12 @@ it('keeps settings and typed-answer actions on the existing owner', async () => 
 it('updates recovery and continuity through the original outbox retry, edit and discard actions', async () => {
   const enabled = await mount(),
     recovery = referenceState(enabled.runtime).recoverOutbox
-  const retry = vi.spyOn(recovery, 'retry'),
+  const retry = vi.spyOn(recovery, 'retryOnLatest'),
     edit = vi.spyOn(recovery, 'edit'),
     discard = vi.spyOn(recovery, 'discard')
   const cards = () => enabled.view.getAllByTestId('outbox-recovery-card')
   await act(async () => fireEvent.click(within(cards()[2]!).getByTestId('outbox-retry')))
-  expect(retry).toHaveBeenCalledWith(asMutationId('notice-mutation-2'), { expectedRevision: 0 })
+  expect(retry).toHaveBeenCalledWith(asMutationId('notice-mutation-2'))
   expect(cards()).toHaveLength(4)
   expect(enabled.view.getByTestId('workspace-continuity-notice').textContent).toContain(
     '1 change is queued',

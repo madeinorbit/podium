@@ -9,7 +9,13 @@ import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { autorun } from 'mobx'
 import { startScenarioEngine } from '../../shared/src/scenarios'
 
+interface SentUpdate {
+  readonly patch?: Readonly<Record<string, unknown>>
+  readonly expectedRevision?: number
+}
+
 export async function refusalFixture(scale: 1 | 4 = 1) {
+  const updates: SentUpdate[] = []
   let online = false
   let refuses = true
   const onlineListeners = new Set<() => void>()
@@ -24,7 +30,14 @@ export async function refusalFixture(scale: 1 | 4 = 1) {
       },
     },
     server: {
-      issueUpdate: async () => {
+      issueUpdate: async (input) => {
+        const sent = input as SentUpdate
+        updates.push(sent)
+        // As the real server: a revision is positive, whatever the fields need.
+        if (sent.expectedRevision !== undefined && !(sent.expectedRevision > 0))
+          throw Object.assign(new Error('expectedRevision'), {
+            data: { code: 'BAD_REQUEST', httpStatus: 400 },
+          })
         if (refuses)
           throw Object.assign(new Error('Synthetic refusal'), {
             data: { code: 'CONFLICT', httpStatus: 409 },
@@ -52,6 +65,8 @@ export async function refusalFixture(scale: 1 | 4 = 1) {
     pool,
     id,
     original,
+    /** Every update the server was sent, in order. */
+    sent: updates as readonly SentUpdate[],
     get outbox() {
       return ctx.engine.services.outbox.queue
     },

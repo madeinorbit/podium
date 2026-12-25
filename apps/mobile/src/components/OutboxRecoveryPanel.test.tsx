@@ -9,6 +9,7 @@ const mobile = vi.hoisted(() => ({
     outboxDeadLetters: unknown[]
     recoverOutbox: {
       retry: ReturnType<typeof vi.fn>
+      retryOnLatest: ReturnType<typeof vi.fn>
       edit: ReturnType<typeof vi.fn>
       discard: ReturnType<typeof vi.fn>
     }
@@ -47,7 +48,7 @@ beforeEach(() => {
   vi.mocked(Clipboard.setStringAsync).mockReset().mockResolvedValue(true)
   mobile.state = {
     outboxDeadLetters: [parked()],
-    recoverOutbox: { retry: vi.fn(), edit: vi.fn(), discard: vi.fn() },
+    recoverOutbox: { retry: vi.fn(), retryOnLatest: vi.fn(), edit: vi.fn(), discard: vi.fn() },
   }
 })
 
@@ -102,15 +103,27 @@ describe('mobile parked-write recovery', () => {
     })
   })
 
-  it('derives retry satisfaction from the shared conflict recovery plan', () => {
+  it('retries a conflict on the latest version, and never names a revision itself', () => {
     mobile.state.outboxDeadLetters = [parked('conflict')]
     render(<OutboxRecoveryPanel />)
 
     fireEvent.click(screen.getByTestId('outbox-retry'))
 
-    expect(mobile.state.recoverOutbox.retry).toHaveBeenCalledWith(asMutationId('mutation-one'), {
-      expectedRevision: 0,
-    })
+    expect(mobile.state.recoverOutbox.retryOnLatest).toHaveBeenCalledWith(
+      asMutationId('mutation-one'),
+    )
+    expect(mobile.state.recoverOutbox.retry).not.toHaveBeenCalled()
+  })
+
+  it('says so when the retry could not be queued', async () => {
+    mobile.state.outboxDeadLetters = [parked('conflict')]
+    mobile.state.recoverOutbox.retryOnLatest.mockRejectedValueOnce(new Error('storage is full'))
+    render(<OutboxRecoveryPanel />)
+
+    fireEvent.click(screen.getByTestId('outbox-retry'))
+
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('storage is full'))
+    expect(screen.getByTestId('outbox-retry')).toBeTruthy()
   })
 
   it('re-issues an aged-out change and leaves the id to the queue (POD-4762)', () => {

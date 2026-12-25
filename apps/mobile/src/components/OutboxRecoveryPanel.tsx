@@ -56,22 +56,22 @@ function DeadLetterCard({ parked }: { parked: OutboxDeadLetterEntry }) {
     setFailed(null)
   }, [authored])
 
-  const retry = () => {
+  const retry = async () => {
     try {
       switch (plan.retry) {
         case 'rights-fix':
-          recoverOutbox.retry(parked.entry.mutationId, { rightsFixed: true })
+          await recoverOutbox.retry(parked.entry.mutationId, { rightsFixed: true })
           break
         case 'rebase':
-          recoverOutbox.retry(parked.entry.mutationId, { expectedRevision: 0 })
+          await recoverOutbox.retryOnLatest(parked.entry.mutationId)
           break
         case 'confirmation':
-          recoverOutbox.retry(parked.entry.mutationId, { confirmed: true })
+          await recoverOutbox.retry(parked.entry.mutationId, { confirmed: true })
           break
         case 'reissue':
           // The queue picks the id (D11.4 as amended by POD-4762): the same one
           // while a receipt for it is still certain, a fresh one after.
-          recoverOutbox.retry(parked.entry.mutationId, { reissue: true })
+          await recoverOutbox.retry(parked.entry.mutationId, { reissue: true })
           break
         case 'never':
           return
@@ -81,14 +81,14 @@ function DeadLetterCard({ parked }: { parked: OutboxDeadLetterEntry }) {
     }
   }
 
-  const sendUpdated = () => {
+  const sendUpdated = async () => {
     try {
       const input = parked.entry.input
       const next =
         input && typeof input === 'object'
           ? { ...(input as Record<string, unknown>), ...replaceAuthoredText(input, draft) }
           : draft
-      recoverOutbox.edit(parked.entry.mutationId, next)
+      await recoverOutbox.edit(parked.entry.mutationId, next)
     } catch (cause) {
       setFailed(cause instanceof Error ? cause.message : String(cause))
     }

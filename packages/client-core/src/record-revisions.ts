@@ -22,7 +22,15 @@
  * fresh truth (ADR 3 D13.3), as any stale edit is.
  */
 
-import { isRecordOutboxKind } from './records'
+import {
+  isRecordOutboxKind,
+  loadedRecordDeclarations,
+  loadRecordDeclarations,
+  RECORD_HOMES,
+  recordDeclaration,
+  recordDeclarationsLoaded,
+} from './records'
+import type { Replica } from './replica/contract'
 
 interface Link {
   /** The revision the chained edits were made against. */
@@ -78,4 +86,61 @@ export function recordRevisionChainFor(owner: object): RecordRevisionChain {
     chains.set(owner, chain)
   }
   return chain
+}
+
+type RecordEditInput = RecordInput & {
+  readonly patch?: Readonly<Record<string, unknown>>
+  readonly unset?: readonly string[]
+}
+
+/** The revision this device holds of the record an input names, if it holds it. */
+function heldRevision(replica: Pick<Replica, 'row'>, input: RecordInput): number | undefined {
+  if (typeof input.kind !== 'string' || typeof input.id !== 'string') return undefined
+  if (!Object.hasOwn(RECORD_HOMES, input.kind)) return undefined
+  const home = RECORD_HOMES[input.kind as keyof typeof RECORD_HOMES]
+  if (home === null) return undefined
+  const row = replica.row?.(home.target, home.row(input.id)) as { revision?: unknown } | undefined
+  return typeof row?.revision === 'number' ? row.revision : undefined
+}
+
+/** Whether the server refuses this write unless it names a revision. */
+function needsRevision(kind: string, input: RecordEditInput): boolean {
+  const declaration = recordDeclaration(String(input.kind))
+  if (declaration === undefined || kind !== 'recordEdit') return true
+  const patch = input.patch ?? {}
+  return loadedRecordDeclarations().editNeedsRevision(declaration, [
+    ...Object.keys(patch).filter((name) => patch[name] !== undefined),
+    ...(input.unset ?? []),
+  ])
+}
+
+/**
+ * A REFUSED WRITE, PUT ON THE LATEST VERSION: the input to send after a
+ * `conflict`, when its author asks for the change on top of what somebody else
+ * saved first.
+ *
+ * - It named no revision: nothing to renew, the input goes as it is. A made-up
+ *   one would be refused (`Revision` is positive, and checked even on a field
+ *   that needs none).
+ * - The device holds the record: its current revision. Somebody who saves once
+ *   more before this arrives is a conflict again, and can be retried again.
+ * - The device does not hold it (not loaded, or gone): a field that needs no
+ *   revision goes without one. One that needs it goes as it was made, and the
+ *   server answers for the record: this device cannot tell the two cases apart,
+ *   and must not say so if it could (ADR 3 Amendment 1 property 15).
+ *
+ * The same object comes back when there is nothing to change.
+ */
+export async function inputOnLatest(
+  kind: string,
+  input: unknown,
+  replica: Pick<Replica, 'row'>,
+): Promise<unknown> {
+  if (!isRecordOutboxKind(kind) || typeof input !== 'object' || input === null) return input
+  const { expectedRevision: made, ...rest } = input as RecordEditInput
+  if (made === undefined) return input
+  const held = heldRevision(replica, rest)
+  if (held !== undefined) return held === made ? input : { ...rest, expectedRevision: held }
+  if (!recordDeclarationsLoaded()) await loadRecordDeclarations()
+  return needsRevision(kind, rest) ? input : rest
 }

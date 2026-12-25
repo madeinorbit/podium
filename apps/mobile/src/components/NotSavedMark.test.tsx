@@ -12,11 +12,7 @@ import { OutboxRecoveryPanel } from './OutboxRecoveryPanel'
 const state = vi.hoisted(() => ({ current: null as Awaited<ReturnType<typeof refusalFixture>> | null }))
 vi.mock('expo-clipboard', () => ({ setStringAsync: vi.fn(async () => true) }))
 vi.mock('@podium/client-core/react', () => ({
-  useOutboxRecovery: () => ({
-    retry: state.current!.outbox.retry.bind(state.current!.outbox),
-    edit: state.current!.outbox.edit.bind(state.current!.outbox),
-    discard: state.current!.outbox.discard.bind(state.current!.outbox),
-  }),
+  useOutboxRecovery: () => state.current!.ctx.engine.services.outbox.recovery,
 }))
 vi.mock('../client/mobile-pool', () => ({
   useMobilePool: () => state.current!.pool,
@@ -52,6 +48,28 @@ it('keeps refused words copyable on the phone, rolls back and marks the work row
   expect(f.outbox.deadLetters()).toHaveLength(0)
   expect(screen.getByText('phone words verbatim')).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull()
+})
+
+it('Retry on latest is taken by a server that checks the revision, also after a second conflict', async () => {
+  const f = state.current = await refusalFixture()
+  render(<OutboxRecoveryPanel />)
+  await act(async () => { f.pool.mutate('issueUpdate', { id: f.id, patch: { title: 'phone words' } }) })
+  await act(async () => { f.setOnline(true) })
+  await waitFor(() => expect(f.sent).toHaveLength(1))
+
+  // Somebody saved once more in between: refused again, and still retryable.
+  fireEvent.click(await screen.findByTestId('outbox-retry'))
+  await waitFor(() => expect(f.sent).toHaveLength(2))
+  await waitFor(() => expect(f.outbox.deadLetters()).toHaveLength(1))
+  expect(f.outbox.deadLetters()[0]!.reason.code).toBe('conflict')
+
+  f.accept()
+  fireEvent.click(await screen.findByTestId('outbox-retry'))
+  await waitFor(() => expect(f.sent).toHaveLength(3))
+  await waitFor(() => expect(f.outbox.pending()).toHaveLength(0))
+  expect(f.outbox.deadLetters()).toHaveLength(0)
+  expect(f.sent[2]).toMatchObject({ patch: { title: 'phone words' } })
+  expect(f.sent.map((input) => input.expectedRevision)).toEqual([undefined, undefined, undefined])
 })
 
 it('phone Copy keeps pool work and React commits flat at 1x and 4x', async () => {

@@ -179,7 +179,8 @@ export const recoveryPlanFor = (code: OutboxRejectionCode): RecoveryPlan => {
  */
 export type RetrySatisfaction =
   | { readonly rightsFixed: true }
-  | { readonly expectedRevision: number }
+  /** `undefined`: the input names its own revision, or its fields need none. */
+  | { readonly expectedRevision: number | undefined }
   | { readonly confirmed: true }
   | { readonly reissue: true }
 
