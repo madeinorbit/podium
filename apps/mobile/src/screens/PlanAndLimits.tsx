@@ -5,10 +5,10 @@ import {
 } from '@podium/client-core/plan-limits'
 import { useFocusEffect } from 'expo-router'
 import { useCallback, useState } from 'react'
-import { Linking, Text, View } from 'react-native'
+import { Linking, Platform, Text, View } from 'react-native'
 import { useTrpc } from '../client/hooks'
 import { InsetGroup } from '../components/InsetGroup'
-import { color, font, grid } from '../theme/theme'
+import { color, font, grid, sans } from '../theme/theme'
 
 /** Stored on open: a usage report, refreshed whenever workspace info gains focus. */
 export function PlanAndLimits() {
@@ -36,7 +36,7 @@ export function PlanAndLimits() {
   return (
     <InsetGroup style={{ marginBottom: grid(3) }}>
       <View style={{ padding: grid(4), gap: grid(2) }} testID="plan-and-limits">
-        <Text style={{ color: color.text, fontSize: font.body, fontWeight: '600' }}>
+        <Text style={{ ...sans(600), color: color.text, fontSize: font.body }}>
           Plan and limits
         </Text>
         {plan.limits.members !== undefined && (
@@ -57,7 +57,8 @@ export function PlanAndLimits() {
         {upgradeUrl && (
           <Text
             accessibilityRole="link"
-            style={{ color: color.accentText }}
+            // `accentText` is ink for a gold fill: on the website's dark card it could not be read.
+            style={{ color: Platform.OS === 'web' ? color.accentTint : color.accentText }}
             onPress={() => void Linking.openURL(upgradeUrl)}
           >
             Upgrade

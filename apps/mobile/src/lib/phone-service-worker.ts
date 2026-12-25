@@ -145,7 +145,14 @@ export function registerPhoneServiceWorker(
           updateViaCache: 'none',
         })
         .then(
-          (registration) => {
+          // A browser with workers switched off by a policy or an extension can
+          // answer nothing, although the type says it cannot.
+          (registration: ServiceWorkerRegistration | undefined) => {
+            if (!registration) {
+              swLog.info('service worker not available')
+              resolve(undefined)
+              return
+            }
             swLog.info('service worker registered', {
               scope: registration.scope,
               controlled: container.controller !== null,
@@ -233,9 +240,7 @@ export function openMovedNotice(
   const location = env?.location
   if (!location || new URL(location.href).origin !== httpOrigin) return false
   navigateOnce(() =>
-    navigatePhonePage('workspace-moved', () =>
-      location.replace(freshPhoneBuildUrl(location.href)),
-    ),
+    navigatePhonePage('workspace-moved', () => location.replace(freshPhoneBuildUrl(location.href))),
   )
   return true
 }

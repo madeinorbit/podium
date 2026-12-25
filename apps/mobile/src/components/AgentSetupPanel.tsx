@@ -8,7 +8,7 @@ import type { HarnessAction } from '@podium/protocol'
 import * as Clipboard from 'expo-clipboard'
 import { observer } from 'mobx-react-lite'
 import { type ReactNode, useState } from 'react'
-import { ActivityIndicator, Linking, StyleSheet, Switch, Text, View } from 'react-native'
+import { ActivityIndicator, Linking, StyleSheet, Text, View } from 'react-native'
 import {
   adaptiveColor,
   appearancePalette,
@@ -23,6 +23,7 @@ import {
 import { HarnessChip } from './AgentMark'
 import { BottomSheet } from './BottomSheet'
 import { PressableScale } from './PressableScale'
+import { Toggle } from './Toggle'
 
 /** Presentation shared by the connected phone sheet and its visual harness. */
 export const AgentSetupPanel = observer(function AgentSetupPanel({
@@ -463,7 +464,7 @@ const HarnessPage = observer(function HarnessPage({ detail }: { detail: AgentSet
               next === 'pause' || next === 'resume' ? (
                 <View key={next} style={[styles.row, styles.actionRow]}>
                   <Text style={[styles.rowTitle, styles.rowText]}>Pause updates</Text>
-                  <Switch
+                  <Toggle
                     accessibilityLabel="Pause updates"
                     hitSlop={8}
                     style={styles.pauseSwitch}

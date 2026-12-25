@@ -58,7 +58,11 @@ function issueDefaultAgentKind(_value: string | null | undefined): IssueAgentKin
 export function demoEnabled(): boolean {
   if (typeof window === 'undefined') return false
   try {
-    return new URLSearchParams(window.location.search).get('demo') === '1'
+    if (new URLSearchParams(window.location.search).get('demo') === '1') return true
+    // A page opened as the demo stays the demo: navigation inside the app drops
+    // the parameter, and half of a demo would then ask a server.
+    const opened = performance.getEntriesByType('navigation')[0]?.name
+    return opened !== undefined && new URL(opened).searchParams.get('demo') === '1'
   } catch {
     return false
   }
