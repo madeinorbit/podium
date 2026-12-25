@@ -596,6 +596,16 @@ if (process.env.PODIUM_E2E_HANDOFF === '1' || process.env.PODIUM_E2E_MULTI_MACHI
       { kind: 'codex', installed: true, login: { state: 'in' } },
     ],
   })
+  // A real daemon reports its checkouts unasked, and clients offer a machine for
+  // a repository only once the server has one.
+  const refused = await reportToServer(server.registry, targetId, 'repositoryCheckouts', {
+    path: E2E_TARGET_REPO,
+    kind: 'repository',
+    branch: 'main',
+    originUrl: E2E_ORIGIN,
+    worktrees: [],
+  })
+  if (refused) throw new Error(`the server refused the checkout report: ${refused}`)
 }
 
 /**

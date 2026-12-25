@@ -103,16 +103,8 @@ test('a start that fails says why on the task', async ({ page, request }) => {
   await page.screenshot({ path: test.info().outputPath('failed-start.png') })
 })
 
-test('a project on two hosts lets the machine be chosen', async ({ page, request }) => {
+test('a project on two hosts lets the machine be chosen', async ({ page }) => {
   test.skip(process.env.PODIUM_E2E_MULTI_MACHINE !== '1', 'requires PODIUM_E2E_MULTI_MACHINE=1')
-  // The test server registers the second checkout without scanning its machine,
-  // and a phone offers a machine only for a checkout the server has seen.
-  const scan = await request.post(`${HTTP}/trpc/discovery.refreshRepos?batch=1`, {
-    headers: TRPC_REQUEST_HEADERS,
-    // As the app's client sends a call that takes no input.
-    data: {},
-  })
-  expect(scan.ok(), await scan.text()).toBe(true)
   await openNewTask(page)
   const machine = page.getByRole('button', { name: /^Machine, / })
   await page.getByRole('button', { name: /^Project, / }).click()
