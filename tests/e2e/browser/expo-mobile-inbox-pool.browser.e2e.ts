@@ -75,7 +75,8 @@ test('seeded proposals, live health and addressed references survive the pool-on
       report(`console: ${message.text()}`)
   })
   page.on('request', (request) => {
-    if (/\/runtime-pool-[^/]*\.js$/.test(new URL(request.url()).pathname))
+    // The pool's own code is in the app's bundle; attaching one asks for this file.
+    if (/\/mobile-screens-[^/]*\.js$/.test(new URL(request.url()).pathname))
       poolChunks.push(request.url())
   })
 
