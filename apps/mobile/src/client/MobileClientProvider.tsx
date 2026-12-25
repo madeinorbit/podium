@@ -489,6 +489,9 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
             knownReading({ online, since: null, lastSeenAt, availability }, Date.now()),
           ),
         )
+        // Read what was just written: MobX watches a key that did not exist only
+        // for appearing, so the feed's later reset of its value went unseen.
+        live.onlineOf(id)
       }
     })
   }, [pool])
