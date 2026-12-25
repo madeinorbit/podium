@@ -486,6 +486,8 @@ function demoTrpc(): MobileTrpc {
   return {
     repos: { list: { query: async () => ['/home/dev/src/podium'] } },
     sessions: {
+      // Every demo session is in the replica: an id that is not does not exist.
+      resolve: { query: async () => ({ kind: 'absent' }) },
       transcriptRead: {
         query: async ({ sessionId }: { sessionId: SessionId }) => ({
           items: DEMO_TRANSCRIPTS[sessionId] ?? [],
