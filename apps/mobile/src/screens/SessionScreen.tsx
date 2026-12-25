@@ -464,6 +464,8 @@ const SessionChrome = observer(function SessionChrome({
     .filter(Boolean)
     .join(' · ')
   const menuTitle = sessionTitle(session)
+  const menuSubtitle =
+    credential && session.agentKind !== 'shell' ? `Login: ${credential}` : undefined
   // A headless session has no terminal (POD-7988): offering one opened a pane
   // the server refuses to attach. `unknown` keeps the action, as the desktop does.
   const hasTerminal = sessionTerminalOutlook(session) !== 'none'
@@ -472,9 +474,15 @@ const SessionChrome = observer(function SessionChrome({
       ...(hasTerminal
         ? [{ label: 'Open terminal', icon: SquareTerminal, onPress: menu.openTerminal }]
         : []),
-      { label: 'Session actions', icon: MoreVertical, items: entries, menuTitle },
+      {
+        label: 'Session actions',
+        icon: MoreVertical,
+        items: entries,
+        menuTitle,
+        ...(menuSubtitle ? { menuSubtitle } : {}),
+      },
     ],
-    [entries, hasTerminal, menu, menuTitle],
+    [entries, hasTerminal, menu, menuSubtitle, menuTitle],
   )
 
   return (
