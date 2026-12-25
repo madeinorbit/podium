@@ -161,6 +161,8 @@ test('production mobile never derives worklist from the pool, including mission 
         })),
       )
     expect(look).toHaveLength(3)
+    // A row ends its title with how old the task is, and time passes between starts.
+    for (const each of look) each.text = each.text?.replace(/^(.* [123])(?:now|\d+m)/, '$1') ?? null
     if (expected === undefined) expected = look
     else expect(look).toEqual(expected)
     await checkpoint(start, 'bootstrap/rebuild')

@@ -54,7 +54,11 @@ test('Expo session back preserves history and recovers from a direct load', asyn
 }) => {
   await page.goto('/mobile/issues?demo=1')
   await page.getByRole('button', { name: /^Task 87: OAuth refresh loop logs users out/ }).click()
+  // A task with a session opens as its mission; the title there opens the task.
+  await expect(page).toHaveURL(/\/mobile\/mission\/demo-issue-auth/)
   await page.getByRole('button', { name: 'Fix OAuth token refresh' }).click()
+  await expect(page).toHaveURL(/\/mobile\/issue\/demo-issue-auth/)
+  await page.getByRole('button', { name: /^Fix OAuth token refresh, Claude Code/ }).click()
 
   await expect(page).toHaveURL(/\/mobile\/session\/demo-auth/, { timeout: 30_000 })
 

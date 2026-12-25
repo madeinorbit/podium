@@ -103,16 +103,18 @@ test('the production phone preserves its pool screens with zero legacy derivatio
     await expect(page.getByRole('button', { name: new RegExp(`^${field}, `) })).toBeVisible()
   await save('new-task')
   await page.goto(`/mobile/issue/${issue.id}?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Phone reader retirement task', { exact: true })).toBeVisible({
-    timeout: 60_000,
-  })
-  await expect(page.getByText('Accepted phone task details.', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Task title', exact: true })).toContainText(
+    'Phone reader retirement task',
+    { timeout: 60_000 },
+  )
+  await expect(
+    page.getByText('Accepted phone task details.', { exact: true }).first(),
+  ).toBeVisible()
   await save('task-details')
   await page.getByRole('button', { name: 'More actions', exact: true }).click()
   await page.getByRole('button', { name: /^Start an agent/ }).click()
-  for (const field of ['Agent', 'Model', 'Machine'])
+  for (const field of ['Agent', 'Model', 'Effort', 'Machine'])
     await expect(page.getByRole('button', { name: new RegExp(`^${field}, `) })).toBeVisible()
-  await expect(page.getByRole('button', { name: /^Effort, / })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Start agent', exact: true })).toBeVisible()
   await save('configured-launch')
   // The start sheet belongs to a task without an agent. Add its live session
@@ -154,9 +156,15 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   await expect(inProgress).toHaveAttribute('aria-expanded', 'true')
   await save('tasks-preferences')
   await page.goto(`/mobile/screen-proposed?server=${RELAY}`, { waitUntil: 'domcontentloaded' })
-  await expect(page.getByText('Phone reader retirement proposal', { exact: true })).toBeVisible({
-    timeout: 60_000,
-  })
+  // The suites of one run share a server, so another one's proposals may come first.
+  const skip = page.getByRole('button', { name: 'Skip', exact: true })
+  const proposed = page.getByText('Phone reader retirement proposal', { exact: true })
+  await expect(skip).toBeVisible({ timeout: 60_000 })
+  for (let n = 0; n < 20 && !(await proposed.isVisible()); n++) {
+    await skip.click()
+    await page.waitForTimeout(300)
+  }
+  await expect(proposed).toBeVisible()
   await expect(page.getByText('Accepted phone proposal summary.', { exact: true })).toBeVisible()
   for (const name of ['Decline', 'Skip', 'Start'])
     await expect(page.getByRole('button', { name, exact: true })).toBeVisible()

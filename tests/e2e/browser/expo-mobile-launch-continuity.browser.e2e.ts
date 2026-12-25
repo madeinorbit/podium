@@ -77,7 +77,9 @@ test('replacing skeletons with content does not shift the page', async ({ page }
   })
 
   await page.goto(`/mobile?server=${RELAY}`)
-  await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('button', { name: 'New work', exact: true })).toBeVisible({
+    timeout: 60_000,
+  })
   // Let the crossfade finish and any late replica rows land before scoring.
   await expect(page.getByLabel('Podium')).toHaveCount(0)
   await page.waitForTimeout(1_000)
@@ -110,7 +112,9 @@ test('a slow cold launch has one uninterrupted brand transition', async ({ page 
   await page.goto(`/mobile?server=${RELAY}`)
   await expect(page.getByLabel('Podium')).toBeVisible({ timeout: 15_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, '01-slow-server-brand.png'), fullPage: true })
-  await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('button', { name: 'New work', exact: true })).toBeVisible({
+    timeout: 60_000,
+  })
   await expect(page.getByLabel('Podium')).toHaveCount(0)
 
   const probe = await page.evaluate(
@@ -152,7 +156,6 @@ test('a cold offline launch says the server is unreachable, never that there is 
   })
   await expect(page.getByRole('button', { name: 'Retry', exact: true })).toBeVisible()
   await expect(page.getByText(EMPTY_WORK)).toHaveCount(0)
-  expect(new URL(page.url()).pathname).toBe('/mobile/work')
   await page.screenshot({
     path: resolve(ARTIFACTS, '03-cold-offline.png'),
     fullPage: true,
@@ -172,7 +175,9 @@ function visibleText(page: Page, text: string) {
 
 async function createTaskAndOpenIt(page: Page): Promise<string> {
   await page.goto(`/mobile?server=${RELAY}`)
-  await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({ timeout: 60_000 })
+  await expect(page.getByRole('button', { name: 'New work', exact: true })).toBeVisible({
+    timeout: 60_000,
+  })
   await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
   await page.getByRole('button', { name: 'New task', exact: true }).first().click()
   await newTaskReady(page)

@@ -20,7 +20,8 @@ test('Expo mobile replica survives reload or surfaces degraded storage', async (
   // cut both catch-up HTTP and the live socket so the reload can only succeed from
   // the OPFS-backed replica.
   await page.route(/\/trpc(?:\/|$)/, async (route) => {
-    if (route.request().url().includes('issues.update')) issueUpdateRequests += 1
+    // The edit goes out on sync.submit, which names its command in the body.
+    if (route.request().postData()?.includes('issues.update')) issueUpdateRequests += 1
     if (!blockFeed) {
       await route.continue()
       return
