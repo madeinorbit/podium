@@ -24,6 +24,7 @@ import {
 } from 'react-native'
 import { useIssueRowActions } from '../lib/issue-row-actions'
 import { useProposalPorts } from '../lib/proposal-ports'
+import { webHitArea } from '../lib/web-hit-area'
 import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
 import { deckColor } from './deck-colors'
 import { Icon } from './Icon'
@@ -401,6 +402,7 @@ const Filters = observer(function Filters({ full }: { full: FullDeck }) {
               accessibilityLabel={`${FILTER_LABEL[filter]}, ${count}`}
               testID={`deck-filter-${filter}`}
               onPress={() => full.setFilter(filter)}
+              {...webHitArea({ top: 2, bottom: 2 })}
               style={({ pressed }) => [
                 styles.webSegment,
                 on && styles.webSegmentOn,
