@@ -34,7 +34,7 @@ test('mobile web is served through the backend with desktop escape', async ({ pa
   await page.goto('/mobile/session/podium-mobile-smoke-missing', {
     waitUntil: 'domcontentloaded',
   })
-  await expect(page.getByText('Session not found.')).toBeVisible()
+  await expect(page.getByText('Session not found')).toBeVisible()
 
   await page.goto('/mobile/session/podium-mobile-smoke-missing/terminal', {
     waitUntil: 'domcontentloaded',

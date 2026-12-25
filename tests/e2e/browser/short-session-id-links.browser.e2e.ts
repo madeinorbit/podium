@@ -106,7 +106,7 @@ test.describe('phone', () => {
   test('/mobile/session/<unknown short id> says not found', async ({ page }) => {
     await page.goto(`/mobile?server=${RELAY}`)
     await page.goto('/mobile/session/fffffff0')
-    await expect(page.getByText('Session not found.')).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText('Session not found')).toBeVisible({ timeout: 30_000 })
     await expect(page.getByText('Session not here yet.')).toHaveCount(0)
     mkdirSync(ARTIFACTS, { recursive: true })
     await page.screenshot({ path: resolve(ARTIFACTS, 'phone-short-id-not-found.png') })

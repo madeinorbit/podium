@@ -1,6 +1,6 @@
 // Opens every phone web screen of a built export in demo mode, in one browser,
 // at phone sizes, and writes a screenshot per screen plus an audit report
-// (page errors, small touch targets, unnamed controls, inputs iOS would zoom,
+// (page errors, touch targets under 44px as a finger finds them, unnamed controls, inputs iOS would zoom,
 // text past the right edge).
 //
 //   bun run --filter @podium/mobile build
@@ -114,6 +114,19 @@ function audit() {
     const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2)
     return hit !== null && el.contains(hit)
   }
+  // What a thumb gets, not what is drawn: a control may answer beyond its own box
+  // (src/lib/web-hit-area.ts), and a neighbour may take part of that back.
+  const answers = (el, x, y) => {
+    const hit = document.elementFromPoint(x, y)
+    return hit === null || el.contains(hit)
+  }
+  const tooSmall = (el, box) => {
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const wide = box.width >= 44 || (answers(el, x - 20, y) && answers(el, x + 20, y))
+    const tall = box.height >= 44 || (answers(el, x, y - 20) && answers(el, x, y + 20))
+    return !wide || !tall
+  }
   const small = []
   const unnamed = []
   const controls = 'button,a,[role=button],[role=tab],[role=switch],[role=checkbox],input,textarea'
@@ -121,14 +134,19 @@ function audit() {
     const box = el.getBoundingClientRect()
     if (box.width < 2 || box.height < 2 || !onTop(el)) continue
     if (!label(el)) unnamed.push(el.outerHTML.slice(0, 160))
-    if (box.height < 44 || box.width < 44)
+    if (tooSmall(el, box))
       small.push(`${label(el)} ${Math.round(box.width)}x${Math.round(box.height)}`)
   }
   const pastEdge = []
   for (const el of document.querySelectorAll('body *')) {
     const box = el.getBoundingClientRect()
     if (!onTop(el)) continue
-    if (el.children.length === 0 && box.width && box.left < innerWidth && box.right > innerWidth + 1)
+    if (
+      el.children.length === 0 &&
+      box.width &&
+      box.left < innerWidth &&
+      box.right > innerWidth + 1
+    )
       pastEdge.push(`${(el.textContent || el.tagName).slice(0, 50)} ${Math.round(box.right)}`)
   }
   const zoomingInputs = [...document.querySelectorAll('input,textarea')]

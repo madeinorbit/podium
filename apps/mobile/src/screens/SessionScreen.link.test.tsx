@@ -114,7 +114,7 @@ describe('a short session id in the phone route', () => {
   it('says not found for a prefix that names nothing', async () => {
     routeSessionId = 'bbbbbbbb'
     await mount(Promise.resolve({ kind: 'absent' }))
-    await screen.findByText('Session not found.')
+    await screen.findByText('Session not found')
     expect(screen.queryByText('Session not here yet.')).toBeNull()
     expect(routerReplace).not.toHaveBeenCalled()
   })
@@ -122,7 +122,7 @@ describe('a short session id in the phone route', () => {
   it('offers a way back from a link that names nothing', async () => {
     routeSessionId = 'nope'
     await mount(Promise.resolve({ kind: 'absent' }))
-    await screen.findByText('Session not found.')
+    await screen.findByText('Session not found')
     fireEvent.click(screen.getByLabelText('Go to Work'))
     expect(routerReplace).toHaveBeenCalledWith('/work')
   })

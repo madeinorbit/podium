@@ -202,7 +202,9 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    backgroundColor: alpha(color.bar, 0.6),
+    // The scrim alone must hide what scrolls below: WebKit can leave the blur
+    // out, and a row's text then ran through the labels. A hint still shows.
+    backgroundColor: alpha(color.bar, 0.93),
   },
   tab: {
     flex: 1,

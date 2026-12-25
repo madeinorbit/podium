@@ -65,8 +65,8 @@ import {
   X,
 } from '../components/icons'
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
-import { MissingRecord } from '../components/MissingRecord'
 import { PressableScale } from '../components/PressableScale'
+import { ProblemPage } from '../components/ProblemPage'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { PriorityGlyph, StageGlyph } from '../components/StageGlyph'
 import { ErrorNote, ReferenceGroup } from '../components/task-detail/chrome'
@@ -169,14 +169,20 @@ const IssueScreenBody = observer(function IssueScreenBody({
       <BootstrapCrossfade resolved={resolved} placeholder={<DetailSkeleton />}>
         {certainAbsence ? (
           WEB ? (
-            <MissingRecord
+            <ProblemPage
               title="Task not found"
-              body="It may have been deleted, or you do not have access to it."
-              action={{ label: 'Go to tasks', onPress: () => router.replace('/issues') }}
+              detail="It may have been deleted, or you do not have access to it."
+              primary={{ label: 'Go to Tasks', onPress: () => router.replace('/issues') }}
             />
           ) : (
             <EmptyState title="Task not found." fill />
           )
+        ) : unavailableOffline && WEB ? (
+          <ProblemPage
+            title="Not available offline"
+            detail="This phone has not loaded this task yet. It opens once the connection is back."
+            primary={{ label: 'Go to Tasks', onPress: () => router.replace('/issues') }}
+          />
         ) : unavailableOffline ? (
           <EmptyState
             title="Not available offline"

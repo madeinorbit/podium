@@ -38,10 +38,10 @@ import {
   SquareTerminal,
   UserPlus,
 } from '../components/icons'
-import { MissingRecord } from '../components/MissingRecord'
 import { MissionBar } from '../components/MissionBar'
 import { MissionDeck, useRevealSeat } from '../components/MissionDeck'
 import { MissionNotFound } from '../components/MissionNotFound'
+import { ProblemPage } from '../components/ProblemPage'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
 import { TaskSheet } from '../components/TaskSheet'
@@ -489,10 +489,10 @@ function MissionChat({
             topInset={headerInset + barHeight}
           />
         ) : WEB ? (
-          <MissingRecord
+          <ProblemPage
             title="No agent on this task yet"
-            body="Start one here, or open the flight deck above to see the tasks."
-            action={{ label: 'Start an agent', onPress: onStart }}
+            detail="Start one here, or open the flight deck above to see the tasks."
+            primary={{ label: 'Start an agent', onPress: onStart }}
           />
         ) : (
           <EmptyState

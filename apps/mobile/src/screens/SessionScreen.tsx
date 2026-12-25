@@ -27,7 +27,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { Platform, StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, View } from 'react-native'
 import { useScreenReadFocus } from '../client/screen-read-focus'
 import { useSessionCredentialLabel } from '../client/session-credential'
 import type { MobileTrpc } from '../client/trpc'
@@ -62,7 +62,7 @@ import {
 } from '../components/icons'
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
 import { OpenTerminalContext } from '../components/open-terminal'
-import { PressableScale } from '../components/PressableScale'
+import { ProblemPage } from '../components/ProblemPage'
 import { QuickNote, useQuickNote } from '../components/QuickNote'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
@@ -74,7 +74,6 @@ import { hasSessionBackTarget, sessionBackTarget, sessionHref } from '../lib/ses
 import { DELETE_TASK_TITLE, deleteTaskSubtitle } from '../lib/task-delete'
 import { useHeaderInset } from '../navigation/header-inset'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
-import { color, font, radius, sans, space } from '../theme/theme'
 import { sessionAbsence, sessionAbsenceShowsLoader, sessionLinkAbsence } from './session-absence'
 import { useSessionLink } from './session-link'
 
@@ -200,27 +199,30 @@ export function SessionScreen() {
       link,
       rawSessionId !== undefined && isShortSessionIdentifier(rawSessionId),
     )
+    const leave = { label: hasBackTarget ? 'Go back' : 'Go to Work', onPress: goBack }
     return (
       <Screen title="Session" onBack={goBack} safeBottom>
         <BootstrapCrossfade resolved={!booting} placeholder={<DetailSkeleton />}>
-          <EmptyState
-            title={absence.title}
-            body={absence.body}
-            icon={
-              sessionAbsenceShowsLoader(absence, spawnPending) ? (
-                <WorkingMark size={24} label="Waiting for session" />
-              ) : undefined
-            }
-          />
           {Platform.OS === 'web' && absence.state !== 'resolving' && !spawnPending ? (
-            <AbsentSessionActions
-              leaveLabel={hasBackTarget ? 'Go back' : 'Go to Work'}
-              onLeave={goBack}
-              onRetry={
-                absence.state === 'pending' && link.kind === 'unanswered' ? askAgain : undefined
+            <ProblemPage
+              // The shared copy is a sentence; a page's title takes no full stop.
+              title={absence.title.replace(/\.$/, '')}
+              detail={absence.body}
+              {...(absence.state === 'pending' && link.kind === 'unanswered'
+                ? { primary: { label: 'Try again', onPress: askAgain }, secondary: leave }
+                : { primary: leave })}
+            />
+          ) : (
+            <EmptyState
+              title={absence.title}
+              body={absence.body}
+              icon={
+                sessionAbsenceShowsLoader(absence, spawnPending) ? (
+                  <WorkingMark size={24} label="Waiting for session" />
+                ) : undefined
               }
             />
-          ) : null}
+          )}
         </BootstrapCrossfade>
       </Screen>
     )
@@ -265,52 +267,6 @@ const NOTE_LIFT = 140
 
 /** The ways on from a session that is not here (web). The header's back button
  *  is easy to miss on a page that was opened from a link. */
-function AbsentSessionActions({
-  leaveLabel,
-  onLeave,
-  onRetry,
-}: {
-  leaveLabel: string
-  onLeave: () => void
-  onRetry: (() => void) | undefined
-}) {
-  return (
-    <View style={absentStyles.actions}>
-      {onRetry ? (
-        <PressableScale
-          accessibilityRole="button"
-          accessibilityLabel="Try again"
-          onPress={onRetry}
-          style={({ pressed }) => [absentStyles.action, pressed && absentStyles.pressed]}
-        >
-          <Text style={absentStyles.label}>Try again</Text>
-        </PressableScale>
-      ) : null}
-      <PressableScale
-        accessibilityRole="button"
-        accessibilityLabel={leaveLabel}
-        onPress={onLeave}
-        style={({ pressed }) => [absentStyles.action, pressed && absentStyles.pressed]}
-      >
-        <Text style={absentStyles.label}>{leaveLabel}</Text>
-      </PressableScale>
-    </View>
-  )
-}
-
-const absentStyles = StyleSheet.create({
-  actions: { flexDirection: 'row', justifyContent: 'center', gap: space.sm, marginTop: -space.xl },
-  action: {
-    minHeight: 44,
-    justifyContent: 'center',
-    paddingHorizontal: space.lg,
-    borderRadius: radius.control,
-    backgroundColor: color.surfaceHigh,
-  },
-  pressed: { backgroundColor: color.surfacePressed },
-  label: { ...sans(600), color: color.text, fontSize: font.small },
-})
-
 /**
  * The transcript runs under the transparent navigation bar (POD-2387): the
  * Screen opts in with `underHeader`. The feed pays the measured bar height in

@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react'
 import { ScrollView, StyleSheet, Text, View } from 'react-native'
-import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
+import { color, font, gutter, leading, mono, radius, sans, space } from '../theme/theme'
 import { PressableScale } from './PressableScale'
 
 export interface ProblemAction {
@@ -9,8 +9,9 @@ export interface ProblemAction {
 }
 
 /**
- * A page that cannot show what was asked for: a crash, an unknown address. What
- * happened in one line, what to do in another, and always a way out.
+ * THE ONE PAGE that cannot show what was asked for: a crash, an unknown address,
+ * a task, mission or session that is gone or not on this phone. What happened in
+ * one line without a full stop, what it means in another, and always a way out.
  */
 export function ProblemPage({
   title,
@@ -43,6 +44,7 @@ export function ProblemPage({
       <View style={styles.actions}>
         <PressableScale
           accessibilityRole="button"
+          accessibilityLabel={primary.label}
           onPress={primary.onPress}
           style={({ pressed }) => [styles.button, styles.primary, pressed && styles.pressed]}
         >
@@ -51,6 +53,7 @@ export function ProblemPage({
         {secondary ? (
           <PressableScale
             accessibilityRole="button"
+            accessibilityLabel={secondary.label}
             onPress={secondary.onPress}
             style={({ pressed }) => [styles.button, pressed && styles.pressed]}
           >
@@ -70,12 +73,22 @@ const styles = StyleSheet.create({
     width: '100%',
     maxWidth: 440,
     alignSelf: 'center',
-    padding: 20,
+    padding: gutter,
+    paddingBottom: space.xxl * 2,
     gap: space.sm,
   },
-  title: { ...sans(600), fontSize: font.title, lineHeight: leading(font.title), color: color.text },
+  title: {
+    ...sans(600),
+    fontSize: font.title,
+    lineHeight: leading(font.title),
+    color: color.text,
+    textAlign: 'center',
+  },
   detail: {
     ...sans(400),
+    maxWidth: 320,
+    alignSelf: 'center',
+    textAlign: 'center',
     fontSize: font.small,
     lineHeight: leading(font.small, 'prose'),
     color: color.textDim,
@@ -90,7 +103,13 @@ const styles = StyleSheet.create({
     lineHeight: 16,
     color: color.textFaint,
   },
-  actions: { marginTop: space.lg, flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
+  actions: {
+    marginTop: space.lg,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'center',
+    gap: space.sm,
+  },
   button: {
     minHeight: 44,
     justifyContent: 'center',

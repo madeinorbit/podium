@@ -4,7 +4,7 @@ import { use } from 'react'
 import { Platform } from 'react-native'
 import { useIssueModel, useIssueReading } from '../client/use-issue-model'
 import { ConfiguredIssueLaunchSheet } from '../components/ConfiguredIssueLaunchSheet'
-import { MissingRecord } from '../components/MissingRecord'
+import { ProblemPage } from '../components/ProblemPage'
 import { Screen } from '../components/Screen'
 
 /** The task to launch comes from the route; the page under the sheet keeps it loaded. */
@@ -25,14 +25,14 @@ export function LaunchAgentScreen() {
   if (Platform.OS === 'web' && !issue && (reading === 'gone' || reading === 'offline'))
     return (
       <Screen title="Start agent" onBack={close}>
-        <MissingRecord
+        <ProblemPage
           title={reading === 'gone' ? 'Task not found' : 'Not available offline'}
-          body={
+          detail={
             reading === 'gone'
               ? 'It may have been deleted, or you do not have access to it.'
               : 'This phone has not loaded this task yet. It opens once the connection is back.'
           }
-          action={{ label: 'Go to tasks', onPress: () => router.replace('/issues') }}
+          primary={{ label: 'Go to Tasks', onPress: () => router.replace('/issues') }}
         />
       </Screen>
     )
