@@ -113,8 +113,9 @@ test('the production phone preserves its pool screens with zero legacy derivatio
   await save('task-details')
   await page.getByRole('button', { name: 'More actions', exact: true }).click()
   await page.getByRole('button', { name: /^Start an agent/ }).click()
-  for (const field of ['Agent', 'Model', 'Effort', 'Machine'])
+  for (const field of ['Agent', 'Model', 'Machine'])
     await expect(page.getByRole('button', { name: new RegExp(`^${field}, `) })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^Effort, / })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Start agent', exact: true })).toBeVisible()
   await save('configured-launch')
   // The start sheet belongs to a task without an agent. Add its live session

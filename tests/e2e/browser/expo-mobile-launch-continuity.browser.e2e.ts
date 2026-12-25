@@ -134,7 +134,13 @@ test('a slow cold launch has one uninterrupted brand transition', async ({ page 
     "no empty state" assertion in this file while being plainly broken.
   */
   await expect(page.getByLabel('Loading work')).toHaveCount(0, { timeout: 30_000 })
-  await expect(page.getByText(EMPTY_WORK)).toBeVisible({ timeout: 30_000 })
+  // The suites of one run share a server, so there may be a project's group instead.
+  await expect(
+    page
+      .getByText(EMPTY_WORK)
+      .or(page.getByRole('button', { name: /^New work in / }))
+      .first(),
+  ).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, '02-cold-settled-frame.png'), fullPage: true })
 })
 
