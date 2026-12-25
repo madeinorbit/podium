@@ -82,8 +82,14 @@ test('Save to backlog files one task and opens it, with no agent', async ({ page
   expect(await sessionIds(request)).toEqual(before)
 })
 
-test('a project on two hosts lets the machine be chosen', async ({ page }) => {
+test('a project on two hosts lets the machine be chosen', async ({ page, request }) => {
   test.skip(process.env.PODIUM_E2E_MULTI_MACHINE !== '1', 'requires PODIUM_E2E_MULTI_MACHINE=1')
+  // The test server registers the second checkout without scanning its machine,
+  // and a phone offers a machine only for a checkout the server has seen.
+  const scan = await request.post(`${HTTP}/trpc/discovery.refreshRepos`, {
+    headers: TRPC_REQUEST_HEADERS,
+  })
+  expect(scan.ok(), await scan.text()).toBe(true)
   await openNewTask(page)
   const machine = page.getByRole('button', { name: /^Machine, / })
   await page.getByRole('button', { name: /^Project, / }).click()
