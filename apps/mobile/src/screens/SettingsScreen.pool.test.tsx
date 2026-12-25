@@ -40,6 +40,7 @@ const seams = vi.hoisted(() => ({
   devices: [] as DeviceSignInView[],
   reloadDevices: () => {},
   readDevices: vi.fn(),
+  revoke: vi.fn(async (_origin: string, _bearer: string | null, _id: string) => {}),
 }))
 vi.mock('../client/mobile-pool', async (importOriginal) => {
   const real = await importOriginal<typeof import('../client/mobile-pool')>()
@@ -97,6 +98,7 @@ vi.mock('../client/connected-devices-api', () => ({
     seams.readDevices()
     return seams.devices
   },
+  revokeConnectedDevice: seams.revoke,
 }))
 vi.mock('../client/connected-devices', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../client/connected-devices')>()),
@@ -531,4 +533,45 @@ it('account device management omits phone pairing instructions', async () => {
   expect(current.view.container.textContent).not.toContain('Pairing')
   expect(current.view.getByText(/Manage device sign-ins in your account/)).toBeTruthy()
   expect(current.errors).toEqual([])
+})
+
+it('signs out another device from the website, after a question', async () => {
+  seams.devices = [
+    { id: 'this', deviceName: 'This iPhone', current: true },
+    { id: 'lost', deviceName: 'Lost laptop', current: false },
+  ].map((device) => ({
+    ...device,
+    kind: 'browser' as const,
+    platform: 'web' as const,
+    lastSeenAt: '2026-10-06T10:00:00Z',
+    createdAt: '2026-10-01T10:00:00Z',
+    expiresAt: '2026-11-01T10:00:00Z',
+  }))
+  const alert = vi.spyOn(Alert, 'alert').mockImplementation(() => {})
+  const current = await mount()
+  // The iOS app leaves revocation to the desktop.
+  expect(current.view.queryByLabelText('Sign out Lost laptop')).toBeNull()
+  current.view.unmount()
+  ;(Platform as { OS: string }).OS = 'web'
+  const web = await mount()
+  expect(web.view.queryByLabelText('Sign out This iPhone')).toBeNull()
+  fireEvent.click(await web.view.findByLabelText('Sign out Lost laptop'))
+  expect(seams.revoke).not.toHaveBeenCalled()
+  const press = (label: string) =>
+    alert.mock.calls
+      .at(-1)?.[2]
+      ?.find((button) => button.text === label)
+      ?.onPress?.()
+  const reads = seams.readDevices.mock.calls.length
+  await act(async () => press('Sign out'))
+  expect(seams.revoke).toHaveBeenLastCalledWith(
+    'http://offline.invalid',
+    'synthetic-credential',
+    'lost',
+  )
+  await waitFor(() => expect(seams.readDevices.mock.calls.length).toBe(reads + 1))
+  seams.revoke.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.click(web.view.getByLabelText('Sign out Lost laptop'))
+  await act(async () => press('Sign out'))
+  expect(alert.mock.calls.at(-1)?.[0]).toBe('Couldn’t sign it out')
 })
