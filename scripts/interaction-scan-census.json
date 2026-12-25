@@ -515,12 +515,12 @@
       "file": "apps/mobile/src/screens/SessionScreen.tsx",
       "holder": "SessionScreen",
       "rule": "reader-summary",
-      "tokens": "eaaed31a75bae9dc4f6605bb040e591b3027566bfdaaf41fd6d1b04cbf6dadf3",
+      "tokens": "1cc51ce8b5c747d35e2e958233ea4ccdfe64737854752cabff425d0f66f68a13",
       "gate": [],
       "origin": [
         "fc8bad0032821df15ea5e866859867225cebb48c2e46a808eeadac8449b87c61"
       ],
-      "fingerprint": "08ef866cd67c80fadd52a1386a871afc83ede1a71501665720012715b7e35f32",
+      "fingerprint": "c688fad8507bff04253b439b0a2a7d0580f9fff1ef0fc6ac6b28b31ab563a81c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -43202,6 +43202,60 @@
       "bound": "One task's own sessions, once each.",
       "reason": "Finds the newest session of the open task, to say why its start failed. Both callers pass one task's sessions.",
       "guard": "apps/mobile/src/components/task-detail/FailedStart.test.tsx covers the answer; no test counts the walk."
+    },
+    {
+      "file": "apps/mobile/app/session/[sessionId]/terminal.tsx",
+      "holder": "TerminalRoute/addressed",
+      "rule": "reader-summary",
+      "tokens": "f01a5e17614da0357218f5f44849344a2325adfa5b84bbcb97aff6e20453fc8c",
+      "gate": [],
+      "origin": [
+        "fc8bad0032821df15ea5e866859867225cebb48c2e46a808eeadac8449b87c61"
+      ],
+      "fingerprint": "46f2406a9e6e728a3b2bdd08376af2a0a16fabf7d5033c6bc7ce948638146d1d",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "A session's terminal address opens.",
+      "bound": "One identifier sent to sessions.resolve, answered with one session or none; the session itself is read by its id.",
+      "reason": "The origin is the procedure group trpc.sessions, matched by name through useSessionLink; no session collection is read.",
+      "guard": "apps/mobile/src/screens/terminal-route.test.tsx covers the answer; no test counts the reads."
+    },
+    {
+      "file": "apps/mobile/src/screens/addressed-session.tsx",
+      "holder": "useAddressedSession",
+      "rule": "reader-summary",
+      "tokens": "19d48fe62c40f4b3f476ab2ab3475e453d78552f040d55db1e91d4572ec4ffb8",
+      "gate": [],
+      "origin": [
+        "fc8bad0032821df15ea5e866859867225cebb48c2e46a808eeadac8449b87c61"
+      ],
+      "fingerprint": "bf25381db84bdda386d8fc82e59f529f30dee2483b5fe6a9bbf83c914a2bfd6e",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "A chat, terminal or shell address opens.",
+      "bound": "One identifier sent to sessions.resolve, answered with one session or none; the session itself is read by its id.",
+      "reason": "The origin is the procedure group trpc.sessions, matched by name through useSessionLink; no session collection is read.",
+      "guard": "Exact fingerprint and multiplicity only; no test names this reader."
+    },
+    {
+      "file": "apps/mobile/src/screens/ShellScreen.tsx",
+      "holder": "SessionShellScreen/SessionShellScreen/addressed",
+      "rule": "reader-summary",
+      "tokens": "4c4d5800f310d993be9f84cb437cf465ffd83fc687970cdadcbb46420a3247d2",
+      "gate": [],
+      "origin": [
+        "fc8bad0032821df15ea5e866859867225cebb48c2e46a808eeadac8449b87c61"
+      ],
+      "fingerprint": "eab19c678dadd5fabdc2d352bd4452fc5dce6dcc87c95bcf0865f0b28537d286",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "A session's shell address opens.",
+      "bound": "One identifier sent to sessions.resolve, answered with one session or none; the session itself is read by its id.",
+      "reason": "The origin is the procedure group trpc.sessions, matched by name through useSessionLink; no session collection is read.",
+      "guard": "apps/mobile/src/screens/ShellScreen.test.tsx covers the answer; no test counts the reads."
     }
   ]
 }
