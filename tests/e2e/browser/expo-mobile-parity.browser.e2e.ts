@@ -66,7 +66,7 @@ test('Expo New Work, task agent creation, and full terminal keyboard work end to
   // The Work tab's plus opens New Task. File a task without an agent there, then
   // start one from the task itself, through the sheet a person uses.
   await page.goto(`/mobile/work?server=${RELAY}&e2e=1`)
-  await page.getByRole('button', { name: 'New work' }).click({ timeout: 60_000 })
+  await page.getByRole('button', { name: 'New work', exact: true }).click({ timeout: 60_000 })
   await newTaskReady(page)
   const title = `Expo agent parity ${Date.now()}`
   await newTaskPrompt(page).fill(title)

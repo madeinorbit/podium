@@ -15,5 +15,7 @@ test('an unknown session says so and leads back to Work', async ({ page }) => {
   await expect(page.getByText('Session not found')).toBeVisible({ timeout: 60_000 })
   expect(errors).toEqual([])
   await page.getByRole('button', { name: 'Go to Work' }).click()
-  await expect(page.getByRole('button', { name: 'New work' })).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByRole('button', { name: 'New work', exact: true })).toBeVisible({
+    timeout: 30_000,
+  })
 })
