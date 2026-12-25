@@ -237,11 +237,9 @@ function machine(patch: Partial<MachineWire> = {}): MachineWire {
   } as unknown as MachineWire
 }
 const prompt = () => screen.getByRole('textbox', { name: 'Task prompt' }) as HTMLTextAreaElement
-async function ready() {
+async function ready(name = 'Start') {
   await waitFor(() =>
-    expect((screen.getByRole('button', { name: 'Start' }) as HTMLButtonElement).disabled).toBe(
-      false,
-    ),
+    expect((screen.getByRole('button', { name }) as HTMLButtonElement).disabled).toBe(false),
   )
 }
 const catalogQuery = (
@@ -860,7 +858,7 @@ describe('native New Task sheet logic', () => {
       true,
     )
     fireEvent.click(screen.getByRole('button', { name: 'Remove shot.png' }))
-    await ready()
+    await ready('Open shell')
     expect(prompt().value).toBe('Keep the attached file')
   })
 
