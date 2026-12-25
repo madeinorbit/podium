@@ -164,7 +164,8 @@ describe('task page keyboard avoidance', () => {
     const cost = screen.getByTestId('issue-cost')
     const activity = screen.getByTestId('issue-activity-fold')
     expect(
-      cost.compareDocumentPosition(description) & Node.DOCUMENT_POSITION_FOLLOWING,
+      // The phone web ends on cost: a decision and the text come before it.
+      description.compareDocumentPosition(cost) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy()
     expect(
       description.compareDocumentPosition(activity) & Node.DOCUMENT_POSITION_FOLLOWING,

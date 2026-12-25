@@ -1118,7 +1118,7 @@ describe('native New Task sheet logic', () => {
     expect(
       (screen.getByRole('button', { name: 'Save to backlog' }) as HTMLButtonElement).disabled,
     ).toBe(true)
-    expect(screen.getByText('Attachments go with Start')).toBeTruthy()
+    expect(screen.getByText(/^Files go to the agent when you start/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Start' }))
     await waitFor(() => expect(create.mock.calls[0]?.[0]).toMatchObject({ attachments: [ref] }))
   })

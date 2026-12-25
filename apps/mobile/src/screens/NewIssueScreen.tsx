@@ -657,6 +657,11 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         error={draft.launchError || error}
         attachments={attachments.attachments}
         onRemoveAttachment={attachments.remove}
+        filesHint={
+          WEB && status.saveReason
+            ? 'Files go to the agent when you start. A task saved to the backlog cannot carry them.'
+            : undefined
+        }
         bottomInset={insets.bottom}
         topInset={Platform.OS === 'ios' ? headerHeight : 0}
         keyboardLift={keyboardLift}
