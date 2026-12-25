@@ -50,14 +50,16 @@ import {
   sandboxedArtifactHtml,
 } from '../lib/issue-artifacts'
 import { discardPdfCache, type PdfCacheFile, writePdfCache } from '../lib/pdf-cache'
+import { shareFile } from '../lib/share-file'
 import { useDismissOnRootLeave } from '../navigation/use-dismiss-on-root-leave'
 import { color, font, leading, mono, sans, space, spring } from '../theme/theme'
 import { ActivityModal as Modal } from './ActivityModal'
 import { ArtifactVideo } from './ArtifactVideo'
 import { Glass } from './Glass'
 import { Icon } from './Icon'
-import { type AppIcon, X } from './icons'
+import { type AppIcon, ChevronLeft, ChevronRight, X } from './icons'
 import { PressableScale } from './PressableScale'
+import { QuickNote, useQuickNote } from './QuickNote'
 import { RichMarkdown } from './RichMarkdown'
 import { ZoomableImage } from './ZoomableImage'
 
@@ -252,8 +254,39 @@ function ViewerPages({
     }
   }
 
+  const { bearer } = useServerProfile()
+  const { note, show: showNote } = useQuickNote()
+  // Kept per page: Safari can ask for a second tap before it opens the sheet.
+  const fetched = useRef<{ url: string; file: File } | null>(null)
+  const shareOnWeb = async (url: string) => {
+    try {
+      if (fetched.current?.url !== url) {
+        const response = await fetchAuthenticatedAsset(url, bearer)
+        if (!response.ok) throw new Error(`Could not load (${response.status})`)
+        const blob = await response.blob()
+        const path = current.artifact.entry ?? current.artifact.path
+        const name = path.slice(path.lastIndexOf('/') + 1) || 'file'
+        fetched.current = { url, file: new File([blob], name, { type: blob.type }) }
+      }
+      const result = await shareFile(fetched.current.file)
+      if (result === 'tap-again') showNote('Ready. Tap Share again.')
+      else if (result === 'saved') showNote('Saved to your downloads.')
+    } catch (error) {
+      showNote(error instanceof Error ? error.message : 'This file could not be loaded.')
+    }
+  }
+  const goTo = (at: number) => {
+    pager.current?.scrollTo({ x: at * width, animated: false })
+    setPage(at)
+    setZoomed(false)
+  }
+
   const share = () => {
     if (!current.url) return
+    if (Platform.OS === 'web') {
+      void shareOnWeb(current.url)
+      return
+    }
     void Share.share({ url: current.url, message: current.url, title: label }).catch(() => {})
   }
 
@@ -285,7 +318,24 @@ function ViewerPages({
                 </Text>
               ) : null}
             </View>
-            {Platform.OS !== 'web' && current.url ? (
+            {/* A page or a PDF takes the swipe itself, so the web needs buttons. */}
+            {Platform.OS === 'web' && many ? (
+              <>
+                <BarCap
+                  label="Previous artifact"
+                  icon={ChevronLeft}
+                  disabled={page === 0}
+                  onPress={() => goTo(page - 1)}
+                />
+                <BarCap
+                  label="Next artifact"
+                  icon={ChevronRight}
+                  disabled={page === items.length - 1}
+                  onPress={() => goTo(page + 1)}
+                />
+              </>
+            ) : null}
+            {current.url ? (
               <BarCap label="Share artifact" icon={ShareIcon} onPress={share} />
             ) : null}
           </Animated.View>
@@ -328,6 +378,7 @@ function ViewerPages({
           ) : (
             <View style={{ height: insets.bottom + space.sm }} />
           )}
+          <QuickNote note={note} lift={insets.bottom + space.xxl} />
         </Animated.View>
       </GestureDetector>
     </GestureHandlerRootView>
@@ -339,13 +390,24 @@ function ViewerPages({
  * system bar-button shape on the shared Glass piece, since the viewer has no
  * navigation bar to host native ones.
  */
-function BarCap({ label, icon, onPress }: { label: string; icon: AppIcon; onPress: () => void }) {
+function BarCap({
+  label,
+  icon,
+  onPress,
+  disabled = false,
+}: {
+  label: string
+  icon: AppIcon
+  onPress: () => void
+  disabled?: boolean
+}) {
   return (
     <PressableScale
       accessibilityRole="button"
       accessibilityLabel={label}
       onPress={onPress}
-      style={styles.cap}
+      disabled={disabled}
+      style={[styles.cap, disabled && styles.capOff]}
     >
       <Glass interactive tintColor={color.fill} style={styles.capGlass}>
         <Icon as={icon} size={18} color={color.text} />
@@ -387,16 +449,26 @@ function ArtifactBody({
   if (preview === 'html' || preview === 'pdf') {
     if (preview === 'pdf' && Platform.OS === 'web') {
       // The browser's own page and PDF viewers zoom themselves.
-      return createElement('iframe', {
-        src: url,
-        title: label,
-        style: {
-          width: '100%',
-          height: '100%',
-          border: 'none',
-          backgroundColor: '#fff',
-        },
-      })
+      return (
+        <View style={styles.fill}>
+          {/* Safari on a phone draws a framed PDF as its first page only. */}
+          {/iPhone|iPod/.test(globalThis.navigator?.userAgent ?? '') ? (
+            <Text style={styles.clip}>
+              Safari may show only the first page. Share opens the whole file.
+            </Text>
+          ) : null}
+          {createElement('iframe', {
+            src: url,
+            title: label,
+            style: {
+              width: '100%',
+              height: '100%',
+              border: 'none',
+              backgroundColor: '#fff',
+            },
+          })}
+        </View>
+      )
     }
     const Pages = preview === 'pdf' ? PdfPages : HtmlWebView
     return <Pages url={url} bearer={bearer} onZoomChange={onZoomChange} onPullClose={onPullClose} />
@@ -598,6 +670,14 @@ const PdfPages = observer(function PdfPages({
   )
 })
 
+/** Bytes that are no text decode to NULs or to the replacement character. */
+export function looksBinary(text: string): boolean {
+  const start = text.slice(0, 4_096)
+  if (start.includes('\u0000')) return true
+  const broken = start.split('\ufffd').length - 1
+  return broken > start.length * 0.05
+}
+
 const FetchedText = observer(function FetchedText({
   url,
   asMarkdown,
@@ -628,6 +708,13 @@ const FetchedText = observer(function FetchedText({
 
   if (error) return <Text style={styles.note}>{error}</Text>
   if (text === undefined) return <Text style={styles.note}>Loading…</Text>
+  if (Platform.OS === 'web' && looksBinary(text)) {
+    return (
+      <Text style={styles.note}>
+        This kind of file cannot be shown here. Use Share to open or save it.
+      </Text>
+    )
+  }
   return (
     <ScrollView
       contentContainerStyle={styles.prose}
@@ -673,6 +760,7 @@ const styles = StyleSheet.create({
     // its focus ring round the close button: the white ring.
     ...(Platform.OS === 'web' ? ({ outlineStyle: 'none' } as object) : null),
   },
+  capOff: { opacity: 0.35 },
   capGlass: {
     ...StyleSheet.absoluteFill,
     borderRadius: 22,

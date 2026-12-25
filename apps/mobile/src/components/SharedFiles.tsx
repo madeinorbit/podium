@@ -10,8 +10,8 @@ import {
 import { LOADING } from '@podium/client-graph/loading'
 import type { TranscriptImage, TranscriptItem } from '@podium/model'
 import { machinePathBasename, resolveMachinePath } from '@podium/model'
-import { useEffect, useState } from 'react'
-import { Image, Linking, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Image, Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import {
   authenticatedImageSource,
   fetchAuthenticatedAsset,
@@ -28,6 +28,10 @@ import { Icon } from './Icon'
 import { ImageLightbox } from './ImageLightbox'
 import { FileText, ImageOff, X } from './icons'
 import { PressableScale } from './PressableScale'
+
+const ArtifactViewer = lazy(async () => ({
+  default: (await import('./ArtifactViewer')).ArtifactViewer,
+}))
 
 function FileChip({ label, onPress }: { label: string; onPress?: () => void }) {
   const interactive = onPress !== undefined
@@ -159,16 +163,21 @@ function SharedPath({
 
   if (!url) return <FileChip label={name} />
 
-  const open = () => {
-    if (Platform.OS === 'web') void Linking.openURL(url)
-    else setPreview(true)
-  }
-
   if (!isImagePath(path) || failed) {
     return (
       <>
-        <FileChip label={name} onPress={open} />
-        {preview ? (
+        <FileChip label={name} onPress={() => setPreview(true)} />
+        {/* In the page, never by opening the address: that leaves the installed
+            app, and its sign-in, behind. */}
+        {preview && Platform.OS === 'web' ? (
+          <Suspense fallback={null}>
+            <ArtifactViewer
+              artifact={{ path: name, addedAt: '' }}
+              url={url}
+              onClose={() => setPreview(false)}
+            />
+          </Suspense>
+        ) : preview ? (
           <SharedFileViewer
             name={name}
             url={url}
@@ -358,7 +367,7 @@ const styles = StyleSheet.create({
   files: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
   chip: {
     maxWidth: 240,
-    minHeight: 30,
+    minHeight: Platform.OS === 'web' ? 44 : 30,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
