@@ -33,28 +33,20 @@ import { useIssueCloseGuard } from '../client/use-issue-close'
 import { resolveEdgeFromPool } from '../client/use-issue-model'
 import { issueArtifactHref, issueArtifactLabel } from '../lib/issue-artifacts'
 import { alpha } from '../theme/mix'
-import {
-  color,
-  font,
-  leading,
-  mono,
-  monoLabel,
-  radius,
-  sans,
-  space,
-  tracking,
-} from '../theme/theme'
+import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
 import { ActionSheet } from './ActionSheet'
 import { AgentMark, kindTone, markSize } from './AgentMark'
 import { ArtifactViewer } from './ArtifactViewer'
 import { BodyPending } from './BodyPending'
 import { BottomSheet } from './BottomSheet'
 import { Composer } from './Composer'
+import { failureText } from './compose/failure-text'
 import { Icon } from './Icon'
 import { IdSquare } from './IdSquare'
 import { IssueCloseSheet } from './IssueCloseSheet'
 import { ChevronDown, ChevronRight } from './icons'
 import { PressableScale } from './PressableScale'
+import { RichMarkdown } from './RichMarkdown'
 import { StageGlyph } from './StageGlyph'
 
 const NO_SESSIONS: readonly never[] = []
@@ -109,11 +101,29 @@ export const TaskSheet = observer(function TaskSheet({
   const issue = typeof resolved === 'symbol' ? null : resolved
   const router = useRouter()
 
+  // The composer empties as it sends, so a comment that did not go out is kept
+  // here, with its reason and a way to send it again.
+  const [comment, setComment] = useState<
+    | { state: 'posting' | 'posted'; issueId: string }
+    | { state: 'failed'; issueId: string; body: string; why: string }
+    | null
+  >(null)
   const post = (body: string) => {
     if (!issue) return
-    void issueWrites(trpc)
-      .addComment.mutate({ id: issue.id, body })
-      .catch(() => {})
+    const issueId = issue.id
+    setComment({ state: 'posting', issueId })
+    issueWrites(trpc)
+      .addComment.mutate({ id: issueId, body })
+      .then(() => setComment({ state: 'posted', issueId }))
+      .catch((cause: unknown) =>
+        setComment({ state: 'failed', issueId, body, why: failureText(cause) }),
+      )
+  }
+  const receipt = comment && comment.issueId === issue?.id ? comment : null
+  const openPage = () => {
+    if (!issue) return
+    onClose()
+    router.push(`/issue/${encodeURIComponent(issue.id)}`)
   }
 
   /**
@@ -146,9 +156,42 @@ export const TaskSheet = observer(function TaskSheet({
           mode="detented"
           testID="task-sheet"
           head={
-            issue ? <SheetHead pool={pool} issue={issue} onOpenSession={onOpenSession} /> : null
+            issue ? (
+              <SheetHead
+                pool={pool}
+                issue={issue}
+                onOpenSession={onOpenSession}
+                onOpenPage={openPage}
+              />
+            ) : null
           }
-          footer={issue ? <Composer placeholder="Comment on this task…" onSend={post} /> : null}
+          footer={
+            issue ? (
+              <View>
+                {receipt?.state === 'failed' ? (
+                  <View style={styles.receipt}>
+                    <Text accessibilityRole="alert" style={[styles.receiptText, styles.failed]}>
+                      Comment not posted. {receipt.why}
+                    </Text>
+                    <PressableScale
+                      accessibilityRole="button"
+                      onPress={() => post(receipt.body)}
+                      style={styles.receiptAction}
+                    >
+                      <Text style={styles.link}>Try again</Text>
+                    </PressableScale>
+                  </View>
+                ) : receipt ? (
+                  <View style={styles.receipt}>
+                    <Text accessibilityLiveRegion="polite" style={styles.receiptText}>
+                      {receipt.state === 'posting' ? 'Posting…' : 'Comment posted.'}
+                    </Text>
+                  </View>
+                ) : null}
+                <Composer placeholder="Comment on this task…" onSend={post} />
+              </View>
+            ) : null
+          }
           footerRule={false}
         >
           {issue ? (
@@ -185,10 +228,13 @@ const SheetHead = observer(function SheetHead({
   pool,
   issue,
   onOpenSession,
+  onOpenPage,
 }: {
   pool?: MobxPool | null
   issue: IssueWithBodies
   onOpenSession: (session: SessionView) => void
+  /** The whole task page, where its question is answered and its fields edited. */
+  onOpenPage: () => void
 }) {
   const { update: updateIssue, close: closeIssue } = useCommands<MobileTrpc>().issues,
     { startIssueSession } = useCommands<MobileTrpc>().sessions
@@ -205,6 +251,7 @@ const SheetHead = observer(function SheetHead({
   const asking = mine.filter((session) => session.attention)
   const op = operationalState(issue, mine)
   const presence = detail?.presence
+  const question = issue.needsHuman ? issue.asked?.question?.trim() : undefined
 
   return (
     <View style={styles.head}>
@@ -223,20 +270,16 @@ const SheetHead = observer(function SheetHead({
           size={22}
         />
         <Text style={[styles.chip, styles.chipRef]}>{issueDisplayRef(issue)}</Text>
-        <Text
-          style={[
-            styles.chip,
-            {
-              borderColor: color.border,
-              color: color.textDim,
-              backgroundColor: color.elevated,
-            },
-          ]}
-        >
-          {issue.stage.replace('_', ' ')}
-        </Text>
         <View style={styles.flex} />
         <Text style={styles.chip}>P{issue.priority}</Text>
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel="Open task page"
+          onPress={onOpenPage}
+          style={({ pressed }) => [styles.open, pressed && styles.rowPressed]}
+        >
+          <Text style={styles.link}>Open</Text>
+        </PressableScale>
       </View>
 
       <Text numberOfLines={2} style={styles.title}>
@@ -251,7 +294,7 @@ const SheetHead = observer(function SheetHead({
           onPress={() => setStageOpen(true)}
         >
           <Text style={styles.stagePillText}>{issueStatusControlLabel(issue)}</Text>
-          <Icon as={ChevronDown} size={11} color={color.text} />
+          <Icon as={ChevronDown} size={16} color={color.textDim} />
         </PressableScale>
         {/* `Answer` is a ROUTE, not a second answering surface: the agent that
             stopped already has its offer card and its buttons in the transcript.
@@ -260,16 +303,19 @@ const SheetHead = observer(function SheetHead({
           <PressableScale
             style={styles.primary}
             accessibilityRole="button"
-            accessibilityLabel={asking.length > 0 ? 'Answer' : 'Run now'}
+            accessibilityLabel={asking.length > 0 || question ? 'Answer' : 'Run now'}
             onPress={() => {
               const target = asking[0]
               if (target) return onOpenSession(target)
+              if (question) return onOpenPage()
               // An `issue.begin` record (POD-6526): the session paints at once and
               // a failure is told once, on the shell's banner.
               startIssueSession({ issueId: issue.id as IssueId, mode: 'begin' })
             }}
           >
-            <Text style={styles.primaryText}>{asking.length > 0 ? 'Answer' : 'Run now'}</Text>
+            <Text style={styles.primaryText}>
+              {asking.length > 0 || question ? 'Answer' : 'Run now'}
+            </Text>
           </PressableScale>
         )}
       </View>
@@ -286,6 +332,12 @@ const SheetHead = observer(function SheetHead({
               {asking.length === 1 ? 'is' : 'are'} asking.
             </Text>{' '}
             {asking[0]?.offer?.message?.trim() || 'Open the transcript to answer.'}
+          </Text>
+        </View>
+      ) : question ? (
+        <View style={styles.asking}>
+          <Text style={styles.askingText} numberOfLines={3}>
+            {question}
           </Text>
         </View>
       ) : op.state === 'waiting' ? (
@@ -377,7 +429,9 @@ const SheetBody = observer(function SheetBody({
       {description === LOADING ? (
         <BodyPending label="Description" unavailable={issue.descriptionUnavailable} />
       ) : description.trim() ? (
-        <Text style={styles.prose}>{description}</Text>
+        <View style={styles.prose}>
+          <RichMarkdown text={description} />
+        </View>
       ) : null}
 
       <Part
@@ -424,9 +478,9 @@ const SheetBody = observer(function SheetBody({
         </Part>
       ) : null}
       {typeof children === 'symbol' ? (
-        <BodyPending label="Subtasks" unavailable={detail?.childrenUnavailable} />
+        <BodyPending label="Sub-tasks" unavailable={detail?.childrenUnavailable} />
       ) : children.length > 0 ? (
-        <Part title="Subtasks" meta={subtaskMeta(issue)}>
+        <Part title="Sub-tasks" meta={subtaskMeta(issue)}>
           {children.map((child) => (
             <SheetChildRow key={child.id} child={child} onOpenIssue={onOpenIssue} />
           ))}
@@ -436,7 +490,7 @@ const SheetBody = observer(function SheetBody({
       {typeof mine === 'symbol' ? (
         <BodyPending label="Agents and sessions" unavailable={detail?.sessionsUnavailable} />
       ) : mine.length > 0 ? (
-        <Part title="Agents & sessions" meta={String(mine.length)}>
+        <Part title="Agents and sessions" meta={String(mine.length)}>
           {mine.map((session) => (
             <SheetSessionRow
               key={session.sessionId}
@@ -447,10 +501,10 @@ const SheetBody = observer(function SheetBody({
         </Part>
       ) : null}
 
-      <SheetRelations issue={issue} pool={pool ?? null} />
+      <SheetRelations issue={issue} pool={pool ?? null} onOpenIssue={onOpenIssue} />
 
       {issue.branch ? (
-        <Part title="Branch & worktree">
+        <Part title="Branch and worktree">
           <Text style={styles.branch}>{issue.branch}</Text>
           <Text style={styles.gitLine}>
             {git?.ahead ? `↑${git.ahead} · ` : ''}
@@ -468,16 +522,18 @@ const SheetBody = observer(function SheetBody({
 const SheetRelations = observer(function SheetRelations({
   issue,
   pool,
+  onOpenIssue,
 }: {
   issue: IssueWithBodies
   pool: MobxPool | null
+  onOpenIssue: (issue: IssueWithBodies) => void
 }) {
   const relations = (issue as PageIssue).relationGroups
   if (relations === LOADING) return <BodyPending label="Relations" />
   return relations.length > 0 ? (
     <Part title="Relations" meta={String(relations.length)}>
       {relations.map((rel) => (
-        <SheetRelationRow key={rel.section} rel={rel} pool={pool} />
+        <SheetRelationRow key={rel.section} rel={rel} pool={pool} onOpenIssue={onOpenIssue} />
       ))}
     </Part>
   ) : null
@@ -495,8 +551,9 @@ function Part({
   return (
     <View style={styles.part}>
       <View style={styles.partHdr}>
-        <Text style={styles.partTitle}>{title}</Text>
-        <View style={styles.rule} />
+        <Text style={styles.partTitle} accessibilityRole="header">
+          {title}
+        </Text>
         {meta ? <Text style={styles.partMeta}>{meta}</Text> : null}
       </View>
       {children}
@@ -557,40 +614,51 @@ const SheetSessionRow = observer(function SheetSessionRow({
 const SheetRelationRow = observer(function SheetRelationRow({
   rel,
   pool,
+  onOpenIssue,
 }: {
+  onOpenIssue: (issue: IssueWithBodies) => void
   rel: Exclude<PageIssue['relationGroups'], typeof LOADING>[number]
   pool: MobxPool | null
 }) {
-  return (
-    <View style={styles.row}>
-      <Text style={styles.rowRef}>{rel.section}</Text>
-      <Text numberOfLines={1} style={styles.rowTitle}>
-        {rel.entries
-          .map((entry) => {
-            const edge = resolveEdgeFromPool(pool, entry.id)
-            const target = edge.render === 'issue' ? edge.resolution.value : undefined
-            return target
-              ? issueDisplayRef(target)
-              : edge.render === 'opaque'
-                ? 'Private task'
-                : entry.id.slice(0, 8)
-          })
-          .join(', ')}
-      </Text>
-    </View>
-  )
+  return rel.entries.map((entry) => {
+    const edge = resolveEdgeFromPool(pool, entry.id)
+    const target = edge.render === 'issue' ? edge.resolution.value : undefined
+    return (
+      <PressableScale
+        key={`${entry.type}:${entry.id}`}
+        accessibilityRole={target ? 'button' : undefined}
+        accessibilityLabel={
+          target ? `${rel.section}: ${issueDisplayRef(target)} ${target.title}` : undefined
+        }
+        disabled={!target}
+        onPress={target ? () => onOpenIssue(target as PageIssue) : undefined}
+        scaleTo={0.99}
+        style={({ pressed }) => [styles.row, pressed && styles.rowPressed]}
+      >
+        <Text style={styles.relation}>{rel.section}</Text>
+        <Text numberOfLines={1} style={styles.rowTitle}>
+          {target
+            ? `${issueDisplayRef(target)} ${target.title}`
+            : edge.render === 'opaque'
+              ? 'A task you cannot see'
+              : 'Loading…'}
+        </Text>
+        {target ? <Icon as={ChevronRight} size={16} color={color.textFaint} /> : null}
+      </PressableScale>
+    )
+  })
 })
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
 
   head: {
-    paddingHorizontal: 18,
+    paddingHorizontal: 20,
     paddingBottom: space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: alpha(color.border, 0.7),
   },
-  identRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: 8 },
+  identRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: 4 },
   chip: {
     ...mono(400),
     fontSize: font.micro,
@@ -616,20 +684,20 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    minHeight: 36,
-    paddingHorizontal: 11,
-    borderRadius: radius.md,
+    minHeight: 44,
+    paddingHorizontal: space.md,
+    borderRadius: radius.control,
     backgroundColor: color.surface,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.border,
   },
-  stagePillText: { ...sans(500), fontSize: font.tiny, color: color.text },
+  stagePillText: { ...sans(600), fontSize: font.small, color: color.text },
   primary: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    minHeight: 36,
-    borderRadius: radius.md,
+    minHeight: 44,
+    borderRadius: radius.control,
     backgroundColor: color.accent,
   },
   primaryText: { ...sans(600), fontSize: font.small, color: color.onAccent },
@@ -644,26 +712,23 @@ const styles = StyleSheet.create({
   askingText: { ...sans(400), fontSize: font.tiny, lineHeight: 18, color: color.accentTint },
   askingLead: { ...sans(600), color: color.accentTint },
   blocked: { backgroundColor: color.dangerSoft, borderColor: alpha(color.danger, 0.4) },
-  blockedText: { color: '#f0a0a6' },
+  blockedText: { color: color.dangerText },
   presence: { ...mono(400), fontSize: font.micro, color: color.textMicro, marginTop: 10 },
 
-  body: { paddingHorizontal: 18, paddingTop: space.md },
-  prose: {
+  body: { paddingHorizontal: 20, paddingTop: space.md },
+  prose: { marginBottom: 20 },
+  proseTight: {
     ...sans(400),
     fontSize: font.small,
-    lineHeight: leading(15, 'prose'),
-    letterSpacing: tracking[15],
-    color: color.textDim,
-    marginBottom: 18,
+    lineHeight: leading(font.small, 'prose'),
+    color: color.body,
   },
-  proseTight: { ...sans(400), fontSize: font.tiny, lineHeight: 19, color: alpha(color.body, 0.85) },
-  proseEmpty: { color: color.textFaint, fontStyle: 'italic' },
+  proseEmpty: { color: color.textFaint },
 
   part: { marginBottom: 20 },
   partHdr: { flexDirection: 'row', alignItems: 'center', gap: 9, marginBottom: space.sm },
-  partTitle: { ...monoLabel(font.micro), color: color.label },
+  partTitle: { ...sans(600), color: color.textDim, fontSize: font.tiny },
   partMeta: { ...mono(400), fontSize: font.micro, color: color.textMicro },
-  rule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: color.hairline },
 
   row: {
     flexDirection: 'row',
@@ -676,7 +741,26 @@ const styles = StyleSheet.create({
   },
   rowPressed: { backgroundColor: color.surfacePressed },
   rowRef: { ...mono(400), fontSize: font.micro, color: color.textMicro, minWidth: 52 },
-  rowTitle: { ...sans(400), flex: 1, fontSize: font.tiny, color: color.body },
+  rowTitle: { ...sans(400), flex: 1, fontSize: font.small, color: color.text },
+  relation: { ...sans(400), fontSize: font.tiny, color: color.textDim },
+  open: { minHeight: 44, minWidth: 44, alignItems: 'flex-end', justifyContent: 'center' },
+  link: { ...sans(600), fontSize: font.small, color: color.accentTint },
+  receipt: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+    paddingHorizontal: 20,
+    paddingTop: space.xs,
+  },
+  receiptText: {
+    ...sans(400),
+    flex: 1,
+    color: color.textDim,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+  },
+  failed: { color: color.dangerText },
+  receiptAction: { minHeight: 44, justifyContent: 'center' },
   rowStamp: { ...mono(400), fontSize: font.micro, color: color.textMicro },
   kind: {
     width: SESSION_CHIP,

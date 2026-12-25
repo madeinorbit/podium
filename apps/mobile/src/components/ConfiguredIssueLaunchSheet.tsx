@@ -4,7 +4,8 @@ import type { IssueId } from '@podium/model'
 import { issueDisplayRef } from '@podium/protocol'
 import { observer } from 'mobx-react-lite'
 import { useMemo, useRef, useState } from 'react'
-import { ScrollView, StyleSheet, Text } from 'react-native'
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useTrpc } from '../client/hooks'
 import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
@@ -12,8 +13,11 @@ import { IssueLaunchForm } from '../lib/issue-launch-draft'
 import { type LaunchPlan, launchPlanCanSubmit } from '../lib/launch-configuration'
 import { color } from '../theme/theme'
 import { FormSheetHeader } from './compose/FormSheetHeader'
+import { failureText } from './compose/failure-text'
 import { insetRow } from './InsetGroup'
 import { LaunchConfigurationFields } from './LaunchConfigurationFields'
+
+const WEB = Platform.OS === 'web'
 
 /**
  * Start an agent on an existing task: the contents of the `launch/[issueId]`
@@ -73,15 +77,16 @@ const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSh
       onClose()
       onStarted?.()
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : String(cause))
+      setError(WEB ? failureText(cause) : cause instanceof Error ? cause.message : String(cause))
       setBusy(false)
     }
   }
 
-  return (
+  const insets = useSafeAreaInsets()
+  const content = (
     <>
       <FormSheetHeader
-        title="Start Agent"
+        title={WEB ? 'Start agent' : 'Start Agent'}
         confirmLabel="Start"
         confirmAccessibilityLabel="Start agent"
         busyLabel="Starting…"
@@ -110,11 +115,20 @@ const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSh
         ) : null}
         {error ? (
           <Text accessibilityLiveRegion="assertive" style={insetRow.footerError}>
+            {WEB ? 'Not started. ' : ''}
             {error}
           </Text>
         ) : null}
       </ScrollView>
     </>
+  )
+  // UIKit hosts the iOS sheet; the web route is a whole page, notch included.
+  return WEB ? (
+    <View style={[styles.page, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
+      {content}
+    </View>
+  ) : (
+    content
   )
 })
 
@@ -122,5 +136,6 @@ const styles = StyleSheet.create({
   // A direct ScrollView lets screens constrain the viewport to the large
   // detent when Dynamic Type makes the fitted content taller than the screen.
   scroll: { flexGrow: 0, backgroundColor: color.groupedBg },
-  body: { paddingHorizontal: 16, paddingBottom: 8 },
+  body: { paddingHorizontal: WEB ? 20 : 16, paddingBottom: 8 },
+  page: { flex: 1, minHeight: 0, backgroundColor: color.groupedBg },
 })

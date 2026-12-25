@@ -22,7 +22,7 @@ export const DoneToggle = observer(function DoneToggle({ full }: { full: FullDec
       style={({ pressed }) => [styles.toggle, pressed && styles.dimmed]}
     >
       <Icon as={full.showDone ? CheckCircle2 : Circle} size={17} color={deckColor.live} />
-      <Text style={styles.toggleLabel}>{full.showDone ? 'Hide Done' : 'Show Done'}</Text>
+      <Text style={styles.toggleLabel}>{full.showDone ? 'Hide done' : 'Show done'}</Text>
     </Pressable>
   )
 })
@@ -30,7 +30,8 @@ export const DoneToggle = observer(function DoneToggle({ full }: { full: FullDec
 export const DoneHidden = observer(function DoneHidden({ full }: { full: FullDeck }) {
   const done = settled(() => (full.ready ? full.phoneDoneLine : null))
   if (!done || done === LOADING) return null
-  const label = doneHiddenLabel(done)
+  // One spelling per platform: iOS lists write Title Case.
+  const label = doneHiddenLabel(done).toLowerCase()
   return (
     <DeckGroup testID="deck-done-footer">
       <Pressable

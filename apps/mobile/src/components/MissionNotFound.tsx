@@ -1,4 +1,7 @@
+import { useRouter } from 'expo-router'
+import { Platform } from 'react-native'
 import { useConnected } from '../client/hooks'
+import { MissingRecord } from './MissingRecord'
 import { EmptyState } from './ui'
 
 /**
@@ -9,6 +12,15 @@ import { EmptyState } from './ui'
  */
 export function MissionNotFound({ fill }: { fill?: boolean }) {
   const connected = useConnected()
+  const router = useRouter()
+  if (connected && Platform.OS === 'web')
+    return (
+      <MissingRecord
+        title="Mission not found"
+        body="It may have been deleted, or you do not have access to it."
+        action={{ label: 'Go to work', onPress: () => router.replace('/work') }}
+      />
+    )
   return connected ? (
     <EmptyState fill={fill} title="Mission not found." />
   ) : (

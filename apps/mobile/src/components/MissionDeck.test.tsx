@@ -212,11 +212,11 @@ describe('MissionDeck', () => {
     expect(done.getAttribute('aria-label')).toBe('Done tasks, 0')
     // Shown by default (desktop): the label names what a tap does.
     expect(done.getAttribute('aria-checked')).toBe('true')
-    expect(done.textContent).toBe('Hide Done')
+    expect(done.textContent).toBe('Hide done')
     await act(async () => fireEvent.click(done))
     expect(done.getAttribute('aria-label')).toBe('Done tasks, 0')
     expect(done.getAttribute('aria-checked')).toBe('false')
-    expect(done.textContent).toBe('Show Done')
+    expect(done.textContent).toBe('Show done')
     // The selected segment's thumb is drawn inside its 44pt hit area.
     const thumb = screen.getByTestId('deck-filter-all').firstElementChild
     if (!(thumb instanceof HTMLElement)) throw new Error('Missing segment thumb')
@@ -335,7 +335,7 @@ describe('MissionDeck', () => {
     expect(buildCounter()).toContain('1/2')
     expect(screen.getByTestId('deck-filter-all').getAttribute('aria-label')).toBe('All, 3')
     expect(screen.getByTestId('deck-gauge').innerHTML).toBe(gauge)
-    expect(screen.getByText('2 Completed')).toBeTruthy()
+    expect(screen.getByText('2 completed')).toBeTruthy()
 
     await act(async () => fireEvent.click(screen.getByTestId('deck-done-hidden')))
     expect(taskLabels()).toEqual(shown)
@@ -366,7 +366,7 @@ describe('MissionDeck', () => {
       fireEvent.click(screen.getByRole('button', { name: 'Collapse Delivery' })),
     )
     await act(async () => fireEvent.click(screen.getByTestId('deck-filter-needs-you')))
-    expect(screen.getByText('1 Completed')).toBeTruthy()
+    expect(screen.getByText('1 completed')).toBeTruthy()
     await act(async () => fireEvent.click(screen.getByTestId('deck-done-hidden')))
     expect(screen.getByTestId('deck-filter-all').getAttribute('aria-selected')).toBe('true')
     expect(screen.queryByTestId('deck-done-hidden')).toBeNull()

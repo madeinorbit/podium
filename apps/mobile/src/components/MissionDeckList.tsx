@@ -1,6 +1,6 @@
-import type { ReactNode } from 'react'
+import { Children, type ReactNode } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
-import { color, space } from '../theme/theme'
+import { color, radius, space } from '../theme/theme'
 
 export function MissionDeckList({ children }: { children: ReactNode }) {
   return (
@@ -58,10 +58,11 @@ export function DeckProposals({
   header?: ReactNode
 }) {
   if (!ids.length && !header) return null
+  const rows = Children.count(children) > 0
   return (
     <View style={styles.main}>
       {header}
-      <View testID="deck-proposals" style={styles.proposals}>
+      <View testID="deck-proposals" style={rows ? styles.proposals : undefined}>
         {children}
       </View>
     </View>
@@ -69,16 +70,16 @@ export function DeckProposals({
 }
 
 const styles = StyleSheet.create({
-  content: { padding: space.lg, paddingTop: space.sm, paddingBottom: space.xxl, gap: space.md },
-  main: { gap: space.md },
+  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 48, gap: space.lg },
+  main: { gap: space.sm },
   group: {
     backgroundColor: color.groupedCard,
-    borderRadius: 8,
+    borderRadius: radius.card,
     paddingVertical: space.xs,
     overflow: 'hidden',
   },
   proposals: {
-    borderRadius: 8,
+    borderRadius: radius.card,
     backgroundColor: color.groupedCard,
     overflow: 'hidden',
   },

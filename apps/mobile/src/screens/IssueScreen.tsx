@@ -92,6 +92,7 @@ import { IssueSharedSection } from '../components/task-detail/IssueSharedSection
 import { IssueStartAction } from '../components/task-detail/IssueStartAction'
 import { IssueSubIssues, IssueSubIssuesSection } from '../components/task-detail/IssueSubIssues'
 import { PromptSheet } from '../components/task-detail/PromptSheet'
+import { ProposalDecision } from '../components/task-detail/ProposalDecision'
 import { TaskOfferSummary } from '../components/task-detail/TaskOfferSummary'
 import { ArtifactStrip, FoldedSection } from '../components/task-detail/TaskOverview'
 import { TaskSessions } from '../components/task-detail/TaskSessions'
@@ -413,6 +414,7 @@ const IssueContent = observer(function IssueContent({
     setSheet((cur) => (cur?.kind === kind ? null : cur))
   const resolveEdge = (id: string | undefined | null) => resolveEdgeFromPool(pool, id)
 
+  const proposed = WEB && issue.stage === 'proposed' && !issue.deletedAt
   // What waits on the operator: the page's banners, the open question and the
   // offer. The phone web leads with them; iOS keeps them below its session list.
   const decision = (
@@ -424,6 +426,15 @@ const IssueContent = observer(function IssueContent({
         onRestored={onBack}
         {...(WEB ? { resolveEdge, onOpenIssue: openIssue } : {})}
       />
+      {proposed ? (
+        <ProposalDecision
+          issueId={issue.id}
+          busy={busy}
+          run={run}
+          onStart={launch}
+          onDismissed={onBack}
+        />
+      ) : null}
       {issue.needsHuman ? (
         <View style={styles.question}>
           <IssueQuestionCard
@@ -459,6 +470,7 @@ const IssueContent = observer(function IssueContent({
   )
   // An empty group would still take the list's gap.
   const decisionOpen =
+    proposed ||
     issue.needsHuman ||
     !!issue.deletedAt ||
     !!issue.supersededBy ||
@@ -536,7 +548,7 @@ const IssueContent = observer(function IssueContent({
             onStatus={(child) => setSheet({ kind: 'child-status', child })}
             onAdd={() => setSheet({ kind: 'add-child' })}
           />
-          {!seatsLoading ? <IssueStartAction issue={issue} onStart={launch} /> : null}
+          {!seatsLoading && !proposed ? <IssueStartAction issue={issue} onStart={launch} /> : null}
           {WEB ? null : <IssueCost issueId={issue.id} />}
           <DetailContent bleed>
             {WEB ? null : decision}

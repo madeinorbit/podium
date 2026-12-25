@@ -19,7 +19,7 @@ import {
 } from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { useLayoutEffect, useMemo, useState } from 'react'
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import type { MobileTrpc } from '../client/trpc'
 import { useAgentSetupPicker } from '../client/use-agent-setup-picker'
 import { useLaunchInputs } from '../client/use-launch-inputs'
@@ -35,7 +35,7 @@ import {
   selectLaunchMachine,
   selectLaunchModel,
 } from '../lib/launch-configuration'
-import { color } from '../theme/theme'
+import { color, font, leading, sans } from '../theme/theme'
 import { ActionSheet } from './ActionSheet'
 import { AgentMark } from './AgentMark'
 import {
@@ -46,10 +46,13 @@ import {
 import { PhoneAgentSetupSheet } from './AgentSetupSheet'
 import type { NativePickerOption } from './action-sheet-spec'
 import { ComposeMenu } from './compose/ComposeMenu'
-import { OpensMenu } from './compose/compose-symbols'
+import { Attention, OpensMenu } from './compose/compose-symbols'
+import { launchRefusal } from './compose/launch-refusal'
 import { Icon } from './Icon'
 import { InsetGroup, insetRow } from './InsetGroup'
 import { PressableScale } from './PressableScale'
+
+const WEB = Platform.OS === 'web'
 
 type Picker = 'agent' | 'model' | 'effort' | 'machine'
 /** A picker value with the caption its native menu row shows beneath it. */
@@ -173,6 +176,17 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
     if (setupMachines.length === 1) setSetupMachineId(setupMachines[0]!.id)
     else setChooseSetupMachine(true)
   }
+  const refused = launchRefusal({
+    refusal: plan.refusal ?? '',
+    agentLabel: issueAgentLabel(effective.agentKind, served),
+    picked: value.machineId !== '',
+    anyMachineWorks: machineOptions.some((option) => option.value === '' && !option.disabled),
+    machines: machines.map((machine) => ({
+      name: machine.name,
+      online: !isMachineOfflineForLiveTerminal(machine),
+      denied: machine.use === 'denied',
+    })),
+  })
   const agentOptions: CaptionedOption[] = [
     ...(allowInheritedAgent ? [{ value: '', label: 'Auto' }] : []),
     ...agentDescriptors(served).flatMap((descriptor) => {
@@ -269,7 +283,31 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
       <InsetGroup
         header={header}
         footer={
-          plan.refusal ? (
+          plan.refusal && WEB ? (
+            <View style={styles.refusal} accessibilityLiveRegion="polite">
+              <Icon as={Attention} size={16} color={color.accentTint} />
+              <View style={styles.refusalBody}>
+                <Text style={styles.refusalText}>{refused.text}</Text>
+                {refused.action === 'any-machine' ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    onPress={() => onChange(selectLaunchMachine(value, ''))}
+                    style={({ pressed }) => [styles.refusalAction, pressed && styles.dimmed]}
+                  >
+                    <Text style={styles.refusalActionText}>Use any machine</Text>
+                  </PressableScale>
+                ) : refused.action === 'set-up-agents' && setupMachines.length ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    onPress={openSetup}
+                    style={({ pressed }) => [styles.refusalAction, pressed && styles.dimmed]}
+                  >
+                    <Text style={styles.refusalActionText}>Set up agents</Text>
+                  </PressableScale>
+                ) : null}
+              </View>
+            </View>
+          ) : plan.refusal ? (
             <Text accessibilityLiveRegion="polite" style={insetRow.footerError}>
               {plan.refusal}
             </Text>
@@ -296,7 +334,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
                   {row.valueLabel}
                 </Text>
                 <View style={inert ? styles.inertIndicator : undefined}>
-                  <Icon as={OpensMenu} size={11 * fontScale} color={color.textFaint} />
+                  <Icon as={OpensMenu} size={(WEB ? 16 : 11) * fontScale} color={color.textFaint} />
                 </View>
               </View>
             </>
@@ -388,4 +426,15 @@ const styles = StyleSheet.create({
   stackedValue: { flex: 1, textAlign: 'left' },
   inert: { color: color.textFaint },
   inertIndicator: { opacity: 0.5 },
+  refusal: { flexDirection: 'row', gap: 8, paddingTop: 12, paddingHorizontal: 12 },
+  refusalBody: { flex: 1, minWidth: 0 },
+  refusalText: {
+    ...sans(400),
+    color: color.textDim,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+  },
+  refusalAction: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
+  refusalActionText: { ...sans(600), color: color.accentTint, fontSize: font.small },
+  dimmed: { opacity: 0.6 },
 })

@@ -13,10 +13,18 @@ import { ROW_WINDOW_SIZE } from '@podium/client-graph/row-window'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { observer } from 'mobx-react-lite'
 import { Fragment, useCallback, useEffect, useMemo, useState } from 'react'
-import { AppState, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import {
+  AppState,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native'
 import { useIssueRowActions } from '../lib/issue-row-actions'
 import { useProposalPorts } from '../lib/proposal-ports'
-import { color, font, leading, radius, sans, space } from '../theme/theme'
+import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
 import { deckColor } from './deck-colors'
 import { Icon } from './Icon'
 import { Check, ChevronDown, ChevronRight } from './icons'
@@ -64,6 +72,8 @@ export function useRevealSeat(screen: MissionScreen | null | undefined, sessionI
     }
   }, [ready, screen, sessionId])
 }
+
+const WEB = Platform.OS === 'web'
 
 const FILTER_LABEL: Readonly<Record<FullDeckFilter, string>> = {
   all: 'All',
@@ -375,6 +385,41 @@ const Filters = observer(function Filters({ full }: { full: FullDeck }) {
       </View>
     )
   }
+  if (WEB)
+    return (
+      // Work's segmented control, with segments as wide as their words: four
+      // equal ones cut "Needs you" and lose every count at 320px.
+      <View style={styles.webSegments} accessibilityRole="tablist" accessibilityLabel="Show tasks">
+        {FULL_DECK_FILTERS.map((filter) => {
+          const on = full.filter === filter
+          const count = counts[filter]
+          return (
+            <Pressable
+              key={filter}
+              accessibilityRole="tab"
+              aria-selected={on}
+              accessibilityLabel={`${FILTER_LABEL[filter]}, ${count}`}
+              testID={`deck-filter-${filter}`}
+              onPress={() => full.setFilter(filter)}
+              style={({ pressed }) => [
+                styles.webSegment,
+                on && styles.webSegmentOn,
+                pressed && !on && styles.webSegmentPressed,
+              ]}
+            >
+              <Text style={[styles.webSegmentLabel, on && styles.webSegmentLabelOn]}>
+                {FILTER_LABEL[filter]}{' '}
+                <Text
+                  style={[styles.webSegmentCount, filter === 'needs-you' && count > 0 && needsTone]}
+                >
+                  {count}
+                </Text>
+              </Text>
+            </Pressable>
+          )
+        })}
+      </View>
+    )
   return (
     <View style={styles.segmentsBox} accessibilityRole="tablist">
       <View style={styles.segmentsTrack} />
@@ -474,7 +519,7 @@ const DeckRows = observer(function DeckRows({
             <DeckGroup
               testID={`deck-group-${phase?.id ?? 'loose'}`}
               heading={phase ? <DeckPhaseHeading phase={phase} /> : undefined}
-              header={phase ? undefined : <GroupGap />}
+              header={phase || WEB ? undefined : <GroupGap />}
             >
               {phase &&
                 leadingSeats.map((id) => (
@@ -618,8 +663,37 @@ const SEGMENT_HIT_PAD = 12
 const SECTION_HIT_PAD = 11
 const _DISCLOSURE_SLOP = { top: 4, bottom: 4, left: 8, right: 4 }
 const styles = StyleSheet.create({
-  head: { gap: space.sm, paddingHorizontal: INSET, paddingTop: space.sm },
-  headAbove: { paddingBottom: space.lg },
+  // The web deck sits on the page's 20px gutter; its headings share that column.
+  head: WEB ? { gap: space.sm } : { gap: space.sm, paddingHorizontal: INSET, paddingTop: space.sm },
+  headAbove: { paddingBottom: WEB ? 0 : space.lg },
+  webSegments: {
+    flexDirection: 'row',
+    padding: 3,
+    borderRadius: radius.lg,
+    backgroundColor: color.surface,
+  },
+  webSegment: {
+    flexGrow: 1,
+    minHeight: 40,
+    paddingHorizontal: 5,
+    justifyContent: 'center',
+    alignItems: 'center',
+    borderRadius: radius.md,
+  },
+  webSegmentOn: { backgroundColor: color.surfacePressed },
+  webSegmentPressed: { opacity: 0.6 },
+  webSegmentLabel: {
+    ...sans(400),
+    color: color.textDim,
+    fontSize: font.tiny,
+    ...({ whiteSpace: 'nowrap' } as object),
+  },
+  webSegmentLabelOn: { ...sans(600), color: color.text },
+  webSegmentCount: {
+    ...mono(400),
+    color: color.textFaint,
+    fontSize: font.micro,
+  },
   title: {
     ...sans(600),
     color: color.text,
@@ -660,7 +734,7 @@ const styles = StyleSheet.create({
     paddingBottom: 2,
   },
   // The reserved hit band above the track keeps the visible 24pt gap.
-  filterBar: { paddingTop: space.xl - SEGMENT_HIT_PAD },
+  filterBar: { paddingTop: WEB ? 0 : space.xl - SEGMENT_HIT_PAD },
   choices: {
     borderRadius: radius.card,
     backgroundColor: color.groupedCard,
@@ -702,10 +776,10 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingLeft: INSET,
-    paddingRight: INSET - space.sm,
-    paddingTop: space.xl - SECTION_HIT_PAD,
-    paddingBottom: space.md - SECTION_HIT_PAD,
+    paddingLeft: WEB ? 0 : INSET,
+    paddingRight: WEB ? 0 : INSET - space.sm,
+    paddingTop: WEB ? 0 : space.xl - SECTION_HIT_PAD,
+    paddingBottom: WEB ? 0 : space.md - SECTION_HIT_PAD,
   },
   sectionToggle: {
     flex: 1,
@@ -754,7 +828,7 @@ const styles = StyleSheet.create({
     ...sans(400),
     color: color.textDim,
     fontSize: font.tiny,
-    paddingHorizontal: INSET,
+    paddingHorizontal: WEB ? 0 : INSET,
     paddingVertical: space.md,
   },
 })

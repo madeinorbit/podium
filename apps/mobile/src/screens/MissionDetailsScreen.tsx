@@ -66,9 +66,8 @@ export const MissionDetailsScreen = observer(function MissionDetailsScreen() {
     (issue: IssueNavigationModel) => {
       if (!screen || !rootId) return
       if (Platform.OS === 'web' || issue.stage === 'proposed') {
-        const path = `/inspect/${encodeURIComponent(issue.id)}` as const
-        if (Platform.OS === 'web') router.replace(path)
-        else router.push(path)
+        // Pushed over the deck, so Back returns to the row that was tapped.
+        router.push(`/inspect/${encodeURIComponent(issue.id)}`)
         return
       }
       const open = deckTaskOpen(issue, screen, seatMemory.recall(rootId))
@@ -83,10 +82,7 @@ export const MissionDetailsScreen = observer(function MissionDetailsScreen() {
   const openTaskMenu = useCallback((issue: IssueNavigationModel, sheet?: WorkMenuSheet) => {
     setMenu({ issue, ...(sheet ? { sheet } : {}) })
   }, [])
-  const screenProposals = useCallback(() => {
-    if (Platform.OS === 'web') router.replace('/screen-proposed')
-    else router.push('/screen-proposed')
-  }, [router])
+  const screenProposals = useCallback(() => router.push('/screen-proposed'), [router])
 
   return (
     <Screen

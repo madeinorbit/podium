@@ -38,12 +38,14 @@ import {
   SquareTerminal,
   UserPlus,
 } from '../components/icons'
+import { MissingRecord } from '../components/MissingRecord'
 import { MissionBar } from '../components/MissionBar'
 import { MissionDeck, useRevealSeat } from '../components/MissionDeck'
 import { MissionNotFound } from '../components/MissionNotFound'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
 import { TaskSheet } from '../components/TaskSheet'
+import { sentenceCaseEntries } from '../components/task-detail/web-task-menu'
 import { EmptyState } from '../components/ui'
 import { WorkIssueMenu, type WorkMenuSheet } from '../components/WorkIssueMenu'
 import { launchAgentHref } from '../lib/session-route'
@@ -69,6 +71,7 @@ import { color } from '../theme/theme'
  * over to it, and a tap on any seat there brings that conversation back here.
  */
 
+const WEB = Platform.OS === 'web'
 const NO_SESSIONS: readonly SessionView[] = []
 
 export const MissionScreen = observer(function MissionScreen() {
@@ -335,7 +338,7 @@ export const MissionScreen = observer(function MissionScreen() {
             {
               label: 'Mission actions',
               icon: MoreVertical,
-              items: menuEntries,
+              items: WEB ? sentenceCaseEntries(menuEntries) : menuEntries,
               menuTitle,
               testID: 'mission-actions-sheet',
             },
@@ -364,10 +367,11 @@ export const MissionScreen = observer(function MissionScreen() {
           current={current}
           currentIssue={currentIssue}
           findRequest={findRequest}
+          onStart={() => router.push(launchAgentHref(root.id))}
           bar={<MissionBar full={screen.full} onOpen={openDeck} />}
         />
       ) : null,
-    [current, currentIssue, findRequest, openDeck, root, screen],
+    [current, currentIssue, findRequest, openDeck, root, router, screen],
   )
   const deckPage = useMemo(
     () =>
@@ -455,11 +459,13 @@ function MissionChat({
   current,
   currentIssue,
   findRequest,
+  onStart,
   bar,
 }: {
   current: SessionView | undefined
   currentIssue: IssueViewModel | undefined
   findRequest: number
+  onStart: () => void
   bar: React.ReactNode
 }) {
   const headerInset = useHeaderInset()
@@ -481,6 +487,12 @@ function MissionChat({
             issue={currentIssue}
             findRequest={findRequest}
             topInset={headerInset + barHeight}
+          />
+        ) : WEB ? (
+          <MissingRecord
+            title="No agent on this task yet"
+            body="Start one here, or open the flight deck above to see the tasks."
+            action={{ label: 'Start an agent', onPress: onStart }}
           />
         ) : (
           <EmptyState

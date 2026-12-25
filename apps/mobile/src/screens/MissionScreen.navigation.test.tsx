@@ -551,9 +551,10 @@ it('web keeps an explicit chat-to-deck URL push and returns to the selected conv
   )
   await waitFor(() => expect(screen.getByTestId('deck-seat')).toBeTruthy())
   fireEvent.click(screen.getByLabelText('Screen proposals'))
-  expect(navigation.replace).toHaveBeenCalledWith('/screen-proposed')
+  expect(navigation.push).toHaveBeenLastCalledWith('/screen-proposed')
   fireEvent.click(screen.getByTestId('deck-task'))
-  expect(navigation.replace).toHaveBeenCalledWith('/inspect/child')
+  // Pushed, not replaced: Back from the task returns to the deck.
+  expect(navigation.push).toHaveBeenLastCalledWith('/inspect/child')
 })
 
 it('keeps a remembered child helper when opening that task from the deck', async () => {
