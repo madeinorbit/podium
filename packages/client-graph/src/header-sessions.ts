@@ -69,6 +69,9 @@ export class HeaderSessions {
     'pool.header',
     'sessionWorking',
     (id) => {
+      // An archived session never counts. Its one stored field answers that, so
+      // the total reads no rows and builds no models for history.
+      if (this.pool.sessionArchiveField(id) === true) return false
       const model =
         here(this.pool.row('session', id, 'mark')) === undefined
           ? undefined

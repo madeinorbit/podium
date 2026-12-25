@@ -179,6 +179,32 @@ function visits(pool: MobxPool) {
 }
 
 describe('incremental header sessions', () => {
+  it('counts working agents without reading an archived session, and follows its return', () => {
+    const f = fixture(200)
+    runInAction(() => {
+      for (let index = 0; index < 200; index++) f.change(`cold-${index}`, { archived: true })
+      f.change('cold-7', { status: 'live', agentState: state('working') })
+      f.change('resident-0', { agentState: state('working') })
+    })
+    const seen = visits(f.pool)
+    let count = -1
+    const stop = autorun(() => {
+      count = headerView(f.pool).workingCount()
+    })
+    try {
+      expect(count).toBe(1)
+      expect(seen.ids.filter((id) => id.startsWith('cold-'))).toEqual([])
+      runInAction(() => f.change('cold-7', { archived: false }))
+      expect(count).toBe(2)
+      runInAction(() => f.change('resident-0', { archived: true }))
+      expect(count).toBe(1)
+    } finally {
+      stop()
+      seen.restore()
+      f.dispose()
+    }
+  })
+
   it('tracks cold working labels without a session publication', () => {
     const f = fixture(1)
     f.change('cold-0', { status: 'live', agentState: state('working') })
