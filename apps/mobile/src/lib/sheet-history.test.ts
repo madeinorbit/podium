@@ -8,7 +8,7 @@ class FakeBrowser {
   left = false
   listeners: ((event: PopStateEvent) => void)[] = []
   readonly location = {} as Location
-  history: History
+  history!: History
   constructor() {
     Object.defineProperty(this.location, 'href', { get: () => this.entries[this.at]?.url })
     this.reload()

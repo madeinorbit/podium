@@ -19,6 +19,15 @@ export function alpha(hex: string, a: number): string {
   // UIKit semantic colors already include platform opacity. Preserve those
   // opaque tokens rather than trying to infer an RGB value from a name.
   if (typeof value !== 'string') return hex
+  // The hairline tokens are already a translucent white off iOS. Read as hex they
+  // came out black; faded, they keep their colour and lose part of their opacity.
+  const translucent = /^rgba\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)$/.exec(
+    hex,
+  )
+  if (translucent) {
+    const [, red, green, blue, own] = translucent
+    return `rgba(${red}, ${green}, ${blue}, ${Number((Number(own) * a).toFixed(4))})`
+  }
   const [r, g, b] = parseHex(hex)
   return `rgba(${r}, ${g}, ${b}, ${a})`
 }
