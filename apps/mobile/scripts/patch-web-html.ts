@@ -5,9 +5,11 @@
  * index.html needs in order to behave like an installed app is injected here:
  *
  *  - viewport: `viewport-fit=cover` exposes the safe-area env() insets. The
- *    former `maximum-scale=1` is GONE — it only existed to suppress iOS's input
- *    auto-zoom on sub-16px fields, and the type scale now starts at 17px
- *    (POD-366), so the pinch-zoom accessibility cost bought nothing.
+ *    former `maximum-scale=1` is GONE (POD-366): it cost pinch zoom. What it
+ *    was for, Safari zooming the page into any focused field under 16px, is
+ *    handled by the field rule in the shell style instead (POD-9238).
+ *  - touch and keyboard: the 44px touch area of small controls
+ *    (src/lib/web-hit-area.ts), and one focus ring for keyboard users.
  *  - install metadata: manifest, apple-touch-icon, standalone capability and
  *    the per-device launch images, all produced by ./generate-web-icons.ts.
  *    Without these, Add to Home Screen produces a Safari bookmark.
@@ -88,6 +90,28 @@ ${startupImages}
         text-overflow: ellipsis;
         overflow: hidden;
       }
+      /* Safari zooms the page into a focused field under 16px and stays there.
+         The composer is measured at its own 17px and is left alone. */
+      input:not([data-composer-field]), textarea:not([data-composer-field]), select {
+        font-size: 16px !important;
+      }
+      /* A small control that asked for a bigger touch area: see
+         src/lib/web-hit-area.ts. Drawn under its children, over nothing. */
+      [data-hit]::before {
+        content: "";
+        position: absolute;
+        top: min(0px, calc((100% - 44px) / 2));
+        bottom: min(0px, calc((100% - 44px) / 2));
+        left: min(0px, calc((100% - 44px) / 2));
+        right: min(0px, calc((100% - 44px) / 2));
+      }
+      [data-hit="y"]::before { left: 0; right: 0; }
+      /* One ring for keyboard focus. A field shows its caret, and a page or a
+         sheet's backdrop takes focus only so a screen reader starts there. */
+      :focus-visible { outline: 2px solid #d9b477; outline-offset: 2px; }
+      input:focus-visible, textarea:focus-visible, [data-focus-ring="none"]:focus-visible {
+        outline: none;
+      }
       [data-selectable], [data-selectable] * {
         -webkit-user-select: text;
         user-select: text;
@@ -125,6 +149,9 @@ if (patched === html) throw new Error('patch-web-html: viewport meta not found i
 const beforeHead = patched
 patched = patched.replace('</head>', `${head}\n  </head>`)
 if (patched === beforeHead) throw new Error('patch-web-html: </head> not found in dist/index.html')
+
+// app.json's name is the Expo project's; a tab before the app boots says "Podium".
+patched = patched.replace(/<title>[^<]*<\/title>/, '<title>Podium</title>')
 
 writeFileSync(file, patched)
 console.log('patched viewport, install metadata and shell styles in dist/index.html')

@@ -4,12 +4,13 @@ import { describe, expect, it } from 'vitest'
 import { MOBILE_HOME, MOBILE_TABS } from './navigation'
 
 describe('mobile navigation', () => {
-  it('opens on Work and exposes three primary tabs', () => {
+  it('opens on Work and exposes the four tabs of the iOS app', () => {
     expect(MOBILE_HOME).toBe('/work')
     expect(MOBILE_TABS).toEqual([
       { name: 'work', title: 'Work' },
       { name: 'issues', title: 'Tasks' },
       { name: 'pulse', title: 'Pulse' },
+      { name: 'settings', title: 'Settings' },
     ])
     expect(MOBILE_TABS.map((tab) => String(tab.name))).not.toContain('index')
     expect(MOBILE_TABS.map((tab) => String(tab.title))).not.toContain('Tray')

@@ -6,7 +6,7 @@ import { noticeScreenLayout } from '../../src/navigation/notice-screen-layout'
 
 export const unstable_settings = { initialRouteName: 'work' }
 
-/** The unsupported-bound web build keeps its existing floating tab bar. */
+/** The website draws its own floating tab bar; the tabs are the iOS app's. */
 export default function TabsLayout() {
   return (
     <Tabs
@@ -25,8 +25,9 @@ export default function TabsLayout() {
           tabBarAccessibilityLabel: 'Pulse, capacity and usage',
         }}
       />
-      {/* Settings opens from the header on web; search lives in the Work header. */}
-      <Tabs.Screen name="settings" options={{ href: null }} />
+      {/* A tab, as in the iOS app: with no way in, a person could not reach
+          their servers, their devices or Log out (POD-9238). */}
+      <Tabs.Screen name={MOBILE_TABS[3].name} options={{ title: MOBILE_TABS[3].title }} />
     </Tabs>
   )
 }

@@ -11,12 +11,15 @@ import { isMenuSection, type ScreenMenuEntry, type ScreenMenuSection } from './s
 export function MenuSheet({
   visible,
   title,
+  subtitle,
   entries,
   onClose,
   testID,
 }: {
   visible: boolean
   title?: string
+  /** Under the root heading only; a submenu's page has its own title. */
+  subtitle?: string
   entries: readonly ScreenMenuEntry[]
   onClose: () => void
   testID?: string
@@ -37,6 +40,7 @@ export function MenuSheet({
       key={submenu ? `page:${page}` : 'root'}
       visible={visible}
       {...(heading ? { title: heading } : {})}
+      {...(!submenu && subtitle ? { subtitle } : {})}
       {...(testID ? { testID } : {})}
       actions={menuSheetActions(submenu?.items ?? entries, (next) => {
         handedOff.current = true

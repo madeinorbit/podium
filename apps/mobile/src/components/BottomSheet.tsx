@@ -14,6 +14,7 @@ import Animated, {
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight'
+import { SHEET_MAX_WIDTH } from '../lib/app-width'
 import { useDismissOnRootLeave } from '../navigation/use-dismiss-on-root-leave'
 import { alpha } from '../theme/mix'
 import { color, elevation, radius, space, spring } from '../theme/theme'
@@ -60,6 +61,8 @@ const MEDIUM_FRACTION = 0.52
 const FLICK_VELOCITY = 500
 /** Fallback travel before the first layout measurement lands (fit mode). */
 const ASSUMED_FIT_HEIGHT = 320
+
+const web = Platform.OS === 'web'
 
 const SHEET_SPRING = {
   ...spring.snappy,
@@ -365,11 +368,18 @@ export function BottomSheet({
       </View>
     </GestureDetector>
   ) : (
-    <View style={contentStyle}>{children}</View>
+    <View style={[web && styles.webFitBody, contentStyle]}>{children}</View>
   )
 
   return (
-    <Modal transparent visible animationType="none" onRequestClose={() => settle('closed')}>
+    <Modal
+      transparent
+      visible
+      animationType="none"
+      onRequestClose={() => settle('closed')}
+      // The browser's dialog carries the name; on a phone app the sheet does.
+      {...(web && accessibilityLabel ? { accessibilityLabel } : {})}
+    >
       <Animated.View
         testID={testID ? `${testID}-backdrop` : undefined}
         style={[styles.backdrop, backdropStyle]}
@@ -377,14 +387,17 @@ export function BottomSheet({
       />
       <Pressable
         accessibilityLabel="Close"
+        {...(web ? { dataSet: { focusRing: 'none' } } : {})}
         style={StyleSheet.absoluteFill}
         onPress={() => settle('closed')}
       />
       <Animated.View
         testID={testID}
-        accessibilityLabel={accessibilityLabel}
+        accessibilityLabel={web ? undefined : accessibilityLabel}
         style={[
           styles.sheet,
+          web && styles.webSheet,
+          web && mode === 'fit' && { maxHeight: screenH - top },
           grouped && styles.grouped,
           elevation.raised,
           mode === 'detented'
@@ -408,9 +421,9 @@ export function BottomSheet({
       >
         <GestureDetector gesture={pan} touchAction="none" userSelect="none">
           <View
-            {...(mode === 'detented' ? { accessibilityRole: 'adjustable' as const } : {})}
+            {...(mode === 'detented' && !web ? { accessibilityRole: 'adjustable' as const } : {})}
             accessibilityLabel={
-              mode === 'detented'
+              mode === 'detented' && !web
                 ? atLarge
                   ? 'Collapse the sheet'
                   : 'Expand the sheet'
@@ -430,9 +443,22 @@ export function BottomSheet({
             }}
             style={styles.dragRegion}
           >
-            <View style={styles.grabberBox}>
-              <View style={styles.grabber} />
-            </View>
+            {/* A browser has no "adjustable": there the grabber is the button. */}
+            {web && mode === 'detented' ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={atLarge ? 'Collapse the sheet' : 'Expand the sheet'}
+                aria-expanded={atLarge}
+                onPress={() => settle(atLarge ? 'medium' : 'large')}
+                style={styles.grabberBox}
+              >
+                <View style={styles.grabber} />
+              </Pressable>
+            ) : (
+              <View style={styles.grabberBox}>
+                <View style={styles.grabber} />
+              </View>
+            )}
             {head}
           </View>
         </GestureDetector>
@@ -475,6 +501,10 @@ const styles = {
       borderTopColor: color.borderStrong,
       overflow: 'hidden',
     },
+    // A wide window gets a centred sheet, not one across the whole glass.
+    webSheet: { width: '100%', maxWidth: SHEET_MAX_WIDTH, marginHorizontal: 'auto' },
+    // With the keyboard up a form can be taller than what is left: it scrolls.
+    webFitBody: { flexShrink: 1, minHeight: 0, ...({ overflowY: 'auto' } as object) },
     grouped: { backgroundColor: color.groupedBg },
     // A drag must never leave a trail of selected text behind it.
     dragRegion: Platform.OS === 'web' ? ({ userSelect: 'none' } as object) : {},

@@ -159,6 +159,9 @@ export const space = {
   xxl: 32,
 } as const
 
+/** The side margin of a page: headers, lists and forms all stand on it. */
+export const gutter = Platform.OS === 'web' ? 20 : space.lg
+
 /**
  * Inset groups follow the iOS 26 native List shape. Decision tiles keep `card`
  * 8, buttons and chips use `control` 6, and nested thumbnails use `inner` 4.

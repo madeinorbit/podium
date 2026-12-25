@@ -2,7 +2,8 @@ import { type ReactNode, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useWorkspaceRefreshSubtitle } from '../client/workspace-refresh'
-import { color, font, mono, radius, sans, space, tracking } from '../theme/theme'
+import { useScreenTitle } from '../hooks/useScreenTitle'
+import { color, font, gutter, mono, radius, sans, space, tracking } from '../theme/theme'
 import { Icon } from './Icon'
 import { ChevronLeft } from './icons'
 import { MenuSheet } from './MenuSheet'
@@ -39,7 +40,6 @@ export function Screen({
   large,
   noHeader,
   safeBottom,
-  bareBack = false,
   monoSubtitle = false,
   onTitlePress,
   refreshing,
@@ -75,7 +75,7 @@ export function Screen({
   noHeader?: boolean
   /** Pay the bottom safe area when no tab bar or sheet owns that inset. */
   safeBottom?: boolean
-  /** Pocket chat uses an unboxed navigation chevron. */
+  /** Kept for callers: every back chevron is unboxed now. */
   bareBack?: boolean
   /** Ledger/chat metadata uses the compact monospace datum voice. */
   monoSubtitle?: boolean
@@ -85,12 +85,13 @@ export function Screen({
   onTitlePress?: () => void
   refreshing?: boolean
 }) {
+  useScreenTitle(title)
   const refreshSubtitle = useWorkspaceRefreshSubtitle()
   const subtitle = large ? (refreshSubtitle ?? normalSubtitle) : normalSubtitle
   const compactTitles = (
     <>
       {title ? (
-        <Text style={styles.title} numberOfLines={1}>
+        <Text accessibilityRole="header" style={styles.title} numberOfLines={1}>
           {title}
         </Text>
       ) : null}
@@ -127,7 +128,7 @@ export function Screen({
         {noHeader ? null : large ? (
           <View style={[styles.largeHeader, { paddingTop: insets.top + space.md }]}>
             <View style={styles.largeTitles}>
-              <Text style={styles.largeTitle} numberOfLines={1}>
+              <Text accessibilityRole="header" style={styles.largeTitle} numberOfLines={1}>
                 {title}
               </Text>
               {subtitle ? (
@@ -145,7 +146,13 @@ export function Screen({
             </View>
           </View>
         ) : (
-          <View style={[styles.header, { paddingTop: insets.top + 6 }]}>
+          <View
+            style={[
+              styles.header,
+              onBack && backAs === 'chevron' ? styles.headerWithChevron : null,
+              { paddingTop: insets.top + 6 },
+            ]}
+          >
             {onBack ? (
               backAs === 'text' ? (
                 <PressableScale
@@ -161,10 +168,10 @@ export function Screen({
                   accessibilityRole="button"
                   accessibilityLabel={backLabel ?? 'Back'}
                   onPress={onBack}
-                  style={[styles.back, bareBack && styles.backBare]}
+                  style={({ pressed }) => [styles.back, pressed && styles.backPressed]}
                   hitSlop={10}
                 >
-                  <Icon as={ChevronLeft} size={17} color={color.textDim} />
+                  <Icon as={ChevronLeft} size={22} color={color.text} />
                 </PressableScale>
               )
             ) : null}
@@ -194,7 +201,6 @@ export function Screen({
   )
 }
 
-/** Square chip icon button for header action rows (28px `color.surface`). */
 /** A menu action off iOS: its button, and its entries as the action sheet. */
 export function HeaderMenuButton({ action }: { action: ScreenAction }) {
   const [open, setOpen] = useState(false)
@@ -206,6 +212,7 @@ export function HeaderMenuButton({ action }: { action: ScreenAction }) {
       <MenuSheet
         visible={open}
         {...(action.menuTitle ? { title: action.menuTitle } : {})}
+        {...(action.menuSubtitle ? { subtitle: action.menuSubtitle } : {})}
         {...(action.testID ? { testID: action.testID } : {})}
         entries={action.items ?? []}
         onClose={() => setOpen(false)}
@@ -214,11 +221,16 @@ export function HeaderMenuButton({ action }: { action: ScreenAction }) {
   )
 }
 
+/**
+ * ONE HEADER GRAMMAR off iOS (POD-9238): Back is a bare chevron on the screen's
+ * gutter, and every action beside a title is this 34px chip, whichever screen
+ * draws it. Both answer a 44px touch.
+ */
 export function HeaderButton({
   label,
   onPress,
   children,
-  size = 28,
+  size = 34,
   bare = false,
 }: {
   label: string
@@ -258,7 +270,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-end',
     justifyContent: 'space-between',
-    paddingHorizontal: space.lg,
+    paddingHorizontal: gutter,
     paddingTop: space.md,
     paddingBottom: space.sm,
     gap: space.md,
@@ -282,32 +294,26 @@ const styles = StyleSheet.create({
   header: {
     flexDirection: 'row',
     alignItems: 'center',
-    minHeight: 44,
-    paddingHorizontal: space.md,
+    minHeight: 50,
+    paddingHorizontal: gutter,
     paddingVertical: 6,
     gap: space.sm,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.border,
   },
+  // The chevron's ink, not its box, stands on the gutter.
+  headerWithChevron: { paddingLeft: gutter - 8 },
   back: {
-    width: 28,
-    height: 28,
+    width: 34,
+    height: 34,
     borderRadius: radius.md,
-    backgroundColor: color.surface,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.hairlineBar,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  backBare: {
-    width: 34,
-    height: 34,
-    borderWidth: 0,
-    backgroundColor: 'transparent',
-  },
+  backPressed: { backgroundColor: color.surfacePressed },
   backText: {
     ...sans(500),
-    color: color.textDim,
+    color: color.accentTint,
     fontSize: font.small,
   },
   titles: {
@@ -336,8 +342,8 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   headerBtn: {
-    width: 28,
-    height: 28,
+    width: 34,
+    height: 34,
     borderRadius: radius.md,
     backgroundColor: color.surface,
     borderWidth: StyleSheet.hairlineWidth,

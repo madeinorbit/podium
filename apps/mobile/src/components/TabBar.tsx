@@ -21,12 +21,13 @@ import { emitTabReselect } from '../lib/tab-reselect'
 import { alpha } from '../theme/mix'
 import { color, font, sans } from '../theme/theme'
 import { Icon } from './Icon'
-import { Activity, KanbanSquare, Rows3 } from './icons'
+import { Activity, KanbanSquare, Rows3, Settings } from './icons'
 
 const ICONS: Record<string, typeof Rows3> = {
   work: Rows3,
   issues: KanbanSquare,
   pulse: Activity,
+  settings: Settings,
 }
 
 /** Gap between the capsule and the screen edges it floats over. */
@@ -218,7 +219,8 @@ const styles = StyleSheet.create({
     maxWidth: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 18,
+    // Four labels fit the capsule at 320px.
+    paddingHorizontal: 14,
     paddingTop: 8,
     paddingBottom: 7,
     borderRadius: 20,

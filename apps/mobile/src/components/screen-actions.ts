@@ -47,6 +47,8 @@ export interface ScreenAction {
   items?: readonly ScreenMenuEntry[]
   /** The heading Android and web give the menu's sheet (iOS menus carry none, as Mail's). */
   menuTitle?: string
+  /** One line under that heading: a fact about the thing the menu acts on. */
+  menuSubtitle?: string
   /** The sheet fallback's test id. */
   testID?: string
 }

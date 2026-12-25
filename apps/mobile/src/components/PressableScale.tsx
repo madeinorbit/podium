@@ -4,11 +4,12 @@ import {
   Animated,
   Platform,
   Pressable,
-  StyleSheet,
   type PressableProps,
   type StyleProp,
+  StyleSheet,
   type ViewStyle,
 } from 'react-native'
+import { webHitArea } from '../lib/web-hit-area'
 import { spring } from '../theme/theme'
 
 type StyleArg = StyleProp<ViewStyle> | ((state: { pressed: boolean }) => StyleProp<ViewStyle>)
@@ -71,6 +72,7 @@ export function PressableScale({
   return (
     <AnimatedPressable
       {...rest}
+      {...webHitArea(rest.hitSlop)}
       disabled={disabled}
       pressRetentionOffset={rest.pressRetentionOffset ?? 12}
       style={[

@@ -164,6 +164,7 @@ function JsActionSheet({ visible, title, subtitle, actions, onClose, testID }: A
     <BottomSheet
       visible={visible && !closing}
       onClose={finishDismiss}
+      {...(Platform.OS === 'web' && title ? { accessibilityLabel: title } : {})}
       testID={testID}
       mode="fit"
       scrollable={actions.length > 7}
