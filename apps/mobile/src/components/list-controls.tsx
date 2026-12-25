@@ -91,7 +91,9 @@ export function SegmentedControl<T extends string>({
               numberOfLines={1}
             >
               {option.label}
-              {option.count ? <Text style={styles.count}> {option.count}</Text> : null}
+              {/* The space is the label's: a reader says "Open 4", not "Open4". */}
+              {option.count ? ' ' : ''}
+              {option.count ? <Text style={styles.count}>{option.count}</Text> : null}
             </Text>
           </PressableScale>
         )
