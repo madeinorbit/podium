@@ -11,7 +11,7 @@ function symbol(ios: SFSymbol, material: AndroidSymbol): AppIcon {
   return { ios, android: material, web: material }
 }
 
-export const Activity = symbol('waveform.path.ecg', 'activity_zone')
+export const Activity = symbol('waveform.path.ecg', 'vital_signs')
 export const AlarmClock = symbol('alarm', 'alarm')
 export const AlertTriangle = symbol('exclamationmark.triangle', 'warning')
 export const Archive = symbol('archivebox', 'archive')
