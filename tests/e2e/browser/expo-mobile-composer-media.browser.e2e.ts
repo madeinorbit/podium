@@ -88,10 +88,45 @@ test('Enter makes a newline on a touch keyboard instead of sending', async ({ pa
   // no Shift to reach for, and the message used to fire half-written.
   await expect(field).toHaveValue('first line\nsecond line')
 
-  // A press on the text is the text's own: it puts the caret there.
-  await field.click({ position: { x: 2, y: 6 } })
-  expect(await field.evaluate((node) => (node as HTMLTextAreaElement).selectionStart)).toBeLessThan(
-    3,
-  )
   await page.screenshot({ path: resolve(ARTIFACTS, 'composer-enter-newline.png'), fullPage: true })
+})
+
+test('a finger on typed text places the caret there, and a long press selects a word', async ({
+  page,
+}) => {
+  await page.goto('/mobile/session/demo-perf?demo=1')
+  const field = page.getByLabel('Message the agent…')
+  await field.tap({ timeout: 60_000 })
+  await field.pressSequentially('alpha bravo charlie')
+
+  // Where the middle of `bravo` is drawn, in the field's own face.
+  const point = await field.evaluate((node) => {
+    const style = getComputedStyle(node)
+    const pen = document.createElement('canvas').getContext('2d')
+    if (!pen) throw new Error('No canvas to measure text with')
+    pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`
+    const box = node.getBoundingClientRect()
+    return {
+      x: box.left + pen.measureText('alpha bra').width - 2,
+      y: box.top + Number.parseFloat(style.lineHeight) / 2,
+    }
+  })
+  const selected = () =>
+    field.evaluate((node) => {
+      const { selectionStart, selectionEnd, value } = node as HTMLTextAreaElement
+      return { at: selectionStart, words: value.slice(selectionStart, selectionEnd).trim() }
+    })
+  expect((await selected()).at).toBe('alpha bravo charlie'.length)
+
+  await page.touchscreen.tap(point.x, point.y)
+  await expect.poll(async () => (await selected()).at).toBeGreaterThan('alpha '.length)
+  expect((await selected()).at).toBeLessThan('alpha bravo'.length)
+  expect((await selected()).words).toBe('')
+
+  const finger = await page.context().newCDPSession(page)
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [point] })
+  // Longer than the browser's long press; Chromium selects as the finger lifts.
+  await page.waitForTimeout(1_000)
+  await finger.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+  await expect.poll(async () => (await selected()).words).toBe('bravo')
 })
