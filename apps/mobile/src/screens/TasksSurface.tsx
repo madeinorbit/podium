@@ -404,7 +404,7 @@ const TaskRow = observer(function TaskRow({
   const parent = issue.treeParent
   const parentModel = parent === LOADING ? null : parent
   const childCount = row.childCount
-  const unread = Boolean((issue as unknown as { unread?: boolean }).unread)
+  const unread = issue.unread
   const ref = issueDisplayRef(issue)
   const childHit = board.task(issue.id).childHit
   const accessibility = taskRowAccessibilityProps({

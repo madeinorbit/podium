@@ -192,8 +192,13 @@ export class PhoneWorklist {
     return row?.ready === 'ready' ? this.searchHit(row).childId : null
   }
 
+  /** What the list draws: the projects with something in them, then the quiet
+   * ones once their row is unfolded. */
   @lazy({ equals: compareShallow }) get listSections(): readonly PhoneListSection[] {
-    return this.sections.map((section) => section.listSection)
+    const sections = this.quietExpanded
+      ? [...this.activeSections, ...this.quietSections]
+      : this.activeSections
+    return sections.map((section) => section.listSection)
   }
 
   matches(id: string): boolean {

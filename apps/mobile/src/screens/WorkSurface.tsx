@@ -8,7 +8,7 @@ import type {
   PhoneWorkSection,
 } from '@podium/client-graph/worklist/phone'
 import { useFocusEffect } from 'expo-router'
-import { useCallback, useEffect, useId, useRef } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef } from 'react'
 import { SectionList, StyleSheet, Text, View } from 'react-native'
 import { useMobilePoolProjection } from '../client/mobile-pool'
 import { UPDATING_SUBTITLE } from '../client/workspace-refresh'
@@ -33,25 +33,19 @@ import { restoreWorkFocus } from './work-restoration'
 const readNeedYouCount = (pool: MobxPool) => mobileWorkView(pool).mobileSections().attentionCount
 const readWorkingCount = (pool: MobxPool) => headerView(pool).workingCount()
 
-/** The last list while its members are the same, so a count alone redraws no list. */
-function useSameList<T>(list: readonly T[]): readonly T[] {
-  const last = useRef(list)
-  if (list.length !== last.current.length || list.some((item, i) => item !== last.current[i]))
-    last.current = list
-  return last.current
-}
-
 /** Web keeps the desktop row grammar; iOS resolves WorkSurface.ios instead. */
 export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps) {
   const { phone, collapsed, onToggle, pendingNav, refresh, bottomInset } = props
   const searching = Boolean(phone.needle)
   const quiet = phone.quietSections
-  const shown =
-    phone.quietExpanded && quiet.length ? [...phone.activeSections, ...quiet] : phone.activeSections
-  const sections = useSameList(
-    shown.map((section) =>
-      !searching && collapsed.has(section.key) ? section.foldedListSection : section.listSection,
-    ),
+  const listSections = phone.listSections
+  // Folds stay with the screen: their hook holds a press that is not saved yet.
+  const sections = useMemo(
+    () =>
+      listSections.map((section) =>
+        !searching && collapsed.has(section.key) ? section.source.foldedListSection : section,
+      ),
+    [listSections, collapsed, searching],
   )
   const needYou = useMobilePoolProjection(readNeedYouCount, 0)
   const working = useMobilePoolProjection(readWorkingCount, 0)

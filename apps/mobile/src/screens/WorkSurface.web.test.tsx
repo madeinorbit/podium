@@ -63,9 +63,10 @@ const { WorkSurface } = await import('./WorkSurface')
 
 const noRefs: MobileWorkRef[] = []
 const section = (key: string, ids: string[]) => {
-  const source = { key, label: key, ids, repoPath: `/repo/${key}` }
+  const source: Record<string, unknown> = { key, label: key, ids, repoPath: `/repo/${key}` }
   const listSection = { key, source, data: noRefs }
-  return { ...source, listSection, foldedListSection: listSection }
+  source.foldedListSection = listSection
+  return listSection
 }
 function phoneOf(patch: object = {}) {
   return {
@@ -75,7 +76,7 @@ function phoneOf(patch: object = {}) {
     refreshing: false,
     counts: { open: 1, snoozed: 0, closed: 0 },
     otherLaneHits: { open: 0, snoozed: 0, closed: 0 },
-    activeSections: [section('podium', ['a'])],
+    listSections: [section('podium', ['a'])],
     quietSections: [],
     quietExpanded: false,
     searchMore: false,
@@ -136,7 +137,7 @@ it('asks for the next page of server hits at the end of a search', () => {
 })
 
 it('says it is searching until the server has answered, then that nothing matched', () => {
-  const search = { needle: 'auth', query: 'auth', activeSections: [] }
+  const search = { needle: 'auth', query: 'auth', listSections: [] }
   const view = render(
     <WorkSurface {...props({ phone: phoneOf({ ...search, searchResults: { pending: true } }) })} />,
   )
