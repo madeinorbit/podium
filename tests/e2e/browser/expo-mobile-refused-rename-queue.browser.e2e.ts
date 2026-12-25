@@ -12,6 +12,7 @@ import {
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 import { replicaDurable } from './_phone-profile'
+import { isRename, refuseRename, SYNC_SUBMIT, submittedCommands } from './_phone-rename'
 
 /**
  * POD-5430: POD-5415's phone sequence on ONE shared profile, as POD-4978 first
@@ -102,30 +103,24 @@ test('a refused rename holds neither the read receipt nor the next rename on one
     })
     const context = await browser.newContext({ ...devices['Pixel 7'], serviceWorkers: 'block' })
     const errors: string[] = []
-    const sent: { path: string; at: number; body: string }[] = []
+    const sent: { kind: 'rename' | 'read'; title?: string }[] = []
     try {
       const page = await context.newPage()
       page.on('pageerror', (error) => errors.push(error.message))
       page.on('console', (message) => {
         if (message.type() !== 'error') return
-        const url = message.location().url
-        const path = url ? new URL(url).pathname : ''
         if (
           /^Failed to load resource: the server responded with a status of 401\b/.test(
             message.text(),
-          ) ||
-          (path === '/trpc/issues.update' &&
-            /^Failed to load resource: the server responded with a status of 400\b/.test(
-              message.text(),
-            ))
+          )
         )
           return
         errors.push(message.text())
       })
       page.on('request', (req) => {
-        const path = new URL(req.url()).pathname
-        if (path === '/trpc/issues.update' || path === '/trpc/issues.markRead') {
-          sent.push({ path, at: Date.now(), body: req.postData() ?? '' })
+        for (const { input } of submittedCommands(req)) {
+          if (input?.patch?.title) sent.push({ kind: 'rename', title: input.patch.title })
+          else if (input?.patch?.readAt) sent.push({ kind: 'read' })
         }
       })
       await launchWork(page)
@@ -138,23 +133,14 @@ test('a refused rename holds neither the read receipt nor the next rename on one
 
       // Rename A, refused by the server: it rolls back and parks with its text.
       let held: Route | undefined
-      await page.route('**/trpc/issues.update*', (route) => {
-        held = route
+      await page.route(SYNC_SUBMIT, async (route) => {
+        if (isRename(route.request())) held = route
+        else await route.continue()
       })
       await rename(page, cdp, label, `${title} A`)
       await expect.poll(() => held !== undefined).toBe(true)
-      await held!.fulfill({
-        status: 400,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          error: {
-            message: 'Synthetic refusal',
-            code: -32600,
-            data: { code: 'BAD_REQUEST', httpStatus: 400, path: 'issues.update' },
-          },
-        }),
-      })
-      await page.unroute('**/trpc/issues.update*')
+      await refuseRename(held!)
+      await page.unroute(SYNC_SUBMIT)
       await expect(page.getByRole('button', { name: label, exact: true })).toBeVisible({
         timeout: 15_000,
       })
@@ -186,7 +172,7 @@ test('a refused rename holds neither the read receipt nor the next rename on one
           { timeout: 30_000 },
         )
         .toBe(`${title} B`)
-      await expect.poll(() => sent.some((s) => s.path === '/trpc/issues.markRead')).toBe(true)
+      await expect.poll(() => sent.some((write) => write.kind === 'read')).toBe(true)
 
       // The banner: one change needs review, nothing queued behind it.
       const notice = page.getByTestId('workspace-continuity-notice')
@@ -195,10 +181,7 @@ test('a refused rename holds neither the read receipt nor the next rename on one
 
       arms.push({
         on,
-        sent: sent.map(({ path, body }) => ({
-          path,
-          rename: /"title":"[^"]* ([AB])"/.exec(body)?.[1] ?? null,
-        })),
+        sent: sent.map(({ kind, title: name }) => ({ kind, rename: name?.slice(-1) ?? null })),
         notice: await notice.textContent(),
       })
       expect(errors).toEqual([])

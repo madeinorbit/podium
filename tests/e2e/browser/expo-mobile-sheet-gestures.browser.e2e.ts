@@ -51,7 +51,9 @@ async function drag(
 // Expo web runs these worklets on the browser main thread, so blocking JS here
 // cannot prove native UI-runtime independence. This suite instead proves the
 // real touch route and samples transform/backdrop progress before touchEnd.
-test('Expo sheets and the mission deck follow a real finger and settle', async ({ page }) => {
+test('an Expo sheet follows a real finger and settles, and the deck bar opens the deck', async ({
+  page,
+}) => {
   await page.goto('/mobile/mission/demo-mission-root?demo=1')
 
   const missionActions = page.getByRole('button', { name: 'Mission actions' })
@@ -83,20 +85,14 @@ test('Expo sheets and the mission deck follow a real finger and settle', async (
   )
   await expect(cancel).toBeHidden()
 
-  const deck = page.getByRole('button', { name: 'Flight deck' })
-  const panel = page.getByTestId('mission-deck-panel')
-  const panelBackdrop = page.getByTestId('mission-deck-backdrop')
-  const panelStart = await motionSample(panel, panelBackdrop)
-  expect(panelStart.translateY).toBeLessThan(-80)
-  const panelSamples = await drag(page, deck, 360, () => motionSample(panel, panelBackdrop))
-  expect(Math.max(...panelSamples.map((sample) => sample.translateY))).toBeGreaterThan(
-    panelStart.translateY + 80,
-  )
-  expect(Math.max(...panelSamples.map((sample) => sample.backdropOpacity))).toBeGreaterThan(
-    panelStart.backdropOpacity + 0.05,
-  )
-  await expect
-    .poll(async () => (await motionSample(panel, panelBackdrop)).translateY)
-    .toBeGreaterThan(-5)
-  await expect(panel.getByText('Worktree GC janitor sweep')).toBeVisible()
+  // The deck is a page of its own since the native navigation landed, not a
+  // panel to drag: its bar opens it with a tap.
+  // Chromium takes a tap in the same instant as a swipe's end for the end of the
+  // scroll and sends no click, so lift the finger for a moment first.
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: /^Flight deck/ }).tap()
+  await expect(page).toHaveURL(/\/mobile\/mission\/demo-mission-root\/details/)
+  await expect(
+    page.getByText('Worktree GC background job').filter({ visible: true }).first(),
+  ).toBeVisible()
 })

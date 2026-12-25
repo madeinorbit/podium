@@ -4,6 +4,7 @@ import { type APIRequestContext, expect, test } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { RELAY } from './_harness'
 import { replicaDurable } from './_phone-profile'
+import { isRename, refuseRename, SYNC_SUBMIT } from './_phone-rename'
 
 /** The only external boundary added here is Copy. Drive the production phone
  * once on the lane's isolated server and observe the real browser clipboard. */
@@ -56,18 +57,9 @@ test('phone refusal rolls back, marks the row, copies preserved input, and retry
     await expect(row()).toBeVisible({ timeout: 60_000 })
     const label = (await row().getAttribute('aria-label'))!
     const ref = label.slice(0, -(title.length + 1))
-    await page.route('**/trpc/issues.update*', (route) =>
-      route.fulfill({
-        status: 409,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          error: {
-            message: 'Synthetic refusal',
-            code: -32600,
-            data: { code: 'CONFLICT', httpStatus: 409, path: 'issues.update' },
-          },
-        }),
-      }),
+    await page.route(SYNC_SUBMIT, (route) =>
+      // A refusal that a plain retry can get past, once the right is back.
+      isRename(route.request()) ? refuseRename(route, 'unauthorized') : route.continue(),
     )
     const cdp = await context.newCDPSession(page)
     // Let the freshly mounted row settle before dispatching touch coordinates.
@@ -85,7 +77,7 @@ test('phone refusal rolls back, marks the row, copies preserved input, and retry
     await page.getByRole('textbox', { name: 'Rename task', exact: true }).fill(authored)
     await page.getByRole('button', { name: 'Rename', exact: true }).tap()
     await expect(row().getByTestId('not-saved')).toBeVisible({ timeout: 15_000 })
-    await page.unroute('**/trpc/issues.update*')
+    await page.unroute(SYNC_SUBMIT)
     const rowShot = resolve(evidence, 'phone-not-saved.png')
     await page.screenshot({ path: rowShot })
     await testInfo.attach('Phone row after rollback', { path: rowShot, contentType: 'image/png' })

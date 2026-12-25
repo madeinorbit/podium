@@ -20,8 +20,9 @@ test('phone chat spends the vertical budget on the transcript', async ({ page })
   await expect(page.getByRole('button', { name: 'Chat view' })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Native agent view' })).toHaveCount(0)
 
+  // The demo has no live connection: after five seconds the chat says so here.
   const caption = page.getByTestId('composer-caption')
-  await expect(caption).toBeVisible()
+  await expect(caption).toHaveText(/^Behind since /, { timeout: 20_000 })
   await expect(caption).toHaveCSS('font-size', '11px')
 
   const composerBottom = await page
@@ -35,5 +36,5 @@ test('phone chat spends the vertical budget on the transcript', async ({ page })
 
   await page.getByRole('button', { name: 'Open terminal' }).click()
   await expect(page).toHaveURL(/\/mobile\/session\/demo-perf\/terminal(?:\?|$)/)
-  await expect(page.getByRole('button', { name: 'Chat' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Back', exact: true })).toBeVisible()
 })

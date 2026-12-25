@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
-import { RELAY } from './_harness'
+import { startNewTask } from './_new-task'
+import { openPhoneTerminal } from './_phone-terminal'
 
 test.skip(({ isMobile }) => !isMobile, 'mobile browser proof')
 test.setTimeout(180_000)
@@ -12,30 +13,11 @@ const VIEWPORT_ARTIFACTS = resolve(import.meta.dirname, '../../../.artifacts/POD
 test('Expo native agent view keeps rapid TUI redraws legible', async ({ page }) => {
   mkdirSync(ARTIFACTS, { recursive: true })
 
-  await page.goto(`/mobile?server=${RELAY}`)
-  await page.getByRole('button', { name: 'New work' }).click()
-  const launcher = page.getByRole('dialog')
-  await launcher.getByRole('button', { name: /^Start in / }).click()
-  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
+  await openPhoneTerminal(page, await startNewTask(page, 'Terminal rendering proof'))
 
-  await page.getByRole('button', { name: 'Open terminal' }).click()
-  const terminalUrl = new URL(page.url())
-  terminalUrl.searchParams.set('e2e', '1')
-  await page.goto(terminalUrl.href)
-  await page.waitForFunction(
-    () =>
-      /keyecho/.test(
-        (
-          window as unknown as {
-            __podium?: { screenText(): string }
-          }
-        ).__podium?.screenText() ?? '',
-      ),
-    undefined,
-    { timeout: 30_000 },
-  )
-
-  await expect.poll(() => terminalRenderer(page)).toBe('webgl')
+  // A grid that scrolls inside the page is drawn in the DOM: xterm's canvas does
+  // not repaint what such a scroll reveals (terminal-client/session-mount).
+  await expect.poll(() => terminalRenderer(page)).toBe('dom')
   expect(await terminalFontFamily(page)).toContain('GeistMono_400Regular')
   const terminalBox = await page.locator('.xterm').boundingBox()
   expect(terminalBox).not.toBeNull()

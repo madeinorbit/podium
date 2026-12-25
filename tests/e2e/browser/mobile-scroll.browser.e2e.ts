@@ -1,9 +1,11 @@
 import { expect, test } from '@playwright/test'
-import { newSession, openApp, podium } from './_harness'
+import { podium } from './_harness'
+import { startNewTask } from './_new-task'
+import { openPhoneTerminal } from './_phone-terminal'
 
 /**
- * Mobile input coverage, in the NATIVE device viewports (MobileApp layout, not a
- * shrunken desktop).
+ * Mobile input coverage, in the NATIVE device viewports, on the phone app's own
+ * terminal (`/mobile`).
  *
  * Touch-drag synthesis is engine-bound:
  *  - Chromium: CDP Input.dispatchTouchEvent injects real touchstart/move/end at the
@@ -18,25 +20,14 @@ import { newSession, openApp, podium } from './_harness'
  *    touch-scroll behavior on actual iOS Safari needs a real device / manual QA.
  */
 test.skip(({ isMobile }) => !isMobile, 'touch projects only')
+test.setTimeout(120_000)
 
 async function openKeyecho(page: import('@playwright/test').Page): Promise<{
   cx: number
   cy: number
   h: number
 }> {
-  await openApp(page)
-  await newSession(page, 'Claude')
-  await page.waitForFunction(
-    () => {
-      const w = window as unknown as { __podium?: { screenText(): string } }
-      return /keyecho/.test(w.__podium?.screenText() ?? '')
-    },
-    undefined,
-    { timeout: 15_000 },
-  )
-  // The VISIBLE screen: panes of earlier sessions stay mounted-but-hidden in the
-  // deck, and they come FIRST in the DOM — a bare querySelector aims the touch at
-  // a pane nobody can see, and the gesture reaches no PTY at all.
+  await openPhoneTerminal(page, await startNewTask(page, 'Terminal touch proof'))
   const box = await page.locator('.xterm-screen:visible').first().boundingBox()
   if (!box) throw new Error('no visible terminal screen')
   return {

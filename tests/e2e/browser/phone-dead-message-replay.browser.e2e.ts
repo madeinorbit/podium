@@ -1,7 +1,15 @@
-import { type APIRequestContext, expect, type Page, test } from '@playwright/test'
+import {
+  type APIRequestContext,
+  expect,
+  type Page,
+  type Request,
+  test,
+  type WebSocketRoute,
+} from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { RELAY } from './_harness'
+import { submittedCommands } from './_phone-rename'
 
 /**
  * Phone dead-message replay (this issue, third attempt).
@@ -86,10 +94,13 @@ test('a send to a deleted session posts once, toasts once, and leaves no queued 
   // commit re-sends before any reply completes.
   let resumeAndSendPosts = 0
   let resumeAndSendRequests = 0
+  // A send is `sessions.sendText` or `sessions.resumeAndSend` on `sync.submit`.
+  const isSend = (sent: Request) =>
+    submittedCommands(sent).some(({ command }) =>
+      /^sessions\.(sendText|resumeAndSend)$/.test(command),
+    )
   page.on('response', (response) => {
-    if (response.url().includes('resumeAndSend') && response.status() === 200) {
-      resumeAndSendPosts += 1
-    }
+    if (isSend(response.request()) && response.status() === 200) resumeAndSendPosts += 1
   })
 
   await openPhone(page)
@@ -135,19 +146,23 @@ test('a send to a deleted session posts once, toasts once, and leaves no queued 
     )
     .toMatch(/^(starting|live)$/)
 
-  // Cut the live socket and refuse the drain POST BEFORE the session page
-  // loads (a socket route only meets new connections): the composer queues
-  // durably and the entry waits, exactly as on a dead connection. Flag-driven
-  // handlers, so healing is a flip rather than an unroute the live hub may
-  // never notice.
-  let cutSocket = true
+  // Route the live sockets and the drain POST BEFORE the session page loads (a
+  // socket route only meets new connections). Flag-driven handlers, so healing is
+  // a flip rather than an unroute the live hub may never notice.
+  const outage = { code: 1001, reason: 'dead-message replay outage' }
+  let cutSocket = false
   let refuseDrain = true
-  await page.routeWebSocket(/\/client(?:\?|$)/, (websocket) => {
-    if (cutSocket) void websocket.close({ code: 1001, reason: 'dead-message replay outage' })
-    else websocket.connectToServer()
+  const open = new Set<WebSocketRoute>()
+  // Both sockets: the feed has one of its own.
+  await page.routeWebSocket(/\/(?:client|feed)(?:\?|$)/, (websocket) => {
+    if (cutSocket) void websocket.close(outage)
+    else {
+      websocket.connectToServer()
+      open.add(websocket)
+    }
   })
   await page.route(/\/trpc(?:\/|$)/, async (route) => {
-    if (route.request().url().includes('resumeAndSend')) {
+    if (isSend(route.request())) {
       if (refuseDrain) await route.abort()
       else {
         resumeAndSendRequests += 1
@@ -163,13 +178,19 @@ test('a send to a deleted session posts once, toasts once, and leaves no queued 
   const composer = page.getByLabel('Message the agent…')
   await expect(composer).toBeVisible({ timeout: 60_000 })
 
+  // Connected once, then cut: a link that was never up is not reported as down.
+  await expect(page.getByText('live', { exact: true })).toBeVisible({ timeout: 60_000 })
+  expect(open.size).toBeGreaterThanOrEqual(2)
+  cutSocket = true
+  for (const websocket of open) void websocket.close(outage)
+
   // The hub's reconnect loop is the outage signal: with health below ok the
   // composer takes the durable outbox route. Full offline too (like the live
   // run): navigator.onLine false, so the queued entry is never attempted —
   // no backoff armed — until the reconnect edge drains it.
   await context.setOffline(true)
   try {
-    await expect(page.getByText('Reconnecting').first()).toBeVisible({ timeout: 30_000 })
+    await expect(page.getByText(/^Behind since /)).toBeVisible({ timeout: 60_000 })
   } catch {
     const text = await page
       .locator('body')

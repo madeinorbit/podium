@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
 import { podium, RELAY } from './_harness'
+import { startNewTask } from './_new-task'
 
 /**
  * A PTY THAT HAS PRINTED NOTHING, ON A PHONE (POD-393).
@@ -40,17 +41,9 @@ test('the Expo pane says a silent PTY has printed nothing, and stops when it doe
   )
   mkdirSync(ARTIFACTS, { recursive: true })
 
-  await page.goto(`/mobile?server=${RELAY}&e2e=1`)
-  await page.getByRole('button', { name: 'New work' }).click()
-  await page.getByRole('button', { name: /^Start in / }).click()
-  await expect(page).toHaveURL(/\/mobile\/session\//, { timeout: 30_000 })
-
-  await page.getByRole('button', { name: 'Open terminal' }).click()
-  // Expo Router drops the root query on a pushed route; reload the terminal
-  // route with the test flag so its test API records the server-backed attach.
-  const terminalUrl = new URL(page.url())
-  terminalUrl.searchParams.set('e2e', '1')
-  await page.goto(terminalUrl.href)
+  const sessionId = await startNewTask(page, 'Silent start proof')
+  // The terminal's test hook needs the flag in the address.
+  await page.goto(`/mobile/session/${sessionId}/terminal?server=${RELAY}&e2e=1`)
 
   const silent = page.getByText(/no output yet/)
   await expect(silent).toBeVisible({ timeout: 30_000 })
@@ -59,6 +52,7 @@ test('the Expo pane says a silent PTY has printed nothing, and stops when it doe
   // FIRST OUTPUT ENDS IT — the child simply prints, which is the only thing the
   // pane was ever waiting for.
   await expect(silent).toHaveCount(0, { timeout: 90_000 })
-  expect(await podium.screen(page)).toContain('booted')
+  // The line goes as the output arrives; the terminal paints it a moment later.
+  await expect.poll(() => podium.screen(page)).toContain('booted')
   await page.screenshot({ path: resolve(ARTIFACTS, 'mobile-first-output.png'), fullPage: true })
 })

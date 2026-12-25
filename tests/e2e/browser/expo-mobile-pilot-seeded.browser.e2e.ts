@@ -74,7 +74,7 @@ test('with an issue on the device, every start builds the pool and shows the wor
       report(`console: ${message.text()}`)
   })
   page.on('request', (request) => {
-    if (/\/runtime-pool-[^/]*\.js$/.test(new URL(request.url()).pathname))
+    if (/\/mobile-screens-[^/]*\.js$/.test(new URL(request.url()).pathname))
       chunks.push(request.url())
   })
 
@@ -82,13 +82,17 @@ test('with an issue on the device, every start builds the pool and shows the wor
   await expect(page.getByRole('tab', { name: 'Work', exact: true })).toBeVisible({
     timeout: 60_000,
   })
-  // The work list itself rendered: its summary line and its search.
-  await expect(page.getByText(/NEED YOU · \d+ PINNED · \d+ TASKS?/)).toBeVisible()
-  await expect(page.getByRole('button', { name: 'Search work', exact: true })).toBeVisible()
-  // The pool was really built for this start (not a silent legacy start).
+  // The work list itself rendered: its lanes and its search.
+  await expect(page.getByRole('tab', { name: /^Open/ })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: 'Search work', exact: true })).toBeVisible()
+  // The screens' own file, which carries the pool, was loaded once for this start.
   await expect.poll(() => chunks.length, { timeout: 30_000 }).toBe(1)
   await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
-  await expect(page.getByText(TITLE).first()).toBeVisible({ timeout: 60_000 })
+  // Backlog starts folded.
+  await page.getByRole('button', { name: /^Backlog, / }).click()
+  await expect(page.getByText(TITLE).filter({ visible: true }).first()).toBeVisible({
+    timeout: 60_000,
+  })
   // Settle: an issue object built after the first paint fails late.
   await page.waitForTimeout(2_000)
   await page.screenshot({ path: resolve(ARTIFACTS, 'pool-seeded-tasks.png') })

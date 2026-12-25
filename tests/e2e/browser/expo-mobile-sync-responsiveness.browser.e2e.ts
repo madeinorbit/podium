@@ -17,18 +17,17 @@ test('cold blocks intentionally; warm catch-up remains navigable', async ({ page
   await expect(page.getByTestId('boot-splash')).toBeVisible({ timeout: 30_000 })
   await expect(page.getByText(/LOADING WORKSPACE/)).toBeVisible()
   await expect(page.getByText('638 of 1,024 items')).toBeVisible()
-  await expect(page.getByRole('button', { name: 'New work' })).not.toBeVisible()
+  await expect(page.getByRole('button', { name: 'New work', exact: true })).not.toBeVisible()
   await page.screenshot({ path: resolve(ARTIFACTS, 'cold-sync.png'), fullPage: true })
 
   await page.goto('/mobile/work?demo=1&syncDemo=warm')
-  const warmStatus = page.getByTestId('warm-sync-status')
+  // The screen's own header says it, on whichever tab is open.
+  // Two of them say it for a moment while one tab fades into the other.
+  const warmStatus = page.getByText('Updating…', { exact: true }).filter({ visible: true }).first()
   await expect(warmStatus).toBeVisible({ timeout: 30_000 })
-  await expect(warmStatus).toContainText('Updating')
-  await expect(page.getByTestId('warm-sync-status-host')).toHaveCSS('pointer-events', 'none')
 
-  // This is the real browser hit-test boundary: the status remains on screen
-  // while a control beneath its global layer still receives the tap.
-  await page.getByRole('button', { name: 'Tasks', exact: true }).click()
+  // The rest of the app answers a tap meanwhile.
+  await page.getByRole('tab', { name: 'Tasks', exact: true }).click()
   await expect(page).toHaveURL(/\/mobile\/issues(?:\?|$)/)
   await expect(warmStatus).toBeVisible()
   await page.screenshot({ path: resolve(ARTIFACTS, 'warm-sync.png'), fullPage: true })
