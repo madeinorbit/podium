@@ -94,13 +94,7 @@ import { useComposePresentation } from '../components/compose/useComposePresenta
 import { useComposerAttachments } from '../components/useComposerAttachments'
 import { useKeyboardLift } from '../hooks/useKeyboardHeight'
 import { usePersistedUiState } from '../hooks/usePersistedUiState'
-import {
-  onMediaPaste,
-  pickDocuments,
-  pickFiles,
-  pickPhotos,
-  takePhoto,
-} from '../lib/composer-media'
+import { onMediaPaste, startPick } from '../lib/composer-media'
 import { newTaskInput, newTaskSubmitState } from '../lib/new-task'
 import { sessionBackTarget, sessionHref } from '../lib/session-route'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
@@ -674,18 +668,10 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         bottomInset={insets.bottom}
         topInset={Platform.OS === 'ios' ? headerHeight : 0}
         keyboardLift={keyboardLift}
-        // The browser opens its picker only inside the tap, so it is asked here
-        // and not behind an earlier file's upload, which left a chip spinning.
-        onAttach={
-          shell
-            ? undefined
-            : () => {
-                void pickFiles().then(attachments.accept)
-              }
-        }
-        onPhotos={shell ? undefined : () => attachments.fromSource(pickPhotos)}
-        onCamera={shell ? undefined : () => attachments.fromSource(takePhoto)}
-        onFiles={shell ? undefined : () => attachments.fromSource(pickDocuments)}
+        onAttach={shell ? undefined : () => attachments.fromSource(startPick('files'))}
+        onPhotos={shell ? undefined : () => attachments.fromSource(startPick('photos'))}
+        onCamera={shell ? undefined : () => attachments.fromSource(startPick('camera'))}
+        onFiles={shell ? undefined : () => attachments.fromSource(startPick('documents'))}
       />
       {addingProject ? (
         <AddProjectSheet

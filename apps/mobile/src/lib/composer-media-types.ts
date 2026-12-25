@@ -24,3 +24,6 @@ export type PickedFile = PickedFileBase &
 export function pickedFileReady(file: PickedFile): file is PickedFile & { dataBase64: string } {
   return file.error === undefined && typeof file.dataBase64 === 'string'
 }
+
+/** The pickers a composer can open. */
+export type MediaPickKind = 'files' | 'documents' | 'photos' | 'camera'

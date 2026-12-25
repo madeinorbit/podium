@@ -9,7 +9,7 @@ import {
   checkedClipboardImage,
   readAttachmentsSequentially,
 } from './composer-media-limits'
-import type { PickedFile } from './composer-media-types'
+import type { MediaPickKind, PickedFile } from './composer-media-types'
 import { ORIGINAL_PHOTO_PICKER_POLICY, photoUploadMetadata } from './composer-photo-policy'
 import { openNativePicker } from './composer-picker-errors'
 
@@ -141,6 +141,12 @@ export async function pickFiles(): Promise<PickedFile[]> {
   if (source === 'photos') return pickPhotos()
   if (source === 'files') return pickDocuments()
   return []
+}
+
+/** The source of a pick. Native pickers open when their turn in the queue comes; the browser's
+ *  opens at once (see the web half). */
+export function startPick(kind: MediaPickKind): () => Promise<PickedFile[]> {
+  return { files: pickFiles, documents: pickDocuments, photos: pickPhotos, camera: takePhoto }[kind]
 }
 
 /**

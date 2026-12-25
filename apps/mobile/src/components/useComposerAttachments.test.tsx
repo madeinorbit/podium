@@ -306,6 +306,56 @@ describe('composer attachment session boundary', () => {
     expect(peakReads).toBe(1)
   })
 
+  it('opens the browser dialog inside the tap while an earlier upload still runs', async () => {
+    // A browser opens a file dialog only during the tap. Opened later, from the queue, it never
+    // appeared and never answered, so every later attachment waited behind it.
+    const click = vi.spyOn(HTMLInputElement.prototype, 'click').mockImplementation(() => {})
+    const choose = async (name: string) => {
+      const input = [...document.querySelectorAll('input[type=file]')].at(-1) as HTMLInputElement
+      Object.defineProperty(input, 'files', {
+        value: [new File([name], name, { type: 'text/plain' })],
+      })
+      await act(async () => {
+        input.dispatchEvent(new Event('change'))
+      })
+    }
+    let releaseFirstUpload: (() => void) | undefined
+    const uploadImage = vi.fn(async ({ filename }: { filename: string }) => {
+      if (filename === '1.txt')
+        await new Promise<void>((resolve) => {
+          releaseFirstUpload = resolve
+        })
+      return { path: `/uploads/${filename}` }
+    })
+    let api: ComposerAttachmentsApi | undefined
+    function Harness() {
+      api = useComposerAttachments(asSessionId('session:existing'))
+      return null
+    }
+    await renderWithMobileStore(<Harness />, {
+      api: { sessions: { uploadImage: { mutate: uploadImage } } },
+    })
+    try {
+      act(() => api?.pick?.())
+      await waitFor(() => expect(click).toHaveBeenCalledTimes(1))
+      await choose('1.txt')
+      await waitFor(() => expect(uploadImage).toHaveBeenCalledTimes(1))
+
+      act(() => api?.pick?.())
+      expect(click).toHaveBeenCalledTimes(2)
+      await choose('2.txt')
+      // Its bytes still wait for the first upload.
+      expect(uploadImage).toHaveBeenCalledTimes(1)
+      await act(async () => releaseFirstUpload?.())
+      await waitFor(() => expect(uploadImage).toHaveBeenCalledTimes(2))
+      await waitFor(() =>
+        expect(api?.attachments.map((file) => file.state)).toEqual(['ready', 'ready']),
+      )
+    } finally {
+      click.mockRestore()
+    }
+  })
+
   it('keeps native picker cancellation empty and surfaces denial without creating a session', async () => {
     const launch = vi
       .fn<() => Promise<{ cancelled: boolean; value: PickedFile[] }>>()

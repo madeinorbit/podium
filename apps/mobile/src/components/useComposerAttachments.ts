@@ -20,7 +20,7 @@ import {
   canPickFiles,
   type PickedFile,
   pasteMedia,
-  pickFiles,
+  startPick,
 } from '../lib/composer-media'
 import { pickedFileReady } from '../lib/composer-media-types'
 
@@ -195,8 +195,8 @@ export function useComposerAttachments(
   sessionRef.current = sessionId
   const prepareRef = useRef(options.prepareSession)
   prepareRef.current = options.prepareSession
-  const pickMediaRef = useRef(options.pickMedia ?? pickFiles)
-  pickMediaRef.current = options.pickMedia ?? pickFiles
+  const pickMediaRef = useRef(options.pickMedia)
+  pickMediaRef.current = options.pickMedia
   // Every picker result joins one composer-owned queue. Serializing within a
   // single selection is insufficient: a second Photos/Files choice can arrive
   // while the first upload still owns a full base64 payload.
@@ -295,10 +295,17 @@ export function useComposerAttachments(
     [upload, changeAttachments],
   )
 
+  // Asked of the chips themselves: the chat may be open again in another
+  // composer, and a file removed there is no longer wanted here.
+  const wanted = useCallback(
+    (id: string) => (draftRef.current ? latest.current : held.list).some((file) => file.id === id),
+    [held],
+  )
+
   const accept = useCallback(
     (files: PickedFile[], reservationId?: string) => {
       // Removing or clearing a pending chip cancels its eventual result too.
-      if (reservationId && !latest.current.some((file) => file.id === reservationId)) return
+      if (reservationId && !wanted(reservationId)) return
       if (files.length === 0 && !reservationId) return
       const added = files.map((file) => ({
         chip: {
@@ -322,7 +329,7 @@ export function useComposerAttachments(
       )
       if (ready.length > 0) startUploads(ready)
     },
-    [startUploads, changeAttachments],
+    [wanted, startUploads, changeAttachments],
   )
 
   const retryUpload = useCallback(
@@ -351,7 +358,7 @@ export function useComposerAttachments(
         },
       ])
       intakeQueueRef.current = intakeQueueRef.current.then(async () => {
-        if (!latest.current.some((file) => file.id === reservationId)) return
+        if (!wanted(reservationId)) return
         try {
           accept(await source(), reservationId)
         } catch (error) {
@@ -372,7 +379,7 @@ export function useComposerAttachments(
         await uploadQueueRef.current
       })
     },
-    [accept, changeAttachments],
+    [wanted, accept, changeAttachments],
   )
 
   return {
@@ -380,7 +387,7 @@ export function useComposerAttachments(
     get uploading() {
       return latest.current.some((a) => a.state === 'uploading')
     },
-    ...(canPickFiles ? { pick: () => fromSource(pickMediaRef.current) } : {}),
+    ...(canPickFiles ? { pick: () => fromSource(pickMediaRef.current ?? startPick('files')) } : {}),
     ...(canPasteMedia ? { paste: () => fromSource(pasteMedia) } : {}),
     accept,
     fromSource,
