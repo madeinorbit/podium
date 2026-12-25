@@ -733,7 +733,7 @@ describe('mobile WorkScreen pool consumer', () => {
         expect(screen.getByLabelText(/^Project, /)).toBeTruthy()
         await click(
           'close launch choices',
-          () => fireEvent.click(screen.getByLabelText('Cancel')),
+          () => fireEvent.click(screen.getByLabelText('Close')),
           () => waitFor(() => expect(screen.queryByTestId('compose-body')).toBeNull()),
         )
       } finally {
