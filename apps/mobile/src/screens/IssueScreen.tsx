@@ -73,6 +73,7 @@ import { PriorityGlyph, StageGlyph } from '../components/StageGlyph'
 import { ErrorNote, ReferenceGroup } from '../components/task-detail/chrome'
 import { DetailContent, DetailList } from '../components/task-detail/DetailList'
 import { WEB } from '../components/task-detail/detail-metrics'
+import { FailedStart, failedStart } from '../components/task-detail/FailedStart'
 import { GitReviewSection } from '../components/task-detail/GitReviewSection'
 import { IssueAgentPanel } from '../components/task-detail/IssueAgentPanel'
 import { IssueBanners } from '../components/task-detail/IssueBanners'
@@ -376,6 +377,8 @@ const IssueContent = observer(function IssueContent({
   // Archived seats leave the open lists; the shared member roster keeps them,
   // so a finished task still shows (and opens) the session that did it.
   const members = typeof rawMembers === 'symbol' ? EMPTY_SESSIONS : rawMembers
+  // iOS keeps its page as it is.
+  const failed = WEB && !isFinished(issue) && !issue.deletedAt ? failedStart(members) : undefined
   const seats =
     active.length > 0
       ? active
@@ -564,6 +567,11 @@ const IssueContent = observer(function IssueContent({
             onStatus={(child) => setSheet({ kind: 'child-status', child })}
             onAdd={() => setSheet({ kind: 'add-child' })}
           />
+          {failed ? (
+            <DetailContent>
+              <FailedStart session={failed} onOpenSession={openSession} />
+            </DetailContent>
+          ) : null}
           {!seatsLoading && !proposed ? <IssueStartAction issue={issue} onStart={launch} /> : null}
           {WEB ? null : <IssueCost issueId={issue.id} />}
           <DetailContent bleed>

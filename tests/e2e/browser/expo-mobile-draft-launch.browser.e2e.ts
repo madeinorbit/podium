@@ -82,6 +82,27 @@ test('Save to backlog files one task and opens it, with no agent', async ({ page
   expect(await sessionIds(request)).toEqual(before)
 })
 
+test('a start that fails says why on the task', async ({ page, request }) => {
+  await openNewTask(page)
+  await newTaskPrompt(page).fill(`Gone branch ${Date.now().toString(36)}`)
+  await page.getByRole('button', { name: 'Save to backlog', exact: true }).click()
+  await expect(page).toHaveURL(/\/mobile\/issue\//, { timeout: 30_000 })
+  const id = decodeURIComponent(new URL(page.url()).pathname.split('/issue/')[1] ?? '')
+  const saved = await request.post(`${HTTP}/trpc/issues.update`, {
+    headers: TRPC_REQUEST_HEADERS,
+    data: { id, patch: { parentBranch: 'no-such-branch' } },
+  })
+  expect(saved.ok(), await saved.text()).toBe(true)
+
+  await page.getByRole('button', { name: 'Start with agent', exact: true }).click()
+  await page.getByRole('button', { name: 'Start agent', exact: true }).click({ timeout: 30_000 })
+  const failed = page.getByTestId('issue-failed-start')
+  await expect(failed).toContainText('The agent did not start', { timeout: 60_000 })
+  await expect(failed).toContainText('no-such-branch')
+  await expect(page.getByRole('button', { name: 'Start with agent', exact: true })).toBeVisible()
+  await page.screenshot({ path: test.info().outputPath('failed-start.png') })
+})
+
 test('a project on two hosts lets the machine be chosen', async ({ page, request }) => {
   test.skip(process.env.PODIUM_E2E_MULTI_MACHINE !== '1', 'requires PODIUM_E2E_MULTI_MACHINE=1')
   // The test server registers the second checkout without scanning its machine,

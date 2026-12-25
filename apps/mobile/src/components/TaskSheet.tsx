@@ -19,6 +19,7 @@ import {
   machinePathSeparator,
   parseIssueStatusValue,
 } from '@podium/model'
+import { isFinished } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
 import { useRouter } from 'expo-router'
 import { useState } from 'react'
@@ -49,6 +50,8 @@ import { ChevronDown, ChevronRight, X } from './icons'
 import { PressableScale } from './PressableScale'
 import { RichMarkdown } from './RichMarkdown'
 import { StageGlyph } from './StageGlyph'
+import { WEB } from './task-detail/detail-metrics'
+import { FailedStart, failedStart } from './task-detail/FailedStart'
 
 const NO_SESSIONS: readonly never[] = []
 
@@ -255,6 +258,8 @@ const SheetHead = observer(function SheetHead({
   // An open seat only: a task whose agents all ended can be run again.
   const active = unavailable ? NO_SESSIONS : (detail?.dockActiveSessions ?? NO_SESSIONS)
   const seat = typeof active === 'symbol' ? undefined : active[0]
+  // Run now's own failure: the server ends that session before it is ever open.
+  const failed = WEB && !seat && !isFinished(issue) ? failedStart(mine) : undefined
   const question = issue.needsHuman ? issue.asked?.question?.trim() : undefined
   const act = asking.length > 0 || question ? 'Answer' : seat ? 'Open chat' : 'Run now'
 
@@ -324,6 +329,8 @@ const SheetHead = observer(function SheetHead({
           </PressableScale>
         )}
       </View>
+
+      {failed ? <FailedStart session={failed} onOpenSession={() => onOpenSession(failed)} /> : null}
 
       {unavailable ? (
         <Text style={styles.presence} testID="sheet-sessions-unavailable">
