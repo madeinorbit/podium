@@ -483,12 +483,10 @@ const styles = StyleSheet.create({
   progressSegCurrent: {
     backgroundColor: color.accent,
   },
-  stack: {
-    // Top-anchored: the ID square and title hold the same spot from card to
-    // card, so screening is a rhythm instead of a re-read.
-    flex: 1,
-    justifyContent: 'flex-start',
-  },
+  // Top-anchored: the ID square and title hold the same spot from card to card,
+  // so screening is a rhythm instead of a re-read. No child layout here: this is
+  // a ScrollView where the card scrolls, and a development build refuses it.
+  stack: { flex: 1 },
   cardWrap: {
     maxHeight: '100%',
   },

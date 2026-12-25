@@ -713,7 +713,7 @@ it('keeps the Pulse chart stable across host samples and follows live task ident
   expect(usage).not.toHaveBeenCalled()
   expect(state.chartRenders).toBe(chartBefore)
   // Positive control: changing the displayed usage range must redraw its chart.
-  fireEvent.click(app.view.getByRole('button', { name: 'Range: Last 7 days' }))
+  fireEvent.click(app.view.getByRole('tab', { name: 'Last 5 hours' }))
   expect(state.chartRenders).toBeGreaterThan(chartBefore)
 })
 
