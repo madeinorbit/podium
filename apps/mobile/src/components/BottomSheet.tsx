@@ -4,12 +4,14 @@ import { Dimensions, Platform, Pressable, ScrollView, StyleSheet, View } from 'r
 import { GestureDetector, usePanGesture } from 'react-native-gesture-handler'
 import Animated, {
   cancelAnimation,
+  Easing,
   Extrapolation,
   interpolate,
   ReduceMotion,
   useAnimatedStyle,
   useSharedValue,
   withSpring,
+  withTiming,
 } from 'react-native-reanimated'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { scheduleOnRN, scheduleOnUI } from 'react-native-worklets'
@@ -66,6 +68,17 @@ const web = Platform.OS === 'web'
 
 const SHEET_SPRING = {
   ...spring.snappy,
+  reduceMotion: ReduceMotion.System,
+}
+
+/**
+ * The website closes on a clock (POD-9238). A pressed row runs once its sheet is
+ * gone, and a spring's tail runs on for most of a second after the sheet looks
+ * gone, so the press felt dead.
+ */
+const WEB_CLOSE = {
+  duration: 180,
+  easing: Easing.out(Easing.cubic),
   reduceMotion: ReduceMotion.System,
 }
 
@@ -163,13 +176,16 @@ export function BottomSheet({
       if (to !== 'closed') detent.set(to)
       scheduleOnRN(commitAtLarge, mode !== 'detented' || to === 'large')
       if (changed) scheduleOnRN(impactLight)
+      const settled = (finished?: boolean) => {
+        'worklet'
+        if (finished && to === 'closed') {
+          scheduleOnRN(finishClose)
+        }
+      }
       y.set(
-        withSpring(target, { ...SHEET_SPRING, velocity }, (finished) => {
-          'worklet'
-          if (finished && to === 'closed') {
-            scheduleOnRN(finishClose)
-          }
-        }),
+        web && to === 'closed'
+          ? withTiming(target, WEB_CLOSE, settled)
+          : withSpring(target, { ...SHEET_SPRING, velocity }, settled),
       )
     },
     [closed, commitAtLarge, detent, finishClose, mode, rest, y],
