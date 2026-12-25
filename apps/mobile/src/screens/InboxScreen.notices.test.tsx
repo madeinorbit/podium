@@ -17,8 +17,14 @@ vi.mock('expo-haptics', () => ({
   notificationAsync: vi.fn(async () => {}),
 }))
 const push = vi.hoisted(() => vi.fn())
+const nav = vi.hoisted(() => ({ canGoBack: true, back: vi.fn(), replace: vi.fn() }))
 vi.mock('expo-router', () => ({
-  useRouter: () => ({ push, back: vi.fn(), replace: vi.fn() }),
+  useRouter: () => ({
+    push,
+    back: nav.back,
+    replace: nav.replace,
+    canGoBack: () => nav.canGoBack,
+  }),
   usePathname: () => '/inbox',
 }))
 vi.mock('react-native-safe-area-context', () => ({
@@ -122,5 +128,29 @@ describe('the phone inbox lists my notices', () => {
     })
     fireEvent.click(await screen.findByLabelText('Bob mentioned you on POD-1: Task s'))
     expect(push).toHaveBeenCalledWith(expect.objectContaining({ pathname: '/session/[sessionId]' }))
+  })
+
+  it('marks every notice read with one button, which leaves once nothing is unread', async () => {
+    const submit = applied()
+    await renderWithMobileStore(<InboxScreen />, {
+      principal: ME,
+      inboxNotices: [notice('a'), notice('b')],
+      api: { sync: { submit: { mutate: submit } } },
+    })
+    fireEvent.click(await screen.findByLabelText('Mark all as read'))
+    await waitFor(() =>
+      expect(submit).toHaveBeenCalledWith(
+        expect.objectContaining({ command: 'notices.markAllRead' }),
+      ),
+    )
+  })
+
+  it('goes back to where it was opened, or to Work after a reload', async () => {
+    await renderWithMobileStore(<InboxScreen />, { principal: ME, inboxNotices: [] })
+    fireEvent.click(await screen.findByLabelText('Back'))
+    expect(nav.back).toHaveBeenCalledOnce()
+    nav.canGoBack = false
+    fireEvent.click(screen.getByLabelText('Back'))
+    expect(nav.replace).toHaveBeenCalledWith('/work')
   })
 })

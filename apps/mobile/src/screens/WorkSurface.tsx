@@ -33,6 +33,14 @@ import { restoreWorkFocus } from './work-restoration'
 const readNeedYouCount = (pool: MobxPool) => mobileWorkView(pool).mobileSections().attentionCount
 const readWorkingCount = (pool: MobxPool) => headerView(pool).workingCount()
 
+/** The last list while its members are the same, so a count alone redraws no list. */
+function useSameList<T>(list: readonly T[]): readonly T[] {
+  const last = useRef(list)
+  if (list.length !== last.current.length || list.some((item, i) => item !== last.current[i]))
+    last.current = list
+  return last.current
+}
+
 /** Web keeps the desktop row grammar; iOS resolves WorkSurface.ios instead. */
 export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps) {
   const { phone, collapsed, onToggle, pendingNav, refresh, bottomInset } = props
@@ -40,8 +48,10 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
   const quiet = phone.quietSections
   const shown =
     phone.quietExpanded && quiet.length ? [...phone.activeSections, ...quiet] : phone.activeSections
-  const sections = shown.map((section) =>
-    !searching && collapsed.has(section.key) ? section.foldedListSection : section.listSection,
+  const sections = useSameList(
+    shown.map((section) =>
+      !searching && collapsed.has(section.key) ? section.foldedListSection : section.listSection,
+    ),
   )
   const needYou = useMobilePoolProjection(readNeedYouCount, 0)
   const working = useMobilePoolProjection(readWorkingCount, 0)

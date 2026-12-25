@@ -269,7 +269,6 @@ it('opens the counted search selection and leaves saved folds untouched on searc
   await attachTasks(pool)
   render(<IssuesScreen />)
   expect(screen.getByRole('button', { name: 'Proposed, 2 tasks' })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Search tasks' }))
   fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks' }), {
     target: { value: '2347' },
   })
@@ -283,7 +282,11 @@ it('opens the counted search selection and leaves saved folds untouched on searc
   })
   fireEvent.click(screen.getByRole('button', { name: 'Proposed, 1 task' }))
   expect(screen.getByRole('button', { name: /Task 2347: matching proposal/ })).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Close task search' }))
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search tasks' }), {
+    target: { value: 'nothing has this name' },
+  })
+  expect(screen.getByText('No matching tasks')).toBeTruthy()
+  fireEvent.click(screen.getAllByRole('button', { name: 'Clear search' })[0]!)
   expect(screen.getByRole('button', { name: 'Proposed, 2 tasks' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: /Task 2347:/ })).toBeNull()
   // Positive control: the same header changes the saved fold outside search.

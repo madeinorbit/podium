@@ -585,7 +585,6 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
   await act(async () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Show done' }))
     fireEvent.click(screen.getByLabelText('Close sheet'))
-    fireEvent.click(screen.getByLabelText('Search tasks'))
   })
   await act(async () => {
     fireEvent.change(screen.getByLabelText('Search tasks'), { target: { value: root.title } })
@@ -661,7 +660,8 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
   void beforeClock
   await checkpoint('idle clock')
   await act(async () => {
-    fireEvent.click(screen.getByLabelText('Close task search'))
+    // The Work screen may be mounted beside Tasks; clear the Tasks field.
+    fireEvent.change(screen.getByLabelText('Search tasks'), { target: { value: '' } })
   })
   await checkpoint('clear search')
   const before = state.runtime
