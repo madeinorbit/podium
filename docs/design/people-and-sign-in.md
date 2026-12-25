@@ -10,7 +10,7 @@ It is the detailed reference for every task under "Shared sign-in core" (PDM-513
 |---|---|
 | Open-source repository, `integrate/pdm-107-shared-sign-in` | `f92564c0d7f97907381eafc3b21a1ed593321901` |
 | podium-cloud, local `main` | `d317d8771c047e1f41c56b68a3380d7bc662df10` |
-| Sign-in library | better-auth 1.7.4, @better-auth/drizzle-adapter 1.7.4, drizzle-orm 1.0.0-rc.4 (the same versions in both repositories) |
+| Sign-in library | better-auth 1.7.16, @better-auth/drizzle-adapter 1.7.16, drizzle-orm 1.0.0-rc.4 (the same versions in both repositories) |
 
 Sources: the plan (`people-and-sign-in-plan.md` on PDM-107), the spike report (`sign-in-library-spike-report.md` on POD-6742, candidate `c6eeb191ea`), the code at the two commits above, and one design proof run for this document (section 15).
 

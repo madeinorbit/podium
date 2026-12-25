@@ -13,8 +13,8 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 466 |
-| Apache-2.0 | 32 |
+| MIT | 464 |
+| Apache-2.0 | 31 |
 | ISC | 26 |
 | BSD-3-Clause | 8 |
 | BSD-2-Clause | 6 |
@@ -354,64 +354,54 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2019 Material-UI SAS
 
-### @better-auth/core@1.7.7
+### @better-auth/core@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com
 
-### @better-auth/drizzle-adapter@1.7.7
+### @better-auth/drizzle-adapter@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/drizzle
 
-### @better-auth/kysely-adapter@1.7.7
+### @better-auth/kysely-adapter@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/kysely
 
-### @better-auth/memory-adapter@1.7.7
+### @better-auth/memory-adapter@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com
 
-### @better-auth/mongo-adapter@1.7.7
+### @better-auth/mongo-adapter@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/mongodb
 
-### @better-auth/prisma-adapter@1.7.7
+### @better-auth/prisma-adapter@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/prisma
 
-### @better-auth/telemetry@1.7.7
+### @better-auth/telemetry@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com
-
-### @better-auth/utils@0.4.2
-
-- License: MIT
-- Copyright Bereket Engida
 
 ### @better-auth/utils@0.5.1
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 
-### @better-fetch/fetch@1.3.1
-
-- License: MIT
-- Copyright (c) Bereket Engida
-
-### @better-fetch/fetch@1.3.2
+### @better-fetch/fetch@1.3.3
 
 - License: MIT
 - Copyright (c) Bereket Engida
@@ -762,14 +752,6 @@ package and are omitted.
 
 - License: MIT
 - Copyright (c) Denis Malinochkin
-
-### @opentelemetry/semantic-conventions@1.45.0
-
-- License: Apache-2.0
-- copyright notice that is included in or attached to the work
-- copyright license to reproduce, prepare Derivative Works of,
-- Copyright [yyyy] [name of copyright owner]
-- https://github.com/open-telemetry/opentelemetry-js/tree/main/semantic-conventions
 
 ### @sec-ant/readable-stream@0.4.1
 
@@ -1147,13 +1129,13 @@ package and are omitted.
 - copyright license to reproduce, prepare Derivative Works of,
 - Copyright [yyyy] [name of copyright owner]
 
-### better-auth@1.7.7
+### better-auth@1.7.16
 
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://better-auth.com
 
-### better-call@1.4.0
+### better-call@1.4.5
 
 - License: MIT
 - Copyright (c) 2025 Bereket Engida
