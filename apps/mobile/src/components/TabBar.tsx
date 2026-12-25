@@ -162,7 +162,9 @@ export function TabBar({ state, descriptors, navigation }: TabBarProps) {
               style={styles.tab}
             >
               <View style={[styles.chip, focused && styles.chipActive]}>
-                <Icon as={IconCmp} size={20} color={focused ? color.accentTint : color.textDim} />
+                <View style={minimized && styles.iconAlone}>
+                  <Icon as={IconCmp} size={20} color={focused ? color.accentTint : color.textDim} />
+                </View>
                 <View style={[styles.labelRow, minimized && styles.labelRowMinimized]}>
                   <Text style={[styles.label, focused && styles.labelActive]} numberOfLines={1}>
                     {label}
@@ -229,6 +231,10 @@ const styles = StyleSheet.create({
   },
   chipActive: {
     backgroundColor: color.accentSoft,
+  },
+  // With its label hidden the icon stands in the middle of the same chip.
+  iconAlone: {
+    transform: [{ translateY: LABEL_ROW / 2 }],
   },
   labelRow: {
     height: LABEL_ROW,

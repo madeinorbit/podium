@@ -265,8 +265,6 @@ export function SessionScreen() {
 /** Clear of a resting composer. */
 const NOTE_LIFT = 140
 
-/** The ways on from a session that is not here (web). The header's back button
- *  is easy to miss on a page that was opened from a link. */
 /**
  * The transcript runs under the transparent navigation bar (POD-2387): the
  * Screen opts in with `underHeader`. The feed pays the measured bar height in
