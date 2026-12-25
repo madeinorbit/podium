@@ -3033,6 +3033,8 @@ const styles = StyleSheet.create({
     // token stays above that threshold without disabling user page zoom.
     fontSize: font.body,
     paddingVertical: 0,
+    // The bar is the field's frame, and its caret the focus mark.
+    ...(Platform.OS === 'web' ? ({ outlineStyle: 'none', minHeight: 44 } as object) : null),
   },
   findCount: {
     ...mono(400),

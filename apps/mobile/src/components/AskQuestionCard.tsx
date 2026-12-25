@@ -254,7 +254,9 @@ export function AskQuestionCard({
   const controlsVisible = editors > 0 || actionsVisible
   const optionsHeight = Math.max(
     80,
-    Math.min(420, screenHeight * 0.4) -
+    // The web card also carries the explanations; on a small phone two fifths
+    // of the screen showed a single answer.
+    Math.min(420, screenHeight * (WEB ? 0.55 : 0.4)) -
       space.md * 2 -
       (controlsVisible ? controlsHeight + space.sm : 0),
   )
@@ -329,6 +331,18 @@ export function AskQuestionCard({
               : 'Waiting for the menu…'}
           </Text>
         ) : null}
+        {state !== 'idle' && !(state === 'sent' && resultDetail) ? (
+          <Text
+            style={state === 'failed' ? styles.metaError : styles.meta}
+            accessibilityLiveRegion="polite"
+          >
+            {state === 'sending'
+              ? 'Sending…'
+              : state === 'sent'
+                ? 'Answer sent'
+                : 'Not delivered. Try again.'}
+          </Text>
+        ) : null}
         {offerTerminal ? (
           <View testID="ask-terminal-fallback" style={styles.terminalFallback}>
             <Text style={[styles.meta, styles.terminalFallbackText]}>
@@ -351,18 +365,6 @@ export function AskQuestionCard({
               </PressableScale>
             ) : null}
           </View>
-        ) : null}
-        {state !== 'idle' && !(state === 'sent' && resultDetail) ? (
-          <Text
-            style={state === 'failed' ? styles.metaError : styles.meta}
-            accessibilityLiveRegion="polite"
-          >
-            {state === 'sending'
-              ? 'Sending…'
-              : state === 'sent'
-                ? 'Answer sent'
-                : 'Not delivered. Try again.'}
-          </Text>
         ) : null}
         {WEB && pending && !locked && state === 'idle' && onAnswer ? (
           <Text testID="ask-hint" style={styles.meta}>

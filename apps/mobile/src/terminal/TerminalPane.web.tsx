@@ -1,5 +1,6 @@
 import type { ConnectionState } from '@podium/client-core/socket-transport'
 import type { IssueId, SessionId } from '@podium/model'
+import { DEFAULT_THEME } from '@podium/terminal-client/appearance'
 import { MobileTerminalKeyboard, useTerminalSession } from '@podium/terminal-client-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet, Text, View } from 'react-native'
@@ -299,11 +300,19 @@ function MountedTerminal({
           overflow: 'auto',
           overscrollBehavior: 'contain',
           WebkitOverflowScrolling: 'touch',
+          // One ground: the grid's own once it is there, below its last row
+          // too, and the page's while there is nothing to frame.
+          backgroundColor: attached ? DEFAULT_THEME.background : undefined,
         }}
       >
         <div
           ref={containerRef}
-          style={{ display: 'inline-block', minWidth: '100%', minHeight: '100%' }}
+          style={{
+            display: 'inline-block',
+            minWidth: '100%',
+            minHeight: '100%',
+            opacity: attached ? 1 : 0,
+          }}
         />
       </div>
       {/* Keys for a terminal that will never attach would type into nothing. */}
