@@ -37,15 +37,18 @@ export const PhoneTimeline = observer(function PhoneTimeline({
   issue,
   busy,
   commands,
+  onComment,
 }: {
   issue: IssueWithBodies
   busy: boolean
   commands: IssueCommands
+  onComment?: () => void
 }) {
   const history = useIssueActivity(issue, ISSUE_HISTORY_PAGE)
   return (
     <IssueActivitySection
       headless
+      {...(onComment ? { onComment } : {})}
       issue={issue}
       busy={busy}
       commands={commands}

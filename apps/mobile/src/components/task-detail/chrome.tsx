@@ -26,6 +26,7 @@ import { Icon } from '../Icon'
 import { ChevronRight } from '../icons'
 import { PressableScale } from '../PressableScale'
 import { DetailText as Text } from './DetailText'
+import { CARD_INSET, FIELD_RESET, WEB } from './detail-metrics'
 import { useDetailLayout } from './detail-type'
 
 /**
@@ -298,7 +299,14 @@ export function InlineEditable({
         lineBreakStrategyIOS="standard"
         autoFocus
         editable={!busy}
-        style={[styles.field, textStyle, { color: ink }, multiline && styles.fieldMultiline]}
+        style={[
+          styles.field,
+          FIELD_RESET,
+          WEB && styles.fieldFocused,
+          textStyle,
+          { color: ink },
+          multiline && styles.fieldMultiline,
+        ]}
       />
       <View style={styles.editorBar}>
         <PressableScale
@@ -361,12 +369,12 @@ const styles = StyleSheet.create({
   },
   referenceSeparator: {
     height: StyleSheet.hairlineWidth,
-    marginLeft: 20,
+    marginLeft: CARD_INSET,
     backgroundColor: color.hairline,
   },
   groupedDisclosure: { borderRadius: 0, backgroundColor: 'transparent' },
-  groupedInset: { paddingLeft: 20, paddingRight: 16 },
-  groupedBody: { marginHorizontal: 20 },
+  groupedInset: { paddingLeft: CARD_INSET, paddingRight: 16 },
+  groupedBody: { marginHorizontal: CARD_INSET },
   machine: {
     ...sans(400),
     fontSize: font.tiny,
@@ -398,8 +406,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingLeft: 16,
-    paddingRight: 16,
+    paddingLeft: WEB ? 0 : 16,
+    paddingRight: WEB ? 0 : 16,
     marginBottom: space.sm,
   },
   contentGroup: {
@@ -480,6 +488,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.md,
   },
+  fieldFocused: { borderWidth: 1, borderColor: color.accentBorder },
   fieldMultiline: {
     minHeight: 112,
     textAlignVertical: 'top',

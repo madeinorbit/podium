@@ -3,7 +3,7 @@ import type { IssueWithBodies } from '@podium/client-core/replica'
 import { LOADING } from '@podium/client-graph/loading'
 import { isPendingSync, isUpstreamStale, isViaHub } from '@podium/model'
 import { isClosed } from '@podium/model/browser'
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { issueObserver as observer } from '../../client/issue-observer'
 import { useIssueOpening } from '../../client/issue-opening'
@@ -16,6 +16,7 @@ import { PressableScale } from '../PressableScale'
 import { RichMarkdown, RichMarkdownPreview } from '../RichMarkdown'
 import { Disclosure, InlineEditable } from './chrome'
 import { DetailText as Text } from './DetailText'
+import { CARD_INSET, WEB } from './detail-metrics'
 
 /**
  * The task's own text [POD-724]: the inline-editable title, the status strip, the
@@ -157,17 +158,20 @@ export const IssueDescriptionPreview = observer(function IssueDescriptionPreview
 ) {
   const [open, setOpen] = useState(false)
   const description = props.issue.description
+  const { ref, more } = useCutPreview(description === LOADING ? '' : description)
   return (
     <View style={styles.descriptionPreview} testID="issue-description-section">
       <Text style={styles.previewLabel}>Description</Text>
       {description === LOADING ? (
         <BodyPending label="Description" unavailable={props.issue.descriptionUnavailable} />
-      ) : open || !description.trim() ? (
+      ) : open || !more || !description.trim() ? (
         <IssueDescription {...props} />
       ) : (
-        <RichMarkdownPreview text={description} />
+        <View ref={ref}>
+          <RichMarkdownPreview text={description} />
+        </View>
       )}
-      {description !== LOADING && description.trim() ? (
+      {description !== LOADING && description.trim() && more ? (
         <PressableScale
           accessibilityRole="button"
           accessibilityLabel={open ? 'Less description' : 'More description'}
@@ -182,6 +186,25 @@ export const IssueDescriptionPreview = observer(function IssueDescriptionPreview
     </View>
   )
 })
+
+/**
+ * Whether the three-line preview leaves anything out. A browser can answer: the
+ * clamped text is taller than its box. A description that fits is shown whole,
+ * and stays the tap-to-edit field, with no More that reveals nothing. iOS keeps
+ * its preview for every description.
+ */
+function useCutPreview(text: string) {
+  const ref = useRef<View>(null)
+  const [cut, setCut] = useState<{ text: string; more: boolean }>({ text, more: true })
+  // A new text is measured in its preview first.
+  if (cut.text !== text) setCut({ text, more: true })
+  useLayoutEffect(() => {
+    if (!WEB) return
+    const clamped = (ref.current as unknown as HTMLElement | null)?.firstElementChild
+    if (clamped && clamped.scrollHeight <= clamped.clientHeight + 1) setCut({ text, more: false })
+  }, [text])
+  return { ref, more: cut.more }
+}
 
 /** The agent brief, folded by default — it is long, and it is written FOR an
  *  agent. It sits between two things a human reads, so it stays a hairline and a
@@ -257,7 +280,11 @@ function LongFormDisclosure({ label, children }: { label: string; children: Reac
 }
 
 const styles = StyleSheet.create({
-  descriptionPreview: { paddingHorizontal: 20, paddingTop: 12, gap: 8 },
+  descriptionPreview: {
+    paddingHorizontal: CARD_INSET,
+    paddingTop: 12,
+    gap: WEB ? 4 : 8,
+  },
   previewLabel: { ...sans(400), fontSize: font.tiny, color: color.textDim },
   previewMore: { minHeight: 44, justifyContent: 'center', alignSelf: 'flex-start' },
   previewMoreText: { ...sans(400), fontSize: font.body, color: color.accentTint },

@@ -1,8 +1,10 @@
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { color, font, leading, monoLabel, radius, sans, space } from '../theme/theme'
 import { PressableScale } from './PressableScale'
+
+const WEB = Platform.OS === 'web'
 
 /** The task-owned human question, actionable without a global decision queue. */
 export function IssueQuestionCard({
@@ -18,15 +20,22 @@ export function IssueQuestionCard({
 }) {
   const [sending, setSending] = useState(false)
   const [failed, setFailed] = useState(false)
+  /** The question already answered from here, and what was said. It stays up
+   *  until the agent takes the answer, so the card says it went out. */
+  const [answered, setAnswered] = useState<{ question: string; answer: string } | null>(null)
   const options = issue.asked?.options ?? []
+  const question = issue.asked?.question?.trim() || 'This task is waiting for human input.'
+  const sent = WEB && answered?.question === question ? answered.answer : null
 
   const commit = async (action: () => Promise<void>) => {
     setSending(true)
     setFailed(false)
     try {
       await action()
+      return true
     } catch {
       setFailed(true)
+      return false
     } finally {
       setSending(false)
     }
@@ -35,14 +44,22 @@ export function IssueQuestionCard({
   return (
     <View style={styles.card} testID="issue-question-card">
       <View style={styles.headingRow}>
-        <Text style={styles.label}>DECISION NEEDED</Text>
-        {sending ? <Text style={styles.meta}>sending…</Text> : null}
-        {failed ? <Text style={styles.error}>not sent — try again</Text> : null}
+        <Text style={WEB ? styles.labelWeb : styles.label}>
+          {WEB ? 'Decision needed' : 'DECISION NEEDED'}
+        </Text>
+        {sending ? <Text style={styles.meta}>{WEB ? 'Sending…' : 'sending…'}</Text> : null}
+        {failed ? (
+          <Text style={styles.error} accessibilityRole="alert">
+            {WEB ? 'Not sent. Try again.' : 'not sent — try again'}
+          </Text>
+        ) : null}
       </View>
-      <Text style={styles.question}>
-        {issue.asked?.question?.trim() || 'This task is waiting for human input.'}
-      </Text>
-      {options.length > 0 && onAnswer ? (
+      <Text style={styles.question}>{question}</Text>
+      {sent ? (
+        <Text style={styles.sent} accessibilityLiveRegion="polite">
+          You answered: {sent}
+        </Text>
+      ) : options.length > 0 && onAnswer ? (
         <View style={styles.options}>
           {options.map((option) => (
             <PressableScale
@@ -50,8 +67,16 @@ export function IssueQuestionCard({
               accessibilityRole="button"
               accessibilityLabel={option}
               disabled={sending}
-              onPress={() => void commit(() => onAnswer(option))}
-              style={[styles.option, sending && styles.muted]}
+              onPress={() =>
+                void commit(() => onAnswer(option)).then((ok) => {
+                  if (ok) setAnswered({ question, answer: option })
+                })
+              }
+              style={({ pressed }) => [
+                styles.option,
+                sending && styles.muted,
+                WEB && pressed && styles.pressed,
+              ]}
             >
               <Text style={styles.optionText}>{option}</Text>
             </PressableScale>
@@ -65,7 +90,11 @@ export function IssueQuestionCard({
             accessibilityLabel="Answer in session"
             disabled={sending}
             onPress={onOpenSession}
-            style={styles.primary}
+            style={({ pressed }) => [
+              styles.primary,
+              WEB && styles.actionWeb,
+              WEB && pressed && styles.pressed,
+            ]}
           >
             <Text style={styles.primaryText}>Answer in session</Text>
           </PressableScale>
@@ -75,9 +104,14 @@ export function IssueQuestionCard({
           accessibilityLabel="Mark question resolved"
           disabled={sending}
           onPress={() => void commit(onResolve)}
-          style={styles.resolve}
+          style={({ pressed }) => [
+            styles.resolve,
+            WEB && styles.resolveWeb,
+            WEB && styles.actionWeb,
+            WEB && pressed && styles.pressed,
+          ]}
         >
-          <Text style={styles.resolveText}>Mark resolved</Text>
+          <Text style={[styles.resolveText, WEB && styles.resolveTextWeb]}>Mark resolved</Text>
         </PressableScale>
       </View>
     </View>
@@ -86,14 +120,15 @@ export function IssueQuestionCard({
 
 const styles = StyleSheet.create({
   card: {
-    marginHorizontal: space.lg,
-    marginTop: space.md,
+    // The page's own gutter on the web; iOS insets it inside its bleed row.
+    marginHorizontal: WEB ? 0 : space.lg,
+    marginTop: WEB ? 0 : space.md,
     borderWidth: 1,
     borderColor: color.needsYouBorder,
-    borderRadius: radius.md,
+    borderRadius: WEB ? radius.card : radius.md,
     backgroundColor: color.needsYouSoft,
-    padding: space.md,
-    gap: space.sm,
+    padding: WEB ? space.lg : space.md,
+    gap: WEB ? space.md : space.sm,
   },
   headingRow: {
     flexDirection: 'row',
@@ -104,12 +139,25 @@ const styles = StyleSheet.create({
     ...monoLabel(),
     color: color.needsYouText,
   },
+  labelWeb: { ...sans(600), color: color.needsYouText, fontSize: font.tiny },
+  sent: {
+    ...sans(400),
+    color: color.textDim,
+    fontSize: font.small,
+    lineHeight: leading(font.small, 'prose'),
+  },
+  actionWeb: { minHeight: 44, flexGrow: 1, alignItems: 'center', borderRadius: radius.control },
+  resolveWeb: { paddingHorizontal: space.md, backgroundColor: color.tertiaryFill },
+  resolveTextWeb: { ...sans(600), color: color.text, fontSize: font.small },
+  pressed: { opacity: 0.7 },
   meta: {
+    ...sans(400),
     marginLeft: 'auto',
     color: color.textDim,
     fontSize: font.tiny,
   },
   error: {
+    ...sans(400),
     marginLeft: 'auto',
     color: color.dangerText,
     fontSize: font.tiny,

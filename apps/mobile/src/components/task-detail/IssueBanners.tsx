@@ -1,5 +1,6 @@
 import type { IssueViewModel } from '@podium/client-core/replica'
-import { ISSUE_STAGE_LABELS } from '@podium/client-core/values'
+import { ISSUE_STAGE_LABELS, type IssueEdge } from '@podium/client-core/values'
+import { issueDisplayRef } from '@podium/protocol'
 import { StyleSheet, View } from 'react-native'
 import { issueObserver as observer } from '../../client/issue-observer'
 import type { IssueCommands } from '../../lib/issue-detail'
@@ -7,6 +8,7 @@ import { alpha } from '../../theme/mix'
 import { color, font, leading, radius, sans, space } from '../../theme/theme'
 import { PressableScale } from '../PressableScale'
 import { DetailText as Text } from './DetailText'
+import { WEB } from './detail-metrics'
 
 /**
  * The banners above the task title [POD-724]: deleted, superseded / duplicate-of,
@@ -30,11 +32,16 @@ export const IssueBanners = observer(function IssueBanners({
   busy,
   commands,
   onRestored,
+  resolveEdge,
+  onOpenIssue,
 }: {
   issue: IssueViewModel
   busy: boolean
   commands: IssueCommands
   onRestored: () => void
+  /** With both, the replacing task is named and opens; without, its raw id shows. */
+  resolveEdge?: (id: string | undefined | null) => IssueEdge
+  onOpenIssue?: (id: string) => void
 }) {
   const lifecycle = issue.supersededBy || issue.duplicateOf
   if (!issue.deletedAt && !lifecycle && !issue.suggestedStage) return null
@@ -63,12 +70,14 @@ export const IssueBanners = observer(function IssueBanners({
         <View style={styles.banner}>
           {issue.supersededBy ? (
             <Text style={styles.body}>
-              Superseded by <Text style={styles.ref}>{issue.supersededBy}</Text>
+              Superseded by{' '}
+              <EdgeLink id={issue.supersededBy} resolveEdge={resolveEdge} onOpen={onOpenIssue} />
             </Text>
           ) : null}
           {issue.duplicateOf ? (
             <Text style={styles.body}>
-              Duplicate of <Text style={styles.ref}>{issue.duplicateOf}</Text>
+              Duplicate of{' '}
+              <EdgeLink id={issue.duplicateOf} resolveEdge={resolveEdge} onOpen={onOpenIssue} />
             </Text>
           ) : null}
         </View>
@@ -117,15 +126,36 @@ export const IssueBanners = observer(function IssueBanners({
   )
 })
 
+/** The other task by its ref and title; a task this member may not see stays unnamed. */
+const EdgeLink = observer(function EdgeLink({
+  id,
+  resolveEdge,
+  onOpen,
+}: {
+  id: string
+  resolveEdge?: (id: string | undefined | null) => IssueEdge
+  onOpen?: (id: string) => void
+}) {
+  if (!resolveEdge || !onOpen) return <Text style={styles.ref}>{id}</Text>
+  const edge = resolveEdge(id)
+  if (edge.render !== 'issue') return <Text style={styles.ref}>a task you cannot see</Text>
+  const target = edge.resolution.value
+  return (
+    <Text accessibilityRole="link" onPress={() => onOpen(target.id)} style={styles.link}>
+      {issueDisplayRef(target)} {target.title}
+    </Text>
+  )
+})
+
 const styles = StyleSheet.create({
   stack: {
     gap: space.sm,
-    paddingBottom: space.md,
+    paddingBottom: WEB ? 0 : space.md,
   },
   banner: {
     gap: space.sm,
-    padding: space.md,
-    borderRadius: radius.lg,
+    padding: WEB ? space.lg : space.md,
+    borderRadius: WEB ? radius.card : radius.lg,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: color.border,
     backgroundColor: color.groupedCard,
@@ -151,12 +181,13 @@ const styles = StyleSheet.create({
   ref: {
     color: color.textDim,
   },
+  link: { ...sans(600), color: color.accentTint },
   row: {
     flexDirection: 'row',
     gap: space.sm,
   },
   action: {
-    minHeight: 40,
+    minHeight: WEB ? 44 : 40,
     justifyContent: 'center',
     alignSelf: 'flex-start',
     paddingHorizontal: space.lg,

@@ -18,6 +18,7 @@ import { FileText, Play } from '../icons'
 import { PressableScale } from '../PressableScale'
 import { SectionHeading } from './chrome'
 import { DetailText as Text } from './DetailText'
+import { WEB } from './detail-metrics'
 import { useDetailSize } from './detail-type'
 import { IssueAge } from './IssueAge'
 
@@ -97,7 +98,10 @@ export const IssueAgentPanel = observer(function IssueAgentPanel({
 
       {deferred.length > 0 ? (
         <View style={styles.section} testID="issue-deferred">
-          <SectionHeading label="Deferred" count={String(deferred.length)} />
+          {/* Drawn alone, it sits in a fold that already names it. */}
+          {WEB && only === 'deferred' ? null : (
+            <SectionHeading label="Deferred" count={String(deferred.length)} />
+          )}
           {deferred.map((d) => (
             <View key={`${d.addedAt}:${d.text}`} style={styles.deferred}>
               <View
@@ -240,8 +244,10 @@ const styles = StyleSheet.create({
   },
   deferred: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    alignItems: 'center',
+    // A browser wraps the text under its own bullet instead of beside it.
+    ...(WEB
+      ? { alignItems: 'baseline' as const }
+      : { flexWrap: 'wrap' as const, alignItems: 'center' as const }),
     gap: space.sm,
     paddingVertical: space.sm,
   },

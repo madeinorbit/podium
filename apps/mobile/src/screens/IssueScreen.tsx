@@ -4,6 +4,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { issueRepoName } from '@podium/client-core/values'
 import { issueActivity } from '@podium/client-graph/issue-activity'
 import { LOADING } from '@podium/client-graph/loading'
+import { issueWrites } from '@podium/commands/issues-synced'
 import {
   type IssueCloseReason,
   type IssueId,
@@ -15,6 +16,7 @@ import {
 } from '@podium/model'
 import { isFinished } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
+import * as Clipboard from 'expo-clipboard'
 import { useLocalSearchParams } from 'expo-router'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
@@ -37,13 +39,20 @@ import { useSessionContextBooting as useBooting } from '../client/use-session-co
 import { ActionSheet } from '../components/ActionSheet'
 import { BodyPending } from '../components/BodyPending'
 import { IssueCommandStatus } from '../components/CommandStatusStrip'
+import { failureText } from '../components/compose/failure-text'
+import { Icon } from '../components/Icon'
 import { IssueCloseSheet } from '../components/IssueCloseSheet'
 import { IssueQuestionCard } from '../components/IssueQuestionCard'
 import { IssueTargetSheet } from '../components/IssueTargetSheet'
 import {
+  AlarmClock,
   Archive,
   ArchiveRestore,
+  Copy,
   Flag,
+  GitBranch,
+  Link2,
+  MessageSquare,
   MoreHorizontal,
   Pin,
   PinOff,
@@ -53,12 +62,16 @@ import {
   SquareTerminal,
   Trash2,
   UserPlus,
+  X,
 } from '../components/icons'
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
+import { MissingRecord } from '../components/MissingRecord'
+import { PressableScale } from '../components/PressableScale'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { PriorityGlyph, StageGlyph } from '../components/StageGlyph'
 import { ErrorNote, ReferenceGroup } from '../components/task-detail/chrome'
 import { DetailContent, DetailList } from '../components/task-detail/DetailList'
+import { WEB } from '../components/task-detail/detail-metrics'
 import { GitReviewSection } from '../components/task-detail/GitReviewSection'
 import { IssueAgentPanel } from '../components/task-detail/IssueAgentPanel'
 import { IssueBanners } from '../components/task-detail/IssueBanners'
@@ -82,11 +95,12 @@ import { PromptSheet } from '../components/task-detail/PromptSheet'
 import { TaskOfferSummary } from '../components/task-detail/TaskOfferSummary'
 import { ArtifactStrip, FoldedSection } from '../components/task-detail/TaskOverview'
 import { TaskSessions } from '../components/task-detail/TaskSessions'
+import { SNOOZE_CHOICES, sentenceCaseEntries } from '../components/task-detail/web-task-menu'
 import { EmptyState } from '../components/ui'
 import { useCollapsed } from '../hooks/useCollapsed'
 import { useKeyboardLift } from '../hooks/useKeyboardHeight'
 import { TASK_DETAILS_FOLD_KEY } from '../lib/fold-keys'
-import { issueCommands, type RunMutation } from '../lib/issue-detail'
+import { issueCommands, issueProcs, type RunMutation } from '../lib/issue-detail'
 import { launchAgentHref, sessionHref } from '../lib/session-route'
 import { DELETE_TASK_TITLE, deleteTaskSubtitle } from '../lib/task-delete'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
@@ -153,7 +167,15 @@ const IssueScreenBody = observer(function IssueScreenBody({
     >
       <BootstrapCrossfade resolved={resolved} placeholder={<DetailSkeleton />}>
         {certainAbsence ? (
-          <EmptyState title="Task not found." fill />
+          WEB ? (
+            <MissingRecord
+              title="Task not found"
+              body="It may have been deleted, or you do not have access to it."
+              action={{ label: 'Go to tasks', onPress: () => router.replace('/issues') }}
+            />
+          ) : (
+            <EmptyState title="Task not found." fill />
+          )
         ) : unavailableOffline ? (
           <EmptyState
             title="Not available offline"
@@ -178,6 +200,10 @@ type OpenSheet =
   | { kind: 'relation-type' }
   | { kind: 'relation-target'; type: (typeof RELATION_TYPES)[number] }
   | { kind: 'supersede' }
+  | { kind: 'duplicate' }
+  | { kind: 'snooze' }
+  | { kind: 'comment' }
+  | { kind: 'confirm-merge' }
   | { kind: 'confirm-delete' }
   | { kind: 'confirm-archive' }
   /** Carries the ending being recorded — the guard is raised BY a close, so it
@@ -197,6 +223,12 @@ const EMPTY_SESSIONS: SessionView[] = []
 const EMPTY_TARGET_IDS: string[] = []
 
 const RELATION_TYPES = ['blocked-by', 'related', 'discovered-from'] as const
+const RELATION_LABEL: Readonly<Record<(typeof RELATION_TYPES)[number], string>> = {
+  'blocked-by': 'Blocked by',
+  related: 'Related to',
+  'discovered-from': 'Discovered from',
+}
+const capitalized = (value: string) => value.charAt(0).toUpperCase() + value.slice(1)
 
 const IssueContent = observer(function IssueContent({
   issue,
@@ -227,7 +259,10 @@ const IssueContent = observer(function IssueContent({
   const [error, setError] = useState<string | null>(null)
   const [sheet, setSheet] = useState<OpenSheet>(null)
   const targetPickerOpen =
-    sheet?.kind === 'parent' || sheet?.kind === 'relation-target' || sheet?.kind === 'supersede'
+    sheet?.kind === 'parent' ||
+    sheet?.kind === 'relation-target' ||
+    sheet?.kind === 'supersede' ||
+    sheet?.kind === 'duplicate'
   const [targetQuery, setTargetQuery] = useState('')
   const [targetLimit, setTargetLimit] = useState(14)
   const targets = useIssueTargets(issue, targetPickerOpen, targetQuery, targetLimit + 1)
@@ -262,7 +297,7 @@ const IssueContent = observer(function IssueContent({
     try {
       await fn()
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e))
+      setError(WEB ? failureText(e) : e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)
     }
@@ -289,6 +324,14 @@ const IssueContent = observer(function IssueContent({
     // close never gets this far (POD-1129).
     requestClose: (reason) => setSheet({ kind: 'confirm-close', reason }),
   })
+  // Merging stops the task's sessions, so the phone asks before it, not after.
+  const propertyCommands: typeof commands = WEB
+    ? {
+        ...commands,
+        gitAction: (kind) =>
+          kind === 'merge' ? setSheet({ kind: 'confirm-merge' }) : commands.gitAction(kind),
+      }
+    : commands
   const appendLocalComment = (body: string) => {
     if (pool) issueActivity(pool, issue.id).appendComment(body)
   }
@@ -341,11 +384,14 @@ const IssueContent = observer(function IssueContent({
     archived: issue.archived === true,
     finished: isFinished(issue),
     hasMates,
+    snoozed: issue.deferred === true,
+    branch: issue.branch ?? null,
   })
   const menuTitle = issueDisplayRef(issue)
   const menuCacheKey = `${menuKey}\u0000${menuTitle}`
   if (menuCache.current?.key !== menuCacheKey) {
-    const items = issueMenuEntries(JSON.parse(menuKey) as IssueMenuFacts, menuRun, setSheet)
+    const entries = issueMenuEntries(JSON.parse(menuKey) as IssueMenuFacts, menuRun, setSheet)
+    const items = WEB ? sentenceCaseEntries(entries) : entries
     menuCache.current = {
       key: menuCacheKey,
       actions: [{ label: 'More actions', icon: MoreHorizontal, items, menuTitle }],
@@ -365,7 +411,62 @@ const IssueContent = observer(function IssueContent({
    */
   const closeIf = (kind: NonNullable<OpenSheet>['kind']) => () =>
     setSheet((cur) => (cur?.kind === kind ? null : cur))
-  const _resolveEdge = (id: string | undefined | null) => resolveEdgeFromPool(pool, id)
+  const resolveEdge = (id: string | undefined | null) => resolveEdgeFromPool(pool, id)
+
+  // What waits on the operator: the page's banners, the open question and the
+  // offer. The phone web leads with them; iOS keeps them below its session list.
+  const decision = (
+    <>
+      <IssueBanners
+        issue={issue}
+        busy={busy}
+        commands={commands}
+        onRestored={onBack}
+        {...(WEB ? { resolveEdge, onOpenIssue: openIssue } : {})}
+      />
+      {issue.needsHuman ? (
+        <View style={styles.question}>
+          <IssueQuestionCard
+            issue={issue}
+            onAnswer={
+              askingSession
+                ? async (answer) => {
+                    // A chat send like any other (POD-4762): waits for the
+                    // server, wakes a parked session first.
+                    await sendChat({
+                      sessionId: askingSession.sessionId,
+                      text: answer,
+                      wake: true,
+                    })
+                  }
+                : undefined
+            }
+            onOpenSession={askingSession ? () => openSession(askingSession.sessionId) : undefined}
+            // The card awaits its resolver; the command is fire-and-forget
+            // through the page's runner, which already owns the busy/error pair.
+            onResolve={async () => commands.resolveNeedsHuman()}
+          />
+        </View>
+      ) : null}
+
+      <TaskOfferSummary
+        issue={issue}
+        lead={lead}
+        onOpenSession={openSession}
+        onComment={(text) => commands.postComment(text, appendLocalComment)}
+      />
+    </>
+  )
+  // An empty group would still take the list's gap.
+  const decisionOpen =
+    issue.needsHuman ||
+    !!issue.deletedAt ||
+    !!issue.supersededBy ||
+    !!issue.duplicateOf ||
+    !!issue.suggestedStage ||
+    !!lead?.offer ||
+    issue.activityNotes === LOADING ||
+    !!issue.activityNotes?.trim()
 
   const repoName = issueRepoName(issue)
   const breadcrumb = parent
@@ -420,6 +521,7 @@ const IssueContent = observer(function IssueContent({
               <IssueCommandStatus issueId={issue.id} />
             </View>
           </DetailContent>
+          {WEB && decisionOpen ? <DetailContent>{decision}</DetailContent> : null}
           {seatsLoading ? (
             <BodyPending label="Agents and sessions" unavailable={detail?.sessionsUnavailable} />
           ) : (
@@ -435,42 +537,9 @@ const IssueContent = observer(function IssueContent({
             onAdd={() => setSheet({ kind: 'add-child' })}
           />
           {!seatsLoading ? <IssueStartAction issue={issue} onStart={launch} /> : null}
-          <IssueCost issueId={issue.id} />
+          {WEB ? null : <IssueCost issueId={issue.id} />}
           <DetailContent bleed>
-            <IssueBanners issue={issue} busy={busy} commands={commands} onRestored={onBack} />
-            {issue.needsHuman ? (
-              <View style={styles.question}>
-                <IssueQuestionCard
-                  issue={issue}
-                  onAnswer={
-                    askingSession
-                      ? async (answer) => {
-                          // A chat send like any other (POD-4762): waits for the
-                          // server, wakes a parked session first.
-                          await sendChat({
-                            sessionId: askingSession.sessionId,
-                            text: answer,
-                            wake: true,
-                          })
-                        }
-                      : undefined
-                  }
-                  onOpenSession={
-                    askingSession ? () => openSession(askingSession.sessionId) : undefined
-                  }
-                  // The card awaits its resolver; the command is fire-and-forget
-                  // through the page's runner, which already owns the busy/error pair.
-                  onResolve={async () => commands.resolveNeedsHuman()}
-                />
-              </View>
-            ) : null}
-
-            <TaskOfferSummary
-              issue={issue}
-              lead={lead}
-              onOpenSession={openSession}
-              onComment={(text) => commands.postComment(text, appendLocalComment)}
-            />
+            {WEB ? null : decision}
             <PhoneMail issue={issue} />
             <ReferenceGroup>
               <IssueDescriptionPreview issue={issue} busy={busy} commands={commands} />
@@ -507,7 +576,7 @@ const IssueContent = observer(function IssueContent({
               <PhoneProperties
                 issue={issue}
                 busy={busy}
-                commands={commands}
+                commands={propertyCommands}
                 open={detailsOpen}
                 onToggle={detailsCollapsed}
                 onOpenSession={openSession}
@@ -518,9 +587,15 @@ const IssueContent = observer(function IssueContent({
                 onType={() => setSheet({ kind: 'type' })}
               />
               <FoldedSection label="Activity" testID="issue-activity-fold">
-                <PhoneTimeline issue={issue} busy={busy} commands={commands} />
+                <PhoneTimeline
+                  issue={issue}
+                  busy={busy}
+                  commands={commands}
+                  {...(WEB ? { onComment: () => setSheet({ kind: 'comment' }) } : {})}
+                />
               </FoldedSection>
             </ReferenceGroup>
+            {WEB ? <IssueCost issueId={issue.id} /> : null}
           </DetailContent>
         </DetailList>
 
@@ -530,7 +605,23 @@ const IssueContent = observer(function IssueContent({
           for it. */}
         {error ? (
           <View style={styles.errorBand}>
-            <ErrorNote message={error} />
+            {WEB ? (
+              <>
+                <View style={styles.errorText}>
+                  <ErrorNote message={error} />
+                </View>
+                <PressableScale
+                  accessibilityRole="button"
+                  accessibilityLabel="Dismiss"
+                  onPress={() => setError(null)}
+                  style={styles.errorDismiss}
+                >
+                  <Icon as={X} size={18} color={color.dangerText} />
+                </PressableScale>
+              </>
+            ) : (
+              <ErrorNote message={error} />
+            )}
           </View>
         ) : null}
       </View>
@@ -543,7 +634,52 @@ const IssueContent = observer(function IssueContent({
         onConfirm={(title) => {
           if (title.trim()) commands.createSubIssue(title.trim())
         }}
+        {...(WEB
+          ? {
+              required: true,
+              submit: (title: string) =>
+                issueProcs(trpc).issues.create.mutate({
+                  repoPath: issue.repoPath,
+                  title,
+                  parentId: issue.id,
+                  startNow: false,
+                }),
+            }
+          : {})}
         onClose={closeIf('add-child')}
+      />
+
+      <PromptSheet
+        visible={sheet?.kind === 'comment'}
+        title="Comment"
+        hint="Posted on this task. @mention an agent to reach it."
+        placeholder="Comment, or @mention an agent…"
+        confirmLabel="Post"
+        required
+        onConfirm={() => {}}
+        submit={async (body) => {
+          await issueWrites(trpc).addComment.mutate({ id: issue.id, body })
+          appendLocalComment(body)
+        }}
+        onClose={closeIf('comment')}
+      />
+
+      <ActionSheet
+        visible={sheet?.kind === 'snooze'}
+        title="Snooze"
+        actions={SNOOZE_CHOICES.map((choice) => ({
+          label: choice.label,
+          onPress: () => commands.defer(choice.until(Date.now())),
+        }))}
+        onClose={closeIf('snooze')}
+      />
+
+      <ActionSheet
+        visible={sheet?.kind === 'confirm-merge'}
+        title={`Merge into ${issue.parentBranch}?`}
+        subtitle="Fast-forward only. The sessions on this task stop."
+        actions={[{ label: 'Merge', onPress: () => commands.gitAction('merge') }]}
+        onClose={closeIf('confirm-merge')}
       />
 
       <ActionSheet
@@ -581,7 +717,7 @@ const IssueContent = observer(function IssueContent({
         visible={sheet?.kind === 'type'}
         title="Type"
         actions={IssueType.options.map((t) => ({
-          label: t,
+          label: WEB ? capitalized(t) : t,
           selected: issue.type === t,
           onPress: () => commands.update({ type: t }),
         }))}
@@ -609,7 +745,7 @@ const IssueContent = observer(function IssueContent({
         visible={sheet?.kind === 'relation-type'}
         title="Add relation"
         actions={RELATION_TYPES.map((type) => ({
-          label: type,
+          label: WEB ? RELATION_LABEL[type] : type,
           onPress: () => setSheet({ kind: 'relation-target', type }),
         }))}
         onClose={closeIf('relation-type')}
@@ -618,7 +754,9 @@ const IssueContent = observer(function IssueContent({
       <IssueTargetSheet
         visible={sheet?.kind === 'relation-target'}
         loading={targets === null}
-        title={sheet?.kind === 'relation-target' ? sheet.type : ''}
+        title={
+          sheet?.kind === 'relation-target' ? (WEB ? RELATION_LABEL[sheet.type] : sheet.type) : ''
+        }
         ids={mates}
         query={targetQuery}
         onQueryChange={searchTargets}
@@ -641,6 +779,21 @@ const IssueContent = observer(function IssueContent({
         onPick={(target) => commands.supersedeWith(target.id)}
         onClose={closeIf('supersede')}
       />
+
+      {WEB ? (
+        <IssueTargetSheet
+          visible={sheet?.kind === 'duplicate'}
+          loading={targets === null}
+          title="Duplicate of"
+          subtitle="This task is closed as a copy of the one you pick."
+          ids={mates}
+          query={targetQuery}
+          onQueryChange={searchTargets}
+          onEndReached={moreTargets}
+          onPick={(target) => commands.duplicateOf(target.id)}
+          onClose={closeIf('duplicate')}
+        />
+      ) : null}
 
       <ActionSheet
         visible={sheet?.kind === 'child-status'}
@@ -716,6 +869,15 @@ const IssueContent = observer(function IssueContent({
         placeholder="Question…"
         confirmLabel="Flag"
         onConfirm={(q) => commands.flagForHuman(q || undefined)}
+        {...(WEB
+          ? {
+              submit: (question: string) =>
+                issueProcs(trpc).issues.setNeedsHuman.mutate({
+                  id: issue.id,
+                  ...(question ? { question } : {}),
+                }),
+            }
+          : {})}
         onClose={closeIf('flag')}
       />
     </Screen>
@@ -737,6 +899,8 @@ const IssueContent = observer(function IssueContent({
 })
 
 interface IssueMenuFacts {
+  snoozed: boolean
+  branch: string | null
   live: boolean
   noAgents: boolean
   pinned: boolean
@@ -790,6 +954,15 @@ function issueMenuEntries(
           : []),
         { label: 'Add a Shell', icon: SquareTerminal, onPress: () => commands().addShell() },
         { label: 'Add sub-task', icon: Plus, onPress: () => setSheet({ kind: 'add-child' }) },
+        ...(WEB
+          ? [
+              {
+                label: 'Add a comment…',
+                icon: MessageSquare,
+                onPress: () => setSheet({ kind: 'comment' }),
+              },
+            ]
+          : []),
       ],
     },
     {
@@ -811,6 +984,17 @@ function issueMenuEntries(
             commands().toggleArchived()
           },
         },
+        ...(WEB
+          ? [
+              facts.snoozed
+                ? { label: 'Unsnooze', icon: AlarmClock, onPress: () => commands().undefer() }
+                : {
+                    label: 'Snooze…',
+                    icon: AlarmClock,
+                    onPress: () => setSheet({ kind: 'snooze' }),
+                  },
+            ]
+          : []),
         { label: 'Flag for Human…', icon: Flag, onPress: () => setSheet({ kind: 'flag' }) },
         ...(facts.hasMates
           ? [
@@ -820,10 +1004,21 @@ function issueMenuEntries(
                 icon: Replace,
                 onPress: () => setSheet({ kind: 'supersede' }),
               },
+              ...(WEB
+                ? [
+                    {
+                      label: 'Duplicate of…',
+                      hint: 'Close it as a copy of another task',
+                      icon: Copy,
+                      onPress: () => setSheet({ kind: 'duplicate' }),
+                    },
+                  ]
+                : []),
             ]
           : []),
       ],
     },
+    ...(WEB ? [{ items: linkEntries(facts.branch) }] : []),
     {
       items: [
         {
@@ -834,6 +1029,29 @@ function issueMenuEntries(
         },
       ],
     },
+  ]
+}
+
+/** The page's address and branch, for pasting elsewhere (phone web). */
+function linkEntries(branch: string | null): ScreenMenuEntry[] {
+  return [
+    {
+      label: 'Copy link',
+      icon: Link2,
+      onPress: () => {
+        const { origin, pathname } = window.location
+        void Clipboard.setStringAsync(`${origin}${pathname.replace('/inspect/', '/issue/')}`)
+      },
+    },
+    ...(branch
+      ? [
+          {
+            label: 'Copy branch name',
+            icon: GitBranch,
+            onPress: () => void Clipboard.setStringAsync(branch),
+          },
+        ]
+      : []),
   ]
 }
 
@@ -860,9 +1078,12 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   question: {},
+  errorText: { flex: 1, minWidth: 0 },
+  errorDismiss: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   errorBand: {
-    paddingHorizontal: space.lg,
-    paddingVertical: space.sm,
+    ...(WEB
+      ? { flexDirection: 'row' as const, alignItems: 'center' as const, paddingLeft: 20 }
+      : { paddingHorizontal: space.lg, paddingVertical: space.sm }),
     borderTopWidth: StyleSheet.hairlineWidth,
     borderTopColor: color.border,
     backgroundColor: color.dangerSoft,

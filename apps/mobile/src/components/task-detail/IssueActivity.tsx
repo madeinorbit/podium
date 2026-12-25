@@ -15,11 +15,13 @@ import { useAgeNow } from '../../lib/clock-hooks'
 import type { IssueCommands, IssueMailMessage } from '../../lib/issue-detail'
 import { compactAge } from '../../screens/TasksSurface.types'
 import { color, font, leading, radius, sans, space } from '../../theme/theme'
+import { failureText } from '../compose/failure-text'
 import { Icon } from '../Icon'
 import { ChevronDown, ChevronRight, Mail } from '../icons'
 import { PressableScale } from '../PressableScale'
 import { SectionHeading } from './chrome'
 import { DetailText as Text } from './DetailText'
+import { WEB } from './detail-metrics'
 import { useDetailLayout } from './detail-type'
 import { IssueAge } from './IssueAge'
 import { GroupHeading } from './TaskOverview'
@@ -87,6 +89,7 @@ export const IssueActivitySection = observer(function IssueActivitySection({
   feed,
   history,
   headless = false,
+  onComment,
 }: {
   issue: IssueWithBodies
   busy: boolean
@@ -97,6 +100,8 @@ export const IssueActivitySection = observer(function IssueActivitySection({
   /** Inside the page's Activity fold: no second heading, no card of its own;
    *  the rows nest under the fold's header (POD-2666). */
   headless?: boolean
+  /** Opens the comment sheet; the row that leads the feed on the phone web. */
+  onComment?: () => void
 }) {
   if (feed === LOADING)
     return (
@@ -122,6 +127,17 @@ export const IssueActivitySection = observer(function IssueActivitySection({
   return (
     <View testID="issue-activity">
       {headless ? null : <GroupHeading label="Activity" />}
+      {onComment ? (
+        <PressableScale
+          accessibilityRole="button"
+          accessibilityLabel="Add a comment"
+          onPress={onComment}
+          scaleTo={1}
+          style={({ pressed }) => [styles.comment, pressed && styles.rowPressed]}
+        >
+          <Text style={styles.commentText}>Add a comment…</Text>
+        </PressableScale>
+      ) : null}
       {entries.length === 0 && !history?.hasEarlier && !history?.error ? (
         <View style={card}>
           <Text style={styles.emptyInCard}>
@@ -163,19 +179,24 @@ const EarlierActivity = observer(function EarlierActivity({
       testID="activity-earlier"
     >
       {first ? null : (
-        <View style={[styles.separator, { left: space.md + accessorySize(14) + space.sm }]} />
+        <View style={[styles.separator, { left: ROW_INSET + accessorySize(14) + space.sm }]} />
       )}
       <View style={[styles.gutter, { width: accessorySize(14) }]} />
       <Text style={styles.earlier}>
         {history.loading
           ? 'Loading earlier activity…'
           : history.error
-            ? `Could not load earlier activity: ${history.error}. Tap to retry.`
+            ? WEB
+              ? `Earlier activity did not load. ${failureText(history.error)} Tap to try again.`
+              : `Could not load earlier activity: ${history.error}. Tap to retry.`
             : 'Show earlier activity'}
       </Text>
     </PressableScale>
   )
 })
+
+/** Where a row's mark starts. */
+const ROW_INSET = WEB ? 0 : space.md
 
 type RowMark = 'needs' | 'working' | 'resting' | 'done'
 
@@ -302,7 +323,7 @@ function Row({
   const body = (
     <>
       {first ? null : (
-        <View style={[styles.separator, { left: space.md + accessorySize(14) + space.sm }]} />
+        <View style={[styles.separator, { left: ROW_INSET + accessorySize(14) + space.sm }]} />
       )}
       <View
         style={[styles.gutter, { width: accessorySize(14), height: size(leading(font.small)) }]}
@@ -356,10 +377,25 @@ function Row({
 const styles = StyleSheet.create({
   // In the fold: indented under its header with a hairline above, like Details.
   nested: {
-    marginLeft: space.lg,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    borderTopColor: color.hairline,
+    ...(WEB
+      ? {}
+      : {
+          marginLeft: space.lg,
+          borderTopWidth: StyleSheet.hairlineWidth,
+          borderTopColor: color.hairline,
+        }),
   },
+  comment: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+    marginBottom: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.bgSunken,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.border,
+  },
+  commentText: { ...sans(400), color: color.textDim, fontSize: font.small },
   card: {
     borderCurve: 'continuous',
     borderRadius: 8,
@@ -368,7 +404,7 @@ const styles = StyleSheet.create({
   },
   emptyInCard: {
     ...sans(400),
-    paddingHorizontal: space.md,
+    paddingHorizontal: WEB ? 0 : space.md,
     paddingVertical: space.md,
     color: color.textDim,
     fontSize: font.small,
@@ -378,7 +414,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: space.sm,
-    paddingHorizontal: space.md,
+    // Inside the web's fold the body already pays the inset.
+    paddingHorizontal: WEB ? 0 : space.md,
     paddingVertical: space.md,
   },
   rowPressed: { backgroundColor: color.surfacePressed },

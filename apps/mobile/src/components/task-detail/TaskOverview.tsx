@@ -20,6 +20,7 @@ import { PressableScale } from '../PressableScale'
 import { composeOfferPrompt } from '../SessionActionCard'
 import { Disclosure } from './chrome'
 import { DetailText as Text } from './DetailText'
+import { CARD_INSET, HEADING_INSET, WEB } from './detail-metrics'
 import { useDetailSize } from './detail-type'
 import { PromptSheet } from './PromptSheet'
 
@@ -62,8 +63,8 @@ export function GroupHeading({
   trailing?: ReactNode
 }) {
   return (
-    <View style={styles.heading} accessibilityRole="header">
-      <Text style={styles.headingLabel}>{label}</Text>
+    <View style={styles.heading} {...(label ? { accessibilityRole: 'header' as const } : {})}>
+      {label ? <Text style={styles.headingLabel}>{label}</Text> : null}
       {count !== undefined ? <Text style={styles.headingCount}>{count}</Text> : null}
       <View style={styles.spacer} />
       {trailing}
@@ -103,22 +104,35 @@ export const TaskSummary = observer(function TaskSummary({
     createdAt: string
     action: SessionOffer['actions'][number]
   } | null>(null)
+  /** Feedback that did not go out: it is still there when the sheet reopens. */
+  const [kept, setKept] = useState('')
   const [commenting, setCommenting] = useState(false)
   const [notesExpanded, setNotesExpanded] = useState(false)
   const notes = issue.activityNotes === LOADING ? LOADING : issue.activityNotes?.trim()
-  const headline = offer?.message.split('\n')[0]?.trim()
+  const [firstLine = '', ...rest] = (offer?.message.trim() ?? '').split('\n')
+  const headline = firstLine.trim()
+  // An offer's first line is its headline (the offer contract); what follows
+  // is the detail, and reads as such.
+  const offerBody = rest.join('\n').trim()
   // Session rows already open chat. An empty task gets the launch action;
   // comments remain in Activity.
   if (!notes && !headline && !asking && !failed) return null
 
-  const send = async (sessionId: SessionId, createdAt: string, prompt: string) => {
+  const send = async (
+    sessionId: SessionId,
+    createdAt: string,
+    prompt: string,
+    feedback?: string,
+  ) => {
     setFailed(null)
+    if (feedback !== undefined) setKept(feedback)
     if (lead?.sessionId !== sessionId || offer?.createdAt !== createdAt) {
       setFailed('This offer has changed. Open the current offer to answer it.')
       return
     }
     try {
       await onAccept(sessionId, prompt, createdAt)
+      setKept('')
     } catch (error) {
       setFailed(error instanceof Error ? error.message : String(error))
     }
@@ -129,9 +143,22 @@ export const TaskSummary = observer(function TaskSummary({
       <GroupHeading label={offer ? 'Next step' : 'Update'} />
       <View style={styles.card}>
         {offer?.message ? (
-          <Text style={[styles.summary, styles.offerMessage]} selectable>
-            {offer.message}
-          </Text>
+          WEB ? (
+            <View style={styles.offer}>
+              <Text style={styles.offerHeadline} selectable accessibilityRole="header">
+                {headline}
+              </Text>
+              {offerBody ? (
+                <Text style={styles.offerBody} selectable>
+                  {offerBody}
+                </Text>
+              ) : null}
+            </View>
+          ) : (
+            <Text style={[styles.summary, styles.offerMessage]} selectable>
+              {offer.message}
+            </Text>
+          )
         ) : null}
         {notes === LOADING ? (
           <BodyPending label="Current update" unavailable={issue.activityNotesUnavailable} />
@@ -144,7 +171,11 @@ export const TaskSummary = observer(function TaskSummary({
             {notes}
           </Text>
         ) : null}
-        {notes !== LOADING && notes && notes !== offer?.message && !notesExpanded ? (
+        {notes !== LOADING &&
+        notes &&
+        notes !== offer?.message &&
+        !notesExpanded &&
+        (!WEB || notes.length > NOTES_PREVIEW || notes.split('\n').length > 4) ? (
           <PressableScale
             accessibilityRole="button"
             accessibilityLabel="More update"
@@ -234,8 +265,10 @@ export const TaskSummary = observer(function TaskSummary({
               asking.sessionId,
               asking.createdAt,
               composeOfferPrompt(asking.action.prompt, feedback),
+              feedback,
             )
         }}
+        initialValue={kept}
         onClose={() => setAsking(null)}
       />
       <PromptSheet
@@ -252,6 +285,9 @@ export const TaskSummary = observer(function TaskSummary({
     </View>
   )
 })
+
+/** Four lines of a phone's width hold about this much of an update. */
+const NOTES_PREVIEW = 150
 
 /** How many thumbnails the strip draws before "See all" carries the rest. */
 const STRIP = 5
@@ -291,18 +327,21 @@ export const ArtifactStrip = observer(function ArtifactStrip({
   return (
     <View testID="task-artifacts">
       <GroupHeading
-        label="Artifacts"
-        count={artifacts.length}
+        // The fold that holds the strip already names it.
+        label={WEB ? '' : 'Artifacts'}
+        {...(WEB ? {} : { count: artifacts.length })}
         trailing={
-          <PressableScale
-            accessibilityRole="button"
-            accessibilityLabel={all ? 'Show fewer artifacts' : 'See all artifacts'}
-            onPress={() => setAll((open) => !open)}
-            hitSlop={8}
-            style={styles.headingAction}
-          >
-            <Text style={styles.headingActionText}>{all ? 'Show less' : 'See all'}</Text>
-          </PressableScale>
+          WEB && artifacts.length < 3 ? null : (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel={all ? 'Show fewer artifacts' : 'See all artifacts'}
+              onPress={() => setAll((open) => !open)}
+              hitSlop={8}
+              style={styles.headingAction}
+            >
+              <Text style={styles.headingActionText}>{all ? 'Show less' : 'See all'}</Text>
+            </PressableScale>
+          )
         }
       />
       {all ? (
@@ -311,8 +350,8 @@ export const ArtifactStrip = observer(function ArtifactStrip({
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
-          style={styles.card}
-          contentContainerStyle={styles.strip}
+          style={WEB ? undefined : styles.card}
+          contentContainerStyle={[styles.strip, WEB && styles.stripInFold]}
         >
           {artifacts.slice(0, STRIP).map((artifact) => {
             const key = `${artifact.path}@${artifact.addedAt}`
@@ -388,12 +427,12 @@ const HEADING = Platform.OS === 'ios' ? font.body : font.tiny
 const ON_ACCENT = adaptiveColor('#ffffff', '#16171a', '#ffffff', '#16171a')
 
 const styles = StyleSheet.create({
-  more: { minHeight: 44, paddingHorizontal: 20, justifyContent: 'center' },
+  more: { minHeight: 44, paddingHorizontal: CARD_INSET, justifyContent: 'center' },
   heading: {
     minHeight: 20,
     marginBottom: space.sm,
-    paddingLeft: 20,
-    paddingRight: 20,
+    paddingLeft: HEADING_INSET,
+    paddingRight: HEADING_INSET,
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
@@ -417,9 +456,22 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     backgroundColor: color.groupedCard,
   },
+  offer: { paddingHorizontal: CARD_INSET, paddingTop: 14, paddingBottom: space.md, gap: 6 },
+  offerHeadline: {
+    ...sans(600),
+    color: color.text,
+    fontSize: font.body,
+    lineHeight: leading(font.body),
+  },
+  offerBody: {
+    ...sans(400),
+    color: color.body,
+    fontSize: font.small,
+    lineHeight: leading(font.small, 'prose'),
+  },
   summary: {
     ...sans(400),
-    paddingHorizontal: 20,
+    paddingHorizontal: CARD_INSET,
     paddingVertical: space.md,
     color: color.body,
     fontSize: font.small,
@@ -449,10 +501,10 @@ const styles = StyleSheet.create({
   buttonsTrailing: { justifyContent: 'flex-end' },
   buttonsAlone: { paddingTop: space.md, alignItems: 'center' },
   aloneText: { ...sans(400), flex: 1, color: color.textDim, fontSize: font.small },
-  buttonGrow: { flexGrow: 1, flexShrink: 1, flexBasis: '32%' },
+  buttonGrow: { flexGrow: 1, flexShrink: 1, flexBasis: WEB ? 'auto' : '32%' },
   buttonStacked: { flexGrow: 0, flexBasis: 'auto' },
   buttonSquare: { width: 44, paddingHorizontal: 0, alignSelf: 'flex-end' },
-  buttonPrimary: { backgroundColor: color.accentTint },
+  buttonPrimary: { backgroundColor: WEB ? color.accent : color.accentTint },
   buttonPressed: { opacity: 0.7 },
   buttonText: {
     ...sans(600),
@@ -464,12 +516,13 @@ const styles = StyleSheet.create({
   buttonPrimaryText: { color: ON_ACCENT },
   failed: {
     ...sans(400),
-    paddingHorizontal: 20,
+    paddingHorizontal: CARD_INSET,
     paddingBottom: space.md,
     color: color.dangerText,
     fontSize: font.small,
   },
   strip: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm, padding: space.md },
+  stripInFold: { padding: 0 },
   thumb: { gap: space.sm },
   thumbImage: { width: '100%', height: 88, borderRadius: 4, backgroundColor: color.tertiaryFill },
   thumbFile: {
