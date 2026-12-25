@@ -116,7 +116,15 @@ function audit() {
   }
   // What a thumb gets, not what is drawn: a control may answer beyond its own box
   // (src/lib/web-hit-area.ts), and a neighbour may take part of that back.
+  const scroller = (el) => {
+    for (let at = el.parentElement; at; at = at.parentElement)
+      if (/auto|scroll/.test(getComputedStyle(at).overflowY)) return at.getBoundingClientRect()
+    return null
+  }
   const answers = (el, x, y) => {
+    // Half scrolled out of its list is a place to scroll from, not a small control.
+    const list = scroller(el)
+    if (list && (y < list.top || y > list.bottom)) return true
     const hit = document.elementFromPoint(x, y)
     // A field has no ::before of its own: its marked box passes the press on.
     const field = el.matches('input,textarea') ? el.closest('[data-hit]') : null

@@ -105,7 +105,7 @@ describe('a short session id in the phone route', () => {
     await mount(
       Promise.resolve({ kind: 'ambiguous', prefix: '2', candidates: ['2a', '2b'], message }),
     )
-    await screen.findByText('Several sessions match this link.')
+    await screen.findByText('Several sessions match this link')
     expect(screen.getByText(message)).toBeTruthy()
     expect(screen.queryByText('Session not here yet.')).toBeNull()
     expect(routerReplace).not.toHaveBeenCalled()

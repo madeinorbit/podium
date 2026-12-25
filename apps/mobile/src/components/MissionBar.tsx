@@ -1,6 +1,6 @@
 import type { FullDeck } from '@podium/client-graph/mission-full-deck'
 import { observer } from 'mobx-react-lite'
-import { StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { color, font, leading, sans, space } from '../theme/theme'
 import { useLiveInk } from '../theme/use-live-ink'
@@ -54,7 +54,6 @@ export const MissionBar = observer(function MissionBar({
       onPress={onOpen}
       scaleTo={1}
       haptic={false}
-      hitSlop={{ top: 4, bottom: 4 }}
       style={({ pressed }) => [
         styles.bar,
         { paddingHorizontal: layoutMargin },
@@ -107,8 +106,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    height: 40,
     // Override the native press target floor so the scroll edge stays at 40pt.
+    // A browser has no such edge: there the bar is a full target.
+    height: Platform.OS === 'web' ? 44 : 40,
     minHeight: 40,
   },
   pressed: { opacity: 0.6 },

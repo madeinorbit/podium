@@ -14,6 +14,8 @@ vi.mock('react-native', async (importOriginal) => {
   const { useSyncExternalStore } = await import('react')
   return {
     ...actual,
+    // The strip measured here is the native one; the website's is a 44px target.
+    Platform: Object.assign(Object.create(actual.Platform), { OS: 'ios' }),
     useWindowDimensions: () => ({
       width: 402,
       height: 874,
@@ -207,11 +209,7 @@ it.each([
   { needsYou: 0, working: 0, reading: '106/112' },
   { needsYou: 1, working: 0, reading: '1 needs you' },
   { needsYou: 0, working: 2, reading: '2 working' },
-])('keeps the count and a complete $reading at AX5', ({
-  needsYou,
-  working,
-  reading,
-}) => {
+])('keeps the count and a complete $reading at AX5', ({ needsYou, working, reading }) => {
   appearance.fontScale = 3.12
   const single = {
     ...long,
