@@ -266,6 +266,24 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
     }
   }
 
+  /** Password changes in progress that proved the caller's sign-in and then ended it. */
+  const endedByPasswordChange = new WeakSet<object>()
+
+  /**
+   * Refuses unless this sign-in is still live, under the account's lock. The library
+   * read it before hashing the password; it may have been ended since.
+   */
+  async function proveLiveSignIn(
+    session: { user: { id: string }; session: { id: string } } | null,
+  ): Promise<void> {
+    if (!session) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' })
+    const db = scope.getStore()?.db ?? root
+    await accountForAuthentication(db).run({ id: session.user.id })
+    const [live] = await signInById(db).run({ id: session.session.id, now: now() })
+    if (!live || live.accountId !== session.user.id)
+      throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' })
+  }
+
   function options(variant: {
     baseURL: string
     trustedOrigins: string[]
@@ -445,18 +463,23 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           },
           update: {
             before: async (_method, context) => {
-              if (context?.path !== '/change-password') return
-              const session = context.context.session
-              if (!session) throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' })
-              const db = scope.getStore()?.db ?? root
-              await accountForAuthentication(db).run({ id: session.user.id })
-              const [live] = await signInById(db).run({ id: session.session.id, now: now() })
-              if (!live || live.accountId !== session.user.id)
-                throw new APIError('UNAUTHORIZED', { message: 'Sign in again.' })
+              if (context?.path !== '/change-password' || endedByPasswordChange.has(context)) return
+              await proveLiveSignIn(context.context.session)
             },
           },
         },
         session: {
+          delete: {
+            // A password change that ends the other sign-ins deletes every sign-in
+            // of the account, the caller's too, BEFORE it writes the password. A
+            // refusal after that would leave the person signed out everywhere, so
+            // the proof is taken here, once, ahead of the delete.
+            before: async (_row, context) => {
+              if (context?.path !== '/change-password' || endedByPasswordChange.has(context)) return
+              await proveLiveSignIn(context.context.session)
+              endedByPasswordChange.add(context)
+            },
+          },
           create: {
             // A sign-in the library makes during one of our calls carries the
             // device the caller described. One made by the library's own routes
@@ -516,6 +539,13 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
         },
         user: {
           update: {
+            // The link of an email change was mailed to the new address. Opened
+            // under the sign-in of the account that asked, it proves that address,
+            // as an ordinary verification link does; the library keeps the old flag.
+            before: async (update, context) => {
+              if (context?.path !== '/verify-email' || typeof update.email !== 'string') return
+              if (context.context.session) return { data: { emailVerified: true } }
+            },
             after: async (user) => {
               for (const listener of runtime.accountChanged) await listener(user.id)
             },

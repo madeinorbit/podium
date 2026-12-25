@@ -12,6 +12,7 @@
  * a case changes Bob, and the other way round.
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { runWithTransaction } from '@better-auth/core/context'
 import { buildIdentity } from '../core'
 import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
@@ -595,7 +596,149 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           ahead += 5 * 60_000
           expect((await browser(email, BOB_PASSWORD)).status).toBe(200)
         }, 20_000)
+
+        const changePassword = (caller: IssuedSignIn, revokeOtherSessions: boolean) => {
+          if (!core.libraryHandler) throw new Error('Missing cloud library routes')
+          return core.libraryHandler(
+            new Request('https://api.podium.test/platform/auth/change-password', {
+              method: 'POST',
+              headers: {
+                cookie: cookiePair(caller),
+                origin: 'https://app.podium.test',
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({
+                currentPassword: ALICE_PASSWORD,
+                newPassword: 'alice replacement password',
+                revokeOtherSessions,
+              }),
+            }),
+            https(),
+          )
+        }
+
+        it('a password change that ends the other sign-ins leaves the person signed in', async () => {
+          const current = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+          const other = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+          const bobSignIn = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+
+          const changed = await changePassword(current, true)
+          expect(changed.status).toBe(200)
+          const cookie = changed.headers.getSetCookie().find((c) => c.includes('session_token'))
+          expect(cookie === undefined).toBe(false)
+          const renewed = await core.credentials.resolve(
+            withCookie((cookie as string).split(';')[0] as string),
+            https(),
+          )
+          expect(renewed).toMatchObject({ kind: 'device-sign-in', accountId: alice.id })
+          expect(await resolved(current)).toBe('unauthenticated')
+          expect(await resolved(other)).toBe('unauthenticated')
+          expect(await resolved(bobSignIn)).toBe(bob.id)
+          expect(await signInAs('alice@example.test', ALICE_PASSWORD)).toEqual({
+            refused: 'invalid',
+          })
+          expect(
+            issued(await signInAs('alice@example.test', 'alice replacement password')).accountId,
+          ).toBe(alice.id)
+        })
+
+        for (const revokeOtherSessions of [true, false]) {
+          it(`a password change whose own sign-in ended meanwhile changes nothing (others ${revokeOtherSessions ? 'ended' : 'kept'})`, async () => {
+            const current = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+            const other = issued(await signInAs('alice@example.test', ALICE_PASSWORD))
+            // The library hashes the new password after it accepted the sign-in.
+            const { password } = runtime.library
+            const { hash } = password
+            password.hash = async (value) => {
+              await core.deviceSignIns.revoke(current.deviceSignInId, { byAccount: alice.id })
+              return await hash(value)
+            }
+            try {
+              expect((await changePassword(current, revokeOtherSessions)).status).toBe(401)
+            } finally {
+              password.hash = hash
+            }
+            expect(await resolved(current)).toBe('unauthenticated')
+            expect(await resolved(other)).toBe(alice.id)
+            expect(issued(await signInAs('alice@example.test', ALICE_PASSWORD)).accountId).toBe(
+              alice.id,
+            )
+          })
+        }
+
+        it('a confirmed email change proves the new address, for the signed-in account only', async () => {
+          const { libraryRoutes } = runtime.config
+          if (!libraryRoutes) throw new Error('Missing cloud library routes')
+          const changing = await buildIdentity({
+            ...runtime.config,
+            libraryRoutes: {
+              ...libraryRoutes,
+              extensions: [
+                ...(libraryRoutes.extensions ?? []),
+                {
+                  id: 'change-email',
+                  init: () => ({ options: { user: { changeEmail: { enabled: true } } } }),
+                },
+              ],
+            },
+          })
+          const post = (path: string, body: object, caller: IssuedSignIn) => {
+            if (!changing.core.libraryHandler) throw new Error('Missing cloud library routes')
+            return changing.core.libraryHandler(
+              new Request(`https://api.podium.test/platform/auth${path}`, {
+                method: 'POST',
+                headers: {
+                  cookie: cookiePair(caller),
+                  origin: 'https://app.podium.test',
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify(body),
+              }),
+              https(),
+            )
+          }
+          const carol = await core.accounts.create({
+            name: 'Carol',
+            email: 'carol@example.test',
+            password: 'carol password 1',
+          })
+          const carolSignIn = issued(await signInAs('carol@example.test', 'carol password 1'))
+          const bobSignIn = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+          expect(await core.accounts.isEmailVerified(carol.id)).toBe(false)
+          const newEmail = 'carol-new@example.test'
+          expect((await post('/change-email', { newEmail }, carolSignIn)).status).toBe(200)
+          const link = /https?:\/\/\S+/.exec(
+            mailbox.findLast((mail) => mail.to === newEmail)?.text ?? '',
+          )?.[0]
+          const token = new URLSearchParams(new URL(link as string).hash.slice(1)).get('token')
+
+          expect((await post('/verify-email', { token }, bobSignIn)).ok).toBe(false)
+          expect(await core.accounts.byEmail(newEmail)).toBe(undefined)
+          expect((await post('/verify-email', { token }, carolSignIn)).status).toBe(200)
+          expect((await core.accounts.byEmail(newEmail))?.id).toBe(carol.id)
+          expect(await core.accounts.isEmailVerified(carol.id)).toBe(true)
+          expect(await resolved(carolSignIn)).toBe(carol.id)
+        })
       }
+
+      it('a library transaction that fails runs none of its after hooks', async () => {
+        const seen: string[] = []
+        runtime.accountChanged.push(async (accountId) => {
+          seen.push(accountId)
+        })
+        const rename = (name: string, fail: boolean) =>
+          runWithTransaction(runtime.library.adapter, async () => {
+            await runtime.library.internalAdapter.updateUser(alice.id, { name })
+            if (fail) throw new Error('roll back')
+          })
+        const failure = await rename('Not Alice', true).catch((error: Error) => error.message)
+        expect(failure).toBe('roll back')
+        expect((await core.accounts.byEmail('alice@example.test'))?.name).toBe('Alice')
+        expect(seen).toEqual([])
+        await rename('Alice Renamed', false)
+        expect((await core.accounts.byEmail('alice@example.test'))?.name).toBe('Alice Renamed')
+        expect(seen).toEqual([alice.id])
+      })
 
       // 3 -----------------------------------------------------------------
       test(2, async () => {

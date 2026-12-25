@@ -15,7 +15,9 @@
  *  - A `session` row read any other way (by account, by id) carries the hash,
  *    which opens nothing.
  *  - An update that would set `token` is refused.
- *  - The library's own transaction call goes to the edition's transaction runner.
+ *  - The library's own transaction call goes to the edition's transaction runner,
+ *    and the adapter says that it has one. For an adapter without transactions the
+ *    library runs its after hooks for failed work too, because its writes stay.
  *
  * No other model is touched.
  */
@@ -78,8 +80,14 @@ export function hashedSessionTokens(
 ): LibraryAdapter {
   // biome-ignore lint/suspicious/noExplicitAny: adapter call arguments
   type Args = any
+  const runTransaction = (callback: (adapter: LibraryAdapter) => Promise<unknown>) =>
+    transaction(callback)
   return {
     ...inner,
+    options: {
+      ...inner.options,
+      adapterConfig: { ...inner.options?.adapterConfig, transaction: runTransaction },
+    },
     async create(args: Args) {
       if (args.model !== 'session') return inner.create(args)
       const raw = String(args.data.token)
@@ -124,6 +132,6 @@ export function hashedSessionTokens(
       if (args.model !== 'session') return inner.count(args)
       return inner.count({ ...args, where: hashWhere(args.where).where })
     },
-    transaction: (callback: (adapter: LibraryAdapter) => Promise<unknown>) => transaction(callback),
+    transaction: runTransaction,
   }
 }
