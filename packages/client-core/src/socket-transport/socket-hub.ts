@@ -2187,7 +2187,8 @@ export class SessionConnection {
    *  older server omits the flag; that reads as "already produced", so the
    *  silent-startup affordance stays off rather than firing on no evidence. */
   private attachOutputSeen = true
-  /** A non-empty frame has landed on THIS connection. Latched separately from
+  /** A frame that draws something has landed on THIS connection (a picture of an
+   *  empty grid does not: the PTY printed nothing). Latched separately from
    *  the attach flag so a later attach can never un-see output we rendered. */
   private frameSeen = false
   private readonly echo = new EchoLatencyTracker()
@@ -2332,7 +2333,7 @@ export class SessionConnection {
     this.epoch = epoch
     if (this.echo.enabled()) this.echo.onOutput(interactionNow())
     // Latch before emit so the state accompanying the first real bytes is current.
-    if (bytes.length > 0) this.frameSeen = true
+    if (!this.frameSeen) this.frameSeen = drawsSomething(bytes)
     this.emit()
     this.cb.onFrame?.(bytes)
   }
@@ -2367,4 +2368,31 @@ export class SessionConnection {
   private emit(): void {
     this.cb.onState?.(this.state())
   }
+}
+
+const CONTROLS =
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: terminal control sequences.
+  /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1b[PX^_][^\x1b]*\x1b\\|\x1b[ -/]*[0-~]|[\x00-\x20\x7f]/g
+/** A foreground or underline colour's own numbers, which are no attributes. */
+const COLOUR_VALUES = /[345]8(?:;5;\d+|;2;\d+;\d+;\d+|:[\d:]*)/g
+/** Reverse video or a background: blank cells drawn with it can be seen. */
+const PAINTS_BLANKS = /[[;](?:7|4[0-8]|10[0-7])(?=[;m])/
+
+/**
+ * Whether these bytes put anything on the screen: a character, or colour behind
+ * blank cells. Any byte that is not plainly control counts, so a sequence cut
+ * between two frames may count early but never hides what was printed.
+ */
+function drawsSomething(bytes: Uint8Array): boolean {
+  let raw = ''
+  for (const byte of bytes) raw += String.fromCharCode(byte)
+  let painted = false
+  const rest = raw.replace(CONTROLS, (control) => {
+    if (control.endsWith('m') && control.startsWith('\x1b[')) {
+      const attributes = control.replace(COLOUR_VALUES, (value) => (value[0] === '4' ? '48' : ''))
+      painted ||= PAINTS_BLANKS.test(attributes)
+    }
+    return ''
+  })
+  return painted || rest !== ''
 }

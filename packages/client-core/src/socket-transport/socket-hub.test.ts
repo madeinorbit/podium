@@ -669,6 +669,68 @@ describe('SessionConnection (hub-backed)', () => {
       expect(states.at(-1)).toBe(true)
     })
 
+    // A resize is answered with a picture of the screen, drawn as terminal bytes.
+    // Of a PTY that has printed nothing it is a picture of an empty grid.
+    describe('a frame counts by what it draws', () => {
+      const seenAfter = (...frames: (string | Uint8Array)[]): boolean => {
+        const { sock, hub } = setup()
+        hub.connect()
+        sock.open()
+        const conn = hub.attach(asSessionId('s1'))
+        attach(sock, false)
+        frames.forEach((frame, seq) => {
+          const bytes = typeof frame === 'string' ? new TextEncoder().encode(frame) : frame
+          conn._ingestBinaryOutput({ epoch: 0, seq } as never, bytes)
+        })
+        return conn.state().outputSeen
+      }
+      const emptyGrid = `\x1bc\x1b[!p\x1b[?25h\x1b]0;claude\x07\x1b]2;title\x1b\\\x1b(B\x1b[0m\x1b[39;49m\x1b[2J\x1b[H${`${' '.repeat(68)}\r\n`.repeat(43)}\x1b[1;1H`
+
+      it.each([
+        ['an empty grid with a title, clears and cursor moves', emptyGrid],
+        [
+          'a foreground colour over blank cells',
+          '\x1b[31m   \x1b[38;5;44m  \x1b[38;2;7;41;100m  \x1b[0m',
+        ],
+        ['a device control string', '\x1bP1$r0m\x1b\\'],
+      ])('%s is no output', (_name, frame) => {
+        expect(seenAfter(frame)).toBe(false)
+      })
+
+      it.each([
+        ['text in the picture', `${emptyGrid}$ `],
+        ['text outside latin1', '\x1b[H日本'],
+        ['a drawn frame', '\x1b[H┌──┐'],
+        ['a coloured blank area', '\x1b[1;44m   \x1b[0m'],
+        ['a 256-colour background after a foreground', '\x1b[38;5;7;48;5;236m\x1b[K'],
+        ['a background with colon parameters', '\x1b[48:2::20:30:40m '],
+        ['reverse video', '\x1b[7m  \x1b[27m'],
+      ])('%s is output', (_name, frame) => {
+        expect(seenAfter(frame)).toBe(true)
+      })
+
+      it('sees text wherever the frames cut a control sequence', () => {
+        const whole = new TextEncoder().encode('\x1b]0;t\x07\x1b[31mhi\x1bP1$r0m\x1b\\')
+        for (let cut = 0; cut <= whole.length; cut++) {
+          expect(seenAfter(whole.slice(0, cut), whole.slice(cut)), `cut at ${cut}`).toBe(true)
+        }
+      })
+
+      it('reads no more frames once output was seen', () => {
+        const { sock, hub } = setup()
+        hub.connect()
+        sock.open()
+        const conn = hub.attach(asSessionId('s1'))
+        attach(sock, false)
+        conn._ingestBinaryOutput({ epoch: 0, seq: 0 } as never, new TextEncoder().encode('$ '))
+        const later = new TextEncoder().encode('more')
+        const read = vi.fn(Uint8Array.prototype[Symbol.iterator])
+        Object.defineProperty(later, Symbol.iterator, { value: read })
+        conn._ingestBinaryOutput({ epoch: 0, seq: 1 } as never, later)
+        expect(read).not.toHaveBeenCalled()
+      })
+    })
+
     it('assumes output against a server too old to report it', () => {
       const { sock, hub } = setup()
       hub.connect()
