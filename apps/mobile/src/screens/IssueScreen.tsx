@@ -26,6 +26,7 @@ import { IssueOpening, useIssueOpening } from '../client/issue-opening'
 import { useMobileMemberRoster } from '../client/member-roster'
 import { useMobilePool } from '../client/mobile-pool'
 import { useScreenReadFocus } from '../client/screen-read-focus'
+import { useMobileShell } from '../client/shell'
 import type { MobileTrpc } from '../client/trpc'
 import { useIssueCloseGuard } from '../client/use-issue-close'
 import {
@@ -264,6 +265,14 @@ const IssueContent = observer(function IssueContent({
 
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Field edits, closes and pins report their failure on the shell's banner
+  // too. The same failure is said once: the banner has it, the band lets go.
+  const failure = useRef<string | null>(null)
+  const shellMessage = useMobileShell().error?.message
+  useEffect(() => {
+    if (WEB && error !== null && shellMessage !== undefined && shellMessage === failure.current)
+      setError(null)
+  }, [error, shellMessage])
   const [sheet, setSheet] = useState<OpenSheet>(null)
   const targetPickerOpen =
     sheet?.kind === 'parent' ||
@@ -304,6 +313,7 @@ const IssueContent = observer(function IssueContent({
     try {
       await fn()
     } catch (e) {
+      failure.current = e instanceof Error ? e.message : String(e)
       setError(WEB ? failureText(e) : e instanceof Error ? e.message : String(e))
     } finally {
       setBusy(false)

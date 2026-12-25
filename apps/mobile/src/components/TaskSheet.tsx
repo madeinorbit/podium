@@ -28,6 +28,7 @@ import { issueObserver as observer } from '../client/issue-observer'
 import { IssueOpening, useIssueOpening } from '../client/issue-opening'
 import { useMobilePool } from '../client/mobile-pool'
 import { useOptionalServerProfile } from '../client/server-profile-context'
+import { useMobileShell } from '../client/shell'
 import type { MobileTrpc } from '../client/trpc'
 import { useIssueCloseGuard } from '../client/use-issue-close'
 import { resolveEdgeFromPool } from '../client/use-issue-model'
@@ -44,7 +45,7 @@ import { failureText } from './compose/failure-text'
 import { Icon } from './Icon'
 import { IdSquare } from './IdSquare'
 import { IssueCloseSheet } from './IssueCloseSheet'
-import { ChevronDown, ChevronRight } from './icons'
+import { ChevronDown, ChevronRight, X } from './icons'
 import { PressableScale } from './PressableScale'
 import { RichMarkdown } from './RichMarkdown'
 import { StageGlyph } from './StageGlyph'
@@ -352,6 +353,8 @@ const SheetHead = observer(function SheetHead({
         <Text style={styles.presence}>{presence.text}</Text>
       ) : null}
 
+      <SheetShellError />
+
       {/* The deck card gets the SAME status list as everywhere else (POD-1074),
           endings included — marking a task done from the deck is the most
           ordinary thing anyone does here. The terminal picks close with their
@@ -396,6 +399,32 @@ const SheetHead = observer(function SheetHead({
     </View>
   )
 })
+
+/**
+ * A status change or close that failed, said on the sheet. The shell's banner
+ * carries every such failure, the server's later refusals included, but it is
+ * drawn under an open sheet: dimmed at half height, covered at full. Same
+ * notice, same dismissal, so it is never owed twice.
+ */
+function SheetShellError() {
+  const { error } = useMobileShell()
+  if (!error) return null
+  return (
+    <View style={styles.shellError} accessibilityRole="alert" testID="sheet-shell-error">
+      <Text numberOfLines={3} style={[styles.receiptText, styles.failed]}>
+        {error.message}
+      </Text>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel="Dismiss error"
+        onPress={error.dismiss}
+        style={({ pressed }) => [styles.shellErrorDismiss, pressed && styles.rowPressed]}
+      >
+        <Icon as={X} size={18} color={color.dangerText} />
+      </PressableScale>
+    </View>
+  )
+}
 
 const SheetBody = observer(function SheetBody({
   pool,
@@ -756,6 +785,15 @@ const styles = StyleSheet.create({
     paddingHorizontal: gutter,
     paddingTop: space.xs,
   },
+  shellError: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: space.md,
+    paddingLeft: space.md,
+    borderRadius: radius.control,
+    backgroundColor: color.dangerSoft,
+  },
+  shellErrorDismiss: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   receiptText: {
     ...sans(400),
     flex: 1,

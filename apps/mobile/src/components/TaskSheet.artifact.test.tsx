@@ -27,6 +27,10 @@ import { session } from '../../../../packages/sync/src/conformance/collection-se
 afterEach(cleanup)
 const state = vi.hoisted(() => ({ pool: null as MobxPool | null, head: false }))
 vi.mock('../client/mobile-pool', () => ({ useMobilePool: () => state.pool }))
+const shell = vi.hoisted(() => ({
+  error: null as { message: string; dismiss: () => void } | null,
+}))
+vi.mock('../client/shell', () => ({ useMobileShell: () => shell }))
 vi.mock('../client/use-issue-close', () => ({ useIssueCloseGuard: () => () => false }))
 // The head's commands: a start from it would be a false Run now (POD-7595).
 const startIssueSession = vi.hoisted(() => vi.fn())
@@ -170,6 +174,34 @@ it.each([
     view.unmount()
     device.dispose()
     state.pool = null
+  }
+})
+
+it('says a failed status change on the sheet itself, which covers the shell banner', async () => {
+  const device = await openEmptyDevice({ world: (server) => putIssueWithBodies(server, 'sheet') })
+  state.pool = device.pool
+  state.head = true
+  const dismiss = vi.fn()
+  shell.error = { message: 'The change was refused', dismiss }
+  const view = render(
+    <TaskSheet
+      issue={device.pool.issueObject('sheet') as unknown as IssueViewModel}
+      pool={device.pool}
+      onClose={() => {}}
+      onOpenSession={() => {}}
+    />,
+  )
+  try {
+    await act(() => device.untilIdle())
+    expect(view.getByTestId('sheet-shell-error').textContent).toContain('The change was refused')
+    fireEvent.click(view.getByLabelText('Dismiss error'))
+    expect(dismiss).toHaveBeenCalledOnce()
+  } finally {
+    shell.error = null
+    view.unmount()
+    device.dispose()
+    state.pool = null
+    state.head = false
   }
 })
 
