@@ -42,7 +42,9 @@ export function installSheetHistory(win: SheetWindow): SheetHistory {
   const push = history.pushState.bind(history)
   const replace = history.replaceState.bind(history)
   const go = history.go.bind(history)
-  const sheets: Closer[] = []
+  /** `closing`: asked to close, still animating away; it takes no second Back. */
+  const sheets: { close: Closer; closing: boolean }[] = []
+  const open = () => sheets.filter((sheet) => !sheet.closing)
   let depth = markOf(history.state)
   /** The router's id of the entry on top; a mark carries its page's id. */
   let id = idOf(history.state)
@@ -56,9 +58,10 @@ export function installSheetHistory(win: SheetWindow): SheetHistory {
 
   /** One mark for each open sheet that has none; a dead one is used again. */
   const arm = () => {
-    if (depth >= sheets.length) return
+    const wanted = open().length
+    if (depth >= wanted) return
     if (depth === 0) id = idOf(history.state)
-    while (depth < sheets.length) {
+    while (depth < wanted) {
       depth += 1
       push(marked(history.state, depth), '', win.location.href)
     }
@@ -106,27 +109,32 @@ export function installSheetHistory(win: SheetWindow): SheetHistory {
         replace(marked(page.state, depth), '', page.url)
         if (depth > 0) replaced = page
       }
-      const close = sheets.at(-1)
-      if (!close) {
+      const sheet = open().at(-1)
+      if (!sheet) {
         // Nothing was open: the person meant the page. The router hears that step.
         const rest = depth + 1
         depth = 0
         go(-rest)
         return
       }
-      close()
-      // A sheet that refused to close keeps its claim on the next Back.
-      win.setTimeout(arm, 600)
+      sheet.closing = true
+      sheet.close()
+      // A sheet that refused to close claims Back again.
+      win.setTimeout(() => {
+        sheet.closing = false
+        arm()
+      }, 1500)
     },
     { capture: true },
   )
 
   return {
     open(close) {
-      sheets.push(close)
+      const sheet = { close, closing: false }
+      sheets.push(sheet)
       arm()
       return () => {
-        const at = sheets.lastIndexOf(close)
+        const at = sheets.indexOf(sheet)
         if (at >= 0) sheets.splice(at, 1)
       }
     },

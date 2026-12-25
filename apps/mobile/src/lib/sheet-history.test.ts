@@ -177,6 +177,28 @@ describe('Back and an open sheet', () => {
     expect(routed).toHaveBeenCalledOnce()
   })
 
+  it('a second Back during a slow close goes to the next sheet, not the closing one', () => {
+    const below = vi.fn()
+    const top = vi.fn()
+    sheets.open(below)
+    const release = sheets.open(top)
+    browser.travel(-1)
+    browser.travel(-1)
+    expect([top.mock.calls.length, below.mock.calls.length]).toEqual([1, 1])
+    release()
+    expect(routed).not.toHaveBeenCalled()
+  })
+
+  it('a sheet that refuses to close answers the next Back again', () => {
+    const refuse = vi.fn()
+    sheets.open(refuse)
+    browser.travel(-1)
+    vi.advanceTimersByTime(1500)
+    browser.travel(-1)
+    expect(refuse).toHaveBeenCalledTimes(2)
+    expect(browser.location.href).toBe('/issue')
+  })
+
   it('keeps an address the page changed under an open sheet', () => {
     let release = () => {}
     release = sheets.open(() => release())

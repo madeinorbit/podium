@@ -74,7 +74,8 @@ const SHEET_SPRING = {
 /**
  * The website closes on a clock (POD-9238). A pressed row runs once its sheet is
  * gone, and a spring's tail runs on for most of a second after the sheet looks
- * gone, so the press felt dead.
+ * gone, so the press felt dead. The end is a timer, not the animation's callback:
+ * that one waits for frames a busy page may not draw.
  */
 const WEB_CLOSE = {
   duration: 180,
@@ -162,10 +163,22 @@ export function BottomSheet({
   const [mounted, setMounted] = useState(false)
 
   const commitAtLarge = useCallback((next: boolean) => setAtLarge(next), [])
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const keepOpen = useCallback(() => {
+    clearTimeout(closeTimer.current)
+    closeTimer.current = undefined
+  }, [])
+  useEffect(() => keepOpen, [keepOpen])
   const finishClose = useCallback(() => {
+    keepOpen()
     setMounted(false)
     onClose()
-  }, [onClose])
+  }, [keepOpen, onClose])
+  const finishRef = useRef(finishClose)
+  finishRef.current = finishClose
+  const closeOnClock = useCallback(() => {
+    closeTimer.current ??= setTimeout(() => finishRef.current(), WEB_CLOSE.duration + 10)
+  }, [])
   useDismissOnRootLeave(finishClose, mounted)
 
   const settleOnUI = useCallback(
@@ -176,19 +189,20 @@ export function BottomSheet({
       if (to !== 'closed') detent.set(to)
       scheduleOnRN(commitAtLarge, mode !== 'detented' || to === 'large')
       if (changed) scheduleOnRN(impactLight)
+      if (web && to === 'closed') {
+        y.set(withTiming(target, WEB_CLOSE))
+        scheduleOnRN(closeOnClock)
+        return
+      }
       const settled = (finished?: boolean) => {
         'worklet'
         if (finished && to === 'closed') {
           scheduleOnRN(finishClose)
         }
       }
-      y.set(
-        web && to === 'closed'
-          ? withTiming(target, WEB_CLOSE, settled)
-          : withSpring(target, { ...SHEET_SPRING, velocity }, settled),
-      )
+      y.set(withSpring(target, { ...SHEET_SPRING, velocity }, settled))
     },
-    [closed, commitAtLarge, detent, finishClose, mode, rest, y],
+    [closed, closeOnClock, commitAtLarge, detent, finishClose, mode, rest, y],
   )
 
   const settle = useCallback(
@@ -207,6 +221,7 @@ export function BottomSheet({
       if (mounted) settle('closed')
       return
     }
+    keepOpen()
     setMounted(true)
     const initialDetent = mode === 'detented' ? openAt : 'large'
     detent.set(initialDetent)
