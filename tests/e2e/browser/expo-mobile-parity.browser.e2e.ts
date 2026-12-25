@@ -197,8 +197,8 @@ test('Expo New Work, task agent creation, and full terminal keyboard work end to
 
   const dpadBox = await dpad.boundingBox()
   expect(dpadBox).not.toBeNull()
-  expect(dpadBox?.width).toBeCloseTo(40, 0)
-  expect(dpadBox?.height).toBeCloseTo(30, 0)
+  expect(dpadBox?.width).toBeCloseTo(44, 0)
+  expect(dpadBox?.height).toBeCloseTo(36, 0)
   if (!dpadBox) throw new Error('D-pad has no browser geometry')
 
   const originX = dpadBox.x + dpadBox.width / 2

@@ -76,7 +76,8 @@ test('Expo terminal keyboard is compact, mono, and visibly scrollable', async ({
 
   await expect
     .poll(() => keyboard.evaluate((element) => element.getBoundingClientRect().height))
-    .toBeLessThanOrEqual(84)
+    // Two rows of 44 px targets and their rules, and nothing more (POD-9240).
+    .toBeLessThanOrEqual(92)
   const toolbarMetrics = await toolbar.evaluate((element) => ({
     clientWidth: element.clientWidth,
     scrollWidth: element.scrollWidth,

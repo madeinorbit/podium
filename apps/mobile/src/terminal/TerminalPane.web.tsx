@@ -343,11 +343,11 @@ function MountedTerminal({
 }
 
 /** The two key rows' height, for what floats above them. */
-const KEY_ROWS = 100
+const KEY_ROWS = 90
 
 /**
- * The shared key rows at thumb size, for this pane only: the keys are 40 high
- * and reach 2 px into each gap. The hidden input xterm types into is 16 px,
+ * The shared key rows at thumb size, for this pane only: the keys are 36 high
+ * and reach 4 px into each gap, so 44 px targets cost the terminal two rows. The hidden input xterm types into is 16 px,
  * because Safari zooms the page into anything smaller.
  */
 const TERMINAL_TOUCH_CSS = `
@@ -356,16 +356,18 @@ const TERMINAL_TOUCH_CSS = `
 [data-testid="web-terminal"] .mobile-terminal-keyboard .key-act,
 [data-testid="web-terminal"] .mobile-terminal-keyboard .key-mic,
 [data-testid="web-terminal"] .mobile-terminal-keyboard .ask-key {
-  position: relative; height: 40px; min-width: 44px; font-size: 13px;
+  position: relative; height: 36px; min-width: 44px; font-size: 13px;
 }
 [data-testid="web-terminal"] .mobile-terminal-keyboard .key::before,
 [data-testid="web-terminal"] .mobile-terminal-keyboard .key-act::before,
 [data-testid="web-terminal"] .mobile-terminal-keyboard .key-mic::before {
-  content: ''; position: absolute; inset: -2px;
+  content: ''; position: absolute; inset: -4px -2px;
 }
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key-actions { padding: 4px 8px; }
+[data-testid="web-terminal"] .mobile-terminal-keyboard .toolbar { padding-top: 4px; padding-bottom: calc(4px + (1 - var(--kb-open, 0)) * env(safe-area-inset-bottom, 0px)); }
 [data-testid="web-terminal"] .mobile-terminal-keyboard .key-act { padding: 0 4px; }
 [data-testid="web-terminal"] .mobile-terminal-keyboard .toolbar-frame::before,
-[data-testid="web-terminal"] .mobile-terminal-keyboard .toolbar-frame::after { height: 48px; }
+[data-testid="web-terminal"] .mobile-terminal-keyboard .toolbar-frame::after { height: 44px; }
 [data-testid="web-terminal"] .mobile-terminal-keyboard button:focus-visible {
   outline: 2px solid ${color.accent}; outline-offset: 1px;
 }
