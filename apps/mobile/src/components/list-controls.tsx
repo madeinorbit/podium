@@ -126,7 +126,7 @@ const styles = StyleSheet.create({
     // Safari zooms the page into any field set smaller than 16px.
     fontSize: font.body,
     // The field's own border lights on focus; the browser's ring would double it.
-    outlineWidth: 0,
+    ...(Platform.OS === 'web' ? { outlineStyle: 'none' as never } : {}),
   },
   clear: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   segments: {

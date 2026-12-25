@@ -532,7 +532,7 @@ function ProjectRowBase({ project, first }: { project: ProjectCostRow; first: bo
         <Text style={styles.rowMeta} numberOfLines={1}>
           {projectSubtitle(project)}
         </Text>
-        <Text style={[styles.rowMeta, styles.mono, styles.figure]} numberOfLines={1}>
+        <Text style={[styles.rowMeta, !WEB && styles.mono, styles.figure]} numberOfLines={1}>
           {formatShare(project.sharePercent, 100)}
         </Text>
       </View>
@@ -555,7 +555,7 @@ function ModelRowBase({ model, first }: { model: UsageModelShare; first: boolean
           {USAGE_PROVIDER_LABEL[model.provider]} · {model.messages.toLocaleString('en-US')}{' '}
           {model.messages === 1 ? 'reply' : 'replies'}
         </Text>
-        <Text style={[styles.rowMeta, styles.mono, styles.figure]} numberOfLines={1}>
+        <Text style={[styles.rowMeta, !WEB && styles.mono, styles.figure]} numberOfLines={1}>
           {formatShare(model.sharePercent, 100)}
         </Text>
       </View>

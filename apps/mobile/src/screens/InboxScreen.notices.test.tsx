@@ -51,6 +51,8 @@ vi.mock('../components/BottomSheet', () => ({
     visible ? children : null,
 }))
 vi.mock('../components/LaunchPlaceholders', () => ({
+  ListControlsSkeleton: () => null,
+  TasksSkeleton: () => null,
   BootstrapCrossfade: ({ children }: { children: ReactNode }) => <>{children}</>,
   WorkSkeleton: () => null,
 }))

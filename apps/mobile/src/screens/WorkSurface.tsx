@@ -203,7 +203,7 @@ export const WorkSurface = observer(function WorkSurface(props: WorkSurfaceProps
               <WorkEmpty phone={phone} connected={refresh.connected} onNew={openNewWork} />
             }
             ListFooterComponent={
-              <View style={styles.footer}>
+              <View style={sections.length ? styles.footer : undefined}>
                 {quiet.length ? <QuietProjects phone={phone} count={quiet.length} /> : null}
                 {phone.searchMore && sections.length ? (
                   <FooterButton label="Show more results" onPress={() => phone.moreSearch()} />

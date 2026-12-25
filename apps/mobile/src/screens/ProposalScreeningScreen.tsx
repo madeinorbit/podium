@@ -579,7 +579,8 @@ const styles = StyleSheet.create({
   },
   actionLabel: {
     ...sans(600),
-    fontSize: font.body,
+    // Three buttons share a 320px bar.
+    fontSize: WEB ? font.small : font.body,
   },
   summary: {
     flex: 1,

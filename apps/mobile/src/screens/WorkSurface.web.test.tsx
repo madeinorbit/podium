@@ -194,7 +194,8 @@ it('gives up the return as soon as a finger is on the list', async () => {
   )
   await frame()
   scrollTo.mockClear()
-  fireEvent.touchStart(screen.getByTestId('list'))
+  const touch = { identifier: 1, target: screen.getByTestId('list'), force: 1, pageX: 0, pageY: 0 }
+  fireEvent.touchStart(touch.target, { touches: [touch], changedTouches: [touch] })
   view.rerender(<WorkSurface {...props({ returnOffset: 480, returnFocus: 'x' })} />)
   await frame()
   act(() => state.sizeChanged?.())

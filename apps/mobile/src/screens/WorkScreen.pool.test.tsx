@@ -182,6 +182,8 @@ vi.mock('../components/Screen', () => ({
   ),
 }))
 vi.mock('../components/LaunchPlaceholders', () => ({
+  ListControlsSkeleton: () => null,
+  TasksSkeleton: () => null,
   BootstrapCrossfade: ({ resolved, children }: { resolved: boolean; children: ReactNode }) => (
     <div data-resolved={resolved}>{children}</div>
   ),

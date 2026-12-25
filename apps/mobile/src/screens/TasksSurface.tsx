@@ -177,16 +177,18 @@ const TaskScope = observer(function TaskScope({
             </PressableScale>
           ))}
       </ScrollView>
-      <ActionSheet
-        visible={picking}
-        title="Project"
-        actions={facet.options.map((option) => ({
-          label: option.value === ANY ? 'All projects' : option.label,
-          selected: option.value === facet.value,
-          onPress: () => facet.apply(option.value),
-        }))}
-        onClose={() => setPicking(false)}
-      />
+      {picking ? (
+        <ActionSheet
+          visible
+          title="Project"
+          actions={facet.options.map((option) => ({
+            label: option.value === ANY ? 'All projects' : option.label,
+            selected: option.value === facet.value,
+            onPress: () => facet.apply(option.value),
+          }))}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
     </>
   )
 })
@@ -272,7 +274,11 @@ const StageSections = observer(function StageSections(props: TasksSurfaceProps) 
           pending ? null : board?.searching ? (
             <ListEmpty
               title="No matching tasks"
-              body="Try another title or ID, or clear a filter."
+              body={
+                board.includesDone
+                  ? 'Try another title or ID, or clear a filter.'
+                  : 'Try another title or ID. Done tasks are hidden unless a filter shows them.'
+              }
               action={{ label: 'Clear search', onPress: () => searchBoard(board, '') }}
             />
           ) : filterCount > 0 ? (
@@ -451,7 +457,8 @@ const TaskRow = observer(function TaskRow({
             <Text style={styles.ref}>{ref}</Text>
             {state && state.tone !== 'quiet' ? (
               <Text style={[styles.fact, { color: STATE_COLOR[state.tone] }]} numberOfLines={1}>
-                {state.text}
+                {state.text[0]?.toUpperCase()}
+                {state.text.slice(1)}
               </Text>
             ) : null}
             <AssigneeName assignee={issue.assignee} style={styles.fact} />

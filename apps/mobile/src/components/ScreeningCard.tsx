@@ -239,7 +239,8 @@ export const ScreeningCard = issueObserver(function ScreeningCard({
         style={[
           styles.card,
           expanded && styles.growingCard,
-          elevation.raised,
+          // Its shadow would be cut by the scrolling deck.
+          !WEB && elevation.raised,
           { backgroundColor: color.surface, borderColor: color.border },
           cardStyle,
         ]}
@@ -463,5 +464,5 @@ const styles = StyleSheet.create({
 })
 
 const ScreeningAge = observer(function ScreeningAge({ issue }: { issue: { createdAt: string } }) {
-  return ` · proposed ${relativeTime(issue.createdAt, useAgeNow(issue.createdAt))}`
+  return `${WEB ? ' · ' : ' · proposed '}${relativeTime(issue.createdAt, useAgeNow(issue.createdAt))}`
 })

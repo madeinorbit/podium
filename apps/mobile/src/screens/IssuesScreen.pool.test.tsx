@@ -16,7 +16,10 @@ const state = vi.hoisted(() => ({
 }))
 const router = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock('expo-router', () => ({ useRouter: () => router, Stack: { SearchBar: () => null } }))
-vi.mock('../client/mobile-pool', () => ({ useMobilePool: () => state.pool }))
+vi.mock('../client/mobile-pool', () => ({
+  useMobilePool: () => state.pool,
+  useMobilePoolProjection: (_read: unknown, fallback: unknown) => fallback,
+}))
 vi.mock('../client/hooks', () => ({ useBooting: () => false, useStoreActions: () => ({}) }))
 vi.mock('@podium/client-core/react', () => ({
   useCommands: () => ({ issues: { markRead: async () => {}, update: async () => {} } }),
