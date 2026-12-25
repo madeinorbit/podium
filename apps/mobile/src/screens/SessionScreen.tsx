@@ -11,8 +11,8 @@ import {
   sessionTitle,
 } from '@podium/client-core/values'
 import type { SessionId, WorkState } from '@podium/model'
-import { asSessionId, snoozeUntil1h, snoozeUntilTomorrow5am } from '@podium/model'
-import { isShortSessionIdentifier, issueDisplayRef } from '@podium/protocol'
+import { snoozeUntil1h, snoozeUntilTomorrow5am } from '@podium/model'
+import { issueDisplayRef } from '@podium/protocol'
 import { useLocalSearchParams } from 'expo-router'
 import { compareStructural, computed } from 'mobx'
 import { observer } from 'mobx-react-lite'
@@ -34,11 +34,8 @@ import type { MobileTrpc } from '../client/trpc'
 import {
   useSessionContextBooting as useBooting,
   useSessionContextChromeIssue as useIssue,
-  useSessionContextSession as useSession,
-  useSessionContextExit,
   useSessionContextIssueAgentCount,
   useSessionContextNextSession,
-  useSessionContextSpawnPending as useSpawnPending,
   useSessionContextSpawnPrompt as useSpawnPrompt,
 } from '../client/use-session-context'
 import { ActionSheet } from '../components/ActionSheet'
@@ -62,13 +59,10 @@ import {
 } from '../components/icons'
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
 import { OpenTerminalContext } from '../components/open-terminal'
-import { ProblemPage } from '../components/ProblemPage'
 import { QuickNote, useQuickNote } from '../components/QuickNote'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
 import { sentenceCaseEntries } from '../components/task-detail/web-task-menu'
-import { EmptyState } from '../components/ui'
-import { WorkingMark } from '../components/WorkingMark'
 import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import {
   hasSessionBackTarget,
@@ -79,8 +73,7 @@ import {
 import { DELETE_TASK_TITLE, deleteTaskSubtitle } from '../lib/task-delete'
 import { useHeaderInset } from '../navigation/header-inset'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
-import { sessionAbsence, sessionAbsenceShowsLoader, sessionLinkAbsence } from './session-absence'
-import { useSessionLink } from './session-link'
+import { SessionNotHere, useAddressedSession } from './addressed-session'
 
 const WORK_STATES: (WorkState | null)[] = [
   'planning',
@@ -109,33 +102,22 @@ export function SessionScreen() {
     backTo?: string | string[]
   }>()
   const rawSessionId = Array.isArray(params.sessionId) ? params.sessionId[0] : params.sessionId
-  const sessionId = rawSessionId ? asSessionId(rawSessionId) : undefined
   const backTarget = sessionBackTarget(params.backTo)
   const hasBackTarget = hasSessionBackTarget(params.backTo)
   const router = useRootScreenRouter()
-  const exitKind = useSessionContextExit(sessionId)
+  const hrefFor = useCallback((id: SessionId) => sessionHref(id, backTarget), [backTarget])
+  const { sessionId, session, spawnPending, absence, link, askAgain } = useAddressedSession(
+    rawSessionId,
+    hrefFor,
+  )
   const readNextSession = useSessionContextNextSession()
-  const session = useSession(sessionId)
   // Served descriptors for the session's machine (POD-4475). Above the
   // absence early-return: hooks stay unconditional.
   const { served: harnessServed } = useHarnessDescriptors<MobileTrpc>(session?.machineId)
-  const spawnPending = useSpawnPending(sessionId)
   const observedSpawnPrompt = useSpawnPrompt(sessionId)
   const issue = useIssue(session?.issueId)
   useScreenReadFocus(issue?.id, session?.sessionId)
   const booting = useBooting()
-  // A short id or birth ref in the route is answered by the server (POD-4637);
-  // a `session` answer is the full id this route should have named.
-  const { link, retry: askAgain } = useSessionLink(rawSessionId, {
-    present: session !== undefined,
-    spawnPending,
-  })
-  const resolvedSessionId = link.kind === 'session' ? link.sessionId : undefined
-  useEffect(() => {
-    if (resolvedSessionId && resolvedSessionId !== sessionId) {
-      router.replace(sessionHref(resolvedSessionId, backTarget))
-    }
-  }, [backTarget, resolvedSessionId, router, sessionId])
 
   // The ••• is a header menu action: a native pull-down on iOS that UIKit
   // opens without any render, and on Android and web a button that holds its
@@ -209,35 +191,17 @@ export function SessionScreen() {
     // state is terminal copy. Only the genuinely pending state moves: removed
     // and not-visible are settled facts, so animating either would imply that
     // waiting can change the answer.
-    const absence = sessionLinkAbsence(
-      sessionAbsence(sessionId, session, () => exitKind),
-      link,
-      rawSessionId !== undefined && isShortSessionIdentifier(rawSessionId),
-    )
     const leave = { label: hasBackTarget ? 'Go back' : 'Go to Work', onPress: goBack }
     return (
       <Screen title="Session" onBack={goBack} safeBottom>
         <BootstrapCrossfade resolved={!booting} placeholder={<DetailSkeleton />}>
-          {Platform.OS === 'web' && absence.state !== 'resolving' && !spawnPending ? (
-            <ProblemPage
-              // The shared copy is a sentence; a page's title takes no full stop.
-              title={absence.title.replace(/\.$/, '')}
-              detail={absence.body}
-              {...(absence.state === 'pending' && link.kind === 'unanswered'
-                ? { primary: { label: 'Try again', onPress: askAgain }, secondary: leave }
-                : { primary: leave })}
-            />
-          ) : (
-            <EmptyState
-              title={absence.title}
-              body={absence.body}
-              icon={
-                sessionAbsenceShowsLoader(absence, spawnPending) ? (
-                  <WorkingMark size={24} label="Waiting for session" />
-                ) : undefined
-              }
-            />
-          )}
+          <SessionNotHere
+            absence={absence}
+            link={link}
+            spawnPending={spawnPending}
+            askAgain={askAgain}
+            leave={leave}
+          />
         </BootstrapCrossfade>
       </Screen>
     )
