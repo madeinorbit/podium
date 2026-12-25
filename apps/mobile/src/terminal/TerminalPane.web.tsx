@@ -2,7 +2,7 @@ import type { ConnectionState } from '@podium/client-core/socket-transport'
 import type { IssueId, SessionId } from '@podium/model'
 import { MobileTerminalKeyboard, useTerminalSession } from '@podium/terminal-client-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Text, View } from 'react-native'
+import { StyleSheet, Text, View } from 'react-native'
 import { useConnected, useHub } from '../client/hooks'
 import {
   useSessionContextGeometry,
@@ -13,7 +13,11 @@ import {
 import { useTerminalReferences } from '../client/use-terminal-references'
 import { Icon } from '../components/Icon'
 import { Mic } from '../components/icons'
-import { color, font, mono } from '../theme/theme'
+import { PressableScale } from '../components/PressableScale'
+import { QuickNote, useQuickNote } from '../components/QuickNote'
+import { WorkingMark } from '../components/WorkingMark'
+import { copyText } from '../lib/copy-text'
+import { color, font, leading, radius, sans, space } from '../theme/theme'
 import { LEGACY_MOBILE_KEYBOARD_THEME, MOBILE_APPEARANCE } from './terminal-appearance'
 import {
   type TerminalControlState,
@@ -35,12 +39,30 @@ export interface TerminalPaneProps {
   onControlState?: (state: TerminalControlState) => void
 }
 
-export function TerminalPane({
+/** How long an attach may take before the pane explains itself. A host under
+ *  load answers in a few seconds; past this the person needs a way on. */
+const SLOW_ATTACH_MS = 10_000
+
+/** Keyed by attempt: an attach is sent once per mount, so trying again is a
+ *  new mount. */
+export function TerminalPane(props: TerminalPaneProps) {
+  const [attempt, setAttempt] = useState(0)
+  return (
+    <MountedTerminal
+      key={`${props.sessionId}:${attempt}`}
+      {...props}
+      onRetry={() => setAttempt((count) => count + 1)}
+    />
+  )
+}
+
+function MountedTerminal({
   sessionId,
   active,
   onOpenIssue,
   onControlState,
-}: TerminalPaneProps) {
+  onRetry,
+}: TerminalPaneProps & { onRetry: () => void }) {
   const hub = useHub()
   const connected = useConnected()
   const references = useTerminalReferences(active)
@@ -153,9 +175,13 @@ export function TerminalPane({
     mountedRef.current?.takeControl()
   }, [mountedRef])
 
+  // `ready` also comes from a two-second backstop when nothing answered. Only
+  // the server's grid proves an attach; without it the pane used to drop its
+  // sentence and show a black screen for good.
+  const attached = ready && controlView.cols !== undefined
   useEffect(() => {
-    onControlStateRef.current?.({ ...controlView, ready, takeControl })
-  }, [controlView, ready, takeControl])
+    onControlStateRef.current?.({ ...controlView, ready: attached, takeControl })
+  }, [controlView, attached, takeControl])
 
   // An offline machine and four waits, at most one sentence on screen at a time
   // — the decision (and each sentence's reason for existing) lives in
@@ -167,13 +193,96 @@ export function TerminalPane({
     offlineMachine,
     connected,
     spawnPending,
-    ready,
+    ready: attached,
     outputSeen,
   })
+  const waiting = refusal === null && !offlineMachine && !attached
+  const attaching = waiting && connected && !spawnPending
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    if (!attaching) return
+    const timer = setTimeout(() => setSlow(true), SLOW_ATTACH_MS)
+    return () => clearTimeout(timer)
+  }, [attaching])
+
+  // The desk's grid is often wider than a phone. The header's icon can refit
+  // it, but nothing on the screen said so.
+  const [cropped, setCropped] = useState(false)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the grid's size decides the overflow.
+  useEffect(() => {
+    const box = viewportRef.current
+    const grid = containerRef.current
+    if (!box || !grid || !attached) {
+      setCropped(false)
+      return
+    }
+    const measure = () => setCropped(box.scrollWidth > box.clientWidth + 4)
+    measure()
+    if (typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(measure)
+    observer.observe(box)
+    observer.observe(grid)
+    return () => observer.disconnect()
+  }, [attached, controlView.cols, viewportRef, containerRef])
+
+  // A finger cannot select inside xterm's grid, so the key copies its text.
+  const { note, show: showNote } = useQuickNote()
+  const copyScreen = () => {
+    const text = mountedRef.current?.view.screenText().trimEnd()
+    if (!text) {
+      showNote('Nothing to copy yet.')
+      return
+    }
+    void copyText(text).then((done) =>
+      showNote(done ? 'Terminal text copied' : 'Not copied. Try again.'),
+    )
+  }
 
   return (
-    <View style={{ flex: 1, minHeight: 0, overflow: 'hidden' }}>
-      {status !== null ? <Text style={statusStyle}>{status}</Text> : null}
+    <View style={{ flex: 1, minHeight: 0, overflow: 'hidden' }} testID="web-terminal">
+      <style>{TERMINAL_TOUCH_CSS}</style>
+      {attached && cropped && controlView.role === 'spectator' ? (
+        <View style={styles.crop} testID="terminal-cropped">
+          <Text style={styles.cropText}>
+            Sized for another screen. Swipe sideways to see it all.
+          </Text>
+          <PressableScale
+            accessibilityRole="button"
+            accessibilityLabel="Fit the terminal to this phone"
+            accessibilityHint="Resizes it on the other screens too"
+            onPress={takeControl}
+            style={({ pressed }) => [styles.cropAction, pressed && styles.pressed]}
+          >
+            <Text style={styles.actionText}>Fit here</Text>
+          </PressableScale>
+        </View>
+      ) : null}
+      {status !== null ? (
+        <View
+          pointerEvents="box-none"
+          style={attached ? styles.statusLine : styles.statusPage}
+          accessibilityLiveRegion="polite"
+        >
+          {waiting ? <WorkingMark size={24} label={null} /> : null}
+          <Text style={styles.statusText}>{status}</Text>
+          {slow ? (
+            <>
+              <Text style={styles.statusDetail}>
+                The session's machine has not answered yet. It may be busy or asleep.
+              </Text>
+              <PressableScale
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+                onPress={onRetry}
+                style={({ pressed }) => [styles.retry, pressed && styles.pressed]}
+              >
+                <Text style={styles.actionText}>Try again</Text>
+              </PressableScale>
+            </>
+          ) : null}
+        </View>
+      ) : null}
       {/* `minHeight: 0` (the desktop AgentPanel's `min-h-0`) lets this flex child
           SHRINK to the viewport. The old `minHeight: 260` floor meant a short
           phone screen could not contain the pane and the agent frame ran off the
@@ -202,18 +311,110 @@ export function TerminalPane({
         <MobileTerminalKeyboard
           mountedRef={mountedRef}
           toolbarRef={toolbarRef}
-          ready={ready}
-          voiceIcon={<Icon as={Mic} size={16} color={color.textDim} />}
+          ready={attached}
+          voiceIcon={<Icon as={Mic} size={18} color={color.textDim} />}
+          trailingAction={
+            <button
+              data-pressable
+              type="button"
+              className="key-act"
+              title="Copy — the terminal's text"
+              aria-label="Copy the terminal's text"
+              onClick={copyScreen}
+            >
+              Copy
+            </button>
+          }
           theme={LEGACY_MOBILE_KEYBOARD_THEME}
         />
       ) : null}
+      <QuickNote note={note} lift={KEY_ROWS + space.md} />
     </View>
   )
 }
 
-const statusStyle = {
-  ...mono(400),
-  color: color.textDim,
-  fontSize: font.small,
-  padding: 12,
-} as const
+/** The two key rows' height, for what floats above them. */
+const KEY_ROWS = 100
+
+/**
+ * The shared key rows at thumb size, for this pane only: the keys are 40 high
+ * and reach 2 px into each gap. The hidden input xterm types into is 16 px,
+ * because Safari zooms the page into anything smaller.
+ */
+const TERMINAL_TOUCH_CSS = `
+[data-testid="web-terminal"] .xterm-helper-textarea { font-size: 16px !important; }
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key,
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key-act,
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key-mic,
+[data-testid="web-terminal"] .mobile-terminal-keyboard .ask-key {
+  position: relative; height: 40px; min-width: 44px; font-size: 13px;
+}
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key::before,
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key-act::before,
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key-mic::before {
+  content: ''; position: absolute; inset: -2px;
+}
+[data-testid="web-terminal"] .mobile-terminal-keyboard .key-act { padding: 0 4px; }
+[data-testid="web-terminal"] .mobile-terminal-keyboard .toolbar-frame::before,
+[data-testid="web-terminal"] .mobile-terminal-keyboard .toolbar-frame::after { height: 48px; }
+[data-testid="web-terminal"] .mobile-terminal-keyboard button:focus-visible {
+  outline: 2px solid ${color.accent}; outline-offset: 1px;
+}
+`
+
+const styles = StyleSheet.create({
+  /** Before there is a picture the sentence is the page. */
+  statusPage: {
+    ...StyleSheet.absoluteFill,
+    zIndex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.xl,
+  },
+  statusLine: { paddingHorizontal: space.lg, paddingVertical: space.sm },
+  statusText: {
+    ...sans(500),
+    color: color.text,
+    fontSize: font.small,
+    lineHeight: leading(font.small),
+    textAlign: 'center',
+  },
+  statusDetail: {
+    ...sans(400),
+    color: color.textDim,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+    maxWidth: 300,
+    textAlign: 'center',
+  },
+  retry: {
+    minHeight: 44,
+    justifyContent: 'center',
+    paddingHorizontal: space.lg,
+    marginTop: space.xs,
+    borderRadius: radius.control,
+    backgroundColor: color.surfaceHigh,
+  },
+  crop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingLeft: space.lg,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: color.border,
+    backgroundColor: color.bar,
+  },
+  cropText: {
+    ...sans(400),
+    flex: 1,
+    minWidth: 0,
+    color: color.textDim,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+    paddingVertical: space.sm,
+  },
+  cropAction: { minHeight: 44, justifyContent: 'center', paddingHorizontal: space.lg },
+  actionText: { ...sans(600), color: color.accentTint, fontSize: font.small },
+  pressed: { opacity: 0.6 },
+})
