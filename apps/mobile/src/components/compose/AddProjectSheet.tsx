@@ -5,7 +5,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { useTrpc } from '../../client/hooks'
 import type { MobileTrpc } from '../../client/trpc'
-import { color, font, leading, mono, sans, space } from '../../theme/theme'
+import { color, font, gutter, leading, mono, sans, space } from '../../theme/theme'
 import { BottomSheet } from '../BottomSheet'
 import { InsetGroup } from '../InsetGroup'
 import { PressableScale } from '../PressableScale'
@@ -187,7 +187,7 @@ export function AddProjectSheet({
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 20, paddingTop: space.sm, gap: space.xl },
+  content: { paddingHorizontal: gutter, paddingTop: space.sm, gap: space.xl },
   row: {
     minHeight: 48,
     flexDirection: 'row',

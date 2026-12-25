@@ -9,7 +9,3 @@ export const WEB = Platform.OS === 'web'
  */
 export const CARD_INSET = WEB ? 16 : 20
 export const HEADING_INSET = WEB ? 0 : 20
-
-/** A field that shows its own focus (its border, or being alone on a sheet)
- *  drops the browser's focus frame, which otherwise boxes it a second time. */
-export const FIELD_RESET = WEB ? ({ outlineStyle: 'none' } as object) : null

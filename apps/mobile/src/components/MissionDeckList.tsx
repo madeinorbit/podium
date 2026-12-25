@@ -1,6 +1,6 @@
 import { Children, type ReactNode } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
-import { color, radius, space } from '../theme/theme'
+import { color, gutter, radius, space } from '../theme/theme'
 
 export function MissionDeckList({ children }: { children: ReactNode }) {
   return (
@@ -70,7 +70,7 @@ export function DeckProposals({
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 20, paddingTop: 12, paddingBottom: 48, gap: space.lg },
+  content: { paddingHorizontal: gutter, paddingTop: 12, paddingBottom: 48, gap: space.lg },
   main: { gap: space.sm },
   group: {
     backgroundColor: color.groupedCard,

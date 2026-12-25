@@ -33,7 +33,7 @@ import { useIssueCloseGuard } from '../client/use-issue-close'
 import { resolveEdgeFromPool } from '../client/use-issue-model'
 import { issueArtifactHref, issueArtifactLabel } from '../lib/issue-artifacts'
 import { alpha } from '../theme/mix'
-import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
+import { color, font, gutter, leading, mono, radius, sans, space } from '../theme/theme'
 import { ActionSheet } from './ActionSheet'
 import { AgentMark, kindTone, markSize } from './AgentMark'
 import { ArtifactViewer } from './ArtifactViewer'
@@ -653,7 +653,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
 
   head: {
-    paddingHorizontal: 20,
+    paddingHorizontal: gutter,
     paddingBottom: space.md,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: alpha(color.border, 0.7),
@@ -715,7 +715,7 @@ const styles = StyleSheet.create({
   blockedText: { color: color.dangerText },
   presence: { ...mono(400), fontSize: font.micro, color: color.textMicro, marginTop: 10 },
 
-  body: { paddingHorizontal: 20, paddingTop: space.md },
+  body: { paddingHorizontal: gutter, paddingTop: space.md },
   prose: { marginBottom: 20 },
   proseTight: {
     ...sans(400),
@@ -749,7 +749,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
-    paddingHorizontal: 20,
+    paddingHorizontal: gutter,
     paddingTop: space.xs,
   },
   receiptText: {

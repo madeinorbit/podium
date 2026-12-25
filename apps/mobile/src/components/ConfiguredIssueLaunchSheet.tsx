@@ -11,7 +11,7 @@ import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
 import { IssueLaunchForm } from '../lib/issue-launch-draft'
 import { type LaunchPlan, launchPlanCanSubmit } from '../lib/launch-configuration'
-import { color } from '../theme/theme'
+import { color, gutter } from '../theme/theme'
 import { FormSheetHeader } from './compose/FormSheetHeader'
 import { failureText } from './compose/failure-text'
 import { insetRow } from './InsetGroup'
@@ -136,6 +136,6 @@ const styles = StyleSheet.create({
   // A direct ScrollView lets screens constrain the viewport to the large
   // detent when Dynamic Type makes the fitted content taller than the screen.
   scroll: { flexGrow: 0, backgroundColor: color.groupedBg },
-  body: { paddingHorizontal: WEB ? 20 : 16, paddingBottom: 8 },
+  body: { paddingHorizontal: WEB ? gutter : 16, paddingBottom: 8 },
   page: { flex: 1, minHeight: 0, backgroundColor: color.groupedBg },
 })

@@ -5,7 +5,6 @@ import { BottomSheet } from '../BottomSheet'
 import { FormSheetBar } from '../compose/FormSheetBar'
 import { failureText } from '../compose/failure-text'
 import { InsetGroup, insetRow } from '../InsetGroup'
-import { FIELD_RESET } from './detail-metrics'
 
 /**
  * One line of text, asked for from a sheet [POD-724].
@@ -129,7 +128,7 @@ export function PromptSheet({
           editable={!busy}
           onSubmitEditing={multiline ? undefined : () => void confirm()}
           clearButtonMode={multiline ? 'never' : 'while-editing'}
-          style={[styles.field, FIELD_RESET, multiline ? styles.multiline : styles.singleLine]}
+          style={[styles.field, multiline ? styles.multiline : styles.singleLine]}
         />
       </InsetGroup>
     </BottomSheet>

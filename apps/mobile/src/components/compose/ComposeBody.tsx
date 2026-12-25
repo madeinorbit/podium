@@ -564,7 +564,7 @@ const styles = StyleSheet.create({
   // The whole sheet is the prompt's field: the caret says where typing goes,
   // and the browser's own focus frame would box one part of the page.
   promptWeb: {
-    ...({ outlineStyle: 'none', resize: 'none' } as object),
+    ...({ resize: 'none' } as object),
   },
   placeholderMeasure: {
     position: 'absolute',

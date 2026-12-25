@@ -31,7 +31,7 @@ import { PressableScale } from '../PressableScale'
 import { PriorityGlyph, StageGlyph } from '../StageGlyph'
 import { Disclosure } from './chrome'
 import { DetailText as Text } from './DetailText'
-import { FIELD_RESET, WEB } from './detail-metrics'
+import { WEB } from './detail-metrics'
 import { useDetailLayout } from './detail-type'
 
 /**
@@ -163,6 +163,7 @@ export const IssueProperties = observer(function IssueProperties({
                   accessibilityState={{ disabled: busy }}
                   disabled={busy}
                   onPress={() => commands.removeLabel(l)}
+                  hitSlop={{ top: 9, bottom: 9 }}
                   style={({ pressed }) => [styles.label, pressed && styles.pressed]}
                 >
                   <Text style={styles.labelText}>{l}</Text>
@@ -182,7 +183,6 @@ export const IssueProperties = observer(function IssueProperties({
                 style={[
                   styles.labelField,
                   WEB && styles.labelFieldWeb,
-                  FIELD_RESET,
                   { minHeight: Math.max(32, textSize(leading(font.small))) },
                   accessibility && styles.labelFieldAccessible,
                 ]}

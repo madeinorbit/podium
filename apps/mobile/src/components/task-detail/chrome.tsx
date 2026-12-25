@@ -26,7 +26,7 @@ import { Icon } from '../Icon'
 import { ChevronRight } from '../icons'
 import { PressableScale } from '../PressableScale'
 import { DetailText as Text } from './DetailText'
-import { CARD_INSET, FIELD_RESET, WEB } from './detail-metrics'
+import { CARD_INSET, WEB } from './detail-metrics'
 import { useDetailLayout } from './detail-type'
 
 /**
@@ -301,7 +301,6 @@ export function InlineEditable({
         editable={!busy}
         style={[
           styles.field,
-          FIELD_RESET,
           WEB && styles.fieldFocused,
           textStyle,
           { color: ink },
