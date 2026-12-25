@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import { installSheetHistory, type SheetHistory } from './sheet-history'
 
 /** A browser's session history: entries, a cursor, and popstate on every traversal. */
@@ -55,7 +55,7 @@ class FakeBrowser {
 
 let browser: FakeBrowser
 let sheets: SheetHistory
-let routed: ReturnType<typeof vi.fn>
+let routed: Mock<(event: PopStateEvent) => string>
 
 /** What the router does for a push and for its own back. */
 const pushPage = (id: string) => browser.history.pushState({ id }, '', `/${id}`)
@@ -65,7 +65,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   browser = new FakeBrowser()
   sheets = installSheetHistory(browser as unknown as Parameters<typeof installSheetHistory>[0])
-  routed = vi.fn(() => browser.location.href)
+  routed = vi.fn((_event: PopStateEvent) => browser.location.href)
   browser.addEventListener('popstate', routed)
   pushPage('issue')
 })
