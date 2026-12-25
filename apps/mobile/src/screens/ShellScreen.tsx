@@ -15,8 +15,8 @@ import {
 import { submitNow } from '@podium/protocol'
 import { useLocalSearchParams } from 'expo-router'
 import { observer } from 'mobx-react-lite'
-import { useCallback, useEffect, useState } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
+import { Platform, StyleSheet, Text, View } from 'react-native'
 import { useConnected, useTrpc } from '../client/hooks'
 import { useMobilePoolProjection } from '../client/mobile-pool'
 import { useScreenReadFocus } from '../client/screen-read-focus'
@@ -27,11 +27,15 @@ import {
   useSessionContextMachineHome,
   useSessionContextSession,
 } from '../client/use-session-context'
+import { failureText } from '../components/compose/failure-text'
 import { PressableScale } from '../components/PressableScale'
+import { type ProblemAction, ProblemPage } from '../components/ProblemPage'
 import { EmptyState } from '../components/ui'
 import { WorkingMark } from '../components/WorkingMark'
+import { sessionShellHref } from '../lib/session-route'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
 import { color, font, radius, sans, space } from '../theme/theme'
+import { SessionNotHere, useAddressedSession } from './addressed-session'
 import { ConsoleScreen } from './ConsoleScreen'
 
 /**
@@ -42,6 +46,8 @@ import { ConsoleScreen } from './ConsoleScreen'
  * per person and folder, so this opens the very shell the desktop dock shows,
  * with its scrollback, and starts one only when there is none.
  */
+
+const WEB = Platform.OS === 'web'
 
 const param = (value: string | string[] | undefined): string =>
   (Array.isArray(value) ? value[0] : value) ?? ''
@@ -67,13 +73,23 @@ export const SessionShellScreen = observer(function SessionShellScreen() {
     [id],
   )
   const row = useMobilePoolProjection<Lookup<SessionView>>(read, LOADING)
+  const router = useRootScreenRouter()
+  const addressed = useAddressedSession(id, sessionShellHref)
   const folder = folderOf(row, (session) => session)
   const issueId = row === LOADING || isGone(row) ? undefined : row.issueId
   return (
     <ShellInFolder
       folder={folder}
       issue={useSessionContextIssue(issueId ?? undefined)}
-      home={`/session/${encodeURIComponent(id)}`}
+      home={WEB && addressed.missing ? '/work' : `/session/${encodeURIComponent(id)}`}
+      missing={
+        WEB && addressed.missing ? (
+          <SessionNotHere
+            {...addressed}
+            leave={{ label: 'Go to Work', onPress: () => router.replace('/work') }}
+          />
+        ) : undefined
+      }
     />
   )
 })
@@ -100,9 +116,12 @@ const ShellInFolder = observer(function ShellInFolder({
   folder,
   issue,
   home,
+  missing,
 }: {
   folder: Folder
   issue: IssueViewModel | undefined
+  /** Shown in place of a shell when the address names nothing here. */
+  missing?: ReactNode
   /** Where Back goes when nothing is behind this screen (a reload, a link). */
   home: string
 }) {
@@ -129,6 +148,7 @@ const ShellInFolder = observer(function ShellInFolder({
     if (router.canGoBack()) router.back()
     else router.replace(home as Parameters<typeof router.replace>[0])
   }
+  const leave = { label: 'Go back', onPress: goBack }
   const detail = [cwd ? machinePathBasename(cwd) : undefined, machineName]
     .filter(Boolean)
     .join(' · ')
@@ -136,36 +156,61 @@ const ShellInFolder = observer(function ShellInFolder({
   const waiting = (title: string) => (
     <EmptyState fill title={title} icon={<WorkingMark size={24} label={title} />} />
   )
-  let body = waiting(connected || sessionId ? 'Starting shell…' : 'Connecting…')
-  if (folder === 'loading') {
+  let body: ReactNode = waiting(connected || sessionId ? 'Starting shell…' : 'Connecting…')
+  if (missing) {
+    body = missing
+  } else if (folder === 'loading') {
     body = waiting('Opening shell…')
   } else if (folder === 'gone') {
-    body = <EmptyState fill title="This is no longer here." body="Its folder cannot be opened." />
+    body = (
+      <ShellAbsence
+        title="This is no longer here."
+        body="Its folder cannot be opened."
+        leave={leave}
+      />
+    )
   } else if (folder === 'none') {
     body = (
-      <EmptyState
-        fill
+      <ShellAbsence
         title="No folder yet"
         body="This task gets its folder when an agent starts on it."
+        leave={leave}
+      />
+    )
+  } else if (WEB && ended && shell?.spawnFailure) {
+    // The server keeps a start that failed as an ended shell, with the reason.
+    body = (
+      <ShellNotice
+        title="The shell did not open"
+        body={failureText(shell.spawnFailure)}
+        action="Try again"
+        onPress={retry}
       />
     )
   } else if (ended) {
-    body = <ShellNotice title="This shell has ended." action="Start a new shell" onPress={retry} />
+    body = (
+      <ShellNotice
+        title="This shell has ended."
+        body={WEB ? 'A new one starts in the same folder.' : undefined}
+        action="Start a new shell"
+        onPress={retry}
+      />
+    )
   } else if (parked && sessionId) {
     body = <ParkedShell key={sessionId} sessionId={sessionId} />
   } else if (offline) {
     body = (
-      <EmptyState
-        fill
+      <ShellAbsence
         title={`${machineName ?? 'This machine'} is offline.`}
         body="The shell opens when it is back online."
+        leave={leave}
       />
     )
   } else if (error !== undefined) {
     body = (
       <ShellNotice
-        title="Couldn't start the shell."
-        body={error}
+        title={WEB ? 'The shell did not open' : "Couldn't start the shell."}
+        body={WEB ? failureText(error) : error}
         action="Try again"
         onPress={retry}
       />
@@ -240,15 +285,41 @@ function ParkedShell({ sessionId }: { sessionId: SessionId }) {
     // On success stay busy until the synced status replaces this notice.
     if (!result.ok) setState({ busy: false, error: result.reason ?? 'Unknown error' })
   }
+  if (WEB && state.busy)
+    return (
+      <EmptyState
+        fill
+        title="Resuming shell…"
+        icon={<WorkingMark size={24} label="Resuming shell…" />}
+      />
+    )
   return (
     <ShellNotice
       title="This shell is asleep."
-      body={state.error ?? 'It was stopped to free memory. Resume it in the same folder.'}
+      body={
+        (state.error && WEB ? failureText(state.error) : state.error) ??
+        'It was stopped to free memory. Resume it in the same folder.'
+      }
       action={state.busy ? 'Resuming…' : 'Resume shell'}
       busy={state.busy}
       onPress={() => void wake()}
     />
   )
+}
+
+/** Nothing to press but the way out. */
+function ShellAbsence({
+  title,
+  body,
+  leave,
+}: {
+  title: string
+  body: string
+  leave: ProblemAction
+}) {
+  // The web's page of its own kind: a title takes no full stop there.
+  if (WEB) return <ProblemPage title={title.replace(/\.$/, '')} detail={body} primary={leave} />
+  return <EmptyState fill title={title} body={body} />
 }
 
 function ShellNotice({
@@ -264,6 +335,14 @@ function ShellNotice({
   busy?: boolean
   onPress: () => void
 }) {
+  if (WEB)
+    return (
+      <ProblemPage
+        title={title.replace(/\.$/, '')}
+        detail={body ?? ''}
+        primary={{ label: action, onPress }}
+      />
+    )
   return (
     <View style={styles.notice} testID="shell-notice">
       <EmptyState title={title} {...(body ? { body } : {})} />

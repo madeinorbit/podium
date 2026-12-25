@@ -1,5 +1,5 @@
 import type { ConnectionState } from '@podium/client-core/socket-transport'
-import type { IssueId, SessionId } from '@podium/model'
+import type { IssueId, SessionId, SessionMeta } from '@podium/model'
 import { DEFAULT_THEME } from '@podium/terminal-client/appearance'
 import { MobileTerminalKeyboard, useTerminalSession } from '@podium/terminal-client-react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -46,10 +46,19 @@ export interface TerminalPaneProps {
 const SLOW_ATTACH_MS = 10_000
 
 /** What a session without a running program says in its terminal's place. */
-function stoppedLine(status: string | undefined): string | null {
-  if (status === 'hibernated')
-    return 'This session is hibernated. Send it a message in the chat to wake it.'
-  if (status === 'exited') return 'This session has ended. Its chat is still there to read.'
+function stoppedLine(
+  session: Pick<SessionMeta, 'status' | 'agentKind'> | undefined,
+): string | null {
+  // A shell has no chat to go to: its task's menu opens it again (ShellScreen).
+  const shell = session?.agentKind === 'shell'
+  if (session?.status === 'hibernated')
+    return shell
+      ? 'This shell is asleep. Choose Open shell in its task to resume it.'
+      : 'This session is hibernated. Send it a message in the chat to wake it.'
+  if (session?.status === 'exited')
+    return shell
+      ? 'This shell has ended.'
+      : 'This session has ended. Its chat is still there to read.'
   return null
 }
 
@@ -200,7 +209,7 @@ function MountedTerminal({
   const refusal = noTerminal ? 'unsupported' : outcome
   // A stopped session still attaches, to a grid nothing writes on any more.
   // The pane showed that black grid without a word, over keys that type nowhere.
-  const stopped = stoppedLine(useSessionContextSession(sessionId)?.status)
+  const stopped = stoppedLine(useSessionContextSession(sessionId))
   const status =
     refusal === null && !offlineMachine && stopped !== null
       ? stopped

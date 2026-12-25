@@ -141,7 +141,7 @@ it('offers a new shell when this one ends', async () => {
   })
   await screen.findByTestId('pane')
   await act(async () => replica.applyChanges('sessions', [shell('exited')], []))
-  await screen.findByText('This shell has ended.')
+  await screen.findByText('This shell has ended')
   expect(submit).toHaveBeenCalledTimes(1)
 
   await act(async () => replica.applyChanges('sessions', [shell('live', 'next')], []))
@@ -162,7 +162,7 @@ it('says why a shell did not start and tries again', async () => {
     machines: [machine(true)],
     api,
   })
-  await screen.findByText('machine use denied')
+  await screen.findByText('machine use denied.')
   fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
   await screen.findByTestId('pane')
 })
@@ -174,7 +174,7 @@ it('names an offline machine while its shell waits, and wakes a parked shell in 
     machines: [machine(false)],
     api,
   })
-  await screen.findByText('Desk is offline.')
+  await screen.findByText('Desk is offline')
   await act(async () => setMachines([machine(true)]))
   await screen.findByText('Starting shell…')
   await act(async () => replica.applyChanges('sessions', [shell('hibernated')], []))
@@ -189,4 +189,41 @@ it('goes back to its session when nothing is behind it', async () => {
   await renderWithMobileStore(<SessionShellScreen />, { sessions: [agent], api })
   fireEvent.click(screen.getByRole('button', { name: /back/i }))
   expect(route.replace).toHaveBeenCalledWith('/session/agent')
+})
+
+it('says why a shell that ended never opened', async () => {
+  submit.mockResolvedValue(applied('shell'))
+  const failed = { ...shell('exited'), spawnFailure: 'No such directory: /src/podium' }
+  await renderWithMobileStore(<SessionShellScreen />, {
+    sessions: [agent, failed],
+    machines: [machine(true)],
+    api,
+  })
+  await screen.findByText('The shell did not open')
+  expect(screen.getByText('No such directory: /src/podium.')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeTruthy()
+  expect(screen.queryByText('This shell has ended')).toBeNull()
+})
+
+it('goes to the full address when a short id names the session', async () => {
+  route.params = { sessionId: '214a3887' }
+  const query = vi.fn().mockResolvedValue({ kind: 'session', sessionId: 'agent' })
+  await renderWithMobileStore(<SessionShellScreen />, {
+    sessions: [agent],
+    api: { ...api, sessions: { resolve: { query } } },
+  })
+  await waitFor(() => expect(route.replace).toHaveBeenCalledWith('/session/agent/shell'))
+  expect(query).toHaveBeenCalledWith({ identifier: '214a3887' })
+  expect(submit).not.toHaveBeenCalled()
+})
+
+it('says so when no session matches the address, and leads to Work', async () => {
+  route.params = { sessionId: 'deadbeef' }
+  const query = vi.fn().mockResolvedValue({ kind: 'absent' })
+  await renderWithMobileStore(<SessionShellScreen />, {
+    api: { ...api, sessions: { resolve: { query } } },
+  })
+  await screen.findByText('Session not found')
+  fireEvent.click(screen.getByRole('button', { name: 'Go to Work' }))
+  expect(route.replace).toHaveBeenCalledWith('/work')
 })

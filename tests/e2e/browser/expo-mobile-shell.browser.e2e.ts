@@ -50,8 +50,20 @@ test('Open Shell in the chat menu opens a working shell and returns to the same 
   expect(shells).toHaveLength(1)
 
   await podium.send(page, 'exit\r')
-  await expect(page.getByText('This shell has ended.')).toBeVisible({ timeout: 30_000 })
+  await expect(page.getByText('This shell has ended')).toBeVisible({ timeout: 30_000 })
   await page.screenshot({ path: resolve(ARTIFACTS, 'shell-ended.png') })
   await page.getByRole('button', { name: 'Start a new shell' }).click()
   await run('echo "kept=[$kept]"', 'kept=[]')
+})
+
+test('a short session id opens the terminal and the shell of that session', async ({ page }) => {
+  await deferUpdateOffers(page)
+  const { sessionId } = await seedSession(page, 'Phone short address')
+  for (const screen of ['terminal', 'shell']) {
+    await page.goto(`/mobile/session/${sessionId.slice(0, 8)}/${screen}?server=${RELAY}`)
+    await expect(page).toHaveURL(new RegExp(`/mobile/session/${sessionId}/${screen}`), {
+      timeout: 60_000,
+    })
+    await expect(page.locator('.mobile-terminal-keyboard')).toBeVisible({ timeout: 45_000 })
+  }
 })

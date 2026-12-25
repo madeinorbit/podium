@@ -488,6 +488,18 @@ describe('TerminalPane without a terminal (POD-7988)', () => {
     expect(view.queryByText(words)).not.toBeNull()
   })
 
+  it.each([
+    'hibernated',
+    'exited',
+  ] as const)('never sends a person to the chat of a %s shell', async (status) => {
+    const sessionId = asSessionId(`shell-${status}`)
+    const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
+      sessions: [{ ...confirmedRow(sessionId), agentKind: 'shell', status }],
+    })
+    expect(view.getByText(/^This shell /)).toBeTruthy()
+    expect(view.queryByText(/chat/)).toBeNull()
+  })
+
   it('keeps saying it attaches when nothing answered, whatever the ready backstop says', async () => {
     const sessionId = asSessionId('sess-unanswered')
     const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
