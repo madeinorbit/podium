@@ -179,7 +179,11 @@ describe('AskQuestionCard', () => {
     const onAnswer = vi.fn(async () => {})
     const view = render(<AskQuestionCard item={previewed} live onAnswer={onAnswer} />)
 
+    // Previews are compared before one is sent, as on the desktop (web).
     fireEvent.click(screen.getByLabelText('Beta'))
+    expect(onAnswer).not.toHaveBeenCalled()
+    expect(screen.getByTestId('ask-preview').textContent).toContain('the beta design')
+    fireEvent.click(screen.getByLabelText('Send answer'))
     await waitFor(() =>
       expect(onAnswer).toHaveBeenCalledWith({
         choices: [{ optionIndices: [2], previewLayout: true }],
@@ -277,6 +281,27 @@ it('keeps long pinned options readable and retains the custom-answer path', asyn
       choices: [{ freeText: 'Use the small mark', otherIndex: 3 }],
     }),
   )
+})
+
+it('explains the answers of a pinned question and lets the person skip it (web)', async () => {
+  const onAnswer = vi.fn(async () => {})
+  render(
+    <AskQuestionCard
+      item={ask([
+        {
+          question: 'When should tokens rotate?',
+          options: [{ label: 'Every use', description: 'Needs a grace window.' }],
+        },
+      ])}
+      presentation="band"
+      live
+      onAnswer={onAnswer}
+    />,
+  )
+  expect(screen.getByText('Needs a grace window.')).toBeTruthy()
+  expect(screen.getByTestId('ask-hint').textContent).toBe('Tap an answer to send it.')
+  fireEvent.click(screen.getByLabelText('Skip question'))
+  await waitFor(() => expect(onAnswer).toHaveBeenCalledWith({ skip: true }))
 })
 
 describe('a menu the driver has not reported yet (POD-9065)', () => {

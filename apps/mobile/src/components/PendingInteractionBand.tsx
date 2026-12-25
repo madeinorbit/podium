@@ -2,8 +2,9 @@ import type { PendingInteractionAction, PendingInteractionCard } from '@podium/c
 import type { SessionId } from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { useState } from 'react'
-import { ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
+import { Platform, ScrollView, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import { usePoolInteractionCards } from '../client/use-pool-notices'
+import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { useAnswerSession } from '../lib/answer-session'
 import { color, font, leading, sans, space } from '../theme/theme'
 import { decisionTile } from './decision-tile'
@@ -41,6 +42,7 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
   cards: readonly PendingInteractionCard[]
 }) {
   const { height } = useWindowDimensions()
+  const layoutMargin = useLayoutMargin()
   const answerSession = useAnswerSession()
   const [sending, setSending] = useState<string | null>(null)
   const [error, setError] = useState<{ id: string; message: string } | null>(null)
@@ -77,7 +79,10 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
       keyboardShouldPersistTaps="handled"
       nestedScrollEnabled
       style={{ maxHeight: height * 0.4, flexGrow: 0 }}
-      contentContainerStyle={styles.layer}
+      contentContainerStyle={[
+        styles.layer,
+        Platform.OS === 'web' && { paddingHorizontal: layoutMargin },
+      ]}
     >
       {cards.map((card) => (
         <View key={card.id} style={styles.band} testID="pending-interaction">
@@ -173,11 +178,11 @@ const styles = StyleSheet.create({
     color: color.onAccent,
   },
   actionDangerLabel: {
-    color: color.danger,
+    color: Platform.OS === 'web' ? color.dangerText : color.danger,
   },
   error: {
     ...sans(400),
-    color: color.danger,
+    color: Platform.OS === 'web' ? color.dangerText : color.danger,
     fontSize: font.tiny,
   },
 })

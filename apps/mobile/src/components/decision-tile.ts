@@ -1,4 +1,4 @@
-import { StyleSheet } from 'react-native'
+import { Platform, StyleSheet } from 'react-native'
 import { color, radius, sans, space } from '../theme/theme'
 
 /** Approved ChatAsk tile geometry, shared by pinned asks and session offers. */
@@ -13,7 +13,8 @@ export const decisionTile = StyleSheet.create({
   title: { ...sans(600), color: color.text, fontSize: 15, lineHeight: 20 },
   actions: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: space.sm },
   button: {
-    minHeight: 32,
+    // 40 plus the callers' 6 of slop: a decision is pressed with a thumb.
+    minHeight: Platform.OS === 'web' ? 40 : 32,
     maxWidth: '100%',
     borderRadius: radius.control,
     paddingHorizontal: space.md,

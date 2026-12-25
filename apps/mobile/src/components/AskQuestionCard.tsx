@@ -6,12 +6,22 @@ import {
   isCodexAsyncQuestion,
   isPendingAskQuestion,
   isPreviewLayout,
+  optionPreview,
   parseAskQuestions,
 } from '@podium/client-core/values'
 import type { TranscriptItem } from '@podium/model'
 import { useEffect, useState } from 'react'
-import { ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from 'react-native'
-import { color, font, leading, radius, sans, space } from '../theme/theme'
+import {
+  Platform,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  useWindowDimensions,
+  View,
+} from 'react-native'
+import { useLayoutMargin } from '../hooks/useLayoutMargin'
+import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
 import { decisionTile } from './decision-tile'
 import { Icon } from './Icon'
 import { Pencil, SquareTerminal } from './icons'
@@ -23,6 +33,12 @@ import { PressableScale } from './PressableScale'
  * terminal (POD-9065). The report normally lands within a second of the hook.
  */
 export const MENU_WAIT_MS = 4_000
+
+/**
+ * THE PHONE WEB CARD SAYS MORE THAN THE iOS ONE: what a tap will do, what each
+ * answer means, and how to skip. The iOS card keeps its approved board layout.
+ */
+const WEB = Platform.OS === 'web'
 
 /**
  * What the card submits — the mobile mirror of the web card's answer shape and
@@ -80,6 +96,8 @@ export function AskQuestionCard({
       ? item.toolResult?.trim() || 'No answer was recorded.'
       : undefined
   const { height: screenHeight, fontScale } = useWindowDimensions()
+  const layoutMargin = useLayoutMargin()
+  const bandEdge = WEB && presentation === 'band' ? { marginHorizontal: layoutMargin } : null
   const largeText = fontScale > 1.3
   // `picks[qi]` is the set of chosen 0-based option indices; `custom[qi]` is the
   // typed answer. The two are mutually exclusive per question — the native menu
@@ -109,6 +127,11 @@ export function AskQuestionCard({
   const openTerminal = useOpenTerminal()
   const offerTerminal = (awaitingMenu && menuLate) || (state === 'failed' && !codex)
   const locked = !pending || state === 'sending' || answerSent || awaitingMenu
+  // As on the desktop, one tap answers only a lone question whose answers need
+  // no comparing; anything larger waits for Send.
+  const previewed = questions.some(isPreviewLayout)
+  const tapSends =
+    questions.every((q) => !q.multiSelect) && (!WEB || (questions.length === 1 && !previewed))
 
   const typed = (source: Record<number, string>, qi: number) => source[qi]?.trim() ?? ''
 
@@ -204,10 +227,9 @@ export function AskQuestionCard({
     // Tap-to-commit only while the card is pure single-select taps. Any typed
     // answer anywhere hands the commit to the Send button instead — a tap must
     // never fire a half-typed sentence at the agent.
-    const allSingle = questions.every((q) => !q.multiSelect)
     const noneTyped = questions.every((_, i) => typed(nextCustom, i) === '')
     const everyAnswered = questions.every((_, i) => (nextPicks[i]?.size ?? 0) > 0)
-    if (allSingle && noneTyped && everyAnswered) void submit(nextPicks, nextCustom)
+    if (tapSends && noneTyped && everyAnswered) void submit(nextPicks, nextCustom)
   }
 
   const onCustomChange = (qi: number, value: string) => {
@@ -217,14 +239,18 @@ export function AskQuestionCard({
   }
 
   const anyTyped = questions.some((_, qi) => typed(custom, qi) !== '')
-  const commitsOnTap = questions.every((q) => !q.multiSelect) && !anyTyped
+  const commitsOnTap = tapSends && !anyTyped
   const needsConfirm = pending && !answerSent && !commitsOnTap
   const showActions = pending && !answerSent && questions.length > 0
   const allAnswered =
     questions.length > 0 &&
     questions.every((_, qi) => (picks[qi]?.size ?? 0) > 0 || typed(custom, qi) !== '')
   const editors = live && !answerSent ? questions.filter((_, qi) => !band || editing[qi]).length : 0
-  const actionsVisible = showActions && (!band || needsConfirm)
+  const bandSkip = WEB && band && !codex
+  const actionsVisible = showActions && (!band || needsConfirm || bandSkip)
+  // A label alone rarely settles a question: with explanations the answers stack.
+  const explained = (q: (typeof questions)[number]) =>
+    WEB && q.options.some((opt) => Boolean(opt.description))
   const controlsVisible = editors > 0 || actionsVisible
   const optionsHeight = Math.max(
     80,
@@ -249,7 +275,7 @@ export function AskQuestionCard({
 
   if (questions.length === 0) {
     return (
-      <View testID="ask-question-tile" style={[styles.card, band && styles.band]}>
+      <View testID="ask-question-tile" style={[styles.card, band && styles.band, bandEdge]}>
         <Text style={[styles.question, !largeText && styles.regularText]}>
           {item.toolInput || 'AskUserQuestion (unparseable input)'}
         </Text>
@@ -261,7 +287,7 @@ export function AskQuestionCard({
     return (
       <View
         testID="ask-question-compact"
-        style={[styles.card, band && styles.band, styles.compact]}
+        style={[styles.card, band && styles.band, bandEdge, styles.compact]}
       >
         <Text
           style={[styles.question, !largeText && styles.regularText, styles.compactTitle]}
@@ -281,7 +307,7 @@ export function AskQuestionCard({
     )
 
   return (
-    <View testID="ask-question-tile" style={[styles.card, band && styles.band]}>
+    <View testID="ask-question-tile" style={[styles.card, band && styles.band, bandEdge]}>
       <ScrollView
         testID="ask-question-scroll"
         nestedScrollEnabled
@@ -298,15 +324,19 @@ export function AskQuestionCard({
         ) : null}
         {awaitingMenu && !menuLate ? (
           <Text testID="ask-awaiting-menu" style={styles.meta} accessibilityLiveRegion="polite">
-            Waiting for the menu…
+            {WEB
+              ? 'The agent is still opening this question. You can answer in a moment.'
+              : 'Waiting for the menu…'}
           </Text>
         ) : null}
         {offerTerminal ? (
           <View testID="ask-terminal-fallback" style={styles.terminalFallback}>
             <Text style={[styles.meta, styles.terminalFallbackText]}>
-              {openTerminal
-                ? 'This menu can be answered in the terminal.'
-                : "This menu can be answered in the session's terminal."}
+              {WEB && openTerminal && awaitingMenu
+                ? 'Podium cannot answer this question from here. Answer it in the terminal.'
+                : openTerminal
+                  ? 'This menu can be answered in the terminal.'
+                  : "This menu can be answered in the session's terminal."}
             </Text>
             {openTerminal ? (
               <PressableScale
@@ -334,6 +364,17 @@ export function AskQuestionCard({
                 : 'Not delivered. Try again.'}
           </Text>
         ) : null}
+        {WEB && pending && !locked && state === 'idle' && onAnswer ? (
+          <Text testID="ask-hint" style={styles.meta}>
+            {commitsOnTap
+              ? 'Tap an answer to send it.'
+              : questions.some((q) => q.multiSelect)
+                ? 'Choose one or more, then send.'
+                : questions.length > 1
+                  ? 'Answer every question, then send.'
+                  : 'Choose an answer, then send.'}
+          </Text>
+        ) : null}
         {questions.map((q, qi) => (
           <View key={q.question} style={[styles.questionBlock, band && styles.questionBlockBand]}>
             <Text
@@ -346,7 +387,11 @@ export function AskQuestionCard({
               {q.question}
             </Text>
             <View
-              style={[styles.options, band && styles.optionsBand, largeText && styles.optionsLarge]}
+              style={[
+                styles.options,
+                band && styles.optionsBand,
+                (largeText || explained(q)) && styles.optionsLarge,
+              ]}
             >
               {q.options.map((opt, oi) => {
                 const picked = picks[qi]?.has(oi) ?? false
@@ -357,13 +402,16 @@ export function AskQuestionCard({
                     key={opt.label}
                     accessibilityRole="button"
                     accessibilityLabel={opt.label}
+                    aria-pressed={commitsOnTap ? undefined : picked}
                     disabled={locked && !chosen}
                     hitSlop={band ? 6 : undefined}
                     onPress={() => onOption(qi, oi, q.multiSelect === true)}
                     style={({ pressed }) => [
                       styles.option,
                       band && styles.optionBand,
-                      largeText && styles.optionLarge,
+                      (largeText || explained(q)) && styles.optionLarge,
+                      // Answers nobody can press yet must not look pressable.
+                      WEB && locked && !highlighted && styles.optionWaiting,
                       highlighted && styles.optionPicked,
                       pressed && !locked && styles.optionPressed,
                     ]}
@@ -377,8 +425,11 @@ export function AskQuestionCard({
                     >
                       {opt.label}
                     </Text>
-                    {opt.description && !band ? (
-                      <Text style={styles.optionDesc} numberOfLines={3}>
+                    {opt.description && (!band || WEB) ? (
+                      <Text
+                        style={[styles.optionDesc, band && styles.optionDescBand]}
+                        numberOfLines={band ? undefined : 3}
+                      >
                         {opt.description}
                       </Text>
                     ) : null}
@@ -394,13 +445,21 @@ export function AskQuestionCard({
                   onPress={() => setEditing({ ...editing, [qi]: true })}
                   style={({ pressed }) => [
                     styles.editAnswer,
+                    WEB && explained(q) && styles.editAnswerWide,
+                    WEB && locked && styles.optionWaiting,
                     pressed && !locked && styles.optionPressed,
                   ]}
                 >
                   <Icon as={Pencil} size={14} color={color.textDim} />
+                  {WEB && explained(q) ? (
+                    <Text style={styles.editAnswerText}>Write a different answer</Text>
+                  ) : null}
                 </PressableScale>
               ) : null}
             </View>
+            {WEB && pending && isPreviewLayout(q) ? (
+              <OptionPreview question={q} picked={[...(picks[qi] ?? [])][0]} />
+            ) : null}
           </View>
         ))}
       </ScrollView>
@@ -454,14 +513,18 @@ export function AskQuestionCard({
                   <Text style={styles.confirmText}>Send answer</Text>
                 </PressableScale>
               ) : null}
-              {!band && !codex ? (
+              {(!band || bandSkip) && !codex ? (
                 <PressableScale
                   testID="ask-skip"
                   accessibilityRole="button"
                   accessibilityLabel="Skip question"
                   disabled={locked}
                   onPress={() => void skip()}
-                  style={[styles.skip, locked && styles.confirmDisabled]}
+                  style={[
+                    styles.skip,
+                    bandSkip && styles.skipBand,
+                    locked && styles.confirmDisabled,
+                  ]}
                 >
                   <Text style={styles.skipText}>Skip</Text>
                 </PressableScale>
@@ -470,6 +533,28 @@ export function AskQuestionCard({
           ) : null}
         </View>
       ) : null}
+    </View>
+  )
+}
+
+/** The mockup the agent drew for one answer: the picked one, else the first. */
+function OptionPreview({
+  question,
+  picked,
+}: {
+  question: ReturnType<typeof parseAskQuestions>[number]
+  picked: number | undefined
+}) {
+  const drawn = question.options.findIndex((option) => optionPreview(option) !== undefined)
+  const index = picked !== undefined && optionPreview(question.options[picked]) ? picked : drawn
+  const text = optionPreview(question.options[index])
+  if (text === undefined) return null
+  return (
+    <View testID="ask-preview" style={styles.preview}>
+      <Text style={styles.meta}>Preview: {question.options[index]?.label}</Text>
+      <ScrollView horizontal nestedScrollEnabled>
+        <Text style={styles.previewText}>{text}</Text>
+      </ScrollView>
     </View>
   )
 }
@@ -546,8 +631,8 @@ const styles = StyleSheet.create({
   },
   optionBand: { ...decisionTile.button, borderWidth: 0, alignItems: 'center', flexShrink: 1 },
   editAnswer: {
-    width: 32,
-    height: 32,
+    width: WEB ? 40 : 32,
+    height: WEB ? 40 : 32,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: color.surfaceHigh,
@@ -555,6 +640,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderRadius: radius.sm,
   },
+  editAnswerWide: {
+    width: '100%',
+    height: undefined,
+    minHeight: 44,
+    flexDirection: 'row',
+    justifyContent: 'flex-start',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    borderRadius: radius.control,
+  },
+  editAnswerText: { ...sans(500), color: color.textDim, fontSize: 14, lineHeight: 20 },
+  optionWaiting: { opacity: 0.5 },
   optionPressed: {
     backgroundColor: color.surfacePressed,
   },
@@ -578,6 +675,14 @@ const styles = StyleSheet.create({
     fontSize: font.small,
     lineHeight: leading(font.small, 'prose'),
   },
+  optionDescBand: { fontSize: font.tiny, lineHeight: leading(font.tiny) },
+  preview: {
+    gap: space.xs,
+    padding: space.sm,
+    borderRadius: radius.control,
+    backgroundColor: color.quaternaryFill,
+  },
+  previewText: { ...mono(400), color: color.body, fontSize: 12, lineHeight: 16 },
   input: {
     minHeight: 44,
     borderColor: color.border,
@@ -587,7 +692,9 @@ const styles = StyleSheet.create({
     paddingVertical: space.md,
     ...sans(400),
     color: color.text,
-    fontSize: font.small,
+    // Safari zooms the page into a field under 16 px.
+    fontSize: WEB ? font.body : font.small,
+    ...(WEB ? ({ outlineStyle: 'none' } as object) : null),
   },
   inputLocked: {
     opacity: 0.4,
@@ -640,6 +747,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingVertical: space.md,
   },
+  // Quiet beside the answers: skipping is the exception.
+  skipBand: { borderWidth: 0, minHeight: 44, justifyContent: 'center', paddingVertical: 0 },
   skipText: {
     ...sans(600),
     color: color.textDim,

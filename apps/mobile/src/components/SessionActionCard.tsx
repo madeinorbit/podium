@@ -4,6 +4,7 @@ import type { SessionOffer } from '@podium/model'
 import { useState } from 'react'
 import {
   AccessibilityInfo,
+  Platform,
   StyleSheet,
   Text,
   TextInput,
@@ -17,6 +18,10 @@ import { Icon } from './Icon'
 import { X } from './icons'
 import { OfferArtifactStrip } from './OfferArtifactStrip'
 import { PressableScale } from './PressableScale'
+
+/** The web shows the whole text: two lines cut a decision's reasons off, with
+ *  no way to read on. */
+const BODY_LINES = Platform.OS === 'web' ? undefined : 2
 
 /** Compose an input action's prompt with the feedback collected in context. */
 export const composeOfferPrompt = (prompt: string, feedback: string): string =>
@@ -98,7 +103,9 @@ export function SessionActionCard({
           so it sits apart from the answers, faint and without the accent. */}
       <View style={[styles.titleRow, onDismiss && styles.titleWithDismiss]}>
         <Text style={styles.headline}>{headline}</Text>
-        {sending ? <Text style={styles.meta}>sending…</Text> : null}
+        {sending ? (
+          <Text style={styles.meta}>{Platform.OS === 'web' ? 'Sending…' : 'sending…'}</Text>
+        ) : null}
       </View>
       {onDismiss ? (
         <PressableScale
@@ -118,7 +125,7 @@ export function SessionActionCard({
         </PressableScale>
       ) : null}
       {body ? (
-        <Text style={styles.body} numberOfLines={2}>
+        <Text style={styles.body} numberOfLines={BODY_LINES}>
           {/* The URLs an agent wrote are the same links the desktop bar makes
               clickable. One that names this phone's own Podium opens the screen
               it names (POD-1606); everything else goes to the browser. Nested
@@ -246,11 +253,13 @@ const styles = StyleSheet.create({
     gap: space.sm,
   },
   meta: {
+    ...sans(400),
     color: color.textDim,
     fontSize: font.tiny,
     lineHeight: 20,
   },
   error: {
+    ...sans(400),
     color: color.dangerText,
     fontSize: font.tiny,
     lineHeight: leading(font.tiny, 'prose'),
@@ -274,12 +283,13 @@ const styles = StyleSheet.create({
     lineHeight: 20,
   },
   body: {
+    ...sans(400),
     color: color.textDim,
     fontSize: 14,
     lineHeight: 20,
   },
   link: {
-    color: color.info,
+    color: Platform.OS === 'web' ? color.successText : color.info,
     textDecorationLine: 'underline',
   },
   actions: decisionTile.actions,
@@ -305,6 +315,7 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   inputMark: {
+    ...sans(400),
     color: color.textDim,
     fontSize: font.micro,
   },
@@ -314,6 +325,7 @@ const styles = StyleSheet.create({
   linkButton: {
     minHeight: 44,
     justifyContent: 'center',
+    ...(Platform.OS === 'web' ? { paddingHorizontal: space.md } : null),
   },
   linkText: {
     ...sans(500),
@@ -333,8 +345,13 @@ const styles = StyleSheet.create({
     borderRadius: radius.sm,
     // A fill on the tile, not the tile's own colour, or the field disappears.
     backgroundColor: color.quaternaryFill,
+    ...sans(400),
     color: color.text,
-    fontSize: font.small,
+    // Safari zooms the page into a field under 16 px.
+    fontSize: Platform.OS === 'web' ? font.body : font.small,
+    ...(Platform.OS === 'web'
+      ? ({ outlineStyle: 'none', minHeight: 96, resize: 'none' } as object)
+      : null),
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
     textAlignVertical: 'top',
