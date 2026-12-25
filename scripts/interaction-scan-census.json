@@ -163,10 +163,10 @@
         "then:f29d9fb66441072ddcdddfcff86649246b28c998cf4087190362734aa18117d9"
       ],
       "origin": [
-        "87ab53a903211519780a668dee6814884c9850ee8361fbcfca29e46f1191553b",
-        "a4cd9d6f9d01bf7a9ee6925c0a8fc3cc1b13459ae632b7f41963c42985b1ab7a"
+        "7995f9b17a06a5a04ed272e4951d35406e45dab4f2caf28a533d27ad0ed7d958",
+        "e91397ccf32512a947cd82d221ed4e81c94245b25c10ef6aa3a5fb4aeb6311c1"
       ],
-      "fingerprint": "c16ee512ccde1a47c1d76aa8777b443a579e7a9e507f17f28be45f9bd5e7b04e",
+      "fingerprint": "1d3cdda4f79b4f69e52947783d7949750258830c142b58225670c2254469a558",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6297",
@@ -184,10 +184,10 @@
         "exit:then:c8f8a367da2c51a30b0147bbbd3feebe4ca688ac3397af799577107766abf63f"
       ],
       "origin": [
-        "87ab53a903211519780a668dee6814884c9850ee8361fbcfca29e46f1191553b",
-        "a4cd9d6f9d01bf7a9ee6925c0a8fc3cc1b13459ae632b7f41963c42985b1ab7a"
+        "7995f9b17a06a5a04ed272e4951d35406e45dab4f2caf28a533d27ad0ed7d958",
+        "e91397ccf32512a947cd82d221ed4e81c94245b25c10ef6aa3a5fb4aeb6311c1"
       ],
-      "fingerprint": "e575fe293d28651deda7fa568068aaceba347a6ed1c4ab0638463f7207ff91f5",
+      "fingerprint": "cae48cd00549fd6d2863475a3dbfcec0b944677799037aca321e54770ce53704",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6297",
@@ -203,10 +203,10 @@
       "tokens": "79ed59fcb6c4f190b76ebc569a601b127b979324b9f2a8dbb215bbce891f56f0",
       "gate": [],
       "origin": [
-        "87ab53a903211519780a668dee6814884c9850ee8361fbcfca29e46f1191553b",
-        "a4cd9d6f9d01bf7a9ee6925c0a8fc3cc1b13459ae632b7f41963c42985b1ab7a"
+        "7995f9b17a06a5a04ed272e4951d35406e45dab4f2caf28a533d27ad0ed7d958",
+        "e91397ccf32512a947cd82d221ed4e81c94245b25c10ef6aa3a5fb4aeb6311c1"
       ],
-      "fingerprint": "bf09a98afa43316f580118e762c042ecae9cd234c6a31121d387d3af1a3eec59",
+      "fingerprint": "2164d5a76e4a17aa3f0d6f02a5b3c00b90fcd5b5d9060ea3c7454606f9163c7c",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6297",
@@ -224,10 +224,10 @@
         "exit:then:c8f8a367da2c51a30b0147bbbd3feebe4ca688ac3397af799577107766abf63f"
       ],
       "origin": [
-        "87ab53a903211519780a668dee6814884c9850ee8361fbcfca29e46f1191553b",
-        "a4cd9d6f9d01bf7a9ee6925c0a8fc3cc1b13459ae632b7f41963c42985b1ab7a"
+        "7995f9b17a06a5a04ed272e4951d35406e45dab4f2caf28a533d27ad0ed7d958",
+        "e91397ccf32512a947cd82d221ed4e81c94245b25c10ef6aa3a5fb4aeb6311c1"
       ],
-      "fingerprint": "bbd657100398cf6adf0eacd19e4a517412a51611cb2c6a490aa637dfe8f16b35",
+      "fingerprint": "a392de13eacabc4510942d661c5d1811934cdc3c080ab30ceeaa890f90319928",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6297",
@@ -245,10 +245,10 @@
         "exit:then:c8f8a367da2c51a30b0147bbbd3feebe4ca688ac3397af799577107766abf63f"
       ],
       "origin": [
-        "87ab53a903211519780a668dee6814884c9850ee8361fbcfca29e46f1191553b",
-        "a4cd9d6f9d01bf7a9ee6925c0a8fc3cc1b13459ae632b7f41963c42985b1ab7a"
+        "7995f9b17a06a5a04ed272e4951d35406e45dab4f2caf28a533d27ad0ed7d958",
+        "e91397ccf32512a947cd82d221ed4e81c94245b25c10ef6aa3a5fb4aeb6311c1"
       ],
-      "fingerprint": "77cd9fd95e2a8811e6c214025c7da25905c162b53e0de414ea58b27d7bcb590c",
+      "fingerprint": "3fc2c9d98742ac98549f0ec76b478b9b5777c0f51bb3db7717b89f128a6ce094",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6297",
@@ -513,58 +513,18 @@
     },
     {
       "file": "apps/mobile/src/screens/SessionScreen.tsx",
-      "holder": "SessionScreen/absence",
+      "holder": "SessionScreen",
       "rule": "reader-summary",
-      "tokens": "e10ea89db30a04e81c17e79f74f2b1aecbe88abf58e9a93e040134b7cc174481",
-      "gate": [
-        "then:07e7a1daa15b77884b0c84fcef0e522c96bc788d29cd1193aae19a50c8222f14"
-      ],
-      "origin": [
-        "5ca4bc281ba7f62ffcae88a3f2a772a77fccd59210e2f7ff3b953ae974d84653"
-      ],
-      "fingerprint": "043c6a08b2aca9130f3150e8773dec46e850c6dcdda9b976af377e232b48fcf0",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of SessionScreen/absence",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/mobile/src/screens/SessionScreen.tsx",
-      "holder": "SessionScreen/link",
-      "rule": "reader-summary",
-      "tokens": "668f636c2556d015749d56265d802c4edb1250aab0ed66e67f835bfa5c79b22a",
+      "tokens": "eaaed31a75bae9dc4f6605bb040e591b3027566bfdaaf41fd6d1b04cbf6dadf3",
       "gate": [],
       "origin": [
-        "5ca4bc281ba7f62ffcae88a3f2a772a77fccd59210e2f7ff3b953ae974d84653"
+        "fc8bad0032821df15ea5e866859867225cebb48c2e46a808eeadac8449b87c61"
       ],
-      "fingerprint": "5a99f07d0cf1a5de53e4303685ea6752e9a1dd9f2417a1e7a1dcc8ce7e2a01c3",
+      "fingerprint": "08ef866cd67c80fadd52a1386a871afc83ede1a71501665720012715b7e35f32",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
-      "trigger": "Invocation of SessionScreen/link",
-      "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
-      "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
-    },
-    {
-      "file": "apps/mobile/src/screens/SessionScreen.tsx",
-      "holder": "SessionScreen/useEffect:callback",
-      "rule": "reader-summary",
-      "tokens": "75bc3bb47a5c59625357680798737f59b78e2359aba0c229e3983131b809e75c",
-      "gate": [
-        "then:fe0901661f0b424524b94ce55ffe94e39c24a83d8e266da640a79f0070d5bc57"
-      ],
-      "origin": [
-        "5ca4bc281ba7f62ffcae88a3f2a772a77fccd59210e2f7ff3b953ae974d84653"
-      ],
-      "fingerprint": "bf781a5dadc197d9fa9a6718676359ff7c4da2ee7382c0b79cf93b19438a2a04",
-      "count": 1,
-      "classification": "REQUIRED REPAIR",
-      "owner": "POD-5530",
-      "trigger": "Invocation of SessionScreen/useEffect:callback",
+      "trigger": "Invocation of SessionScreen",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
@@ -26695,10 +26655,10 @@
         "exit:then:ad8cd184920bba5388764b72094c9cb78850885931562d40d99890935138fd7f"
       ],
       "origin": [
-        "87ab53a903211519780a668dee6814884c9850ee8361fbcfca29e46f1191553b",
-        "a4cd9d6f9d01bf7a9ee6925c0a8fc3cc1b13459ae632b7f41963c42985b1ab7a"
+        "7995f9b17a06a5a04ed272e4951d35406e45dab4f2caf28a533d27ad0ed7d958",
+        "e91397ccf32512a947cd82d221ed4e81c94245b25c10ef6aa3a5fb4aeb6311c1"
       ],
-      "fingerprint": "2d1f9a06f0b46e0672857b290bb8c576d3ea4bf79610a6feefbc1c12b52f7ed6",
+      "fingerprint": "198cd2cec5e5e1f334cfd4dce767e1cf93239fe4af6872a1854787ba4324707a",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6297",
@@ -36089,12 +36049,12 @@
       "file": "apps/mobile/src/components/SessionConversation.tsx",
       "holder": "SessionConversationBody/SessionConversationBody/attachments",
       "rule": "reader-summary",
-      "tokens": "1b4727a408538c2ed0e43ed022cfc6c08cf7a19b7c3ec4a42aeeee77be4abda7",
+      "tokens": "3b07b1d632737583883422d88580bbe0c44260eee47aba051e372d7e5b2328c7",
       "gate": [],
       "origin": [
         "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
       ],
-      "fingerprint": "2dc460f0a8fbe0b1240577aaa1cde2483c4c488de42b7a3e2a9a7e72c2e6ef80",
+      "fingerprint": "b605190bcadf8c48a64901652b963deae97d47fa7c56aab24062c65e5ca04c7e",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -36202,7 +36162,7 @@
       "file": "apps/mobile/src/screens/IssueScreen.tsx",
       "holder": "IssueContent/IssueContent/commands",
       "rule": "helper-consumer",
-      "tokens": "fa2899ad75af1f4b8ba51afc0eab1b673580b58d3d04d5deef5207525c2a5148",
+      "tokens": "108f6f3ae8f40e868ce6fa9bd8c310870c32d85cf4458368c5097a7d9f529433",
       "gate": [],
       "origin": [
         "2da686ae13c8d602a2f6590aaa5f967dd5f4f634022be47a4f93180d9b8541cf",
@@ -36215,7 +36175,7 @@
         "d05c1e54e8eac028d5312ed64716bf92cfd5382d32a6f6292799a6ea5677ddac",
         "f54332cb25c02ffc0d4f9a7d3d69d15a6ba8995dc995a2f574baacfdf994dea4"
       ],
-      "fingerprint": "6e318adf71d7962fa29f67e120aa7bd61115621d053198113b25e462c4974ac8",
+      "fingerprint": "56baf69f871c4710bb46237880c1f0b7d8e303532b3ad51f295b05dbc99e25d6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-6707",
@@ -40391,12 +40351,12 @@
       "file": "apps/mobile/src/screens/NewIssueScreen.tsx",
       "holder": "NewIssueScreen/NewIssueScreen/attachments",
       "rule": "reader-summary",
-      "tokens": "045d817a9a769a7b1c2a6b3de044502e1b9065f2f654589911cffed31a985528",
+      "tokens": "f220d8ca53e2069ba2c4c1dd389997b4a3970e5e76a0735bfd1f47831094bdbd",
       "gate": [],
       "origin": [
         "93593033daf4cfa2087a7486e7e685db62ce6e35b7237cb60e2a28bb26591785"
       ],
-      "fingerprint": "5db5583e1b9735d5561bfc3f777933c6fcc49d9bf68ae9b16c1aac945b8f57d4",
+      "fingerprint": "8d38041ab1239a550b79eeec36ac88d35d1021b8e142264b8269f42782d4c4ee",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-2441",
@@ -43055,6 +43015,175 @@
       "bound": "One delivery of mutation records and the subtrees added or removed in those records.",
       "reason": "The observer updates resize subscriptions incrementally. Each change visits only its added and removed nodes, including any rows inside those nodes.",
       "guard": "apps/web/src/features/chat/use-transcript-scroll.test.tsx checks the observer calls when a single row enters and two rows leave."
+    },
+    {
+      "file": "apps/mobile/src/components/task-detail/ProposalDecision.tsx",
+      "holder": "ProposalDecision/callback/run:callback",
+      "rule": "reader-summary",
+      "tokens": "46b1b326e7a577f4792620b78520b9d30e1a00bd0651108ac0e36a8998319481",
+      "gate": [],
+      "origin": [
+        "d6900f6e1ec46d73bc5b8661826114c3af488a3d5a4434eb4c3a1a121c7c4f94"
+      ],
+      "fingerprint": "ddab4118decb1a66ec219617733fbc93a9e6c7c53fe87ef4450794d1b85e009f",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9241",
+      "trigger": "Pressing Dismiss on one proposed task.",
+      "bound": "One task id sent to one close write.",
+      "reason": "ports.decline closes the open task. The origin is the procedure group trpc.issues, matched by name; no record is read.",
+      "guard": "Exact fingerprint and multiplicity only; no test names this reader."
+    },
+    {
+      "file": "apps/mobile/src/components/task-detail/ProposalDecision.tsx",
+      "holder": "ProposalDecision/ports",
+      "rule": "reader-summary",
+      "tokens": "f3b2014e3e5fea5601a85f77a50c524f9afd494b9a1d5aa94816d05039a6a193",
+      "gate": [],
+      "origin": [
+        "3101e4ec72d694e4f08f6f6937aad79e548529ad3fb255a0bd08006a93fe402d",
+        "d6900f6e1ec46d73bc5b8661826114c3af488a3d5a4434eb4c3a1a121c7c4f94"
+      ],
+      "fingerprint": "458d36c3712d3c5334ab64863853c789f305e7213707b5532fc4b3be267d56eb",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9241",
+      "trigger": "The page of one proposed task renders on the phone web.",
+      "bound": "No collection: three write procedures, each called with one task id.",
+      "reason": "useProposalPorts binds promote, decline and start. The origins are the procedure groups trpc.issues and commands.sessions, matched by name; no record is read.",
+      "guard": "Exact fingerprint and multiplicity only; no test names this reader."
+    },
+    {
+      "file": "apps/mobile/src/components/task-detail/web-task-menu.ts",
+      "holder": "sentenceCaseEntries",
+      "rule": "consume:map",
+      "tokens": "ad39963f266242d1c2f960fe08338d363ef646a187b62d3e9998b883a1a157a3",
+      "gate": [],
+      "origin": [
+        "85b53e3766a3b7df25fa6b9f07d5d01ac7d310fdcbe71c4a470f7338845dd001"
+      ],
+      "fingerprint": "ec6bc775d1dc81f517586cc496483c99e8e68b659884605b55c1fa74a25fee72",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9241",
+      "trigger": "A task or mission page builds its action menu on the phone web.",
+      "bound": "The rows of one written menu and its sections, about a dozen.",
+      "reason": "Rewrites the labels of a menu the screen has just built. The task page caches it by its menu key and the mission page memoises it.",
+      "guard": "Exact fingerprint and multiplicity only; no test names this reader."
+    },
+    {
+      "file": "apps/mobile/src/components/useComposerAttachments.ts",
+      "holder": "useComposerAttachments/startUploads/useCallback:callback/catch:callback/ids",
+      "rule": "materialize:Set",
+      "tokens": "72d1a465ceca548818c12ce639197151d2b348fcb644ef1126f5324771c8cc6f",
+      "gate": [],
+      "origin": [
+        "ca9a4b464c66c7b9a703a34493080a6b57ee65ee1c6acb1849f62bf8a4f72115"
+      ],
+      "fingerprint": "3b6d54405e6af74d180dd00872eb8aedc43edd62b208e1489d467a11bb9c485b",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "No session could be resolved for files just picked in one composer.",
+      "bound": "The files of that one pick, or the single retried file.",
+      "reason": "Collects the ids of the files just picked, to mark their own chips as failed. Moved out of accept so a retry can share it.",
+      "guard": "apps/mobile/src/components/useComposerAttachments.test.tsx (upload, refusal and retry)"
+    },
+    {
+      "file": "apps/mobile/src/components/useComposerAttachments.ts",
+      "holder": "useComposerAttachments/startUploads/useCallback:callback/catch:callback/ids",
+      "rule": "consume:map",
+      "tokens": "10b0977f1e321647ea483c6c2ac8835d9ed097ea01b641c0af153d897d95d519",
+      "gate": [],
+      "origin": [
+        "ca9a4b464c66c7b9a703a34493080a6b57ee65ee1c6acb1849f62bf8a4f72115"
+      ],
+      "fingerprint": "4804132831d6e144637a46e8b91ea0df8508901e68f8c50f8ddd2e0863cbdb4a",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "No session could be resolved for files just picked in one composer.",
+      "bound": "The files of that one pick, or the single retried file.",
+      "reason": "Collects the ids of the files just picked, to mark their own chips as failed. Moved out of accept so a retry can share it.",
+      "guard": "apps/mobile/src/components/useComposerAttachments.test.tsx (upload, refusal and retry)"
+    },
+    {
+      "file": "apps/mobile/src/components/useComposerAttachments.ts",
+      "holder": "useComposerAttachments/startUploads/useCallback:callback/then:callback",
+      "rule": "helper-consumer",
+      "tokens": "cbaf54d0a068ea84ffd30ad21c50a6b28b595c6e41c78c7fd00b0882b5155ca6",
+      "gate": [],
+      "origin": [
+        "ca9a4b464c66c7b9a703a34493080a6b57ee65ee1c6acb1849f62bf8a4f72115"
+      ],
+      "fingerprint": "02f7991fd4d4b0e696a82f636633e02da2f7842b5eb7a24954b06eebf80e4ee8",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "Files are picked for one composer, or one refused file is tried again.",
+      "bound": "The files of that one pick, or the single retried file.",
+      "reason": "Uploads the files just picked, one after another. The loop moved out of accept so a retry can share it.",
+      "guard": "apps/mobile/src/components/useComposerAttachments.test.tsx (upload, refusal and retry)"
+    },
+    {
+      "file": "apps/mobile/src/screens/LaunchAgentScreen.tsx",
+      "holder": "LaunchAgentScreen/reading",
+      "rule": "reader-summary",
+      "tokens": "a98252f73eb405db308b1aeabad42581a6b63fcf70597a38666d4af314f5dbb9",
+      "gate": [],
+      "origin": [
+        "66271b0d5fb98ae83bae1aee920a657a33724fa472f6e3a87aaa8183761b0b84",
+        "c3683be70ffb7e2175631fa4e0e5ff8c1046935cbfee86e98954b313b136eb37"
+      ],
+      "fingerprint": "89c8b0859a26c72fb9c78a70ccfb54a0152be2a2aa74fd7d3f22858a09275c20",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9241",
+      "trigger": "Opening the start agent sheet of one task, or its issue record arriving or leaving.",
+      "bound": "One addressed issue's lookup answer (here, loading, offline or gone); no collection is walked.",
+      "reason": "The sheet reads the one addressed issue's lookup answer from useIssueReading, as the task page does.",
+      "guard": "packages/client-graph/src/mobile-tasks-empty-device.test.ts covers the lookup answer."
+    },
+    {
+      "file": "apps/mobile/src/screens/MissionScreen.tsx",
+      "holder": "MissionScreen/MissionScreen/menuBarActions/useMemo:callback/items",
+      "rule": "reader-summary",
+      "tokens": "6fa0b3298a27c13147133ca489718263ae2e23d3ad184930d543325bcdda4389",
+      "gate": [
+        "then:94f1c1fc38a091373c74f24607f771231e0bf3dbc3f3d609f17338a2b5096f92",
+        "then:0c2c60879eaa3020c5edf61dfdc028936a5f9a63415c4ddfe5c902bf70d273ea"
+      ],
+      "origin": [
+        "85b53e3766a3b7df25fa6b9f07d5d01ac7d310fdcbe71c4a470f7338845dd001"
+      ],
+      "fingerprint": "f929d97cab1a3ecdc93f7bbd156641d44a88ba735afb0c7760d4b7e67b4638c5",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9241",
+      "trigger": "The mission page builds its action menu on the phone web.",
+      "bound": "The rows of one written menu and its sections, about a dozen.",
+      "reason": "Passes the memoised mission menu to sentenceCaseEntries; it runs again only when the menu itself changes.",
+      "guard": "apps/mobile/src/screens/MissionScreen.navigation.test.tsx opens the menu and presses its rows; no test counts the walk."
+    },
+    {
+      "file": "apps/mobile/src/screens/session-link.ts",
+      "holder": "useSessionLink/useEffect:callback",
+      "rule": "reader-summary",
+      "tokens": "0cffc39832a3d5d57c99ff29b8579ebec5696fde2916ace414b14c7b939a3029",
+      "gate": [
+        "exit:then:0aa1bfc0922a72f9c57e4dc63e82d555d5703d9407d8f6318705c84a5334570f"
+      ],
+      "origin": [
+        "fc8bad0032821df15ea5e866859867225cebb48c2e46a808eeadac8449b87c61"
+      ],
+      "fingerprint": "64d062106c60ebd5863330ea43c065364eabb29b30ee1263670f98c9d2ebbea9",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9240",
+      "trigger": "Opening the address of one session that this phone does not hold, or pressing Try again there.",
+      "bound": "One identifier sent to sessions.resolve, answered with one session or none.",
+      "reason": "The origin is the procedure group trpc.sessions, matched by name; no session collection is read.",
+      "guard": "Exact fingerprint and multiplicity only; no test names this reader."
     }
   ]
 }
