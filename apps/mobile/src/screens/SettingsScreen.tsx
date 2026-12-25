@@ -68,8 +68,6 @@ import {
   useSettingsUnsyncedChangeCount,
 } from './settings-readers'
 
-const web = Platform.OS === 'web'
-
 function openDesktop() {
   // The web shell is the default at / for every device now; /desktop is
   // just a stable link back, no opt-out cookie involved.
@@ -305,6 +303,7 @@ function DetailScreen({ title, children }: { title: string; children: ReactNode 
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={[
           styles.content,
+          Platform.OS === 'web' && styles.webContent,
           { paddingHorizontal: layoutMargin, paddingBottom: bottomInset + grid(6) },
         ]}
       >
@@ -349,6 +348,7 @@ const SettingsHome = observer(function SettingsHome() {
         contentInsetAdjustmentBehavior="automatic"
         contentContainerStyle={[
           styles.content,
+          Platform.OS === 'web' && styles.webContent,
           { paddingHorizontal: layoutMargin, paddingBottom: bottomInset + grid(6) },
         ]}
       >
@@ -680,6 +680,7 @@ const SettingsVersion = observer(function SettingsVersion() {
 
 /** The fleet at a glance: each machine's state and its installed harnesses. */
 const MachinesSection = observer(function MachinesSection() {
+  const web = Platform.OS === 'web'
   const { hosted } = useServerCapabilities()
   const { machineIds, machineCount, fleetLabel, updateLabel } = useSettingsData()
   const demoFleet = useDemoFleet()
@@ -883,6 +884,7 @@ const ConnectedDeviceActivity = observer(function ConnectedDeviceActivity({
     0,
     !device.current && !!device.lastSeenAt,
   )
+  const web = Platform.OS === 'web'
   const activity = device.current
     ? web
       ? 'Active now' // The row says "This phone" at its end.
@@ -954,7 +956,8 @@ function Row({ label, value }: { label: string; value: string }) {
  */
 const styles = StyleSheet.create({
   scroll: { flex: 1, backgroundColor: color.groupedBg },
-  content: { paddingTop: web ? grid(4) : grid(2) },
+  content: { paddingTop: grid(2) },
+  webContent: { paddingTop: grid(4) },
   navTrail: {
     marginLeft: 'auto',
     flexShrink: 1,
