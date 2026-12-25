@@ -227,3 +227,16 @@ it('says so when no session matches the address, and leads to Work', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Go to Work' }))
   expect(route.replace).toHaveBeenCalledWith('/work')
 })
+
+it('offers a new shell when this one is closed elsewhere', async () => {
+  submit.mockResolvedValue(applied('shell'))
+  const { replica } = await renderWithMobileStore(<SessionShellScreen />, {
+    sessions: [agent, shell('live')],
+    machines: [machine(true)],
+    api,
+  })
+  await screen.findByTestId('pane')
+  await act(async () => replica.applyChanges('sessions', [], ['shell']))
+  await screen.findByText('This shell has ended')
+  expect(screen.getByRole('button', { name: 'Start a new shell' })).toBeTruthy()
+})

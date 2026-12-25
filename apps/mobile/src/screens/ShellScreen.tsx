@@ -131,6 +131,13 @@ const ShellInFolder = observer(function ShellInFolder({
   const connected = useConnected()
   const { sessionId, error, retry } = useFolderShell(cwd, machineId, connected)
   const shell = useSessionContextSession(sessionId)
+  // A shell that was here and is gone was closed elsewhere (the desktop's dock).
+  const [seen, setSeen] = useState<SessionId>()
+  const present = shell?.sessionId
+  useEffect(() => {
+    if (present) setSeen(present)
+  }, [present])
+  const closed = sessionId !== undefined && seen === sessionId && shell === undefined
   // The visible terminal is reported, or the server drops this phone's resizes.
   // No task: reading a shell is not reading the task.
   useScreenReadFocus(undefined, shell?.sessionId, 'native')
@@ -139,7 +146,8 @@ const ShellInFolder = observer(function ShellInFolder({
   const machine = useSessionContextMachine(targetMachine)
   const machineName = useSessionContextMachineHome(targetMachine) || machine?.name
   const offline = machine !== undefined && isMachineOfflineForLiveTerminal(machine)
-  const ended = shell !== undefined && (shell.archived === true || shell.status === 'exited')
+  const ended =
+    closed || (shell !== undefined && (shell.archived === true || shell.status === 'exited'))
   const parked = shell !== undefined && !ended && shell.status === 'hibernated'
   // Hold the mount until the shell runs: its one attach would land on nothing.
   const running = shell !== undefined && !ended && shell.status === 'live'
