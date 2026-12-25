@@ -1,6 +1,9 @@
 import { cleanup, render } from '@testing-library/react'
-import { afterEach, expect, it } from 'vitest'
+import { afterEach, expect, it, vi } from 'vitest'
 import { noticeScreenLayout } from './notice-screen-layout'
+
+vi.mock('expo-router', () => ({ router: { replace: vi.fn() } }))
+vi.mock('expo-haptics', () => ({ ImpactFeedbackStyle: { Light: 'light' }, impactAsync: vi.fn() }))
 
 afterEach(cleanup)
 
