@@ -9,6 +9,7 @@ import {
   useSessionContextGeometry,
   useSessionContextNoTerminal,
   useSessionContextOfflineMachine,
+  useSessionContextSession,
   useSessionContextSpawnPending as useSpawnPending,
 } from '../client/use-session-context'
 import { useTerminalReferences } from '../client/use-terminal-references'
@@ -43,6 +44,14 @@ export interface TerminalPaneProps {
 /** How long an attach may take before the pane explains itself. A host under
  *  load answers in a few seconds; past this the person needs a way on. */
 const SLOW_ATTACH_MS = 10_000
+
+/** What a session without a running program says in its terminal's place. */
+function stoppedLine(status: string | undefined): string | null {
+  if (status === 'hibernated')
+    return 'This session is hibernated. Send it a message in the chat to wake it.'
+  if (status === 'exited') return 'This session has ended. Its chat is still there to read.'
+  return null
+}
 
 /** Keyed by attempt: an attach is sent once per mount, so trying again is a
  *  new mount. */
@@ -189,15 +198,21 @@ function MountedTerminal({
   // ./terminal-status so the native pane's DOM component speaks the identical words.
   const offlineMachine = useSessionContextOfflineMachine(sessionId)
   const refusal = noTerminal ? 'unsupported' : outcome
-  const status = terminalStatusLine({
-    refusal,
-    offlineMachine,
-    connected,
-    spawnPending,
-    ready: attached,
-    outputSeen,
-  })
-  const waiting = refusal === null && !offlineMachine && !attached
+  // A stopped session still attaches, to a grid nothing writes on any more.
+  // The pane showed that black grid without a word, over keys that type nowhere.
+  const stopped = stoppedLine(useSessionContextSession(sessionId)?.status)
+  const status =
+    refusal === null && !offlineMachine && stopped !== null
+      ? stopped
+      : terminalStatusLine({
+          refusal,
+          offlineMachine,
+          connected,
+          spawnPending,
+          ready: attached,
+          outputSeen,
+        })
+  const waiting = refusal === null && !offlineMachine && stopped === null && !attached
   const attaching = waiting && connected && !spawnPending
   const [slow, setSlow] = useState(false)
   useEffect(() => {
@@ -320,7 +335,7 @@ function MountedTerminal({
         <MobileTerminalKeyboard
           mountedRef={mountedRef}
           toolbarRef={toolbarRef}
-          ready={attached}
+          ready={attached && stopped === null}
           voiceIcon={<Icon as={Mic} size={18} color={color.textDim} />}
           trailingAction={
             <button

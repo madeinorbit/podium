@@ -472,6 +472,34 @@ describe('TerminalPane without a terminal (POD-7988)', () => {
     expect(view.queryByText('Attaching terminal…')).toBeNull()
   })
 
+  it.each([
+    ['hibernated', /hibernated\. Send it a message/],
+    ['exited', /has ended/],
+  ] as const)('says that a session is %s instead of showing a black grid', async (status, words) => {
+    const sessionId = asSessionId(`sess-${status}`)
+    const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
+      sessions: [{ ...confirmedRow(sessionId), status }],
+    })
+    await act(async () => {
+      lastMountOpts?.onState?.({ outputSeen: true, role: 'spectator', cols: 103, rows: 28 })
+      lastMountOpts?.onReady?.()
+      await Promise.resolve()
+    })
+    expect(view.queryByText(words)).not.toBeNull()
+  })
+
+  it('keeps saying it attaches when nothing answered, whatever the ready backstop says', async () => {
+    const sessionId = asSessionId('sess-unanswered')
+    const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
+      sessions: [confirmedRow(sessionId)],
+    })
+    await act(async () => {
+      lastMountOpts?.onReady?.()
+      await Promise.resolve()
+    })
+    expect(view.queryByText('Attaching terminal…')).not.toBeNull()
+  })
+
   it('never attaches a session whose row says it has no terminal', async () => {
     const sessionId = asSessionId('sess-headless')
     const view = await renderWithTerminalStore(<TerminalPane sessionId={sessionId} active />, {
