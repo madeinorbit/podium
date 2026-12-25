@@ -112,14 +112,16 @@ test('a project on two hosts lets the machine be chosen', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Project, shared' })).toBeVisible()
   // A menu lists what was known when it opened, so a host that arrives a
   // moment later needs it opened again.
-  const target = page.getByRole('button', { name: 'E2E Target', exact: true })
+  // The test server's second machine is a stand-in, so it may be marked offline.
+  const target = page.getByRole('button', { name: /^E2E Target/ })
+  const offered = async () => (await page.getByRole('button').allInnerTexts()).join(' | ')
   await expect(async () => {
     if (!(await target.isVisible())) {
       const cancel = page.getByRole('button', { name: 'Cancel', exact: true })
       if (await cancel.isVisible()) await cancel.click()
       await machine.click({ timeout: 2_000 })
     }
-    await expect(target).toBeVisible({ timeout: 2_000 })
+    await expect(target, await offered()).toBeVisible({ timeout: 2_000 })
   }).toPass({ timeout: 30_000 })
   await target.click()
   await expect(page.getByRole('button', { name: 'Machine, E2E Target' })).toBeVisible()
