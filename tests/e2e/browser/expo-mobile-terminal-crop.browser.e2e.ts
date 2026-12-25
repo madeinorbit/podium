@@ -2,7 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { devices, expect, test } from '@playwright/test'
 import { newSession, openApp, podium } from './_harness'
-import { openPhoneTerminal } from './_phone-terminal'
+import { openPhoneTerminal, terminalState } from './_phone-terminal'
 
 test.skip(
   ({ isMobile, browserName }) => !isMobile || browserName !== 'chromium',
@@ -27,16 +27,13 @@ test('phone follows an active desktop grid, then auto-fits when it is the sole r
     await openApp(desktop)
     await newSession(desktop, 'Claude')
     await expect.poll(() => podium.screen(desktop), { timeout: 30_000 }).toContain('keyecho')
-    const desktopState = await desktop.evaluate(() =>
-      (
-        window as unknown as {
-          __podium?: { state(): { sessionId: string; cols: number; rows: number; role: string } }
-        }
-      ).__podium?.state(),
-    )
+    // The program can paint before the desktop has claimed its own, wider grid.
+    await expect
+      .poll(async () => (await terminalState(desktop))?.cols ?? 0, { timeout: 30_000 })
+      .toBeGreaterThan(90)
+    const desktopState = await terminalState(desktop)
     if (!desktopState) throw new Error('desktop terminal did not expose its state')
     expect(desktopState.role).toBe('controller')
-    expect(desktopState.cols).toBeGreaterThan(90)
 
     await openPhoneTerminal(phone, desktopState.sessionId)
 
