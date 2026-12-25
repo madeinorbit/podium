@@ -138,8 +138,8 @@ const EdgeLink = observer(function EdgeLink({
 }) {
   if (!resolveEdge || !onOpen) return <Text style={styles.ref}>{id}</Text>
   const edge = resolveEdge(id)
-  if (edge.render !== 'issue') return <Text style={styles.ref}>a task you cannot see</Text>
-  const target = edge.resolution.value
+  const target = edge.render === 'issue' ? edge.resolution.value : undefined
+  if (!target) return <Text style={styles.ref}>a task you cannot see</Text>
   return (
     <Text accessibilityRole="link" onPress={() => onOpen(target.id)} style={styles.link}>
       {issueDisplayRef(target)} {target.title}
