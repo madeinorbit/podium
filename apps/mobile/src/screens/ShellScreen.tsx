@@ -358,6 +358,7 @@ function ShellNotice({
         accessibilityRole="button"
         accessibilityLabel={action}
         accessibilityState={{ disabled: busy, busy }}
+        aria-busy={busy}
         disabled={busy}
         onPress={onPress}
         style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
