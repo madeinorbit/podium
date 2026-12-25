@@ -248,6 +248,9 @@ export function SessionScreen() {
         value={sessionTerminalOutlook(session) !== 'none' ? openTerminal : undefined}
       >
         <HeaderInsetConversation
+          // Another session is another chat: dictation, a quote on its way in and
+          // the send guard belong to the one they were made in.
+          key={session.sessionId}
           session={session}
           issue={issue}
           findRequest={findRequest}
