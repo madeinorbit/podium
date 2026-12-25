@@ -46,6 +46,7 @@ import {
 import { PhoneAgentSetupSheet } from './AgentSetupSheet'
 import type { NativePickerOption } from './action-sheet-spec'
 import { ComposeMenu } from './compose/ComposeMenu'
+import { OpensMenu } from './compose/compose-symbols'
 import { Icon } from './Icon'
 import { InsetGroup, insetRow } from './InsetGroup'
 import { PressableScale } from './PressableScale'
@@ -295,11 +296,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
                   {row.valueLabel}
                 </Text>
                 <View style={inert ? styles.inertIndicator : undefined}>
-                  <Icon
-                    as="chevron.up.chevron.down"
-                    size={11 * fontScale}
-                    color={color.textFaint}
-                  />
+                  <Icon as={OpensMenu} size={11 * fontScale} color={color.textFaint} />
                 </View>
               </View>
             </>

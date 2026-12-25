@@ -1,44 +1,57 @@
 import { StyleSheet, Text, View } from 'react-native'
-import { color } from '../../theme/theme'
-import { Glass } from '../Glass'
+import { color, font, sans, tracking } from '../../theme/theme'
 import { Icon } from '../Icon'
 import { PressableScale } from '../PressableScale'
-import { type ComposeSheetHeaderProps, ComposeStartButton } from './ComposeStartButton'
+import type { ComposeSheetHeaderProps } from './ComposeStartButton'
+import { Cancel } from './compose-symbols'
 
-/** Web/Android fallback. iOS uses native navigation bar items in the sibling. */
-export function ComposeSheetHeader(props: ComposeSheetHeaderProps) {
+/**
+ * Web/Android: a close button and the title. The acts sit at the foot of the
+ * sheet, above the keyboard and in thumb reach (ComposeActions). iOS uses
+ * native navigation bar items in the sibling.
+ */
+export function ComposeSheetHeader(props: ComposeSheetHeaderProps & { topInset?: number }) {
   return (
-    <View style={styles.bar}>
+    <View style={[styles.bar, { paddingTop: (props.topInset ?? 0) + 6 }]}>
       <PressableScale
         accessibilityRole="button"
-        accessibilityLabel="Cancel"
+        accessibilityLabel="Close"
         onPress={props.onCancel}
-        style={styles.round}
+        style={({ pressed }) => [styles.close, pressed && styles.pressed]}
       >
-        <Glass interactive style={styles.round}>
-          <Icon as="xmark" size={20} color={color.text} />
-        </Glass>
+        <Icon as={Cancel} size={22} color={color.textDim} />
       </PressableScale>
-      <Text style={styles.title}>New Task</Text>
-      <ComposeStartButton {...props} />
+      <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+        New task
+      </Text>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   bar: {
-    height: 68,
-    paddingHorizontal: 16,
+    minHeight: 56,
+    paddingBottom: 6,
+    paddingRight: 20,
+    // The 44px target's own padding puts the glyph on the 20px text column.
+    paddingLeft: 9,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    gap: 4,
   },
-  title: { fontWeight: '600', fontSize: 17, color: color.text },
-  round: {
+  close: {
     width: 44,
     height: 44,
     borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  pressed: { backgroundColor: color.surfacePressed },
+  title: {
+    ...sans(600),
+    flex: 1,
+    fontSize: font.body,
+    letterSpacing: tracking[font.body],
+    color: color.text,
   },
 })

@@ -36,7 +36,7 @@ export function ComposeMenu({
     null,
   )
   const open = () => {
-    if (disabled) return
+    if (disabled || items.length === 0) return
     setPage({ label, items })
   }
   const close = () => {
@@ -61,6 +61,8 @@ export function ComposeMenu({
           actions={rows.map((item) => ({
             label: item.label,
             hint: item.subtitle,
+            // A row that opens another page says so.
+            ...(item.items ? { meta: '›' } : {}),
             selected: item.selected,
             disabled: item.disabled,
             onPress: () => {

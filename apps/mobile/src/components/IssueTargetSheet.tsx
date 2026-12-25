@@ -11,6 +11,7 @@ import { useMobilePoolProjection } from '../client/mobile-pool'
 import { useKeyboardHeight } from '../hooks/useKeyboardHeight'
 import { color, font, mono, radius, sans, space } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
+import { SearchField } from './compose/compose-symbols'
 import { FormSheetBar } from './compose/FormSheetBar'
 import { Icon } from './Icon'
 import { listWindow } from './list-window'
@@ -60,7 +61,7 @@ export function IssueTargetSheet({
           <FormSheetBar title={title} onCancel={onClose} />
           {subtitle ? <Text style={styles.subtitle}>{subtitle}</Text> : null}
           <View style={styles.searchField}>
-            <Icon as="magnifyingglass" size={15} color={color.textFaint} />
+            <Icon as={SearchField} size={15} color={color.textFaint} />
             <TextInput
               autoFocus
               accessibilityLabel={`Search ${title.toLocaleLowerCase()}`}

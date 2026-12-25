@@ -1,5 +1,6 @@
 import {
   createDemoReplica,
+  DEMO_MACHINES,
   DEMO_PRINCIPAL,
   DEMO_TRANSCRIPTS,
   demoEnabled,
@@ -46,6 +47,7 @@ import { mobileWorkspace } from './workspace-access'
 
 import { profileServerIdentity, watchAccountSwitch } from '@podium/client-core/accounts'
 import type { PodiumClientApi } from '@podium/client-core/api'
+import { knownReading } from '@podium/client-core/live'
 import {
   browserWakeSource,
   createFeedRelay,
@@ -97,6 +99,7 @@ export { BOOT_STALL_MS, STORE_REFRESH_NOTICE } from '@podium/client-core/replica
 
 import { setClockWakeSource } from '@podium/mobx-helpers'
 import AsyncStorage from '@react-native-async-storage/async-storage'
+import { runInAction } from 'mobx'
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, Platform } from 'react-native'
 import { BootSplash } from '../components/BootSplash'
@@ -467,6 +470,23 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
       fullDevice(pool)
       published.current = true
       publishDemoSlice(replica)
+      // Online is a live reading, not a record: without it every demo machine is away.
+      runInAction(() => {
+        for (const { id, online, lastSeenAt } of DEMO_MACHINES)
+          pool.live?.applyTopic(
+            'machine.condition',
+            id,
+            knownReading(
+              {
+                online,
+                since: null,
+                lastSeenAt,
+                availability: { epoch: 'demo', server: false, daemon: online, supervisor: online },
+              },
+              Date.now(),
+            ),
+          )
+      })
     }
   }, [pool, replica])
   return null

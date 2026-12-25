@@ -1,3 +1,4 @@
+import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
 import { machinePathBasename } from '@podium/model'
 /**
  * Demo mode over the kernel facade (POD-5277) — the SAME data path as real use.
@@ -20,10 +21,12 @@ import { machinePathBasename } from '@podium/model'
 import {
   asRepoId,
   asUserId,
+  checkoutRowId,
   issueBriefText,
   issueDepId,
   issueDescriptionText,
   issueUserStateRowId,
+  machineAccessRowId,
   pinRowId,
   SlimIssueProjection,
   type UserId,
@@ -31,11 +34,23 @@ import {
 import type { EntityRecord } from '@podium/sync/replica'
 import { memoryStorage } from '../replica/contract'
 import { createKernelReplica, createSideCache, type KernelBackedReplica } from '../replica/kernel'
-import { DEMO_ISSUES, DEMO_SESSIONS } from './demo-data'
+import { DEMO_ISSUES, DEMO_MACHINES, DEMO_REPO_PATHS, DEMO_SESSIONS } from './demo-data'
 
 /** The demo principal. Named rather than borrowed from a real id so nothing in
  *  a demo run can land under a person's namespace. */
 export const DEMO_PRINCIPAL = asUserId('demo')
+
+/** Every harness this build knows, installed; one of them signed out. */
+const DEMO_INVENTORY = {
+  os: 'darwin',
+  arch: 'arm64',
+  agents: BUNDLED_DESCRIPTORS.map(({ kind }, index) => ({
+    kind,
+    installed: true,
+    login: { state: index === 1 ? 'out' : 'in' },
+  })),
+  tools: [],
+}
 
 const recordKey = (entity: string, entityId: string): string => `${entity}:${entityId}`
 
@@ -132,6 +147,42 @@ export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityR
     }
   }
   for (const repo of repos.values()) put(records, 'repo', repo.id, repo)
+  // The machines and their checkouts: what New Task and Start Agent pick from.
+  for (const machine of DEMO_MACHINES) {
+    put(records, 'machine', machine.id, {
+      id: machine.id,
+      name: machine.name,
+      loggedOutHarnesses: [],
+      appVersion: machine.appVersion,
+      updateChannel: machine.updateChannel,
+      updateChannelOverride: machine.updateChannelOverride,
+      targetVersion: machine.targetVersion,
+      versionState: machine.versionState,
+    })
+    put(records, 'machineAccess', machineAccessRowId(userId, machine.id), {
+      userId,
+      machineId: machine.id,
+      use: machine.use,
+      owned: machine.owned === true,
+      transferable: false,
+      unowned: false,
+      adoptable: false,
+      supersedable: false,
+      checkoutReach: 'all',
+      hostname: machine.hostname,
+      serviceAssignment: { server: false, agentExecution: true },
+      inventory: DEMO_INVENTORY,
+    })
+    for (const path of DEMO_REPO_PATHS)
+      put(records, 'checkout', checkoutRowId(machine.id, path), {
+        machineId: machine.id,
+        path,
+        root: path,
+        kind: 'repository',
+        repoId: asRepoId(`fixture:${path}`),
+        branch: 'main',
+      })
+  }
   return [...records.values()]
 }
 

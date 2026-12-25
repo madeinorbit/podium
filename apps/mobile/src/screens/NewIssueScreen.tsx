@@ -61,7 +61,9 @@ import {
   asMutationId,
   asSessionId,
   DEFAULT_HARNESS_AGENT,
+  HOST_REPOS,
   machinePathBasename,
+  machinesFor,
 } from '@podium/model'
 import { useLocalSearchParams } from 'expo-router'
 import { HeaderHeightContext } from 'expo-router/react-navigation'
@@ -69,27 +71,42 @@ import { observer } from 'mobx-react-lite'
 import { use, useCallback, useEffect, useRef, useState } from 'react'
 import { Platform, type TextInput, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { useTrpc, useUiState } from '../client/hooks'
+import { useConnected, useTrpc, useUiState } from '../client/hooks'
 import { useMobilePool, useMobilePoolProjection } from '../client/mobile-pool'
 import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
 import { useAgentSetupPicker } from '../client/use-agent-setup-picker'
 import { installingAgentsHint } from '../components/AgentSetupPickerEntry'
 import { PhoneAgentSetupSheet } from '../components/AgentSetupSheet'
+import { AddProjectSheet } from '../components/compose/AddProjectSheet'
+import { ComposeActions } from '../components/compose/ComposeActions'
 import { ComposeBody, ComposeFieldRow } from '../components/compose/ComposeBody'
 import type { ComposeMenuItem } from '../components/compose/ComposeMenu'
 import { ComposeSheetHeader } from '../components/compose/ComposeSheetHeader'
 import { ComposeStartButton } from '../components/compose/ComposeStartButton'
+import {
+  type ComposeWayForward,
+  composeNotice,
+  WAY_FORWARD_LABEL,
+} from '../components/compose/compose-notice'
+import { failureText } from '../components/compose/failure-text'
 import { useComposePresentation } from '../components/compose/useComposePresentation'
 import { useComposerAttachments } from '../components/useComposerAttachments'
 import { useKeyboardLift } from '../hooks/useKeyboardHeight'
 import { usePersistedUiState } from '../hooks/usePersistedUiState'
-import { onMediaPaste, pickDocuments, pickPhotos, takePhoto } from '../lib/composer-media'
+import {
+  onMediaPaste,
+  pickDocuments,
+  pickFiles,
+  pickPhotos,
+  takePhoto,
+} from '../lib/composer-media'
 import { newTaskInput, newTaskSubmitState } from '../lib/new-task'
 import { sessionBackTarget, sessionHref } from '../lib/session-route'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
 import { color } from '../theme/theme'
 
+const WEB = Platform.OS === 'web'
 const EMPTY_CATALOG: SettingsCatalog = { repos: [], machines: [] }
 const EMPTY_SETUP = {
   usage: new Map<string, number>(),
@@ -99,6 +116,9 @@ const EMPTY_SETUP = {
 const readDraftLoading = (pool: MobxPool) =>
   pool.row('preference', FIRST_TASK_ACTIVATION_DRAFT_KEY) === LOADING
 const readCatalogLoading = (pool: MobxPool) => pool.row('settingsCatalog', 'catalog') === LOADING
+
+const failureOf = (cause: unknown) =>
+  WEB ? failureText(cause) : cause instanceof Error ? cause.message : String(cause)
 
 /** One compose flow for filing a task, starting an agent, or opening a shell. */
 export const NewIssueScreen = observer(function NewIssueScreen() {
@@ -172,6 +192,8 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   // Set up agents (dev/mw's phone setup sheets): install or sign in a harness
   // on the chosen machine without leaving New Task.
   const [settingUp, setSettingUp] = useState(false)
+  const [addingProject, setAddingProject] = useState(false)
+  const connected = useConnected()
   const setupHint = installingAgentsHint(useAgentSetupPicker(machine ? [machine.id] : []))
   const reported = catalog[agent]
   const [uploadScope] = useState(() => asSessionId(`coldstart-${randomUUID()}`))
@@ -245,6 +267,20 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     setPickedMachine(undefined)
     write({ repoPath: path, machineId: host?.id ?? '' })
   }
+  // A project just added arrives through sync a moment later; pick it then.
+  const [addedPath, setAddedPath] = useState<string | null>(null)
+  const addedRepo = addedPath
+    ? repoChoices.find(
+        (repo) =>
+          repo.path === addedPath || repo.machines?.some((checkout) => checkout.path === addedPath),
+      )
+    : undefined
+  // biome-ignore lint/correctness/useExhaustiveDependencies: runs once, when the project arrives
+  useEffect(() => {
+    if (!addedRepo || !addedPath) return
+    setAddedPath(null)
+    selectProject(addedRepo.path)
+  }, [addedRepo, addedPath])
   const status = newTaskSubmitState({
     busy,
     draftLoading: draftLoading || catalogLoading,
@@ -258,6 +294,35 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     uploading: attachments.uploading,
     shell,
   })
+  const scannable = machinesFor(machines, HOST_REPOS).filter(
+    (row) => row.online && row.use !== 'denied',
+  )
+  const notice = WEB
+    ? composeNotice({
+        loading: catalogLoading,
+        connected,
+        hasMachines: machines.length > 0,
+        canAddProject: scannable.length > 0,
+        hasProject: !!selectedRepo,
+        hasCheckout: !!checkout,
+        machineDenied,
+        shell,
+        machineOnline: machine?.online === true,
+        ready,
+        signInFirst,
+        readiness,
+        agentLabel: issueAgentLabel(agent, served),
+        projectLabel: selectedRepo?.name ?? 'This project',
+        machineLabel: machine?.name ?? 'this machine',
+        hasPrompt: !!draft.title.trim(),
+        attachmentCount: attachments.attachments.length,
+      })
+    : undefined
+  const wayForward: Record<ComposeWayForward, () => void> = {
+    'add-project': () => setAddingProject(true),
+    'open-settings': () => router.dismissTo('/settings'),
+    'set-up-agents': () => setSettingUp(true),
+  }
   const note = catalogLoading
     ? undefined
     : (firstTaskLaunchNote({
@@ -358,7 +423,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
           : sessionHref(launched.sessionId, backTo),
       )
     } catch (cause) {
-      persistFailure(reserved, cause instanceof Error ? cause.message : String(cause))
+      persistFailure(reserved, failureOf(cause))
     }
   }
   const save = async () => {
@@ -397,7 +462,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       clearAccepted(reserved)
       router.replace(`/issue/${encodeURIComponent(issue.id)}`)
     } catch (cause) {
-      persistFailure(reserved, cause instanceof Error ? cause.message : String(cause))
+      persistFailure(reserved, failureOf(cause))
     }
   }
 
@@ -499,13 +564,24 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         label="Project"
         value={selectedRepo?.name ?? (catalogLoading ? 'Loading…' : 'No projects')}
         disabled={busy}
-        items={repoChoices.map((repo) => ({
-          id: repo.path,
-          label: repo.name || machinePathBasename(repo.path),
-          subtitle: firstTaskRepositorySubtitle(repo, machines),
-          selected: repo === selectedRepo,
-          onPress: () => selectProject(repo.path),
-        }))}
+        items={[
+          ...repoChoices.map((repo) => ({
+            id: repo.path,
+            label: repo.name || machinePathBasename(repo.path),
+            subtitle: firstTaskRepositorySubtitle(repo, machines),
+            selected: repo === selectedRepo,
+            onPress: () => selectProject(repo.path),
+          })),
+          ...(WEB && scannable.length
+            ? [
+                {
+                  id: 'add-project',
+                  label: 'Add a project…',
+                  onPress: () => setAddingProject(true),
+                },
+              ]
+            : []),
+        ]}
       />
       <ComposeFieldRow
         label="Agent"
@@ -531,19 +607,33 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       />
     </>
   )
+  // A reload on this URL leaves no page behind the sheet to go back to.
+  const close = () => {
+    if (WEB && !router.canGoBack()) router.replace('/work')
+    else router.back()
+  }
   const headerProps = {
     ...status,
     hasPrompt: !!draft.title.trim(),
     busy,
-    onCancel: () => router.back(),
+    onCancel: close,
     onStart: start,
     onSave: () => void save(),
   }
   return (
-    <View collapsable={false} style={{ flex: 1, minHeight: 0, backgroundColor: color.groupedCard }}>
-      <ComposeSheetHeader {...headerProps} />
+    <View
+      collapsable={false}
+      style={{ flex: 1, minHeight: 0, backgroundColor: WEB ? color.bg : color.groupedCard }}
+    >
+      <ComposeSheetHeader {...headerProps} topInset={insets.top} />
       <ComposeBody
-        trailingAction={Platform.OS === 'ios' ? <ComposeStartButton {...headerProps} /> : undefined}
+        trailingAction={
+          Platform.OS === 'ios' ? (
+            <ComposeStartButton {...headerProps} />
+          ) : (
+            <ComposeActions {...headerProps} startLabel={shell ? 'Open shell' : 'Start'} />
+          )
+        }
         promptReady={promptReady}
         fields={fields}
         prompt={draft.title}
@@ -551,24 +641,45 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         onPromptLayout={setPasteInput}
         onPrompt={(title) => write({ title })}
         onStart={start}
-        onCancel={() => router.back()}
+        onCancel={close}
         onCoordinator={() => {
           const current = draft.title.trimEnd()
           write({ title: current ? `${current}\n\n${COORDINATOR_PROMPT}` : COORDINATOR_PROMPT })
           promptRef.current?.focus()
         }}
         busy={busy}
-        note={note}
+        note={WEB ? notice?.text : note}
+        noteAction={
+          notice?.action
+            ? { label: WAY_FORWARD_LABEL[notice.action], onPress: wayForward[notice.action] }
+            : undefined
+        }
         error={draft.launchError || error}
         attachments={attachments.attachments}
         onRemoveAttachment={attachments.remove}
         bottomInset={insets.bottom}
         topInset={Platform.OS === 'ios' ? headerHeight : 0}
         keyboardLift={keyboardLift}
+        // The browser opens its picker only inside the tap, so it is asked here
+        // and not behind an earlier file's upload, which left a chip spinning.
+        onAttach={
+          shell
+            ? undefined
+            : () => {
+                void pickFiles().then(attachments.accept)
+              }
+        }
         onPhotos={shell ? undefined : () => attachments.fromSource(pickPhotos)}
         onCamera={shell ? undefined : () => attachments.fromSource(takePhoto)}
         onFiles={shell ? undefined : () => attachments.fromSource(pickDocuments)}
       />
+      {addingProject ? (
+        <AddProjectSheet
+          machines={scannable}
+          onAdded={setAddedPath}
+          onClose={() => setAddingProject(false)}
+        />
+      ) : null}
       {settingUp && machine ? (
         <PhoneAgentSetupSheet
           machineId={machine.id}

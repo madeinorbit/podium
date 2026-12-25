@@ -721,6 +721,9 @@ export const DEMO_HOST_METRICS: HostMetricsWire[] = [
   },
 ]
 
+/** The projects checked out on every demo machine. */
+export const DEMO_REPO_PATHS = ['/home/dev/src/podium', '/home/dev/src/payments-api'] as const
+
 export const DEMO_MACHINES: MachineWire[] = [
   {
     id: asMachineId('demo-machine'),

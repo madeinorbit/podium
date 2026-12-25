@@ -14,7 +14,7 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native'
-import { color } from '../../theme/theme'
+import { color, font, leading, sans } from '../../theme/theme'
 import { AgentMark } from '../AgentMark'
 import { useComposerMeasure } from '../composer-measure'
 import { Glass } from '../Glass'
@@ -23,10 +23,15 @@ import type { AppIcon } from '../icons'
 import { PressableScale } from '../PressableScale'
 import type { ComposerAttachment } from '../useComposerAttachments'
 import { ComposeMenu, type ComposeMenuItem } from './ComposeMenu'
+import { COMPOSE_GUTTER } from './compose-metrics'
+import { Attention, Camera, Document, Files, OpensMenu, Photos, Remove } from './compose-symbols'
 
 /** Above this text scale the field label stacks over its value (Start Agent uses the same). */
 const STACKED_FIELD_SCALE = 1.35
 const PROMPT_PLACEHOLDER = 'What should change, and why?'
+const WEB = Platform.OS === 'web'
+/** Below this the two actions need the count's room. */
+const WORD_COUNT_WIDTH = 375
 
 export function ComposeFieldRow({
   label,
@@ -69,7 +74,7 @@ export function ComposeFieldRow({
                 </Text>
               ) : null}
               {items.length ? (
-                <Icon as="chevron.up.chevron.down" size={10} color={color.textMicro} />
+                <Icon as={OpensMenu} size={WEB ? 16 : 10} color={color.textMicro} />
               ) : null}
             </View>
             {/* Stacked, the detail takes its own line instead of a cramped column. */}
@@ -120,8 +125,10 @@ export function ComposeBody({
   attachments,
   onRemoveAttachment,
   note,
+  noteAction,
   error,
   busy,
+  onAttach,
   onPhotos,
   onCamera,
   onFiles,
@@ -142,8 +149,13 @@ export function ComposeBody({
   attachments: readonly ComposerAttachment[]
   onRemoveAttachment: (id: string) => void
   note?: string
+  /** The way out of what the note reports, when this phone has one. */
+  noteAction?: { label: string; onPress: () => void }
   error?: string | null
   busy: boolean
+  /** One attach control: a phone browser's file picker already offers photos,
+   *  camera and files. Native passes the three sources instead. */
+  onAttach?: () => void
   onPhotos?: () => void
   onCamera?: () => void
   onFiles?: () => void
@@ -153,6 +165,7 @@ export function ComposeBody({
   trailingAction?: ReactNode
 }) {
   const words = countWords(prompt)
+  const { width: windowWidth } = useWindowDimensions()
   const ownRef = useRef<TextInput>(null)
   const inputRef = promptRef ?? ownRef
   const scrollRef = useRef<ScrollView>(null)
@@ -226,10 +239,21 @@ export function ComposeBody({
           {fields}
           {note ? (
             <View style={styles.note}>
-              <Icon as="exclamationmark.triangle" size={16} color={color.accentTint} />
-              <Text selectable accessibilityLiveRegion="polite" style={styles.noteText}>
-                {note}
-              </Text>
+              <Icon as={Attention} size={16} color={color.accentTint} />
+              <View style={styles.noteBody}>
+                <Text selectable accessibilityLiveRegion="polite" style={styles.noteText}>
+                  {note}
+                </Text>
+                {noteAction ? (
+                  <PressableScale
+                    accessibilityRole="button"
+                    onPress={noteAction.onPress}
+                    style={({ pressed }) => [styles.noteAction, pressed && styles.dimmed]}
+                  >
+                    <Text style={styles.noteActionText}>{noteAction.label}</Text>
+                  </PressableScale>
+                ) : null}
+              </View>
             </View>
           ) : null}
         </View>
@@ -276,16 +300,15 @@ export function ComposeBody({
                 if (inputRef.current) onPromptLayout?.(inputRef.current)
               }}
               onContentSizeChange={
-                Platform.OS === 'web'
-                  ? undefined
-                  : (event) => measure(event.nativeEvent.contentSize.height)
+                WEB ? undefined : (event) => measure(event.nativeEvent.contentSize.height)
               }
               // Native must keep its intrinsic height. Feeding its last measurement
               // back as height caps UIKit's next measurement and clips later lines.
               style={[
                 styles.prompt,
+                WEB && styles.promptWeb,
                 { minHeight: minPromptHeight, maxHeight: maxPromptHeight },
-                Platform.OS === 'web' && promptHeight !== undefined
+                WEB && promptHeight !== undefined
                   ? { height: Math.min(promptHeight, maxPromptHeight ?? promptHeight) }
                   : undefined,
               ]}
@@ -321,7 +344,7 @@ export function ComposeBody({
                     />
                   ) : (
                     <>
-                      <Icon as="doc" size={18} color={color.textDim} />
+                      <Icon as={Document} size={18} color={color.textDim} />
                       <Text style={styles.filename} numberOfLines={2}>
                         {file.name}
                       </Text>
@@ -333,9 +356,15 @@ export function ComposeBody({
                     </View>
                   ) : null}
                   {file.error ? (
-                    <Text accessibilityRole="alert" style={styles.fileError} numberOfLines={3}>
-                      {file.error}
-                    </Text>
+                    WEB ? (
+                      <View style={styles.fileFailed}>
+                        <Icon as={Attention} size={20} color={color.dangerText} />
+                      </View>
+                    ) : (
+                      <Text accessibilityRole="alert" style={styles.fileError} numberOfLines={3}>
+                        {file.error}
+                      </Text>
+                    )
                   ) : null}
                   <PressableScale
                     accessibilityRole="button"
@@ -346,14 +375,36 @@ export function ComposeBody({
                     style={styles.remove}
                   >
                     <View pointerEvents="none" style={styles.removeBadge}>
-                      <Icon as="xmark.circle.fill" size={20} color={color.text} />
+                      <Icon as={Remove} size={20} color={color.text} />
                     </View>
                   </PressableScale>
                 </View>
               ))}
             </ScrollView>
           ) : null}
-          {!busy && !prompt.includes(COORDINATOR_PROMPT) ? (
+          {/* 72px holds no sentence: the phone web says why under the strip. */}
+          {WEB
+            ? attachments
+                .filter((file) => file.error)
+                .map((file) => (
+                  <Text key={file.id} accessibilityRole="alert" style={styles.fileReason}>
+                    {file.name} was not attached. {file.error}
+                  </Text>
+                ))
+            : null}
+          {busy || prompt.includes(COORDINATOR_PROMPT) ? null : WEB ? (
+            <PressableScale
+              accessibilityRole="button"
+              accessibilityLabel="Add a coordinator prompt"
+              onPress={onCoordinator}
+              scaleTo={1}
+              style={({ pressed }) => [styles.tipRow, pressed && styles.dimmed]}
+            >
+              <Text style={styles.tipText}>
+                Something big? <Text style={styles.tipLink}>Add a coordinator prompt</Text>
+              </Text>
+            </PressableScale>
+          ) : (
             <Text style={styles.tip}>
               Something big?{' '}
               <Text
@@ -365,17 +416,21 @@ export function ComposeBody({
                 Try adding a coordinator prompt
               </Text>
             </Text>
-          ) : null}
+          )}
           {error ? (
             <Text selectable accessibilityRole="alert" style={styles.error}>
-              {error} Your request and selections are still saved.
+              {error}{' '}
+              {WEB ? 'Nothing you wrote is lost.' : 'Your request and selections are still saved.'}
             </Text>
           ) : null}
         </View>
         <PressableScale
           testID="compose-dismiss-keyboard"
           accessible={false}
-          onPress={Keyboard.dismiss}
+          {...(WEB ? { tabIndex: -1 as const, 'aria-hidden': true } : {})}
+          // The empty space under a short prompt belongs to the prompt. iOS uses
+          // it to put the keyboard away; a phone browser has its own Done key.
+          onPress={WEB ? () => inputRef.current?.focus() : Keyboard.dismiss}
           style={styles.dismissArea}
         />
       </ScrollView>
@@ -384,13 +439,17 @@ export function ComposeBody({
         onLayout={(event) => setToolbarHeight(event.nativeEvent.layout.height)}
         style={[styles.toolbar, { paddingBottom: keyboardLift > 0 ? 8 : Math.max(8, bottomInset) }]}
       >
-        <Glass interactive style={styles.tools}>
-          <Tool symbol="photo" label="Photo library" onPress={onPhotos} disabled={busy} />
-          <Tool symbol="camera" label="Camera" onPress={onCamera} disabled={busy} />
-          <Tool symbol="paperclip" label="Attach file" onPress={onFiles} disabled={busy} />
-        </Glass>
-        {words ? (
-          <Text style={styles.wordCount}>
+        {WEB ? (
+          <Tool symbol={Files} label="Attach photos or files" onPress={onAttach} disabled={busy} />
+        ) : (
+          <Glass interactive style={styles.tools}>
+            <Tool symbol={Photos} label="Photo library" onPress={onPhotos} disabled={busy} />
+            <Tool symbol={Camera} label="Camera" onPress={onCamera} disabled={busy} />
+            <Tool symbol={Files} label="Attach file" onPress={onFiles} disabled={busy} />
+          </Glass>
+        )}
+        {words && (!WEB || windowWidth >= WORD_COUNT_WIDTH) ? (
+          <Text style={styles.wordCount} numberOfLines={1}>
             {words} {words === 1 ? 'word' : 'words'}
           </Text>
         ) : null}
@@ -439,11 +498,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: COMPOSE_GUTTER,
   },
   separator: {
     position: 'absolute',
-    left: 16,
+    left: COMPOSE_GUTTER,
     right: 0,
     bottom: 0,
     height: StyleSheet.hairlineWidth,
@@ -452,7 +511,7 @@ const styles = StyleSheet.create({
   // A minimum, not a width: at accessibility sizes a fixed 68pt column broke
   // "Project" and "Machine" mid-word. The value side shrinks instead.
   fieldLabel: {
-    fontWeight: '400',
+    ...sans(400),
     fontSize: 15,
     minWidth: 68,
     flexShrink: 0,
@@ -466,28 +525,42 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
   fieldValueStacked: { flex: 0, alignSelf: 'stretch' },
-  value: { fontWeight: '400', fontSize: 15, color: color.text, flexShrink: 1 },
-  detail: { fontWeight: '400', fontSize: 15, color: color.textDim, flexShrink: 2 },
+  value: { ...sans(400), fontSize: 15, color: color.text, flexShrink: 1 },
+  detail: { ...sans(400), fontSize: 15, color: color.textDim, flexShrink: 2 },
   note: {
     flexDirection: 'row',
     alignItems: 'flex-start',
     gap: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: COMPOSE_GUTTER,
     paddingTop: 12,
     paddingBottom: 12,
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: color.border,
   },
-  noteText: { fontWeight: '400', fontSize: 13, lineHeight: 18, color: color.textDim, flex: 1 },
+  noteBody: { flex: 1, minWidth: 0 },
+  noteText: { ...sans(400), fontSize: 13, lineHeight: 18, color: color.textDim },
+  noteAction: {
+    minHeight: 44,
+    marginBottom: -12,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  noteActionText: { ...sans(600), fontSize: font.small, color: color.accentTint },
+  dimmed: { opacity: 0.6 },
   prompt: {
-    fontWeight: '400',
+    ...sans(400),
     fontSize: 17,
     lineHeight: 22,
     minHeight: 72,
     color: color.text,
-    paddingHorizontal: 16,
+    paddingHorizontal: COMPOSE_GUTTER,
     paddingTop: 12,
     paddingBottom: 0,
+  },
+  // The whole sheet is the prompt's field: the caret says where typing goes,
+  // and the browser's own focus frame would box one part of the page.
+  promptWeb: {
+    ...({ outlineStyle: 'none', resize: 'none' } as object),
   },
   placeholderMeasure: {
     position: 'absolute',
@@ -498,7 +571,7 @@ const styles = StyleSheet.create({
     color: color.textMicro,
     pointerEvents: 'none',
   },
-  attachments: { paddingHorizontal: 16, paddingTop: 12, gap: 8 },
+  attachments: { paddingHorizontal: COMPOSE_GUTTER, paddingTop: 12, gap: 8 },
   attachment: {
     width: 72,
     height: 72,
@@ -508,7 +581,7 @@ const styles = StyleSheet.create({
   },
   preview: { width: 72, height: 72 },
   document: { width: 152, padding: 12, justifyContent: 'space-between' },
-  filename: { fontWeight: '400', fontSize: 13, lineHeight: 16, color: color.text },
+  filename: { ...sans(400), fontSize: 13, lineHeight: 16, color: color.text },
   remove: {
     position: 'absolute',
     top: 0,
@@ -543,7 +616,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
-    fontWeight: '400',
+    ...sans(400),
     fontSize: 11,
     lineHeight: 14,
     padding: 4,
@@ -551,20 +624,53 @@ const styles = StyleSheet.create({
     color: color.dangerText,
     backgroundColor: color.surface,
   },
+  fileFailed: {
+    position: 'absolute',
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: color.surface,
+  },
+  fileReason: {
+    ...sans(400),
+    paddingHorizontal: COMPOSE_GUTTER,
+    paddingTop: 8,
+    color: color.dangerText,
+    fontSize: font.tiny,
+    lineHeight: leading(font.tiny),
+  },
   tip: {
-    fontWeight: '400',
-    paddingHorizontal: 16,
+    ...sans(400),
+    paddingHorizontal: COMPOSE_GUTTER,
     paddingTop: 16,
     color: color.textDim,
     fontSize: 13,
     lineHeight: 18,
   },
+  tipRow: {
+    minHeight: 44,
+    marginTop: 4,
+    paddingHorizontal: COMPOSE_GUTTER,
+    justifyContent: 'center',
+    alignSelf: 'flex-start',
+  },
+  tipText: { ...sans(400), color: color.textDim, fontSize: 13, lineHeight: 18 },
   tipLink: { color: color.workingText },
-  error: { fontWeight: '400', padding: 16, color: color.dangerText, fontSize: 13, lineHeight: 20 },
+  error: {
+    ...sans(400),
+    paddingHorizontal: COMPOSE_GUTTER,
+    paddingVertical: 16,
+    color: color.dangerText,
+    fontSize: 13,
+    lineHeight: 20,
+  },
   toolbar: {
     flexShrink: 0,
     paddingTop: 8,
-    paddingHorizontal: 16,
+    paddingHorizontal: COMPOSE_GUTTER,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -572,7 +678,7 @@ const styles = StyleSheet.create({
   tools: { flexDirection: 'row', borderRadius: 6 },
   tool: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   wordCount: {
-    fontWeight: '400',
+    ...sans(400),
     color: color.textMicro,
     fontSize: 12,
     fontVariant: ['tabular-nums'],
