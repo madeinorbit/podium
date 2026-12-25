@@ -7,6 +7,7 @@
  * page.evaluate() run as plain `window.__podium.…()` in the browser.
  */
 import { expect, type Page } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { loginTestClient } from '../../../apps/server/src/test-support/client-auth'
 import { CodexReadinessBoundary } from '../codex-readiness'
 
@@ -143,17 +144,26 @@ export async function expandFlightDeckIfFolded(page: Page): Promise<void> {
   await expect(shell).toHaveAttribute('data-flight-deck-shell', 'open')
 }
 
+/** Every session the harness server knows, whatever a page shows. */
+async function sessionIds(page: Page): Promise<ReadonlySet<string>> {
+  const response = await page.request.get(`${HTTP}/trpc/sessions.list`, {
+    headers: TRPC_REQUEST_HEADERS,
+  })
+  if (!response.ok()) throw new Error(`sessions.list -> ${response.status()}`)
+  const body = (await response.json()) as { result: { data: { sessionId: string }[] } }
+  return new Set(body.result.data.map((session) => session.sessionId))
+}
+
 /** Create a session of the given kind and wait for its test API to attach. */
 export async function newSession(
   page: Page,
   kind: 'Claude' | 'Codex' | 'Grok' | 'Shell',
 ): Promise<void> {
-  // The test API follows the ACTIVE panel, and the panel that held it may set it
-  // again while the new one mounts — so "it exists" is not "the new session has
-  // it". Wait for it to name a different session than the one active before.
-  const before = await page.evaluate(
-    () => (window as unknown as TestWindow).__podium?.state().sessionId,
-  )
+  // The test API follows the ACTIVE panel, and an older panel may set it while the
+  // new one mounts, even for the first time when it was still attaching here. So
+  // wait for it to name a session the server did not have yet, not merely another
+  // one than the page showed a moment ago.
+  const before = await sessionIds(page)
   await page.evaluate(() => {
     delete (window as unknown as TestWindow).__podium
   })
@@ -175,7 +185,7 @@ export async function newSession(
     const active = await page.evaluate(
       () => (window as unknown as TestWindow).__podium?.state().sessionId,
     )
-    if (active !== undefined && active !== before) break
+    if (active !== undefined && !before.has(active)) break
     if (Date.now() > deadline) {
       throw new Error(`newSession(${kind}): the new session's terminal test API never attached`)
     }
