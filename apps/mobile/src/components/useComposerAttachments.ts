@@ -125,6 +125,9 @@ function chipsOf(chats: Map<string, HeldChips>, sessionId: string): HeldChips {
   return held
 }
 
+/** A chip's name until its source has said what it is. */
+export const UNNAMED_ATTACHMENT = 'Attachment'
+
 export function useComposerAttachments(
   sessionId: SessionId | undefined,
   options: {
@@ -342,7 +345,7 @@ export function useComposerAttachments(
         ...prev,
         {
           id: reservationId,
-          name: 'Attachment',
+          name: UNNAMED_ATTACHMENT,
           previewUri: '',
           state: 'uploading',
         },
@@ -355,7 +358,7 @@ export function useComposerAttachments(
           accept(
             [
               {
-                name: 'Attachment',
+                name: UNNAMED_ATTACHMENT,
                 mimeType: 'application/octet-stream',
                 previewUri: '',
                 error: error instanceof Error ? error.message : String(error),

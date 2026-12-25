@@ -3,7 +3,11 @@ import { color, font, leading, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import { FileText, X } from './icons'
 import { PressableScale } from './PressableScale'
-import type { ComposerAttachment, ComposerAttachmentsApi } from './useComposerAttachments'
+import {
+  type ComposerAttachment,
+  type ComposerAttachmentsApi,
+  UNNAMED_ATTACHMENT,
+} from './useComposerAttachments'
 
 /**
  * The chips above the composer field: what is about to ride with this prompt.
@@ -138,7 +142,7 @@ export function AttachmentStrip({
 /** Names the file once, whoever wrote the reason. */
 function failureLine({ name, error }: ComposerAttachment): string {
   const reason = error ?? 'Not uploaded.'
-  return reason.includes(name) ? reason : `${name}: ${reason}`
+  return name === UNNAMED_ATTACHMENT || reason.includes(name) ? reason : `${name}: ${reason}`
 }
 
 const CHIP = 52
