@@ -8,10 +8,14 @@ class FakeBrowser {
   left = false
   listeners: ((event: PopStateEvent) => void)[] = []
   readonly location = {} as Location
-  readonly history: History
+  history: History
   constructor() {
+    Object.defineProperty(this.location, 'href', { get: () => this.entries[this.at]?.url })
+    this.reload()
+  }
+  /** A new document over the same entries: an unpatched history object. */
+  reload() {
     const browser = this
-    Object.defineProperty(this.location, 'href', { get: () => browser.entries[browser.at]?.url })
     this.history = {
       get state() {
         return browser.entries[browser.at]?.state
@@ -114,20 +118,63 @@ describe('Back and an open sheet', () => {
     expect(routed).toHaveBeenCalledOnce()
   })
 
-  it('closes the top sheet first, then the one below', () => {
+  it('closes the top sheet, then the one below, then leaves the page', () => {
     let releaseTop = () => {}
     let releaseBelow = () => {}
     const below = vi.fn(() => releaseBelow())
     const top = vi.fn(() => releaseTop())
     releaseBelow = sheets.open(below)
     releaseTop = sheets.open(top)
+    // Both entries exist from the taps that opened the sheets; none comes later.
+    expect(urls()).toEqual(['/work', '/issue', '/issue', '/issue'])
     browser.travel(-1)
     expect([top.mock.calls.length, below.mock.calls.length]).toEqual([1, 0])
-    vi.advanceTimersByTime(500)
+    vi.advanceTimersByTime(1000)
+    expect(browser.at).toBe(2)
     browser.travel(-1)
     expect(below).toHaveBeenCalledOnce()
     expect(browser.location.href).toBe('/issue')
     expect(routed).not.toHaveBeenCalled()
+    browser.travel(-1)
+    expect(browser.location.href).toBe('/work')
+  })
+
+  it('closes the lower sheet with one Back after the top one was closed by a tap', () => {
+    let release = () => {}
+    const below = vi.fn(() => release())
+    release = sheets.open(below)
+    sheets.open(vi.fn())()
+    browser.travel(-1)
+    expect(below).toHaveBeenCalledOnce()
+    expect(browser.location.href).toBe('/issue')
+    browser.travel(-1)
+    expect(browser.location.href).toBe('/work')
+  })
+
+  it('a row in a sheet over a sheet opens a page; Back returns, then leaves', () => {
+    const below = sheets.open(vi.fn())
+    const top = sheets.open(vi.fn())
+    pushPage('session')
+    top()
+    below()
+    browser.travel(-1)
+    expect(browser.location.href).toBe('/issue')
+    browser.travel(-1)
+    expect(browser.location.href).toBe('/work')
+    expect(routed).toHaveBeenCalledTimes(2)
+  })
+
+  it('a reload under open sheets costs no Back', () => {
+    sheets.open(vi.fn())
+    sheets.open(vi.fn())
+    browser.listeners = []
+    // The new document: the entries stay, the sheets do not.
+    browser.reload()
+    installSheetHistory(browser as unknown as Parameters<typeof installSheetHistory>[0])
+    browser.addEventListener('popstate', routed)
+    browser.travel(-1)
+    expect(browser.location.href).toBe('/work')
+    expect(routed).toHaveBeenCalledOnce()
   })
 
   it('keeps an address the page changed under an open sheet', () => {

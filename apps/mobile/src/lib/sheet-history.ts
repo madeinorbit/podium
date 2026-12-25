@@ -4,19 +4,21 @@ import { useEffect, useEffectEvent } from 'react'
  * BROWSER BACK CLOSES THE OPEN SHEET FIRST (POD-9238).
  *
  * A sheet is not a route, so Back (the button, or Safari's edge swipe) used to
- * leave the page under an open menu. An open sheet now owns one extra history
+ * leave the page under an open menu. Each open sheet now owns one extra history
  * entry, a MARKED copy of the page's own entry: Back pops the mark, and the
- * sheet closes instead of the page.
+ * sheet closes instead of the page. A sheet over a sheet marks a second one, in
+ * the tap that opens it: a browser's Back button skips an entry that no tap
+ * made, so a mark cannot be added later for the sheet below.
  *
- * The router must never notice the mark. It keeps its own list of entries, so:
+ * The router must never notice the marks. It keeps its own list of entries, so:
  *
- *  - closing a sheet by a tap leaves the mark on top, dead. Popping it there
+ *  - closing a sheet by a tap leaves its mark on top, dead. Popping it there
  *    would race a navigation the pressed row starts in the same moment.
- *  - the next `pushState` replaces a mark instead of stacking on it.
- *  - `history.go(-n)` from a marked entry goes one further.
- *  - Back onto the page from a dead mark continues to the entry before it.
+ *  - the next `pushState` replaces the mark on top instead of stacking on it.
+ *  - `history.go(-n)` steps over the marks first.
+ *  - Back from a dead mark closes the next open sheet, or leaves the page.
  *
- * So a mark only ever sits on top, and one Back is always one visible step.
+ * So one Back is always one visible step.
  */
 const MARK = 'podiumSheet'
 
@@ -28,10 +30,12 @@ export interface SheetHistory {
   open(close: Closer): () => void
 }
 
-const isMarked = (state: unknown): boolean =>
-  typeof state === 'object' && state !== null && MARK in state
-const idOf = (state: unknown): unknown =>
-  typeof state === 'object' && state !== null ? (state as { id?: unknown }).id : undefined
+/** How many marks deep an entry is; 0 for a page. */
+const markOf = (state: unknown): number => {
+  const mark = (state as { [MARK]?: unknown } | null)?.[MARK]
+  return typeof mark === 'number' ? mark : 0
+}
+const idOf = (state: unknown): unknown => (state as { id?: unknown } | null)?.id
 
 export function installSheetHistory(win: SheetWindow): SheetHistory {
   const { history } = win
@@ -39,31 +43,37 @@ export function installSheetHistory(win: SheetWindow): SheetHistory {
   const replace = history.replaceState.bind(history)
   const go = history.go.bind(history)
   const sheets: Closer[] = []
-  let marked = isMarked(history.state)
+  let depth = markOf(history.state)
   /** The router's id of the entry on top; a mark carries its page's id. */
   let id = idOf(history.state)
-  /** The page was replaced (a filter in its URL) while its mark was on top. */
+  /** The page's address was replaced (a filter in it) while a mark was on top. */
   let replaced: { state: unknown; url: string } | null = null
   /** Our own `go` is under way: its popstate belongs to the router. */
   let travelling = false
 
+  const marked = (state: unknown, mark: number) =>
+    mark > 0 ? { ...(state as object | null), [MARK]: mark } : state
+
+  /** One mark for each open sheet that has none; a dead one is used again. */
   const arm = () => {
-    if (marked) return
-    id = idOf(history.state)
-    push({ ...(history.state as object | null), [MARK]: true }, '', win.location.href)
-    marked = true
+    if (depth >= sheets.length) return
+    if (depth === 0) id = idOf(history.state)
+    while (depth < sheets.length) {
+      depth += 1
+      push(marked(history.state, depth), '', win.location.href)
+    }
   }
 
   history.pushState = (state, title, url) => {
-    if (!marked) return push(state, title, url)
-    marked = false
+    if (depth === 0) return push(state, title, url)
+    depth = 0
     replaced = null
     replace(state, title, url)
   }
   history.replaceState = (state, title, url) => {
-    if (!marked) return replace(state, title, url)
+    if (depth === 0) return replace(state, title, url)
     id = idOf(state)
-    replace({ ...(state as object | null), [MARK]: true }, title, url)
+    replace(marked(state, depth), title, url)
     replaced = { state, url: win.location.href }
   }
   history.go = (delta = 0) => {
@@ -73,15 +83,15 @@ export function installSheetHistory(win: SheetWindow): SheetHistory {
         travelling = false
       }, 200)
     }
-    go(marked && delta < 0 ? delta - 1 : delta)
+    go(delta < 0 ? delta - depth : delta)
   }
   history.back = () => history.go(-1)
 
   win.addEventListener(
     'popstate',
     (event) => {
-      const from = { marked, id }
-      marked = isMarked(event.state)
+      const from = { depth, id }
+      depth = markOf(event.state)
       id = idOf(event.state)
       const page = replaced
       replaced = null
@@ -89,20 +99,24 @@ export function installSheetHistory(win: SheetWindow): SheetHistory {
         travelling = false
         return
       }
-      // Only the step from a mark onto its own page is ours.
-      if (!from.marked || marked || from.id !== id) return
+      // Only a step down the marks of one page is ours.
+      if (from.depth === 0 || depth >= from.depth || from.id !== id) return
       event.stopImmediatePropagation()
-      if (page) replace(page.state, '', page.url)
+      if (page) {
+        replace(marked(page.state, depth), '', page.url)
+        if (depth > 0) replaced = page
+      }
       const close = sheets.at(-1)
       if (!close) {
-        go(-1)
+        // Nothing was open: the person meant the page. The router hears that step.
+        const rest = depth + 1
+        depth = 0
+        go(-rest)
         return
       }
       close()
-      // A sheet below this one, or one that refused to close, owns the next Back.
-      win.setTimeout(() => {
-        if (sheets.length > 0) arm()
-      }, 400)
+      // A sheet that refused to close keeps its claim on the next Back.
+      win.setTimeout(arm, 600)
     },
     { capture: true },
   )
