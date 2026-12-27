@@ -315,14 +315,19 @@ test('a reconnect to another Sync process resumes by cursor, with no gap and no 
 }, 150_000)
 
 test('1,000 concurrent writes on two processes reach a socket on a third in sequence order, no gap, no duplicate', async () => {
+  const inFlight = 16
   const cluster = await startCoreTestCluster('pg', {
     postgresProcesses: 3,
     roles: { 0: 'api', 1: 'sync', 2: 'api' },
+    // A process admits 8 requests of one workspace at once by default; this load is larger.
+    env: {
+      0: { PODIUM_WORKSPACE_HTTP_REQUESTS: String(inFlight) },
+      2: { PODIUM_WORKSPACE_HTTP_REQUESTS: String(inFlight) },
+    },
   })
   try {
     const device = await openDevice(cluster.route(1))
     const writers = [0, 2].map((index) => ({ index, ids: profileIds(500, `w${index}`) }))
-    const inFlight = 16
     await Promise.all(
       writers.map(async ({ index, ids }) => {
         const queue = [...ids]
