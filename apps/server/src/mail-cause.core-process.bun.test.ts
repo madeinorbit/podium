@@ -162,7 +162,12 @@ async function attach(
 test.skipIf(process.platform === 'win32')(
   'a committed lock mail survives SIGKILL before delivery and its delivery job hands it on after restart',
   async () => {
-    const cluster = await startCoreTestCluster('sqlite', { sqliteProcesses: 1 })
+    // The delivery job runs on the background worker alone (POD-8471). Inline, so the kill below
+    // ends the worker with the server.
+    const cluster = await startCoreTestCluster('sqlite', {
+      sqliteProcesses: 1,
+      backgroundWorker: { 0: 'inline' },
+    })
     try {
       const recipient = await target(cluster, 0)
       await lockMail(cluster, 0, recipient, 'prepare')

@@ -38,6 +38,11 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       {
         name: 'phone-web-platform',
         setup(builder) {
+          // The error page's button reaches the haptics module, whose native half no browser
+          // bundle resolves; every phone harness stubs it.
+          builder.onResolve({ filter: /^expo-haptics$/ }, () => ({
+            path: join(root, 'apps/mobile/harness/expo-haptics-stub.ts'),
+          }))
           builder.onResolve(
             { filter: /^(react-native|react|react\/jsx-runtime|react-dom\/client)$/ },
             (args) => ({

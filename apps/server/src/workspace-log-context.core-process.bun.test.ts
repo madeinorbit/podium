@@ -186,17 +186,15 @@ test.each(
     sockets.push(linkedA.socket, linkedB.socket)
     const machineId = linkedA.daemon.machineId
     expect(linkedB.daemon.machineId).toBe(machineId)
+    // Two records per workspace, each written after the handshake reply its socket waited for:
+    // the pairing socket's and the key link's. A's two alone say nothing about B's.
     await until(
-      async () => (await recordsOf(cluster, M, ATTACHED)).length >= 2,
+      async () => (await recordsOf(cluster, M, ATTACHED)).length >= 4,
       'both daemons are attached',
     )
-    for (const record of await recordsOf(cluster, M, ATTACHED)) {
-      expect(record.machineId).toBe(machineId)
-      expect([A, B]).toContain(record.workspaceId)
-    }
-    expect(new Set((await recordsOf(cluster, M, ATTACHED)).map((r) => r.workspaceId))).toEqual(
-      new Set([A, B]),
-    )
+    const attached = await recordsOf(cluster, M, ATTACHED)
+    for (const record of attached) expect(record.machineId).toBe(machineId)
+    expect(attached.map((record) => record.workspaceId)).toEqual([A, A, B, B])
 
     // Client frames, one malformed frame each (the warning is throttled to one a second).
     const clients = {
