@@ -60,6 +60,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const provisioning = await StoreDatabase.open(storeLocation(), null, {
         bootWorkspace: WORKSPACE,
       })
+      // A hosted start refuses an install secret in plain text; SQLite's migrations mint one so.
+      await provisioning.sealInstallSecrets()
       await provisioning.close()
       server = await startServer({
         port: 0,
