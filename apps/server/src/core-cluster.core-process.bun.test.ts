@@ -52,6 +52,11 @@ test.each([
       (await cluster.client(reader).agentProfiles.list.query()).find(({ id }) => id === profile.id)
     expect(await readProfile()).toBeUndefined()
 
+    // `/feed` answers 503 until the writer's Sync child is ready (gateway/child-pipe.ts); a
+    // client app redials, this test waits.
+    const childDeadline = AbortSignal.timeout(20_000)
+    while (!(await cluster.syncChild(0)).component.ready)
+      await delay(20, undefined, { signal: childDeadline })
     const socket = new WebSocket(liveDial(writerRoute.feedSocketUrl), {
       headers: writerRoute.clientHeaders,
     })

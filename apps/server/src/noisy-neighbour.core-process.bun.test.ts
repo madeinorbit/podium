@@ -83,6 +83,9 @@ const live = (): Rig => {
 class Flooder {
   private readonly worker = new Worker(
     new URL('./test-support/many-workspaces/flood-worker.ts', import.meta.url),
+    // A Bun worker starts with the environment the process started with. Its dials mint their
+    // connect tokens with the key the test preload set later (test-hermetic-env.ts).
+    { env: { ...process.env } as Record<string, string> },
   )
   private readonly replies: FloodReply[] = []
   private wake: (() => void) | undefined
