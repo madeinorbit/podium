@@ -37,6 +37,7 @@ import {
 import { saveConfig } from '@podium/runtime/config'
 import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
+import { SessionRegistry } from './live/relay'
 import { machineChildCommand } from './machine-child'
 import { sha256 } from './modules/machines/enrollment'
 import { TransferJournal } from './modules/server-transfer/journal'
@@ -146,6 +147,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     let server: ServerHandle
     let pg: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
     let previous: Map<string, string | undefined>
+    /** The counter is this test process's: the files the group ran before have built some. */
+    let constructedBefore = 0
     const origin = () => `http://127.0.0.1:${server.port}`
     const clientUrl = () => `ws://127.0.0.1:${server.port}/client?cap=${CAP_SYNC_HTTP_V1}`
     const headers = () => ({ ...TRPC_REQUEST_HEADERS, origin: origin() })
@@ -193,6 +196,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       if (engine === 'pg') pg = await bunPgTestDatabase()
       previous = setEnv(root, pg?.url)
       saveConfig({ mode: 'server', publicUrl: 'http://127.0.0.1:18787', updateChannel: 'dev' })
+      constructedBefore = SessionRegistry.constructed
       server = await boot()
     }, 180_000)
 
@@ -225,7 +229,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         components?: { machine?: { ready?: boolean } }
       }
       expect(version.process.liveHost).toBeNull()
-      expect(version.process.registriesConstructed).toBe(0)
+      expect(version.process.registriesConstructed - constructedBefore).toBe(0)
       expect(version.components?.machine?.ready).toBe(true)
     }, 60_000)
 
