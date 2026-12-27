@@ -76,6 +76,8 @@ describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => 
     } else delete process.env[DATABASE_URL_ENV]
     const provisioning = await StoreDatabase.open(storeLocation(), null, { bootWorkspace: EMPTY })
     for (const id of [FULL, REPAIR]) await provisioning.provisionWorkspace(id)
+    // A hosted start refuses an install secret in plain text; SQLite's migrations mint one so.
+    await provisioning.sealInstallSecrets()
     await provisioning.close()
     // The start of an empty process: hosted, no workspace loaded. For the report only.
     const startedAt = performance.now()
