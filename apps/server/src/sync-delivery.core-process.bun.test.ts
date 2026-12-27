@@ -38,9 +38,16 @@ import { liveDial } from './test-support/live-dial'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-async function until(what: string, done: () => boolean | Promise<boolean>, timeoutMs = 10_000) {
+/** Wait until `done` answers something other than false or undefined, and return that. */
+async function until<T>(
+  what: string,
+  done: () => T | false | undefined | Promise<T | false | undefined>,
+  timeoutMs = 10_000,
+): Promise<T> {
   const deadline = Date.now() + timeoutMs
-  while (!(await done())) {
+  for (;;) {
+    const value = await done()
+    if (value !== false && value !== undefined) return value
     if (Date.now() > deadline) throw new Error(`timed out after ${timeoutMs} ms: ${what}`)
     await delay(20)
   }
