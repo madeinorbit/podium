@@ -1,4 +1,5 @@
 import { defineConfig, devices } from '@playwright/test'
+import { TEST_CONNECT_ENV } from '../../test-hermetic-connect'
 import { ensureHarnessRunId } from './harness-env'
 
 const PORT = Number(process.env.PORT ?? 8799)
@@ -73,7 +74,12 @@ export default defineConfig({
       // Timeout is harness boot only (~5s to /health). 180s is generous headroom,
       // not a multi-minute build budget.
       command: 'bun browser-dist-preflight.ts && bun --conditions=@podium/source serve-harness.ts',
-      env: { ...process.env, PODIUM_UPDATE_CHANNEL: 'edge', PODIUM_E2E_RUN_ID: RUN_ID },
+      env: {
+        ...process.env,
+        ...TEST_CONNECT_ENV,
+        PODIUM_UPDATE_CHANNEL: 'edge',
+        PODIUM_E2E_RUN_ID: RUN_ID,
+      },
       url: `${ORIGIN}/health`,
       reuseExistingServer: false,
       timeout: 180_000,

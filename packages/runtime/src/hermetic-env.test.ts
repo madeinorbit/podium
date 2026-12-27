@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { delimiter, join, resolve, sep } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
-import { assertHermeticStateDir } from '../../../test-hermetic-state-guard'
 import { hermeticChildEnv } from '../../../test-hermetic-env'
-import { resolveAgentRelay } from './config'
+import { assertHermeticStateDir } from '../../../test-hermetic-state-guard'
+import { resolveAgentRelay, resolveConnectBaseUrl, resolveConnectEnabled } from './config'
 
 /**
  * Proves the hermetic test harness (test-hermetic-env.ts, wired as vitest `setupFiles`)
@@ -22,6 +22,9 @@ describe('hermetic test env', () => {
 
   it('forces operator mode — resolveAgentRelay() reads undefined from the live env', () => {
     expect(process.env.PODIUM_NO_RELAY).toBe('1')
+    // No test server registers with the real Podium Connect, and no test daemon asks it.
+    expect(resolveConnectEnabled({})).toBe(false)
+    expect(resolveConnectBaseUrl({})).toBe('https://connect.invalid')
     expect(resolveAgentRelay()).toBeUndefined()
   })
 
@@ -64,6 +67,8 @@ describe('hermetic child env', () => {
       '  sessionId: process.env.PODIUM_SESSION_ID ?? null,',
       '  port: process.env.PODIUM_PORT ?? null,',
       '  noRelay: process.env.PODIUM_NO_RELAY ?? null,',
+      '  connect: process.env.PODIUM_CONNECT ?? null,',
+      '  connectUrl: process.env.PODIUM_CONNECT_URL ?? null,',
       '  stateDir: process.env.PODIUM_STATE_DIR ?? null,',
       '  tmpDir: process.env.TMPDIR ?? null,',
       '  path: process.env.PATH ?? null,',
@@ -81,6 +86,8 @@ describe('hermetic child env', () => {
       sessionId: null,
       port: null,
       noRelay: '1',
+      connect: 'off',
+      connectUrl: 'https://connect.invalid',
       stateDir: env.PODIUM_STATE_DIR,
       tmpDir: env.TMPDIR,
       path: env.PATH,

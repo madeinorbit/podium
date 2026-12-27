@@ -98,6 +98,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { WebSocket } from 'ws'
 import { startServer } from '../apps/server/src/test-support/enrolled-server'
 import { liveDial } from '../apps/server/src/test-support/live-dial'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const BUN = process.execPath
@@ -170,7 +171,7 @@ function scrubEnv(): NodeJS.ProcessEnv {
   for (const k of Object.keys(env)) {
     if (k.startsWith('PODIUM_') && !allow.has(k)) delete env[k]
   }
-  return env
+  return Object.assign(env, TEST_CONNECT_ENV)
 }
 
 interface ProcHandle {
@@ -707,6 +708,7 @@ beforeAll(() => {
   if (savedEnv.PODIUM_LIVE_CONNECT_KEY !== undefined) {
     process.env.PODIUM_LIVE_CONNECT_KEY = savedEnv.PODIUM_LIVE_CONNECT_KEY
   }
+  Object.assign(process.env, TEST_CONNECT_ENV)
   process.env.PODIUM_STATE_DIR = stateDir
   process.env.PODIUM_INSTANCE = INSTANCE
   process.env.PODIUM_HOST = '127.0.0.1'

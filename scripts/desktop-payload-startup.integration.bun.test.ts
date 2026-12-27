@@ -25,6 +25,7 @@ import {
   type InstallationLease,
   installationStateRoots,
 } from '../packages/runtime/src/installation-lease'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const roots: string[] = []
 const children: ChildProcess[] = []
@@ -126,7 +127,7 @@ describe.skipIf(process.platform !== 'linux')(
       })
       const env = { ...process.env }
       for (const key of Object.keys(env)) if (key.startsWith('PODIUM_')) delete env[key]
-      Object.assign(env, {
+      Object.assign(env, TEST_CONNECT_ENV, {
         PODIUM_STATE_DIR: state,
         PODIUM_HOME: install,
         PODIUM_INSTANCE: 'payloadproof',

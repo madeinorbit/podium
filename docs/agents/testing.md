@@ -926,6 +926,10 @@ hermetic setup, lane exclusions, and exit-status safeguards.
   hermetic throwaway. For a live-like isolated deployment, use a named instance
   ([docs/agents/multi-instance.md](multi-instance.md)) instead of hand-rolled
   `PODIUM_PORT`/`PODIUM_STATE_DIR` overrides.
+- **Tests never reach the real Podium Connect**: `test-hermetic-connect.ts` turns it off and
+  replaces its address, in every test and its child processes. A test that builds a child
+  environment without `PODIUM_*` spreads `TEST_CONNECT_ENV` into it; a test of Connect sets both
+  variables to its own fake.
 - **CI runs the oracle: unit + typecheck + integration + e2e + multi-instance**
   [POD-295]. CI installs with `--ignore-scripts`; real PTYs use Bun.Terminal and
   Podium builds its vendored podium-host with cargo, and the abduco attach client (kept only to

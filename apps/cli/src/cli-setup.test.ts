@@ -61,6 +61,14 @@ const echoBackend = async (o: { persistence: 'systemd' | 'detached' }) => ({
   message: '',
 })
 
+/** Connect is off in tests by default (test-hermetic-connect.ts); setup is tested with it on. */
+const CONNECT = 'https://connect.test'
+beforeEach(() => {
+  vi.stubEnv('PODIUM_CONNECT', 'on')
+  vi.stubEnv('PODIUM_CONNECT_URL', CONNECT)
+})
+afterEach(() => vi.unstubAllEnvs())
+
 describe('shouldRunCliSetup (when `podium setup` launches the terminal flow)', () => {
   it('does not launch setup for a bare `podium` on an already-configured box', () => {
     expect(shouldRunCliSetup({ forceSetup: false, firstRunNeedsSetup: false, isTTY: true })).toBe(
@@ -1163,9 +1171,7 @@ describe('runCliSetup', () => {
           waitForIdentityMs: 5_000,
         })
         expect(result).toMatchObject({ ok: true })
-        expect(seen).toEqual([
-          `https://connect.podium.do/v1/installations/${identity?.installationId}/check`,
-        ])
+        expect(seen).toEqual([`${CONNECT}/v1/installations/${identity?.installationId}/check`])
       } finally {
         vi.unstubAllGlobals()
       }
@@ -1202,9 +1208,7 @@ describe('runCliSetup', () => {
         const { io } = scriptedIO([])
         const result = await realCheckReachability('https://box.ts.net', io)
         expect(result).toEqual({ ok: true, url: 'https://box.ts.net', resolvedTo: [] })
-        expect(seen).toEqual([
-          `https://connect.podium.do/v1/installations/${identity.installationId}/check`,
-        ])
+        expect(seen).toEqual([`${CONNECT}/v1/installations/${identity.installationId}/check`])
       } finally {
         vi.unstubAllGlobals()
       }
