@@ -442,8 +442,7 @@ test.each([
     // FILE QUERIES (POD-8024) through the relay. The asking process (the api one) removes forged
     // server fields and fills them from stored facts (`forMachine`); the link holder keeps them
     // and prepares nothing again, so the daemon gets exactly the prepared request.
-    // The repository row, written on the machine process: an api process answers `repos.add`
-    // with 503 until POD-8105.
+    // The repository row, written directly: `repos.add` has its own test below.
     await cluster.session(1, { op: 'addRepo', machineId, path: '/core-test' })
     await cluster.sessionRow(0, {
       op: 'seed',
@@ -757,9 +756,7 @@ test.each([
   }
 }, 120_000)
 
-// waits on POD-8105: repos.add and discovery scans answer 503 on an api-only process until
-// converted. POD-8105 un-skips this test; the test after it asserts the 503 meanwhile.
-test.skip.each([
+test.each([
   'sqlite',
   'pg',
 ] as const)('%s: checkout scans from the api reach the machine and worker process', async (engine) => {
