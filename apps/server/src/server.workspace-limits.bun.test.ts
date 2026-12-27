@@ -26,6 +26,7 @@ import { join } from 'node:path'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import WebSocket from 'ws'
 import { liveDial } from './test-support/live-dial'
+import { operatorFetch } from './test-support/many-workspaces/operator-fetch'
 import type { HoldReason, Hosted, HostRefusal, WorkspaceHost } from './workspace-host'
 
 const { startServer } = await import('./server')
@@ -301,7 +302,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     }, 60_000)
 
     it('reports the totals and limits on /operator/version and never a workspace id', async () => {
-      const response = await fetch(`${origin()}/operator/version`, {
+      // From outside the front's address: the front itself gets 404 for the operator paths.
+      const response = await operatorFetch(`${origin()}/operator/version`, {
         headers: { authorization: 'Bearer hosted-test-operator-token-with-32-characters' },
       })
       expect(response.status).toBe(200)
