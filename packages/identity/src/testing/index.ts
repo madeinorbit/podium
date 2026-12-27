@@ -12,12 +12,20 @@
  * a case changes Bob, and the other way round.
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createAuthEndpoint } from '@better-auth/core/api'
 import { runWithTransaction } from '@better-auth/core/context'
 import { createRateLimitKey } from '@better-auth/core/utils/ip'
+import { createEmailVerificationToken } from 'better-auth/api'
 import { buildIdentity } from '../core'
 import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
-import { isGeneratedIdentifier, sha256Hex, signToken, storedTokenForm } from '../secrets'
+import {
+  generatedIdentifier,
+  isGeneratedIdentifier,
+  sha256Hex,
+  signToken,
+  storedTokenForm,
+} from '../secrets'
 import { STAND_IN_EMAIL } from '../sign-in'
 import { claimPairingCode, decideCode, signInById } from '../statements'
 import {
@@ -720,6 +728,178 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect((await core.accounts.byEmail(newEmail))?.id).toBe(carol.id)
           expect(await core.accounts.isEmailVerified(carol.id)).toBe(true)
           expect(await resolved(carolSignIn)).toBe(carol.id)
+        })
+
+        // ---- the reserved domain is nobody's address ------------------------
+        // Podium keeps `@no-email.invalid` for people without an address, so a
+        // person must not get one onto an account by any route of the library.
+        const RESERVED = [
+          'nobody@no-email.invalid',
+          'Nobody@No-Email.INVALID',
+          ' nobody@no-email.invalid ',
+          generatedIdentifier(),
+        ]
+        /** What the library says to something that is no address at all. */
+        const NO_ADDRESS = 'not-an-address'
+
+        /** A cloud core with changes of address on, and a route of an extension that makes an account. */
+        const openRoutes = async () => {
+          const { libraryRoutes } = runtime.config
+          if (!libraryRoutes) throw new Error('Missing cloud library routes')
+          const built = await buildIdentity({
+            ...runtime.config,
+            libraryRoutes: {
+              ...libraryRoutes,
+              extensions: [
+                ...(libraryRoutes.extensions ?? []),
+                {
+                  id: 'change-email',
+                  init: () => ({ options: { user: { changeEmail: { enabled: true } } } }),
+                },
+                {
+                  id: 'suite-join',
+                  endpoints: {
+                    suiteJoin: createAuthEndpoint(
+                      '/suite-join',
+                      { method: 'POST' },
+                      async (ctx) => {
+                        const { email } = ctx.body as { email: string }
+                        const user = await ctx.context.internalAdapter.createUser(
+                          { name: 'Joiner', email, emailVerified: true },
+                          { method: 'suite' },
+                        )
+                        return ctx.json({ made: Boolean(user) })
+                      },
+                    ),
+                  },
+                },
+              ],
+            },
+          })
+          const post = async (path: string, body: object, caller?: IssuedSignIn) => {
+            if (!built.core.libraryHandler) throw new Error('Missing cloud library routes')
+            const response = await built.core.libraryHandler(
+              new Request(`https://api.podium.test/platform/auth${path}`, {
+                method: 'POST',
+                headers: {
+                  ...(caller ? { cookie: cookiePair(caller) } : {}),
+                  origin: 'https://app.podium.test',
+                  'content-type': 'application/json',
+                },
+                body: JSON.stringify(body),
+              }),
+              https(),
+            )
+            return {
+              status: response.status,
+              headers: [...response.headers.entries()].filter(([name]) => name !== 'date'),
+              body: await response.text(),
+            }
+          }
+          return { ...built, post }
+        }
+
+        it('sign-up refuses the reserved domain like any invalid address', async () => {
+          const { post } = await openRoutes()
+          // One of them is taken: the answer must not say so.
+          const dave = await core.accounts.create({ name: 'Dave' })
+          const daveIdentifier = ((await opened.stored('user', 'email')) as string[]).find(
+            isGeneratedIdentifier,
+          ) as string
+          expect(dave.email).toBe(null)
+          const before = await opened.stored('user', 'email')
+          const signUp = (email: string) =>
+            post('/sign-up/email', { name: 'Mallory', email, password: 'mallory password 1' })
+          const invalid = await signUp(NO_ADDRESS)
+          expect(invalid.status).toBe(400)
+          for (const email of [...RESERVED, daveIdentifier])
+            expect(await signUp(email)).toEqual(invalid)
+          expect(await opened.stored('user', 'email')).toEqual(before)
+          expect(mailbox).toEqual([])
+          // A real address that only looks similar is a person's own.
+          expect((await signUp('nobody@no-email.example')).status).toBe(200)
+        })
+
+        it('a change of address refuses the reserved domain like any invalid address', async () => {
+          const { post } = await openRoutes()
+          await core.accounts.create({ name: 'Dave' })
+          const before = (await opened.stored('user', 'email')) as string[]
+          const daveIdentifier = before.find(isGeneratedIdentifier) as string
+          const caller = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+          const change = (newEmail: string) => post('/change-email', { newEmail }, caller)
+          const invalid = await change(NO_ADDRESS)
+          expect(invalid.status).toBe(400)
+          for (const email of [...RESERVED, daveIdentifier])
+            expect(await change(email)).toEqual(invalid)
+          expect(await opened.stored('user', 'email')).toEqual(before)
+          expect(mailbox).toEqual([])
+        })
+
+        it('a change link for a reserved address changes nothing', async () => {
+          const { post } = await openRoutes()
+          const caller = issued(await signInAs('bob@example.test', BOB_PASSWORD))
+          for (const updateTo of RESERVED) {
+            const token = await createEmailVerificationToken(
+              SECRET,
+              'bob@example.test',
+              updateTo,
+              undefined,
+              { requestType: 'change-email-verification', userId: bob.id },
+            )
+            const answer = await post('/verify-email', { token }, caller)
+            expect(answer.status).toBe(400)
+            expect(JSON.parse(answer.body)).toEqual({
+              code: 'INVALID_EMAIL',
+              message: 'Invalid email',
+            })
+          }
+          expect((await core.accounts.get(bob.id))?.email).toBe('bob@example.test')
+        })
+
+        it('a provider profile with a reserved address signs nobody up', async () => {
+          const { post, runtime: routes } = await openRoutes()
+          const google = routes.library.socialProviders.find(({ id }) => id === 'google')
+          if (!google) throw new Error('Missing the Google provider')
+          // Google signed it, as far as the library knows: only the address is wrong.
+          google.idToken = { verify: async () => true }
+          await core.accounts.create({ name: 'Dave' })
+          const before = (await opened.stored('user', 'email')) as string[]
+          const methods = await opened.stored('account', 'id')
+          const daveIdentifier = before.find(isGeneratedIdentifier) as string
+          const part = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
+          const signIn = (email: string, verified = true) => {
+            const profile = {
+              sub: `google-${email}`,
+              name: 'Mallory',
+              email,
+              email_verified: verified,
+            }
+            const token = `${part({ alg: 'none' })}.${part(profile)}.`
+            return post('/sign-in/social', { provider: 'google', idToken: { token } })
+          }
+          // The answer to an address the provider does not vouch for.
+          const unproved = await signIn('mallory@example.test', false)
+          expect(unproved.status).toBe(401)
+          for (const email of [...RESERVED, daveIdentifier])
+            expect(await signIn(email)).toEqual(unproved)
+          expect(await opened.stored('user', 'email')).toEqual(before)
+          expect(await opened.stored('account', 'id')).toEqual(methods)
+          expect((await signIn('mallory@example.test')).status).toBe(200)
+        })
+
+        it('a route of an extension cannot make an account with a reserved address', async () => {
+          const { post } = await openRoutes()
+          const before = await opened.stored('user', 'email')
+          for (const email of RESERVED) {
+            const answer = await post('/suite-join', { email })
+            expect(answer.status).toBe(400)
+            expect(JSON.parse(answer.body)).toEqual({
+              code: 'INVALID_EMAIL',
+              message: 'Invalid email',
+            })
+          }
+          expect(await opened.stored('user', 'email')).toEqual(before)
+          expect((await post('/suite-join', { email: 'joiner@example.test' })).status).toBe(200)
         })
       }
 

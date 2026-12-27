@@ -8,7 +8,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createAuthMiddleware } from '@better-auth/core/api'
 import { runWithAdapter } from '@better-auth/core/context'
-import { APIError } from '@better-auth/core/error'
+import { APIError, BASE_ERROR_CODES } from '@better-auth/core/error'
 import { drizzleAdapter } from '@better-auth/drizzle-adapter'
 import type { BetterAuthOptions } from 'better-auth'
 import { betterAuth } from 'better-auth/minimal'
@@ -20,7 +20,7 @@ import { accountMailLink } from './mail-links'
 import { retireSessionCookie } from './retired-cookies'
 import { pgIdentityTables } from './schema/pg'
 import { sqliteIdentityTables } from './schema/sqlite'
-import { normaliseEmail, signToken } from './secrets'
+import { inGeneratedDomain, normaliseEmail, signToken } from './secrets'
 import { signInBudget } from './sign-in'
 import {
   accountForAuthentication,
@@ -55,6 +55,22 @@ const DISABLED_LIBRARY_PATHS = [
   '/revoke-sessions',
   '/revoke-other-sessions',
 ]
+
+/** The library routes where a person types an address for their account, and the field they type it in. */
+const TYPED_ADDRESS: Readonly<Record<string, string>> = {
+  '/sign-up/email': 'email',
+  '/change-email': 'newEmail',
+}
+
+/**
+ * Refuses an account write that carries an address in the reserved domain. Every route of the
+ * library, an extension's too, writes accounts through the user hooks, inside an endpoint. The
+ * package's own calls run outside one, and only they may write a generated identifier.
+ */
+function refuseReservedAddress(account: { email?: unknown }, endpoint: unknown): void {
+  if (endpoint && typeof account.email === 'string' && inGeneratedDomain(account.email))
+    throw APIError.from('BAD_REQUEST', BASE_ERROR_CODES.INVALID_EMAIL)
+}
 
 type Auth = ReturnType<typeof betterAuth>
 type AuthContext = Awaited<Auth['$context']>
@@ -401,6 +417,13 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
       // Only a credential refusal costs a guess; validation errors and 429s do not.
       hooks: {
         before: createAuthMiddleware(async (ctx) => {
+          // These routes look the address up before they write, so the hooks below
+          // would answer too late and tell a taken address from a free one. Blank
+          // the field: the library then gives its own answer to an invalid address.
+          const field = TYPED_ADDRESS[ctx.path ?? '']
+          const typed = field && ctx.body?.[field]
+          if (field && typeof typed === 'string' && inGeneratedDomain(typed))
+            return { context: { body: { ...ctx.body, [field]: '' } } }
           const attempt = browserAttempt(ctx.path, ctx.body?.email, ctx.headers)
           if (!attempt) return
           const { budget, identifier, source } = attempt
@@ -538,11 +561,15 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           },
         },
         user: {
+          create: {
+            before: async (account, context) => refuseReservedAddress(account, context),
+          },
           update: {
             // The link of an email change was mailed to the new address. Opened
             // under the sign-in of the account that asked, it proves that address,
             // as an ordinary verification link does; the library keeps the old flag.
             before: async (update, context) => {
+              refuseReservedAddress(update, context)
               if (context?.path !== '/verify-email' || typeof update.email !== 'string') return
               if (context.context.session) return { data: { emailVerified: true } }
             },
@@ -601,6 +628,8 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
         provider.getUserInfo = async (input) => {
           const profile = await getUserInfo(input)
           if (profile?.user.emailVerified !== true) return null
+          // Nobody can prove a reserved address; stop before it can match an account.
+          if (profile.user.email && inGeneratedDomain(profile.user.email)) return null
           // Only the provider's verified assertion can reclaim a pre-registration.
           // Keep the account and its data; revoke the unproved password and all
           // existing sessions before marking its address verified and linking.

@@ -974,7 +974,7 @@ no-email-<32 lowercase hexadecimal characters>@no-email.invalid
 
 - The 32 characters are 16 random bytes. Nothing is derived from the member id or from any other fact.
 - `.invalid` is a reserved top-level domain, so the value can never be a deliverable address and can never collide with a real one.
-- The package exports `isGeneratedIdentifier(value)`. `Account.email` is null for such an account. The value is never shown, never sent in any response, never mailed, never written to `users.email`, and never accepted as input: an address that ends in `@no-email.invalid` is refused in sign-in, in an invitation and in `accounts.setEmail`.
+- The package exports `isGeneratedIdentifier(value)`. `Account.email` is null for such an account. The value is never shown, never sent in any response, never mailed, never written to `users.email`, and never accepted as input: an address that ends in `@no-email.invalid` is refused in sign-in, in an invitation, in `accounts.create` and `accounts.setEmail`, and on every route of the library (sign-up, a change of address, a provider's profile, an extension's own routes).
 - `accounts.setEmail` replaces a generated identifier with a real address. The reverse is not possible.
 
 The spike used `sole-<UUID>@…`; the name changes because a team can hold one such account too (below).
