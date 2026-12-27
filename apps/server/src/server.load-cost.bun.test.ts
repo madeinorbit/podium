@@ -292,6 +292,14 @@ describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => 
     }
     // One warm-up load and drop: what a first load starts once per process is not a leak.
     await cycle(ids[0]!)
+    // The provisioning above signalled workspaces this process holds none of: the one receive
+    // window they share closes a second after it opened, and is no start size.
+    const windows = 'apps/server/src/store/workspace-wake-up.ts WakeUpHub.receiveWindows'
+    const windowsClosedBy = Date.now() + 10_000
+    while (sizesOf()[windows] !== 0) {
+      if (Date.now() > windowsClosedBy) throw new Error('the receive window stayed open')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
     const start = sizesOf()
     const started = performance.now()
     for (const id of ids.slice(1)) await cycle(id)
