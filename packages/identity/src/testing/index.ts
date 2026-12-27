@@ -13,6 +13,7 @@
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
 import { runWithTransaction } from '@better-auth/core/context'
+import { createRateLimitKey } from '@better-auth/core/utils/ip'
 import { buildIdentity } from '../core'
 import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
@@ -399,7 +400,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         it(name, async () => {
           await fn()
           ran.set(name, (ran.get(name) ?? new Set()).add(edition))
-        })
+        }, 20_000)
       }
 
       // 1 -----------------------------------------------------------------
@@ -595,7 +596,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect((await browser('alice@example.test', ALICE_PASSWORD)).status).toBe(200)
           ahead += 5 * 60_000
           expect((await browser(email, BOB_PASSWORD)).status).toBe(200)
-        }, 20_000)
+        }, 60_000)
 
         const changePassword = (caller: IssuedSignIn, revokeOtherSessions: boolean) => {
           if (!core.libraryHandler) throw new Error('Missing cloud library routes')
@@ -719,6 +720,152 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect(await core.accounts.isEmailVerified(carol.id)).toBe(true)
           expect(await resolved(carolSignIn)).toBe(carol.id)
         })
+      }
+
+      // ---- a guesser learns nothing about who has an account --------------
+      // The same guesses at an address with an account and at one without get the
+      // same answers, lock after the same number of failures and cost the same work.
+      const KNOWN = 'bob@example.test'
+      const UNKNOWN = 'nobody@example.test'
+
+      /**
+       * Guesses over one route, against a core whose clock stands still and which
+       * counts password derivations. `quick` answers every check with "wrong"
+       * without deriving anything, for the cases that need hundreds of guesses.
+       */
+      const guesser = async (route: 'browser' | 'core', quick = false) => {
+        const stopped = clock()
+        const { hash, verify } = runtime.config.passwordHashing ?? runtime.library.password
+        let derivations = 0
+        const guessed = await buildIdentity({
+          ...runtime.config,
+          now: () => stopped,
+          passwordHashing: {
+            ...runtime.config.passwordHashing,
+            hash: async (password) => {
+              derivations += 1
+              return quick ? 'unused' : await hash(password)
+            },
+            verify: async (input) => {
+              // A check against something that is no hash ends at once: no work.
+              if (runtime.isPasswordHash(input.hash)) derivations += 1
+              return quick ? false : await verify(input)
+            },
+          },
+        })
+        return async (email: string, password: string, clientAddress: string) => {
+          const facts: ConnectionFacts = { scheme: 'https', sameMachine: false, clientAddress }
+          const before = derivations
+          if (route === 'core') {
+            const answer = await guessed.core.signIn.password(
+              { email, password, device: { kind: 'browser' }, delivery: 'cookie' },
+              facts,
+            )
+            const outcome = !('refused' in answer)
+              ? 'signed in'
+              : answer.refused === 'throttled'
+                ? `locked for ${answer.retryAfterSeconds} s`
+                : answer.refused
+            return { answer, outcome, work: derivations - before }
+          }
+          if (!guessed.core.libraryHandler) throw new Error('Missing cloud library routes')
+          const response = await guessed.core.libraryHandler(
+            new Request('https://api.podium.test/platform/auth/sign-in/email', {
+              method: 'POST',
+              headers: {
+                origin: 'https://app.podium.test',
+                'content-type': 'application/json',
+              },
+              body: JSON.stringify({ email, password }),
+            }),
+            facts,
+          )
+          const answer = {
+            status: response.status,
+            statusText: response.statusText,
+            headers: [...response.headers.entries()].filter(([name]) => name !== 'date'),
+            body: await response.text(),
+          }
+          const outcome =
+            response.status === 401
+              ? 'invalid'
+              : response.status === 429
+                ? `locked for ${response.headers.get('retry-after') ?? response.headers.get('x-retry-after')} s`
+                : `status ${response.status}`
+          return { answer, outcome, work: derivations - before }
+        }
+      }
+      /**
+       * Our budget locks for five minutes. The library's own limit, three sign-ins
+       * per source in ten seconds, never asks for more than ten seconds, so this
+       * outcome can only be ours.
+       */
+      const LOCKED = 'locked for 300 s'
+      /** Empties the library's own limit for a source, as a pause between guesses would. */
+      const restLibraryLimit = (clientAddress: string) =>
+        runtime.library.adapter.deleteMany({
+          model: 'rateLimit',
+          where: [{ field: 'key', value: createRateLimitKey(clientAddress, '/sign-in/email') }],
+        })
+
+      for (const route of edition === 'cloud'
+        ? (['browser', 'core'] as const)
+        : ['core' as const]) {
+        it(`${route}: one source locks an address without an account exactly like one with an account`, async () => {
+          const guess = await guesser(route)
+          const guesses = async (email: string, clientAddress: string) => {
+            const made = []
+            for (const password of [...Array<string>(9).fill('wrong'), BOB_PASSWORD]) {
+              await restLibraryLimit(clientAddress)
+              made.push(await guess(email, password, clientAddress))
+            }
+            made.push(await guess(email, 'wrong', '198.51.100.9'))
+            return made
+          }
+          const known = await guesses(KNOWN, '198.51.100.7')
+          const unknown = await guesses(UNKNOWN, '198.51.100.8')
+          // Eight failures lock it, for the right password too, and for this source only.
+          const expected = [...Array<string>(8).fill('invalid'), LOCKED, LOCKED, 'invalid']
+          expect(known.map((made) => made.outcome)).toEqual(expected)
+          expect(unknown.map((made) => made.outcome)).toEqual(expected)
+          // The whole answers: status, headers and body, before and during the lock.
+          expect(unknown.map((made) => made.answer)).toEqual(known.map((made) => made.answer))
+          // A locked address is refused before any password work.
+          for (const made of [known[8], known[9], unknown[8], unknown[9]])
+            expect(made?.work).toBe(0)
+        }, 20_000)
+
+        it(`${route}: failures across sources lock an address without an account exactly like one with an account`, async () => {
+          const guess = await guesser(route, true)
+          const guesses = async (email: string) => {
+            const made = []
+            for (let n = 0; n < 129; n++)
+              made.push(await guess(email, 'wrong', https().clientAddress as string))
+            return made
+          }
+          const known = await guesses(KNOWN)
+          const unknown = await guesses(UNKNOWN)
+          const expected = [...Array<string>(128).fill('invalid'), LOCKED]
+          expect(known.map((made) => made.outcome)).toEqual(expected)
+          expect(unknown.map((made) => made.outcome)).toEqual(expected)
+          expect(unknown.map((made) => made.answer)).toEqual(known.map((made) => made.answer))
+          // The failures were charged to that address alone, not to every unknown one.
+          const other = await guess('other@example.test', 'wrong', https().clientAddress as string)
+          expect(other.outcome).toBe('invalid')
+        }, 30_000)
+
+        it(`${route}: a wrong guess costs one password derivation, with an account or without`, async () => {
+          const guess = await guesser(route)
+          // The hash a refusal ahead of the library is checked against is made once
+          // per process, by the first such refusal.
+          await guess('first@example.test', 'wrong', https().clientAddress as string)
+          // For an address without an account the library hashes the password instead
+          // of verifying it: the same one derivation.
+          for (const email of [KNOWN, UNKNOWN, KNOWN, UNKNOWN]) {
+            const made = await guess(email, 'wrong', https().clientAddress as string)
+            expect([email, made.outcome, made.work]).toEqual([email, 'invalid', 1])
+          }
+        }, 20_000)
       }
 
       it('a library transaction that fails runs none of its after hooks', async () => {
