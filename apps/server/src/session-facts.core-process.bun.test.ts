@@ -126,7 +126,9 @@ test.each([
     })
     const api = cluster.route(0),
       machine = cluster.route(1)
-    await expect(openFeedClient(api.clientSocketUrl, api.clientHeaders)).rejects.toThrow('404')
+    // An api process serves no live socket: on the bare path it answers an app that never asked
+    // the live directory that it must update (live-directory/bare-path.ts).
+    await expect(openFeedClient(api.clientSocketUrl, api.clientHeaders)).rejects.toThrow('426')
     const client = await openFeedClient(machine.clientSocketUrl, machine.clientHeaders)
     client.socket.send(
       JSON.stringify({ type: 'draftEdit', sessionId, baseRev: 0, text: 'durable typing' }),
