@@ -26,7 +26,11 @@ test.each([
   // A short poll, so the poll's healing of a dropped wake-up fits the test.
   // The writer relays `/feed` to its Sync child, as a self-hosted server does (POD-7769: no
   // process that writes serves saved data itself).
-  const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 250, syncChild: { 0: true } })
+  const cluster = await startCoreTestCluster(engine, {
+    selfHosted: true,
+    wakeUpPollMs: 250,
+    syncChild: { 0: true },
+  })
   try {
     const reader = cluster.size - 1
     const writerRoute = cluster.route(0)
