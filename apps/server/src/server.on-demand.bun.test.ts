@@ -599,7 +599,9 @@ for (const engine of ['sqlite', 'pg'] as const) {
         } finally {
           detach()
         }
-        expect(writes).toEqual([])
+        // One write in all: the pairing code tried is counted against the limit every process
+        // shares (pairing-admission.ts). The machine keys and the client app write nothing.
+        expect(writes).toEqual([expect.stringMatching(/^insert into "counted_limits" /i)])
         for (const refusal of refusals) {
           if (refusal.body !== undefined)
             console.log(`REFUSED_UPGRADE ${refusal.code} ${refusal.body}`)
