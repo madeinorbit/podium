@@ -45,7 +45,7 @@ import { REAL_AGENT_CLIS } from './agent-smoke-reporter'
 import { QUARANTINE } from './browser-quarantine'
 import { CLIENT_DIST_DIRS } from './build-clients'
 import { assertBunToolchain } from './bun-toolchain'
-import { HEAVY_LANES, ORACLE_LANES } from './oracle'
+import { CI_MATRIX_LANES, HEAVY_LANES, ORACLE_LANES } from './oracle'
 import {
   inspectProofContract,
   PROOF_CHECKS,
@@ -1901,13 +1901,17 @@ describe('test lane configuration', () => {
     }
 
     // CI runs the heavy lanes as a matrix; the light ones (typecheck, unit) already
-    // have their own jobs. Together they must cover the oracle exactly — no lane
-    // may exist in the runner but be absent from CI.
+    // have their own jobs. Together they must cover the oracle exactly, but for the
+    // lanes named here: no other lane may exist in the runner and be absent from CI.
+    expect(HEAVY_LANES.filter((name) => !CI_MATRIX_LANES.includes(name))).toEqual(['bun'])
     const ci = readFileSync(new URL('../.github/workflows/ci.yml', import.meta.url), 'utf8')
     const matrix = ci.match(/lane: \[([^\]]+)\]/)?.[1]
     expect(matrix, 'ci.yml has no oracle lane matrix').toBeDefined()
     const ciLanes = (matrix ?? '').split(',').map((s) => s.trim())
-    expect(ciLanes.sort()).toEqual([...HEAVY_LANES].sort())
+    expect(ciLanes.sort()).toEqual([...CI_MATRIX_LANES].sort())
+
+    // The Bun group (POD-9249) has no other runner: out of the oracle, its files fail unseen.
+    expect(ORACLE_LANES.map((lane) => lane.script)).toContain('test:bun')
 
     // The oracle job must never swallow its own red (POD-744's lesson: a bundled
     // continue-on-error made the boundary guardrail decorative for weeks).

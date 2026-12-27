@@ -93,7 +93,7 @@ relay.e2e 9921, multi-machine 9922 — so two at once on one machine collide) an
 status. Lane membership lives in `ORACLE_LANES` there; `scripts/test-configuration.test.ts`
 pins it against the CI matrix and the package.json scripts, so a lane cannot silently
 fall out of CI. Typecheck and unit have their own CI jobs; the `oracle` matrix job runs
-the three heavy lanes.
+the heavy lanes except the Bun group (`test:bun`), which only `bun run oracle` runs (POD-9249).
 
 ### 2.2 Where the oracle blocks (POD-295)
 

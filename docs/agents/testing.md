@@ -481,14 +481,14 @@ the leg holds more files (POD-6981 replaces the slice's DDL with the migrated te
 | `bun run test:browser -- --suite <stem>` | Named `tests/e2e/browser/<stem>.browser.e2e.ts` via `tests/e2e/playwright.config.ts` | Full browser command/CI project matrix | Only when the requested behavior requires a real browser interaction; scope to the changed surface |
 | `bun run test:browser` | Every `tests/e2e/browser/*.browser.e2e.ts`, across requested Playwright projects | CI browser matrix (non-blocking) | Scheduled browser census or explicit full-browser request; never normal agent validation |
 | `bun run test:chat-scroll` | `scripts/chat-scroll-check.ts`: a fixed subset of the chat scroll recording harness (`apps/web/harness/chat-scroll-recording.ts`), one run each: Chromium desktop at 5000 rows (up-loaded, up-paging-fast, read-while-streaming, send-while-up, font-swap, hide-show) and 300 rows (up-loaded, up-paging-fast), Chromium Pixel (fling, width-change, return-to-tail), WebKit iPhone (send-while-up, width-change, font-swap, up-paging-normal, up-paging-log150, up-paging-fast-composer, return-to-tail). Fails on a limit in `apps/web/harness/chat-scroll-thresholds.ts` (reader movement, lost rows, blank rows at rest, writes during input, frame cost as a ratio to 300 rows, long frames); a limit listed as known open there, with its filed issue (`KNOWN_OPEN`), is printed as KNOWN OPEN and does not fail the run | No parent command; not in the lean gate | **Required** for any change to `packages/client-core/src/react/use-dom-transcript-scroll.ts`, `apps/web/src/features/chat/TranscriptWindow.tsx`, `use-transcript-scroll.ts`, `conversation-presentation.ts` (window and paging), `TranscriptFeed.tsx` (scroller, row keys), `Minimap.tsx`, or the transcript layout rules in `apps/web/src/styles.css`. Runs only on an agents VM (`remote-lane <vm> <issue> run bun run test:chat-scroll`), about 7 minutes on a 16-CPU agents VM (340 s of recording in ten runs before return-to-tail (Pixel, WebKit) and WebKit up-paging-normal joined, 2026-12-18, plus about 25 s of build); it uses the VM's Chromium and WebKit library caches (see `apps/web/harness/chat-scroll-recording.md`) |
-| `bun run test:bun` | `apps/daemon/test/**`, `packages/runtime/test/sqlite.bun.test.ts`, `scripts/lifecycle.integration.bun.test.ts`, `scripts/server-owned-janitor.integration.bun.test.ts` | No parent command | Bun-runner, compiled-daemon, worker isolation, or lifecycle changes — including the server's own janitor thread, which needs Bun's runner because a real `worker_threads` spawn inside a vitest fork crashes it |
+| `bun run test:bun` | The files the `test:bun` line in `package.json` names, all under Bun's own runner: `apps/daemon/test/**`, `packages/runtime/test/sqlite.bun.test.ts`, `scripts/lifecycle.integration.bun.test.ts` and every `apps/server/src/**/*.bun.test.ts` (the [Core process files](#shared-postgres-core-processes), hosted and self-hosted server starts, the Sync child and worker threads). `scripts/test-configuration.test.ts` fails when a server file is missing from the line. Bun test files elsewhere are not in it | `oracle`; not in CI. CI's `store-pg` job runs four of its files | Bun-runner, compiled-daemon, worker isolation or lifecycle changes, and server behavior that spans processes. Name the affected files with `test:file`; the whole group takes 110 minutes (888 tests, 6,612 s one file after another on a 16-CPU agents VM, 2026-12-27) and needs Postgres in Docker and Playwright's Chromium |
 | `bun run test:smoke:agents` | Real-agent files selected by `vitest.agent-smoke.config.ts` and `vitest.smoke-requirements.ts` | No parent; deliberately excluded from oracle | Only on explicit human request after changing real CLI adapters; spends credentials/quota |
 | `bun run test:rearch` | Runs the `audit:rearch` baseline check, then exact file `scripts/rearch-audit.test.ts` via `scripts/vitest.rearch.config.ts` | No default/package parent | Only rewrite migration/audit implementation or baseline changes; never ordinary product work |
 | `bun run test:perf:frontend` | Frontend large-state benchmark in `apps/web/vitest.frontend-perf.config.ts` | CI unit job | Large-state rendering/projection work or scheduled performance monitoring |
 | `bun run test:perf:sync` | Sync scaling benchmark in `packages/sync/vitest.perf.config.ts` | No parent command | Explicit sync scaling investigation on a bounded/dedicated host; deliberately quadratic |
 | `bun run test:live:s3` | `packages/blob-store/src/s3.live.test.ts` via `packages/blob-store/vitest.live.config.ts`: the blob store contract against a real S3-compatible bucket | No parent; `*.live.test.ts` is excluded from every unit lane | Only with a scratch bucket's `PODIUM_FILE_STORAGE_*` credentials in the environment, after changing the S3 adapter; fails rather than skips without them |
 | `bun run perf:typing` | `tests/e2e/typing-latency-bench.ts` against a live environment | No parent command | Typing/terminal latency work only |
-| `bun run oracle` | Sequential full `test:full`, `test:integration`, `test:e2e`, `test:multi-instance` from `scripts/oracle.ts` | No parent command | Rewrite phase boundary, release candidate, or explicit request; never a normal merge gate |
+| `bun run oracle` | Sequential `typecheck`, full `test:full`, `test:integration`, `test:e2e`, `test:multi-instance`, `test:bun` from `scripts/oracle.ts` | No parent command | Rewrite phase boundary, release candidate, or explicit request; never a normal merge gate |
 
 Files named `*.bench.test.ts` are excluded from generic package-owned and root node-unit
 collection. A dedicated project may explicitly re-add a bounded guard such as the server's
@@ -930,16 +930,18 @@ hermetic setup, lane exclusions, and exit-status safeguards.
   replaces its address, in every test and its child processes. A test that builds a child
   environment without `PODIUM_*` spreads `TEST_CONNECT_ENV` into it; a test of Connect sets both
   variables to its own fake.
-- **CI runs the oracle: unit + typecheck + integration + e2e + multi-instance**
-  [POD-295]. CI installs with `--ignore-scripts`; real PTYs use Bun.Terminal and
+- **CI runs the oracle without its Bun group: unit + typecheck + integration + e2e +
+  multi-instance** [POD-295]. CI installs with `--ignore-scripts`; real PTYs use Bun.Terminal and
   Podium builds its vendored podium-host with cargo, and the abduco attach client (kept only to
   adopt older sessions) with cc, on first use. Agent-smoke is NEVER in CI
   (it bills real LLM quota) and
   runs only on explicit request.
 - **The oracle is the rewrite's behavioral contract** [POD-295]: `bun run oracle`
-  runs all five lanes locally in one command (sequentially — the heavy lanes bind
+  runs all six lanes locally in one command (sequentially — the heavy lanes bind
   fixed ports). The lane set lives in `scripts/oracle.ts`; a drift guard in
   `scripts/test-configuration.test.ts` pins it against the CI matrix and the
-  package.json scripts, so a lane cannot fall out of CI silently. It is reserved for
+  package.json scripts, so a lane cannot fall out of CI silently. The Bun group
+  (`test:bun`) is the one lane CI does not run, so only the oracle runs all of it
+  (POD-9249). The oracle is reserved for
   rewrite phase boundaries, release validation or explicit requests. Taking a merge lock
   does not require the oracle; choose the default or focused checks by the triggers above.
