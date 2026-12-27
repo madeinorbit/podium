@@ -118,16 +118,31 @@ const sharedSetupFiles = sharedVitestConfig.test.setupFiles.map((file) =>
   fileURLToPath(new URL(file, repoRoot)),
 )
 
-const smokeTestFiles = (dir: string, prefix = ''): string[] =>
+const filesNamed = (pattern: RegExp, dir: string, prefix = ''): string[] =>
   readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     const relative = prefix ? `${prefix}/${entry.name}` : entry.name
     if (entry.isDirectory()) {
       if (['.git', '.worktrees', '.claude', 'node_modules'].includes(entry.name)) return []
       // Directory names are filesystem paths; URL parsing treats # and ? as delimiters.
-      return smokeTestFiles(join(dir, entry.name), relative)
+      return filesNamed(pattern, join(dir, entry.name), relative)
     }
-    return /\.smoke\.test\.(?:ts|tsx)$/.test(entry.name) ? [relative] : []
+    return pattern.test(entry.name) ? [relative] : []
   })
+const smokeTestFiles = (dir: string): string[] => filesNamed(/\.smoke\.test\.(?:ts|tsx)$/, dir)
+
+/**
+ * Bun test files that no command runs, each with its row under "Bun test files run by hand"
+ * in docs/agents/testing.md. Only a file that cannot run on a Linux VM without a person's
+ * preparation belongs here; every other one goes into a package.json test script.
+ */
+const MANUAL_BUN_TESTS = [
+  // Needs Windows (ConPTY, named pipes); every case skips elsewhere.
+  'packages/pty/test/host-windows.bun.test.ts',
+  // Needs a desktop build (Rust, WebKitGTK, Xvfb) and a 0.2.0 checkout.
+  'scripts/native-client-registration.integration.bun.test.ts',
+  // Runs a real Claude session: it bills a model and copies the account's login.
+  'tests/e2e/picture-catchup.browser.bun.test.ts',
+]
 interface WorkspacePackage {
   name: string
   /** repo-relative, e.g. `apps/web` */
@@ -396,10 +411,9 @@ describe('test lane configuration', () => {
     const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
       scripts: Record<string, string>
     }
-    // A real worker needs Bun's runner. Count only exact paths owned by its
-    // parent lane, never every excluded *.bun.test.ts by suffix alone.
     const bunPaths = new Set(pkg.scripts['test:bun']!.split(/\s+/))
     const owned = new Set([
+      // A real worker needs Bun's runner; every Bun file's lane is checked below.
       ...files.filter((file) => file.endsWith('.bun.test.ts') && bunPaths.has(file)),
       ...manifest.shards.flatMap((shard) => shard.testFiles),
       ...(config(integrationConfig).test?.include ?? []),
@@ -407,6 +421,56 @@ describe('test lane configuration', () => {
     expect(files.filter((file) => !owned.has(file)).sort(), 'server tests without a lane').toEqual(
       [],
     )
+  })
+
+  it('gives every Bun test file a command that runs it, or a manual entry [POD-9251]', () => {
+    // Vitest never collects `*.bun.test.ts`, so a file no script names runs nowhere, and
+    // nothing says so: about twenty had gone unrun for up to months.
+    const root = fileURLToPath(repoRoot)
+    const files = filesNamed(/\.bun\.test\.[cm]?[jt]sx?$/, root)
+    const packages = [
+      { dir: '.', scripts: JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).scripts },
+      ...workspacePackageDirs(root),
+    ] as { dir: string; scripts: Record<string, string> }[]
+    const commands = packages.flatMap(({ dir, scripts }) =>
+      Object.entries(scripts)
+        .filter(([name]) => name.startsWith('test'))
+        .map(([, script]) => ({
+          bunTest: /\bbun test\b/.test(script),
+          // `test-file.ts` takes root-relative paths from a package script too.
+          paths: script
+            .split(/[\s"']+/)
+            .filter((word) => word.includes('/'))
+            .flatMap((word) => [join(dir, word), join(word)]),
+        })),
+    )
+    // `bun test` also takes a directory (apps/daemon/test).
+    const runs = (file: string) =>
+      commands.some(({ bunTest, paths }) =>
+        paths.some((path) => file === path || (bunTest && file.startsWith(`${path}/`))),
+      )
+    expect(
+      files.filter((file) => !runs(file) && !MANUAL_BUN_TESTS.includes(file)),
+      'Bun tests no command runs: name them in a package.json test script (docs/agents/testing.md)',
+    ).toEqual([])
+    expect(
+      MANUAL_BUN_TESTS.filter((file) => runs(file) || !files.includes(file)),
+      'manual Bun tests that are gone or have a command',
+    ).toEqual([])
+    const guide = readFileSync(join(root, 'docs/agents/testing.md'), 'utf8')
+    for (const file of MANUAL_BUN_TESTS)
+      expect(guide, `${file} is not explained in testing.md`).toContain(file)
+    // The opposite mistake: a script that names a Bun test which does not exist.
+    expect(
+      packages.flatMap(({ dir, scripts }) =>
+        Object.entries(scripts)
+          .filter(([name]) => name.startsWith('test'))
+          .flatMap(([, script]) => script.split(/[\s"']+/))
+          .filter((word) => word.endsWith('.bun.test.ts'))
+          .filter((word) => !existsSync(join(root, dir, word)) && !existsSync(join(root, word))),
+      ),
+      'scripts that name a missing Bun test',
+    ).toEqual([])
   })
 
   it('keeps the generated server shard roster and Turbo inputs current [POD-7559]', () => {
@@ -656,10 +720,6 @@ describe('test lane configuration', () => {
     expect(pkg.scripts.test).not.toContain('test:integration')
     expect(pkg.scripts.test).not.toContain('test:smoke:agents')
     expect(pkg.scripts['test:integration']).toContain('test:acceptance')
-    expect(pkg.scripts['test:acceptance:process']).toContain(
-      'loop-split-process.acceptance.bun.test.ts',
-    )
-    expect(pkg.scripts['test:acceptance:process']).toContain('bun scripts/test-heavy.ts --')
     for (const name of ['test:changed', 'test:related', 'test:bun:unit']) {
       expect(pkg.scripts[name], `${name} bypasses focused admission`).toContain(
         'validation-admission.ts focused',

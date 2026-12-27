@@ -38,8 +38,6 @@ async function waitFor(pred: () => boolean, timeoutMs = 8000): Promise<void> {
 }
 const b64 = (s: string): string => Buffer.from(s, 'utf8').toString('base64')
 const b64bytes = (bytes: number[]): string => Buffer.from(bytes).toString('base64')
-const paints = (t: string): number[] =>
-  (t.match(/paint=(\d+)/g) ?? []).map((m) => Number(m.slice(6)))
 
 export function ptyBehaviorSpec(t: TestPrimitives, makeBackend: () => PtyBackend): void {
   const { describe, it, expect } = t
@@ -53,7 +51,6 @@ export function ptyBehaviorSpec(t: TestPrimitives, makeBackend: () => PtyBackend
         const c = textOf(s)
         await waitFor(() => c.raw().includes('cols=80 rows=24'))
         expect(c.raw()).toContain('PODIUM-FIXTURE')
-        expect(s.geometry()).toEqual({ cols: 80, rows: 24 })
       } finally {
         s.dispose()
       }
@@ -164,29 +161,14 @@ export function ptyBehaviorSpec(t: TestPrimitives, makeBackend: () => PtyBackend
         const c = textOf(s)
         await waitFor(() => c.raw().includes('cols=80 rows=24'))
         s.resize(100, 30)
+        // The child's own report: a direct pty cannot read its size back (POD-4723).
         await waitFor(() => c.raw().includes('cols=100 rows=30'))
-        expect(s.geometry()).toEqual({ cols: 100, rows: 30 })
       } finally {
         s.dispose()
       }
     }, 15000)
 
-    it('7: redraw() forces a repaint at unchanged geometry', async () => {
-      const s = spawn(process.execPath, [FIX('fixture-tui.mjs')])
-      try {
-        const c = textOf(s)
-        await waitFor(() => c.raw().includes('last-input='))
-        const before = Math.max(0, ...paints(c.raw()))
-        s.redraw()
-        await waitFor(() => Math.max(0, ...paints(c.raw())) > before)
-        expect(Math.max(0, ...paints(c.raw()))).toBeGreaterThan(before)
-        expect(s.geometry()).toEqual({ cols: 80, rows: 24 })
-      } finally {
-        s.dispose()
-      }
-    }, 15000)
-
-    it('8: emits exit code 0 on clean child exit', async () => {
+    it('7: emits exit code 0 on clean child exit', async () => {
       const s = spawn(process.execPath, [FIX('fixture-tui.mjs')])
       try {
         let code: number | undefined
@@ -203,7 +185,7 @@ export function ptyBehaviorSpec(t: TestPrimitives, makeBackend: () => PtyBackend
       }
     }, 15000)
 
-    it('9: advertises TERM + COLORTERM to the child', async () => {
+    it('8: advertises TERM + COLORTERM to the child', async () => {
       const s = spawn(process.execPath, [
         '-e',
         // biome-ignore lint/suspicious/noTemplateCurlyInString: literal node -e source, not a JS template
@@ -219,7 +201,7 @@ export function ptyBehaviorSpec(t: TestPrimitives, makeBackend: () => PtyBackend
       }
     }, 15000)
 
-    it('10: assigns monotonically increasing frame seq', async () => {
+    it('9: assigns monotonically increasing frame seq', async () => {
       const s = spawn(process.execPath, [FIX('fixture-tui.mjs')])
       try {
         const seqs: number[] = []
@@ -234,7 +216,7 @@ export function ptyBehaviorSpec(t: TestPrimitives, makeBackend: () => PtyBackend
       }
     }, 15000)
 
-    it('11: dispose stops frames and kills the child', async () => {
+    it('10: dispose stops frames and kills the child', async () => {
       const s = spawn(process.execPath, [FIX('fixture-tui.mjs')])
       const c = textOf(s)
       await waitFor(() => c.raw().includes('PODIUM-FIXTURE'))

@@ -1,14 +1,14 @@
 /**
  * Where a source-checkout daemon keeps its podium-host build when it runs
- * under a temporary HOME, as the daemon integration and e2e tests do. Runs under
- * Bun on purpose: the daemon runs under Bun, and Bun's `os.userInfo().homedir`
+ * under a temporary HOME, as the daemon integration and e2e tests do. Every lane runs
+ * this under Bun, as the daemon does, and that matters: Bun's `os.userInfo().homedir`
  * answers from `$HOME`, which is what sent the build into the temporary home.
  */
-import { afterEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { passwdHome, sourceRustHostCacheDir } from './host-bin'
+import { afterEach, describe, expect, test } from 'vitest'
+import { passwdHome, sourceRustHostCacheDir } from './host-bin.js'
 
 const saved = {
   HOME: process.env.HOME,

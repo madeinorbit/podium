@@ -415,7 +415,7 @@ recorded here (phase agents append rows).
 | `scopeReclaimArgvs` / `stopSessionScope` | session scope allocation, `packages/pty/src/scope.ts` | Scope-name collision killed a live agent |
 | Master-probe + exited-row heal on restart | `apps/daemon/src/control/session.ts`; burst pacing in `apps/daemon/src/reattach-gates.ts` | Restart orphaned live sessions |
 | `seedBootState` on reattach | `apps/daemon/src/session-observers.ts`; wired by `host-runtime.ts` | Reattach previously showed stale agent state |
-| Feature-detect `spawn({terminal})` | `packages/pty/src/backends` (`bun-terminal-detect.bun.test.ts`) | PTY black screens on stale-Bun daemon |
+| Feature-detect `spawn({terminal})` | `packages/pty/src/backends` (`index.test.ts`) | PTY black screens on stale-Bun daemon |
 | Masters in their own `systemd-run --scope` | `packages/pty/src/scope.ts` (`systemdScopeArgv`) | Redeploy's cgroup kill took live sessions down |
 | Codex hooks/TOML version guard | `apps/daemon/src/codex-hooks.ts` (`codex-hooks.test.ts`); public hooks review only, private TOML trust state is never edited | Silent use of a changed private trust/hash representation; unknown versions now leave both files untouched and degrade via journal banner plus authenticated owner/admin issue-mail |
 

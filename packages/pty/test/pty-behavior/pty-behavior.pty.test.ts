@@ -1,5 +1,5 @@
-// Run only under `bun test`; this is the production Bun.Terminal behavior matrix.
-import { describe, expect, it } from 'bun:test'
+// The production Bun.Terminal behavior matrix, on real PTYs (integration lane).
+import { describe, expect, it } from 'vitest'
 import { bunTerminalBackend } from '../../src/backends/bun-terminal-backend'
 import { ptyBehaviorSpec } from './spec'
 

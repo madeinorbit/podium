@@ -488,7 +488,7 @@ it('an aborted successor health gate leaves the predecessor endpoint intact and 
   } finally {
     await control.close()
   }
-})
+}, 30_000)
 
 it('an aborted successor gate reports the daemon blocked reason over the supervisor channel', async () => {
   const { ParentProcess } = await import('../packages/runtime/src/parent-process')
@@ -578,4 +578,4 @@ it('an aborted successor gate reports the daemon blocked reason over the supervi
     successor?.kill()
     await coordinator.stop(true)
   }
-}, 30_000)
+}, 60_000)

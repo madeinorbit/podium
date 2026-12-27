@@ -32,8 +32,13 @@ const event = (deliveryId: string, seq: number): DurableRuntimeEvent => ({
   },
 })
 
-const outbox = createRuntimeEventOutbox(testReportStore(dir))
-for (let i = 0; i < total; i++) outbox.enqueue(event(`backlog-${i}`, i))
+const store = testReportStore(dir)
+const outbox = createRuntimeEventOutbox(store)
+// One commit for the backlog: only the drain below is under test, and a commit per event waits
+// for the disk 1,767 times, which took 20 of the parent's 30 seconds.
+store.transaction(() => {
+  for (let i = 0; i < total; i++) outbox.enqueue(event(`backlog-${i}`, i))
+})
 appendFileSync(progress, `seeded ${total}\n`)
 process.stdout.write('seeded\n')
 

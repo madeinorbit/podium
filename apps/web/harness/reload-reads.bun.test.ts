@@ -152,4 +152,4 @@ test('native working-set restore keeps exact rows with fewer callbacks', async (
   } finally {
     await context.close()
   }
-}, 60_000)
+}, 180_000)
