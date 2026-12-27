@@ -185,6 +185,31 @@ describe('booting with a vault key that cannot be used', () => {
     expect(readFileSync(keyPath)).toEqual(original)
   })
 
+  it.each([
+    'api',
+    'machine',
+  ] as const)('refuses a hosted %s start whose key is not the one the install was sealed with', async (role) => {
+    const { keyPath } = prepare()
+    const provision = () =>
+      writeFileSync(keyPath, `${randomBytes(32).toString('base64')}\n`, { mode: 0o600 })
+    mkdirSync(join(keyPath, '..'), { recursive: true })
+    provision()
+    const start = async (roles: ['api'] | ['machine']) =>
+      await startServer({ mode: 'hosted', identityWithoutSeamForTests: true, roles, port: 0 })
+    await (await start(['api'])).close()
+
+    provision()
+    const starting = start([role] as ['api'] | ['machine']).then((handle) => {
+      cleanups.push(() => handle.close())
+      return handle
+    })
+    await expect(starting).rejects.toMatchObject({
+      name: 'SealedSecretUnavailableError',
+      key: 'installation.privateKey',
+      vaultState: 'locked',
+    })
+  })
+
   it('starts self-hosted on first run and creates a usable key', async () => {
     const { keyPath } = prepare()
     expect(existsSync(keyPath)).toBe(false)
