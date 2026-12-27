@@ -1060,12 +1060,6 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
     why: 'The one load queued after the current one; the load applies stored membership rows (packages/identity/src/membership/engine.ts).',
   },
   {
-    file: 'packages/identity/src/sign-in.ts',
-    name: 'signInOperations:equalWorkHash',
-    reason: 'cache-fill',
-    why: 'One hash per process of a constant password, so a sign-in for no account costs the same work; another process hashes its own.',
-  },
-  {
     file: 'packages/runtime/src/child-supervisor.ts',
     name: 'ChildSupervisor.exited',
     reason: 'own-links',

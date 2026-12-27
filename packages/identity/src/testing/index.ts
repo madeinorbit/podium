@@ -18,6 +18,7 @@ import { buildIdentity } from '../core'
 import { saveCode } from '../expiry'
 import type { Runtime } from '../runtime'
 import { isGeneratedIdentifier, sha256Hex, signToken, storedTokenForm } from '../secrets'
+import { STAND_IN_EMAIL } from '../sign-in'
 import { claimPairingCode, decideCode, signInById } from '../statements'
 import {
   type Account,
@@ -737,6 +738,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         const stopped = clock()
         const { hash, verify } = runtime.config.passwordHashing ?? runtime.library.password
         let derivations = 0
+        let verified = 0
         const guessed = await buildIdentity({
           ...runtime.config,
           now: () => stopped,
@@ -747,18 +749,32 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
               return quick ? 'unused' : await hash(password)
             },
             verify: async (input) => {
+              verified += 1
               // A check against something that is no hash ends at once: no work.
               if (runtime.isPasswordHash(input.hash)) derivations += 1
               return quick ? false : await verify(input)
             },
           },
         })
-        return async (email: string, password: string, clientAddress: string) => {
+        return async (
+          email: string | undefined,
+          password: string,
+          clientAddress: string | null,
+        ) => {
           const facts: ConnectionFacts = { scheme: 'https', sameMachine: false, clientAddress }
-          const before = derivations
+          const before = { derivations, verified }
+          const cost = () => ({
+            work: derivations - before.derivations,
+            verified: verified - before.verified,
+          })
           if (route === 'core') {
             const answer = await guessed.core.signIn.password(
-              { email, password, device: { kind: 'browser' }, delivery: 'cookie' },
+              {
+                ...(email === undefined ? {} : { email }),
+                password,
+                device: { kind: 'browser' },
+                delivery: 'cookie',
+              },
               facts,
             )
             const outcome = !('refused' in answer)
@@ -766,7 +782,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
               : answer.refused === 'throttled'
                 ? `locked for ${answer.retryAfterSeconds} s`
                 : answer.refused
-            return { answer, outcome, work: derivations - before }
+            return { answer, outcome, ...cost() }
           }
           if (!guessed.core.libraryHandler) throw new Error('Missing cloud library routes')
           const response = await guessed.core.libraryHandler(
@@ -792,7 +808,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
               : response.status === 429
                 ? `locked for ${response.headers.get('retry-after') ?? response.headers.get('x-retry-after')} s`
                 : `status ${response.status}`
-          return { answer, outcome, work: derivations - before }
+          return { answer, outcome, ...cost() }
         }
       }
       /**
@@ -807,6 +823,43 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           model: 'rateLimit',
           where: [{ field: 'key', value: createRateLimitKey(clientAddress, '/sign-in/email') }],
         })
+
+      const CAROL_PASSWORD = 'carol disabled member 1'
+      /** Everybody a guesser can name who may not sign in: they must all look like a member. */
+      const strangers = async (route: 'browser' | 'core') => {
+        const emails: (string | undefined)[] = [UNKNOWN, 'someone@no-email.invalid']
+        // No address at all, where several accounts have a password.
+        if (route === 'core') emails.push(undefined)
+        if (edition === 'self-hosted') {
+          // An account whose membership is not active.
+          const carol = await core.accounts.create({
+            name: 'Carol',
+            email: 'carol@example.test',
+            password: CAROL_PASSWORD,
+          })
+          await admit(carol)
+          const member = (await workspace.memberships.list()).find(
+            (row) => row.account?.id === carol.id,
+          )
+          await workspace.memberships.disable({
+            actor: { system: 'host' },
+            memberId: member?.memberId as string,
+          })
+          emails.push('carol@example.test')
+        }
+        return emails
+      }
+      /** Runs `fn` with the library's limiter, which reads `Date.now`, at one instant. */
+      const atOneInstant = async (fn: () => Promise<void>) => {
+        const real = Date.now
+        const instant = real()
+        Date.now = () => instant
+        try {
+          await fn()
+        } finally {
+          Date.now = real
+        }
+      }
 
       for (const route of edition === 'cloud'
         ? (['browser', 'core'] as const)
@@ -854,11 +907,60 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect(other.outcome).toBe('invalid')
         }, 30_000)
 
+        it(`${route}: quick guesses from one source are answered alike for a member and anybody else`, async () => {
+          const emails = await strangers(route)
+          await atOneInstant(async () => {
+            const guess = await guesser(route)
+            const burst = async (email: string | undefined) => {
+              const clientAddress = https().clientAddress as string
+              const made = []
+              for (const guesses of [6, 6, 3]) {
+                await restLibraryLimit(clientAddress)
+                for (let n = 0; n < guesses; n++)
+                  made.push(await guess(email, 'wrong', clientAddress))
+              }
+              return made
+            }
+            const member = await burst(KNOWN)
+            // The library lets three through and stops the rest for ten seconds. Those
+            // it stopped are no failures, so our lock comes after eight that it let through.
+            const quick = [
+              ...Array<string>(3).fill('invalid'),
+              ...Array<string>(3).fill('locked for 10 s'),
+            ]
+            expect(member.map((made) => made.outcome)).toEqual([
+              ...quick,
+              ...quick,
+              'invalid',
+              'invalid',
+              LOCKED,
+            ])
+            // One derivation for a guess that gets past the limits, none for the others.
+            expect(member.map((made) => made.work)).toEqual(
+              member.map((made) => (made.outcome === 'invalid' ? 1 : 0)),
+            )
+            for (const email of emails) {
+              const made = await burst(email)
+              expect([email, ...made.map(({ answer, work }) => ({ answer, work }))]).toEqual([
+                email,
+                ...member.map(({ answer, work }) => ({ answer, work })),
+              ])
+            }
+          })
+        }, 30_000)
+
+        it(`${route}: without a client address the library limits nobody`, async () => {
+          const emails = await strangers(route)
+          const guess = await guesser(route, true)
+          for (const email of [KNOWN, ...emails]) {
+            const outcomes = []
+            for (let n = 0; n < 10; n++) outcomes.push((await guess(email, 'wrong', null)).outcome)
+            expect([email, ...outcomes]).toEqual([email, ...Array<string>(10).fill('invalid')])
+          }
+        }, 20_000)
+
         it(`${route}: a wrong guess costs one password derivation, with an account or without`, async () => {
           const guess = await guesser(route)
-          // The hash a refusal ahead of the library is checked against is made once
-          // per process, by the first such refusal.
-          await guess('first@example.test', 'wrong', https().clientAddress as string)
           // For an address without an account the library hashes the password instead
           // of verifying it: the same one derivation.
           for (const email of [KNOWN, UNKNOWN, KNOWN, UNKNOWN]) {
@@ -867,6 +969,47 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           }
         }, 20_000)
       }
+
+      it('a guess that may not sign in reaches no account, not even with its right password', async () => {
+        // No operation gives the stand-in address to an account.
+        expect(isGeneratedIdentifier(STAND_IN_EMAIL)).toBe(false)
+        for (const take of [
+          () => core.accounts.create({ name: 'Eve', email: STAND_IN_EMAIL }),
+          () => core.accounts.setEmail(bob.id, STAND_IN_EMAIL),
+          () =>
+            workspace.memberships.invite({
+              actor: { system: 'host' },
+              role: 'member',
+              email: STAND_IN_EMAIL,
+            }),
+        ])
+          expect(await refusedWith(take)).toBe('email-invalid')
+
+        const guess = await guesser('core')
+        const signIns = async () => (await opened.stored('session', 'id')).length
+        const before = await signIns()
+        if (edition === 'self-hosted') {
+          // A disabled member's right password is not even looked at.
+          await strangers('core')
+          const made = await guess(
+            'carol@example.test',
+            CAROL_PASSWORD,
+            https().clientAddress as string,
+          )
+          expect([made.outcome, made.work, made.verified]).toEqual(['invalid', 1, 0])
+        }
+        // Even an account that got the address some other way cannot be signed in to.
+        const eve = await runtime.library.internalAdapter.createUser(
+          { name: 'Eve', email: STAND_IN_EMAIL, emailVerified: true },
+          { method: 'admin' },
+        )
+        await core.accounts.setPassword(eve.id, 'eve password 1')
+        for (const email of [STAND_IN_EMAIL, 'someone@no-email.invalid', undefined]) {
+          const made = await guess(email, 'eve password 1', https().clientAddress as string)
+          expect([email, made.outcome]).toEqual([email, 'invalid'])
+        }
+        expect(await signIns()).toBe(before)
+      }, 20_000)
 
       it('a library transaction that fails runs none of its after hooks', async () => {
         const seen: string[] = []
