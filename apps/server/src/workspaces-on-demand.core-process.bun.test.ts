@@ -80,11 +80,12 @@ import {
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
+import type { TestStoreEngine } from './test-support/pg-test-database'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-const ENGINES = ['sqlite', 'pg'] as const
+const ENGINES: TestStoreEngine[] = ['sqlite', 'pg']
 const A = 'ws_split_a'
 const B = 'ws_split_b'
 /** The api process and the machine process. */
@@ -113,7 +114,7 @@ async function until(
 
 /** P (api) and M (machine), hosted, with A and B provisioned and neither loaded. */
 async function split(
-  engine: (typeof ENGINES)[number],
+  engine: TestStoreEngine,
   idleDropMs = 60_000,
   roles: Readonly<Record<number, string>> = { [P]: 'api', [M]: 'machine' },
   extraEnv: Readonly<Record<string, string>> = {},
@@ -395,7 +396,7 @@ test.each(
       [B]: await clientIn(cluster, M, B, owners[B].cookie),
     }
     sockets.push(clients[A].socket, clients[B].socket)
-    for (const workspace of [A, B]) {
+    for (const workspace of [A, B] as const) {
       await clients[workspace].attach(sessions[workspace])
       await linked[workspace].link.waitFor(isPriorityFor(sessions[workspace]))
       print(linked[workspace], sessions[workspace], `printed in ${workspace}`)
@@ -413,7 +414,7 @@ test.each(
 
     // Through P: `/sync` of each workspace for its member; the other workspace's member is no
     // member here.
-    for (const workspace of [A, B]) {
+    for (const workspace of [A, B] as const) {
       const other = workspace === A ? owners[B] : owners[A]
       const own = cluster.routeIn(P, workspace, owners[workspace].cookie)
       const bootstrap = await fetch(`${own.httpUrl}/sync/bootstrap`, { headers: own.clientHeaders })

@@ -53,6 +53,7 @@ const BOUNDS = { emptyData: 20, emptyLive: 42, idleMinute: 30 }
 const JOB_DELETE = /^\s*delete\s+from\s+"?jobs"?/i
 
 type Hold = { release(o?: { linger?: boolean }): void }
+type DataHold = Awaited<ReturnType<Awaited<ReturnType<typeof startServer>>['hosts']['data']['acquire']>>
 
 describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => {
   const prior = {
@@ -205,7 +206,7 @@ describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => 
     const detach = probeStatements(server.database, (observation) => {
       keys.push(observation.key)
     })
-    const holds: { data?: Hold; live?: Hold } = {}
+    const holds: { data?: DataHold; live?: Hold } = {}
     try {
       holds.data = await server.hosts.data.acquire(REPAIR, 'request')
       holds.live = await liveHost().acquire(REPAIR, 'client-socket')

@@ -115,7 +115,7 @@ describe('an agent state and its report survive a kill together', () => {
         // stored state is that state or the same state observed again: nothing of a write is half
         // there.
         expect(waiting).toHaveLength(1)
-        expect(waiting[0]!.state).toEqual(store.reported('kill-session'))
+        expect(waiting[0]!.state).toEqual(store.reported('kill-session')!)
         expect(isWorthReporting(waiting[0]!.state, state)).toBe(false)
         const { stateObservedAt: _o, stateSource: _s, stateConfidence: _c, ...rest } = state
         expect(waiting[0]!.state).toMatchObject(rest)

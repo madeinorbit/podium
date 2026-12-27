@@ -32,10 +32,10 @@ async function composition(role: 'api' | 'machine', database: string, dir: strin
   )
   let log = '',
     sequence = 0
-  child.stdout.on('data', (data) => {
+  child.stdout!.on('data', (data) => {
     log = `${log}${data}`.slice(-8000)
   })
-  child.stderr.on('data', (data) => {
+  child.stderr!.on('data', (data) => {
     log = `${log}${data}`.slice(-8000)
   })
   const waiting = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>()

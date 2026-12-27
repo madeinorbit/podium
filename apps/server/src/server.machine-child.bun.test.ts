@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addSink, type LogRecord } from '@podium/logger'
-import { asMachineId } from '@podium/model'
+import { asMachineId, asUserId } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   createHandshakeDialer,
@@ -264,7 +264,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         name: 'Development joiner',
         hostname: 'joiner.example.test',
         tokenHash: sha256(JOINER.token),
-        ownerUserId: admin.id,
+        ownerUserId: asUserId(admin.id),
         assignment: { server: false, agentExecution: true },
       })
       const socket = await dialDaemon()
@@ -291,10 +291,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const answers = (await batch.json()) as { result?: unknown; error?: unknown }[]
       expect(answers.map((answer) => answer.error)).toEqual([undefined, undefined])
       // The child's private listener answers only those procedures.
-      const own = await server.machineChild?.fetch('/trpc/setup.info?input=%7B%7D', {
-        headers: TRPC_REQUEST_HEADERS,
-      })
+      const own = await server.machineChild?.fetch('/trpc/setup.info?input=%7B%7D')
       expect(own?.status).toBe(404)
+      const rollout = await server.machineChild?.fetch('/trpc/updates.fleet?input=%7B%7D')
+      expect(rollout).toBeDefined()
+      expect(rollout?.status).not.toBe(404)
     }, 60_000)
 
     it('answers /health and tRPC while the machine child is killed, restarts it, and a client reconnects', async () => {
@@ -669,7 +670,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
         name: 'Development consumer',
         hostname: 'consumer.example.test',
         tokenHash: sha256(machineToken),
-        ownerUserId: admin.id,
+        ownerUserId: asUserId(admin.id),
         assignment: { server: false, agentExecution: true },
       })
       await store.machines.setMachineInventory(

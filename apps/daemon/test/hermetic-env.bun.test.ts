@@ -74,9 +74,9 @@ describe('hermetic bun child env', () => {
       noRelay: '1',
       connect: 'off',
       connectUrl: 'https://connect.invalid',
-      stateDir: env.PODIUM_STATE_DIR,
-      tmpDir: env.TMPDIR,
-      path: env.PATH,
+      stateDir: env.PODIUM_STATE_DIR as string,
+      tmpDir: env.TMPDIR as string,
+      path: env.PATH as string,
     })
   })
 })

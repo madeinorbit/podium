@@ -53,11 +53,12 @@ import {
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
+import type { TestStoreEngine } from './test-support/pg-test-database'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-const ENGINES = ['sqlite', 'pg'] as const
+const ENGINES: TestStoreEngine[] = ['sqlite', 'pg']
 const A = 'ws_held_a'
 /** The api process and the two machine processes. */
 const P = 0
@@ -99,7 +100,7 @@ interface Step {
 }
 
 /** P (api), M1 and M2 (machine), hosted, A provisioned and loaded by nobody. */
-async function shape(engine: (typeof ENGINES)[number]): Promise<Shape> {
+async function shape(engine: TestStoreEngine): Promise<Shape> {
   const dir = await mkdtemp(join(tmpdir(), 'pod8180-'))
   const sequence = (index: number) => join(dir, `sequence-${index}`)
   const env = (index: number) => ({

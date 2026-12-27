@@ -324,7 +324,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           [a, 'a', 13],
           [b, 'b', 71],
         ] as const) {
-          const { registry, repos, data } = held.workspace
+          const { registry, data } = held.workspace
           const store = data.store
           await memberFacts(store).create({
             id: memberId,
@@ -371,8 +371,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
               geometry: { cols: 80, rows: 24 },
               machineId,
               toDaemon: () => {},
+              issueId,
             })
-            resident.issueId = issueId
             resident.status = 'hibernated'
             await seedSessionRow(store, scope, resident.toRow())
           })
@@ -415,7 +415,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
           const caller = appRouter.createCaller({
             // The edge binds a request to its data composition (POD-8186): this workspace's.
             ...requestPartsOf(registry),
-            repos,
+            repos: registry.services.repos,
             capability: principal.capability,
             principal,
             boundWorkspace: data.id,

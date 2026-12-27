@@ -40,11 +40,12 @@ import {
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
 import { liveDial } from './test-support/live-dial'
+import type { TestStoreEngine } from './test-support/pg-test-database'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-const ENGINES = ['sqlite', 'pg'] as const
+const ENGINES: TestStoreEngine[] = ['sqlite', 'pg']
 const A = 'ws_log_ctx_a'
 const B = 'ws_log_ctx_b'
 const P = 0
@@ -213,7 +214,7 @@ test.each(
 
     // ACCEPTANCE 1 ON P: replacing a machine that is still active fails in each workspace.
     // The log line names the request's workspace even though the machine id is the same.
-    for (const workspace of [A, B, A]) {
+    for (const workspace of [A, B, A] as const) {
       await expect(
         cluster
           .clientIn(P, workspace, owners[workspace].cookie)
@@ -250,8 +251,9 @@ test.each(
         ),
       'W ran both jobs and scanned the unknown one',
     )
-    for (const record of await recordsOf(cluster, W, TEST_JOB_LOG_MSG))
-      expect(record.workspaceId).toBe(record.probe)
+    const jobRecords = await recordsOf(cluster, W, TEST_JOB_LOG_MSG)
+    expect(new Set(jobRecords.map((record) => record.probe))).toEqual(new Set([A, B]))
+    for (const record of jobRecords) expect(record.workspaceId).toBe(record.probe as string)
     for (const record of await recordsOf(cluster, W, UNKNOWN_KIND))
       expect(record.workspaceId).toBeUndefined()
     for (const index of [P, M, W]) {

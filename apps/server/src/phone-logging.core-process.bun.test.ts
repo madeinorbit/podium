@@ -134,7 +134,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       'boot and capture installation',
     )
     await page.evaluate(() => {
-      ;(window as ProbeWindow).phoneLoggingProbe.fillBuffer()
+      ;(window as unknown as ProbeWindow).phoneLoggingProbe.fillBuffer()
       setTimeout(() => {
         throw new Error('phone-global-probe')
       }, 0)
@@ -150,7 +150,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       () => has('phone-rejection-probe') && has('unhandledrejection'),
       'unhandled rejection',
     )
-    await page.evaluate(() => (window as ProbeWindow).phoneLoggingProbe.renderError())
+    await page.evaluate(() => (window as unknown as ProbeWindow).phoneLoggingProbe.renderError())
     await until(
       () => has('phone-render-probe') && has('react-error-boundary') && has('componentStack'),
       'React boundary with component stack',
@@ -159,7 +159,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
       await page.screenshot({ path: process.env.PODIUM_PHONE_PROOF_SHOT })
     await Promise.all([
       page.waitForNavigation({ waitUntil: 'load' }),
-      page.evaluate(() => (window as ProbeWindow).phoneLoggingProbe.reload('phone-explicit-probe')),
+      page.evaluate(() => (window as unknown as ProbeWindow).phoneLoggingProbe.reload('phone-explicit-probe')),
     ])
     await ready()
     await until(
@@ -185,7 +185,7 @@ test('phone browser records boots, global errors, render errors, reloads and pro
     expect(JSON.stringify(boot)).toContain('"endedCleanly":false')
     expect(JSON.stringify(boot)).toContain('memory')
     const size = await page.evaluate(async () =>
-      (window as ProbeWindow).phoneLoggingProbe.imageSize(
+      (window as unknown as ProbeWindow).phoneLoggingProbe.imageSize(
         'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==',
         { Authorization: 'Bearer fixture' },
       ),

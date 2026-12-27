@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { asWorkspaceId } from '@podium/model'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
 import { SYNC_WIRE_HEADERS } from './test-support/sync-wire-header'
 
@@ -21,7 +22,7 @@ const { DATABASE_URL_ENV, StoreDatabase, storeLocation } = await import('./store
 const { bunPgTestDatabase } = await import('./test-support/pg-test-host')
 const { cookieOf, httpsFacts } = await import('./test-support/test-identity')
 
-const WORKSPACE = 'ws_bound_hosted'
+const WORKSPACE = asWorkspaceId('ws_bound_hosted')
 
 for (const engine of ['sqlite', 'pg'] as const) {
   describe(`a configured hosted server (${engine})`, () => {
@@ -142,11 +143,12 @@ for (const engine of ['sqlite', 'pg'] as const) {
 
     it('takes the workspace by id only: a slug header is refused, two workspaces conflict (POD-8095)', async () => {
       // A hosted api process resolves a slug at its edge and binds the id (POD-9106).
-      for (const headers of [
+      const refusedNamings: Record<string, string>[] = [
         { 'Podium-Workspace': 'some-slug' },
         { 'Podium-Workspace': WORKSPACE },
         { 'Podium-Workspace-Id': WORKSPACE, 'Podium-Workspace': WORKSPACE },
-      ]) {
+      ]
+      for (const headers of refusedNamings) {
         const refused = await get('/auth/status', headers)
         expect(refused.status).toBe(400)
         expect(await refused.json()).toMatchObject({

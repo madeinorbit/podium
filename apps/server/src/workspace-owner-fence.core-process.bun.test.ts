@@ -34,10 +34,11 @@ import {
   ON_DEMAND_WORKSPACES_ENV,
 } from './test-support/core-test-on-demand'
 import { liveDial } from './test-support/live-dial'
+import type { TestStoreEngine } from './test-support/pg-test-database'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-const ENGINES = ['sqlite', 'pg'] as const
+const ENGINES: TestStoreEngine[] = ['sqlite', 'pg']
 const A = 'ws_fence_a'
 const P = 0
 const M1 = 1
@@ -63,7 +64,7 @@ async function until(
 
 /** P (api), M1 and M2 (machine), hosted, A provisioned and loaded by nobody. */
 async function shape(
-  engine: (typeof ENGINES)[number],
+  engine: TestStoreEngine,
   machineEnv: Record<string, string> = {},
 ): Promise<{ cluster: Cluster; close(): Promise<void> }> {
   const dir = await mkdtemp(join(tmpdir(), 'pod8469-'))

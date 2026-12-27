@@ -29,7 +29,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { asMutationId, mintDeviceId } from '@podium/model'
+import { asMutationId, mintDeviceId, type SessionId } from '@podium/model'
 import { CAP_TOPICS_V1, SIGN_IN_ENDED_CLOSE, topicKey } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -260,7 +260,7 @@ for (const signals of ['delivered', 'dropped'] as const) {
     }
 
     /** A running shell session of `owner` on the linked daemon, its PTY bound. */
-    async function liveSession(owner: string): Promise<string> {
+    async function liveSession(owner: string): Promise<SessionId> {
       await cluster.giveMachineUse(0, owner, daemon.machineId)
       const { sessionId } = (await cluster.session(LINKED, {
         op: 'create',
@@ -268,7 +268,7 @@ for (const signals of ['delivered', 'dropped'] as const) {
         agentKind: 'shell',
         ownerUserId: owner,
         credentialId: null,
-      })) as { sessionId: string }
+      })) as { sessionId: SessionId }
       const run = await link.waitFor((frame): frame is MachineCommandMessage =>
         commandFor('session.run', sessionId)(frame),
       )

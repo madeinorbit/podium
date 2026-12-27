@@ -161,7 +161,7 @@ describe('workflow identifier privacy', () => {
       ['workflow-definition', privateWorkflow],
       ['workflow-definition', sharedWorkflow],
       ['workflow-binding', `session:${f.sessions.bob}`],
-    ]) {
+    ] as const) {
       await f.handle.registry.sessionStore.grants.upsert({
         resourceKind,
         resourceId,

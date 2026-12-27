@@ -11,7 +11,7 @@
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { asMutationId } from '@podium/model'
+import { asMutationId, asSessionId } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -110,7 +110,7 @@ async function connect(
     type: 'machineSessionsHeld',
     requestId: (await link.waitFor(isHeldRequest)).requestId,
     sessions: held.map((entry) => ({
-      sessionId: entry.sessionId,
+      sessionId: asSessionId(entry.sessionId),
       durableLabel: `podium-${entry.sessionId}`,
       state: entry.state,
       ...(entry.state === 'running'
@@ -118,7 +118,7 @@ async function connect(
         : {}),
     })),
     otherDurableLabels: [],
-  } as DaemonMessage)
+  })
   return { socket, link }
 }
 
@@ -298,7 +298,7 @@ for (const crash of [false, true]) {
       const { socket, link } = await connect(cluster, holder, daemon, reports, 0)
       try {
         const command = await link.waitFor(isRun(QUEUED_WAKE_SESSION), 30_000)
-        expect(command.id).toBe(saved.runs[0]?.id)
+        expect(command.id).toBe(saved.runs[0]!.id)
         expect(command.body).toMatchObject({
           sessionId: QUEUED_WAKE_SESSION,
           wish: { origin: 'queued-message' },

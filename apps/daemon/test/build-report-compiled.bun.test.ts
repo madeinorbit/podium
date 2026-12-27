@@ -60,7 +60,7 @@ describe('compiled installed daemon build report', () => {
         { cwd: repoRoot, stdio: 'pipe' },
       )
 
-      const childEnv = {
+      const childEnv: NodeJS.ProcessEnv = {
         ...process.env,
         PODIUM_STATE_DIR: daemonState,
       }

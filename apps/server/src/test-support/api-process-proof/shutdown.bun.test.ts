@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DEFAULT_WORKSPACE_HTTP_REQUESTS } from '../../workspace-limits'
 import { Cluster } from '../many-workspaces/cluster'
 import { checks, numbers, writeResult } from '../many-workspaces/figures'
 import { TestRouter } from '../many-workspaces/router'
@@ -48,6 +49,7 @@ async function verdict() {
     drivers: [],
     secondDaemon: undefined,
     fleet: undefined,
+    apiHttpRequests: DEFAULT_WORKSPACE_HTTP_REQUESTS,
     copy: undefined,
     refreshPools: async () => {},
     apis: () => [],

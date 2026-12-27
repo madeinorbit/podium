@@ -11,7 +11,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MemberWrite, WorkspaceIdentity } from '@podium/identity'
-import { asWorkspaceId, newMemberId, parseMachineAccessRowId } from '@podium/model'
+import {
+  asMachineId,
+  asUserId,
+  asWorkspaceId,
+  newMemberId,
+  parseMachineAccessRowId,
+} from '@podium/model'
+import { loadConfig } from '@podium/runtime/config'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { createServerFileStorage } from './file-storage'
 import type { IdentitySeam } from './identity/server-identity'
@@ -29,7 +36,7 @@ import { composeData, type DataComposition, type DataProcess } from './workspace
 
 const SIGN_IN = asWorkspaceId('ws-compose-sign-in')
 const CATCH_UP = asWorkspaceId('ws-compose-catch-up')
-const MACHINE = 'm-compose-catch-up'
+const MACHINE = asMachineId('m-compose-catch-up')
 
 let stateDir: string
 let database: Awaited<ReturnType<typeof bunPgTestDatabase>>
@@ -50,6 +57,8 @@ function hostedProcess(identity?: IdentitySeam): DataProcess {
     trustedProxyHops: 0,
     hostMachine: null,
     claimedPublicUrl: () => undefined,
+    machineChild: false,
+    config: loadConfig(),
     runs: { api: true, machine: false, worker: false },
     rehearsal: false,
     logWriters: openProcessLogWriters(),
@@ -178,5 +187,9 @@ test('opens the identity of a fresh hosted workspace whose catch-up writes a mem
   const access = (await api.store.sync.changesSince(0))
     .filter((row) => row.entity === 'machineAccess')
     .map((row) => ({ op: row.op, ...parseMachineAccessRowId(row.entityId) }))
-  expect(access).toContainEqual({ op: 'upsert', userId: joins, machineId: MACHINE })
+  expect(access).toContainEqual({
+    op: 'upsert',
+    userId: asUserId(joins),
+    machineId: MACHINE,
+  })
 }, 60_000)

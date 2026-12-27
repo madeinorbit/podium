@@ -36,7 +36,7 @@ import {
 import type { TestStoreEngine } from './test-support/pg-test-database'
 
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
-const githubStatus = { status: { state: 'ready', login: 'fixture-account' } }
+const githubStatus = { status: { state: 'ready' as const, login: 'fixture-account' } }
 const SECRET = 'core-test-internal-secret-0123456789abcdef'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -271,7 +271,7 @@ test('pg: an offline connect scan ends until attachment, then only the worker sc
       lastSeenAt: new Date(machine!.last_seen_at).toISOString(),
       deep: false,
     })
-    expect(await receipts()).toEqual([{ run_key: runKey }])
+    expect([...(await receipts())]).toEqual([{ run_key: runKey }])
     const scans = await results()
     expect(scans).toHaveLength(1)
     expect(scans[0]).toMatchObject({

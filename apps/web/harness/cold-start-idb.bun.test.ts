@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { chromium, type Browser } from '@playwright/test'
 import { resolve } from 'node:path'
+import type * as WriteBatch from '../../../packages/sync/src/adapters/indexeddb/write-batch'
 
 // A fake IDB cannot establish what happens when the owning document disappears.
 // Serve only the production enqueue helper, with real Chromium storage.
@@ -50,7 +51,8 @@ for (const boundary of ['complete', 'reload', 'close'] as const) {
       await writer.goto(`http://127.0.0.1:${server.port}/`)
       const initial = await writer.evaluate(async boundary => {
         // The helper is the exact production source bundled above.
-        const { enqueueWrites } = await import('/batch.js')
+        const served: string = '/batch.js'
+        const { enqueueWrites } = (await import(served)) as typeof WriteBatch
         const request = indexedDB.open('native-batch-boundary', 1)
         const db = await new Promise<IDBDatabase>((yes, no) => { request.onsuccess = () => yes(request.result); request.onerror = () => no(request.error) })
         const tx = db.transaction(['entities', 'cursor', 'outbox'], 'readwrite')
@@ -63,13 +65,15 @@ for (const boundary of ['complete', 'reload', 'close'] as const) {
           store.delete = key => { issued++; return remove(key) }
           return store
         }
-        const ops = [
+        const ops: Parameters<typeof enqueueWrites>[1] = [
           { kind: 'delete', store: 'entities', key: ['old'] },
-          ...Array.from({ length: 4096 }, (_, i) => ({ kind: 'put', store: 'entities', value: { id: `new-${i}`, value: 'x'.repeat(1024) } })),
+          ...Array.from({ length: 4096 }, (_, i) => ({ kind: 'put' as const, store: 'entities', value: { id: `new-${i}`, value: 'x'.repeat(1024) } })),
           { kind: 'put', store: 'cursor', value: { id: 'cursor', value: 'POST' } },
           { kind: 'delete', store: 'outbox', key: ['command'] },
         ]
-        const queued = enqueueWrites(tx, ops), initial = issued
+        // The adapter's port types `onsuccess` without a `this`, which the DOM's request has.
+        const port = tx as unknown as Parameters<typeof enqueueWrites>[0]
+        const queued = enqueueWrites(port, ops), initial = issued
         const committed = Promise.all([queued, done])
         if (boundary === 'complete') { await committed; db.close() }
         else committed.catch(() => undefined)

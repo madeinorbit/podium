@@ -15,6 +15,7 @@ import {
   MachineChallenge,
   machineHelloTranscript,
   TRPC_REQUEST_HEADERS,
+  type FeedResumeMessage,
 } from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
@@ -1781,6 +1782,7 @@ export interface FeedTestClient {
   /** Every change received in `feedDelta` frames, with the frame's `seq`. */
   changes(): { seq: number; entity: string; id?: unknown; [key: string]: unknown }[]
   /** Resolve once a frame of `type` arrived (or `match` holds for one). */
+  frame(type: 'feedResume', timeoutMs?: number): Promise<FeedResumeMessage>
   frame(type: string, timeoutMs?: number): Promise<{ type: string; [key: string]: unknown }>
   /** Resolve once this socket has received log number `seq` (replaces in-process flushing). */
   reached(seq: number, timeoutMs?: number): Promise<void>
@@ -1864,9 +1866,10 @@ export async function openFeedClient(
             seq: Number(frame.seq),
           })),
         ),
-    async frame(type, timeoutMs = 10_000) {
+    async frame(type: string, timeoutMs = 10_000) {
       await until(() => frames.some((frame) => frame.type === type), `a ${type} frame`, timeoutMs)
-      return frames.find((frame) => frame.type === type) as { type: string }
+      // The overloads name the shape of the frame asked for.
+      return frames.find((frame) => frame.type === type) as never
     },
     closedWith: () =>
       closedWith === undefined ? undefined : { code: closedWith.code, reason: closedWith.reason },

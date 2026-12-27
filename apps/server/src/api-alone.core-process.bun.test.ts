@@ -633,11 +633,13 @@ for (const engine of ENGINES) {
       const { erroredShellId, erroredAgentId, parkedShellId } = harness.fixtures
       for (const sessionId of [erroredShellId, erroredAgentId]) {
         expect(
-          dataOf(await sendProcedure(harness.a, 'sessions.continue', 'mutation', { sessionId })),
+          dataOf<{ ok: boolean }>(
+            await sendProcedure(harness.a, 'sessions.continue', 'mutation', { sessionId }),
+          ),
         ).toEqual({ ok: true })
       }
       expect(
-        dataOf(
+        dataOf<{ ok: boolean }>(
           await sendProcedure(harness.a, 'sessions.continue', 'mutation', {
             sessionId: parkedShellId,
           }),
