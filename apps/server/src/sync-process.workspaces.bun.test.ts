@@ -37,6 +37,7 @@ import { probeStatements } from './store/executor/statement-probe'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
 import { liveDial } from './test-support/live-dial'
+import { operatorFetch } from './test-support/many-workspaces/operator-fetch'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import {
   type TestRecordWritingStores,
@@ -233,7 +234,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         statements.push(observation.key),
       )
       try {
-        const response = await fetch(`http://127.0.0.1:${sync.port}${path}`, {
+        // From outside the front's address: the front itself gets 404 for these paths.
+        const response = await operatorFetch(`http://127.0.0.1:${sync.port}${path}`, {
           headers: token ? { authorization: `Bearer ${token}` } : {},
         })
         expect(response.status).toBe(status)
@@ -288,8 +290,14 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         ])
           expect(body).not.toHaveProperty(field)
       }
+      // The front's address is refused before the token is read, the right token too.
+      const fromFront = await fetch(diagnosticsUrl, {
+        headers: { authorization: `Bearer ${operatorToken}` },
+      })
+      expect(fromFront.status).toBe(404)
+      await fromFront.text()
       for (const token of [undefined, 'wrong']) {
-        const response = await fetch(diagnosticsUrl, {
+        const response = await operatorFetch(diagnosticsUrl, {
           headers: token ? { authorization: `Bearer ${token}` } : {},
         })
         expect(response.status).toBe(401)
@@ -299,7 +307,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     } finally {
       commandAge.mockRestore()
     }
-    const version = await fetch(diagnosticsUrl, {
+    const version = await operatorFetch(diagnosticsUrl, {
       headers: { authorization: `Bearer ${operatorToken}` },
     })
     expect(version.status).toBe(200)
