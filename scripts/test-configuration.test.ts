@@ -471,6 +471,20 @@ describe('test lane configuration', () => {
       ),
       'scripts that name a missing Bun test',
     ).toEqual([])
+    // @podium/scripts is the project that knows `bun:test`, so it checks all of them.
+    const { include, exclude } = JSON.parse(
+      readFileSync(join(root, 'scripts/tsconfig.json'), 'utf8').replace(/^\s*\/\/.*$/gm, ''),
+    ) as { include: string[]; exclude: string[] }
+    expect(exclude, 'an exclude can drop a Bun test from every typecheck project').toEqual([
+      '**/node_modules',
+      '**/dist',
+      'fixtures/**/*.ts.txt',
+    ])
+    const checked = include.map((entry) => join('scripts', entry).replace(/\/?\*\*.*$/, ''))
+    expect(
+      files.filter((file) => !checked.some((tree) => file.startsWith(`${tree}/`))),
+      'Bun tests no typecheck project covers: add their tree to scripts/tsconfig.json',
+    ).toEqual([])
   })
 
   it('keeps the generated server shard roster and Turbo inputs current [POD-7559]', () => {

@@ -493,7 +493,8 @@ the leg holds more files (POD-6981 replaces the slice's DDL with the migrated te
 `test*` script in a `package.json` names runs nowhere. `scripts/test-configuration.test.ts`, in
 the lean gate, fails for such a file anywhere in the repository. Prefer an ordinary
 `*.test.ts`: every Vitest lane but mobile already runs under Bun. Keep `bun:test` for what needs
-Bun's own runner, and add the file to the script whose trigger fits it.
+Bun's own runner, and add the file to the script whose trigger fits it. Every Bun test file is
+typechecked by the `@podium/scripts` project, the one that knows `bun:test`.
 
 #### Bun test files run by hand
 
