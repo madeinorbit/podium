@@ -11,7 +11,8 @@
  * does none of the flood's work. A floods: a burst of machine queries, then frames on `/client`
  * at ten times the socket's rate (topic reads and terminal input), terminal output past its byte
  * rate, and a burst of machine reports past its link's burst. The test asserts:
- * - B's ping round trip on `/client`: p99 during the flood within 2x its idle p99;
+ * - B's ping round trip on `/client`: p99 during the flood within 2x its idle p99, the idle
+ *   round trips timed before and after the flood (one window alone can fall in a fast spell);
  * - every report A's daemon sent is saved, and its link is never closed for it;
  * - A's queries past its burst are refused `workspace-rate-limited` and never reach its machine;
  *   B's own query reaches B's machine;
@@ -231,8 +232,7 @@ describe('one workspace floods every channel of a shared machine process (Postgr
   test('the other keeps its pace, nothing of the flooder is lost, and the operator sees who', async () => {
     const { workspaceA, b, machine, operatorToken, flooder } = live()
 
-    const idle = await roundTrips(b.client, PINGS)
-    const idleP99 = percentile(idle, 99)
+    const idleBefore = await roundTrips(b.client, PINGS)
 
     flooder.send({ type: 'queries' })
     const queries = await flooder.reply('queries', 60_000)
@@ -249,11 +249,21 @@ describe('one workspace floods every channel of a shared machine process (Postgr
     const snapshot = await b.client.call('perf.snapshot', undefined, 'query')
     const done = await flooder.reply('done', 120_000)
     const version = await versionOf(machine)
+    // Let what the flood left drain, then time B idle again.
+    await delay(3_000)
+    const idleAfter = await roundTrips(b.client, PINGS)
+    const idle = [...idleBefore, ...idleAfter]
+    const idleP99 = percentile(idle, 99)
 
     const refused = queries.answers.filter((answer) => answer.reason === 'workspace-rate-limited')
     console.log(
       `[POD-8459] ${JSON.stringify({
-        pingP99Ms: { idle: round(idleP99), flooded: round(floodedP99) },
+        pingP99Ms: {
+          idle: round(idleP99),
+          before: round(percentile(idleBefore, 99)),
+          after: round(percentile(idleAfter, 99)),
+          flooded: round(floodedP99),
+        },
         pingP50Ms: { idle: round(percentile(idle, 50)), flooded: round(percentile(flooded, 50)) },
         queries: {
           sent: QUERY_BURST,
