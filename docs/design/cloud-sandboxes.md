@@ -147,6 +147,12 @@ interface SandboxProvider {
 }
 ```
 
+- The code (`packages/sandbox-providers/src/contract.ts` in podium-cloud) is the exact contract. It
+  adds what crash safety needs: `capacity` answers an opaque placement that is recorded before the
+  create; `list()` for the reconcile; `retain()` where a provider deletes kept disks after a time;
+  failure codes that say whether anything was made (`no-capacity`, `provider-refused`,
+  `provider-unavailable`, `sandbox-gone`, `sandbox-not-running`); and a deployment id on every
+  sandbox, so a test deployment never touches another one's sandboxes.
 - The control plane's durable operation worker is the only caller. Steps are recorded, so a crash
   never makes two sandboxes.
 - **Placement** walks the operator's ordered provider list and takes the first with room. A create
