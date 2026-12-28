@@ -39,6 +39,7 @@ type SettingsStore = Pick<
   | 'applyPreferencePatch'
   | 'preferenceRecordFor'
   | 'getModelCatalog'
+  | 'getModelCatalogs'
 >
 
 /**
@@ -425,6 +426,13 @@ export class SettingsService {
   /** The machine's saved model list, available with or without a daemon link. */
   async getModelCatalog(machineId: MachineId): Promise<ModelCatalogSnapshot> {
     return await this.modelCatalog.get(machineId)
+  }
+
+  /** The saved model lists of several machines in one read; one without a list is absent. */
+  async getModelCatalogs(
+    machineIds: readonly MachineId[],
+  ): Promise<Map<MachineId, ModelCatalogSnapshot>> {
+    return await this.store.getModelCatalogs(machineIds)
   }
 
   /** The clock as the model's predicates take it. One conversion, here, so no

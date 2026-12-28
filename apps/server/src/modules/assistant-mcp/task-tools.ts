@@ -14,12 +14,16 @@
  *    as the connection, so a ref out of reach is refused there, not here. The list asks for the
  *    allowed repositories by id (reads.ts).
  *
+ * WHAT A TASK RUNS WITH (POD-9316): the agent, model, effort, machine and profile a person named
+ * become the ordinary task's own fields (start-options.ts); nothing named leaves them unset, and
+ * the start fills them as it does for the app.
+ *
  * STARTING ONCE, IN ANY PROCESS. Two calls of one request may be served by two processes at the
  * same moment, so nothing here remembers a call. Both halves of a start are writes whose ids are
  * derived from what was asked, and the workspace's receipts decide:
  *
  *  - the create's `mutationId` comes from the `requestId`, or without one from the instructions
- *    ({@link fileByInstructions}). Receipts are the connection's own and are kept 30 days;
+ *    and the choices ({@link fileByInstructions}); a `requestId` with other arguments is refused. Receipts are the connection's own and are kept 30 days;
  *  - the start's record and session ids come from the task and the attempt ({@link ensureStarted}),
  *    so a process that died between the two leaves a task the retry starts, exactly once.
  *
@@ -32,6 +36,7 @@ import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
 import {
   asIssueId,
+  asSessionId,
   awaitingMergeOf,
   type IssueDeck,
   type IssueDeckNode,
@@ -52,14 +57,36 @@ import {
 } from '@podium/model'
 import { formatPodiumLink, type PendingInteractionWire } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
-import { CLIENT_REFUSAL, clientRefusalCode, type RefusalCode } from '../../client-refusal'
+import { clientRefusalCode } from '../../client-refusal'
+import { memberVia } from '../../command-principal'
 import type { TaskListingKeyset } from '../../store/issue-listings'
+import { guardConnectionReply } from '../assistant-connections/guard'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
-import { repoBaseName } from '../assistant-connections/repo-names'
+import { repoBaseName, withRepoNames } from '../assistant-connections/repo-names'
 import { connectionName } from '../assistant-connections/service'
 import { unsupportedAnswerReason } from '../interactions/service'
+import { commandAccess } from '../issues/command-ctx'
+import {
+  AGENT_STATE_SCHEMA,
+  askedOf,
+  choiceKey,
+  choiceOf,
+  holdsChoice,
+  pathForMachine,
+  RUN_SCHEMA,
+  resolveStartChoice,
+  runLine,
+  SESSION_RUNS_SCHEMA,
+  START_CHOICE_PROPERTIES,
+  type StartChoice,
+  sessionRuns,
+  taskRun,
+} from './start-options'
 import { oneLine } from './text'
+import { literal, ToolRefusal } from './tool-refusal'
 import type { AskSubject, AssistantTool, AssistantToolContext } from './tools'
+
+export { literal, ToolRefusal } from './tool-refusal'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -79,6 +106,22 @@ const SUMMARY_MAX = 600
 const TITLE_MAX = 200
 const REQUEST_ID_MAX = 200
 const REASON_MAX = 2_000
+const BRANCH_MAX = 250
+const LABELS_MAX = 20
+const LABEL_MAX = 100
+/** How long start_task waits to learn that a start was refused or that it runs. */
+const START_SETTLE_MS = 3_000
+/** start_task's arguments that describe a new task. */
+const NEW_TASK_ARGS = [
+  'repo',
+  'instructions',
+  'summary',
+  'title',
+  'baseBranch',
+  'priority',
+  'labels',
+  'parent',
+] as const
 /** A derived title stops at this many characters, on a word boundary. */
 const DERIVED_TITLE_CHARS = 72
 /** A derived summary keeps at most this many sentences and characters. */
@@ -98,13 +141,6 @@ export type TaskReport = IssueReport & {
     agentKind?: string
     offer?: SessionOffer | null
   }>
-}
-
-/** A tool's own refusal. Its words are for the caller, so the endpoint passes them on. */
-export class ToolRefusal extends Error {
-  get [CLIENT_REFUSAL](): RefusalCode {
-    return 'BAD_REQUEST'
-  }
 }
 
 /** An error whose words were written for a caller, never a fault's. */
@@ -359,14 +395,6 @@ function mergeLine(report: TaskReport, merge: ReturnType<typeof mergeView>): str
 }
 
 /**
- * An untrusted value (a repo path, a branch, an id the caller passed) as one
- * JSON string literal that decodes back to exactly the value: a quote cannot
- * close it early, and every control or line-breaking character is escaped, so
- * it can never start a line of its own (POD-6334).
- */
-export const literal = (text: string): string => oneLine(JSON.stringify(text))
-
-/**
  * Untrusted prose (a title, an offer's label or message, an artifact name) as
  * one short JSON-quoted line: whitespace runs collapse to one space, long text
  * is cut, and the result is a {@link literal}. Every agent-, person- or
@@ -442,7 +470,7 @@ function placeOf(rows: readonly RepoRow[], id: RepoId): RepoPlace | undefined {
  * Every refusal names repos by name only (POD-6348); it echoes nothing but what the caller
  * passed.
  */
-async function resolveRepo(ctx: AssistantToolContext, repo: string): Promise<RepoPlace> {
+export async function resolveRepo(ctx: AssistantToolContext, repo: string): Promise<RepoPlace> {
   const { rows, named } = await memberRepos(ctx)
   const byPath = rows.find((row) => row.path === repo)?.repoId
   const byName = named.filter((choice) => choice.name === repo)
@@ -534,8 +562,8 @@ async function taskNow(ctx: AssistantToolContext, taskId: string): Promise<TaskR
 }
 
 /**
- * FILE A TASK FOR A CALL WITHOUT A `requestId`: the open task filed for the same instructions in
- * the last {@link RETRY_WINDOW_MS}, else a new one.
+ * FILE A TASK FOR A CALL WITHOUT A `requestId`: the open task filed for the same instructions,
+ * agent, model, effort, machine and profile in the last {@link RETRY_WINDOW_MS}, else a new one.
  *
  * Two retries at once, in two processes, may both see no such task. So the create's id names the
  * instructions AND the earlier task it comes after: both make the same id, and the second gets
@@ -547,6 +575,7 @@ async function fileByInstructions(
   ctx: AssistantToolContext,
   repoId: RepoId,
   text: string,
+  choice: StartChoice,
   create: (mutationId: string) => Promise<string>,
 ): Promise<string> {
   const instructions = normalized(text)
@@ -555,12 +584,12 @@ async function fileByInstructions(
     task: { stage: string; closedReason?: string | null; createdAt: string } | undefined,
   ): boolean => task !== undefined && !isIssueClosed(task) && Date.parse(task.createdAt) >= since
   const newest = (await ctx.reads.filedIn(repoId)).find(
-    (task) => normalized(task.brief ?? '') === instructions,
+    (task) => normalized(task.brief ?? '') === instructions && holdsChoice(task, choice),
   )
   if (newest && answersRetry(newest)) return newest.id
   let after = newest?.id ?? ''
   for (let hop = 0; hop < RETRY_HOPS_MAX; hop++) {
-    const key = digestOf(repoId, instructions, after).slice(0, 40)
+    const key = digestOf(repoId, instructions, choiceKey(choice), after).slice(0, 40)
     const id = await create(`assistant:${ctx.connection.id}:retry:${key}`)
     if (answersRetry(await taskNow(ctx, id))) return id
     after = id
@@ -577,24 +606,42 @@ async function fileByInstructions(
  * without either (no machine came back in time) makes room for the next one. Starts are not
  * limited: an assistant is another way to use Podium, and the app's own Start has no limit.
  */
-async function ensureStarted(ctx: AssistantToolContext, taskId: string): Promise<void> {
+async function ensureStarted(
+  ctx: AssistantToolContext,
+  taskId: string,
+  picks?: StartPicks,
+): Promise<StartRecord | undefined> {
   const task = await taskNow(ctx, taskId)
   if (!task) {
     throw new ToolRefusal(
       'the task of this request was deleted in Podium; a new requestId files another',
     )
   }
-  if (isIssueClosed(task) || task.worktreePath || (task.sessions ?? []).length > 0) return
+  if (isIssueClosed(task) || task.worktreePath || (task.sessions ?? []).length > 0) {
+    return undefined
+  }
   for (let attempt = 1; ; attempt++) {
     const record = derivedUuid('assistant-start', ctx.connection.id, task.id, attempt)
-    const before = await ctx.services.effects.get(`eff_${record}`)
-    if (before?.status === 'pending' || before?.status === 'running') return
+    const effectId = `eff_${record}`
+    const sessionId = asSessionId(
+      derivedUuid('assistant-session', ctx.connection.id, task.id, attempt),
+    )
+    const before = await ctx.services.effects.get(effectId)
+    if (before?.status === 'pending' || before?.status === 'running') {
+      return { effectId, sessionId }
+    }
     if (before) continue
     try {
       await command(ctx, 'start', {
         id: task.id,
+        ...(picks?.agent ? { agentKind: picks.agent } : {}),
+        ...(picks?.agentProfile ? { agentProfile: picks.agentProfile } : {}),
+        // Named again here, so one the machine stopped offering refuses the start; a model the
+        // task merely holds would give way to the default without a word.
+        ...(picks?.model ? { defaultModel: picks.model } : {}),
+        ...(picks?.effort ? { defaultEffort: picks.effort } : {}),
         mutationId: record,
-        sessionId: derivedUuid('assistant-session', ctx.connection.id, task.id, attempt),
+        sessionId,
       })
     } catch (error) {
       if (!isRefusal(error)) throw error
@@ -603,8 +650,105 @@ async function ensureStarted(ctx: AssistantToolContext, taskId: string): Promise
         { cause: error },
       )
     }
-    return
+    return { effectId, sessionId }
   }
+}
+
+/** A start on its way: its record, and the session it starts. */
+interface StartRecord {
+  readonly effectId: string
+  readonly sessionId: SessionId
+}
+
+/** A task and the start this call asked for; none when its agent was started before. */
+interface FiledStart {
+  readonly taskId: string
+  readonly start?: StartRecord | undefined
+}
+
+/** What a start names on top of a task that is already filed. */
+interface StartPicks {
+  readonly agent?: string
+  readonly model?: string
+  readonly effort?: string
+  readonly agentProfile?: string
+}
+
+/**
+ * Why the start ended without an agent, when it did within {@link START_SETTLE_MS}: the start's
+ * own record, or after it the launch of its session (POD-8400), as the app shows them.
+ */
+async function startFailure(
+  ctx: AssistantToolContext,
+  start: StartRecord | undefined,
+): Promise<string | null> {
+  if (start === undefined) return null
+  const { effects } = ctx.services
+  const begun = await effects.awaitSettled(start.effectId, START_SETTLE_MS)
+  const [launch] =
+    begun?.status === 'succeeded'
+      ? await effects.commandRecords.list(memberVia(ctx.principal), { sessionId: start.sessionId })
+      : []
+  const last = launch?.record ?? begun
+  if (!last || ['pending', 'running', 'succeeded'].includes(last.status)) return null
+  const paths = (await ctx.reads.repos()).map((repo) => repo.path)
+  // A fault's text is not written for a caller (`failedOf`, issues/work-effects.ts).
+  return last.error?.message && last.error.code !== 'failed'
+    ? oneLine(withRepoNames(last.error.message, paths))
+    : 'Podium could not start the agent'
+}
+
+/**
+ * START A TASK THAT IS ALREADY FILED. One that has an agent is answered as it is when nothing
+ * else was named, so a retry is harmless; other choices for it are not a start's to make.
+ */
+async function startFiled(
+  ctx: AssistantToolContext,
+  args: Record<string, unknown>,
+): Promise<FiledStart> {
+  const extra = NEW_TASK_ARGS.filter((name) => args[name] !== undefined)
+  if (extra.length > 0) {
+    throw new ToolRefusal(`task starts one that is filed; leave out ${extra.join(', ')}`)
+  }
+  const task = await readTask(ctx, String(args.task))
+  if (isIssueClosed(task)) {
+    throw new ToolRefusal(`${task.displayRef} is closed; the person can reopen it in Podium`)
+  }
+  const choice = await resolveStartChoice(ctx, args, {
+    id: task.id,
+    repoPath: task.repoPath,
+    parentId: task.parentId ?? null,
+    held: choiceOf(task),
+  })
+  const asked = { ...choiceOf(task), ...choice }
+  if (task.worktreePath || (task.sessions ?? []).length > 0) {
+    if (holdsChoice(task, asked)) return { taskId: task.id }
+    throw new ToolRefusal(
+      `${task.displayRef} already has an agent, so its choices are made; continue_task goes on with it`,
+    )
+  }
+  if (choice.machineId && choice.machineId !== task.machineId) {
+    // The machine is the task's own field, and a start takes none: it is set first, on the
+    // member's own path, after the connection's guard decided the write (as `reply` does).
+    await guardConnectionReply(ctx.principal, commandAccess(ctx.services.issues), task.id)
+    const member = memberVia(ctx.principal)
+    await ctx.services.issueCommands.dispatch(
+      { capability: member.capability, principal: member },
+      'issues',
+      'update',
+      { id: task.id, patch: { machineId: choice.machineId } },
+      'mcp',
+    )
+  }
+  const start = await ensureStarted(ctx, task.id, {
+    ...(choice.agent ? { agent: choice.agent } : {}),
+    ...(choice.model ? { model: choice.model } : {}),
+    ...(choice.effort ? { effort: choice.effort } : {}),
+    ...(typeof args.profile === 'string' && choice.profileId
+      ? { agentProfile: choice.profileId }
+      : {}),
+  })
+  return { taskId: task.id, start }
 }
 
 // ---------------------------------------------------------------------------
@@ -638,13 +782,7 @@ export const TASK_LINE_PROPERTIES = {
   stage: { type: 'string', description: "The issue's stage." },
 } as const
 
-const TASK_LINE: JsonSchemaType = {
-  type: 'object',
-  properties: TASK_LINE_PROPERTIES,
-  required: ['task', 'url', 'word', 'wordLabel', 'stage'],
-}
-
-const READ_ONLY: ToolAnnotations = {
+export const READ_ONLY: ToolAnnotations = {
   readOnlyHint: true,
   destructiveHint: false,
   idempotentHint: true,
@@ -689,20 +827,115 @@ const listRepos: AssistantTool = {
   },
 }
 
+/** FILE A NEW TASK as an ordinary one, once per request, and start it. */
+async function startNew(
+  ctx: AssistantToolContext,
+  args: Record<string, unknown>,
+): Promise<FiledStart> {
+  const instructions = String(args.instructions ?? '')
+  if (normalized(instructions) === '' || args.repo === undefined) {
+    throw new ToolRefusal(
+      'a new task needs repo and instructions; to start one that is filed, pass task',
+    )
+  }
+  const repo = await resolveRepo(ctx, String(args.repo ?? ''))
+  const summary =
+    typeof args.summary === 'string' && args.summary.trim() !== ''
+      ? args.summary.trim()
+      : deriveSummary(instructions)
+  const title =
+    typeof args.title === 'string' && args.title.trim() !== ''
+      ? args.title.trim()
+      : deriveTitle(summary)
+  const parent = typeof args.parent === 'string' ? (await readTask(ctx, args.parent)).id : undefined
+  const choice = await resolveStartChoice(ctx, args, {
+    repoPath: repo.path,
+    ...(parent ? { parentId: parent } : {}),
+  })
+  const { machineId } = choice
+  const path = machineId ? pathForMachine(await ctx.reads.repos(), repo.id, machineId) : repo.path
+  if (path === undefined) {
+    throw new ToolRefusal(
+      `that machine holds another repository where ${literal(String(args.repo))} would go; start it on a machine that has it`,
+    )
+  }
+  const pin = machineId ?? repo.machineId
+  const create = async (mutationId: string, id?: string): Promise<string> => {
+    const created = await command<{ id: string }>(ctx, 'create', {
+      ...(id ? { id } : {}),
+      repoPath: path,
+      ...(pin ? { machineId: pin } : {}),
+      ...(parent ? { parentId: parent } : {}),
+      title,
+      description: summary,
+      brief: instructions,
+      audience: 'human',
+      // Started below, by a record with an id of its own.
+      startNow: false,
+      ...(choice.profileId ? { agentProfile: choice.profileId } : {}),
+      ...(choice.agent ? { defaultAgent: choice.agent } : {}),
+      ...(choice.model ? { defaultModel: choice.model } : {}),
+      ...(choice.effort ? { defaultEffort: choice.effort } : {}),
+      ...(typeof args.baseBranch === 'string' ? { parentBranch: args.baseBranch.trim() } : {}),
+      ...(typeof args.priority === 'number' ? { priority: args.priority } : {}),
+      ...(Array.isArray(args.labels) ? { labels: args.labels.map(String) } : {}),
+      mutationId,
+    })
+    return created.id
+  }
+  const byRequestId = async (requestId: string): Promise<string> => {
+    // The id a task of exactly this request has. The receipt answers a repeat with the first
+    // one's, so another id means the arguments are not the same.
+    const words = Object.values(askedOf(args)).map((said) => said?.toLowerCase() ?? '')
+    const id = `iss_${derivedUuid('assistant-task', ctx.connection.id, requestId, repo.id, normalized(instructions), ...words, String(args.baseBranch ?? ''), parent ?? '')}`
+    const filed = await create(startMutationId(ctx.connection.id, requestId), id)
+    const first = filed === id ? undefined : await taskNow(ctx, filed)
+    const same =
+      first === undefined ||
+      (first.repoId === repo.id &&
+        normalized(first.brief ?? '') === normalized(instructions) &&
+        holdsChoice(first, choice) &&
+        (args.baseBranch === undefined || first.parentBranch === args.baseBranch) &&
+        (parent === undefined || first.parentId === parent))
+    if (!same) {
+      throw new ToolRefusal(
+        `requestId ${literal(requestId)} already started ${first.displayRef} with other arguments; use a new requestId for another task`,
+      )
+    }
+    return filed
+  }
+  const taskId =
+    typeof args.requestId === 'string'
+      ? await byRequestId(args.requestId)
+      : await fileByInstructions(ctx, repo.id, instructions, choice, create)
+  ctx.noteTask(taskId)
+  const { model, effort } = choice
+  const start = await ensureStarted(ctx, taskId, {
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+  })
+  return { taskId, start }
+}
+
 const startTask: AssistantTool = {
   name: 'start_task',
   title: 'Start a coding task',
   description:
-    "Hand a coding task to Podium. It becomes a task in that repository's project in Podium, like one the person starts there, and an agent starts on it at once; this returns immediately with the task ref. Use get_task to follow it. Pass a requestId so a retry never starts the task twice. Landing the change stays with the person in Podium.",
+    'Hand a coding task to Podium: it becomes a task in that repository\'s project, like one the person starts there, a coding agent starts on it at once, and this returns the task ref without waiting. repo and instructions are enough; the agent, model and machine are then the ones the person set as their default. When the person names one ("use Opus", "on my Mac", "let Codex do it"), pass their words as model, machine or agent; you need no list first, and a name that does not fit is refused with the ones that do. The answer says what the task runs with: tell the person. Use get_task to follow it. When the agent finishes it may ask what to do next, such as merging the change; that ask shows in get_task and reply answers it. To start a task that is already filed in Podium, pass task instead of repo and instructions. Pass a requestId so a retry never starts the task twice.',
   inputSchema: {
     type: 'object',
     properties: {
-      repo: { type: 'string', minLength: 1, description: 'Repository name (list_repos).' },
+      repo: {
+        type: 'string',
+        minLength: 1,
+        description: 'Repository name (list_repos). Needed for a new task.',
+      },
       instructions: {
         type: 'string',
         minLength: 1,
         maxLength: INSTRUCTIONS_MAX,
-        description: "The task for the coding agent, verbatim. It becomes the task's brief.",
+        description:
+          "The task for the coding agent, verbatim. It becomes the task's brief. Needed for a new task.",
       },
       summary: {
         type: 'string',
@@ -715,13 +948,72 @@ const startTask: AssistantTool = {
         type: 'string',
         minLength: 1,
         maxLength: REQUEST_ID_MAX,
-        description: 'Your id for this request; the same id returns the same task.',
+        description:
+          'Your id for this request: the same id with the same arguments returns the same task, and with others is refused.',
+      },
+      task: {
+        type: 'string',
+        minLength: 1,
+        description:
+          'Instead of repo and instructions: the ref of a task that is filed in Podium and has no agent yet, e.g. POD-123. It starts as it is written.',
+      },
+      ...START_CHOICE_PROPERTIES,
+      baseBranch: {
+        type: 'string',
+        minLength: 1,
+        maxLength: BRANCH_MAX,
+        description:
+          "Only when the person named a branch to work from and land on; otherwise the repository's own.",
+      },
+      priority: {
+        type: 'integer',
+        minimum: 0,
+        maximum: 4,
+        description: '0 is most urgent, 2 is normal (the default), 4 is least.',
+      },
+      labels: {
+        type: 'array',
+        maxItems: LABELS_MAX,
+        items: { type: 'string', minLength: 1, maxLength: LABEL_MAX },
+        description: 'Labels that already exist in Podium; an unknown one is refused.',
+      },
+      parent: {
+        type: 'string',
+        minLength: 1,
+        description: 'The ref of the task this one is a part of, e.g. POD-123.',
       },
     },
-    required: ['repo', 'instructions'],
     additionalProperties: false,
   },
-  outputSchema: TASK_LINE,
+  outputSchema: {
+    type: 'object',
+    properties: {
+      ...TASK_LINE_PROPERTIES,
+      agentState: AGENT_STATE_SCHEMA,
+      failure: { ...NULLABLE_STRING, description: 'Why the agent did not start.' },
+      asked: {
+        type: 'object',
+        description: 'The agent, model, effort, machine and profile you named, as you said them.',
+        additionalProperties: { type: 'string' },
+      },
+      runsWith: {
+        ...RUN_SCHEMA,
+        type: ['object', 'null'],
+        description: 'What the task really runs with. Tell the person when it differs from asked.',
+      },
+    },
+    required: [
+      'task',
+      'url',
+      'word',
+      'wordLabel',
+      'stage',
+      'agentState',
+      'failure',
+      'asked',
+      'runsWith',
+    ],
+  },
   annotations: {
     title: 'Start a coding task',
     readOnlyHint: false,
@@ -730,54 +1022,43 @@ const startTask: AssistantTool = {
     openWorldHint: false,
   },
   async run(args, ctx) {
-    const instructions = String(args.instructions ?? '')
-    if (normalized(instructions) === '') throw new ToolRefusal('instructions are empty')
-    const repo = await resolveRepo(ctx, String(args.repo ?? ''))
-    const summary =
-      typeof args.summary === 'string' && args.summary.trim() !== ''
-        ? args.summary.trim()
-        : deriveSummary(instructions)
-    const title =
-      typeof args.title === 'string' && args.title.trim() !== ''
-        ? args.title.trim()
-        : deriveTitle(summary)
-    const create = async (mutationId: string): Promise<string> => {
-      const created = await command<{ id: string }>(ctx, 'create', {
-        repoPath: repo.path,
-        ...(repo.machineId ? { machineId: repo.machineId } : {}),
-        title,
-        description: summary,
-        brief: instructions,
-        audience: 'human',
-        // Started below, by a record with an id of its own.
-        startNow: false,
-        ...(ctx.principal.agentProfileId ? { agentProfile: ctx.principal.agentProfileId } : {}),
-        mutationId,
-      })
-      return created.id
-    }
-    const taskId =
-      typeof args.requestId === 'string'
-        ? await create(startMutationId(ctx.connection.id, args.requestId))
-        : await fileByInstructions(ctx, repo.id, instructions, create)
-    ctx.noteTask(taskId)
-    await ensureStarted(ctx, taskId)
+    const { taskId, start } =
+      args.task === undefined ? await startNew(ctx, args) : await startFiled(ctx, args)
+    const failure = await startFailure(ctx, start)
     const state = await taskState(ctx, taskId)
+    // As the task has it: a repeated request answers with what the first one chose.
+    const filed = await taskNow(ctx, taskId)
+    const running = filed ? await taskRun(ctx, filed, state.node) : null
+    const runsWith = running?.run ?? null
     const line = {
       task: state.node.displayRef,
       url: issueUrl(ctx, state.node.displayRef),
       word: state.word,
       wordLabel: state.wordLabel,
       stage: state.stage,
+      agentState: failure ? 'failed' : (running?.state ?? null),
+      failure,
+      asked: Object.fromEntries(Object.entries(askedOf(args)).filter(([, said]) => said)),
+      runsWith,
     }
-    // The start is recorded, not awaited: until a machine takes it, Podium's word is "Not started".
     const said =
-      line.word === 'not-started'
-        ? 'filed, its agent is starting'
-        : line.word === 'done'
-          ? 'is closed'
-          : 'started'
-    return textResult(`${line.task} ${said}: ${line.wordLabel} · ${line.stage}\n${line.url}`, line)
+      line.word === 'done'
+        ? 'is closed'
+        : line.agentState === 'queued'
+          ? `queued on ${literal(runsWith?.machine ?? '')}, which is offline; it starts when that is back`
+          : line.agentState === 'failed'
+            ? `is filed, but its agent did not start: ${quoted(failure ?? '')}. The same start_task call tries again`
+            : line.agentState === 'starting'
+              ? 'filed, its agent is starting'
+              : 'started'
+    return textResult(
+      [
+        `${line.task} ${said}: ${line.wordLabel} · ${line.stage}`,
+        ...(runsWith ? [`Runs with ${runLine(runsWith)}.`] : []),
+        line.url,
+      ].join('\n'),
+      line,
+    )
   },
 }
 
@@ -1063,7 +1344,7 @@ const getTask: AssistantTool = {
   name: 'get_task',
   title: 'Get a task',
   description:
-    "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, branch, whether the branch landed on its parent (merge.merged: a task closed as done may still be unlanded) and a link into Podium.",
+    "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, the agents on it with their model, effort and machine, branch, whether the branch landed on its parent (merge.merged: a task closed as done may still be unlanded) and a link into Podium.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -1081,6 +1362,7 @@ const getTask: AssistantTool = {
       repo: { type: 'string', description: 'The repository name (list_repos).' },
       branch: NULLABLE_STRING,
       merge: MERGE_SCHEMA,
+      sessions: SESSION_RUNS_SCHEMA,
       summary: {
         type: 'string',
         description:
@@ -1116,6 +1398,7 @@ const getTask: AssistantTool = {
       'repo',
       'branch',
       'merge',
+      'sessions',
       'summary',
       'asks',
       'latest',
@@ -1142,6 +1425,7 @@ const getTask: AssistantTool = {
       repo: await repoNameOf(ctx, report),
       branch: report.branch ?? null,
       merge,
+      sessions: await sessionRuns(ctx, report, state.node),
       summary: report.description,
       asks,
       latest: report.activityNotes
@@ -1154,6 +1438,7 @@ const getTask: AssistantTool = {
       structured.url,
       ...(structured.branch ? [`Branch: ${literal(structured.branch)}`] : []),
       ...(landing ? [landing] : []),
+      ...structured.sessions.map((run) => `Agent (${run.state}): ${runLine(run)}`),
       ...asks.map(askLine),
       ...(structured.latest ? [`Latest (agent text): ${quoted(report.activityNotes ?? '')}`] : []),
       ...artifacts.map(
