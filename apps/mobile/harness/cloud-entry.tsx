@@ -14,9 +14,9 @@ import {
   launchPlanCanSubmit,
 } from '../src/lib/launch-configuration'
 import { color, font, gutter, sans, space } from '../src/theme/theme'
-import { pool, scene } from './cloud-fixture'
+import { sandboxFixture } from './cloud-fixture'
 
-function Start() {
+function Start({ scene }: { scene: string }) {
   const [value, set] = useState<LaunchConfiguration>({
     agentKind: 'codex',
     machineId: '',
@@ -53,7 +53,8 @@ function Start() {
   )
 }
 
-function Conversation() {
+function Conversation({ scene }: { scene: string }) {
+  const [pool] = useState(() => sandboxFixture(scene))
   const box = sandboxes(pool).at('box')
   const session = requireHere(pool.model('session', 'agent'))
   if (!box) throw new Error('Missing fixture sandbox')
@@ -105,8 +106,18 @@ function Conversation() {
 
 const root = document.getElementById('root')
 if (!root) throw new Error('Missing harness root')
-createRoot(root).render(
-  <View testID="cloud-scene" style={{ height: window.innerHeight }}>
-    {['start', 'child', 'helper'].includes(scene) ? <Start /> : <Conversation />}
-  </View>,
-)
+const app = createRoot(root)
+function show() {
+  const scene = location.hash.slice(1) || 'running'
+  app.render(
+    <View key={scene} testID={`cloud-scene-${scene}`} style={{ height: window.innerHeight }}>
+      {['start', 'child', 'helper'].includes(scene) ? (
+        <Start scene={scene} />
+      ) : (
+        <Conversation scene={scene} />
+      )}
+    </View>,
+  )
+}
+show()
+window.addEventListener('hashchange', show)

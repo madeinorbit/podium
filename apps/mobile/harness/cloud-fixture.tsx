@@ -11,81 +11,85 @@ import { createPortal } from 'react-dom'
 import { View } from 'react-native'
 import { color } from '../src/theme/theme'
 
-export const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
-const live = liveFixture(pool)
-export const scene = new URLSearchParams(location.search).get('scene') ?? 'running'
-const observed = ['asleep', 'waking', 'failed', 'provisioning'].includes(scene) ? scene : 'awake'
-const online = observed === 'awake' && scene !== 'connecting'
-const createdAt = new Date(Date.now() - 12000).toISOString()
-const session = {
-  sessionId: 'agent',
-  issueId: 'parent',
-  name: 'Add the export action',
-  machineId: 'box',
-  createdAt,
-  agentKind: 'codex',
-  status: ['running', 'asleep', 'waking'].includes(scene) ? 'live' : 'starting',
-  startWait: ['cloning', 'signing-in', 'sign-in'].includes(scene) ? scene : undefined,
-  agentState: scene === 'running' ? { phase: 'working', since: createdAt } : undefined,
-}
-const task = { id: 'parent', title: 'Export invoices', stage: 'in_progress', machineId: 'box' }
-pool.apply({
-  type: 'update',
-  rows: [
-    {
-      kind: 'machine',
-      id: 'box',
-      value: {
-        id: 'box',
-        name: 'Invoices',
-        owned: true,
-        use: 'granted',
-        sandbox: true,
-        cloud: {
-          machineId: 'box',
-          purpose: 'sandbox',
-          size: 'medium',
-          powerDesired: scene === 'asleep' ? 'asleep' : 'awake',
-          powerObserved: observed,
-          failureCode: scene === 'failed' ? 'limit' : null,
-          createdAt,
-          observedAt: createdAt,
-        },
-      } as never,
-    },
-    { kind: 'issue', id: 'parent', value: task as never },
-    { kind: 'session', id: 'agent', value: session as never },
-  ],
-})
-if (scene === 'running')
+export function sandboxFixture(scene: string) {
+  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
+  const live = liveFixture(pool)
+  const observed = ['asleep', 'waking', 'failed', 'provisioning'].includes(scene) ? scene : 'awake'
+  const online = observed === 'awake' && scene !== 'connecting'
+  const createdAt = new Date(Date.now() - 12000).toISOString()
+  const session = {
+    sessionId: 'agent',
+    issueId: 'parent',
+    name: 'Add the export action',
+    machineId: 'box',
+    createdAt,
+    agentKind: 'codex',
+    status: ['running', 'asleep', 'waking'].includes(scene) ? 'live' : 'starting',
+    startWait: ['cloning', 'signing-in', 'sign-in'].includes(scene) ? scene : undefined,
+    agentState: scene === 'running' ? { phase: 'working', since: createdAt } : undefined,
+  }
+  const task = { id: 'parent', title: 'Export invoices', stage: 'in_progress', machineId: 'box' }
   pool.apply({
     type: 'update',
     rows: [
       {
-        kind: 'issue',
-        id: 'child',
-        value: { ...task, id: 'child', title: 'Test the PDF layout' } as never,
-      },
-      {
-        kind: 'session',
-        id: 'review',
+        kind: 'machine',
+        id: 'box',
         value: {
-          ...session,
-          issueId: 'child',
-          sessionId: 'review',
-          name: 'Check page breaks',
-          agentState: undefined,
+          id: 'box',
+          name: 'Invoices',
+          owned: true,
+          use: 'granted',
+          sandbox: true,
+          cloud: {
+            machineId: 'box',
+            purpose: 'sandbox',
+            size: 'medium',
+            powerDesired: scene === 'asleep' ? 'asleep' : 'awake',
+            powerObserved: observed,
+            failureCode: scene === 'failed' ? 'limit' : null,
+            createdAt,
+            observedAt: createdAt,
+          },
         } as never,
       },
+      { kind: 'issue', id: 'parent', value: task as never },
+      { kind: 'session', id: 'agent', value: session as never },
     ],
   })
-live.condition('box', {
-  online,
-  since: null,
-  lastSeenAt: createdAt,
-  availability: { epoch: 'fixture', daemon: online, supervisor: true, server: false },
-})
+  if (scene === 'running')
+    pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'issue',
+          id: 'child',
+          value: { ...task, id: 'child', title: 'Test the PDF layout' } as never,
+        },
+        {
+          kind: 'session',
+          id: 'review',
+          value: {
+            ...session,
+            issueId: 'child',
+            sessionId: 'review',
+            name: 'Check page breaks',
+            agentState: undefined,
+          } as never,
+        },
+      ],
+    })
+  live.condition('box', {
+    online,
+    since: null,
+    lastSeenAt: createdAt,
+    availability: { epoch: 'fixture', daemon: online, supervisor: true, server: false },
+  })
 
+  return pool
+}
+
+const pool = sandboxFixture('running')
 export const useProjectionFocus = () => true
 export const useHarnessDescriptors = () => ({})
 export const useModelCatalogState = () => ({ catalog: {}, status: 'ready' })

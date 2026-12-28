@@ -25,8 +25,8 @@ try {
     if (response.status() >= 400) console.error(response.url(), response.status())
   })
   const show = async (scene: string) => {
-    await page.goto(`http://127.0.0.1:9334/cloud-harness.html?scene=${scene}`)
-    await page.getByTestId('cloud-scene').waitFor({ timeout: 45000 })
+    await page.goto(`http://127.0.0.1:9334/cloud-harness.html#${scene}`)
+    await page.getByTestId(`cloud-scene-${scene}`).waitFor({ timeout: 45000 })
     await page.evaluate(async () => document.fonts.ready)
   }
   const capture = async (name: string) => {
