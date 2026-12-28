@@ -37,7 +37,7 @@ describe('cloud router', () => {
       await expect(call.cloud.agentSetup()).resolves.toBeNull()
       await expect(call.cloud.settings()).resolves.toEqual({
         githubApp: false,
-        canSetSleepAfter: expect.any(Boolean),
+        canSetSleepAfter: true,
         admin: { providers: [], limits: null },
       })
       await expect(call.cloud.capabilities()).resolves.toMatchObject({

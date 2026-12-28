@@ -1,6 +1,6 @@
 import { relativeTime } from '@podium/client-core/focus'
 import { here } from '@podium/client-graph/lookup'
-import { asIssueId, type IssueId } from '@podium/model/browser'
+import { asIssueId, DEFAULT_CLOUD_SLEEP_AFTER_MINUTES, type IssueId } from '@podium/model/browser'
 import { submitNow } from '@podium/protocol'
 import { Pencil, Plus } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -31,7 +31,7 @@ const SleepTime = observer(function SleepTime({ box }: { box: Sandbox }) {
       <SwitchRow
         label="Stay awake while the task is open"
         value={minutes === 0}
-        onChange={(keepAwake) => set(keepAwake ? 0 : minutes || 10)}
+        onChange={(keepAwake) => set(keepAwake ? 0 : minutes || DEFAULT_CLOUD_SLEEP_AFTER_MINUTES)}
       />
       {minutes > 0 && (
         <NumberRow
@@ -41,7 +41,9 @@ const SleepTime = observer(function SleepTime({ box }: { box: Sandbox }) {
           min={5}
           max={240}
           unit="minutes"
-          onChange={(next) => set(next == null ? 10 : Math.round(next))}
+          onChange={(next) =>
+            set(next == null ? DEFAULT_CLOUD_SLEEP_AFTER_MINUTES : Math.round(next))
+          }
         />
       )}
     </Section>

@@ -29,7 +29,7 @@ it('reads ordered provider states and plan limits only for a current human admin
     isAdmin: vi.fn(async () => false),
   }
   const user = asUserId('person')
-  const common = { githubApp: true, canSetSleepAfter: expect.any(Boolean) }
+  const common = { githubApp: true, canSetSleepAfter: true }
   expect(await cloudSettings(deps, user)).toEqual(common)
   deps.isAdmin.mockResolvedValue(true)
   expect(await cloudSettings(deps, undefined)).toEqual(common)
