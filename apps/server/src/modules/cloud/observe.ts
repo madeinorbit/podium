@@ -23,6 +23,7 @@ import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { scheduleCloudMachineJob } from './jobs-refs'
+import { wakeOnUse } from './power'
 import { failSandboxStarts } from './sandbox-starts'
 
 const log = createLogger('server:cloud')
@@ -126,6 +127,13 @@ export async function observeCloudMachine(
     await store.cloudMachines.setOperation(row.machineId, row.generation, null)
     await scheduleCloudMachineJob(store, 'wake', row.machineId, row.generation)
   }
+  if (
+    row.powerObserved === 'awake' &&
+    row.powerDesired === 'awake' &&
+    row.operationKind !== 'sleep' &&
+    observation.powerObserved === 'asleep'
+  )
+    await stoppedByItself(store, row)
   if (observation.powerObserved === 'failed' && row.operationKind === 'prepared-sleep')
     await store.cloudMachines.setOperation(row.machineId, row.generation, null)
   if (changed && observation.powerObserved === 'awake')
@@ -145,6 +153,24 @@ export async function observeCloudMachine(
   }
   if (observation.powerObserved === 'deleted') await revokeDeleted(store, row.machineId)
   return changed
+}
+
+/**
+ * Its provider stopped it, or its host restarted (POD-9323): nobody wished it asleep, so the row
+ * still wishes it awake and no use would wake it. It sleeps like any other from here on. What it
+ * was in the middle of wakes it at once: a command that waits, or an agent at work.
+ */
+async function stoppedByItself(store: SessionStore, row: CloudMachineRow): Promise<void> {
+  const { machineId } = row
+  const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
+  if (generation === undefined) return
+  const busy =
+    (await store.machineCommands.hasOpen(machineId)) ||
+    (await store.sessions.sessionsOnMachine(machineId)).some(
+      (session) => session.agentState?.phase === 'working',
+    )
+  log.info('a cloud machine stopped by itself', { machineId, busy })
+  if (busy) await wakeOnUse(store, machineId)
 }
 
 /** Revoke a deleted cloud machine; a machine already revoked or gone is success. */

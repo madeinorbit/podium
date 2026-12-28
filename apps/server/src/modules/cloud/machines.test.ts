@@ -595,6 +595,52 @@ describe('the reconcile job', () => {
     expect(await store.cloudMachines.get(kept)).toMatchObject({ powerObserved: 'provisioning' })
   })
 
+  it.each([
+    ['idle: it stays asleep until its next use', false],
+    ['with a command waiting: it wakes at once', true],
+  ])('takes a machine its provider stopped for asleep, %s', async (_name, busy) => {
+    const [store] = await stores(['ws_cloud_stopped'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const machineId = await createdBy(w)
+    await w.runJob('create', machineId)
+    vi.spyOn(store.machines, 'awaitsEnrollment').mockResolvedValue(false)
+    await store.transact(async () => {
+      await store.cloudMachines.observe(machineId, {
+        powerObserved: 'awake',
+        observedAt: AT,
+        failureCode: null,
+        failureReason: null,
+      })
+    })
+    const use = async () =>
+      await store.transact(
+        async () =>
+          await createMachineCommand(store, {
+            id: 'park:ses_stopped:1',
+            kind: 'session.park',
+            machineId,
+            partition: 'session:ses_stopped',
+            body: { sessionId: 'ses_stopped', durableLabel: 'podium-ses_stopped' },
+          }),
+      )
+    if (busy) await use()
+    const runtimeId = (await store.cloudMachines.get(machineId))?.runtimeRef ?? ''
+    const runtime = cloud.runtimes.get(runtimeId)
+    if (!runtime) throw new Error('Missing runtime')
+    cloud.runtimes.set(runtimeId, { ...runtime, state: 'asleep' })
+    cloud.calls.length = 0
+
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({
+      powerDesired: busy ? 'awake' : 'asleep',
+      powerObserved: 'asleep',
+    })
+    if (!busy) await use()
+    await w.runJob('wake', machineId)
+    expect(cloud.calls.filter((call) => call.startsWith('wake'))).toHaveLength(1)
+  })
+
   it('marks nothing failed when the cloud cannot be reached', async () => {
     const [store] = await stores(['ws_cloud_unreachable'])
     const cloud = fakeControlPlane()
