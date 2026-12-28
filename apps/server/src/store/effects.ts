@@ -809,7 +809,8 @@ const claimCommandEffect = prepared((db, t) =>
 
 /**
  * A running command's step (POD-8017): the record's `stage`, only on a record of that machine
- * that runs and is at another step. Nothing changes otherwise, and no change-log row is written.
+ * that runs and has changed progress. A sandbox clone may update its result so far alongside
+ * the step. Other commands' results (including their start material) must stay untouched.
  */
 const stageCommandEffect = prepared((db, t) =>
   captureWrite(
@@ -817,6 +818,7 @@ const stageCommandEffect = prepared((db, t) =>
       .update(t.effects)
       .set({
         stage: P('stage'),
+        resultJson: sql`case when ${t.effects.kind} = 'repo.clone' then ${P('cloneProgress')} else ${t.effects.resultJson} end`,
         updatedAt: P('now'),
         revision: sql`${t.effects.revision} + 1`,
       })
@@ -827,7 +829,8 @@ const stageCommandEffect = prepared((db, t) =>
           live(t),
           eq(t.effects.machineId, param(t.effects.machineId, 'machineId')),
           eq(t.effects.status, 'running'),
-          sql`(${t.effects.stage} IS NULL OR ${t.effects.stage} <> ${P('stage')})`,
+          sql`(${t.effects.stage} IS NULL OR ${t.effects.stage} <> ${P('stage')}
+            OR (${t.effects.kind} = 'repo.clone' AND coalesce(${t.effects.resultJson}, '') <> coalesce(${P('cloneProgress')}, '')))`,
         ),
       )
       .returning(),
@@ -1280,9 +1283,12 @@ export class EffectsRepository {
     machineId: MachineId,
     stage: string,
     now: number,
+    percent?: number,
   ): Promise<EffectRow | undefined> {
+    const cloneProgress = percent === undefined ? null : JSON.stringify({ percent })
     return await this.one(
-      async () => await stageCommandEffect(this.db).all({ id, machineId, stage, now }),
+      async () =>
+        await stageCommandEffect(this.db).all({ id, machineId, stage, now, cloneProgress }),
     )
   }
 

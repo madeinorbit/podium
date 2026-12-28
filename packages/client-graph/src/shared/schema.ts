@@ -1194,6 +1194,7 @@ const DECLARED = defineSchema({
       },
       spawnFailure: { type: 'string', optional: true, source: meta() },
       startWait: { type: 'enum', optional: true, source: meta() },
+      startCloneId: { type: 'string', optional: true, source: meta() },
       readAt: { type: 'isoDate', optional: true, nullable: true, source: sessionValue('readAt') },
       unread: {
         type: 'boolean',

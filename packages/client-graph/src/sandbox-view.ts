@@ -62,7 +62,13 @@ export class Sandbox {
   }
   progress(session?: StartSession) {
     const cloud = this.machine.cloud
-    return cloud && startLine(cloud, this.online, session)
+    const line = cloud && startLine(cloud, this.online, session)
+    if (!line || !this.online || !session?.startCloneId || session.startWait !== 'cloning')
+      return line
+    const clone = this.machine.commandStatuses.find((record) => record.id === session.startCloneId)
+    if (clone?.kind !== 'repo.clone' || clone.status !== 'running' || !clone.stage) return line
+    const detail = clone.statusText?.line
+    return detail ? { ...line, label: `${line.label} · ${detail}` } : line
   }
   @lazy get state() {
     const cloud = this.machine.cloud
@@ -192,6 +198,7 @@ export type StartSession = Pick<
   | 'agentKind'
   | 'status'
   | 'startWait'
+  | 'startCloneId'
   | 'spawnFailure'
   | 'createdAt'
   | 'queuedMessageCount'

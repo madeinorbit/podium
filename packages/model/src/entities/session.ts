@@ -585,6 +585,8 @@ export const SessionMetaEntity = z.object({
       'sign-in',
     ])
     .optional(),
+  /** While cloning, the exact effect to follow even when several tasks share the sandbox. */
+  startCloneId: z.string().optional(),
   // NOT HERE (POD-6764): who controls the terminal and its size, how many
   // clients watch, whether it is busy, its gated requests, last input time and
   // context use. A saved copy of any of them would be wrong tomorrow, so they

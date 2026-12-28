@@ -11,7 +11,8 @@
  *   repository has. Round 1 with none of it: `failed` `no-common-base` with this machine's own
  *   tips, nothing written. Every wanted commit in the basis: `succeeded` `empty`, no file.
  *   Otherwise a git pack of the commits the basis lacks (`git pack-objects --revs --thin`; the
- *   whole history in round 2 with no basis) is written as the command file `bundle`. A pack, not a
+ *   whole history in round 2 with no basis only if already local) is written as the command
+ *   file `bundle`. A pack, not a
  *   `git bundle`: a bundle needs a ref name, and `commit` may be only a commit id; making a ref
  *   would write to the source's repository. Larger than {@link BRANCH_BUNDLE_MAX_BYTES}:
  *   `too-large`, nothing written. Own limit {@link BRANCH_TRANSFER_LIMIT_MS}.
@@ -55,7 +56,7 @@ import { cutGitOutput } from '../git/output'
 import { RepoBusyError, type RepoLockOptions, withRepoLock } from '../git/repo-lock'
 import { type GitRunner, runGit } from '../git/run-git'
 import { stageDirFor } from '../handoff-package'
-import { knownCommits } from '../workspace-package'
+import { knownCommits, LOCAL_OBJECTS_ONLY } from '../workspace-package'
 import type { CommandKindDefinition, CommandRunOutcome } from './kinds'
 import { registerCommandKind } from './kinds'
 import { bounded } from './peek'
@@ -205,7 +206,14 @@ function gitPiped(
     const child = spawn('git', [...argv], {
       cwd: repoPath,
       stdio: ['pipe', 'pipe', 'pipe'],
-      env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+      // The fallback with no shared base must never hydrate a partial clone's entire history.
+      // Thin packs and their imports can still fetch individual delta bases through the helper.
+      env: {
+        ...process.env,
+        ...(argv[0] === 'pack-objects' && !argv.includes('--thin') ? LOCAL_OBJECTS_ONLY : {}),
+        LC_ALL: 'C',
+        LANG: 'C',
+      },
       ...(signal ? { signal } : {}),
     })
     let output = ''

@@ -83,7 +83,20 @@ function runningLine(
   if (!stage) return running
   const declared =
     view?.stages !== undefined && Object.hasOwn(view.stages, stage) ? view.stages[stage] : undefined
-  return declared !== undefined ? withMachine(declared, input.machineName) : `${running} (${stage})`
+  if (declared === undefined) return `${running} (${stage})`
+  const line = withMachine(declared, input.machineName)
+  if (input.kind === 'repo.clone') {
+    const percent = (input.result as { percent?: unknown } | undefined)?.percent
+    if (
+      typeof percent === 'number' &&
+      Number.isInteger(percent) &&
+      percent >= 0 &&
+      percent <= 100
+    ) {
+      return `${line} ${percent}%`
+    }
+  }
+  return line
 }
 
 export function commandStatusText(

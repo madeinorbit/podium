@@ -38,6 +38,14 @@ export const repoCloneStatus = defineCommandStatus<
   kind: 'repo.clone',
   title: 'Clone repository',
   running: 'Cloning…',
+  stages: {
+    waiting: 'Waiting for Git',
+    counting: 'Counting objects',
+    compressing: 'Compressing objects',
+    receiving: 'Receiving objects',
+    resolving: 'Resolving deltas',
+    updating: 'Updating files',
+  },
   done: (result) => (result.path ? `Cloned to ${result.path}` : 'Cloned'),
   cancel: 'any-time',
   detail: (result) => {

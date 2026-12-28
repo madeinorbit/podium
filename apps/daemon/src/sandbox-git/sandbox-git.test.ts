@@ -15,9 +15,10 @@ import {
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 import type { GitCredentialMessage, GitIdentityMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { type CloneSpawn, repoCloneCommand } from '../machine-commands/clone'
+import { type CloneSpawn, repoCloneCommand, spawnCloneChild } from '../machine-commands/clone'
 import { type CommandRunContext, NO_COMMAND_LINK } from '../machine-commands/kinds'
 import { SandboxGitCalls } from './calls'
 import { type DonorStep, exportGitCredential, readGitIdentity } from './donor'
@@ -28,6 +29,7 @@ const PLANTED = 'ghp_FAKE-planted-daemon-secret-0001'
 
 const open: SandboxGit[] = []
 afterEach(async () => {
+  vi.useRealTimers()
   vi.unstubAllEnvs()
   for (const git of open.splice(0)) await git.close()
 })
@@ -231,6 +233,78 @@ describe('repo.clone in a sandbox', () => {
     ...NO_COMMAND_LINK,
   })
 
+  it.each([
+    true,
+    false,
+  ])('checks out the parent when upload-pack allows blob:none = %s', async (allow) => {
+    const s = await sandbox()
+    const git = (...args: string[]) => s.run('git', args).trim()
+    // file:// uses upload-pack, unlike a local path (which just copies the objects).
+    git('init', '-q', '-b', 'main', 'source')
+    const source = (...args: string[]) => git('-C', 'source', ...args)
+    source('config', 'user.name', 'Test')
+    source('config', 'user.email', 'person@example.com')
+    source('config', 'uploadpack.allowFilter', 'true')
+    source('config', 'uploadpackfilter.blob:none.allow', String(allow))
+    for (const version of ['old', 'current']) {
+      writeFileSync(join(s.root, 'source', 'file'), version)
+      source('add', 'file')
+      source('commit', '-qm', version)
+      if (version === 'old') source('checkout', '-qb', 'parent')
+    }
+    source('checkout', '-q', 'main')
+    const originUrl = pathToFileURL(join(s.root, 'source')).href
+    const box = s.make()
+    const progress = vi.fn()
+    const filters: boolean[] = []
+    const kind = repoCloneCommand({
+      stateDir: () => join(s.root, 'daemon'),
+      sandboxGit: () => box,
+      spawnClone: async (file, args, options) => {
+        filters.push(args.includes('--filter=blob:none'))
+        if (allow) {
+          options.onStderr?.('Receiving obj')
+          options.onStderr?.('ects:  37% (4/11)\r')
+          vi.advanceTimersByTime(4999)
+          expect(progress).not.toHaveBeenCalled()
+          vi.advanceTimersByTime(1)
+          expect(progress).toHaveBeenCalledWith('receiving', 37)
+        }
+        return spawnCloneChild(file, args, options)
+      },
+    })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const outcome = await kind.run(
+      {
+        machineId: 'm',
+        repository: { originUrl },
+        destination: { parentPath: s.root, name: 'project' },
+        sandbox: true,
+        checkoutBranch: 'parent',
+      },
+      { ...context(), progress },
+    )
+    expect(filters).toEqual(allow ? [true] : [true, false])
+    vi.advanceTimersByTime(10_000)
+    expect(progress).toHaveBeenCalledTimes(allow ? 1 : 0)
+    vi.useRealTimers()
+    expect(outcome).toMatchObject({
+      state: 'succeeded',
+      result: { head: source('rev-parse', 'parent') },
+    })
+    const clone = (...args: string[]) => git('-C', 'project', ...args)
+    expect(readFileSync(join(s.root, 'project', 'file'), 'utf8')).toBe('current')
+    const missing = () =>
+      clone('rev-list', '--objects', '--all', '--missing=print')
+        .split('\n')
+        .filter((line) => line.startsWith('?'))
+    expect(missing()).toEqual(allow ? [`?${source('rev-parse', 'main:file')}`] : [])
+    expect(clone('log', '-p', '-1')).toContain('-old')
+    expect(missing()).toEqual([])
+    clone('worktree', 'add', '-q', '-b', 'task', '../task', 'origin/main')
+    expect(readFileSync(join(s.root, 'task', 'file'), 'utf8')).toBe('old')
+  })
+
   it('clones over https without gh, and names the missing connection when nobody has a login', async () => {
     const s = await sandbox()
     const git = s.make()
@@ -266,9 +340,9 @@ describe('repo.clone in a sandbox', () => {
         result: { error: 'Podium has no git login for github.com/acme/project.' },
       })
     }
-    expect(argv.map((args) => args.slice(2, 5))).toEqual([
-      ['clone', '--', 'https://github.com/acme/project.git'],
-      ['clone', '--', 'https://github.com/acme/project.git'],
+    expect(argv.map((args) => args.slice(2, -1))).toEqual([
+      ['clone', '--progress', '--filter=blob:none', '--', 'https://github.com/acme/project.git'],
+      ['clone', '--progress', '--filter=blob:none', '--', 'https://github.com/acme/project.git'],
     ])
   })
 })
