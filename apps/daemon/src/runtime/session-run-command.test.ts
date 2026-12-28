@@ -346,6 +346,20 @@ describe('the session.run kind, on the daemon', () => {
     })
   })
 
+  it('does not spawn until the repository resume on the other partition finishes', async () => {
+    const f = fake()
+    let requests = 0
+    f.deps.startMaterial = async () => {
+      expect(f.starts).toHaveLength(0)
+      return ++requests === 1
+        ? { type: 'sessionStartMaterial', requestId: 'wait', ok: false, projectResumePending: true }
+        : f.material
+    }
+    expect(await runSessionRun(f.deps, body(), context())).toMatchObject({ state: 'succeeded' })
+    expect(requests).toBe(2)
+    expect(f.starts).toHaveLength(1)
+  })
+
   it('ends a start material refusal at its step, with the server’s reason, starting nothing', async () => {
     const f = fake()
     f.material = {

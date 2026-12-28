@@ -405,6 +405,7 @@ export type SessionStartMaterialRequestMessage = z.infer<typeof SessionStartMate
 export const SessionStartMaterialMessage = z.object({
   type: z.literal('sessionStartMaterial'),
   /** Only on a live sandbox link. Never part of the durable command. */
+  projectResumePending: z.literal(true).optional(),
   projectEnv: z.record(z.string(), z.string()).optional(),
   setupNotice: z.string().max(4200).optional(),
   requestId: z.string().min(1).max(128),

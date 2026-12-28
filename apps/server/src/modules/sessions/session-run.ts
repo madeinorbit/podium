@@ -867,7 +867,7 @@ export class SessionRun {
   // ---- the start material ------------------------------------------------------------------------
 
   /**
-   * THE DAEMON'S SERVER CALL at process start. Answered only for an open `session.run` command
+   * THE DAEMON'S SERVER CALL at process start. Answered only for an open hook or `session.run` command
    * of the asking machine that names this session; the secret is resolved and attached as the
    * old wake did (every refusal `attachAccess` has, a link that is not encrypted included), and
    * the instructions are committed once the answer was sent.
@@ -923,6 +923,18 @@ export class SessionRun {
     if (!parsed.success || parsed.data.sessionId !== msg.sessionId) {
       return await refuse('the run command does not name this session')
     }
+    // A provider can interrupt a launch even before its run reaches the guest.
+    // Wait here, before issuing credentials, so older runs can never block delivery
+    // of the resume command behind them in the machine's numbered stream.
+    if (
+      (await this.ports.store.machineCommands.openOfKind(machineId, 'cloud.projectResume')).length
+    )
+      return await answer({
+        type: 'sessionStartMaterial',
+        requestId: msg.requestId,
+        ok: false,
+        projectResumePending: true,
+      })
     const sessionId = parsed.data.sessionId
     const first = parsed.data.wish.firstStart
     let committed: PreparedSessionInstructions | undefined

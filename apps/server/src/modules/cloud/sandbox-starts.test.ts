@@ -223,6 +223,25 @@ describe('a start in the cloud', () => {
     })
     await releaseStartWaits(store, machineId, [held])
     expect(await store.machineCommands.openOfKind(machineId, 'session.run')).toHaveLength(1)
+    // Even a stop by the provider with a run already queued must order resume.
+    await store.transact(async () => {
+      await store.cloudMachines.observe(machineId, {
+        powerObserved: 'awake',
+        observedAt: AT,
+        failureCode: null,
+        failureReason: null,
+      })
+      const live = await store.cloudMachines.get(machineId)
+      if (!live) throw new Error('missing sandbox')
+      await observeCloudMachine(store, live, {
+        powerObserved: 'asleep',
+        observedAt: AT,
+        failureCode: null,
+        failureReason: null,
+      })
+    })
+    expect((await store.cloudMachines.get(machineId))?.powerDesired).toBe('awake')
+    expect(await store.machineCommands.openOfKind(machineId, 'cloud.projectResume')).toHaveLength(1)
   })
 
   it('makes one sandbox for the task, and the next agent on it waits for the same worktree', async () => {

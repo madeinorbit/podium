@@ -6,17 +6,12 @@ import type { MachineId, UserId } from '@podium/model'
 import { ProjectHookBody, ProjectHookReport } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import type { SessionRow } from '../../store/types'
-import {
-  createMachineCommand,
-  MACHINE_COMMANDS_NUDGE,
-  MachineCommandRefusedError,
-} from '../machine-commands/commands'
+import { createMachineCommand, MachineCommandRefusedError } from '../machine-commands/commands'
 import {
   defineCommandKind,
   type MachineCommandView,
   onCommandEnded,
 } from '../machine-commands/kinds'
-import { nudgeMachine } from '../machine-nudges'
 import { releaseStartWaits, startsWaitingOn } from '../sessions/login-start'
 import { sandboxProject } from './project-environment'
 
@@ -66,7 +61,9 @@ export async function setupHoldOf(
   })
 }
 
-/** Ordered behind the stop and before the first run. A veto cancels these before hand-over. */
+/** Ordered while stopped or stopping. A veto cancels these before hand-over.
+ * A provider can stop a machine with commands already waiting. Session starts
+ * check the barrier at their material request, regardless of command order. */
 export async function orderProjectResumes(
   store: SessionStore,
   machineId: MachineId,
@@ -107,7 +104,6 @@ onCommandEnded(RESUME, async (command, { store }) => {
         resume: report(command),
       })
   }
-  await nudgeMachine(store, command.machineId, MACHINE_COMMANDS_NUDGE)
 })
 
 onCommandEnded(SETUP, async (command, { store }) => {
