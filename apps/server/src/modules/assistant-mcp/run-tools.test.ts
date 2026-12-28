@@ -550,6 +550,32 @@ describe('wait_for_tasks', () => {
     HOURS,
   )
 
+  it('with the cursor, tells what happened between two calls, and each thing once', async () => {
+    const h = await setup()
+    const task = await h.task()
+    const sid = await h.agent(task.id, { agentState: WORKING })
+    const wait = async (after?: string) =>
+      await h.call('wait_for_tasks', { tasks: [task.ref], seconds: 1, ...(after ? { after } : {}) })
+    const first = await wait()
+    expect(first.stillWaiting).toBe(true)
+    // It finished while nobody waited.
+    await h.patch(sid, { agentState: IDLE })
+    const finished = await wait(first.cursor)
+    expect(finished.tasks[0]).toMatchObject({ word: 'idle', news: 'changed', was: 'working' })
+    expect((await wait(finished.cursor)).stillWaiting).toBe(true)
+    // Another whole turn went by, under the same word.
+    await h.patch(sid, { agentState: { ...IDLE, turnStartedAt: '2026-12-28T11:00:00.000Z' } })
+    const again = await wait(finished.cursor)
+    expect(again.tasks[0]).toMatchObject({ word: 'idle', news: 'turn-ended' })
+    await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
+    const failed = await wait(again.cursor)
+    expect(failed.tasks[0].news).toBe('error')
+    expect((await wait(failed.cursor)).stillWaiting).toBe(true)
+    expect(await h.refused('wait_for_tasks', { tasks: [task.ref], after: '???' })).toMatch(
+      /not a cursor/,
+    )
+  }, HOURS)
+
   it(
     'ends for a revoked connection',
     async () => {

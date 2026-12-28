@@ -3,9 +3,13 @@
  * it is done" does not ask get_task again and again.
  *
  * ONE CALL HOLDS ONE REQUEST, for at most {@link WAIT_MAX_SECONDS}: the clients that call this
- * give up after about a minute. It answers at once when a task needs the person, failed or is
- * done, and as soon as a task's word changes. The caller calls again to wait on; nothing is
- * remembered between two calls, so any process serves the next one.
+ * give up after about a minute. The caller calls again to wait on.
+ *
+ * NOTHING IS MISSED BETWEEN TWO CALLS, and nothing is remembered here. Every answer carries a
+ * `cursor`: what the caller was told of each task ({@link Seen}: its word, its open asks, its
+ * agents' turns). The next call passes it back as `after`, to any process, and is answered at once
+ * when something is different by then: an agent that finished in between, a second question. The
+ * cursor only says what counts as news; what may be read is the connection guard's as always.
  *
  * WHAT IT COSTS. It hangs on the change notices (until.ts) and reads a task's deck again only
  * after a record of that deck changed, at most every {@link READ_GAP_MS}. No transaction is open
@@ -19,11 +23,17 @@
  */
 
 import type { JsonSchemaType } from '@modelcontextprotocol/server'
-import { type IssueDeckNode, TASK_WORD_LABEL, type TaskWord } from '@podium/model'
+import {
+  type IssueDeckNode,
+  TASK_WORD_LABEL,
+  TASK_WORDS,
+  type TaskWord,
+} from '@podium/model'
 import type { LocalRefreshChange } from '../local-refresh'
-import { issueUrl, readTask, TASK_LINE_PROPERTIES, taskState, textResult } from './task-tools'
+import { asksOf, issueUrl, readTask, TASK_LINE_PROPERTIES, taskState, textResult } from './task-tools'
 import { ToolRefusal } from './tool-refusal'
 import type { AssistantTool, AssistantToolContext } from './tools'
+import { isRunning } from './run-control'
 import { until } from './until'
 
 export const WAIT_MAX_SECONDS = 50
@@ -31,18 +41,97 @@ export const WAIT_MAX_TASKS = 20
 export const WAITS_AT_ONCE = 2
 const READ_GAP_MS = 2_000
 
-/** The words that end a wait whenever they are read: the person, or the assistant, has to act. */
-const ENDS: ReadonlySet<TaskWord> = new Set(['needs-you', 'error', 'done'])
+/** What the caller was told of a task. */
+interface Seen {
+  readonly word: TaskWord
+  /** The ids of its open asks. */
+  readonly asks: readonly string[]
+  /** Each agent's last turn by its session: when it began, with a `+` while it is open. */
+  readonly turns: Readonly<Record<string, string>>
+}
+
+type News = 'needs-you' | 'error' | 'done' | 'changed' | 'turn-ended'
 
 interface Watched {
   readonly id: string
   readonly ref: string
-  /** The word at the start of the call. */
-  first: TaskWord | undefined
-  word: TaskWord
+  /** What news is measured from: the caller's cursor, else the first read of this call. */
+  before: Seen | undefined
+  now: Seen
   stage: string
+  news: News | null
   /** The issues and sessions its word is made of, as last read. */
   records: ReadonlySet<string>
+}
+
+const isOpenTurn = (turn: string): boolean => turn.endsWith('+')
+
+/** Whether one of the agents ended a turn since. One that only began a turn is no news. */
+function turnEnded(before: Seen, now: Seen): boolean {
+  return Object.entries(before.turns).some(([session, turn]) => {
+    const latest = now.turns[session]
+    if (latest === undefined || latest === turn) return false
+    return isOpenTurn(turn) || !isOpenTurn(latest)
+  })
+}
+
+export function newsSince(before: Seen | undefined, now: Seen): News | null {
+  const { word } = now
+  const ends = word === 'needs-you' || word === 'error' || word === 'done' ? word : null
+  if (before === undefined) return ends
+  if (before.word !== word) return ends ?? 'changed'
+  if (now.asks.some((ask) => !before.asks.includes(ask))) return 'needs-you'
+  // The same word again after another turn: it failed again, or finished another step.
+  return turnEnded(before, now) ? (word === 'error' ? word : 'turn-ended') : null
+}
+
+const cursorOf = (tasks: readonly Watched[]): string =>
+  Buffer.from(JSON.stringify(tasks.map(({ id, now }) => [id, now.word, now.asks, now.turns])))
+    .toString('base64url')
+
+/** The caller's cursor, by task. A part that is not ours counts as absent. */
+function readCursor(cursor: string | undefined): Map<string, Seen> {
+  const seen = new Map<string, Seen>()
+  if (cursor === undefined) return seen
+  let parts: unknown
+  try {
+    parts = JSON.parse(Buffer.from(cursor, 'base64url').toString())
+  } catch {
+    parts = undefined
+  }
+  if (!Array.isArray(parts)) {
+    throw new ToolRefusal('after is not a cursor from wait_for_tasks. Call again without it.')
+  }
+  for (const part of parts) {
+    if (!Array.isArray(part)) continue
+    const [id, word, asks, turns] = part
+    if (typeof id !== 'string' || !TASK_WORDS.includes(word) || !Array.isArray(asks)) continue
+    if (turns === null || typeof turns !== 'object') continue
+    const text = Object.entries(turns).filter((turn): turn is [string, string] =>
+      turn.every((each) => typeof each === 'string'),
+    )
+    seen.set(id, { word, asks: asks.map(String), turns: Object.fromEntries(text) })
+  }
+  return seen
+}
+
+/** The task as it is now. Its asks are read only while it waits for the person. */
+async function readNow(ctx: AssistantToolContext, task: Watched): Promise<void> {
+  const { node, word, stage } = await taskState(ctx, task.id)
+  const asks =
+    word === 'needs-you' ? await asksOf(ctx, await readTask(ctx, task.ref), node) : []
+  const turns: Record<string, string> = {}
+  for (const seat of node.sessions) {
+    const session = await ctx.runs.session(seat.sessionId)
+    if (session?.turn) {
+      turns[seat.sessionId] = `${session.turn}${isRunning(session) && session.turnOpen ? '+' : ''}`
+    }
+  }
+  task.now = { word, asks: asks.map((ask) => ask.id), turns }
+  task.stage = stage
+  task.records = recordsOf(node)
+  task.news = newsSince(task.before, task.now)
+  task.before ??= task.now
 }
 
 /** Every record the task's word is rolled up from. */
@@ -76,9 +165,6 @@ async function requireSameReach(ctx: AssistantToolContext): Promise<void> {
     throw new ToolRefusal('What this assistant may use changed meanwhile. Call again.')
   }
 }
-
-const newsOf = (task: Watched): TaskWord | 'changed' | null =>
-  ENDS.has(task.word) ? task.word : task.first !== task.word ? 'changed' : null
 
 async function watch(
   ctx: AssistantToolContext,
@@ -118,26 +204,21 @@ async function watch(
       const due = !again || performance.now() >= endsAt ? tasks : [...dirty]
       again = true
       dirty.clear()
-      for (const task of due) {
-        const state = await taskState(ctx, task.id)
-        task.word = state.word
-        task.stage = state.stage
-        task.first ??= state.word
-        task.records = recordsOf(state.node)
-      }
+      for (const task of due) await readNow(ctx, task)
     },
-    reached: () => tasks.some((task) => newsOf(task) !== null),
+    reached: () => tasks.some((task) => task.news !== null),
     timeoutMs,
     gapMs: READ_GAP_MS,
     signal: ctx.signal,
   })
 }
 
-const NEWS_TEXT: Readonly<Record<string, string>> = {
+const NEWS_TEXT: Readonly<Record<News, string>> = {
   'needs-you': 'needs the person: get_task shows the question or the offer',
   error: 'failed: get_task shows why, continue_task tries again',
   done: 'is done',
   changed: 'changed',
+  'turn-ended': 'finished a step',
 }
 
 const NULLABLE_WORD: JsonSchemaType = { type: ['string', 'null'] }
@@ -145,7 +226,7 @@ const NULLABLE_WORD: JsonSchemaType = { type: ['string', 'null'] }
 export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
   name: 'wait_for_tasks',
   title: 'Wait for tasks',
-  description: `Wait until something happens on one or more tasks, instead of calling get_task again and again. Use it when the person wants to hear when work is done. It answers at once when a task needs the person, failed or is done, and as soon as a task's word changes; otherwise after ${WAIT_MAX_SECONDS} seconds with stillWaiting true. Then call it again with the same tasks, as long as you can stay in this turn. Before the next call leave out every task whose news you have told the person, or it answers at once with the same news. Put all tasks in one call. Coding tasks take minutes to hours: when you cannot keep waiting, tell the person where it stands and look again when they ask.`,
+  description: `Wait until something happens on one or more tasks, instead of calling get_task again and again. Use it when the person wants to hear when work is done. It answers as soon as a task needs the person, failed, is done, changes its word or finishes a step; otherwise after ${WAIT_MAX_SECONDS} seconds with stillWaiting true, which does not mean the work is done. To wait on, call it again with the same tasks and pass the cursor of the last answer as after: you then hear only what is new, also what happened between the two calls. Put all tasks in one call. Coding tasks take minutes to hours: when you cannot keep waiting, tell the person where it stands and look again when they ask.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -155,6 +236,12 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
         minItems: 1,
         maxItems: WAIT_MAX_TASKS,
         description: 'The task refs, e.g. ["POD-123", "POD-124"].',
+      },
+      after: {
+        type: 'string',
+        maxLength: 60_000,
+        description:
+          'The cursor of your last wait_for_tasks answer. Leave it out in the first call.',
       },
       seconds: {
         type: 'integer',
@@ -172,8 +259,10 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
     properties: {
       stillWaiting: {
         type: 'boolean',
-        description: 'true: nothing happened yet; call again to wait on.',
+        description: 'true: the time is up and nothing happened yet; call again to wait on.',
       },
+      cursor: { type: 'string', description: 'Pass it as after in the next call.' },
+      next: { type: 'string', description: 'What to do now.' },
       tasks: {
         type: 'array',
         items: {
@@ -182,16 +271,17 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
             ...TASK_LINE_PROPERTIES,
             news: {
               ...NULLABLE_WORD,
-              enum: ['needs-you', 'error', 'done', 'changed', null],
-              description: 'What ended the wait for this task; null when nothing happened on it.',
+              enum: ['needs-you', 'error', 'done', 'changed', 'turn-ended', null],
+              description:
+                'What is new on this task. changed: only its word. turn-ended: an agent finished a step under the same word. null: nothing.',
             },
-            was: { ...NULLABLE_WORD, description: 'The word when this call began.' },
+            was: { ...NULLABLE_WORD, description: 'The word you were told before, or when this call began.' },
           },
           required: ['task', 'url', 'word', 'wordLabel', 'stage', 'news', 'was'],
         },
       },
     },
-    required: ['stillWaiting', 'tasks'],
+    required: ['stillWaiting', 'cursor', 'next', 'tasks'],
   },
   annotations: {
     title: 'Wait for tasks',
@@ -203,15 +293,17 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
   async run(args, ctx) {
     const refs = [...new Set((args.tasks as string[]).map((ref) => ref.trim()))]
     const seconds = typeof args.seconds === 'number' ? args.seconds : WAIT_MAX_SECONDS
+    const told = readCursor(typeof args.after === 'string' ? args.after : undefined)
     const byId = new Map<string, Watched>()
     for (const ref of refs) {
       const { id, displayRef } = await readTask(ctx, ref)
       byId.set(id, {
         id,
         ref: displayRef,
-        first: undefined,
-        word: 'not-started',
+        before: told.get(id),
+        now: { word: 'not-started', asks: [], turns: {} },
         stage: '',
+        news: null,
         records: new Set([id]),
       })
     }
@@ -222,16 +314,29 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
     } finally {
       leave?.()
     }
+    const stillWaiting = tasks.every((task) => task.news === null)
+    const resting = tasks.filter((task) => task.news === null && task.now.word === 'idle')
+    const rest =
+      resting.length > 0
+        ? ` No agent works on ${resting.map((task) => task.ref).join(', ')} now; waiting changes nothing there. get_task shows where it stands, continue_task gets it going.`
+        : ''
+    const next = !stillWaiting
+      ? 'Tell the person what is new. To wait on, call wait_for_tasks again with this cursor as after.'
+      : leave
+        ? `Nothing happened yet. Call wait_for_tasks again with this cursor as after to wait on.${rest}`
+        : `This was not waited for: other calls already wait. Put all tasks in one call, or call again with this cursor in half a minute.${rest}`
     const structured = {
-      stillWaiting: tasks.every((task) => newsOf(task) === null),
-      tasks: tasks.map((task) => ({
-        task: task.ref,
-        url: issueUrl(ctx, task.ref),
-        word: task.word,
-        wordLabel: TASK_WORD_LABEL[task.word],
-        stage: task.stage,
-        news: newsOf(task),
-        was: task.first ?? null,
+      stillWaiting,
+      cursor: cursorOf(tasks),
+      next,
+      tasks: tasks.map(({ ref, now, before, stage, news }) => ({
+        task: ref,
+        url: issueUrl(ctx, ref),
+        word: now.word,
+        wordLabel: TASK_WORD_LABEL[now.word],
+        stage,
+        news,
+        was: before?.word ?? null,
       })),
     }
     const lines = structured.tasks.map((task) =>
@@ -239,19 +344,6 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
         ? `${task.task} ${NEWS_TEXT[task.news]}: ${task.wordLabel} · ${task.stage}\n${task.url}`
         : `${task.task} ${task.wordLabel} · ${task.stage}`,
     )
-    const resting = structured.tasks.filter((task) => !task.news && task.word === 'idle')
-    const advice = !structured.stillWaiting
-      ? []
-      : [
-          leave
-            ? 'Nothing happened yet. Call wait_for_tasks again to wait on.'
-            : 'This was not waited for: other calls already wait. Put all tasks in one call, or call again in half a minute.',
-          ...(resting.length > 0
-            ? [
-                `No agent works on ${resting.map((task) => task.task).join(', ')} now; waiting changes nothing there. get_task shows where it stands, continue_task gets it going.`,
-              ]
-            : []),
-        ]
-    return textResult([...lines, ...advice].join('\n'), structured)
+    return textResult([...lines, next, `cursor: ${structured.cursor}`].join('\n'), structured)
   },
 }
