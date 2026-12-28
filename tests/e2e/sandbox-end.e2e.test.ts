@@ -461,11 +461,11 @@ async function world() {
           {},
         ),
     )
-  const moved = async (sessionId: SessionId) =>
-    await sessions(
-      async (scope) =>
-        await store.sessions.updateColumns(scope, sessionId, { machineId: laptop }, {}),
-    )
+  const moved = async (sessionId: SessionId, issueId: IssueId, from: MachineId) =>
+    await sessions(async (scope) => {
+      await store.sessions.updateColumns(scope, sessionId, { machineId: laptop }, {})
+      await store.issues.applyWorktreeEnd(issueId, { machineId: { wrote: from, to: laptop } }, AT)
+    })
   const close = async (issueId: IssueId) =>
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, issueId, {
       stage: 'done',
@@ -700,13 +700,8 @@ it('is deleted at once when its last task and agent moved away', async () => {
   const w = await world()
   const { issueId, sessionId, machineId } = await w.task()
   // Where a move leaves the rows.
-  const row = await w.issue(issueId)
-  await w.registry.issues.crud.update(w.registry.issues.reports.store.serverWriter, issueId, {
-    machineId: w.laptop,
-  })
-  await w.moved(sessionId)
+  await w.moved(sessionId, issueId, machineId)
   expect((await w.issue(issueId)).machineId).toBe(w.laptop)
-  expect(row.machineId).toBe(machineId)
   await w.judge(machineId)
   await w.settle()
   expect((await w.box(machineId)).powerObserved).toBe('deleted')
