@@ -24,7 +24,7 @@ import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { NO_ORIGIN_TEXT } from '../repos/ensure-on-machine'
 import { envelope } from '../sync-write/outbox-test-support'
 import { observeCloudMachine } from './observe'
-import { SANDBOX_CHOICE_NOT_YET, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
+import { SANDBOX_NO_PARENT, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
 
 const AT = '2026-12-28T10:00:00.000Z'
 const ORIGIN = 'https://git.example.com/team/shared.git'
@@ -235,8 +235,7 @@ describe('a start in the cloud', () => {
         .catch((caught: unknown) => caught)
       return error instanceof Error ? error.message : 'started'
     }
-    expect(await refusal(await w.file({ sandbox: 'own' }))).toBe(SANDBOX_CHOICE_NOT_YET.own)
-    expect(await refusal(await w.file({ sandbox: 'parent' }))).toBe(SANDBOX_CHOICE_NOT_YET.parent)
+    expect(await refusal(await w.file({ sandbox: 'parent' }))).toBe(SANDBOX_NO_PARENT)
     expect(await refusal(await w.file({}, { defaultAgent: 'hermes' }))).toBe(
       sandboxLacksAgent('hermes'),
     )
@@ -255,6 +254,32 @@ describe('a start in the cloud', () => {
     expect(await w.store.cloudMachines.all()).toHaveLength(1)
   })
 
+  it('warns on the task when more agents share a sandbox than its size runs well', async () => {
+    const w = await world()
+    const first = await w.file({ size: 'small' })
+    await w.start(first)
+    const machineId = await w.sandboxOf(first)
+    for (const [n, warned] of [false, true].entries()) {
+      const next = await w.file({ sandbox: machineId })
+      await w.start(next)
+      const comments = await w.store.issues.listIssueComments(next)
+      expect(comments.map(({ body }) => body.includes('small sandbox'))).toEqual(
+        warned ? [true] : [],
+      )
+      expect(n).toBeLessThan(2)
+    }
+  })
+
+  it("takes the member's default when nobody says who shares, and never lets it refuse", async () => {
+    const w = await world()
+    await w.store.settings.applyPreferencePatch(w.alice, { 'sandboxes.sandbox': 'parent' }, AT)
+    const epic = await w.file({})
+    await w.start(epic)
+    const under = await w.file({}, { parentId: epic })
+    await w.start(under)
+    expect(await w.sandboxOf(under)).toBe(await w.sandboxOf(epic))
+  })
+
   it('refuses a repository without an origin in the words a machine gets', async () => {
     const w = await world({ origin: '' })
     const issueId = await w.file({})
@@ -269,7 +294,7 @@ describe('a start in the cloud', () => {
     expect(await free.registry.services.cloudMachines.capabilities()).toMatchObject({
       enabled: true,
       sizes: ['small', 'medium', 'large'],
-      sandboxChoices: ['task', 'named'],
+      sandboxChoices: ['task', 'own', 'parent', 'named'],
     })
     const limited = await world({ limits: { machines: 3 } })
     expect((await limited.registry.services.cloudMachines.capabilities()).enabled).toBe(false)

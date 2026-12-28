@@ -61,6 +61,8 @@ export async function restartPlannedStart(
     { status: 'exited', startWaitsOn: null, machineId: row.machineId },
   )
   if (placed.kind !== 'updated') return { refused: 'The session changed; try again.' }
+  const own = await store.agentBranches.get(row.id)
+  if (own !== undefined) await store.agentBranches.write(own, { machineId: target }, Date.now())
   const wait = async (commandId: string, waiting: PlannedStart): Promise<undefined> => {
     await store.sessions.updateColumns(
       scope,

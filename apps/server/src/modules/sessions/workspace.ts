@@ -12,7 +12,7 @@ import type { DurableIssueAccessIndex } from '../issues/access-index'
 import { cloneRefusalOf } from '../repos/ensure-on-machine'
 import { findRepoOnMachine, repoOnMachineByIdentity } from '../repos/identity'
 import { MANAGED_CLONES_FOLDER, managedCloneFolder } from '../repos/managed-folder'
-import type { StartClone } from './clone-start'
+import { type StartClone, worktreePathFor } from './clone-start'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
 
@@ -106,12 +106,14 @@ export class SessionWorkspace {
    * machine's paths apply is the one the server's own repair made.
    */
   async resumeWorkFolder(
-    session: Pick<Session, 'issueId' | 'cwd' | 'machineId'>,
+    session: Pick<Session, 'sessionId' | 'issueId' | 'cwd' | 'machineId'>,
     issues: SessionIssueWorkflowPort,
   ): Promise<
     | {
         readonly ok: true
         readonly cwd: string
+        /** The folder is the agent's own checkout, not its issue's worktree (POD-9345). */
+        readonly ownBranch?: true
         readonly plan?: Extract<
           Awaited<ReturnType<SessionIssueWorkflowPort['resumeWorktreePlan']>>,
           { ok: true }
@@ -119,6 +121,26 @@ export class SessionWorkspace {
       }
     | { readonly ok: false; readonly reason: string }
   > {
+    const own = await this.ports.store.agentBranches.get(session.sessionId)
+    if (own?.repoPath && own.worktreePath) {
+      const fallback = `resume/${own.branch}`
+      return {
+        ok: true,
+        cwd: own.worktreePath,
+        ownBranch: true,
+        plan: {
+          issueId: own.issueId,
+          repoPath: own.repoPath,
+          path: own.worktreePath,
+          branch: own.branch,
+          fallback: {
+            branch: fallback,
+            path: worktreePathFor(own.repoPath, fallback),
+            startPoints: [...(own.baseCommit ? [own.baseCommit] : []), 'HEAD'],
+          },
+        },
+      }
+    }
     const issueId = session.issueId ?? (await this.ports.issueAccess.issueForCwd(session.cwd))
     if (!issueId) return { ok: true, cwd: session.cwd }
     const issue = await this.ports.issueAccess.getMeta(issueId)

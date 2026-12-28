@@ -328,6 +328,9 @@ export interface SessionStartInput {
    * the transfer's end creates the planned run. Its first prompt is queued. Only with `issueId`.
    */
   transfer?: StartTransfer
+  /** The session works on this branch of its own, beside its issue's (POD-9345). Only with
+   *  `issueId` and `workFolder`. */
+  ownBranch?: string
   /**
    * The folder names a place on any machine (a person's new session pinned to a machine): once
    * the machine is resolved, the start finds the repository there, or saves its clone
@@ -676,6 +679,7 @@ export class SessionStart {
       ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
       ...(input.clone ? { clone: input.clone } : {}),
       ...(input.transfer ? { transfer: input.transfer } : {}),
+      ...(input.ownBranch ? { ownBranch: input.ownBranch } : {}),
       withStart: async (scope) => {
         await input.withStart?.(scope)
         await queueFirstPrompt()
@@ -838,6 +842,8 @@ export class SessionSpawn {
     clone?: StartClone
     /** The branch transfer the start waits for (POD-8071): see `create()`'s field. */
     transfer?: StartTransfer
+    /** A branch of its own (POD-9345): see `create()`'s field. */
+    ownBranch?: string
     /** More writes of the caller in the start's commit, after the row is inserted. */
     withStart?: (scope: WriteScope) => Promise<void>
   }): Promise<SessionSpawnResult> {
@@ -1103,6 +1109,7 @@ export class SessionSpawn {
               commit: transfer.commit,
               candidates: [...transfer.candidates],
               ...(transfer.startByMs ? { startByMs: transfer.startByMs } : {}),
+              ...(transfer.sourceMember ? { sourceMember: transfer.sourceMember } : {}),
             },
             sourceRepo: transfer.sourceRepo,
             onBehalfOf: ownerUserId,
@@ -1164,6 +1171,12 @@ export class SessionSpawn {
         // row's own write: one still waiting on the server is never sent after the start.
         await cancelWorktreeFrees(this.ports.store, machineId, placed.cwd)
         await this.ports.store.sessions.insertSession(scope, placed)
+        if (input.ownBranch && input.issueId) {
+          await this.ports.store.agentBranches.insert(
+            { sessionId, issueId: input.issueId, machineId, branch: input.ownBranch },
+            this.ports.now(),
+          )
+        }
         // THE CREDENTIAL'S USE ON THE TRAIL (POD-8457): one row per session start, with the
         // row it starts, never per turn; who started it, which session, which machine.
         if (named.credentialId) {

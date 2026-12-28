@@ -13,11 +13,26 @@
  * from its launch record, and discards it when the start fails.
  *
  * WHO USES A SANDBOX is read from the tasks and sessions with its machine id. Nothing here says
- * one task has one sandbox: `task` (the default) finds the sandbox the task is in, if there is one.
+ * one task has one sandbox.
  *
- * `own` and `parent` (3.1) are not built yet and refuse; so does another member's sandbox, always.
+ * THE CHOICE (3.1) is the first of: the start, the task, the nearest task above that says it for
+ * its sub-tasks, the member's default, `task`. What it means depends on who starts:
+ *
+ * | choice   | a task's own start                             | an agent added to a task               |
+ * |----------|------------------------------------------------|----------------------------------------|
+ * | `task`   | the sandbox the task is in, the one its        | the task's sandbox; when the task is   |
+ * |          | sub-tasks share, else a new one                | not in one of the member's: as `own`   |
+ * | `own`    | a new one: the first agent holds the task's    | a new one, with a checkout of its own  |
+ * |          | worktree there, later ones get their own       | (`own-checkout.ts`)                    |
+ * | `parent` | the nearest task above that has one; else one  | the task's sandbox, wherever the task  |
+ * |          | made for the task that said it                 | was put                                |
+ * | an id    | that one                                       | that one; not the task's: a checkout   |
+ * |          |                                                | of its own there                       |
+ *
+ * ONE MEMBER PER SANDBOX, ALWAYS. `parent` and a named sandbox of another member are refused; an
+ * agent added to another member's task gets a sandbox of its own member's by the rules of `own`.
  */
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import {
   asMachineId,
   type CloudPlace,
@@ -27,10 +42,12 @@ import {
   resolveSandboxChoice,
   SANDBOX_IMAGE_HARNESSES,
   type SandboxChoice,
+  sandboxCrowdedText,
   type UserId,
 } from '@podium/model'
+import { formatIssueRef } from '@podium/protocol'
 import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
-import type { SessionStore } from '../../store'
+import type { IssueRow, SessionStore } from '../../store'
 import { cloneRefusalOf, type SourceRepo } from '../repos/ensure-on-machine'
 import { CLOUD_MACHINES_UNAVAILABLE, type CloudMachineService } from './machines'
 
@@ -48,16 +65,15 @@ export class SandboxPlacementRefused extends Error {
 export const SANDBOX_OF_ANOTHER_MEMBER =
   "A sandbox belongs to one member, because every agent in it can read that member's credentials. Start this in a sandbox of your own"
 export const SANDBOX_UNKNOWN = 'There is no such sandbox. Start this in a new one'
-export const SANDBOX_TASK_ELSEWHERE =
-  "This task's work is on one of your machines. Move its session to the cloud, or start a task of its own there"
-export const SANDBOX_CHOICE_NOT_YET: Readonly<Record<'own' | 'parent', string>> = {
-  own: "An agent cannot have a sandbox of its own yet. Use the task's sandbox",
-  parent: "A sub-task cannot run in its parent's sandbox yet. Give it its own sandbox",
-}
+export const SANDBOX_NO_PARENT =
+  'This task is not a sub-task, so there is no sandbox of a parent task to run in. Give it its own sandbox'
 export const sandboxLacksAgent = (agent: string): string =>
   `Sandboxes do not have ${agent}. Choose another agent, or run this on one of your machines`
 
 export interface SandboxAsk {
+  /** `start`: the task's own start, or a session with no task yet. `agent`: one more agent on a
+   *  task, which never moves the task. */
+  readonly by: 'start' | 'agent'
   /** The member the start is for: the sandbox is theirs. */
   readonly owner: UserId
   /** What the start itself says; the task's own place fills the rest. */
@@ -69,8 +85,8 @@ export interface SandboxAsk {
     readonly ref: string
     readonly machineId: MachineId | null
     readonly place?: CloudPlace | null
-    /** It has a worktree on the machine it names. */
-    readonly hasWorktree?: boolean
+    /** It was started: it has a branch, and its worktree is on the machine it names. */
+    readonly started?: boolean
   }
   /** The agent that starts, by harness kind. */
   readonly agent?: string
@@ -84,6 +100,10 @@ export interface PreparedSandbox {
   readonly machineId: MachineId
   /** Made by this start: {@link create} writes its rows. */
   readonly isNew: boolean
+  /** The agent works in a checkout of its own there, beside its task's worktree. */
+  readonly own: boolean
+  /** What the person should know: more agents than the sandbox runs well. */
+  readonly warning?: string
   /** Write a new sandbox's rows and its create job, in the caller's transaction. */
   create(): Promise<void>
 }
@@ -117,15 +137,20 @@ export class SandboxPlacement {
   }
 
   async place(ask: SandboxAsk): Promise<PreparedSandbox> {
-    const place = { ...ask.task?.place, ...ask.place }
-    const choice = resolveSandboxChoice({
-      start: ask.place.sandbox,
-      task: ask.task?.place?.sandbox,
-    })
-    const existing = await this.existing(ask, choice)
-    if (existing !== undefined) {
-      return { machineId: existing, isNew: false, create: async () => {} }
+    const { choice, setBy } = await this.choiceOf(ask)
+    const found = await this.find(ask, choice, setBy)
+    if ('machineId' in found) {
+      const warning = await this.crowded(found.machineId)
+      return {
+        machineId: found.machineId,
+        isNew: false,
+        own: found.own,
+        ...(warning === undefined ? {} : { warning }),
+        create: async () => {},
+      }
     }
+    const { own, sharedBy } = found
+    const place = { ...sharedBy?.cloudPlace, ...ask.task?.place, ...ask.place }
     const plan = await this.deps.cloudMachines.plan()
     if (!plan.capabilities.enabled) throw new SandboxPlacementRefused(CLOUD_MACHINES_UNAVAILABLE)
     const size = place.size ?? DEFAULT_CLOUD_SIZE
@@ -144,57 +169,217 @@ export class SandboxPlacement {
     }
     const refusal = ask.repo === undefined ? undefined : cloneRefusalOf(ask.repo)
     if (refusal !== undefined) throw new SandboxPlacementRefused(refusal.message)
-    const machineId = ask.newId ?? asMachineId(randomUUID())
+    const { store, cloudMachines } = this.deps
+    // Two sub-tasks that start at once make one sandbox: its id says whose it is.
+    const machineId =
+      sharedBy === undefined
+        ? (ask.newId ?? asMachineId(randomUUID()))
+        : (await this.sharedOf(sharedBy.id as IssueId, ask.owner)).machineId
+    const ref = sharedBy === undefined ? ask.task?.ref : await this.refOf(sharedBy)
     return {
       machineId,
       isNew: true,
-      create: async () =>
-        await this.deps.cloudMachines.createSandbox(
+      own,
+      create: async () => {
+        if (sharedBy !== undefined && (await store.cloudMachines.get(machineId)) !== undefined)
+          return
+        await cloudMachines.createSandbox(
           ask.owner,
           {
             machineId,
-            name: ask.task === undefined ? 'Cloud sandbox' : `Cloud sandbox ${ask.task.ref}`,
+            name: ref === undefined ? 'Cloud sandbox' : `Cloud sandbox ${ref}`,
             size,
             provider: place.provider ?? null,
-            madeForIssueId: ask.task?.id ?? null,
+            madeForIssueId: sharedBy?.id ?? ask.task?.id ?? null,
           },
           plan,
-        ),
+        )
+      },
     }
   }
 
   /**
    * Delete a sandbox whose start did not become one, in a transaction of its own. Nothing when
-   * there is none, or it is being deleted.
+   * there is none, it is being deleted, or another start shares it meanwhile.
    */
   async discard(machineId: MachineId): Promise<void> {
     const { store, cloudMachines } = this.deps
     const plan = await cloudMachines.plan()
     await store.transact(async () => {
       if ((await store.cloudMachines.get(machineId)) === undefined) return
+      if ((await store.sessions.sessionsOnMachine(machineId)).some((row) => !row.deletedAt)) return
       await cloudMachines.setPower(machineId, 'deleted', plan)
     })
   }
 
-  /** The sandbox `choice` names, when it runs already; undefined: a new one is made. */
-  private async existing(ask: SandboxAsk, choice: SandboxChoice): Promise<MachineId | undefined> {
-    if (choice === 'own' || choice === 'parent') {
-      throw new SandboxPlacementRefused(SANDBOX_CHOICE_NOT_YET[choice === 'own' ? 'own' : 'parent'])
+  /** Who shares the sandbox, and the task above that said so (3.1: first answer wins). */
+  private async choiceOf(
+    ask: SandboxAsk,
+  ): Promise<{ readonly choice: SandboxChoice; readonly setBy?: IssueRow }> {
+    const start = ask.place.sandbox
+    const task = ask.task?.place?.sandbox
+    let setBy: IssueRow | undefined
+    if (start === undefined && task === undefined && ask.task !== undefined)
+      setBy = (await this.above(ask.task.id)).find((issue) => issue.subtaskSandbox)
+    const parents = setBy?.subtaskSandbox ?? undefined
+    let member: SandboxChoice | undefined
+    if ((start ?? task ?? parents) === undefined) {
+      member = (await this.deps.store.settings.getSettingsFor(ask.owner)).sandboxes.sandbox
+      // A default is a wish, never a refusal: a task with no parent has its own.
+      if (member === 'parent' && !(ask.task && (await this.above(ask.task.id)).length > 0))
+        member = undefined
     }
-    const named = choice === 'task' ? undefined : choice
-    const machineId = named ?? ask.task?.machineId ?? undefined
-    if (machineId === undefined) return undefined
+    return {
+      choice: resolveSandboxChoice({ start, task, parents, member }),
+      ...(setBy ? { setBy } : {}),
+    }
+  }
+
+  /** The tasks above `issueId`, the nearest first. */
+  private async above(issueId: IssueId): Promise<IssueRow[]> {
+    const { issues } = this.deps.store
+    const seen = new Set<string>([issueId])
+    const found: IssueRow[] = []
+    let at = await issues.getIssueLive(issueId)
+    while (at?.parentId && !seen.has(at.parentId)) {
+      seen.add(at.parentId)
+      at = await issues.getIssueLive(at.parentId)
+      if (at && !at.deletedAt) found.push(at)
+    }
+    return found
+  }
+
+  /** The sandbox `choice` means, when there is one; else for whom a new one is made. */
+  private async find(
+    ask: SandboxAsk,
+    choice: SandboxChoice,
+    setBy: IssueRow | undefined,
+  ): Promise<
+    | { readonly machineId: MachineId; readonly own: boolean }
+    | { readonly own: boolean; readonly sharedBy?: IssueRow }
+  > {
+    const { task, by } = ask
+    const home = await this.usable(task?.machineId)
+    // An agent on a task that has no place yet gives it one, as its start would.
+    if (by === 'agent' && task !== undefined && (choice === 'own' || task.started || home)) {
+      if (choice === 'own') return { own: true }
+      if (choice === 'task' || choice === 'parent') {
+        if (home !== undefined && home.owner === ask.owner)
+          return { machineId: home.machineId, own: false }
+        // Asked for by name, another member's sandbox is refused; the default finds a way.
+        if (home !== undefined && ask.place.sandbox === 'parent')
+          throw new SandboxPlacementRefused(SANDBOX_OF_ANOTHER_MEMBER)
+        // Its work is on a machine, or in another member's sandbox: the task stays there.
+        return { own: task.started === true || home !== undefined }
+      }
+      const named = await this.named(choice, ask.owner)
+      return { machineId: named, own: task.started === true && named !== task.machineId }
+    }
+    switch (choice) {
+      case 'own':
+        // The task's worktree is made there. Its sandbox, when it has one, stays its home.
+        return home === undefined ? { own: false } : this.join(home, ask.owner)
+      case 'task': {
+        if (home !== undefined) return this.join(home, ask.owner)
+        const shared = task === undefined ? undefined : await this.sharedOf(task.id, ask.owner)
+        return shared?.runs ? { machineId: shared.machineId, own: false } : { own: false }
+      }
+      case 'parent': {
+        if (home !== undefined) return this.join(home, ask.owner)
+        const above = task === undefined ? [] : await this.above(task.id)
+        const [parent] = above
+        if (parent === undefined) throw new SandboxPlacementRefused(SANDBOX_NO_PARENT)
+        for (const issue of above) {
+          const its = await this.usable(issue.machineId)
+          if (its !== undefined) return this.join(its, ask.owner)
+          const shared = await this.sharedOf(issue.id as IssueId, ask.owner)
+          if (shared.runs) return { machineId: shared.machineId, own: false }
+        }
+        return { own: false, sharedBy: setBy ?? parent }
+      }
+      default:
+        return { machineId: await this.named(choice, ask.owner), own: false }
+    }
+  }
+
+  private join(
+    sandbox: { readonly machineId: MachineId; readonly owner: UserId | null },
+    owner: UserId,
+  ): { readonly machineId: MachineId; readonly own: false } {
+    if (sandbox.owner !== owner) throw new SandboxPlacementRefused(SANDBOX_OF_ANOTHER_MEMBER)
+    return { machineId: sandbox.machineId, own: false }
+  }
+
+  /** `machineId` as a sandbox that can be used, and whose it is. */
+  private async usable(
+    machineId: MachineId | null | undefined,
+  ): Promise<{ readonly machineId: MachineId; readonly owner: UserId | null } | undefined> {
+    if (!machineId) return undefined
+    const row = await this.deps.store.cloudMachines.get(machineId)
+    if (row?.purpose !== 'sandbox' || row.powerDesired === 'deleted') return undefined
+    return { machineId, owner: await this.deps.store.machines.custodian(machineId) }
+  }
+
+  /** A sandbox somebody chose by its id. */
+  private async named(machineId: MachineId, owner: UserId): Promise<MachineId> {
+    const sandbox = await this.usable(machineId)
+    if (sandbox === undefined) throw new SandboxPlacementRefused(SANDBOX_UNKNOWN)
+    const failed = await this.failureOf(machineId)
+    if (failed !== undefined) throw new SandboxPlacementRefused(failed)
+    return this.join(sandbox, owner).machineId
+  }
+
+  /**
+   * The sandbox `owner`'s sub-tasks of `issueId` share while the task itself is in none: the one
+   * that runs, else the id the next one gets. The id is made from whose it is, so sub-tasks that
+   * start at once make one, and it never names a sandbox made for one agent. One that was deleted,
+   * or failed before it ran, is passed over.
+   */
+  private async sharedOf(
+    issueId: IssueId,
+    owner: UserId,
+  ): Promise<{ readonly machineId: MachineId; readonly runs: boolean }> {
+    for (let nth = 0; ; nth++) {
+      const machineId = sharedSandboxId(issueId, owner, nth)
+      if ((await this.deps.store.cloudMachines.get(machineId)) === undefined)
+        return { machineId, runs: false }
+      const sandbox = await this.usable(machineId)
+      if (sandbox?.owner === owner && (await this.failureOf(machineId)) === undefined)
+        return { machineId, runs: true }
+    }
+  }
+
+  /** The warning when one more agent is more than the sandbox runs well. */
+  private async crowded(machineId: MachineId): Promise<string | undefined> {
     const { store } = this.deps
     const row = await store.cloudMachines.get(machineId)
-    if (row === undefined || row.purpose !== 'sandbox' || row.powerDesired === 'deleted') {
-      if (named !== undefined) throw new SandboxPlacementRefused(SANDBOX_UNKNOWN)
-      if (row === undefined && ask.task?.hasWorktree === true)
-        throw new SandboxPlacementRefused(SANDBOX_TASK_ELSEWHERE)
-      return undefined
-    }
-    if ((await store.machines.custodian(machineId)) !== ask.owner) {
-      throw new SandboxPlacementRefused(SANDBOX_OF_ANOTHER_MEMBER)
-    }
-    return machineId
+    if (row === undefined) return undefined
+    const agents = (await store.sessions.sessionsOnMachine(machineId)).filter(
+      (session) =>
+        !session.deletedAt &&
+        !session.archived &&
+        session.agentKind !== 'shell' &&
+        session.status !== 'exited',
+    )
+    return sandboxCrowdedText(row.size, agents.length + 1)
   }
+
+  private async refOf(issue: IssueRow): Promise<string> {
+    const prefix = await this.deps.store.repos.prefixForPath(issue.repoPath)
+    return prefix ? formatIssueRef(prefix, issue.seq) : `#${issue.seq}`
+  }
+}
+
+/** The id of the `nth` sandbox `owner`'s sub-tasks of a task share. */
+function sharedSandboxId(issueId: IssueId, owner: UserId, nth: number): MachineId {
+  const hex = createHash('sha256').update(`shared:${issueId}:${owner}:${nth}`).digest('hex')
+  return asMachineId(
+    [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20, 32),
+    ].join('-'),
+  )
 }

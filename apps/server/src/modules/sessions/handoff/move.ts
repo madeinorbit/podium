@@ -80,6 +80,7 @@ import { asSystemWrite } from '../../../plain-command-scope'
 import type { SessionStore } from '../../../store'
 import type { MachineMoveRow, MoveChange } from '../../../store/machine-moves'
 import type { SessionRow } from '../../../store/types'
+import { agentCheckoutMade, bringAgentBranches } from '../../cloud/agent-branches'
 import { machineNameOf } from '../../issues/issue-worktree-end'
 import { freeWorktreeIfUnused } from '../../issues/worktree-free-command'
 import {
@@ -357,13 +358,19 @@ async function subjectOf(
     isMachinePathWithinRoot(move.sourceRepoPath, issue.worktreePath)
       ? issue.worktreePath
       : undefined
-  const branch = issue?.branch ?? machinePathBasename(row.cwd)
+  // An agent with a branch of its own (POD-9345) takes that along, not its task's.
+  const own = await store.agentBranches.get(row.id)
+  const branch = own?.branch ?? issue?.branch ?? machinePathBasename(row.cwd)
   return {
     row,
     repoId: repo?.repoId ?? '',
     branch,
     candidates: moveCandidates(branch, issue?.parentBranch),
-    ...(issueWorktree ? { fallbackCwd: issueWorktree } : {}),
+    ...(own?.worktreePath
+      ? { fallbackCwd: own.worktreePath }
+      : issueWorktree
+        ? { fallbackCwd: issueWorktree }
+        : {}),
   }
 }
 
@@ -795,7 +802,23 @@ async function rehome(
   }
   const issueId = before?.issueId as IssueId | undefined
   const issue = issueId ? await store.issues.getIssue(issueId) : undefined
-  if (issueId && issue && !issue.deletedAt && issue.machineId === move.sourceMachineId) {
+  const own = await store.agentBranches.get(move.sessionId)
+  if (own !== undefined) {
+    // Its task stays where it is (POD-9345).
+    if (imported.success && move.targetRepoPath) {
+      await agentCheckoutMade(
+        store,
+        move.sessionId,
+        {
+          machineId: move.targetMachineId,
+          repoPath: move.targetRepoPath,
+          path: imported.data.worktreeRoot,
+          branch: own.branch,
+        },
+        now,
+      )
+    }
+  } else if (issueId && issue && !issue.deletedAt && issue.machineId === move.sourceMachineId) {
     if (!kept) {
       // Asked while the issue still names the source worktree: no session is left in it there.
       await freeWorktreeIfUnused(store, issueId, {
@@ -813,6 +836,8 @@ async function rehome(
         },
         new Date(now).toISOString(),
       )
+      // The branches of the task's own agents follow it there (POD-9345).
+      await bringAgentBranches(store, issueId, now)
     }
   }
   const identity = exportIdentityOf(move).exportedBy

@@ -93,6 +93,19 @@ there is no way to give a *session* a private branch, by design. The happy side 
 that isolation shows up on the human's board as a sub-issue, which is a unit they already
 read, instead of as invisible worktree plumbing.
 
+**In the cloud** the same choice has one more side: who shares a sandbox. A task has one sandbox
+for all its agents (`--machine cloud`); add `--sandbox own` for risky or heavy work, competing
+attempts or clashing ports, and that agent works on a branch of its own that you `git merge` when
+it reports back. For many small sub-tasks of one epic use `--sandbox parent`, or once for all of
+them `podium issue update --id <epic> --subtask-sandbox parent`: each has its own worktree in one
+shared sandbox.
+
+An agent with `--sandbox own` is the one exception to "a session never owns a branch": its branch is
+`<task branch>--<agent>`, cut from the task's branch with its unpushed commits. Each time it
+settles, Podium puts its commits on that branch in the task's repository (or keeps them saved until
+the task has a worktree) and tells you the branch and the number of commits. Podium never merges
+them.
+
 Use `agent spawn --issue` to add a delegate to an issue that is **already started** —
 i.e. deliberately, when you want a second session sharing that workspace (a reviewer
 alongside an implementer). At that point section 3 applies: say who owns which files.

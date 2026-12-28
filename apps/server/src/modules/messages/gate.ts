@@ -79,6 +79,8 @@ export interface MessageGateDeps {
   /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
    *  shown session status (`shownSessionStatus`, ADR 12 D1). Absent: not known. */
   connectedMachines?(): Promise<ReadonlySet<MachineId>>
+  /** Whether a machine is a cloud sandbox: a spawn there chooses its sandbox (POD-9345). */
+  isSandbox?(machineId: MachineId): Promise<boolean>
   /** A person's own chat message records, by id, as the feed scopes them
    *  (`readMessageRecords`, POD-4811) — `mail.records`. */
   messageRecords(

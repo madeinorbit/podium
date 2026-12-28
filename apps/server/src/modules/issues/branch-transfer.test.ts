@@ -923,8 +923,13 @@ describe('A: asked in an api process, applied in the machine process', () => {
   })
 
   it('every role defines the three kinds with their end handlers', () => {
-    for (const kind of [BRANCH_TIPS_KIND, BRANCH_EXPORT_KIND, BRANCH_IMPORT_KIND]) {
-      expect(machineCommandKinds.endedHandlers(kind)).toHaveLength(1)
+    // An agent's own branch hears the export and the import, too (`cloud/agent-branches.ts`).
+    for (const [kind, handlers] of [
+      [BRANCH_TIPS_KIND, 1],
+      [BRANCH_EXPORT_KIND, 2],
+      [BRANCH_IMPORT_KIND, 2],
+    ] as const) {
+      expect(machineCommandKinds.endedHandlers(kind)).toHaveLength(handlers)
     }
   })
 })

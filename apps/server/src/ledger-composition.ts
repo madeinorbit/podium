@@ -80,6 +80,9 @@ import './modules/sessions/session-remove-command'
 // process that starts the issue or ends the failed run; each leg's end, in whichever role ended
 // it (the worker's expiry included), creates the next one or finishes the start.
 import './modules/issues/branch-transfer'
+// An agent's own branch, saved in Podium and brought to its task (POD-9345): created by the turn's
+// end or the session's, ended wherever the command ends.
+import './modules/cloud/agent-branches'
 // Moving a session to another machine (POD-8072): the opening is a request; each leg's end, in
 // whichever role ended it (the worker's expiry included), moves the record and creates the next.
 import './modules/sessions/handoff/move'

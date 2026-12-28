@@ -76,6 +76,7 @@ import {
   machineAccessMessage,
   machineUseDecision,
 } from '../../machine-access'
+import type { OwnCheckout } from '../cloud/own-checkout'
 import { UPLOAD_MOVE_UNAVAILABLE } from '../files/upload-move-refs'
 import type { IssueSessionLifecycle } from '../issue-session-lifecycle'
 import type { MachineUseResolver } from '../machines/service'
@@ -894,7 +895,12 @@ export type PlacedCreateInput = Omit<CreateInput, 'machineId'> & {
  * launcher runs this after the commit, under the writer's principal; the route
  * runs it directly only when nothing could be submitted.
  */
-export async function createSessionNow(ctx: SessionCommandCtx, input: PlacedCreateInput) {
+export async function createSessionNow(
+  ctx: SessionCommandCtx,
+  input: PlacedCreateInput,
+  /** The agent's own checkout beside its task's worktree (POD-9345). */
+  own?: OwnCheckout,
+) {
   const {
     draftIssue,
     draftArtifacts,
@@ -966,7 +972,7 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: PlacedCrea
       ...rest,
       // Where it runs on its machine is the start's, from rows only (POD-8115): a machine that
       // lacks the repository gets its clone in the start's own transaction, and nothing waits.
-      ...(rest.machineId ? { planTarget: true as const } : {}),
+      ...(own ?? (rest.machineId ? { planTarget: true as const } : {})),
       ...(issueId ? { issueId } : {}),
       ...(attachments?.length ? { initialAttachments: attachments } : {}),
       use: ctx.machineUse,

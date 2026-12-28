@@ -78,4 +78,6 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   // Cloud machines (POD-8516): `cloud-machine-create`, `cloud-machine-wake`,
   // `cloud-machine-sleep`, `cloud-machine-delete` and the recurring `cloud-machine-reconcile`.
   await import('../cloud/jobs')
+  // An agent's own branch arrived: the person and the agent that asked are told (POD-9345).
+  await import('../cloud/agent-branches-told')
 }

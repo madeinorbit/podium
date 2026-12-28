@@ -20,6 +20,7 @@ export {
   type CommandFilesDeclaration,
   deleteCommandFiles,
   discardStagedFiles,
+  holdCommandFile,
   type StagedFile,
   shareCommandFile,
   stageCommandFile,
