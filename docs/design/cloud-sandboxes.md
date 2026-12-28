@@ -1,0 +1,286 @@
+# Cloud sandboxes
+
+Status: **binding for the tasks under POD-9323** (2026-12-28). Written by that epic's coordinator on
+the operator's order; the operator can overrule any decision. It builds on
+[cloud-machines.md](cloud-machines.md) (POD-8506). Where the two differ, this record wins; the
+differences are listed in [section 9](#9-what-changes-in-cloud-machinesmd).
+
+The operator's order, 2026-12-28: a new task can select "the cloud" instead of a machine, and runs
+in a sandbox on any of our servers. Providers are adapters, like the harnesses: our own first, then
+boat.dev. In a sandbox, a task starts with any harness, any credential, any repository and
+worktree, as on a person's own machine. No billing yet.
+
+## 1. The idea in one page
+
+- **A cloud sandbox is an ordinary Podium machine that belongs to one task.** It has a `machines`
+  row, a daemon, a worktree and sessions. Everything that works on a machine works in it: chat,
+  terminal, files, diff, desktop, moving a session, agents spawning agents.
+- **"Cloud" is a place, not a machine.** A person picks it once, in the same picker as a machine.
+  No name, no size and no provider to choose first; those are details with good defaults.
+- **The start never blocks.** Picking Cloud writes the task, the sandbox and the session in one
+  transaction. The task page opens at once and shows what is happening until the agent speaks.
+- **It sleeps by itself and wakes by itself.** The disk is kept. A message, a terminal or an agent's
+  command wakes it.
+- **Work is never lost.** Before a sandbox goes away its unpushed work is saved in Podium, and the
+  next message brings it back in a new sandbox.
+- **It goes away with the task.** Nobody manages a list of virtual machines.
+- **Providers are adapters behind the control plane.** One contract, one conformance suite, one
+  folder per provider.
+
+## 2. What we learned from others
+
+| Topic | Amp (orbs) | Capy | Podium |
+| --- | --- | --- | --- |
+| Choice | executor "New Orb" and a size | Machine menu: "Cloud machine" | "Cloud" is the first row of the machine picker |
+| Unit | one orb per thread | one VM per thread | one sandbox per task; all its sessions share the worktree |
+| While it starts | nothing until the agent runs; a setup log on failure | a terminal per startup entry | named steps with times, on the task, and the reason and Retry on failure |
+| Sleep | 5 min without agent work and 20 min without a person | about 2 min | 10 min without work and without a viewer |
+| Wake | open, message, portal | message, "Wake machine" | message, terminal, any command, Wake. Reading a chat does not wake |
+| Kept while asleep | disk | disk | disk |
+| End | deleted after 7 days unused; changes up to 50 MB kept | deleted after 14 days asleep; **unpushed work is lost** | deleted 3 days after the task is done, or after 14 days asleep; unpushed work is always saved first |
+| Credentials | GitHub App, secrets by scope | GitHub App through a proxy, secrets | the person's own logins and keys, handed over per session; git through a helper that stores nothing |
+| Any harness | its own agent | its own agent | every harness Podium runs |
+| Laptop and cloud | no move | no move | the ordinary session move, both ways |
+
+What people complain about elsewhere, and we must not repeat: lost unpushed work, silence while a
+sandbox starts, setup that fails without saying why, a sandbox without the person's own logins.
+
+## 3. Decisions
+
+### 3.1 One sandbox per task
+
+A sandbox belongs to one task and one member. The task's sessions, reviewers and helpers all run in
+it and share its worktree, exactly like a task on a machine today. A sub-task gets its own sandbox
+when it starts in the cloud. A session without a task gets a draft task, as everywhere.
+
+`cloud_machines` gains `issue_id` (nullable, one live sandbox per task) and `purpose`
+(`task` | `machine`). A named, long-lived cloud machine (`purpose = machine`) stays possible with the
+same rows; this epic builds no screen for it.
+
+Isolation: each sandbox is its own virtual machine with its own kernel, for one member. Use grants
+stay forbidden (cloud-machines.md 5.3).
+
+### 3.2 Choosing the cloud
+
+A placement is a machine id or the word `cloud`. It is accepted wherever a machine is chosen:
+
+- the New task dialog, the start and add-agent menus, the task's agent settings, the phone app;
+- `podium issue create|start --machine cloud`, `podium agent spawn --new … --machine cloud`, and the
+  assistant tools that take a machine;
+- a task that is not started yet stores the wish (the task's placement), so it starts there later.
+
+Optional with `cloud`: `size` (`small` 2 vCPU 4 GB, `medium` 4/8, `large` 8/16; default `medium`)
+and `provider` (default: automatic). Size is offered in the picker's second line; the provider only
+in Settings and on the CLI.
+
+"Auto" stays the person's machines. Auto picks the cloud only when the workspace has cloud
+sandboxes and no usable machine for that agent and repository.
+
+### 3.3 One transaction, then steps
+
+A start with `cloud` writes in the start's own transaction: the pending `machines` row, the
+`cloud_machines` row with its task, the create job, the issue's machine, and the session with its
+planned clone and run. The existing waiting rules do the rest: commands wait in rows for an
+offline machine, `ensureRepoOnMachine` plans the clone, the session starts when the clone ends.
+
+A pending sandbox has no inventory. For a `cloud_machines` row whose daemon never reported, the
+harness check answers from the image's list of harnesses instead of refusing.
+
+What the person sees is derived from those rows, never stored twice:
+
+| Step | True when |
+| --- | --- |
+| Starting sandbox | `power_observed` is provisioning or waking |
+| Connecting | awake, daemon not online yet |
+| Getting the code | the clone is open |
+| Signing in | a login copy this session needs is open |
+| Starting `<agent>` | the run is open |
+
+Targets: sandbox to daemon online under 20 s from a warm host, under 60 s cold; wake under 15 s.
+
+### 3.4 The provider contract
+
+Adapters live in podium-cloud `packages/sandbox-providers/src/adapters/<id>/`, laid out like
+`packages/harness`: a `descriptor.ts` (id, name, capabilities, settings it needs), the adapter, its
+tests, a generated registry, and one shared conformance suite every adapter must pass against its
+fake platform (and against the real one when credentials are present).
+
+```ts
+interface SandboxProvider {
+  descriptor: SandboxProviderDescriptor
+  /** Free room now, for placement. */
+  capacity(size): Promise<{ available: boolean; reason?: string }>
+  /** Idempotent by key: a repeat answers the sandbox the first call made. */
+  create(request: { key; size; image; labels; limits }): Promise<SandboxRef>
+  find(key): Promise<SandboxRef | null>
+  inspect(ref): Promise<{ state: 'starting'|'running'|'sleeping'|'asleep'|'failed'|'gone'; failure? }>
+  /** A command inside, as root or the agent user, with stdin; never logged. */
+  exec(ref, { argv; user; stdin; timeoutMs }): Promise<{ exitCode; stdout; stderr }>
+  sleep(ref): Promise<void>
+  wake(ref): Promise<void>
+  /** Idempotent; also for a sandbox that is already gone. */
+  destroy(ref): Promise<void>
+  /** Only for providers that stop sandboxes by themselves after a time. */
+  keepAlive?(ref, untilMs): Promise<void>
+}
+```
+
+- The control plane's durable operation worker is the only caller. Steps are recorded, so a crash
+  never makes two sandboxes.
+- **Placement** walks the operator's ordered provider list and takes the first with room. A create
+  that fails for capacity moves on to the next one. A sandbox never changes its provider.
+- **Several hosts of our own** are one provider (`cloudkin`) with a host list. It places by free
+  memory and disk, and a sandbox stays on its host.
+- Adding a provider means one folder and its settings, and no change in Podium, the control plane or
+  the clients.
+
+### 3.5 Enrollment through exec
+
+The image holds no secret. After `create`, the control plane drives the enrollment itself, the same
+way for every provider: `exec podium machine-key` prints the public key; it calls Podium's
+`POST /internal/cloud-machines/enroll`; it passes the answer to `podium join-config` on stdin. The
+trust root is the provider credential and the ref the control plane got from `create`. The rest is
+cloud-machines.md 5.1 and 5.8. A wake needs no enrollment.
+
+### 3.6 Image
+
+One recipe (`sandbox-image/` in podium-cloud) provisions any Debian or Ubuntu system: the Podium
+daemon of the deployment, every harness Podium can install unattended, git, gh, common toolchains,
+Docker, Chromium, the first-boot unit. Our own hosts bake it into a disk image; boat.dev bakes it
+into a saved snapshot. The recipe has a version; the control plane creates only from the current
+one. The daemon updates itself afterwards like any daemon.
+
+### 3.7 Credentials: any harness, any login
+
+The rule is the person's own logins and keys, only in the person's own sandboxes.
+
+- **Vault credentials** (API keys, Claude token, ChatGPT plan, OpenRouter, …) are handed to a
+  session at its start, as on any machine.
+- **Logins on the person's machines** that they allowed for all their machines are copied by the
+  existing login copy. For a sandbox the first session waits for that copy instead of starting
+  signed out.
+- A login must never break its source. Where a harness rotates refresh tokens, a sandbox gets a
+  renewable access token from Podium or a login of its own, not a second copy of the refresh token.
+  The credential task settles this per harness and writes the table here.
+- If nothing usable exists the start does not fail silently: the task says which sign-in is missing
+  and offers it (the existing sign-in flow, in the sandbox).
+
+### 3.8 Git: any repository
+
+In a sandbox, git and gh get credentials from one helper, `podium git-credential`. It asks the local
+daemon, which asks the server (`git.credential`), and nothing is written to disk, rows or logs. The
+server answers from the first source that works for the member and that repository:
+
+1. the workspace's GitHub App installation (built in POD-8520), limited to that one repository;
+2. a git credential in the member's vault (a token for a host);
+3. a git login on one of the member's own machines, when the member allowed it for their sandboxes.
+   The machine is asked per request over the encrypted link.
+
+An SSH address (`git@host:owner/name`) is fetched over HTTPS in a sandbox. The commit author is the
+member. Without any source, a public repository still works; a private one says which connection is
+missing.
+
+### 3.9 Sleep and wake
+
+- The daemon judges idleness (cloud-machines.md 5.6): no session working, nothing running that an
+  agent waits for, no terminal, desktop or preview viewer. After 10 minutes (setting, 5 to 240, or
+  "while the task is open") it reports, and the server puts the sandbox to sleep.
+- A new command for an asleep sandbox wakes it in the same transaction. Reading the chat, the diff
+  or the files list Podium already holds does not.
+- A provider that stops sandboxes on its own timer is kept alive while the sandbox is wanted awake.
+- A session in a sleeping sandbox reads "Asleep", never "Offline", and its composer stays usable.
+
+### 3.10 The end of a sandbox
+
+| Event | What happens |
+| --- | --- |
+| Task done or closed | sleep at once; delete after 3 days |
+| Task reopened or messaged before that | wakes, nothing lost |
+| 14 days asleep | delete; the task shows the date in the last 3 days |
+| "Delete sandbox" | says what is unpushed, saves it, deletes |
+| Message after deletion | a new sandbox is made, the saved work and the conversation are restored |
+| Member leaves, workspace deleted | deleted with the person's or workspace's data |
+
+**Saving work.** Before every sleep and before a delete, the daemon saves what is not on the origin:
+unpushed commits and uncommitted changes, as a git bundle in the workspace's file storage (the
+branch-transfer mechanism of POD-8071). A delete waits for a saved or clean state; if the sandbox is
+lost, the save of its last sleep is used. The transcript is already in Podium.
+
+### 3.11 Project setup
+
+A project can carry `.podium/setup` (run once after the clone, 20 min limit) and `.podium/resume`
+(run after each wake, 10 s limit), plus environment values with workspace and personal scope. Output
+goes to a log the task links. A failed setup does not stop the agent: the agent is told, and the
+task says "Setup failed" with the log.
+
+### 3.12 Limits
+
+Without billing, the plan catalog's `limits.cloudMachines` still says who may use sandboxes and how
+many may be awake. At the limit a start is accepted and waits: "Waiting for a free sandbox (3 of 3
+awake)", with "Put one to sleep". The control plane's quotas are the safety net.
+
+## 4. What the person sees
+
+- **Picker:** `Cloud · own sandbox` first, with a cloud mark; then the machines. The pill reads
+  "Cloud". The second line offers the size.
+- **Task while it starts:** the steps of 3.3 in one quiet line under the title, with elapsed time.
+  The first prompt is already in the chat. The composer works.
+- **Failure:** the step that failed, one sentence why, Retry, and "Run on a machine instead".
+- **Sandbox chip** on the task and its sessions: Cloud, with Running, Asleep, Starting or Failed. Its
+  menu: Open terminal, Put to sleep or Wake, Size, Move to a machine…, Delete sandbox.
+- **Machines settings** do not list task sandboxes among the machines. Settings → Cloud shows them
+  in one table (task, state, size, provider, last used), the default size, the sleep time, git
+  connections, and for admins the provider order.
+- **Phone:** the same picker row, chip, and Wake and Sleep.
+
+Words: "Cloud" for the place, "sandbox" for the thing. Never "runtime", "VM" or "provision".
+
+## 5. Contract between Podium and the control plane
+
+As cloud-machines.md section 9, plus:
+
+- `POST /v1/cloud-machines` body: `purpose: 'task' | 'machine'`, `provider?: string`,
+  `labels: { issue?: string }`.
+- `Runtime` gains `provider: string` and `imageVersion: string | null`.
+- `GET /v1/capabilities` gains `providers: { id, name, sizes, available, reason? }[]` and
+  `image: { harnesses: string[] }`.
+- `POST /v1/runtimes/:id/keep-alive { tenantId, until }`: only the control plane's own reconcile uses
+  it for providers with timers; Podium does not call it.
+- Failure codes add `no-capacity`, `provider-unavailable`, `provider-refused`.
+
+## 6. Security
+
+- Each sandbox is a VM. Outbound: the public internet. Blocked: private, link-local, CGNAT and
+  metadata ranges, other sandboxes, the host, and outbound mail ports. Inbound: none.
+- Provider credentials live only in the control plane. Exec input and output are never logged.
+- A sandbox holds the credentials of one member; the agent in it can read them, as on that member's
+  own machine. That is why a sandbox is never shared between members.
+- Operator tokens and private names never enter this repository.
+
+## 7. Where the code lives
+
+| Part | Repository |
+| --- | --- |
+| Task placement, rows, lifecycle, enrollment, git helper, clients | podium (this one) |
+| Control plane, provider adapters, image recipe, deployment | podium-cloud |
+| Our own sandbox host service (Rust), SDK, host setup | cloudkin, `services/sandbox` |
+
+The host service was copied between two products and changed in both. cloudkin now holds the one
+merged copy; other repositories use it through its API or SDK and do not copy it again.
+
+## 8. Order of work
+
+1. Merged host service in cloudkin; provider contract with the `cloudkin` adapter; image recipe.
+2. Cloud placement and enrollment in Podium; login and git credentials; the picker and the steps.
+3. Deployed on the hosted service: a real task in a real sandbox on our own hosts.
+4. boat.dev adapter; sleep, wake, saving work, the end of a sandbox.
+5. Project setup, Settings → Cloud, phone. Full test on both providers.
+
+## 9. What changes in cloud-machines.md
+
+- 4.1: "Not per session" stands, but the unit is now one task, not one member.
+- 4.5 and appendix C: enrollment is driven through the provider's exec for our own hosts too.
+- 4.8 and 5.2: two more git sources after the GitHub App.
+- 4.9: login copies do run for sandboxes of the same member (operator, 2026-12-28).
+- 5.10: until billing exists the operator turns cloud sandboxes on per organization.
+- 6: the screens are section 4 here.
