@@ -1,3 +1,4 @@
+import { sandboxElapsed } from '@podium/client-core/cloud-place'
 import type { startLine } from '@podium/client-graph/sandbox-view'
 import { AlertCircle, LoaderCircle, Moon } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
@@ -6,7 +7,7 @@ import { useClock } from '@/lib/clock-hooks'
 function Elapsed({ since }: { since: string | null }) {
   const now = useClock(1000)
   const [first] = useState(now)
-  const elapsed = Math.max(0, Math.floor((now - (since ? Date.parse(since) : first)) / 1000))
+  const elapsed = sandboxElapsed(now, since, first)
   return (
     <span
       aria-hidden="true"

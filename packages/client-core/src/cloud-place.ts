@@ -6,6 +6,9 @@ import {
   type CloudPlace,
   DEFAULT_CLOUD_SIZE,
   harnessRejection,
+  type MachineFacts,
+  machineChoices,
+  runAgent,
   type SandboxChoiceOffer,
 } from '@podium/model/browser'
 
@@ -90,4 +93,18 @@ export const subtaskOptions = [
 
 export function cloudCaption(picker: CloudPickerPlan, sharing = false) {
   return picker.reason ?? (!sharing ? 'Own sandbox' : undefined)
+}
+
+export function sandboxMoveChoices(machines: readonly MachineFacts[], agentKind: string) {
+  return machineChoices(
+    machines.filter((m) => !m.sandbox),
+    runAgent(agentKind),
+  ).filter((choice) => choice.listed)
+}
+
+export const sandboxSleepWarning =
+  'Sleep pauses work in this sandbox. Writing a message or opening a terminal wakes it.'
+
+export function sandboxElapsed(now: number, since: string | null, first: number) {
+  return Math.max(0, Math.floor((now - (since ? Date.parse(since) : first)) / 1000))
 }

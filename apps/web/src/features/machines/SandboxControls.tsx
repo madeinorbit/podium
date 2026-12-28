@@ -1,7 +1,8 @@
+import { sandboxMoveChoices, sandboxSleepWarning } from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
 import { type Sandbox, startLine } from '@podium/client-graph/sandbox-view'
-import { type MachineFacts, machineChoices, runAgent } from '@podium/model/browser'
+import type { MachineFacts } from '@podium/model/browser'
 import {
   ChevronDown,
   Cloud,
@@ -237,10 +238,7 @@ export const SandboxControls = observer(function SandboxControls({
             )}
             {dialog === 'sleep' && (
               <>
-                <DialogDescription>
-                  Sleep pauses work in this sandbox. Writing a message or opening a terminal wakes
-                  it.
-                </DialogDescription>
+                <DialogDescription>{sandboxSleepWarning}</DialogDescription>
                 <ul className="max-h-44 space-y-1 overflow-y-auto break-words text-xs text-foreground/80">
                   {box.interruptedBySleep.map((agent) => (
                     <li key={agent.id}>
@@ -290,10 +288,7 @@ function MoveTargets({
   actions: SandboxActions
   close: () => void
 }) {
-  const choices = machineChoices(
-    actions.machines.filter((m) => !m.sandbox),
-    runAgent(session.agentKind),
-  ).filter((c) => c.listed)
+  const choices = sandboxMoveChoices(actions.machines, session.agentKind)
   return (
     <div className="flex flex-col gap-1">
       {choices.map((choice) => (

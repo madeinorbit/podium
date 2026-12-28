@@ -1,8 +1,13 @@
-import { sizeLabel } from '@podium/client-core/cloud-place'
+import {
+  sandboxElapsed,
+  sandboxMoveChoices,
+  sandboxSleepWarning,
+  sizeLabel,
+} from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
 import { type Sandbox, startLine } from '@podium/client-graph/sandbox-view'
-import { type MachineFacts, machineChoices, runAgent } from '@podium/model'
+import { type MachineFacts, machineOptionLabel } from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { type Ref, useImperativeHandle, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
@@ -42,7 +47,7 @@ export function powerChoice(box: Sandbox, session?: SessionModel) {
 function Elapsed({ since }: { since: string | null }) {
   const now = useClock(1000)
   const [first] = useState(now)
-  const elapsed = Math.max(0, Math.floor((now - (since ? Date.parse(since) : first)) / 1000))
+  const elapsed = sandboxElapsed(now, since, first)
   return <Text style={styles.time}>{elapsed}s</Text>
 }
 
@@ -204,10 +209,7 @@ export const SandboxChip = observer(function SandboxChip({
               />
             ) : sheet === 'sleep' ? (
               <>
-                <Text style={styles.detail}>
-                  Sleep pauses work in this sandbox. Writing a message or opening a terminal wakes
-                  it.
-                </Text>
+                <Text style={styles.detail}>{sandboxSleepWarning}</Text>
                 {box.interruptedBySleep.map((agent) => (
                   <Text key={agent.id} style={styles.detail}>
                     {agent.agentKind === 'shell' ? 'Open terminal' : 'Working'} ·{' '}
@@ -258,18 +260,16 @@ function MoveChoices({
   machines: readonly MachineFacts[]
   move: (machine: MachineFacts) => void
 }) {
-  const choices = machineChoices(machines, runAgent(session.agentKind)).filter(
-    (choice) => choice.listed,
-  )
+  const choices = sandboxMoveChoices(machines, session.agentKind)
   return (
     <>
       <Text style={styles.detail}>Where should {sessionDisplayName(session)} run?</Text>
-      {choices.map(({ machine, rejection }) => (
+      {choices.map((choice) => (
         <Link
-          key={machine.id}
-          label={machine.name}
-          disabled={!!rejection}
-          onPress={() => move(machine)}
+          key={choice.machine.id}
+          label={machineOptionLabel(choice)}
+          disabled={!!choice.rejection}
+          onPress={() => move(choice.machine)}
         />
       ))}
       {!choices.length && <Text style={styles.detail}>Pair a machine to run this agent.</Text>}
