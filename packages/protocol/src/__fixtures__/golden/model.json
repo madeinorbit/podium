@@ -1890,6 +1890,33 @@
       "encoded": "{\"sandbox\":\"sandbox\",\"size\":\"medium\",\"provider\":\"provider\"}"
     },
     {
+      "schema": "CloudSleepAfterMinutes",
+      "variant": "minimal",
+      "wire": 0,
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "0"
+    },
+    {
+      "schema": "CloudSleepAfterMinutes",
+      "variant": "full/arm0",
+      "wire": 0,
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "0"
+    },
+    {
+      "schema": "CloudSleepAfterMinutes",
+      "variant": "full/arm1",
+      "wire": 6,
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "6"
+    },
+    {
       "schema": "CodingRole",
       "variant": "minimal",
       "wire": {},

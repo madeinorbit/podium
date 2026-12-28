@@ -2356,6 +2356,32 @@
       "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
     },
     {
+      "schema": "PrepareSleepBody",
+      "variant": "minimal",
+      "wire": {
+        "generation": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"generation\":1}"
+    },
+    {
+      "schema": "PrepareSleepBody",
+      "variant": "full",
+      "wire": {
+        "generation": 1,
+        "idle": {
+          "idleSince": "2026-01-02T03:04:05.000Z",
+          "settingRevision": 1
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"generation\":1,\"idle\":{\"idleSince\":\"2026-01-02T03:04:05.000Z\",\"settingRevision\":1}}"
+    },
+    {
       "schema": "RepoCloneCommandBody",
       "variant": "minimal",
       "wire": {

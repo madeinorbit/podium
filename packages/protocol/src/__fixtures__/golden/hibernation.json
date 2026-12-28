@@ -67,20 +67,20 @@
     {
       "schema": "ParkReason",
       "variant": "minimal",
-      "wire": "memory",
+      "wire": "cloud-sleep",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"memory\""
+      "encoded": "\"cloud-sleep\""
     },
     {
       "schema": "ParkReason",
       "variant": "full",
-      "wire": "memory",
+      "wire": "cloud-sleep",
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "\"memory\""
+      "encoded": "\"cloud-sleep\""
     }
   ]
 }
