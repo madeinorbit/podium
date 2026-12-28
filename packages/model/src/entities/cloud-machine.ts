@@ -9,6 +9,7 @@
  */
 import { z } from 'zod'
 import { IssueIdField, MachineIdField, UserIdField } from '../ids'
+import type { HarnessAgent } from './agent'
 
 export const CLOUD_MACHINE_SIZES = ['small', 'medium', 'large'] as const
 export const CloudMachineSize = z.enum(CLOUD_MACHINE_SIZES)
