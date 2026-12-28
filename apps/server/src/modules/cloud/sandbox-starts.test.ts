@@ -95,7 +95,7 @@ async function world(options: { limits?: WorkspaceLimits | null; origin?: string
   }
   const start = async (issueId: IssueId, user: UserId = asUserId(alice)) => {
     const sessionId = crypto.randomUUID() as SessionId
-    await registry.issues.gitWorkflow.start(issueId, undefined, { sessionId, ownerUserId: user })
+    await registry.issues.gitWorkflow.start(issueId, undefined, { sessionId, onBehalfOf: user })
     await waiting(sessionId)
     return sessionId
   }
@@ -190,7 +190,7 @@ describe('a start in the cloud', () => {
     const w = await world()
     const refusal = async (issueId: IssueId, user = w.alice) => {
       const error = await w.registry.issues.gitWorkflow
-        .start(issueId, undefined, { ownerUserId: user })
+        .start(issueId, undefined, { onBehalfOf: user })
         .catch((caught: unknown) => caught)
       return error instanceof Error ? error.message : 'started'
     }
@@ -218,7 +218,7 @@ describe('a start in the cloud', () => {
     const w = await world({ origin: '' })
     const issueId = await w.file({})
     await expect(
-      w.registry.issues.gitWorkflow.start(issueId, undefined, { ownerUserId: w.alice }),
+      w.registry.issues.gitWorkflow.start(issueId, undefined, { onBehalfOf: w.alice }),
     ).rejects.toThrow(NO_ORIGIN_TEXT)
     expect(await w.store.issues.getIssue(issueId)).toMatchObject({ machineId: null, branch: null })
   })

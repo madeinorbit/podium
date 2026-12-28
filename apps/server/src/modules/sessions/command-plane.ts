@@ -56,6 +56,7 @@ import {
   asAgentIdentityId,
   asMutationId,
   asUserId,
+  CLOUD_PLACE,
   type SpawnedByRef,
   STOPPED_SEND_REASON,
   spawnedByTag,
@@ -1030,7 +1031,9 @@ export const SESSION_COMMAND_HANDLERS = {
     // contexts, which compose no effects.
     const edits = ctx.deps.lifecycleEdits
     if (edits) return await edits.create(input)
-    return await createSessionNow(ctx, input)
+    const { machineId, ...create } = input
+    if (machineId === CLOUD_PLACE) throw new Error('a start in the cloud is a launch record')
+    return await createSessionNow(ctx, { ...create, machineId })
   },
 
   resume: async (ctx: SessionCommandCtx, input: ResumeInput) => {

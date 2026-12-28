@@ -28,6 +28,7 @@ import {
   isIssueClosed,
   isPersonCapability,
   issueAllowedActions,
+  placeFields,
   SHARED_MACHINE_ACCOUNT_WARNING,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
