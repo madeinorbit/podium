@@ -1,0 +1,83 @@
+/** Run against vite.cloud-harness.config.ts. No backend or account needed. */
+import { mkdir } from 'node:fs/promises'
+import { join } from 'node:path'
+import { chromium } from '@playwright/test'
+import { chromiumLibraryEnv } from '../../../scripts/chromium-library-env'
+
+const out = process.argv[2]
+if (!out) throw new Error('Pass the screenshot output directory')
+await mkdir(out, { recursive: true })
+const browser = await chromium.launch({
+  args: ['--no-sandbox'],
+  env: chromiumLibraryEnv(),
+})
+try {
+  const page = await browser.newPage({
+    viewport: { width: 390, height: 768 },
+    deviceScaleFactor: 2,
+  })
+  const errors: Error[] = []
+  page.on('pageerror', (error) => {
+    console.error(String(error))
+    errors.push(error)
+  })
+  page.on('response', (response) => {
+    if (response.status() >= 400) console.error(response.url(), response.status())
+  })
+  const show = async (scene: string) => {
+    await page.goto(`http://127.0.0.1:9334/cloud-harness.html?scene=${scene}`)
+    await page.getByTestId('cloud-scene').waitFor({ timeout: 45000 })
+    await page.evaluate(async () => document.fonts.ready)
+  }
+  const capture = async (name: string) => {
+    await page.screenshot({ path: join(out, `phone-cloud-${name}.png`), animations: 'disabled' })
+    console.log('Captured', name)
+  }
+  const tap = (name: string | RegExp) =>
+    page.getByRole('button', { name, exact: typeof name === 'string' }).click({ timeout: 3000 })
+  for (const scene of ['start', 'helper', 'child']) {
+    await show(scene)
+    if (scene === 'start') {
+      await capture('start')
+      await tap(/^Machine,/)
+      await capture('machine')
+      await tap('Cloud')
+      await tap(/^Size,/)
+      await capture('size')
+    } else {
+      await tap(/^Sandbox,/)
+      await capture(scene)
+      if (scene === 'helper') {
+        await tap('Its own')
+        await page.getByRole('button', { name: /^Size,/ }).waitFor({ timeout: 3000 })
+        await capture('own')
+      }
+    }
+  }
+  for (const scene of [
+    'provisioning',
+    'connecting',
+    'cloning',
+    'signing-in',
+    'sign-in',
+    'agent',
+    'running',
+    'asleep',
+    'waking',
+    'failed',
+  ]) {
+    await show(scene)
+    await capture(scene)
+    if (['running', 'asleep', 'failed'].includes(scene)) {
+      await tap(/^Cloud ·/)
+      await capture(`${scene}-actions`)
+      if (scene === 'running') {
+        await tap('Put to sleep')
+        await capture('confirm')
+      }
+    }
+  }
+  if (errors.length) throw errors[0]
+} finally {
+  await browser.close()
+}
