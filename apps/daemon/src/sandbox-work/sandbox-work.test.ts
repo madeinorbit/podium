@@ -142,7 +142,6 @@ function setUp(maxBytes?: number) {
   const restore = async (saved: SandboxSaveResult, into = clone('two')) => {
     const outcome = await sandboxRestoreKind({ conversations: homes('two') }).run(
       {
-        fromMachineId: 'mch_one',
         repo: {
           path: into,
           was: repo,

@@ -284,7 +284,6 @@ async function restore(
     kind: RESTORE,
     partition: `sandbox-restore:${machineId}`,
     body: {
-      fromMachineId: machineId,
       ...(repo
         ? {
             repo: {

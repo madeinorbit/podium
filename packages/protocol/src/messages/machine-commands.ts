@@ -1435,7 +1435,7 @@ export type BranchImportCommandResult = z.infer<typeof BranchImportCommandResult
  * harness's own files as the archive `conversation-<n>`. An entry with no `file` has nothing to
  * save: the origin has `tip`; with `unchanged`, the server has it already.
  *
- * THE RESTORE (`sandbox.restore`) runs in the sandbox that takes over: per repository, the packs
+ * THE RESTORE (`sandbox.restore`) runs in the new sandbox: per repository, the packs
  * are added, each branch is put at its `tip`, each worktree made at its path, and the files of
  * `wip` are laid over it, not committed, as they were.
  */
@@ -1541,8 +1541,6 @@ export const RestoreWork = SavedWork.pick({
 export type RestoreWork = z.infer<typeof RestoreWork>
 
 export const SandboxRestoreCommandBody = z.object({
-  /** The sandbox the work came from, for the server's end handler. */
-  fromMachineId: z.string().min(1).max(256),
   /** Absent: only conversations. */
   repo: z
     .object({
