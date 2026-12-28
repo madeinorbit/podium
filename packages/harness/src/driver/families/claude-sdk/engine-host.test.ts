@@ -392,6 +392,48 @@ describe('the claude stream engine host', () => {
     host.releaseEngines()
   })
 
+  it('does not end an engine for a model change when its conversation is gone (POD-9290)', async () => {
+    const attachment = fakeAttachment({ childPid: 4242 })
+    const destroyed: string[] = []
+    const ports = fakePorts({ spawn: attachment, destroyed })
+    const gone = 'The file of this chat is gone.'
+    const host = createClaudeEngineHost(
+      hostDeps(ports, journalStore(), { conversationGone: async () => gone }),
+    )
+    const users = () => attachment.writes.filter((line) => JSON.parse(line).type === 'user').length
+    const input = turnInput('first', 'conversation-1')
+    const model = { model: 'opus', effort: 'high' }
+    const first = host.startTurn({ ...input, spec: { ...input.spec, model } })
+    await vi.waitFor(() => expect(attachment.writes.length).toBeGreaterThan(0))
+    answerHandshake(attachment, 'conversation-1')
+    await vi.waitFor(() => expect(users()).toBe(1))
+    endTurn(attachment)
+    await first.done
+
+    // The message itself names another model: refused with the reason, and never sent.
+    const next = { ...input, newConversation: false, spec: { ...input.spec, model } }
+    const asked = host.startTurn({
+      ...next,
+      turn: { ...input.turn, overrides: { supported: true, value: { model: 'sonnet' } } },
+    })
+    asked.done.catch(() => {})
+    const refusal = await asked.accepted.then(
+      () => undefined,
+      (error: Error) => error,
+    )
+    expect(refusal?.message).toBe(gone)
+    expect(wasNeverSent(refusal)).toBe(true)
+
+    // A policy saved before is not worth the conversation: the message goes to the same engine.
+    const kept = host.startTurn({ ...next, spec: { ...input.spec, model: { model: 'sonnet' } } })
+    await vi.waitFor(() => expect(users()).toBe(2))
+    endTurn(attachment)
+    await kept.done
+    expect(ports.spawned).toHaveLength(1)
+    expect(destroyed).toEqual([])
+    host.releaseEngines()
+  })
+
   it('never launches an engine for an opaque native read and observes across turns', async () => {
     const attachment = fakeAttachment()
     const ports = fakePorts({ spawn: attachment })

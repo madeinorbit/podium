@@ -30,7 +30,17 @@ export function claudeConversationCompanions(path: string): string[] {
   return path.endsWith('.jsonl') ? [path.slice(0, -'.jsonl'.length)] : []
 }
 
+/**
+ * Claude Code deletes a transcript `cleanupPeriodDays` after its last write (30 by default), also
+ * of a session that still runs, and a session that never got a prompt has none yet. `claude
+ * --resume` then prints `No conversation found with session ID` and exits with 1 (seen on
+ * 2.1.358, POD-9290). The sentence is true of both.
+ */
+export const CLAUDE_CONVERSATION_GONE =
+  'Claude has no saved file for this chat, so it cannot continue here. Its messages stay readable; start a new chat to go on.'
+
 export const claudeConversationFile = {
+  whenGone: CLAUDE_CONVERSATION_GONE,
   locateInHome: locateClaudeConversation,
   companions: claudeConversationCompanions,
 }

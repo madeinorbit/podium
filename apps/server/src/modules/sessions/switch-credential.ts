@@ -57,6 +57,7 @@ import { MachineCommandRefusedError } from '../machine-commands'
 import {
   accountOf,
   type ConversationMove,
+  credentialOfAccount,
   parseConversationMove,
   planConversationMove,
 } from './conversation-move'
@@ -110,7 +111,7 @@ async function recordSwitch(
     /** The account the session left (`none`: the harness's own login). */
     from: string
     to: CredentialId | null
-    when: 'now' | 'turn-end' | 'next-wake' | 'handoff'
+    when: 'now' | 'turn-end' | 'next-wake' | 'handoff' | 'taken back'
     handoffSessionId?: SessionId
   },
 ): Promise<void> {
@@ -350,7 +351,8 @@ export class CredentialSwitcher {
    * - a renewal's failure: logged, as before; no hand-off.
    * - a switch's failure: a hand-off with the daemon's reason, unless a newer wish cancelled the
    *   restart (that wish decides; the row names the new credential for the next start) or the
-   *   old process was not touched and no longer runs.
+   *   old process was not touched and no longer runs. One refused because the conversation is
+   *   gone takes the switch back and leaves the process alone (POD-9290).
    */
   async restartEnded(ended: RestartEnd): Promise<void> {
     const { sessionId } = ended
@@ -373,8 +375,54 @@ export class CredentialSwitcher {
       log.info('a switched session’s restart was cancelled by a newer wish', { sessionId })
       return
     }
+    // THE CONVERSATION IS GONE AND NOTHING WAS TOUCHED (POD-9290): the running process alone still
+    // knows it, and a hand-off would stop it. The switch is taken back instead.
+    if (!ended.oldStopped && ended.result.step === 'conversation') {
+      await this.takeBack(sessionId, movedFrom, ended.failure)
+      return
+    }
     if (!ended.oldStopped && (await this.deps.sessions.read(sessionId))?.status !== 'live') return
     await this.handoff(sessionId, movedFrom, ended.failure)
+  }
+
+  /**
+   * A SWITCH THAT CANNOT HAPPEN: the row names the credential the process runs on again, and the
+   * saved move is cleared, unless another switch was asked meanwhile (that one decides).
+   */
+  private async takeBack(sessionId: SessionId, fromAccount: string, reason: string): Promise<void> {
+    const { store, writer } = this.deps
+    const taken = await asSystemWrite(
+      async () =>
+        await writer.commit({
+          write: async (scope): Promise<boolean> => {
+            const row = await store.sessions.getSession(sessionId)
+            // The row, not the session in memory: that one still reads `starting` here.
+            if (!row || row.deletedAt || row.status !== 'live') return false
+            const move = parseConversationMove(row.pendingConversationMoveJson)
+            const to = (row.credentialId ?? null) as CredentialId | null
+            if (move?.fromAccount !== fromAccount || move.toAccount !== accountOf(to)) return false
+            const credentialId = credentialOfAccount(fromAccount)
+            await new SessionRows(store).switchCredential(scope, sessionId, {
+              credentialId,
+              plan: async () => null,
+            })
+            await recordSwitch(store, {
+              sessionId,
+              machineId: row.machineId,
+              actorUserId: row.ownerUserId as UserId,
+              from: accountOf(to),
+              to: credentialId,
+              when: 'taken back',
+            })
+            return true
+          },
+        }),
+    )
+    log.warn('a switched session keeps its login: its conversation cannot be resumed', {
+      sessionId,
+      reason,
+      takenBack: taken.result,
+    })
   }
 
   /** The account a switch saved on the row moves the conversation from, if one is saved. */

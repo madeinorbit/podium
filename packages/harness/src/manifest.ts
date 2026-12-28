@@ -1968,6 +1968,12 @@ export interface HarnessConversationFile {
     cwd: string
     resumeValue: string
   }): Promise<string | undefined>
+  /**
+   * What a person reads when the conversation is in no home, so the harness cannot go on with it:
+   * the start, restart or model change that needs it is refused with these words. Declared only
+   * by a harness whose program was seen to refuse such a resume. Absent: the resume is tried.
+   */
+  readonly whenGone?: string
   /** Other files of the conversation to copy beside it (absolute, may not exist). */
   companions?(path: string): string[]
   /**

@@ -170,7 +170,7 @@ import {
   stopSessionProcess,
 } from './control/session'
 import { headlessTurnChildEnv } from './control/session-env'
-import { conversationResumable, sourceForRead, transcriptAnnotations } from './control/transcripts'
+import { sourceForRead, transcriptAnnotations } from './control/transcripts'
 import {
   createSchemaGate,
   refuseConvergence,
@@ -195,7 +195,7 @@ import { createHibernation, type Hibernation } from './hibernation'
 import { endSessionProcess } from './hibernation/end-process'
 import { probeCodexLaunchHookTrust } from './homes/codex-hook-probe'
 import { CodexHookTrust } from './homes/codex-hook-trust'
-import { placeConversationHere } from './homes/conversation'
+import { conversationGone, conversationOnDisk, placeConversationHere } from './homes/conversation'
 import { snapshotHomeFacts } from './homes/own-login'
 import { PodiumHomes, personFolderOf } from './homes/podium-home'
 import { homeQuotaReader } from './homes/probes'
@@ -1993,6 +1993,17 @@ export async function createDaemonHostRuntime(args: {
    * like every other server family (POD-4612): journal adopt, reap and bind
    * go through the same generic arms.
    */
+  const claudeConversationGone = (input: {
+    sessionId: SessionId
+    workdir: string
+    resumeValue: string
+  }): Promise<string | undefined> =>
+    conversationGone(ctx, {
+      sessionId: input.sessionId,
+      agentKind: claudeSdkHarnessKind,
+      cwd: input.workdir,
+      resume: { kind: 'claude-session', value: input.resumeValue },
+    })
   const claudeEngine = createClaudeEngineHost({
     facts: claudeFacts,
     engines: sessionEngines.ownerFor<ClaudeEngineJournalEntry>(claudeFacts.journalNamespace),
@@ -2010,6 +2021,7 @@ export async function createDaemonHostRuntime(args: {
     // The issue prime, from the same source the terminal family primes from,
     // delivered in band at the engine's own boundaries (POD-5814).
     boundaryContextSource: primeSource,
+    conversationGone: claudeConversationGone,
   })
   claudeRuntime = createClaudeSdkSessionRuntime({
     send,
@@ -2028,6 +2040,7 @@ export async function createDaemonHostRuntime(args: {
         transcriptExpectedAt({ ...input, home: ctx.homeDir ?? process.env.HOME ?? '' }),
       readFileBytes: (path) => contractHost.readArchiveBytes(path),
     },
+    conversationGone: claudeConversationGone,
   })
   /**
    * THE SERVER-FAMILY RUNTIME (POD-1761 W5), built the same way and for the same
@@ -2489,7 +2502,7 @@ export async function createDaemonHostRuntime(args: {
         inputHeld: async (sessionId) =>
           (await terminalRuntime?.holdsUnsentSend(sessionId)) ?? false,
         resumable: (session) =>
-          conversationResumable(ctx, { ...session, agentKind: session.agentKind as AgentKind }),
+          conversationOnDisk(ctx, { ...session, agentKind: session.agentKind as AgentKind }),
         ...(clientTerminals ? { clientTerminals } : {}),
       })
       ctx.hibernation = hibernation
@@ -2520,6 +2533,7 @@ export async function createDaemonHostRuntime(args: {
           sendBind(ctx, { sessionId, ...facts }),
         onOutcome: (listener) => held.onOutcome(listener),
         placeConversation: (request) => placeConversationHere(ctx, request),
+        conversationGone: (session) => conversationGone(ctx, session),
         startMaterial: (request, signal) => startMaterial.fetch(request, signal),
         start: (msg) => startSessionProcess(ctx, msg),
         // A restart (POD-7759): this daemon's own turn marker, and a park's way to end a process.

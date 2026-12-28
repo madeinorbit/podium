@@ -573,6 +573,8 @@ export async function runEnded(
 export interface RestartScript {
   /** This daemon's agent state says a turn runs: the restart ends `in-turn`, touching nothing. */
   inTurn?(sessionId: string): boolean | Promise<boolean>
+  /** The conversation is gone: the restart ends with these words, touching nothing (POD-9290). */
+  gone?(sessionId: string): string | undefined
   /** The placement of a switch's conversation; `ok: false` ends the restart. */
   place?(plan: NonNullable<NonNullable<SessionRunCommandBody['setup']>['conversation']>): {
     ok: boolean
@@ -691,6 +693,11 @@ export function runningSessionRuns(
     // nothing is sent to the server), then a switch's placement, which must succeed.
     if (body.wish.replace) {
       const script = restartScripts.get(registry) ?? {}
+      const gone = script.gone?.(body.sessionId)
+      if (gone !== undefined) {
+        await report(command, 'failed', { step: 'conversation', oldStopped: false }, gone)
+        return
+      }
       if (await script.inTurn?.(body.sessionId)) {
         await report(command, 'failed', { step: 'stop', oldStopped: false }, 'in-turn')
         return

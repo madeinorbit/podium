@@ -321,6 +321,16 @@ export interface ClaudeSdkRuntimeHost {
     ) => void,
     onContextReset?: () => void,
   ): ClaudeSdkTranscriptWatch
+  /**
+   * Why Claude cannot resume this conversation, in a person's words, when its file is gone;
+   * undefined when it can. A model or effort change ends the engine and resumes the conversation
+   * in a new one, so it asks first (POD-9290). Absent: every conversation can be resumed.
+   */
+  conversationGone?(input: {
+    sessionId: SessionId
+    workdir: string
+    resumeValue: string
+  }): Promise<string | undefined>
   readTranscript(input: {
     sessionId: SessionId
     workdir: string
@@ -1950,6 +1960,18 @@ export function createClaudeSdkRuntime(
         if (!core.alive || core.disposed) {
           return refuse('not_running', 'this Claude SDK session has ended')
         }
+        const resumeValue = core.binding.resume?.value
+        // Before the policy is read: nothing may come between the decision and its write.
+        const gone =
+          core.conversationStarted && resumeValue
+            ? await host
+                .conversationGone?.({
+                  sessionId: core.sessionId,
+                  workdir: core.spec.workdir,
+                  resumeValue,
+                })
+                .catch(() => undefined)
+            : undefined
         const decision = decideConfigure({
           declared: declared.value,
           request,
@@ -1957,6 +1979,9 @@ export function createClaudeSdkRuntime(
           checks: CLAUDE_SDK_CONFIGURE_CHECKS,
         })
         if (!('ok' in decision)) return decision
+        const { model, effort } = core.spec.model
+        const changes = decision.policy.model !== model || decision.policy.effort !== effort
+        if (gone !== undefined && changes) return refuse('unsupported', gone)
         host.recordModelPolicy?.(core.sessionId, decision.policy)
         core.spec = { ...core.spec, model: decision.policy }
         return { ok: true as const }

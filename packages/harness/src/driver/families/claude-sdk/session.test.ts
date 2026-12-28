@@ -576,6 +576,42 @@ describe('Claude SDK daemon host adapter', () => {
       }
     })
 
+    it('refuses a model change when the conversation is gone, and changes nothing (POD-9290)', async () => {
+      const bound = vi.fn()
+      const journal = {
+        recorded: (): ClaudeEngineJournalEntry => ({
+          sessionId: SESSION_ID,
+          claudeSessionId: RESUME.value,
+          workdir: '/project',
+          process: { key: 'podium-cl-claude-adapter-session' },
+          model: 'opus',
+          effort: 'high',
+          bindingVersion: 1,
+        }),
+        bound,
+        released: () => {},
+      }
+      const runtime = sessionWorld(
+        [],
+        [],
+        { ...fakeEngine(), bindings: journal },
+        { conversationGone: async () => 'The file of this chat is gone.' },
+      )
+      try {
+        const handle = (await runtime.adoptFromJournal(SESSION_ID))!
+        bound.mockClear()
+        expect(await handle.configure({ model: 'sonnet' })).toEqual({
+          reason: 'unsupported',
+          detail: 'The file of this chat is gone.',
+        })
+        expect(bound).not.toHaveBeenCalled()
+        // What already holds needs no new engine.
+        expect(await handle.configure({ model: 'opus' })).toEqual({ ok: true })
+      } finally {
+        runtime.dispose()
+      }
+    })
+
     /** A restarted daemon's session whose file is not there: Claude deletes one after 30 days. */
     async function adoptedWithoutFile(
       engine: ClaudeEngineHost = fakeEngine(),

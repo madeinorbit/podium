@@ -239,6 +239,9 @@ export interface ClaudeEngineHostDeps {
    * one boundary context per engine incarnation (POD-5814).
    */
   boundaryContextSource?(sessionId: SessionId): ReturnType<BoundaryContextSource>
+  /** See `ClaudeSdkRuntimeHost.conversationGone`: asked before an engine is ended to resume its
+   *  conversation in another. Absent: every conversation can be resumed. */
+  conversationGone?: ClaudeSdkRuntimeHost['conversationGone']
   /** How long a SIGTERM stop waits for the child to exit. Shared with the
    *  reap that has to outlast it — arrives as a value rather than living
    *  here twice. */
@@ -444,6 +447,11 @@ export interface ClaudeEngineHost {
    * test host that never launches can omit it.
    */
   processFor?(sessionId: SessionId): ProcessIdentity
+}
+
+/** The conversation's file is gone; the message says so to a person. */
+export class ConversationGone extends Error {
+  override readonly name = 'ConversationGone'
 }
 
 export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngineHost {
@@ -745,6 +753,31 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
   }
 
   /**
+   * AN ENGINE THAT ALONE KNOWS ITS CONVERSATION IS NOT ENDED FOR A MODEL CHANGE (POD-9290). Ending
+   * it to resume elsewhere needs the transcript, and Claude Code deletes one some weeks after its
+   * last write. A message that names the model is refused, never sent, with the reason. Any other
+   * goes on in the engine that runs, on its own model, which the turn then reports.
+   */
+  async function mustKeepEngine(
+    sessionId: SessionId,
+    workdir: string,
+    spec: ClaudeStreamTurnSpec,
+    modelAsked: boolean,
+  ): Promise<boolean> {
+    const { resumeValue } = spec
+    if (!resumeValue || !deps.conversationGone) return false
+    const gone = await deps
+      .conversationGone({ sessionId, workdir, resumeValue })
+      .catch(() => undefined)
+    if (gone === undefined) return false
+    if (modelAsked) throw new ConversationGone(gone)
+    log.warn('keeping a claude engine on its model: its conversation is gone from the disk', {
+      sessionId,
+    })
+    return true
+  }
+
+  /**
    * THE ENGINE, UNDER THE HOST — HELD, ADOPTED, OR SPAWNED.
    *
    * Held (same generation, later turn): reuse the client — context never left
@@ -760,6 +793,8 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     spec: ClaudeStreamTurnSpec,
     sessionSpec: StartTurnInput['spec'],
     envFor: (wiringEnv: Readonly<Record<string, string>>) => Record<string, string>,
+    /** This message itself names a model or an effort. */
+    modelAsked = false,
   ): Promise<HeldEngine> {
     const workdir = sessionSpec.workdir
     const context = sessionSpec.harnessContext
@@ -775,6 +810,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       if (held.configuration?.model === spec.model && held.configuration?.effort === spec.effort) {
         return held
       }
+      if (await mustKeepEngine(sessionId, workdir, spec, modelAsked)) return held
       // Model and effort are process arguments. A later user line cannot
       // change them: resume the same conversation in a new engine at this
       // turn boundary, including when returning to the harness defaults.
@@ -821,10 +857,11 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
           ) {
             return attached
           }
+          if (await mustKeepEngine(sessionId, workdir, spec, modelAsked)) return attached
           await terminate(sessionId, false)
         }
       } catch (err) {
-        if (err instanceof ClaudeEngineLeaseRefused) throw err
+        if (err instanceof ClaudeEngineLeaseRefused || err instanceof ConversationGone) throw err
         log.warn('claude engine adopt failed; falling back to a fresh engine', {
           sessionId,
           label,
@@ -1049,7 +1086,14 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       let held: HeldEngine
       try {
         // argv[0] is the session's pinned installation (POD-6546).
-        held = await ensureEngine(sessionId, spec, input.spec, envFor)
+        const asked = input.turn.overrides?.supported ? input.turn.overrides.value : undefined
+        held = await ensureEngine(
+          sessionId,
+          spec,
+          input.spec,
+          envFor,
+          asked?.model !== undefined || asked?.effort !== undefined,
+        )
       } catch (error) {
         failBeforeLine(error instanceof Error ? error : new Error(String(error)))
         return
