@@ -311,7 +311,11 @@ describe('start_task runs with what the person named', () => {
 
   it('a model finds its agent, and the agent runs with it; get_task says so', async () => {
     const h = await setup()
-    const { row, data } = await h.start({ model: 'fable', effort: 'extra high' })
+    const { row, data, text } = await h.start({ model: 'fable', effort: 'extra high' })
+    // The launch succeeds (`running` throws when it does not), so nothing may read as a failure.
+    expect(data.failure).toBeNull()
+    expect(['starting', 'running']).toContain(data.agentState)
+    expect(text).not.toContain('did not start')
     const sessionId = await h.running(row.id)
     expect(await h.store.sessions.getSession(sessionId)).toMatchObject({
       agentKind: 'claude-code',
