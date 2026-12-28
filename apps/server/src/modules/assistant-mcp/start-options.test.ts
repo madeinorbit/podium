@@ -23,6 +23,7 @@ import { followIssueStart, runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { LIST_OPTIONS_TOOL } from './list-options'
 import { assistantReads } from './reads'
+import { assistantRunReads } from './run-control'
 import { modelsNamed } from './start-options'
 import { derivedUuid, TASK_TOOLS } from './task-tools'
 import type { AssistantToolContext } from './tools'
@@ -150,6 +151,8 @@ async function setup() {
       noteSteering: () => undefined,
       origin: 'https://app.podium.test/w/acme',
       reads: assistantReads({ store, services }, principal),
+      runs: assistantRunReads(store),
+      signal: new AbortController().signal,
       services,
       now: Date.now,
     }

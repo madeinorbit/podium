@@ -11,11 +11,18 @@
  */
 
 import type { TransportTag } from '@podium/commands'
-import type { AgentKind, Capability, SessionId, SessionMeta } from '@podium/model'
+import type {
+  AgentKind,
+  AssistantConnectionId,
+  Capability,
+  SessionId,
+  SessionMeta,
+} from '@podium/model'
 import type { ApiServices } from '../../api-services'
 import { autoContinueMessageId } from '../../message-ids'
 import type { SessionRow, SessionStore } from '../../store'
 import { autoContinueSender } from '../../system-notices'
+import { sendHandler } from '../messages/handlers/send'
 import { commitMessages, type MessageWriter } from '../messages/writer'
 import { SessionCommandCtx, type SessionCommandDeps, type WakeTarget } from './command-plane'
 import { ensureDeliverCommands } from './deliver-command'
@@ -107,9 +114,16 @@ export async function sessionCommandCtxOnRows(
   transport: TransportTag = 'relay',
   /** The command's own writer, for what it writes in its unit (a claimed upload, a wake). */
   writer?: SessionWriter,
+  /**
+   * The assistant connection that takes the member's path for them (`memberVia`, POD-9317). A
+   * capability does not carry it, so it is handed on: what the send stores names it, and every
+   * delivery checks the connection again.
+   */
+  via?: AssistantConnectionId,
 ): Promise<SessionCommandCtx> {
   const { store, services } = parts
-  const principal = await services.sessionPrincipals.principalFor(capability)
+  const resolved = await services.sessionPrincipals.principalFor(capability)
+  const principal = via !== undefined && resolved.kind === 'user' ? { ...resolved, via } : resolved
   const writerFor = (what: string): SessionWriter => {
     if (writer === undefined) throw new Error(`${what}: this command context has no writer`)
     return writer
@@ -123,6 +137,15 @@ export async function sessionCommandCtxOnRows(
         : ({ ...targetRowOf(row), machineId: row.machineId } as SessionMeta)
     },
     mailSend: async (input) => {
+      if (via !== undefined) {
+        const mail = await services.messageGate.handlerContext(
+          principal,
+          overrideScope === true,
+          false,
+          writer,
+        )
+        return await sendHandler(mail, input as Parameters<typeof sendHandler>[1])
+      }
       const result = await services.messageGate.dispatch(
         capability,
         overrideScope,

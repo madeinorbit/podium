@@ -1363,6 +1363,7 @@ const defs = {
           ...(input.sessionId ? { sessionId: input.sessionId as SessionId } : {}),
           ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
           ...(input.credential ? { credential: input.credential } : {}),
+          ...(input.prompt ? { prompt: input.prompt } : {}),
         }),
       )
     },

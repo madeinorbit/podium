@@ -531,6 +531,9 @@ export const stopInput = z.object({
   force: z.boolean().optional(),
 })
 
+/** The longest first turn an added session takes, as a new session's (`sessions.create`). */
+export const ADDED_SESSION_PROMPT_MAX = 256 * 1024
+
 export const addSessionInput = z.object({
   id: IssueIdField,
   agentKind: z.string().max(4096).optional(),
@@ -540,8 +543,12 @@ export const addSessionInput = z.object({
    *  among the credentials the acting person can use, before anything is
    *  created. A reference, never a secret. */
   credential: z.string().trim().min(1).max(200).optional(),
+  /** The new agent's first turn (POD-9317). Without one it waits for a message. */
+  prompt: z.string().min(1).max(ADDED_SESSION_PROMPT_MAX).optional(),
   /** The new session's id, minted on the device (POD-6414): spawned at most once. */
   sessionId: NewSessionId.optional(),
+  /** A retry under the same id is the same record, as `issues.start`'s (POD-9317). */
+  mutationId: z.string().max(128).pipe(MutationIdField).optional(),
 })
 
 export const addShellInput = byIssueId.extend({ sessionId: NewSessionId.optional() })

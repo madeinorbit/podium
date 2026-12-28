@@ -61,6 +61,8 @@ export interface AssistantSteering {
     readonly task: IssueId
     readonly to: PersonSendTarget
     readonly body: string
+    /** Stop the turn that runs and read this at once; absent: its next turn. */
+    readonly now?: boolean
     readonly messageId?: string
   }): Promise<PersonSendOutcome>
   /** Answer one pending interaction of a session on the task. */
@@ -100,14 +102,14 @@ export function assistantSteering(
   const writeTask = async (task: IssueId): Promise<void> =>
     await guardConnectionReply(principal, commandAccess(services.issues), task)
   return {
-    async sendAsPerson({ task, to, body, messageId }) {
+    async sendAsPerson({ task, to, body, now, messageId }) {
       await writeTask(task)
       const member = memberVia(principal)
       const input = {
         to: to.kind === 'session' ? to.sessionId : to.issueId,
         body,
         // A chat message's own shape: the next turn, and a parked agent is woken for it.
-        urgency: 'next-turn',
+        urgency: now ? 'interrupt' : 'next-turn',
         lifecycle: 'wake',
         ...(messageId ? { messageId } : {}),
       }

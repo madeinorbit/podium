@@ -308,6 +308,7 @@ export {
   WRITE_POLICY,
 } from './issues/cells'
 export {
+  ADDED_SESSION_PROMPT_MAX,
   ISSUE_COMMAND_NAMES,
   ISSUE_CONTRACT_LIST,
   ISSUE_CONTRACTS,

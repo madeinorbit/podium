@@ -26,6 +26,7 @@ import { followIssueStart, runStarted } from '../../test-support/session-run'
 import { effectWriterOf } from '../issues/work-effects'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { assistantReads } from './reads'
+import { assistantRunReads } from './run-control'
 import {
   askRefusalOf,
   derivedUuid,
@@ -98,6 +99,9 @@ async function setup() {
       noteSteering: () => undefined,
       origin: ORIGIN,
       reads: assistantReads({ store: o.store, services }, principal),
+      runs: assistantRunReads(o.store),
+      signal: new AbortController().signal,
+      patienceMs: 50,
       services,
       now: Date.now,
     }

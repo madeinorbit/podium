@@ -12,7 +12,12 @@ import type { SyncSubmitReply } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import type { ApiEffects, ApiServices } from '../../api-services'
 import { refusalKindCode } from '../../client-refusal'
-import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import {
+  attributionOf,
+  type CommandPrincipal,
+  connectionActor,
+  onBehalfOfUser,
+} from '../../command-principal'
 import type { SessionStore } from '../../store'
 import { answerThroughEffect, settledResult } from '../interactions/answer-submit'
 import type { PendingUploadStore } from '../issues/pending-uploads'
@@ -158,7 +163,12 @@ export function lifecycleEditsFor(
           wake,
         },
         createdBy: onBehalfOfUser(principal),
-        actor: attributionOf(principal).actor,
+        // Woken for the member by their assistant (POD-9317): the run asks whether it is still
+        // connected before it starts anything.
+        actor:
+          principal.kind === 'user' && principal.via
+            ? connectionActor(principal.via)
+            : attributionOf(principal).actor,
       })
     },
   }
