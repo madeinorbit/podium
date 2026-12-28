@@ -3,11 +3,11 @@
  * 3.5): a real server with its background worker, a fake control plane over HTTP, and in place of
  * a virtual machine an empty home directory in which the real CLI enrolls and a real daemon runs.
  *
- * The person's laptop is connected and signed in to the agent; no code comes from it. The task, its
- * sandbox and its session exist at once and wait; the sandbox enrolls through the control plane's
- * exec; its daemon connects, clones the repository from its origin; the laptop's login is brought
- * without its refresh token (POD-9336); only then the task's worktree is made and the agent gets its
- * prompt. A second agent on the task runs in the same sandbox and the same worktree.
+ * The person's laptop is connected and signed in to the agent. The task, its sandbox and its session
+ * exist at once and wait; the sandbox enrolls through the control plane's exec; its daemon connects,
+ * clones the repository from its origin and gets the task's branch from the laptop; the laptop's
+ * login is brought without its refresh token (POD-9336); only then the task's worktree is made and
+ * the agent gets its prompt. A second agent on the task runs in the same sandbox and the same worktree.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
@@ -171,7 +171,7 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
   }
 
   try {
-    // The origin, and the person's checkout of it on a machine that is not connected.
+    // The origin, and the person's checkout of it on their laptop.
     const bare = join(runRoot, 'shared.git')
     const seed = join(runRoot, 'seed')
     mkdirSync(seed)
@@ -186,10 +186,14 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
     const admin = (await store.users.activeAdminIds()).values().next().value
     if (admin === undefined) throw new Error('no admin')
     await store.machines.setMachineOwner(laptop, admin)
-    await store.repos.addRepo('/home/person/shared', laptop, ORIGIN)
+    const home = join(runRoot, 'laptop')
+    const checkout = join(home, 'shared')
+    mkdirSync(home)
+    execFileSync('git', ['clone', '-q', bare, checkout])
+    git(checkout, 'remote', 'set-url', 'origin', ORIGIN)
+    await store.repos.addRepo(checkout, laptop, ORIGIN)
 
     // ---- the laptop: a real daemon, signed in to the agent ----
-    const home = join(runRoot, 'laptop')
     installAgent(home)
     mkdirSync(join(home, '.claude'), { recursive: true })
     const login = JSON.stringify({
@@ -269,7 +273,7 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
           kind: 'issue.start',
           target: { kind: 'issue', id: issueId },
           input: {
-            repoPath: '/home/person/shared',
+            repoPath: checkout,
             title: 'Fix the login page',
             description: 'Make the login page work.',
             defaultAgent: 'claude-code',
