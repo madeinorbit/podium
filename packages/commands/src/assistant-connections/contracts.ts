@@ -33,8 +33,11 @@ import type {
 
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
+/** A connection id, bounded before its shape is checked. */
+const ConnectionId = z.string().max(64).pipe(AssistantConnectionIdField)
+
 export const assistantConnectionUpdateInput = z.object({
-  id: AssistantConnectionIdField,
+  id: ConnectionId,
   /**
    * The repo allowlist, by repository id; `null` = every repo of the workspace. Omit to keep
    * it. Ids and not paths: one repository has a different path on each machine.
@@ -44,7 +47,7 @@ export const assistantConnectionUpdateInput = z.object({
   agentProfile: z.string().trim().min(1).max(100).nullable().optional(),
 })
 
-export const assistantConnectionRevokeInput = z.object({ id: AssistantConnectionIdField })
+export const assistantConnectionRevokeInput = z.object({ id: ConnectionId })
 
 const POLICY_RATIONALE =
   'A member edits their OWN connection. `resource: "none"`: the row is keyed by its member, the ' +

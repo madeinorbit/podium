@@ -219,6 +219,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     name: 'defineRevokeAfterUninstallJob',
     reason: 'a job kind, registered in `jobKinds` (listed)',
   },
+  { name: 'defineConnectionEndedJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineUploadMoveJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineVaultRewrapJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   // Facts of the process, read once from its code, environment or config.

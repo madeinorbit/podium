@@ -8,9 +8,7 @@ import {
   asMachineId,
   asUserId,
   asWorkspaceId,
-  firstAdminMemberId,
   newAssistantConnectionId,
-  type UserId,
   type WorkspaceId,
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -28,6 +26,8 @@ import { AssistantConnectionService } from './service'
 
 const A = asWorkspaceId('ws_assistants_a')
 const B = asWorkspaceId('ws_assistants_b')
+/** The same person's id in both workspaces, under a different account in each. */
+const MEMBER = asUserId('mem_robin')
 const CLIENT = { clientId: 'https://assistant.example/client.json', clientName: 'ChatGPT' }
 
 const opened: SessionStore[] = []
@@ -37,8 +37,7 @@ afterEach(async () => {
 
 /** One workspace as a process holds it, with the memberships its identity would answer. */
 async function workspace(store: SessionStore, account: string) {
-  const member = (await store.users.earliestAdmin())?.id
-  if (!member) throw new Error('the workspace has no administrator')
+  const member = MEMBER
   const setMembership = async (version: number, status: 'active' | 'disabled') =>
     await store.transact(
       async () =>
@@ -60,7 +59,7 @@ async function workspace(store: SessionStore, account: string) {
     name: 'Machine',
     hostname: 'machine.invalid',
     tokenHash: 'hash-machine',
-    ownerUserId: asUserId(member),
+    ownerUserId: member,
   })
   await store.repos.addRepo('/r', machineId)
   await store.attachChangeLog()
@@ -85,28 +84,12 @@ async function workspace(store: SessionStore, account: string) {
       },
     },
   } as unknown as DataComposition
-  return { data, member: member as UserId, memberships, catchUp, setMembership, services }
+  return { data, member, memberships, catchUp, setMembership, services }
 }
 
 async function harness() {
   const [storeA, storeB] = await openWorkspaceStores([A, B])
   opened.push(storeA)
-  // The second workspace has an administrator of its own, under the same member id.
-  if (!(await storeB.users.earliestAdmin())) {
-    await storeB.transact(
-      async () =>
-        await applyMembership(storeB.users.memberRows, {
-          memberId: firstAdminMemberId(),
-          version: 1,
-          authorizationVersion: 0,
-          status: 'active',
-          role: 'admin',
-          accountId: 'acct_b',
-          profile: { name: 'Robin in B', email: null, image: null },
-          actor: { system: 'upgrade' },
-        }),
-    )
-  }
   const a = await workspace(storeA, 'acct_a')
   const b = await workspace(storeB, 'acct_b')
   const refusals = new Map<WorkspaceId, HostRefusalCode>()

@@ -279,6 +279,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/checkouts.ts:insertLost', [1, 4, 512]],
   ['apps/server/src/store/checkouts.ts:deleteLost', [1, 4, 512]],
   ['apps/server/src/store/users.ts:accountsByIds', SIZES],
+  ['apps/server/src/store/assistant-connections.ts:liveHomes', SIZES],
   ['apps/server/src/store/issues.ts:worktreeOwnersOf', SIZES],
   ['apps/server/src/store/issues.ts:liveWorktreesOnMachines', SIZES],
   ['apps/server/src/store/issues.ts:issueClosureRowsOf', SIZES],

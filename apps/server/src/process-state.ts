@@ -165,6 +165,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'the purge plugin wiring of a database; holds services, no rows',
   ),
   nothing(
+    `${S}modules/assistant-connections/ended-job.ts`,
+    'parts',
+    'a StoreDatabase, weakly',
+    "the plugins told of an ended assistant connection, one database's wiring; holds services, no rows",
+  ),
+  nothing(
     `${S}modules/workspace-import/job.ts`,
     'parts',
     'a StoreDatabase, weakly',

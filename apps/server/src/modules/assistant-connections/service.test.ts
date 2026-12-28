@@ -20,6 +20,7 @@ import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { writerPrincipalNow } from '../effects/writer'
 import type { IssueCaller } from '../issues/command-ctx'
+import { issueRowToProjection } from '../issues/projection'
 import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-support'
 import { ASSISTANT_CONNECTION_ENDED } from './ended-refs'
 import { LAST_USED_EVERY_MS } from './service'
@@ -274,7 +275,9 @@ describe('its own tasks', () => {
       createdByOnBehalfOf: robin,
     })
     // Its creator is an agent, not a person whose id happens to be a connection's.
-    expect(task.createdBy).toEqual({
+    const row = await h.o.store.issues.getIssue(task.id)
+    if (!row) throw new Error('no task')
+    expect(issueRowToProjection(row, []).createdBy).toEqual({
       actor: { kind: 'agent', id: `connection:${connection.id}` },
       onBehalfOf: robin,
     })
@@ -283,7 +286,14 @@ describe('its own tasks', () => {
   it('starts it through a record of its own, for a session spawned by the connection', async () => {
     const h = await harness()
     const connection = await h.connect()
-    const task = await h.task(await h.principalOf(connection.id), { startNow: true })
+    const principal = await h.principalOf(connection.id)
+    const { id } = await h.task(principal)
+    // The fixture's machine makes no worktree, so the task has its own already.
+    await h.o.reg.issues.crud.update(h.o.reg.issues.reports.store.serverWriter, id, {
+      worktreePath: '/r/.worktrees/dark-mode',
+      branch: 'issue/dark-mode',
+    })
+    const task = { id, ...(await h.run(h.as(principal), 'start', { id })) }
     const record = await h.o.store.effects.get(task.effectId)
     expect(record).toMatchObject({
       kind: 'issue.begin',
@@ -291,7 +301,7 @@ describe('its own tasks', () => {
       createdBy: h.admin,
     })
     const settled = await h.o.reg.services.effects.awaitSettled(task.effectId, 20_000)
-    expect(settled).toMatchObject({ status: 'succeeded' })
+    expect([settled?.status, settled?.error]).toEqual(['succeeded', undefined])
     const launch = await h.o.store.effects.newestOnTarget(
       'session.launch',
       { kind: 'session', id: task.sessionId },
