@@ -107,11 +107,12 @@ const byMachine = prepared((db, t) =>
 const otherAwake = prepared((db, t) =>
   db
     .select({
-      workspace: sql<number>`count(*)`.mapWith(Number),
+      // Named: Postgres calls both columns `count`, and one would take the other's value.
+      workspace: sql<number>`count(*)`.mapWith(Number).as('workspace'),
       member:
-        sql<number>`count(case when ${t.cloudMachines.createdByUserId} = ${sql.placeholder('owner')} then 1 end)`.mapWith(
-          Number,
-        ),
+        sql<number>`count(case when ${t.cloudMachines.createdByUserId} = ${sql.placeholder('owner')} then 1 end)`
+          .mapWith(Number)
+          .as('member'),
     })
     .from(t.cloudMachines)
     .where(
