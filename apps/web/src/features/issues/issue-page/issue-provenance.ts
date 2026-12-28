@@ -29,7 +29,12 @@
  * it genuinely says "a person" or "an agent" and claims no id, which is exactly
  * how it is worded.
  */
-import { type Attribution, actorDisplayId } from '@podium/model/browser'
+import {
+  type AssistantConnectionId,
+  type Attribution,
+  actorDisplayId,
+  parseSpawnedBy,
+} from '@podium/model/browser'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -58,19 +63,34 @@ export function personName(id: string, nameOf?: MemberNamer): string {
   const bare = humanizeActorId(id)
   const known = nameOf?.(id) ?? (bare !== id ? nameOf?.(bare) : undefined)
   if (known) return known
+  // An outside assistant is named by its connection, never by that id.
+  if (bare.startsWith('connection:')) return 'an assistant'
   return bare.startsWith('mem_') ? 'a member' : bare
+}
+
+/** The connection of the outside assistant (ChatGPT, Claude, …) an actor is, if it is one. */
+export function assistantConnectionOf(
+  actor: Attribution['actor'],
+): AssistantConnectionId | undefined {
+  if (actor.kind !== 'agent') return undefined
+  const ref = parseSpawnedBy(actor.id)
+  return ref?.kind === 'connection' ? ref.id : undefined
 }
 
 /** The actor half as a noun phrase. A person is named; everything else is named
  *  AND typed, because "who did this" and "was it a person" are one question for
  *  a human reader and two fields underneath. */
-function actorPhrase(actor: Attribution['actor'], nameOf?: MemberNamer): string {
+function actorPhrase(
+  actor: Attribution['actor'],
+  nameOf?: MemberNamer,
+  assistantName?: string,
+): string {
   const id = humanizeActorId(actorDisplayId(actor))
   switch (actor.kind) {
     case 'user':
       return personName(actorDisplayId(actor), nameOf)
     case 'agent':
-      return `Agent ${id}`
+      return assistantConnectionOf(actor) ? (assistantName ?? 'An assistant') : `Agent ${id}`
     case 'machine':
       return `Machine ${id}`
     case 'system':
@@ -96,9 +116,14 @@ function actorPhrase(actor: Attribution['actor'], nameOf?: MemberNamer): string 
  *    it is the stamped fact: nobody delegated this write. Absence of a human
  *    and absence of a value are different, and only the first is representable.
  */
-export function createdByPhrase(attribution: Attribution, nameOf?: MemberNamer): string {
+export function createdByPhrase(
+  attribution: Attribution,
+  nameOf?: MemberNamer,
+  /** What the outside assistant that did it is called, when one did (POD-9279). */
+  assistantName?: string,
+): string {
   const { actor, onBehalfOf } = attribution
-  const who = actorPhrase(actor, nameOf)
+  const who = actorPhrase(actor, nameOf, assistantName)
   if (onBehalfOf === null) return actor.kind === 'user' ? who : `${who} · no human`
   if (
     actor.kind === 'user' &&

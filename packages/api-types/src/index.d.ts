@@ -1385,6 +1385,20 @@ type UpdateStartability = {
     reason: string;
 };
 
+type SignInState = 
+/** Works until then; every use moves the time. */
+{
+    readonly state: 'active';
+    readonly until: string;
+}
+/** Its person must connect the assistant again. */
+ | {
+    readonly state: 'ended';
+}
+/** No platform here answers for sign-ins. */
+ | {
+    readonly state: 'unknown';
+};
 /**
  * One connection as Settings shows it. The home issue is an id: the page reads the issue from
  * its own records, so its title and state are not copied here.
@@ -1398,6 +1412,15 @@ interface AssistantConnectionView {
     readonly agentProfileId: string | null;
     readonly createdAt: string;
     readonly lastUsedAt: string | null;
+}
+/** A connection in the list: what is stored, and whether its sign-in still works. */
+interface AssistantConnectionListed extends AssistantConnectionView {
+    readonly signIn: SignInState;
+}
+/** What an assistant is called, for a task it created. */
+interface AssistantName {
+    readonly id: AssistantConnectionId;
+    readonly name: string;
 }
 /** A repository the allowlist may name: one entry however many machines have it. */
 interface AssistantRepoChoice {
@@ -2156,7 +2179,7 @@ type Output_agentProfiles_show = {
     machineName: null | string;
 };
 type Output_assistantConnections_list = {
-    connections: AssistantConnectionView[];
+    connections: AssistantConnectionListed[];
     repos: AssistantRepoChoice[];
 };
 type Output_auth_status = {
@@ -6626,6 +6649,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 [k: string]: unknown;
             } & {});
             output: Output_assistantConnections_list;
+            meta: unknown;
+        }>;
+        "names": TRPC.TRPCQueryProcedure<{
+            input: {
+                ids: string[];
+            };
+            output: AssistantName[];
             meta: unknown;
         }>;
         "revoke": TRPC.TRPCMutationProcedure<{
