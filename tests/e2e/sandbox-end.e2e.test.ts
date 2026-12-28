@@ -74,6 +74,7 @@ import {
 } from '../../apps/server/src/modules/machine-commands'
 import { answerCommandFileRead } from '../../apps/server/src/modules/machine-commands/command-file-reads'
 import { answerCommandFileWrite } from '../../apps/server/src/modules/machine-commands/command-file-writes'
+import { envelope } from '../../apps/server/src/modules/sync-write/outbox-test-support'
 import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
 import { appRouter } from '../../apps/server/src/router'
 import { memberFacts } from '../../apps/server/src/store/fixtures/test-support'
@@ -581,6 +582,7 @@ async function world() {
       end,
       judge,
       start,
+      add,
       park,
       moved,
       close,
