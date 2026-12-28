@@ -1083,7 +1083,12 @@ const defs = {
         // agent its delegating human. A person may name another member; an
         // agent naming anyone but its own human is refused like a reassignment.
         const { assignee, machineId, cloud, ...said } = input
-        const fields = { ...said, ...placeOf({ machineId, cloud }) }
+        const place = placeOf({ machineId, cloud })
+        const fields = {
+          ...said,
+          ...(place.machineId ? { machineId: place.machineId } : {}),
+          ...(place.cloudPlace ? { cloudPlace: place.cloudPlace } : {}),
+        }
         const named =
           assignee === undefined ||
           (personHuman(ctx) === undefined &&
