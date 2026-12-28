@@ -31,6 +31,7 @@ import { GitStamp } from '@/components/GitStamp'
 import { idSquareLabel } from '@/components/IdSquare'
 import { NotSavedMark } from '@/components/NotSavedMark'
 import type { IssueMenuPoolInputs } from '@/features/issues/issue-menu-pool-inputs'
+import { SandboxChip } from '@/features/machines/SandboxChip'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { useAgeNow } from '@/lib/clock-hooks'
 import { issueIdTitle } from '@/lib/issue-labels'
@@ -352,6 +353,11 @@ function UnifiedIssueRowInner({
             >
               {shown.word}
             </span>
+            {draftAgentOnly && first ? (
+              <SandboxChip sessionId={first.sessionId} compact />
+            ) : (
+              <SandboxChip issueId={issue.id} compact />
+            )}
           </>
         }
         statusTime={shown.sub ?? undefined}

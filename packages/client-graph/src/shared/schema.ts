@@ -1169,6 +1169,7 @@ const DECLARED = defineSchema({
         note: 'With stopReason and spawnFailure, what the state word reads to tell a crash or failed start (Error) from a stop (Done), D5.',
       },
       spawnFailure: { type: 'string', optional: true, source: meta() },
+      startWait: { type: 'enum', optional: true, source: meta() },
       readAt: { type: 'isoDate', optional: true, nullable: true, source: sessionValue('readAt') },
       unread: {
         type: 'boolean',

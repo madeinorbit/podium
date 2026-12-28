@@ -54,6 +54,7 @@ import { queuedTitleEdit } from '@/features/issues/issue-text-save'
 import { useIssueStatusApply } from '@/features/issues/use-issue-status-apply'
 import { CloudChoices } from '@/features/machines/CloudChoices'
 import { useCloudPicker } from '@/features/machines/cloud-place'
+import { SandboxChip } from '@/features/machines/SandboxChip'
 import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
 import { FLIGHT_DECK_ANCHOR } from '@/features/worklist/first-send-tip'
 import type { OpenedOn } from '@/features/worklist/use-inline-rename'
@@ -1592,6 +1593,7 @@ export const FlightDeckContent = observer(function FlightDeckContent({
               />
             </div>
             {/* ONE 26px FAMILY, ON ONE BASELINE (POD-1146). */}
+            <SandboxChip issueId={screen.rootId} line />
             <DeckGaugeRow screen={screen} onAdd={addMissionAgent} />
           </div>
         </div>

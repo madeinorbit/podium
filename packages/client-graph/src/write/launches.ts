@@ -780,8 +780,9 @@ export class PoolLaunches {
       home?.repoPath ??
       ''
     const machineId =
-      input.machineId === 'cloud' ? undefined :
-        input.machineId ?? local?.target.machineId ?? (home?.machineId as MachineId | undefined)
+      input.machineId === 'cloud'
+        ? undefined
+        : (input.machineId ?? local?.target.machineId ?? (home?.machineId as MachineId | undefined))
     const agentKind =
       input.shell === true
         ? ('shell' as AgentKind)
@@ -850,7 +851,7 @@ export class PoolLaunches {
             ...(input.priority !== undefined ? { priority: input.priority } : {}),
             ...(input.stage !== undefined ? { stage: input.stage } : {}),
           })
-    if (input.machineId === 'cloud') Object.assign(issue, {cloudPlace: input.cloud ?? {}})
+    if (input.machineId === 'cloud') Object.assign(issue, { cloudPlace: input.cloud ?? {} })
     const shown: LaunchIssueRow = proposed ? { ...issue, stage: 'proposed' } : issue
     const row: Record<string, unknown> = {}
     const source = shown as unknown as Record<string, unknown>

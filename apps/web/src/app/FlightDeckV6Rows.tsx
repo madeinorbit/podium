@@ -22,6 +22,7 @@ import {
 import type { Trpc } from '@/app/trpc'
 import { GhostBar } from '@/components/GhostPreview'
 import { IssueStatusPicker } from '@/features/issues/IssueStatusPicker'
+import { SandboxChip } from '@/features/machines/SandboxChip'
 import { PhaseTimer } from '@/lib/motion'
 import { PoolSessionContextMenu } from '@/lib/PoolSessionContextMenu'
 import type { ContextMenuAnchor } from '@/lib/session-context-menu'
@@ -295,6 +296,7 @@ export const FlightDeckV6Task = observer(function FlightDeckV6Task({
               <TaskBody task={task} contentId={controlledIds} onOpenTask={actions.onOpenTask}>
                 <span className="flight-v6-ref">{task.row.displayRef}</span>
                 <FlightDeckV6TaskTitle task={task} />
+                <SandboxChip issueId={task.id} compact />
                 <TaskCounter task={task} />
                 <DependencySlot task={task} />
                 {!open && (
@@ -575,6 +577,7 @@ export const FlightDeckV6Session = observer(function FlightDeckV6Session({
               </>
             )}
             {natives.length > 0 && !nativesInline && <span className="flight-v6-native-slot" />}
+            <SandboxChip sessionId={session.sessionId} compact />
             <SessionState session={session} />
             {seat === 'coordinator' && (
               <ArrowUpRight size={14} className="flight-full-conversation-arrow" aria-hidden />

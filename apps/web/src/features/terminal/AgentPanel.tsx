@@ -24,6 +24,7 @@ import {
 } from '@/features/credentials/session/RefusedLaunchBanner'
 import { SessionCredentialChip } from '@/features/credentials/session/SessionCredentialChip'
 import { SessionCredentialNotice } from '@/features/credentials/session/SessionCredentialNotice'
+import { SandboxChip, useSandbox } from '@/features/machines/SandboxChip'
 import { InstallCurrentHarness } from './InstallCurrentHarness'
 import { SessionLoginBar } from './SessionLoginBar'
 
@@ -158,6 +159,7 @@ export const AgentPanel = observer(function AgentPanel({
     navigateToSession: useUi().navigateToSession,
   }
   const session = usePaneSession(sessionId)
+  const sandbox = useSandbox({ sessionId })
   const machines = usePaneMachines()
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.
@@ -759,7 +761,8 @@ export const AgentPanel = observer(function AgentPanel({
           <PaneGitStamp sessionId={sessionId} cwd={session?.cwd} />
           {/* Machine badge: only when > 1 machine is connected, so single-machine
             users see no change. Shows which daemon host this session runs on. */}
-          {machines.length > 1 && session?.machineName && (
+          <SandboxChip sessionId={sessionId} />
+          {!sandbox && machines.length > 1 && session?.machineName && (
             <Badge
               variant="secondary"
               className="shrink-0 font-normal text-muted-foreground"
@@ -987,12 +990,32 @@ export const AgentPanel = observer(function AgentPanel({
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}
-      <SessionCommandStatusStrip sessionId={sessionId} />
-      {session && transition && (
+      {sandbox ? (
+        <div className="px-4">
+          <SandboxChip sessionId={sessionId} lineOnly />
+        </div>
+      ) : (
+        <SessionCommandStatusStrip sessionId={sessionId} />
+      )}
+      {!sandbox && session && transition && (
         <LifecycleTransitionBar session={session} transition={transition} />
       )}
       {handover && <HandoverPane view={handover} background={termBg} />}
-      {surface.kind === 'pending' ? (
+      {sandbox &&
+      session &&
+      session.agentKind !== 'shell' &&
+      (surface.kind === 'pending' ||
+        (surface.kind === 'ended' && (sandbox.state === 'Failed' || session.spawnFailure))) ? (
+        <ChatView
+          sessionId={sessionId}
+          resumeTimedOut={resumeTimedOut}
+          active={active}
+          initialPendingText={optimisticFirstPrompt}
+          onInitialPendingSettled={settleOptimisticFirstPrompt}
+          deferInitialTranscript={!spawnConfirmed}
+          outcome={outcome}
+        />
+      ) : surface.kind === 'pending' ? (
         // WAITING TO BE TOLD WHICH VIEW THIS SESSION HAS [POD-2290]. One
         // placeholder, no controls: the panel does not know yet whether there
         // is a terminal behind this agent, and the honest thing during a wait
@@ -1034,7 +1057,7 @@ export const AgentPanel = observer(function AgentPanel({
                 waking={waking}
                 queuedCount={session?.queuedMessageCount ?? 0}
               />
-            ) : !resumeFailed ? (
+            ) : !sandbox && !resumeFailed ? (
               <HibernatedBanner
                 sessionId={sessionId}
                 waking={waking}
@@ -1222,7 +1245,7 @@ export const AgentPanel = observer(function AgentPanel({
               {/* WHY THERE IS NO LIVE SCREEN [POD-4629]: the machine is gone, the
               attach was answered without it, and the terminal below is either
               its last frame or nothing at all. */}
-              {gates.machineOfflineBarShown && offlineMachine !== null && (
+              {!sandbox && gates.machineOfflineBarShown && offlineMachine !== null && (
                 <MachineOfflineBanner
                   machineName={offlineMachine}
                   {...(gates.modeSwitchOffered

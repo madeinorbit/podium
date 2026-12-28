@@ -1,9 +1,9 @@
 import { lazy } from '@podium/mobx-helpers'
 import {
   type AutomationRunWire,
-  type CloudMachineWire,
   type AutomationWire,
   BUILTIN_HARNESS_KINDS,
+  type CloudMachineWire,
   effectiveServiceReport,
   type HostMetricsWire,
   type Inventory,
@@ -251,7 +251,11 @@ const schema = {
       supersededBy: { type: 'id', optional: true, nullable: true, source: machineAccess() },
       podiumManaged: { type: 'boolean', optional: true, source: machineAccess() },
       sandbox: { type: 'boolean', optional: true, source: machineAccess() },
-      cloud: { type: 'object', optional: true, source: {schema:'CloudMachineWire', arrivesOn:'replica:cloudMachines'} },
+      cloud: {
+        type: 'object',
+        optional: true,
+        source: { schema: 'CloudMachineWire', arrivesOn: 'replica:cloudMachines' },
+      },
       hostsServer: { type: 'boolean', optional: true, source: machineAccess() },
       serverMoveSupported: { type: 'boolean', optional: true, source: machineAccess() },
       // Services and transport. `services`, presence and availability are the

@@ -37,6 +37,7 @@ import { isFinished } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
 import type { JSX } from 'react'
 import type { IssueViewModel } from '@/app/store'
+import { SandboxChip } from '@/features/machines/SandboxChip'
 import { agentFleetTileTint, agentIconFor } from '@/lib/agent-tone'
 import { PhaseTimer } from '@/lib/motion'
 import { cn } from '@/lib/utils'
@@ -108,6 +109,7 @@ const SessionRosterRow = observer(function SessionRosterRow({
       <span className="min-w-0 flex-1 truncate text-[12.5px] text-foreground/90">
         {sessionDisplayName(session)}
       </span>
+      <SandboxChip sessionId={session.sessionId} compact />
       {trailing ?? (
         <PhaseTimer
           phase={timing.phase}

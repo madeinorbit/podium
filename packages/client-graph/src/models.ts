@@ -1513,6 +1513,7 @@ export class SessionModel extends EntityModel {
     const machine = this.host.model('machine', this.machineId)
     if (machine === LOADING) return undefined
     if (isGone(machine) || machine.revokedAt) return 'machine-gone'
+    if (machine.isSandbox && !machine.online) return undefined
     if (this.historyProblem) return this.historyProblem as SessionOlderMessages
     if (!machine.onlineKnown) return undefined
     return isMachineOfflineForLiveTerminal(machine) ? 'machine-offline' : 'loading'
@@ -2496,7 +2497,12 @@ export interface SessionModel
     RelationGetters<'session'> {}
 
 export interface IssueModel
-  extends Readonly<Pick<IssueProjection, 'priority' | 'visibility' | 'acceptance' | 'assignee' | 'machineId' | 'cloudPlace'>>,
+  extends Readonly<
+      Pick<
+        IssueProjection,
+        'priority' | 'visibility' | 'acceptance' | 'assignee' | 'machineId' | 'cloudPlace'
+      >
+    >,
     Readonly<Omit<SliceIssue, 'title' | 'stage' | 'readAt' | 'description' | 'gitState'>>,
     IssueEdits,
     RelationGetters<'issue'> {

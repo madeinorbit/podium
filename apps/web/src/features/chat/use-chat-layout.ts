@@ -447,7 +447,7 @@ export function useChatMachinePresence(
   active: boolean,
 ): string | null {
   const machine = usePoolMachine(active ? session?.machineId : undefined)
-  return machine && isMachineOfflineForLiveTerminal(machine)
+  return machine && !machine.sandbox && isMachineOfflineForLiveTerminal(machine)
     ? (session?.machineName ?? machine.name ?? session?.machineId ?? null)
     : null
 }

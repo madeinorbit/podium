@@ -1,0 +1,66 @@
+import { AlertCircle, LoaderCircle, Moon } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { useClock } from '@/lib/clock-hooks'
+import type { startLine } from './sandbox-view'
+
+function Elapsed({ since }: { since: string }) {
+  const elapsed = Math.max(0, Math.floor((useClock(1000) - Date.parse(since)) / 1000))
+  return (
+    <span
+      aria-hidden="true"
+      className="min-w-[4ch] text-right font-mono text-[11px] tabular-nums text-text-faint"
+    >
+      {elapsed}s
+    </span>
+  )
+}
+
+export function SandboxStartLine({
+  line,
+  retry,
+  instead,
+}: {
+  line: ReturnType<typeof startLine>
+  retry?: () => void
+  instead?: ReactNode
+}) {
+  if (!line) return null
+  return (
+    <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-dim">
+      <span
+        role={line.failure ? 'alert' : 'status'}
+        className="inline-flex min-w-0 items-center gap-1.5"
+      >
+        {line.failure ? (
+          <AlertCircle aria-hidden="true" size={13} className="shrink-0 text-destructive" />
+        ) : line.since ? (
+          <LoaderCircle
+            className="shrink-0 motion-safe:animate-spin"
+            size={13}
+            aria-hidden="true"
+          />
+        ) : (
+          <Moon size={13} aria-hidden="true" />
+        )}
+        <span>
+          {line.label}
+          {line.failure && <span className="text-destructive"> · {line.failure}</span>}
+        </span>
+      </span>
+      {line.failure ? (
+        <>
+          <button
+            type="button"
+            className="font-medium text-text-strong hover:underline"
+            onClick={retry}
+          >
+            Retry
+          </button>
+          {instead}
+        </>
+      ) : (
+        line.since && <Elapsed since={line.since} />
+      )}
+    </div>
+  )
+}

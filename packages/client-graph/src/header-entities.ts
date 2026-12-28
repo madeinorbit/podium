@@ -85,7 +85,7 @@ export function createHeaderEntities(
       typeof value === 'object' &&
       (value as { use?: unknown }).use !== undefined &&
       !(value as { sandbox?: boolean }).sandbox &&
-      (value as { cloud?: {purpose:string} }).cloud?.purpose !== 'sandbox'
+      (value as { cloud?: { purpose: string } }).cloud?.purpose !== 'sandbox'
     )
       fleet.add(id)
     else fleet.delete(id)

@@ -301,7 +301,8 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
   initialStage?: IssueStage
 }): JSX.Element {
   const { machines } = data
-  const { trpc, spawnIssueAgent } = useCommandLaunchActions()
+  const launch = useCommandLaunchActions()
+  const { trpc, spawnIssueAgent } = launch
   const isMobile = useIsMobile()
   const titleRef = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
@@ -447,6 +448,19 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
       // The start reads In progress; another chosen stage is applied after it.
       ...(stage !== 'backlog' ? { stage } : {}),
     })
+    if (cloud && !createMore) {
+      launch.setSelectedIssueId(started.issueId)
+      launch.setSelectedWorktree(repoPath)
+      launch.setPanelMode(started.sessionId, 'chat')
+      launch.setPane('A', started.sessionId)
+      launch.setView('workspace')
+      void started.proposed.then((proposed) => {
+        if (!proposed) return
+        launch.setPane('A', null)
+        launch.setOpenIssueId(started.issueId)
+        launch.setView('issues')
+      })
+    }
     if (!(await started.settled)) throw new Error("Couldn't start the task.")
   }
 

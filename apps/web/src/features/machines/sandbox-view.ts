@@ -1,0 +1,128 @@
+import { panelLabel } from '@podium/client-core/values'
+import type { IssueModel, MachineModel, MobxPool, SessionModel } from '@podium/client-graph'
+import { here } from '@podium/client-graph/lookup'
+import { companion, lazy } from '@podium/mobx-helpers'
+import {
+  type CloudMachineWire,
+  isFinished,
+  sandboxStartProgress,
+  sandboxStepLabel,
+} from '@podium/model/browser'
+import { compareShallow } from 'mobx'
+
+export function sandboxes(pool: MobxPool) {
+  return pool.sources.view('web.sandboxes', () => new Sandboxes(pool))
+}
+
+/** The working set, grouped once while visible. Never infer occupancy from
+ * madeForIssueId. It describes the origin even after a session moves. */
+class Sandboxes {
+  constructor(readonly pool: MobxPool) {}
+  readonly sandbox = companion((machine: MachineModel) => new Sandbox(machine, this))
+  @lazy({ equals: compareShallow }) get tasks() {
+    const result: IssueModel[] = []
+    for (const id of this.pool.tables.issue.keys()) {
+      const issue = here(this.pool.model('issue', id))
+      if (issue?.machineId && !issue.archived && !issue.deletedAt && !isFinished(issue))
+        result.push(issue)
+    }
+    return result
+  }
+  @lazy({ equals: compareShallow }) get agents() {
+    const result: SessionModel[] = []
+    for (const id of this.pool.tables.session.keys()) {
+      const session = here(this.pool.model('session', id))
+      if (session?.machineId && session.open) result.push(session)
+    }
+    return result
+  }
+  at(machineId: string | undefined | null) {
+    const machine = machineId && here(this.pool.model('machine', machineId))
+    return machine &&
+      machine.cloud?.purpose === 'sandbox' &&
+      machine.cloud.powerDesired !== 'deleted'
+      ? this.sandbox(machine)
+      : undefined
+  }
+}
+
+export function powerLabel(cloud: CloudMachineWire, online: boolean) {
+  if (online) return 'Running'
+  if (cloud.powerObserved === 'failed') return 'Failed'
+  if (cloud.powerDesired === 'asleep' || cloud.powerObserved === 'sleeping') return 'Asleep'
+  return 'Starting'
+}
+
+export class Sandbox {
+  constructor(
+    readonly machine: MachineModel,
+    private readonly view: Sandboxes,
+  ) {}
+  @lazy get state() {
+    const cloud = this.machine.cloud
+    return cloud && powerLabel(cloud, this.machine.online)
+  }
+  @lazy({ equals: compareShallow }) get tasks() {
+    return this.view.tasks.filter((task) => task.machineId === this.machine.id)
+  }
+  @lazy({ equals: compareShallow }) get agents() {
+    return this.view.agents.filter((agent) => agent.machineId === this.machine.id)
+  }
+  @lazy get count() {
+    return this.tasks.length + this.agents.length
+  }
+  agentFor(taskId: string | undefined) {
+    const task = taskId && here(this.view.pool.model('issue', taskId))
+    if (!task) return
+    // Include a failed start. A failure ends its session, so it leaves agents.
+    return task.sessions.ready
+      .filter((agent) => agent.machineId === this.machine.id && !agent.archived)
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0]
+  }
+}
+
+export type StartSession = Pick<
+  SessionModel,
+  | 'agentKind'
+  | 'status'
+  | 'startWait'
+  | 'spawnFailure'
+  | 'createdAt'
+  | 'queuedMessageCount'
+  | 'desired'
+  | 'lifecycleFailure'
+>
+
+export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
+  const state = powerLabel(cloud, online)
+  const waking =
+    !online &&
+    (cloud.powerObserved === 'waking' ||
+      (cloud.powerObserved === 'asleep' &&
+        (cloud.powerDesired === 'awake' || !!session?.queuedMessageCount)))
+  if (state === 'Asleep' && !waking) return { label: 'Asleep · wakes when you write' }
+  const runOpen = session?.status === 'starting'
+  const startFailure =
+    session?.spawnFailure ??
+    (session?.desired === 'running' ? session.lifecycleFailure?.reason : undefined)
+  if (state === 'Running' && !runOpen && !startFailure) return
+  const wait: string | undefined = session?.startWait
+  const loginOpen = wait === 'login'
+  const progress = sandboxStartProgress({
+    cloud,
+    online,
+    runOpen,
+    startFailure,
+    loginOpen,
+    codeOpen: runOpen && !!wait && !loginOpen,
+  })
+  if (!progress.step) return
+  const agent = session ? panelLabel(session.agentKind) : 'agent'
+  const label =
+    waking && progress.step === 'sandbox' ? 'Waking' : sandboxStepLabel(progress.step, agent)
+  return {
+    label,
+    failure: progress.failure,
+    since: waking ? cloud.observedAt : (session?.createdAt ?? cloud.createdAt),
+  }
+}

@@ -36,6 +36,7 @@ import type { JSX } from 'react'
 import type { IssueViewModel } from '@/app/store'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SandboxChip } from '@/features/machines/SandboxChip'
 import { SubtaskSandbox } from '@/features/machines/SubtaskSandbox'
 import { cn } from '@/lib/utils'
 import { NotAvailable } from '../BodyPending'
@@ -110,6 +111,7 @@ const SubTaskRow = observer(function SubTaskRow({
       <span className={cn('min-w-0 flex-1 truncate', finished && 'text-text-dim')}>
         {'authoredTitle' in child ? (child as PageIssue).authoredTitle : child.title}
       </span>
+      <SandboxChip issueId={child.id} compact />
       {child.archived && (
         <span className="flex-none font-mono shell-type-micro text-text-faint uppercase tracking-[0.04em]">
           archived
