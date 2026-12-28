@@ -692,9 +692,9 @@ export const PROCESS_GUARD_ALLOWLIST: readonly ProcessGuardEntry[] = [
   },
   {
     file: 'apps/server/src/modules/issues/service/deck.ts',
-    name: 'readDeck:rows',
+    name: 'readDecks:rows',
     reason: 'cache-fill',
-    why: 'The issue rows already read within one deck read; it lives for that call.',
+    why: 'The issue rows already read within one read of decks; it lives for that call.',
   },
   {
     file: 'apps/server/src/modules/memory/transcript-indexer.ts',
