@@ -20,6 +20,7 @@ const trpc = {
   cloud: {
     settings: {
       query: async () => ({
+        canSetSleepAfter: true,
         githubApp: true,
         admin: {
           providers: [{ id: 'one', name: 'First', state: 'at-capacity' }],

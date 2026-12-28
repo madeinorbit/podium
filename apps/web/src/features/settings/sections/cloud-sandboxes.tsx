@@ -31,7 +31,7 @@ const SleepTime = observer(function SleepTime({ box }: { box: Sandbox }) {
       <SwitchRow
         label="Stay awake while the task is open"
         value={minutes === 0}
-        onChange={(keepAwake) => set(keepAwake ? 0 : 10)}
+        onChange={(keepAwake) => set(keepAwake ? 0 : minutes || 10)}
       />
       {minutes > 0 && (
         <NumberRow
@@ -41,7 +41,7 @@ const SleepTime = observer(function SleepTime({ box }: { box: Sandbox }) {
           min={5}
           max={240}
           unit="minutes"
-          onChange={(next) => next != null && set(Math.round(next))}
+          onChange={(next) => set(next == null ? 10 : Math.round(next))}
         />
       )}
     </Section>
@@ -51,10 +51,12 @@ const SleepTime = observer(function SleepTime({ box }: { box: Sandbox }) {
 const SandboxRow = observer(function SandboxRow({
   box,
   openIssue,
+  canSetSleepAfter,
   provider,
 }: {
   box: Sandbox
   openIssue: OpenIssue
+  canSetSleepAfter: boolean
   provider?: string
 }) {
   const { openTakeover } = useSettingsFrame()
@@ -114,14 +116,18 @@ const SandboxRow = observer(function SandboxRow({
       </td>
       <td className="@min-[690px]:pr-4">
         <span className="settings-micro block @min-[690px]:hidden">Sleep after</span>
-        <button
-          type="button"
-          className="text-left text-text-strong hover:underline"
-          aria-label={`Sleep time for ${name}, ${sleepLabel(cloud.sleepAfterMinutes)}`}
-          onClick={() => openTakeover({ title: name, content: <SleepTime box={box} /> })}
-        >
-          {sleepLabel(cloud.sleepAfterMinutes)}
-        </button>
+        {canSetSleepAfter ? (
+          <button
+            type="button"
+            className="text-left text-text-strong hover:underline"
+            aria-label={`Sleep time for ${name}, ${sleepLabel(cloud.sleepAfterMinutes)}`}
+            onClick={() => openTakeover({ title: name, content: <SleepTime box={box} /> })}
+          >
+            {sleepLabel(cloud.sleepAfterMinutes)}
+          </button>
+        ) : (
+          sleepLabel(cloud.sleepAfterMinutes)
+        )}
       </td>
     </tr>
   )
@@ -130,10 +136,12 @@ const SandboxRow = observer(function SandboxRow({
 export const CloudSandboxes = observer(function CloudSandboxes({
   picker,
   openIssue,
+  canSetSleepAfter,
   providers,
 }: {
   picker: CloudPicker
   openIssue: OpenIssue
+  canSetSleepAfter: boolean
   providers?: readonly { id: string; name: string }[] | null
 }) {
   const [creating, setCreating] = useState(false)
@@ -183,6 +191,7 @@ export const CloudSandboxes = observer(function CloudSandboxes({
                   key={machine.id}
                   box={view.sandbox(machine)}
                   openIssue={openIssue}
+                  canSetSleepAfter={canSetSleepAfter}
                   provider={
                     providers?.find((provider) => provider.id === machine.cloud?.provider)?.name
                   }

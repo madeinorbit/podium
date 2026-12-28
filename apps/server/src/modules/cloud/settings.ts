@@ -1,3 +1,4 @@
+import { CLOUD_MACHINE_CONTRACTS } from '@podium/commands'
 import type { UserId } from '@podium/model'
 import type { CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
@@ -6,6 +7,7 @@ import type { WorkspaceLimits } from '../../plugins'
 export interface CloudSettings {
   /** The server has an issuer. Repository access is checked when git asks. */
   githubApp: boolean
+  canSetSleepAfter: boolean
   admin?: {
     /** null means the control plane could not answer. */
     providers:
@@ -30,9 +32,10 @@ export async function cloudSettings(
   user: UserId | undefined,
 ): Promise<CloudSettings> {
   const { githubApp, cloud } = deps
-  if (!user || !(await deps.isAdmin(user))) return { githubApp }
+  const common = { githubApp, canSetSleepAfter: 'setSleepAfter' in CLOUD_MACHINE_CONTRACTS }
+  if (!user || !(await deps.isAdmin(user))) return common
   const limits = (await deps.workspaceLimits?.())?.cloudMachines ?? null
-  if (!cloud?.configured) return { githubApp, admin: { providers: [], limits } }
+  if (!cloud?.configured) return { ...common, admin: { providers: [], limits } }
   try {
     const status = await cloud.capabilities?.()
     const providers =
@@ -45,8 +48,8 @@ export async function cloudSettings(
             ? ('not-configured' as const)
             : ('at-capacity' as const),
       })) ?? null
-    return { githubApp, admin: { providers, limits } }
+    return { ...common, admin: { providers, limits } }
   } catch {
-    return { githubApp, admin: { providers: null, limits } }
+    return { ...common, admin: { providers: null, limits } }
   }
 }

@@ -858,6 +858,7 @@ interface CloudMachineCapabilities {
 interface CloudSettings {
     /** The server has an issuer. Repository access is checked when git asks. */
     githubApp: boolean;
+    canSetSleepAfter: boolean;
     admin?: {
         /** null means the control plane could not answer. */
         providers: {

@@ -126,6 +126,8 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
   }
   const preferences: PodiumSettings['sandboxes'] & { sandbox?: 'task' | 'own' | 'parent' } =
     settings.sandboxes
+  const save = (changes: Partial<typeof preferences>) =>
+    patch({ sandboxes: { ...preferences, ...changes } })
   const sharing = [
     { value: 'task', label: 'One per task' },
     { value: 'own', label: 'One per agent' },
@@ -136,7 +138,12 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
   return (
     <>
       <SettingsPageSection id="sandboxes">
-        <CloudSandboxes picker={picker} openIssue={openIssue} providers={providers?.providers} />
+        <CloudSandboxes
+          picker={picker}
+          openIssue={openIssue}
+          canSetSleepAfter={!!status.answer?.canSetSleepAfter}
+          providers={providers?.providers}
+        />
       </SettingsPageSection>
       <SettingsPageSection id="cloud-defaults">
         {picker.enabled && picker.place.size && (
@@ -156,7 +163,7 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
                 value={preferences.sandbox}
                 setting="sandboxes.sandbox"
                 description="Agents in a shared sandbox can read each other’s credentials."
-                onChange={(sandbox) => patch({ sandboxes: { ...preferences, ...{ sandbox } } })}
+                onChange={(sandbox) => save({ sandbox })}
               />
             )}
           </Section>
@@ -231,9 +238,7 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
             label="Use the git logins of my machines in my sandboxes"
             description="Podium asks one of your online machines for its git login when needed, so agents can read it and use all its permissions."
             value={preferences.useMachineGitLogins}
-            onChange={(useMachineGitLogins) =>
-              patch({ sandboxes: { ...preferences, useMachineGitLogins } })
-            }
+            onChange={(useMachineGitLogins) => save({ useMachineGitLogins })}
           />
         </Section>
       </SettingsPageSection>

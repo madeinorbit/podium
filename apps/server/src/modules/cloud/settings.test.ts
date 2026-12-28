@@ -29,13 +29,14 @@ it('reads ordered provider states and plan limits only for a current human admin
     isAdmin: vi.fn(async () => false),
   }
   const user = asUserId('person')
-  expect(await cloudSettings(deps, user)).toEqual({ githubApp: true })
+  const common = { githubApp: true, canSetSleepAfter: expect.any(Boolean) }
+  expect(await cloudSettings(deps, user)).toEqual(common)
   deps.isAdmin.mockResolvedValue(true)
-  expect(await cloudSettings(deps, undefined)).toEqual({ githubApp: true })
+  expect(await cloudSettings(deps, undefined)).toEqual(common)
   expect(capabilities).not.toHaveBeenCalled()
   expect(deps.workspaceLimits).not.toHaveBeenCalled()
   expect(await cloudSettings(deps, user)).toEqual({
-    githubApp: true,
+    ...common,
     admin: {
       limits,
       providers: [
@@ -47,7 +48,7 @@ it('reads ordered provider states and plan limits only for a current human admin
   })
   capabilities.mockRejectedValueOnce(new Error('provider is offline'))
   expect(await cloudSettings(deps, user)).toEqual({
-    githubApp: true,
+    ...common,
     admin: { limits, providers: null },
   })
 })

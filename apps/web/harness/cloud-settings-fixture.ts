@@ -19,6 +19,7 @@ export function cloudSettingsFixture(
     harnesses: SANDBOX_IMAGE_HARNESSES,
   }
   answers['cloud.settings.query'] = {
+    canSetSleepAfter: true,
     githubApp: populated,
     ...(!member && {
       admin: {
@@ -91,8 +92,8 @@ export function cloudSettingsFixture(
     ['Rebuild PDF previews', 'failed', 'medium', 'cloudkin', 27, 0],
   ] as const
   tasks.forEach(([title, powerObserved, size, provider, age, sleepAfterMinutes], index) => {
-    const id = 'box-' + index
-    const issueId = 'task-' + index
+    const id = `box-${index}`
+    const issueId = `task-${index}`
     const at = new Date(Date.now() - age * 60_000).toISOString()
     pool.apply({
       type: 'update',
