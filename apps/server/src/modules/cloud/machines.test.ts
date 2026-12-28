@@ -617,11 +617,11 @@ describe('the reconcile job', () => {
       await store.transact(
         async () =>
           await createMachineCommand(store, {
-            id: 'park:ses_stopped:1',
-            kind: 'session.park',
+            id: 'use:ses_stopped:1',
+            kind: 'session.interrupt',
             machineId,
             partition: 'session:ses_stopped',
-            body: { sessionId: 'ses_stopped', durableLabel: 'podium-ses_stopped' },
+            body: { sessionId: 'ses_stopped', waitMs: 1_000 },
           }),
       )
     if (busy) await use()
