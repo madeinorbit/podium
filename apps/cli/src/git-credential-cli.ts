@@ -175,6 +175,10 @@ export async function gitCredentialMain(
     args.splice(0, 2)
   }
   const operation = args.shift()
+  // Everything after `gh-token --` is gh's own; any other flag is refused by name, on stderr only.
+  const own = operation === 'gh-token' && args[0] === '--' ? [] : args
+  const unknown = [operation, ...own].find((arg) => arg?.startsWith('-'))
+  if (unknown !== undefined) return usage(io, unknown)
   if (operation === 'gh-token') {
     if (args[0] === '--') args.shift()
     if (!socket) return usage(io)
@@ -217,7 +221,8 @@ export async function gitCredentialMain(
   return 0
 }
 
-function usage(io: GitCredentialIo): number {
+function usage(io: GitCredentialIo, unknown?: string): number {
+  if (unknown !== undefined) io.stderr(`podium git-credential: unknown flag ${unknown}\n`)
   io.stderr(
     'podium git-credential is git’s credential helper in a cloud sandbox. Git runs it; there is nothing to run by hand.\n',
   )
