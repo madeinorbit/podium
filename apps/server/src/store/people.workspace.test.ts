@@ -683,6 +683,7 @@ describe('writes in one workspace leave the other unchanged', () => {
     const policy = {
       id: O.connection,
       memberId: O.user(),
+      nickname: null,
       repos: [],
       agentProfileId: null,
       allTasks: true,

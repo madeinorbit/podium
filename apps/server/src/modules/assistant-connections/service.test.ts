@@ -543,7 +543,9 @@ describe('nothing else', () => {
     const principal = await h.principalOf((await h.connect()).id)
     const task = await h.task(principal)
     for (const [proc, input] of [
-      ['update', { id: task.id, patch: { title: 'renamed' } }],
+      // Its edits are the fields of `update_task`; the rest of the patch is not reached.
+      ['update', { id: task.id, patch: { title: 'renamed', archived: true } }],
+      ['action', { id: task.id, kind: 'merge' }],
       ['reparent', { id: task.id, parentId: null }],
       ['delete', { id: task.id }],
       ['share', { id: task.id }],
@@ -648,6 +650,7 @@ describe('the repositories it may use', () => {
     await h.o.store.assistantConnections.setPolicy({
       id: connection.id,
       memberId: h.admin,
+      nickname: null,
       repos: [{ not: 'an id' } as never],
       agentProfileId: null,
       allTasks: false,
