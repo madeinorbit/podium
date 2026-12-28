@@ -2188,7 +2188,7 @@ export class SessionRegistry {
         await resolveSampledShellOwners(
           {
             worktreesForSessions: (ids) => this.store.dockShells.worktreesForSessions(ids),
-            issuesForCwds: (cwds) => issueAccess.issuesForCwds(cwds),
+            issuesForCwds: (cwds) => issueAccess.shellIssuesForCwds(cwds),
           },
           shells,
         ),

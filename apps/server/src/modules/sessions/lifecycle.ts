@@ -917,7 +917,8 @@ export class SessionLifecycle {
     const ownerIssueId = await resolveShellOwningIssue(
       {
         worktreeForSession: (id) => this.store.dockShells.worktreeForSession(id),
-        issueForCwd: (cwd) => this.deps.issueAccess.issueForCwd(cwd),
+        issueForCwd: async (cwd) =>
+          (await this.deps.issueAccess.shellIssuesForCwds([cwd])).get(cwd) ?? null,
       },
       session,
     )

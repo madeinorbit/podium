@@ -70,6 +70,25 @@ export class DurableIssueAccessIndex implements IssueAccessIndex {
   }
 
   /**
+   * The issue whose worktree each dock shell's folder is, for the shell lifetime (POD-9355). A
+   * registered repository's MAIN checkout is shared workspace, never an issue's own worktree
+   * (#582, as in {@link soleOwnerForCwd}): a finished issue that once worked there would
+   * otherwise put every shell opened in the project folder to sleep. One indexed read, and the
+   * repository list the store holds.
+   */
+  async shellIssuesForCwds(cwds: Iterable<string>): Promise<Map<string, IssueId | null>> {
+    const owners = new Map<string, IssueId | null>()
+    const unique = [...new Set(cwds)]
+    if (unique.length === 0) return owners
+    const roots = new Set((await this.repos.listRepoPaths()).map(machinePathKey))
+    const rows = (await this.issues.worktreeOwnerCandidates(unique)).filter(
+      (row) => row.worktreePath === null || !roots.has(machinePathKey(row.worktreePath)),
+    )
+    for (const cwd of unique) owners.set(cwd, deepestOwner(rows, cwd))
+    return owners
+  }
+
+  /**
    * {@link issueForCwd} for many cwds in ONE indexed read of the candidate
    * issues (POD-5941, POD-6155): the host sample asks this for every live shell
    * every five seconds, so its cost must not follow the number of shells or of
