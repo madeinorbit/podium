@@ -92,6 +92,7 @@ export const PlannedStart = z.object({
       originUrl: z.string().max(4096).nullable(),
       repoId: z.string().max(512).nullable(),
       prefix: z.string().max(256).nullable(),
+      checkoutBranch: z.string().min(1).max(4096).optional(),
     })
     .optional(),
   /**

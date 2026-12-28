@@ -149,6 +149,7 @@ export interface RepoCloneAsk {
   readonly repoId?: string | null
   /** The machine is a cloud sandbox: read from its row by the callers here, never asked for. */
   readonly sandbox?: boolean
+  readonly checkoutBranch?: string
 }
 
 /**
@@ -167,6 +168,7 @@ export function repoCloneCommand(
     destination: ask.destination,
     ...(ask.prefix === undefined ? {} : { prefix: ask.prefix }),
     ...(ask.sandbox ? { sandbox: true } : {}),
+    ...(ask.sandbox && ask.checkoutBranch ? { checkoutBranch: ask.checkoutBranch } : {}),
   }
   const { destination, repository } = ask
   const partition =

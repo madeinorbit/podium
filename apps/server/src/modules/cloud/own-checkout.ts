@@ -38,19 +38,26 @@ export interface OwnCheckout {
   readonly clone?: StartClone
 }
 
-const sourceOf = (repo: SourceRepo): SourceRepo => ({
+const sourceOf = (
+  repo: SourceRepo,
+  issue: Pick<IssueRow, 'branch' | 'parentBranch'>,
+): SourceRepo => ({
   machineId: repo.machineId,
   path: repo.path,
   originUrl: repo.originUrl,
   repoId: repo.repoId,
   prefix: repo.prefix,
+  // Leave the task branch free for its linked worktree, including on a restart.
+  ...(issue.parentBranch && issue.parentBranch !== issue.branch
+    ? { checkoutBranch: issue.parentBranch }
+    : {}),
 })
 
 /** The repository row a sandbox's code comes from: the checkout the issue names, else any other
  *  checkout of the same repository that has an address. */
 export async function codeSourceOf(
   store: SessionStore,
-  issue: Pick<IssueRow, 'repoPath' | 'repoId' | 'machineId'>,
+  issue: Pick<IssueRow, 'repoPath' | 'repoId' | 'machineId' | 'branch' | 'parentBranch'>,
 ): Promise<SourceRepo | undefined> {
   const repos = await store.repos.listRepos()
   const atPath = repos.filter((repo) => machinePathsEqual(repo.path, issue.repoPath))
@@ -60,7 +67,7 @@ export async function codeSourceOf(
     named?.originUrl || !repoId
       ? named
       : (repos.find((repo) => repo.repoId === repoId && repo.originUrl) ?? named)
-  return found && sourceOf(found)
+  return found && sourceOf(found, issue)
 }
 
 /** `<task branch>--<agent>-<4 of its session's id>`: two agents of one name never meet. */

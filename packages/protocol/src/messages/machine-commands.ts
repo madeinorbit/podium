@@ -700,6 +700,8 @@ export const RepoCloneCommandBody = z.object({
     .optional(),
   /** The machine is a cloud sandbox (POD-9341): clone over https, git's logins from Podium. */
   sandbox: z.literal(true).optional(),
+  /** Preferred checkout of the sandbox's main folder. The task branch gets its own worktree. */
+  checkoutBranch: z.string().min(1).max(4096).optional(),
 })
 export type RepoCloneCommandBody = z.infer<typeof RepoCloneCommandBody>
 

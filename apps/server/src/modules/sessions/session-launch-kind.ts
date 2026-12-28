@@ -38,6 +38,7 @@ const LaunchSourceRepo = z
     originUrl: z.string().max(4096).nullable(),
     repoId: RepoIdField.nullable(),
     prefix: z.string().max(4096).nullable(),
+    checkoutBranch: z.string().min(1).max(4096).optional(),
   })
   .strict()
 

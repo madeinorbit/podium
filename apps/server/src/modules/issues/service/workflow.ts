@@ -789,7 +789,7 @@ export class IssueGitWorkflowModule {
         ),
       }
     }
-    // `git clone` makes no local branch but the origin's default one: name the origin's copy.
+    // The sandbox might already have a different branch checked out. Name the origin's copy.
     if (wanted) planned.plan.create = { startPoint: `refs/remotes/origin/${wanted}` }
     return target === undefined ? { clone: { sourceRepo: source, cwdSuffix: [] } } : {}
   }

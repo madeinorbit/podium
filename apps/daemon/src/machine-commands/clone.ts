@@ -193,7 +193,7 @@ export const spawnCloneChild: CloneSpawn = (file, argv, options) =>
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         windowsHide: true,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+        env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
       })
     } catch (error) {
       resolve({ code: null, output: error instanceof Error ? error.message : String(error) })
@@ -352,13 +352,48 @@ export function repoCloneCommand(
     const limit = limitSignal(limitMs)
     const stop = AbortSignal.any([context.signal, limit])
     const startedAt = Date.now()
-    const [file, argv] =
-      sandbox !== undefined && address !== undefined
-        ? [gitBin, ['-c', `include.path=${sandbox.configPath}`, 'clone', '--', address, path]]
-        : 'github' in body.repository
-          ? [ghBin, ['repo', 'clone', body.repository.github, path]]
-          : [gitBin, ['clone', '--', body.repository.originUrl, path]]
-    const ran = await spawnClone(file, argv, { cwd: parent, signal: stop })
+    const options = { cwd: parent, signal: stop }
+    let ran: CloneChildResult
+    if (sandbox && address) {
+      // Keep every remote ref and the commit graph for branch transfer. Git fetches the
+      // checkout's blobs in one batch, then uses the sandbox's global helper on demand.
+      let filter = true
+      let branch = body.checkoutBranch
+      for (;;) {
+        ran = await spawnClone(
+          gitBin,
+          [
+            '-c',
+            `include.path=${sandbox.configPath}`,
+            'clone',
+            ...(filter ? ['--filter=blob:none'] : []),
+            ...(branch ? ['--branch', branch] : []),
+            '--',
+            address,
+            path,
+          ],
+          options,
+        )
+        if (ran.code === 0 || stop.aborted || sandbox.refusalFor(address, startedAt)) break
+        // A server without filter support ordinarily warns and sends a full pack. Retry
+        // only an explicit refusal, or a parent that exists solely on the sending machine.
+        if (branch && /Remote branch .* not found in upstream origin/i.test(ran.output)) {
+          branch = undefined
+        } else if (
+          filter &&
+          /filter.*(?:not supported|not allowed|denied|disabled)|(?:invalid|unsupported|unknown) filter|unknown option .filter/i.test(
+            ran.output,
+          )
+        ) {
+          filter = false
+        } else break
+      }
+    } else {
+      ran =
+        'github' in body.repository
+          ? await spawnClone(ghBin, ['repo', 'clone', body.repository.github, path], options)
+          : await spawnClone(gitBin, ['clone', '--', body.repository.originUrl, path], options)
+    }
     const removeMade = async () => {
       await rm(path, { recursive: true, force: true })
       await removeMarker(context.commandId)
