@@ -40,6 +40,7 @@ import type { AssistantConnectionRecord } from '../../store/assistant-connection
 import { createIssueRow } from '../issues/service/creation'
 import type { IssueWriter } from '../issues/service/types'
 import { endConnection } from './ending'
+import { scheduleReplyRecheck } from './recheck-refs'
 
 export type { AssistantConnectionRecord } from '../../store/assistant-connections'
 
@@ -242,6 +243,8 @@ export class AssistantConnectionService {
       if (!(await this.rows.setPolicy({ id, memberId: member, repos, agentProfileId }))) {
         throw new AssistantConnectionNotFound(id)
       }
+      // A reply already with a machine may be to a repository just taken away (POD-9278).
+      if (change.repos !== undefined) await scheduleReplyRecheck(this.deps.store, id)
       return { ...row, repos, agentProfileId }
     })
   }

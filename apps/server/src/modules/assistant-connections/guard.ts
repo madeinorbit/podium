@@ -29,7 +29,7 @@
  * what an assistant reads goes to its vendor.
  */
 
-import { asMachineId } from '@podium/model'
+import { asMachineId, type IssueId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { authorize, checkIssueAccess, type IssueAction } from '../../issue-authz'
@@ -47,8 +47,20 @@ export const CONNECTION_READS: ReadonlySet<string> = new Set([
   'epicStatus',
 ])
 
-/** Writes on one task of the subtree. `create` is decided on its own. */
-export const CONNECTION_WRITES: ReadonlySet<string> = new Set(['start', 'stop', 'close'])
+/** The name of an assistant's reply to a task; no issue command has it. */
+export const CONNECTION_REPLY = 'reply'
+
+/**
+ * Writes on one task of the subtree. `create` is decided on its own. `reply` is no issue command:
+ * a reply goes out on the member's own paths (mail, the saved answer), so it is decided here as
+ * the write on the task it is, before the member acts and again at delivery (POD-9278).
+ */
+export const CONNECTION_WRITES: ReadonlySet<string> = new Set([
+  'start',
+  'stop',
+  'close',
+  CONNECTION_REPLY,
+])
 
 /** What the guard reads of a command's definition. */
 export interface ConnectionGuardedDef {
@@ -115,6 +127,21 @@ export async function guardConnectionCommand(
   if (principal.repos !== null && !(row?.repoId && principal.repos.includes(row.repoId))) {
     throw notAllowedRepo(row?.repoPath)
   }
+}
+
+/** May this connection steer `task` now? Throws the guard's refusal when not (POD-9278). */
+export async function guardConnectionReply(
+  principal: ConnectionCommandPrincipal,
+  access: IssueCommandAccess,
+  task: IssueId,
+): Promise<void> {
+  await guardConnectionCommand(
+    principal,
+    access,
+    CONNECTION_REPLY,
+    { action: 'write', target: () => task },
+    {},
+  )
 }
 
 const outside = (ref: string): TRPCError =>
