@@ -184,14 +184,81 @@ The rule is the person's own logins and keys, only in the person's own sandboxes
 
 - **Vault credentials** (API keys, Claude token, ChatGPT plan, OpenRouter, …) are handed to a
   session at its start, as on any machine.
-- **Logins on the person's machines** that they allowed for all their machines are copied by the
-  existing login copy. For a sandbox the first session waits for that copy instead of starting
-  signed out.
-- A login must never break its source. Where a harness rotates refresh tokens, a sandbox gets a
-  renewable access token from Podium or a login of its own, not a second copy of the refresh token.
-  The credential task settles this per harness and writes the table here.
-- If nothing usable exists the start does not fail silently: the task says which sign-in is missing
-  and offers it (the existing sign-in flow, in the sandbox).
+- **Logins on the person's machines** are brought by a job of their own, never as the whole login.
+  The session waits for it instead of starting signed out.
+- A login must never break its source. The table below settles it per harness (POD-9336).
+- If nothing usable exists the start does not fail silently: it waits, and the task says which
+  sign-in is missing and offers it (the existing sign-in flow, in the sandbox). The sign-in starts
+  the agent.
+
+**The rule.** Where a vendor's refresh token works once, two machines holding it means one of them
+is signed out at the next refresh. So a refresh token never leaves the person's machine. A sandbox
+gets one of:
+
+| Way | What the sandbox gets | Why the source stays signed in |
+| --- | --- | --- |
+| `access-token` | the login without its refresh token | it can use the account until the access token ends and has nothing it could renew with; using an access token does not spend it |
+| `keys` | the API keys of the login file | a key does not change by use |
+| `sign-in` | nothing; the person signs in inside the sandbox | it is a login of its own at the vendor |
+
+This holds for any number of sandboxes at once: each has only something that can be used, never
+something that can be spent.
+
+| Harness | Signed in by | Refresh token | Way in a sandbox | Also, per session from the vault |
+| --- | --- | --- | --- | --- |
+| Claude Code | `~/.claude/.credentials.json` (macOS: Keychain), account in `.claude.json` | works once ("the exchange replaces it", Claude Code environment variables) | `access-token`, about 8 hours | Claude token (one year), API key |
+| Codex | `~/.codex/auth.json` | works once (`refresh_token_reused`; OpenAI: "Do not share the same file across concurrent jobs or multiple machines") | `access-token`, until the token's own end, in the mode `chatgptAuthTokens`, which Codex neither renews nor withdraws at logout | ChatGPT plan (a login of Podium's own), API key |
+| Grok | `~/.grok/auth.json` | renewed by OIDC; xAI does not say whether the old one survives, so it counts as working once | `access-token`, about 6 hours | none today |
+| OpenCode | `~/.local/share/opencode/auth.json`, one entry per provider | API keys and OAuth logins side by side | `keys`; it also runs with no login | API keys |
+| Pi | `~/.pi/agent/auth.json`, one entry per provider | API keys and OAuth logins side by side | `keys`, except a key that is a command | API keys |
+| Cursor | `~/.config/cursor/auth.json` (macOS: Keychain) | not documented | `sign-in` | none today |
+| Antigravity | system keyring, or `~/.gemini/antigravity-cli/` | one Google grant for all copies: withdrawing any token of it ends every copy | `sign-in` | Gemini API key |
+
+Each adapter declares its way (`inventory.sandboxLogin`) and how the copy is made
+(`credentials.sandboxCopy`): from the fields it needs, never by deleting some, so a field a vendor
+adds later stays behind. The sandbox refuses to install anything that holds a refresh token. A test
+runs this for every harness that copies.
+
+Measured on 2026-12-28 with made-up tokens in empty folders against a local server: Claude Code
+2.1.358 works from such a copy, asks for no new token even when its token has ended, and after a
+401 reads the newer file in the same process. Codex 0.180.0 calls such a copy signed in, asks for
+no new token, and withdraws nothing at `codex logout`; with the same file in its ordinary mode it
+did. That a running Codex reads the newer file after a 401 is from its source, not measured. Grok
+was not measured.
+
+**Which login a session uses**, first answer wins: the credential it names; the member's default
+for the harness; a login the sandbox holds already; the member's one subscription in the vault; a
+copy of the login on one of the member's machines, by the table; the sign-in. An API key is never
+picked for a member who chose none, because that starts billing. With several accounts the start
+fails and asks to choose. One sandbox holds one login per harness; a second account of the same
+harness needs a vault credential or a sandbox of its own.
+
+**Waiting.** The start's run is created by the end of the copy (`start_waits_on`, as for a clone),
+and only the session's own harness is awaited. A copy that fails three times ends the start with a
+sentence. The synced session says `startWait: 'signing-in'` or `'sign-in'`.
+
+**Staying signed in.** The copy's own job row is due again 30 minutes before the token ends and
+brings the newer one, which the harness reads from its file. It parks while the sandbox sleeps or
+nobody uses the harness there, and is looked at again on connect; a session that wakes with an
+ended token waits for the next one. The limit of `access-token`: the person's machine must be
+connected, and its own harness must have renewed the token. Podium never renews it, because that
+would spend the refresh token behind the harness's back. Who needs agents to run for days without
+a machine of their own adds a Claude token or a ChatGPT plan to the vault.
+
+**Consent.** Picking "Cloud" is it (section 9): only to a sandbox of the same member, only by the
+table. A login the member turned off for their machines is not taken unless named. The picker's
+sentence is `sandboxLoginSentence(descriptor.sandboxLogin, label)` from `@podium/model`. The full
+copy between a person's machines (`login.export`) refuses a sandbox as target and as source.
+
+**The end.** A deleted sandbox takes its disk with it, copies and sign-ins included; a copied
+access token ends by itself within its table row's time. Podium does not run the vendor's sign-out:
+nobody has shown that it ends only that one login, and it must never end the person's own.
+
+**Settings in a sandbox.** What Podium hands to a session itself applies as on any machine: its MCP
+tool mounts, the instructions of the task and the agent profile, hooks, permission mode, model and
+theme. What lives only in the person's own folders does not: `CLAUDE.md` and `AGENTS.md`
+in the home folder, personal skills, agents, commands and plugins, `settings.json`, `config.toml`,
+MCP servers added in the harness itself, and their OAuth logins.
 
 ### 3.8 Git: any repository
 

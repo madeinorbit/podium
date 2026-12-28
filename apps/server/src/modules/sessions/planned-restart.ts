@@ -9,6 +9,7 @@
  */
 import {
   asIssueId,
+  joinMachinePath,
   type MachineId,
   machinePathsEqual,
   type RepoId,
@@ -21,8 +22,10 @@ import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
 import { openBranchTransfer } from '../issues/branch-transfer'
 import { startTransferId } from '../issues/branch-transfer-ids'
 import { ensureRepoOnMachine, type SourceRepo } from '../repos/ensure-on-machine'
-import { createPlannedRun, type PlannedStart, plannedStartOf, rehomePlan } from './clone-start'
-import { ensureDeliverCommands } from './deliver-command'
+import { type PlannedStart, placePlanned, plannedStartOf, rehomePlan } from './clone-start'
+
+/** A start that cannot be repeated, thrown to undo what was written for it. */
+export class PlannedRestartRefused extends Error {}
 
 /** The plan of a start that failed before it ran, or undefined for any other session. */
 export function restartablePlan(row: SessionRow): PlannedStart | undefined {
@@ -82,26 +85,30 @@ export async function restartPlannedStart(
     if ('refused' in opened) return { refused: opened.message }
     return await wait(opened.waitsOn, { ...plan, transfer: opened.facts })
   }
-  const ensured = await ensureRepoOnMachine(store, {
-    sourceRepo: { ...sourceRepo, repoId: sourceRepo.repoId as RepoId | null },
-    machineId: target,
-    onBehalfOf: plan.onBehalfOf as UserId,
-    followUp: { kind: 'start', sessionId: row.id as SessionId, run },
-  })
+  const ensured =
+    // The code was there already when it failed (its login did not come, POD-9336).
+    sourceRepo.machineId === target
+      ? { present: { repoPath: sourceRepo.path } }
+      : await ensureRepoOnMachine(store, {
+          sourceRepo: { ...sourceRepo, repoId: sourceRepo.repoId as RepoId | null },
+          machineId: target,
+          onBehalfOf: plan.onBehalfOf as UserId,
+          followUp: { kind: 'start', sessionId: row.id as SessionId, run },
+        })
   if ('refused' in ensured) return { refused: ensured.message }
   if ('cloning' in ensured) return await wait(ensured.cloning.commandId, plan)
   const { transfer: _none, ...here } = await rehomePlan(store, plan, ensured.present.repoPath, now)
-  const cwd = here.run.wish.firstStart?.workFolder?.path ?? ensured.present.repoPath
-  await store.sessions.updateColumns(
-    scope,
-    row.id,
-    { cwd, startWaitsOn: null, startRunJson: null },
-    { status: 'starting', machineId: target },
-  )
-  const refused = await createPlannedRun(store, target, row.id, here)
-  if (refused !== undefined) return { refused }
-  await ensureDeliverCommands(store, row.id)
-  return undefined
+  const folder = here.run.wish.firstStart?.workFolder?.path
+  const { repoPath } = ensured.present
+  const cwd =
+    folder ?? (here.cwdSuffix.length > 0 ? joinMachinePath(repoPath, ...here.cwdSuffix) : repoPath)
+  const refused = await placePlanned(store, scope, placed.row, {
+    plan: here,
+    machineId: target,
+    cwd,
+    waiting: { status: 'starting', machineId: target },
+  })
+  return refused && { refused: refused.refused }
 }
 
 /**

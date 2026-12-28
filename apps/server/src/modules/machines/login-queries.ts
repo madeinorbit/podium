@@ -11,3 +11,7 @@ import { defineQueryKind } from '../machine-queries/kinds'
 
 defineQueryKind({ kind: K.loginExport, linkCapability: CAP_CREDENTIAL_IDENTITY_GUARD })
 defineQueryKind({ kind: K.loginInstall, linkCapability: CAP_CREDENTIAL_IDENTITY_GUARD })
+// The two steps for a member's own cloud sandbox (POD-9336): secret like the others. A daemon that
+// does not know them refuses them, so it can never answer with a whole login.
+defineQueryKind({ kind: K.sandboxLoginExport })
+defineQueryKind({ kind: K.sandboxLoginInstall })

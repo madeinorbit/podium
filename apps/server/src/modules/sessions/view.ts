@@ -15,6 +15,7 @@ import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
 import { branchStepOf } from '../issues/branch-transfer-ids'
 import { readIssue, readIssues } from '../issues/issue-reader'
+import { loginWaitOf } from '../machines/sandbox-login-refs'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import { isCloneOfStart } from '../repos/clone-follow-ups'
 import { isResident, type SessionRecordReads, type SessionSubject } from './records'
@@ -377,6 +378,8 @@ function startWaitOf(commandId: string): SessionMeta['startWait'] {
   if (isCloneOfStart(commandId)) return 'cloning'
   // The run of the task's first start, which makes the worktree this session joins (POD-9344).
   if (commandId.startsWith('session-run:')) return 'worktree'
+  const login = loginWaitOf(commandId)
+  if (login) return login === 'copy' ? 'signing-in' : 'sign-in'
   const leg = branchStepOf(commandId)
   return leg ? (`branch-${leg}` as const) : undefined
 }

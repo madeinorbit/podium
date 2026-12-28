@@ -27,6 +27,7 @@
  */
 import {
   asIssueId,
+  isMachinePathWithinRoot,
   joinMachinePath,
   type MachineId,
   machinePathsEqual,
@@ -52,6 +53,7 @@ import {
 import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import type { SourceRepo } from '../repos/ensure-on-machine'
 import { ensureDeliverCommands } from './deliver-command'
+import { loginHoldOf, wantHeld } from './login-start'
 import { SESSION_RUN_KIND, sessionPartition } from './run-command'
 
 /**
@@ -189,24 +191,120 @@ async function writeAfterClone(
       : plan.cwdSuffix.length > 0
         ? joinMachinePath(outcome.repoPath, ...plan.cwdSuffix)
         : outcome.repoPath
+  await startPlanned(store, scope, row, { plan, machineId: command.machineId, cwd, waiting }, now)
+}
+
+export interface PlannedStep {
+  readonly plan: PlannedStart
+  readonly machineId: MachineId
+  /** The session's folder, when the step before found it. */
+  readonly cwd?: string | undefined
+  /** What must still hold on the row. */
+  readonly waiting: Parameters<SessionStore['sessions']['updateColumns']>[3]
+  /** The harness is signed in: its login is what the start waited for. */
+  readonly signedIn?: true
+}
+
+/**
+ * THE ONE LAST STEP OF A PLANNED START, whatever it waited for before: its sandbox, the clone, the
+ * branch, the task's worktree. In a cloud sandbox the harness must be signed in first (POD-9336),
+ * so the row waits on its login with the same plan (`login-start.ts`, which comes back here);
+ * else the wait ends and the run is created. Answers the reason when neither can be.
+ */
+export async function placePlanned(
+  store: SessionStore,
+  scope: WriteScope,
+  row: SessionRow,
+  step: PlannedStep,
+): Promise<{ readonly refused: string; readonly row?: SessionRow } | undefined> {
+  const { plan, machineId, waiting } = step
+  const hold = step.signedIn ? undefined : await loginHoldOf(store, row, machineId)
+  if (hold && 'refused' in hold) return { refused: hold.refused }
   const placed = await store.sessions.updateColumns(
     scope,
-    sessionId,
-    { cwd, startWaitsOn: null, startRunJson: null },
+    row.id,
+    {
+      ...(step.cwd !== undefined && step.cwd !== row.cwd ? { cwd: step.cwd } : {}),
+      ...(hold
+        ? {
+            startWaitsOn: hold.waitsOn,
+            startRunJson: JSON.stringify(await repeatablePlan(store, machineId, step)),
+          }
+        : { startWaitsOn: null, startRunJson: null }),
+    },
     waiting,
   )
-  if (placed.kind !== 'updated') return
-  const refusal = await createPlannedRun(store, command.machineId, sessionId, plan)
-  if (refusal === undefined) {
-    // The first prompt was queued while the start waited: it goes now, behind the run.
-    await ensureDeliverCommands(store, sessionId)
-    return
+  if (placed.kind !== 'updated') return undefined
+  if (hold) {
+    await wantHeld(store, hold)
+    return undefined
   }
-  const machine = await machineNameOf(store, command.machineId)
-  await writeFailure(store, scope, placed.row, `Couldn't start on ${machine}: ${refusal}`, now, {
-    machineId: command.machineId,
-    status: 'starting',
-  })
+  const refusal = await createPlannedRun(store, machineId, row.id, plan)
+  if (refusal !== undefined) {
+    const machine = await machineNameOf(store, machineId)
+    return { refused: `Couldn't start on ${machine}: ${refusal}`, row: placed.row }
+  }
+  // The first prompt was queued while the start waited: it goes now, behind the run.
+  await ensureDeliverCommands(store, row.id)
+  return undefined
+}
+
+/** {@link placePlanned}, with a refusal written as the start's failure. */
+export async function startPlanned(
+  store: SessionStore,
+  scope: WriteScope,
+  row: SessionRow,
+  step: PlannedStep,
+  now: string,
+): Promise<void> {
+  const refused = await placePlanned(store, scope, row, step)
+  if (refused === undefined) return
+  if (refused.row) {
+    return await writeFailure(store, scope, refused.row, refused.refused, now, {
+      machineId: step.machineId,
+      status: 'starting',
+    })
+  }
+  const plan = await repeatablePlan(store, step.machineId, step)
+  await failWaitingStart(
+    store,
+    scope,
+    { ...row, startRunJson: JSON.stringify(plan) },
+    refused.refused,
+    now,
+    step.waiting,
+    true,
+  )
+}
+
+/**
+ * A plan whose code is on the machine, as a start asked for again reads it (`planned-restart.ts`):
+ * it waits for no other run any more, and names the repository it starts in.
+ */
+export async function repeatablePlan(
+  store: SessionStore,
+  machineId: MachineId,
+  step: Pick<PlannedStep, 'plan' | 'cwd'>,
+): Promise<PlannedStart> {
+  const { afterRun: _done, ...plan } = step.plan
+  if (plan.sourceRepo) return plan
+  const folder = plan.run.wish.firstStart?.workFolder?.repoPath ?? step.cwd
+  if (folder === undefined) return plan
+  const [repo] = (await store.repos.listRepos(machineId))
+    .filter((candidate) => isMachinePathWithinRoot(candidate.path, folder))
+    .sort((a, b) => b.path.length - a.path.length)
+  if (!repo) return plan
+  const { path, originUrl, repoId } = repo
+  return {
+    ...plan,
+    sourceRepo: {
+      machineId,
+      path,
+      originUrl: originUrl ?? null,
+      repoId: repoId ?? null,
+      prefix: repo.prefix ?? null,
+    },
+  }
 }
 
 /** Create the planned run; the reason it was not created, or `undefined`. */
@@ -396,29 +494,18 @@ export async function continueAfterIssueRun(
         : plan.run
     // The columns it would write are the ones the first start's end just wrote.
     const { issueWorktree: _written, ...wish } = run.wish
-    const placed = await store.sessions.updateColumns(
+    await startPlanned(
+      store,
       scope,
-      row.id,
-      { cwd: outcome.worktreePath, startWaitsOn: null, startRunJson: null },
-      condition,
+      row,
+      {
+        plan: { ...plan, run: { ...run, wish } },
+        machineId: row.machineId,
+        cwd: outcome.worktreePath,
+        waiting: condition,
+      },
+      now,
     )
-    if (placed.kind !== 'updated') continue
-    const refusal = await createPlannedRun(store, row.machineId, row.id, {
-      ...plan,
-      run: { ...run, wish },
-    })
-    if (refusal === undefined) await ensureDeliverCommands(store, row.id)
-    else {
-      const machine = await machineNameOf(store, row.machineId)
-      await writeFailure(
-        store,
-        scope,
-        placed.row,
-        `Couldn't start on ${machine}: ${refusal}`,
-        now,
-        { machineId: row.machineId, status: 'starting' },
-      )
-    }
   }
 }
 

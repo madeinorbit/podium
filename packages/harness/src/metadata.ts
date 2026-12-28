@@ -131,6 +131,8 @@ export {
   harnessPremintsHeadlessResumeId,
   harnessRequiresExclusiveInteractiveResume,
   harnessResumeKind,
+  harnessSandboxCopy,
+  harnessSandboxLogin,
   harnessSupportsCredentialPropagation,
   harnessSupportsEffort,
   harnessSupportsHandoff,

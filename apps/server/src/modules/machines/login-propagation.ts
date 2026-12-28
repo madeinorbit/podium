@@ -9,6 +9,7 @@ import { buildLoginCatalog, catalogEntriesForHarness } from '../../login-catalog
 import type { SessionStore } from '../../store'
 import { scheduleJob } from '../jobs/schedule'
 import { LOGIN_COPY, loginCopyKey, recordTransfer } from './login-copy-refs'
+import { heldLogin, wantSandboxLogin } from './sandbox-login'
 
 const log = createLogger('server:machines')
 
@@ -136,6 +137,13 @@ export class LoginPropagationService {
     if (target.podiumManaged === false) {
       return { status: 'skipped', reason: 'target keeps its own logins' }
     }
+    // A CLOUD SANDBOX NEVER GETS A WHOLE LOGIN (POD-9336): its sessions bring what they need, as a
+    // copy without the refresh token (`sandbox-login.ts`). A retry looks at that copy again.
+    if (await store.cloudMachines.get(targetId)) {
+      const held = input.refresh ? await heldLogin(store, targetId, input.agentKind) : undefined
+      if (held) await wantSandboxLogin(store, held)
+      return { status: 'skipped', reason: 'a sandbox gets a login when a session needs it' }
+    }
     if (input.principalUserId && input.principalUserId !== ownerUserId) {
       return { status: 'skipped', reason: 'target owner does not match principal' }
     }
@@ -181,9 +189,13 @@ export class LoginPropagationService {
     // DONORS: the owner's other custody machines, online, holding a ticked login.
     const custody = await store.machines.custodyMachineIds(ownerUserId)
     if (!custody.includes(targetId)) return { status: 'skipped', reason: 'target owner changed' }
+    // A sandbox holds a copy, never a login to copy from (POD-9336).
+    const sandboxes = new Set(
+      (await store.cloudMachines.ofMachines(custody)).map((row) => row.machineId),
+    )
     const donorIds = new Set<MachineId>()
     for (const id of custody) {
-      if (id !== targetId && (await this.online(id))) donorIds.add(id)
+      if (id !== targetId && !sandboxes.has(id) && (await this.online(id))) donorIds.add(id)
     }
     const catalog = buildLoginCatalog([
       ...(await store.machines.getMachines([...donorIds])).values(),

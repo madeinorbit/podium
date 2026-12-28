@@ -7,7 +7,12 @@
  * logged, never written anywhere but the harness's own login file.
  */
 import type { CredentialHandlerPorts } from '@podium/harness/inventory'
-import { handleCredentialExport, handleCredentialInstall } from '@podium/harness/inventory'
+import {
+  handleCredentialExport,
+  handleCredentialInstall,
+  handleSandboxLoginExport,
+  handleSandboxLoginInstall,
+} from '@podium/harness/inventory'
 import { HomeHarness, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { resolveManagementAccount, resolveManagementCredentialHome } from '../harness-management.js'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
@@ -43,6 +48,7 @@ export function credentialPorts(ctx: DaemonContext): CredentialHandlerPorts {
       if (!parsed.success) return undefined
       return (await resolveManagementAccount(ctx))?.ownLoginHomes?.[parsed.data]
     },
+    homeLoginDir: (homeId) => ctx.homes?.get(homeId)?.dir,
   }
 }
 
@@ -58,4 +64,17 @@ registerQueryKind(MACHINE_QUERY_KINDS.loginInstall, async (request, ctx) => {
   const ports = ctx.credentials?.()
   if (ports === undefined) throw new QueryFailure(NO_PORTS)
   return await handleCredentialInstall(ports, request)
+})
+
+// THE PERSON'S LOGIN FOR THEIR CLOUD SANDBOX (POD-9336): a copy without the refresh token.
+registerQueryKind(MACHINE_QUERY_KINDS.sandboxLoginExport, async (request, ctx) => {
+  const ports = ctx.credentials?.()
+  if (ports === undefined) throw new QueryFailure(NO_PORTS)
+  return await handleSandboxLoginExport(ports, request)
+})
+
+registerQueryKind(MACHINE_QUERY_KINDS.sandboxLoginInstall, async (request, ctx) => {
+  const ports = ctx.credentials?.()
+  if (ports === undefined) throw new QueryFailure(NO_PORTS)
+  return await handleSandboxLoginInstall(ports, request)
 })

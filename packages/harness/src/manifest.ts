@@ -6,6 +6,7 @@ import type {
   AgentQuotaWire,
   HarnessRef,
   ResumeRef,
+  SandboxLoginWay,
   SessionId,
   TranscriptItem,
 } from '@podium/model'
@@ -270,6 +271,54 @@ export function selectedRoot(
   return env[selector]?.trim() || join(home, defaultDir)
 }
 
+/**
+ * The way a harness gets signed in in a cloud sandbox when the session names no credential of
+ * the vault (POD-9336):
+ *
+ * - `access-token`: the vendor's refresh token works once, so a second copy of it would sign one
+ *   of the two machines out. The sandbox gets the login WITHOUT its refresh token: it can use the
+ *   account until the access token ends and can never renew it. Podium brings the next one.
+ * - `keys`: the login file holds API keys beside rotating logins; only the keys are copied.
+ * - `sign-in`: nothing is copied. The person signs in inside the sandbox, which is a login of its
+ *   own at the vendor.
+ *
+ * `access-token` and `keys` need the credentials section's `sandboxCopy`.
+ */
+export interface SandboxLoginRule {
+  readonly way: SandboxLoginWay
+  /** The evidence, for the reader of this declaration. */
+  readonly why: string
+  /** The harness also runs with no login at all, so a start never waits for a sign-in. */
+  readonly runsWithoutLogin?: true
+}
+
+/** A login as a sandbox may hold it: never with a refresh token in it. */
+export interface SandboxCopy {
+  readonly contents: string
+  /** When the access token in it ends (epoch ms); absent: it does not end. */
+  readonly expiresAt?: number
+}
+
+/** How a login file becomes a sandbox's copy (POD-9336). Pure: contents in, contents out. */
+export interface SandboxCopyDeclaration {
+  /** The declared file it is made from and installed as. */
+  readonly kind: PortableCredentialKind
+  /**
+   * The copy of `contents`, built from the fields it needs (never by deleting some), so a field a
+   * vendor adds later stays behind. `undefined`: the file holds nothing a sandbox may have.
+   */
+  project(contents: string): SandboxCopy | undefined
+  /** Whether `contents` is such a copy: it holds no refresh token, so Podium may replace it. */
+  isCopy(contents: string): boolean
+  /** Put a new copy into a file that exists; absent: the copy replaces another copy. */
+  merge?(current: string, copy: string): string
+  /** A second declared file that names the account; its projection is merged over the local one. */
+  readonly account?: {
+    readonly kind: PortableCredentialKind
+    project(contents: string): Record<string, unknown> | undefined
+  }
+}
+
 /** Complete, bounded output from a non-interactive native login probe. */
 export interface LoginCommandResult {
   readonly stdout: string
@@ -316,6 +365,12 @@ export interface HarnessInventory {
   loginCommand: Declared<{ cmd?: never; args: readonly string[] }>
   loginIdentity: Declared<(homeDir: string, env?: HarnessEnvironment) => LoginIdentity | undefined>
   portableCredential: Declared<PortableCredential>
+  /**
+   * HOW THIS HARNESS GETS SIGNED IN IN A CLOUD SANDBOX (docs/design/cloud-sandboxes.md 3.7;
+   * POD-9336). Every harness declares it: the rule that a sandbox never signs a person's own
+   * machine out is decided here, per vendor, and nowhere else.
+   */
+  sandboxLogin: SandboxLoginRule
   /**
    * Env vars that OVERRIDE this CLI's stored login — the ones a spawn must not
    * let the child inherit (POD-2296).
@@ -600,6 +655,8 @@ export interface HarnessCredentials {
   identity(read: CredentialFileReader): LoginIdentity | undefined
   /** Harness-local access (keychain); unsupported means files only. */
   transfer: Declared<HarnessCredentialTransfer>
+  /** The login as a cloud sandbox may hold it; present unless the rule is `sign-in` (POD-9336). */
+  sandboxCopy?: SandboxCopyDeclaration
 }
 
 /**

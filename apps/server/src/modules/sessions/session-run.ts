@@ -71,14 +71,16 @@ import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
 import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
+import { loginWaitOf } from '../machines/sandbox-login-refs'
 import type { MachinesService } from '../machines/service'
 import { parseConversationMove } from './conversation-move'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import { WishMovedError } from './lifecycle-wish'
+import { holdRunForLogin } from './login-start'
 import type { SessionObserverIdentity } from './observer-identity'
-import { restartablePlan } from './planned-restart'
+import { PlannedRestartRefused, restartablePlan, restartPlannedStart } from './planned-restart'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { createRunCommand } from './run-request'
@@ -303,8 +305,24 @@ export class SessionRun {
     const status = row.status as Session['status']
     // Its first start never ran and can be asked for again (POD-9344): with its sandbox
     // (`cloud.retry`) or on another machine (a move), never as a resume of what never was.
+    // One that failed in a sandbox that runs (its login did not come, POD-9336) starts there again.
     if (parked(status) && restartablePlan(row) !== undefined) {
-      return { ok: false, reason: row.spawnFailure ?? 'its first start never ran' }
+      if (await this.ports.store.machines.awaitsEnrollment(row.machineId)) {
+        return { ok: false, reason: row.spawnFailure ?? 'its first start never ran' }
+      }
+      try {
+        await this.ports.writer.commit({
+          write: async (scope) => {
+            const refused = await restartPlannedStart(this.ports.store, scope, row, row.machineId)
+            // Thrown, so nothing of a start that cannot be repeated is written.
+            if (refused) throw new PlannedRestartRefused(refused.refused)
+          },
+        })
+      } catch (error) {
+        if (error instanceof PlannedRestartRefused) return { ok: false, reason: error.message }
+        throw error
+      }
+      return { ok: true, requested: true }
     }
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
@@ -328,10 +346,13 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
+    if (parked(status) && loginWaitOf(row.startWaitsOn)) return { ok: true, requested: true }
     if (parked(status) || restart) {
       const resolved = await this.credentialFor(
         session,
         (row.credentialId ?? null) as CredentialId | null,
+        // A sandbox whose copy did not come yet: the run below waits for it (POD-9336).
+        { loginMayArrive: true },
       )
       if (!resolved.ok) return { ok: false, reason: resolved.reason }
     }
@@ -359,6 +380,12 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
+    if (parked(status) && session.agentKind !== 'shell') {
+      // A SANDBOX'S LOGIN MAY HAVE ENDED WHILE IT SLEPT (POD-9336): the run waits for the next one.
+      const hold = await holdRunForLogin(this.ports.store, this.ports.writer, row, { id, wish })
+      if (hold === 'held') return { ok: true, requested: true }
+      if (hold) return { ok: false, reason: hold.refused }
+    }
     let outcome: Awaited<ReturnType<typeof createRunCommand>>
     try {
       outcome = await createRunCommand(this.ports.store, {
@@ -392,6 +419,7 @@ export class SessionRun {
   private async credentialFor(
     session: Session,
     credentialId: CredentialId | null = session.credentialId ?? null,
+    options: { readonly loginMayArrive?: true } = {},
   ): Promise<
     | {
         ok: true
@@ -419,6 +447,7 @@ export class SessionRun {
         actingUserId: session.ownerUserId,
         machineId: session.machineId,
         sessionId: session.sessionId,
+        ...options,
       })
       if (!named.ok) return { ok: false, reason: named.message }
       credential = {

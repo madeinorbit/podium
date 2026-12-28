@@ -35,6 +35,8 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../credentials/chatgpt-plan/renew-job')
   // Copying a ticked login to another of its owner's machines (POD-8027).
   await import('../machines/login-copy-job')
+  // A member's login in their cloud sandbox, and its renewal (POD-9336).
+  await import('../machines/sandbox-login-job')
   // A machine leaves the workspace once its uninstall succeeded (POD-8116).
   await import('../fleet/revoke-after-uninstall-job')
   // A separate identity database's changes and deadlines, lane `identity` (POD-7947).

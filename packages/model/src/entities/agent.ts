@@ -213,6 +213,7 @@ export const PORTABLE_CREDENTIAL_HARNESS_KINDS = [
   'grok',
   'pi',
   'antigravity',
+  'opencode',
 ] as const
 
 /**

@@ -571,9 +571,19 @@ export const SessionMetaEntity = z.object({
   stopping: SessionStopping.optional(),
   /** What a `starting` session's start waits on before its run exists: `cloning`, its
    *  repository's clone onto its machine (POD-8115); `branch-tips`, `branch-export`,
-   *  `branch-import`, a leg of its issue's branch transfer (POD-8071). Absent: nothing. */
+   *  `branch-import`, a leg of its issue's branch transfer (POD-8071); in a cloud sandbox
+   *  (POD-9336) `signing-in`, the owner's login on its way there, and `sign-in`: nobody is signed
+   *  in to its harness there, and the owner's sign-in on its machine starts it. Absent: nothing. */
   startWait: z
-    .enum(['cloning', 'branch-tips', 'branch-export', 'branch-import', 'worktree'])
+    .enum([
+      'cloning',
+      'branch-tips',
+      'branch-export',
+      'branch-import',
+      'worktree',
+      'signing-in',
+      'sign-in',
+    ])
     .optional(),
   // NOT HERE (POD-6764): who controls the terminal and its size, how many
   // clients watch, whether it is busy, its gated requests, last input time and

@@ -45,6 +45,8 @@ import {
   type HideFromCommands,
   type HostPrerequisite,
   type PortableCredential,
+  type SandboxCopyDeclaration,
+  type SandboxLoginRule,
   type ServerRuntimeSpec,
 } from './manifest.js'
 import type {
@@ -199,6 +201,17 @@ export function harnessPortableCredential(
 ): PortableCredential | undefined {
   const declaration = manifestFor(kind)?.inventory.portableCredential
   return declaration ? declaredValue(declaration) : undefined
+}
+
+/** How `kind` gets signed in in a cloud sandbox (POD-9336); a sign-in for an unknown harness. */
+export function harnessSandboxLogin(kind: AgentKind | string): SandboxLoginRule {
+  return manifestFor(kind)?.inventory.sandboxLogin ?? { way: 'sign-in', why: 'an unknown harness' }
+}
+
+/** The login of `kind` as a sandbox may hold it, when its rule copies one (POD-9336). */
+export function harnessSandboxCopy(kind: AgentKind | string): SandboxCopyDeclaration | undefined {
+  const declared = manifestFor(kind)?.credentials
+  return declared ? declaredValue(declared)?.sandboxCopy : undefined
 }
 
 /**

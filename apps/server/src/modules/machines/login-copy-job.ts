@@ -112,6 +112,9 @@ async function targetRefusal(store: SessionStore, payload: LoginCopyPayload, pre
     return `${prefix}the target owner changed`
   }
   if (target.podiumManaged === false) return `${prefix}target keeps its own logins`
+  if (await store.cloudMachines.get(payload.targetMachineId as MachineId)) {
+    return `${prefix}a sandbox never gets a whole login`
+  }
   return undefined
 }
 

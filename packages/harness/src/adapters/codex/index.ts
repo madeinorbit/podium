@@ -29,7 +29,7 @@ import { codexContext } from './context.js'
 import { codexInvocationPublisher } from './context-invocation.js'
 import { codexConversationFile } from './conversation-file.js'
 import { CodexCredentialAbsenceGrace } from './credential-absence-grace.js'
-import { codexCredentials } from './credentials.js'
+import { codexCredentials, codexSandboxCopy } from './credentials.js'
 import { codexDescriptor } from './descriptor.js'
 import { createCodexConversationProvider } from './discovery.js'
 import { codexInstall, codexManagedInstall } from './install.js'
@@ -328,6 +328,10 @@ export const codexManifest: AgentManifest = {
       compareFreshness: (a, b) =>
         codexCredentials.files.find((file) => file.propagatable)?.compareFreshness(a, b) ?? null,
     }),
+    sandboxLogin: {
+      way: 'access-token',
+      why: 'OpenAI refresh tokens work once: a second use answers refresh_token_reused and needs a new sign-in (codex-rs/login/src/auth/manager.rs). An access token carries its own end and is used without being spent.',
+    },
     // Codex's own precedence, in order: OPENAI_API_KEY, CODEX_API_KEY,
     // CODEX_ACCESS_TOKEN — each ahead of the ChatGPT login in `auth.json`.
     // The app-server host strips a WIDER set (`STRIPPED_CODEX_CREDENTIALS`,
@@ -394,7 +398,13 @@ export const codexManifest: AgentManifest = {
         return codexCredentialAbsenceGrace.present(path, { state: 'out' })
       }
       const tokens = file.tokens
-      if (!tokens?.access_token || !tokens.refresh_token) {
+      // A sandbox's copy has no refresh token on purpose (POD-9336): it is a login until its
+      // access token ends.
+      const copyEnd = codexSandboxCopy.isCopy(contents)
+        ? codexSandboxCopy.project(contents)?.expiresAt
+        : undefined
+      const liveCopy = copyEnd !== undefined && copyEnd > Date.now()
+      if (!tokens?.access_token || (!tokens.refresh_token && !liveCopy)) {
         return codexCredentialAbsenceGrace.present(path, { state: 'out' })
       }
       const account =

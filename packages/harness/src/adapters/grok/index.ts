@@ -143,6 +143,10 @@ export const grokManifest: AgentManifest = {
       files: grokCredentials.files.map((file) => join(file.dirName, file.fileName)),
       compareFreshness: () => null,
     }),
+    sandboxLogin: {
+      way: 'access-token',
+      why: 'Grok renews its key with an OIDC refresh token and rewrites auth.json; xAI does not document whether the old refresh token survives, so a second copy counts as unsafe. The key lasts about 6 hours and is used without being spent.',
+    },
     // Its presence flips grok from the OIDC session in `auth.json` to
     // API-key/custom-endpoint auth.
     foreignCredentialEnv: ['XAI_API_KEY'],

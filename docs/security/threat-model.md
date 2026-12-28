@@ -386,6 +386,8 @@ registered at `server/modules/machine-queries/kinds.ts:77-121`.
 |---|---|---|---|
 | login.export | `protocol/machine-queries.ts:349` | 4 MiB | server; carries a secret, crosses only a private pipe (`service.ts:880`) |
 | login.install | :358 | 4 KiB | server |
+| login.sandbox-export | sandboxLoginExport | 4 MiB | server |
+| login.sandbox-install | sandboxLoginInstall | 4 KiB | server |
 | codex.complete | :367 | 1 MiB | server |
 | session.snapshot | :375 | 64 KiB | server |
 | checkout.scan | :385 | 4 MiB | server |

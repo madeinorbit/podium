@@ -108,6 +108,10 @@ export const antigravityManifest: AgentManifest = {
     portableCredential: unsupported(
       'Google logins are signed into isolated homes on each machine; shared OS-keyring credentials are never automatically propagated',
     ),
+    sandboxLogin: {
+      way: 'sign-in',
+      why: 'The login is one Google grant, usually in the system keyring: withdrawing any token of it, as a sign-out may, ends every copy, and an access token alone lasts one hour.',
+    },
     foreignCredentialEnv: [
       'GEMINI_API_KEY',
       'GOOGLE_API_KEY',

@@ -168,6 +168,10 @@ export const piManifest: AgentManifest = {
     // The login file is declared (credentials.ts) for the home variable, but a
     // Pi login is never copied to another machine.
     portableCredential: unsupported('Pi logins are never copied between machines'),
+    sandboxLogin: {
+      way: 'keys',
+      why: 'auth.json holds API keys, which never change by use, beside OAuth logins of vendors whose refresh tokens work once (Anthropic, OpenAI). Only the keys are copied.',
+    },
     // Provider API keys pi reads from the environment (providers.md). auth.json
     // beats them, but with no stored entry they select the account.
     foreignCredentialEnv: [

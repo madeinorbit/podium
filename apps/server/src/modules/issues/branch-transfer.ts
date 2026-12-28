@@ -59,7 +59,6 @@
  */
 import { createLogger } from '@podium/logger'
 import {
-  asIssueId,
   joinMachinePath,
   type MachineId,
   machinePathsEqual,
@@ -99,14 +98,12 @@ import {
 import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import { ensureRepoOnMachine, type SourceRepo } from '../repos/ensure-on-machine'
 import {
-  createPlannedRun,
   failWaitingStart,
   type PlannedStart,
   plannedStartOf,
   rehomePlan,
   writeFailure,
 } from '../sessions/clone-start'
-import { ensureDeliverCommands } from '../sessions/deliver-command'
 import { branchLegId, branchLegOf, resumeTransferId } from './branch-transfer-ids'
 import { machineNameOf } from './issue-worktree-end'
 
@@ -368,24 +365,7 @@ async function startRun(
 ): Promise<void> {
   const { store } = ctx
   const cwd = plan.run.wish.firstStart?.workFolder?.path
-  const placed = await store.sessions.updateColumns(
-    scope,
-    row.id,
-    { startWaitsOn: null, startRunJson: null, ...(cwd && cwd !== row.cwd ? { cwd } : {}) },
-    waiting,
-  )
-  if (placed.kind !== 'updated') return
-  const refusal = await createPlannedRun(store, waiting.machineId, row.id, plan)
-  if (refusal === undefined) {
-    // A prompt queued while the start waited goes now, behind the run.
-    await ensureDeliverCommands(store, row.id)
-    return
-  }
-  const machine = await machineNameOf(store, waiting.machineId)
-  await writeFailure(store, scope, placed.row, `Couldn't start on ${machine}: ${refusal}`, now, {
-    machineId: waiting.machineId,
-    status: 'starting',
-  })
+  await startPlanned(store, scope, row, { plan, machineId: waiting.machineId, cwd, waiting }, now)
 }
 
 // ---- the end handlers --------------------------------------------------------------------------

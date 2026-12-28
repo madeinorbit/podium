@@ -475,10 +475,11 @@ describe('agent manifest registry', () => {
     }
     // The harnesses that declare a login file, and those with live quota
     // probes, today. Pi's login file is declared for its home variable and
-    // is never copied between machines (POD-7372).
+    // is never copied between machines (POD-7372); OpenCode's for its API keys in a
+    // cloud sandbox (POD-9336).
     expect(
       BUILTIN_HARNESS_KINDS.filter((kind) => declaredValue(AGENT_MANIFESTS[kind].credentials)),
-    ).toEqual(['claude-code', 'codex', 'grok', 'pi', 'antigravity'])
+    ).toEqual(['claude-code', 'codex', 'grok', 'opencode', 'pi', 'antigravity'])
     expect(
       BUILTIN_HARNESS_KINDS.filter((kind) => declaredValue(AGENT_MANIFESTS[kind].usage)),
     ).toEqual(['claude-code', 'codex', 'grok', 'antigravity'])
@@ -818,6 +819,7 @@ describe('open HarnessId vs closed BuiltinHarnessKind (POD-303)', () => {
         loginCommand: unsupported('fictional harness'),
         loginIdentity: unsupported('fictional harness'),
         portableCredential: unsupported('fictional harness'),
+        sandboxLogin: { way: 'sign-in', why: 'fictional harness' },
         // Declared empty, not omitted: "this CLI has no env that overrides its
         // login" is an answer, and the type demands one.
         foreignCredentialEnv: [],

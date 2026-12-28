@@ -108,6 +108,7 @@ function assembleDescriptor(manifest: AgentManifest): HarnessDescriptorWire {
       deliver: { ...line.deliver },
       ...(line.drivers ? { drivers: [...line.drivers] } : {}),
     })),
+    sandboxLogin: manifest.inventory.sandboxLogin.way,
     ...(data.login.command !== null ||
     data.login.installHint !== null ||
     data.login.signedOutHint !== null

@@ -24,11 +24,20 @@ import {
 } from '../credentials/access'
 import { type AttachAccessDeps, attachAccess, checkDelivery } from '../credentials/attach-access'
 import { credentialIdFromLegacy, type LegacyIdDeps } from '../credentials/legacy-ids'
+import { sandboxSubscription } from '../machines/sandbox-login'
 
 export interface LaunchConfigPorts {
   store: Pick<
     SessionStore,
-    'settings' | 'credentials' | 'machines' | 'settingsAudit' | 'grants' | 'users' | 'vault'
+    | 'settings'
+    | 'credentials'
+    | 'machines'
+    | 'settingsAudit'
+    | 'grants'
+    | 'users'
+    | 'vault'
+    | 'cloudMachines'
+    | 'nativeLogins'
   >
   /** The live daemon's negotiated capabilities (`MachinesService.daemonSupports`). */
   daemonSupports: AttachAccessDeps['daemonSupports']
@@ -181,26 +190,37 @@ export class SessionLaunchConfig {
   /**
    * The credential a new launch runs on (credential management §9 "Choosing
    * for a session"): the one the launch named (`null`: none), then the owner's
-   * default for this harness, then none.
+   * default for this harness, then, in a cloud sandbox, the owner's one subscription, then none.
    */
   async selectCredential(i: {
     harness: AgentKind
     named?: CredentialId | null
     owner: UserId
     machineId: MachineId
+    /** The driver the launch asked for, if any. */
+    driverId?: string
   }): Promise<CredentialChoice> {
     if (i.named !== undefined) return { ok: true, credentialId: i.named }
     if (i.harness === 'shell') return { ok: true, credentialId: null }
     const settings = await this.ports.store.settings.getSettingsFor(i.owner)
     const chosen = settings.credentialDefaults[i.harness]
     if (chosen) return { ok: true, credentialId: chosen }
-    return await legacyChoiceOf(
+    const legacy = await legacyChoiceOf(
       this.ports.store,
       i.harness,
       resolveRole(settings, 'coding').accountId,
       i.owner,
       i.machineId,
     )
+    if (!legacy.ok || legacy.credentialId !== null) return legacy
+    // A cloud sandbox starts signed out: the owner's one subscription in the vault (POD-9336).
+    const subscription = await sandboxSubscription(this.ports.store, {
+      machineId: i.machineId,
+      harness: i.harness,
+      ownerUserId: i.owner,
+      ...(i.driverId !== undefined ? { driverId: i.driverId } : {}),
+    })
+    return { ok: true, credentialId: subscription }
   }
 
   /** {@link storedCredentialOf} over this launch's store. */
@@ -248,6 +268,8 @@ export class SessionLaunchConfig {
       ...(i.driverId !== undefined ? { driverId: i.driverId } : {}),
       credentialId: i.credentialId,
       actingUserId: i.owner,
+      // In a cloud sandbox the login may still be on its way: the start waits for it.
+      loginMayArrive: true,
       machineId: i.machineId,
       ...(i.sessionId ? { sessionId: i.sessionId } : {}),
     })

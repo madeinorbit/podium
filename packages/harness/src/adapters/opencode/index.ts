@@ -96,6 +96,11 @@ export const opencodeManifest: AgentManifest = {
     ),
     loginIdentity: unsupported('OpenCode does not expose a stable local account identity yet'),
     portableCredential: unsupported('OpenCode credential portability is not supported yet'),
+    sandboxLogin: {
+      way: 'keys',
+      why: 'auth.json holds API keys, which never change by use, beside OAuth logins of vendors whose refresh tokens work once (OpenAI, xAI). Only the keys are copied.',
+      runsWithoutLogin: true,
+    },
     // The longest list of the five because opencode is the multi-provider CLI:
     // its config's `{env:VAR}` substitution and per-provider defaults prefer any
     // inherited key over the credential `opencode auth login` stored. Hoisted
@@ -122,7 +127,7 @@ export const opencodeManifest: AgentManifest = {
     detectLogin: detectOpencodeLogin,
   },
 
-  credentials: opencodeCredentials,
+  credentials: supported(opencodeCredentials),
   usage: opencodeUsage,
   install: opencodeInstall,
   managedInstall: supported(opencodeManagedInstall),

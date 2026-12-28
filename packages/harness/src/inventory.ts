@@ -144,6 +144,11 @@ export {
 export type { ReleaseArchiveFormat } from './inventory/release-archive.js'
 export { extractReleaseFile, releaseArchiveMember } from './inventory/release-archive.js'
 export { managedInstallRefusal, requestManagedInstall } from './inventory/requested-install.js'
+export {
+  handleSandboxLoginExport,
+  handleSandboxLoginInstall,
+  SANDBOX_TOKEN_MIN_LEFT_MS,
+} from './inventory/sandbox-logins.js'
 export type { AccountReadScope, QuotaFetcher } from './inventory/usage.js'
 export {
   makeQuotaFetcher,

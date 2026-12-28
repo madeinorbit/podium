@@ -8,7 +8,8 @@
  * The request arrives parsed with the kind's shared shape; the runner (`runner.ts`) applies the
  * time limit, measures the answer and sends it. A HANDLER MUST NOT CHANGE THE MACHINE: a query
  * may run twice, or after its asker has gone. Anything that changes the machine is a machine
- * command (`../machine-commands/`). The one exception is `login.install` (POD-8027): a command is
+ * command (`../machine-commands/`). The one exception is `login.install` (POD-8027) and its
+ * sandbox twin `login.sandbox-install` (POD-9336): a command is
  * saved and a login file must never be, and its identity guard makes a repeat harmless. Throw {@link QueryFailure} for an outcome a person should
  * read ("No such folder"); any other throw is answered `failed` with its message too.
  *

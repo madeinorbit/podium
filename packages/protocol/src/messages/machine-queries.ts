@@ -55,6 +55,10 @@ import {
   LoginExportRequest,
   LoginInstallAnswer,
   LoginInstallRequest,
+  SandboxLoginExportAnswer,
+  SandboxLoginExportRequest,
+  SandboxLoginInstallAnswer,
+  SandboxLoginInstallRequest,
 } from './credentials'
 import {
   DesktopActionResult,
@@ -303,6 +307,8 @@ const TranscriptAddress = {
  *   command, because a command is saved and the login file must never be. Its daemon side is
  *   guarded by the login's identity, so a repeat installs the same account or keeps a different
  *   one, never a third.
+ * - `login.sandbox-export` and `login.sandbox-install` (POD-9336): the same two steps for the
+ *   person's own cloud sandbox, under the same rules, with a copy that holds no refresh token.
  */
 export const MACHINE_QUERY_KINDS = {
   loginExport: machineQueryKind({
@@ -318,6 +324,24 @@ export const MACHINE_QUERY_KINDS = {
     kind: 'login.install',
     request: LoginInstallRequest,
     answer: LoginInstallAnswer,
+    maxAnswerBytes: 4 * 1024,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxLoginExport: machineQueryKind({
+    kind: 'login.sandbox-export',
+    request: SandboxLoginExportRequest,
+    answer: SandboxLoginExportAnswer,
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxLoginInstall: machineQueryKind({
+    kind: 'login.sandbox-install',
+    request: SandboxLoginInstallRequest,
+    answer: SandboxLoginInstallAnswer,
     maxAnswerBytes: 4 * 1024,
     timeoutMs: 15_000,
     askedBy: ['server'],

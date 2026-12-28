@@ -218,6 +218,7 @@ import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from '../modules/machi
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { LoginPropagationService } from '../modules/machines/login-propagation'
 import { type MachineRecordsDeps, storeCheckoutReach } from '../modules/machines/records'
+import { sandboxConnected } from '../modules/machines/sandbox-login'
 import { MachinesService, type PairingCodes } from '../modules/machines/service'
 import { MACHINE_ASSIGNMENT_NUDGE } from '../modules/machines/writes'
 import type { TranscriptLake, TranscriptLakeStorage } from '../modules/memory/lake'
@@ -260,6 +261,7 @@ import {
   snapshotOf,
 } from '../modules/sessions/lifecycle-wish'
 import type { SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
+import { sandboxSignInReported } from '../modules/sessions/login-start'
 import { registerParkHandOver } from '../modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from '../modules/sessions/projection-failure'
 import { scheduleQueuedInputRetry } from '../modules/sessions/queued-input-retry'
@@ -2858,6 +2860,12 @@ export class SessionRegistry {
     registerSessionRunFollowUps(this.store, {
       ended: async (ended) => await sessionsSvc.sessionRun.followUp(ended),
     })
+    // A sandbox's logins are looked at when it connects: first time, or after a wake (POD-9336).
+    this.bus.on('machine.connected', ({ machineId }) =>
+      sandboxConnected(this.store, machineId).catch((err: unknown) => {
+        log.warn('the logins of a connected sandbox were not looked at', { machineId, err })
+      }),
+    )
     this.bus.on('machine.connected', ({ machineId }) =>
       sessionLifecycleController.reconcileMachine(machineId).catch((err) => {
         log.warn('session lifecycle reconcile on reconnect failed', { machineId, err })
@@ -3902,6 +3910,8 @@ export class SessionRegistry {
               now,
             )
             await nativeLoginInventoryReported(this.store, machineId, inventory, now)
+            // A start in a cloud sandbox that waited for this sign-in goes on (POD-9336).
+            await sandboxSignInReported(this.store, machineId, inventory)
           },
         },
       },

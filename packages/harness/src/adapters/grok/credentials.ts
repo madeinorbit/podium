@@ -7,8 +7,13 @@
  * propagation set is Claude and Codex only), so freshness is unprovable by
  * declaration — exactly as the old file backend behaved.
  */
+
+import {
+  type HarnessCredentials,
+  type SandboxCopyDeclaration,
+  unsupported,
+} from '../../manifest.js'
 import { fingerprintForLoginIdentity } from '../shared/login-identity.js'
-import { unsupported, type HarnessCredentials } from '../../manifest.js'
 
 interface GrokAuthRecord {
   key?: unknown
@@ -55,9 +60,7 @@ export function isUsableGrokAuthRecord(record: GrokAuthRecord, nowMs = Date.now(
 export function hasValidGrokCredential(contents: string, nowMs = Date.now()): boolean {
   const file = parseAuthFile(contents)
   if (!file) return false
-  return Object.values(file).some(
-    (record) => record && isUsableGrokAuthRecord(record, nowMs),
-  )
+  return Object.values(file).some((record) => record && isUsableGrokAuthRecord(record, nowMs))
 }
 
 function parseAuthFile(contents: string): Record<string, GrokAuthRecord> | undefined {
@@ -74,10 +77,56 @@ function parseAuthFile(contents: string): Record<string, GrokAuthRecord> | undef
 function newestRecord(file: Record<string, GrokAuthRecord>): GrokAuthRecord | undefined {
   return Object.values(file)
     .filter((record) => record && (record.key || record.refresh_token))
-    .sort((left, right) => String(right.create_time ?? '').localeCompare(String(left.create_time ?? '')))[0]
+    .sort((left, right) =>
+      String(right.create_time ?? '').localeCompare(String(left.create_time ?? '')),
+    )[0]
+}
+
+/** What Grok reads of a login besides its tokens; everything else stays behind. */
+const GROK_COPY_FIELDS = [
+  'key',
+  'auth_mode',
+  'create_time',
+  'expires_at',
+  'user_id',
+  'account_id',
+  'email',
+  'team_id',
+  'oidc_issuer',
+  'oidc_client_id',
+] as const
+
+/**
+ * A GROK LOGIN FOR A SANDBOX (POD-9336): the newest session's key, without its refresh token.
+ * Grok renews by OIDC refresh and writes the answer back; xAI does not say whether the old
+ * refresh token still works, so it is treated as one that does not.
+ */
+export const grokSandboxCopy: SandboxCopyDeclaration = {
+  kind: 'grok',
+  project: (contents) => {
+    const file = parseAuthFile(contents)
+    const record = file ? newestRecord(file) : undefined
+    const name = file && Object.keys(file).find((key) => file[key] === record)
+    const expiresAt = expiryMs(record?.expires_at)
+    if (!record || !name || !nonEmptyString(record.key) || expiresAt === undefined) return undefined
+    const source = record as Record<string, unknown>
+    const copy: Record<string, unknown> = {}
+    for (const field of GROK_COPY_FIELDS) {
+      if (source[field] !== undefined) copy[field] = source[field]
+    }
+    return { contents: JSON.stringify({ [name]: copy }), expiresAt }
+  },
+  isCopy: (contents) => {
+    const records = Object.values(parseAuthFile(contents) ?? {})
+    return (
+      records.some((record) => nonEmptyString(record?.key)) &&
+      !records.some((record) => nonEmptyString(record?.refresh_token))
+    )
+  },
 }
 
 export const grokCredentials: HarnessCredentials = {
+  sandboxCopy: grokSandboxCopy,
   kinds: ['grok'],
   files: [
     {
@@ -97,8 +146,7 @@ export const grokCredentials: HarnessCredentials = {
     const record = file ? newestRecord(file) : undefined
     if (!record) return undefined
     const email = typeof record.email === 'string' ? record.email.trim() : ''
-    const providerAccountId =
-      typeof record.account_id === 'string' ? record.account_id.trim() : ''
+    const providerAccountId = typeof record.account_id === 'string' ? record.account_id.trim() : ''
     const source = providerAccountId || email
     return source
       ? {

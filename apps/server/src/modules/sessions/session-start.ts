@@ -105,10 +105,18 @@ import type { MachineUseResolver } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
 import { ensureRepoOnMachine } from '../repos/ensure-on-machine'
 import { authorSpawnBinding } from './binding-mint'
-import { type PlannedStart, plannedStartOf, rehomePlan, type StartClone } from './clone-start'
+import {
+  failWaitingStart,
+  type PlannedStart,
+  plannedStartOf,
+  rehomePlan,
+  repeatablePlan,
+  type StartClone,
+} from './clone-start'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
 import { NO_LONGER_ALLOWED } from './lifecycle-wish'
+import { loginHoldOf, wantHeld } from './login-start'
 import { normalizeAgentName } from './naming'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import type { SessionWriter } from './session-lifecycle-types'
@@ -582,7 +590,9 @@ export class SessionStart {
       input.transfer === undefined &&
       !joinsWaitingTask &&
       harnessSupportsInitialPrompt(agentKind) &&
-      jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
+      jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES &&
+      // A start in a cloud sandbox may wait for its login, with its run kept on the row (POD-9336).
+      !(await this.ports.store.cloudMachines.get(machineId))
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
     // inline at the `binding:` key below; hoisting it is what lets the durable
     // attribution pair and the daemon binding come from THE SAME identity rather
@@ -887,6 +897,7 @@ export class SessionSpawn {
       ...(input.credentialId !== undefined ? { named: input.credentialId } : {}),
       owner: ownerUserId,
       machineId,
+      ...(input.requestedDriverId !== undefined ? { driverId: input.requestedDriverId } : {}),
     })
     if (!choice.ok) throw new CredentialRefusal(choice.refusal, choice.message)
     // A credential only one driver accepts (the ChatGPT plan: Codex's server
@@ -1127,6 +1138,28 @@ export class SessionSpawn {
             placed = { ...placed, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
           }
         }
+        // THE LOGIN IN A CLOUD SANDBOX (POD-9336), asked last: whatever else a start waits for asks
+        // it itself (`placePlanned`). The run is created when the harness can start signed in.
+        const hold =
+          waitsOn === undefined ? await loginHoldOf(this.ports.store, placed, machineId) : undefined
+        if (hold) {
+          const plan = await repeatablePlan(this.ports.store, machineId, {
+            plan: {
+              runId,
+              run,
+              onBehalfOf: ownerUserId,
+              cwdSuffix: [],
+              ...(input.clone ? { sourceRepo: input.clone.sourceRepo } : {}),
+            },
+            cwd: placed.cwd,
+          })
+          if (!('refused' in hold)) waitsOn = hold.waitsOn
+          placed = {
+            ...placed,
+            ...(waitsOn ? { startWaitsOn: waitsOn } : {}),
+            startRunJson: JSON.stringify(plan),
+          }
+        }
         // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
         // row's own write: one still waiting on the server is never sent after the start.
         await cancelWorktreeFrees(this.ports.store, machineId, placed.cwd)
@@ -1147,6 +1180,22 @@ export class SessionSpawn {
         }
         if (birth) await this.rows.allocateRef(scope, sessionId, birth)
         await input.withStart?.(scope)
+        if (hold && 'refused' in hold) {
+          // The session is written with its reason: the person reads it on the task and can sign
+          // in or choose there, where a refused request would leave nothing to act on.
+          const now = new Date(this.ports.now()).toISOString()
+          await failWaitingStart(
+            this.ports.store,
+            scope,
+            placed,
+            hold.refused,
+            now,
+            { machineId },
+            true,
+          )
+          return
+        }
+        if (hold) await wantHeld(this.ports.store, hold)
         if (waitsOn !== undefined) return
         await createMachineCommand(this.ports.store, {
           id: runId,

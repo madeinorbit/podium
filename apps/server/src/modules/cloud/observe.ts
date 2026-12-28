@@ -18,6 +18,8 @@ import type { SessionStore } from '../../store'
 import type { CloudMachineObservation, CloudMachineRow } from '../../store/cloud-machines'
 import { endCommandsOfDeletedMachine } from '../machine-commands'
 import { revokeMachineRows } from '../machines/revoke'
+import { forgetSandboxLogins } from '../machines/sandbox-login'
+import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { failSandboxStarts } from './sandbox-starts'
 
 const log = createLogger('server:cloud')
@@ -137,5 +139,8 @@ async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise
         onRevoked: async (id) => await endCommandsOfDeletedMachine(store, id, Date.now()),
       }),
   )
+  // Nothing more is brought to it, and a start that waited for a login there fails (POD-9336).
+  await forgetSandboxLogins(store, machineId)
+  await failLoginWaits(store, await loginWaitsOn(store, machineId), 'the sandbox is gone')
   if (outcome === 'revoked') log.info('cloud machine deleted and revoked', { machineId })
 }

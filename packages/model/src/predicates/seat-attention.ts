@@ -59,6 +59,8 @@ export interface SeatSessionFacts {
   readonly stopReason?: string | null
   readonly stoppedAt?: string | null
   readonly offer?: unknown
+  /** What its start waits on (`SessionMeta.startWait`). */
+  readonly startWait?: string | null
   /** When a Concertmaster's oldest open ask was opened (POD-7536); absent = none open. */
   readonly concertmasterAskedAt?: string | null
   readonly agentState?: {
@@ -148,6 +150,8 @@ export function seatAttention(session: SeatSessionFacts, pendingInteractions = 0
     humanOnly:
       pendingInteractions > 0 ||
       (alive && phase === 'needs_user') ||
+      // Nobody is signed in to its harness in its sandbox (POD-9336): only its person can.
+      session.startWait === 'sign-in' ||
       Boolean(session.concertmasterAskedAt),
     ask:
       Boolean(session.offer) ||

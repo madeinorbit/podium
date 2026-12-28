@@ -41,6 +41,7 @@ import {
 import { memberMachineUseFailure } from '../../machine-queries/stored-access'
 import { ensureRepoOnMachine, type SourceRepo } from '../../repos/ensure-on-machine'
 import { SESSION_DELIVER_KIND } from '../deliver-command'
+import { bringLoginForMove } from '../login-start'
 import { sessionPartition } from '../park-command'
 import { restartablePlan, restartPlannedStart } from '../planned-restart'
 import { advanceMove, newMoveId, showMove } from './move'
@@ -207,6 +208,8 @@ export async function openMove(
                 followUp: { kind: 'handoff', moveId: move.id },
               })
               if ('refused' in ensured) return refuse(ensured.message)
+              const login = await bringLoginForMove(store, row, input.targetMachineId)
+              if (login) return refuse(login)
               if ('cloning' in ensured) {
                 await showMove(ctx, scope, move, now)
                 return { kind: 'opened', move }
