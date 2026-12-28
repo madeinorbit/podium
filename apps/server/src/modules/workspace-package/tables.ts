@@ -110,6 +110,7 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
   },
   machine_moves: ROWS,
   agent_branches: ROWS,
+  sandbox_saves: ROWS,
   machine_nudges: ROWS,
   machine_pairing_codes: ROWS,
   machine_quota_readings: ROWS,

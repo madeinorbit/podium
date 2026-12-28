@@ -302,8 +302,13 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'repo_id name holder_session_id holder_issue_id holder_label note workspace_id',
   },
   cloud_machines: {
-    timestamp: 'observed_at created_at',
-    text: 'workspace_id machine_id made_for_issue_id purpose provider runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason created_by_user_id',
+    timestamp: 'observed_at saved_at unused_since delete_at created_at',
+    json: 'return_json',
+    text: 'workspace_id machine_id made_for_issue_id purpose provider runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason save_problem returns_from created_by_user_id',
+  },
+  sandbox_saves: {
+    json: 'facts_json',
+    text: 'workspace_id id machine_id kind session_id repo_path worktree_path branch mark problem',
   },
   machines: {
     timestamp: 'revoked_at created_at last_seen_at build_reported_at',

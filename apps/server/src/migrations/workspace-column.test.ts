@@ -96,6 +96,8 @@ const CREATED_AFTER_M1 = new Set([
   'machine_moves',
   // Created already keyed by workspace: agents with a branch of their own (POD-9345).
   'agent_branches',
+  // Created already keyed by workspace: what is saved of a sandbox (POD-9333).
+  'sandbox_saves',
   // Created already keyed by workspace: deferred blob deletion (POD-8454).
   'blob_deletions',
   // Created already keyed by workspace: a session's finished conversation items (POD-9053).

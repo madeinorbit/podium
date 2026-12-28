@@ -26,6 +26,7 @@ import { harnessInterrupt } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
 import { wakeForRead } from '../cloud/power'
+import { reviveSandbox } from '../cloud/return'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
@@ -729,6 +730,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       // Rehearsal queues only: no authorization, command or forward pass.
       if (process.env.PODIUM_REHEARSAL === '1')
         return { inserted: await enqueueRow(row), wake: 'requested' }
+      const target = await store.sessions.getSession(row.sessionId)
+      if (target && !target.archived) await reviveSandbox(store, target.machineId)
       const authorized = await life.authorizeQueuedInputAtApply({
         sessionId: row.sessionId,
         principal,

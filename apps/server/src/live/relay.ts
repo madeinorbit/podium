@@ -96,6 +96,7 @@ import type { MemberCredentials } from '../identity/member-credentials'
 import { type BuildInstallationServices, buildInstallationServices } from '../installation-services'
 import { composeWorkspaceLedger, type WorkspaceLedger } from '../ledger-composition'
 import { checkMachineUse, checkMachineVerb, ownershipSnapshotFromMachines } from '../machine-access'
+import { continuedChat } from '../modules/cloud/continued-chat'
 import type { AgentProfileService } from '../modules/agent-profiles/service'
 import type { ApprovalService } from '../modules/approvals/service'
 import type { AutomationsService } from '../modules/automations/service'
@@ -3139,6 +3140,14 @@ export class SessionRegistry {
       prepare: async ({ sessionId }) => {
         const rules = await concertmaster.rulesFor(sessionId)
         return rules === null ? null : { content: rules }
+      },
+    })
+    // A session whose conversation went with its sandbox (POD-9333).
+    sessionInstructions.register({
+      source: 'podium:continued',
+      prepare: async ({ sessionId }) => {
+        const content = await continuedChat(this.store, sessionId)
+        return content ? { content } : null
       },
     })
     // The memory section (POD-7747, design §7.1): what the session knows about its

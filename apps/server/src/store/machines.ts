@@ -1805,6 +1805,30 @@ export class MachinesRepository {
     })
   }
 
+  /**
+   * A deleted sandbox is wanted again (POD-9333): the same machine, held by `owner`, waiting for
+   * the daemon of a new sandbox. False when it is not revoked, or was replaced.
+   */
+  async reviveSandboxMachine(id: MachineId, owner: UserId): Promise<boolean> {
+    const [facts, machine] = [await helloFactsOf(this.db).get({ id }), await this.getMachine(id)]
+    if (!facts?.revokedAt || facts.supersededBy !== null || !machine) return false
+    return await this.enrollMachine(
+      {
+        id,
+        name: machine.name,
+        hostname: '',
+        tokenHash: '',
+        credentialKind: 'pending',
+        ownerUserId: owner,
+        podiumManaged: true,
+        assignment: { server: false, agentExecution: true },
+        assignmentEvidence: { version: 1, source: 'cloud-create', requestId: id },
+      },
+      facts.revokedAt,
+      (facts.credentialKind === 'ed25519' ? facts.publicKey : facts.tokenHash) ?? '',
+    )
+  }
+
   /** Whether this is a live cloud machine row that no daemon enrolled into yet. */
   async awaitsEnrollment(id: MachineId): Promise<boolean> {
     const row = await helloFactsOf(this.db).get({ id })

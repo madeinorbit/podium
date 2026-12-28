@@ -21,6 +21,7 @@ import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
+import { isReturnWait, returnWaitOf } from '../cloud/return-refs'
 import { machineNameOf } from '../issues/issue-worktree-end'
 import { commandEndedContext, MachineCommandRefusedError } from '../machine-commands'
 import { sandboxLoginState, wantSandboxLogin } from '../machines/sandbox-login'
@@ -37,7 +38,13 @@ import { createRunCommand } from './run-request'
 
 export type LoginHold =
   /** The row waits on `waitsOn`; `copy` is asked for in the same transaction ({@link wantHeld}). */
-  { readonly waitsOn: string; readonly copy?: SandboxLoginPayload } | { readonly refused: string }
+  | {
+      readonly waitsOn: string
+      readonly copy?: SandboxLoginPayload
+      /** The row waits for this deleted sandbox to come back (POD-9333). */
+      readonly back?: MachineId
+    }
+  | { readonly refused: string }
 
 /** What `row`'s start must wait for on `machineId`; `undefined`: nothing, create the run. */
 export async function loginHoldOf(
@@ -45,6 +52,9 @@ export async function loginHoldOf(
   row: Pick<SessionRow, 'agentKind' | 'ownerUserId' | 'credentialId'>,
   machineId: MachineId,
 ): Promise<LoginHold | undefined> {
+  // First its sandbox, with the work in it; the login is asked again when that is back.
+  const back = await returnWaitOf(store, machineId)
+  if (back !== undefined) return { waitsOn: back, back: machineId }
   if (!row.ownerUserId) return undefined
   const state = await sandboxLoginState(store, {
     machineId,
@@ -75,6 +85,10 @@ export async function wantHeld(
   hold: Exclude<LoginHold, { readonly refused: string }>,
 ): Promise<void> {
   if (hold.copy) await wantSandboxLogin(store, hold.copy)
+  if (hold.back) {
+    const { wantReturn } = await import('../cloud/return')
+    await wantReturn(store, hold.back)
+  }
 }
 
 export const loginFailureSentence = (reason: string): string => `Couldn't start: ${reason}`
@@ -90,7 +104,7 @@ export async function holdRunForLogin(
   row: SessionRow,
   run: { readonly id: string; readonly wish: SessionRunWish },
 ): Promise<'held' | { readonly refused: string } | undefined> {
-  if (loginWaitOf(row.startWaitsOn)) return 'held'
+  if (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)) return 'held'
   if (row.startWaitsOn || !row.ownerUserId) return undefined
   const hold = await loginHoldOf(store, row, row.machineId)
   if (hold === undefined) return undefined
@@ -165,7 +179,25 @@ export async function releaseLoginWaits(
 ): Promise<void> {
   if (rows.length === 0) return
   await sessionWrite(store, async (scope) => {
-    for (const row of rows) await releaseOne(store, scope, machineId, row, now)
+    for (const row of rows) await releaseOne(store, scope, machineId, row, now, true)
+  })
+}
+
+/** The sandbox is back with its work (POD-9333): each run that waited goes, once signed in. */
+export async function releaseReturnWaits(
+  store: SessionStore,
+  machineId: MachineId,
+  rows: readonly SessionRow[],
+  now: string = new Date().toISOString(),
+): Promise<void> {
+  if (rows.length === 0) return
+  await sessionWrite(store, async (scope) => {
+    for (const { id } of rows) {
+      // Read again: a task's first start takes the sessions that joined it along.
+      const row = await store.sessions.getSession(id)
+      if (row && isReturnWait(row.startWaitsOn))
+        await releaseOne(store, scope, machineId, row, now, false)
+    }
   })
 }
 
@@ -175,12 +207,13 @@ async function releaseOne(
   machineId: MachineId,
   row: SessionRow,
   now: string,
+  signedIn: boolean,
 ): Promise<void> {
   const plan = plannedStartOf(row)
   if (!plan) return await failOne(store, scope, row, 'the planned start does not read', now)
   const waiting = { startWaitsOn: row.startWaitsOn ?? null, machineId }
   if (row.status === 'starting') {
-    return await startPlanned(store, scope, row, { plan, machineId, waiting, signedIn: true }, now)
+    return await startPlanned(store, scope, row, { plan, machineId, waiting, ...(signedIn ? { signedIn } : {}) }, now)
   }
   const placed = await store.sessions.updateColumns(
     scope,
@@ -189,6 +222,11 @@ async function releaseOne(
     waiting,
   )
   if (placed.kind !== 'updated') return
+  const hold = signedIn
+    ? undefined
+    : await holdRunForLogin(store, scope, placed.row, { id: plan.runId, wish: plan.run.wish })
+  if (hold === 'held') return
+  if (hold) return await failOne(store, scope, placed.row, hold.refused, now)
   const refusal = await createParkedRun(store, machineId, row, plan)
   if (refusal === undefined) return await ensureDeliverCommands(store, row.id).then(() => {})
   const machine = await machineNameOf(store, machineId)

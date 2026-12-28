@@ -80,4 +80,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../cloud/jobs')
   // An agent's own branch arrived: the person and the agent that asked are told (POD-9345).
   await import('../cloud/agent-branches-told')
+  // Who still uses a sandbox, and the word that a deleted one came back (POD-9333).
+  await import('../cloud/end')
+  await import('../cloud/return-told')
 }

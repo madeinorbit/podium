@@ -7,6 +7,7 @@
  */
 
 import type { TransportTag } from '@podium/commands'
+import { MachineIdField } from '@podium/model'
 import { z } from 'zod'
 import type { CloudService } from './service'
 
@@ -30,6 +31,11 @@ export const CLOUD_QUERIES = {
    *  and the plan names them. Answers `enabled: false` rather than failing, which lets the UI hide
    *  the cloud surface instead of erroring in it. */
   capabilities: query(noInput, async (service) => await service.capabilities()),
+  /** Who uses a sandbox and what in it is on no origin, for the question before a delete. */
+  deletePreview: query(
+    z.object({ machineId: MachineIdField }),
+    async (service, { machineId }) => await service.deletePreview(machineId),
+  ),
   agentSetup: query(noInput, async (service) => await service.agentSetup()),
   settings: query(noInput, async (service) => await service.settings()),
 } as const

@@ -312,15 +312,22 @@ export class CloudMachineService {
     machineId: MachineId,
     desired: CloudMachinePowerDesired,
     plan: CloudMachinePlan,
+    /** A delete that waits for no save of its work (POD-9333): a person said so. */
+    withoutSaving = false,
   ): Promise<{ machineId: MachineId; generation: number }> {
     const { store } = this.deps
+    if (desired === 'deleted' && withoutSaving)
+      await store.cloudMachines.setEnd(machineId, { deleteUnsaved: true })
     const row = await store.cloudMachines.get(machineId)
     const machine = row === undefined ? undefined : await store.machines.getMachine(machineId)
     if (row === undefined || machine === undefined) {
       throw new CloudMachineRefusal('target-not-found', CLOUD_MACHINE_UNKNOWN)
     }
     if (row.powerDesired === 'deleted') {
-      if (desired === 'deleted') return { machineId, generation: row.generation }
+      // Asked again without a save while it waits for one: a new generation, and no wait.
+      if (desired === 'deleted' && !(withoutSaving && row.operationKind === 'preparing-end'))
+        return { machineId, generation: row.generation }
+      if (desired !== 'deleted')
       throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_DELETED)
     }
     if (desired === 'awake' && !plan.capabilities.enabled) {

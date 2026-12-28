@@ -55,6 +55,7 @@ import {
   type CloudLifecycleKind,
   scheduleCloudMachineJob,
 } from './jobs-refs'
+import { judgeSandbox } from './end'
 import {
   deadlineMs,
   failureObservation,
@@ -68,7 +69,8 @@ import {
 } from './observe'
 
 import { type IdleSleepDue, stopping, wakeRefusal } from './power'
-import { orderSleep, prepareId } from './prepare-sleep'
+import { orderLastSave, orderSleep, prepareId } from './prepare-sleep'
+import { beginReturn } from './return'
 
 const log = createLogger('server:cloud')
 
@@ -245,8 +247,11 @@ async function storeOutcome(
     if (outcome.replaces !== undefined)
       await store.cloudMachines.clearRuntimeRef(machineId, outcome.replaces)
     const newRuntime = row.runtimeRef === null || row.runtimeRef === outcome.replaces
-    if (newRuntime)
+    if (newRuntime) {
       await store.cloudMachines.setRuntimeRef(machineId, outcome.runtimeId, outcome.provider)
+      // It takes over from a deleted one: the code and the saved work go into it (POD-9333).
+      if (row.returnJson !== null) await beginReturn(store, machineId)
+    }
     if (!current(row, kind, generation)) {
       // A runtime made for a wish that moved on: the current wish's job takes it from here.
       if (newRuntime) {
@@ -321,6 +326,36 @@ function endedObservation(operation: CloudOperation, at: string) {
   return { powerObserved, observedAt: at, failureCode: null, failureReason: null } as const
 }
 
+/** Whether a sandbox about to be deleted may hold something its last save does not (POD-9333). */
+async function needsLastSave(store: SessionStore, row: CloudMachineRow): Promise<boolean> {
+  return (
+    row.purpose === 'sandbox' &&
+    row.runtimeRef !== null &&
+    !row.workSaved &&
+    !row.deleteUnsaved &&
+    !(await store.machines.awaitsEnrollment(row.machineId))
+  )
+}
+
+/** Run a sandbox that went to sleep without a save, for its last one. False: it is gone. */
+async function wakeForSave(
+  provider: CloudRuntimeProvider,
+  store: SessionStore,
+  row: CloudMachineRow,
+): Promise<boolean> {
+  try {
+    await provider.requestOperation(
+      row.runtimeRef as string,
+      { tenantId: store.workspaceId, kind: 'wake' },
+      `${row.machineId}:last-save:${row.generation}`,
+    )
+    return true
+  } catch (error) {
+    if (error instanceof CloudControlPlaneError && error.status === 404) return false
+    throw error
+  }
+}
+
 /** Run one lifecycle job of `kind`. Exported for the service tests. */
 export async function runLifecycleJob(
   provider: CloudRuntimeProvider,
@@ -348,8 +383,15 @@ export async function runLifecycleJob(
     await commit(async () => await orderSleep(store, machineId, generation, idle, now()))
     return 'done'
   }
-  // Stopping: the call is not made, and the row runs again.
   if (signal.aborted) return 'stopped'
+  if (kind === 'delete' && (await needsLastSave(store, row))) {
+    const gone = row.powerObserved === 'asleep' && !(await wakeForSave(provider, store, row))
+    if (!gone) {
+      await commit(async () => await orderLastSave(store, machineId, generation, now()))
+      return 'done'
+    }
+  }
+  // Stopping: the call is not made, and the row runs again.
   // The idempotency key belongs to the stop even if a use has advanced the wish.
   const outcome = await callControlPlane(provider, store, { ...row, generation }, kind)
   await commit(async () => await storeOutcome(store, machineId, kind, generation, outcome, now))
@@ -494,6 +536,9 @@ export function defineCloudMachineJobs(
         const rows = (await store.cloudMachines.all()).filter(
           (row) => row.powerObserved !== 'deleted',
         )
+        // Who still uses each sandbox, and whose date has come (POD-9333).
+        for (const { machineId } of rows)
+          await store.transact(async () => await judgeSandbox(store, machineId, now()))
         const provider = providerOf()
         if (rows.length === 0 || !provider.configured) return 'done'
         if (ctx.signal.aborted) return { again: { delayMs: 0 } }

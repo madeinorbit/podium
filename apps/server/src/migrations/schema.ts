@@ -1238,6 +1238,21 @@ export const cloudMachines = sqliteTable(
     failureReason: text('failure_reason'),
     /** 0: never. */
     sleepAfterMinutes: integer('sleep_after_minutes').notNull().default(30),
+    /** The work in it was saved, and it has not run since (POD-9333). */
+    workSaved: integer('work_saved', { mode: 'boolean' }).notNull().default(false),
+    /** When its work was last saved whole, and what a person must know about that save. */
+    savedAt: text('saved_at'),
+    saveProblem: text('save_problem'),
+    /** Since when no open task and no session uses it; null: somebody does. */
+    unusedSince: text('unused_since'),
+    /** When it is deleted by itself, unless it is used before. */
+    deleteAt: text('delete_at'),
+    /** Its delete waits for no other save: a person said so, or it cannot be reached. */
+    deleteUnsaved: integer('delete_unsaved', { mode: 'boolean' }).notNull().default(false),
+    /** The deleted sandbox whose tasks, agents and saved work this one took over. */
+    returnsFrom: text('returns_from').$type<MachineId>(),
+    /** That return while it is not finished (`modules/cloud/return.ts`); null: done, or none. */
+    returnJson: text('return_json'),
     createdByUserId: text('created_by_user_id').$type<UserId>().notNull(),
     createdAt: text('created_at').notNull(),
   },
@@ -1303,6 +1318,45 @@ export const agentBranches = sqliteTable(
     primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'agent_branches_pk' }),
     index('idx_agent_branches_issue').on(table.workspaceId, table.issueId, table.sessionId),
     index('idx_agent_branches_machine').on(table.workspaceId, table.machineId, table.sessionId),
+  ],
+)
+
+/**
+ * WHAT IS SAVED OF A SANDBOX (POD-9333; docs/design/cloud-sandboxes.md 3.10): one row per branch,
+ * worktree or stash with something in it, and one per conversation. `modules/cloud/saves.ts`
+ * writes them at the end of each clean stop; the bytes are held under `saveFileId`. When another
+ * sandbox takes over, the rows become its rows. Server-only: a client reads the machine's record.
+ */
+export const sandboxSaves = sqliteTable(
+  'sandbox_saves',
+  {
+    ...workspaceColumn(),
+    id: text().notNull(),
+    /** The sandbox the work is in, or comes back to. */
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    kind: text().$type<'work' | 'conversation'>().notNull(),
+    /** Of a conversation. */
+    sessionId: text('session_id').$type<SessionId>(),
+    /** Of work: the repository and the worktree in the sandbox, and the branch. */
+    repoPath: text('repo_path'),
+    worktreePath: text('worktree_path'),
+    branch: text(),
+    /** What it holds, by content: the daemon sends nothing it finds here. */
+    mark: text().notNull(),
+    /** The commits, the counts and the names of files left out (`SaveFacts`). */
+    factsJson: text('facts_json').notNull(),
+    /** The bytes held; null: nothing was to save, the origin has it. */
+    sizeBytes: integer('size_bytes'),
+    savedAt: integer('saved_at').notNull(),
+    /** It is in the sandbox: saved from it, or put back into it. */
+    present: integer({ mode: 'boolean' }).notNull().default(true),
+    /** Why the newest state is not in it: then this is the save before. */
+    problem: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'sandbox_saves_pk' }),
+    index('idx_sandbox_saves_machine').on(table.workspaceId, table.machineId, table.id),
+    index('idx_sandbox_saves_session').on(table.workspaceId, table.sessionId),
   ],
 )
 
@@ -2665,6 +2719,11 @@ export const issues = sqliteTable(
     index('idx_issues_worktree_folded')
       .on(table.workspaceId, sql`lower(replace(${table.worktreePath}, '/', '\\'))`)
       .where(sql`${table.worktreePath} IS NOT NULL AND ${table.deletedAt} IS NULL`),
+    // WHO USES A SANDBOX (POD-9333): the live tasks placed on one machine. A reader must say
+    // `machine_id = ? AND deleted_at IS NULL`; most tasks are placed on none.
+    index('idx_issues_machine')
+      .on(table.workspaceId, table.machineId, table.seq)
+      .where(sql`${table.machineId} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     // The ON DELETE SET NULL of `superseded_by` and `duplicate_of`: without
     // these, deleting one issue scanned every issue twice (POD-6148).
     index('idx_issues_superseded_by')

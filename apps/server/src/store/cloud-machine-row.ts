@@ -27,6 +27,14 @@ export interface CloudMachineRow {
   readonly failureCode: string | null
   readonly failureReason: string | null
   readonly sleepAfterMinutes: number
+  readonly workSaved: boolean
+  readonly savedAt: string | null
+  readonly saveProblem: string | null
+  readonly unusedSince: string | null
+  readonly deleteAt: string | null
+  readonly deleteUnsaved: boolean
+  readonly returnsFrom: MachineId | null
+  readonly returnJson: string | null
   readonly createdByUserId: UserId
   readonly createdAt: string
 }
@@ -45,6 +53,10 @@ export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
     failureCode: row.failureCode,
     failureReason: row.failureReason,
     sleepAfterMinutes: row.sleepAfterMinutes,
+    ...(row.savedAt ? { savedAt: row.savedAt } : {}),
+    ...(row.saveProblem ? { saveProblem: row.saveProblem } : {}),
+    ...(row.deleteAt ? { deleteAt: row.deleteAt } : {}),
+    ...(row.returnJson ? { returning: true as const } : {}),
     createdByUserId: row.createdByUserId,
     createdAt: row.createdAt,
   }

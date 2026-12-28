@@ -285,6 +285,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
       'A SERVER-OWNED PROCESS RECORD of the branch of one agent that works in its own checkout (POD-9345): where the checkout is, which command holds the save of its commits, and what the repository of its task has. Written only by the start of its session and the end handlers of its machine commands. No client reads it: the person reads the comment on the task, the spawning agent its mail.',
   },
   {
+    store: 'sandbox_saves',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A SERVER-OWNED PROCESS RECORD of what is saved of a sandbox (POD-9333): the branch, worktree or conversation, its commit ids and counts, and whether it is in the sandbox. Written only by the end of a clean stop and of a restore. No client reads it: a person reads savedAt, saveProblem and deleteAt on the synced cloudMachine record, and cloud.deletePreview.',
+  },
+  {
     store: 'machine_moves',
     kind: 'drizzle-table',
     row: null,

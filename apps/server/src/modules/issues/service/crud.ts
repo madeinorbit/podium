@@ -39,6 +39,7 @@ import {
   releaseChatUploads,
   type UploadClaim,
 } from '../../files/upload-move'
+import { askSandboxEnd } from '../../cloud/end-refs'
 import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import type { IssueStore } from './core'
 import { createIssueRow } from './creation'
@@ -1426,6 +1427,8 @@ export class IssueCrudModule {
           const closedBy = opts?.caller ?? committed.ownerUserId
           if (!wasClosed && this.store.isClosed(committed) && closedBy)
             await this.onIssueClosed?.({ writer, issueId: committed.id, closedBy })
+          if (wasClosed !== this.store.isClosed(committed))
+            await askSandboxEnd(this.store.deps.store, committed.machineId)
           if (wasClosed && !this.store.isClosed(committed))
             await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {

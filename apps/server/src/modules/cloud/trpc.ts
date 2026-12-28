@@ -1,6 +1,8 @@
 /** The cloud capabilities query. Machine commands are on `sync.submit` (POD-8516). */
 import { derivedFamilyProcedures, type FamilyProcedures } from '../derived-family'
 import { sandboxSetupReport } from '../machines/sandbox-setup-storage'
+import { memberMayManageMachine } from '../machine-queries/stored-access'
+import { deletePreview } from './delete-preview'
 import { CLOUD_QUERIES } from './queries'
 import { CloudService } from './service'
 
@@ -20,6 +22,11 @@ export const cloudFamilyProcedures = (): CloudProcedures =>
           state.services.cloudSettings(
             state.principal?.kind === 'user' ? state.caller.userId : undefined,
           ),
+        async (machineId) =>
+          state.principal?.kind === 'user' &&
+          (await memberMayManageMachine(state.store, state.caller.userId, machineId))
+            ? await deletePreview(state.store, state.services.machineQueries, machineId)
+            : null,
       ),
     queries: CLOUD_QUERIES,
   })

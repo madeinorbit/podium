@@ -68,6 +68,9 @@ import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { resolveSessionAccess } from '../credentials/access'
+import { chatIsLost } from '../cloud/continued-chat'
+import { reviveSandbox } from '../cloud/return'
+import { isReturnWait } from '../cloud/return-refs'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
 import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
@@ -287,6 +290,10 @@ export class SessionRun {
    * command is created in one transaction; an open run of the session is answered instead.
    */
   async request(input: RunRequest): Promise<RunAnswer> {
+    // A deleted sandbox comes back for whoever may use it (POD-9333): asked before anything reads
+    // the machine. Whether this caller may is judged below, as for any sleeping sandbox.
+    const asked = await this.ports.store.sessions.getSession(input.sessionId)
+    if (asked && !asked.archived) await reviveSandbox(this.ports.store, asked.machineId)
     // A parked session need not be in this process's memory: the lease restores it from its row.
     return await this.withSession(input.sessionId, 'session-run.request', async (session) => {
       if (!session) return { ok: false, reason: 'unknown session' }
@@ -347,7 +354,8 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
-    if (parked(status) && loginWaitOf(row.startWaitsOn)) return { ok: true, requested: true }
+    if (parked(status) && (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)))
+      return { ok: true, requested: true }
     if (parked(status) || restart) {
       const resolved = await this.credentialFor(
         session,
@@ -381,7 +389,8 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
-    if (parked(status) && session.agentKind !== 'shell') {
+    if (parked(status)) {
+      // A SANDBOX THAT IS GONE comes back with its work first (POD-9333).
       // A SANDBOX'S LOGIN MAY HAVE ENDED WHILE IT SLEPT (POD-9336): the run waits for the next one.
       const { result: hold } = await this.ports.writer.commit({
         write: async (scope) => await holdRunForLogin(this.ports.store, scope, row, { id, wish }),
@@ -614,6 +623,8 @@ export class SessionRun {
               ...(move?.modelProvider ? { modelProvider: move.modelProvider } : {}),
             }
           : undefined
+      // Its own conversation went with a sandbox (POD-9333): it goes on in a new one.
+      const resume = (await chatIsLost(this.ports.store, row)) ? undefined : session.resume
       const observationLease = await this.ports.observerIdentity.fence(session)
       const setup: SessionRunSetup = {
         ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
@@ -652,7 +663,7 @@ export class SessionRun {
           ...(session.workingMsTotal !== undefined
             ? { workingMsTotal: session.workingMsTotal }
             : {}),
-          ...(session.resume ? { resume: session.resume } : {}),
+          ...(resume ? { resume } : {}),
           ...(session.lifecycleDriverRequest()
             ? { requestedDriverId: session.lifecycleDriverRequest() }
             : {}),
@@ -668,7 +679,7 @@ export class SessionRun {
         ...(workFolder ? { workFolder } : {}),
         ...(fallbackFolders.length ? { fallbackFolders } : {}),
         ...(issueWorktree ? { issueWorktree } : {}),
-        ...(conversation ? { conversation } : {}),
+        ...(conversation && resume ? { conversation } : {}),
         priorStatus: status,
         ...(selection?.forced ? { forcedModel: selection.model } : {}),
       }

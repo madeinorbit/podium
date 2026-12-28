@@ -471,6 +471,31 @@ const liveWorktreesOnMachines = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/** The tasks placed on one machine that are not deleted (POD-9333): who uses a sandbox. */
+const placedOnMachine = prepared((db, t) =>
+  db
+    .select({
+      id: t.issues.id,
+      seq: t.issues.seq,
+      title: t.issues.title,
+      stage: t.issues.stage,
+      closedReason: t.issues.closedReason,
+      archived: t.issues.archived,
+      repoPath: t.issues.repoPath,
+      worktreePath: t.issues.worktreePath,
+    })
+    .from(t.issues)
+    .where(
+      inWorkspace(
+        t.issues,
+        eq(t.issues.machineId, param(t.issues.machineId, 'machineId')),
+        isNull(t.issues.deletedAt),
+      ),
+    )
+    .orderBy(asc(t.issues.seq))
+    .prepare(),
+)
+
 /** Candidate keys per statement and arm; two arms stay far below SQLite's
  *  bound-parameter limit. */
 const WORKTREE_OWNER_CHUNK = 2048
@@ -2114,6 +2139,13 @@ export class IssuesRepository {
     if (current.parentId !== null && current.parentId !== row.parentId) {
       await this.reach.leftParent(current.parentId)
     }
+  }
+
+  /**
+   * The tasks placed on `machineId` that are not deleted, open or closed.
+   */
+  async placedOn(machineId: MachineId) {
+    return await placedOnMachine(this.db).all({ machineId })
   }
 
   /**

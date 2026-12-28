@@ -6,17 +6,100 @@
 import type { MachineId } from '@podium/model'
 import { PrepareSleepBody } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
+import type { CloudMachineRow } from '../../store/cloud-machines'
+import { deleteCommandFiles } from '../machine-commands/command-files'
 import { createMachineCommand, MACHINE_COMMANDS_NUDGE } from '../machine-commands/commands'
-import { defineCommandKind, onCommandEnded } from '../machine-commands/kinds'
+import {
+  defineCommandKind,
+  type MachineCommandView,
+  onCommandEnded,
+} from '../machine-commands/kinds'
 import { nudgeMachine } from '../machine-nudges'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { type IdleSleepDue, idleStillCurrent } from './power'
+import { recordSaves, SAVE_FILES, saveProblemOf, saveRequestOf, unsavedWork } from './saves'
 
 const KIND = 'cloud.prepareSleep'
 // The cloudMachine record carries the command's status and failure sentence.
-defineCommandKind({ kind: KIND, schema: PrepareSleepBody })
+defineCommandKind<PrepareSleepBody>({
+  kind: KIND,
+  schema: PrepareSleepBody,
+  files: { out: SAVE_FILES },
+  // What to save, from the rows of the moment the daemon takes the stop (POD-9333).
+  prepare: async (command, store) => ({
+    ...PrepareSleepBody.parse(command.body),
+    save: await saveRequestOf(store, command.machineId),
+  }),
+})
 
 export const prepareId = (id: MachineId, generation: number) => `prepare-sleep:${id}:${generation}`
+const endId = (id: MachineId, generation: number) => `prepare-end:${id}:${generation}`
+
+/** What a person reads when the work could not be saved. The sandbox keeps running. */
+export const SAVE_FAILED_TEXT =
+  'Its work could not be saved in Podium, so the sandbox stays on. Podium tries again when it is idle.'
+export const DELETE_SAVE_FAILED_TEXT =
+  'Its work could not be saved in Podium, so the sandbox was not deleted. Try again, or delete it without saving.'
+
+/** How long a delete waits for a sandbox that does not answer: then its last save counts. */
+export const LAST_SAVE_WAIT_MS = 10 * 60_000
+
+/**
+ * THE LAST SAVE, before a sandbox is deleted (POD-9333): the clean stop of a sleep, which saves
+ * first. It waits for the daemon; one that does not come in time leaves the save before.
+ */
+export async function orderLastSave(
+  store: SessionStore,
+  machineId: MachineId,
+  generation: number,
+  now: number,
+) {
+  const row = await store.cloudMachines.get(machineId)
+  if (row?.powerDesired !== 'deleted' || row.generation !== generation || row.operationRef) return
+  const id = endId(machineId, generation)
+  await store.cloudMachines.setOperation(machineId, generation, { kind: 'preparing-end', ref: id })
+  await createMachineCommand(
+    store,
+    {
+      id,
+      machineId,
+      kind: KIND,
+      partition: 'cloud',
+      body: { generation, end: true },
+      startBy: now + LAST_SAVE_WAIT_MS,
+    },
+    { now },
+  )
+}
+
+/** The stop before a delete ended: delete, or keep the sandbox and say why. */
+async function lastSaveEnded(
+  store: SessionStore,
+  row: CloudMachineRow,
+  command: MachineCommandView,
+  now: number,
+) {
+  const { machineId, generation } = row
+  await store.cloudMachines.setOperation(machineId, generation, null)
+  const saved = command.state === 'succeeded' && (await recordSaves(store, machineId, command, now))
+  const kept = saved ? await store.sandboxSaves.ofMachine(machineId) : []
+  // Nobody answered: the sandbox cannot be reached, and its last save counts.
+  const unreachable =
+    command.state === 'expired' || command.state === 'unknown' || command.state === 'cancelled'
+  if ((saved && !unsavedWork(kept)) || unreachable) {
+    if (unreachable) await store.cloudMachines.setEnd(machineId, { deleteUnsaved: true })
+    await scheduleCloudMachineJob(store, 'delete', machineId, generation)
+    return
+  }
+  await store.cloudMachines.setDesired(machineId, 'awake', generation)
+  await store.cloudMachines.observe(machineId, {
+    powerObserved: 'awake',
+    observedAt: new Date(now).toISOString(),
+    failureCode: 'save-failed',
+    failureReason: (saved && saveProblemOf(kept)) || DELETE_SAVE_FAILED_TEXT,
+  })
+  await nudgeMachine(store, machineId, MACHINE_COMMANDS_NUDGE)
+}
 
 /** The last revocable point. The preparation and delivery barrier commit together. */
 export async function orderSleep(
@@ -80,10 +163,25 @@ export async function orderSleep(
 
 onCommandEnded(KIND, async (command, { store }) => {
   const { machineId } = command
+  const now = command.endedAt ?? Date.now()
   const row = await store.cloudMachines.get(machineId)
-  if (row?.operationKind !== 'preparing-sleep' || row.operationRef !== command.id) return
+  if (row?.operationKind === 'preparing-end' && row.operationRef === command.id) {
+    await lastSaveEnded(store, row, command, now)
+    return await deleteCommandFiles(store, [command.id])
+  }
+  if (row?.operationKind !== 'preparing-sleep' || row.operationRef !== command.id)
+    return await deleteCommandFiles(store, [command.id])
   const { generation } = PrepareSleepBody.parse(command.body)
-  if (command.state === 'succeeded') {
+  const saved = command.state === 'succeeded' && (await recordSaves(store, machineId, command, now))
+  await deleteCommandFiles(store, [command.id])
+  if (saved) {
+    if (row.failureCode === 'save-failed')
+      await store.cloudMachines.observe(machineId, {
+        powerObserved: row.powerObserved,
+        observedAt: new Date(now).toISOString(),
+        failureCode: null,
+        failureReason: null,
+      })
     await store.cloudMachines.setOperation(machineId, row.generation, {
       kind: 'prepared-sleep',
       ref: command.id,
@@ -93,10 +191,18 @@ onCommandEnded(KIND, async (command, { store }) => {
   }
   // The daemon did not commit to a stop. A racing wake needs no provider call.
   await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
-  if (command.state !== 'skipped') {
+  if (command.reason === 'save' || command.state === 'succeeded') {
+    // It runs, and the next idle time tries again.
+    await store.cloudMachines.observe(machineId, {
+      powerObserved: 'awake',
+      observedAt: new Date(now).toISOString(),
+      failureCode: 'save-failed',
+      failureReason: SAVE_FAILED_TEXT,
+    })
+  } else if (command.state !== 'skipped') {
     await store.cloudMachines.observe(machineId, {
       powerObserved: 'failed',
-      observedAt: new Date(command.endedAt ?? Date.now()).toISOString(),
+      observedAt: new Date(now).toISOString(),
       failureCode: 'prepare-sleep',
       failureReason: 'The sandbox could not stop cleanly. Try again.',
     })

@@ -127,10 +127,35 @@ export const CloudMachineWire = z.object({
   failureReason: z.string().nullable(),
   /** 0 keeps the sandbox awake while in use by an open task. */
   sleepAfterMinutes: z.number().int().nonnegative(),
+  /** When its work was last saved in Podium (ISO); absent: never yet. */
+  savedAt: z.string().optional(),
+  /** What the last save could not hold, as a person reads it: files left out, a branch too large. */
+  saveProblem: z.string().optional(),
+  /** When it is deleted by itself unless somebody uses it before (ISO). Its work is saved first.
+   *  Shown in the last {@link SANDBOX_DELETE_SHOWN_DAYS} days. */
+  deleteAt: z.string().optional(),
+  /** It takes over from a deleted sandbox, whose saved work is being put into it. */
+  returning: z.literal(true).optional(),
   createdByUserId: UserIdField,
   createdAt: z.string(),
 })
 export type CloudMachineWire = z.infer<typeof CloudMachineWire>
+
+/** A sandbox nobody uses is deleted after this long (docs/design/cloud-sandboxes.md 3.10). */
+export const SANDBOX_UNUSED_DAYS = 3
+/** One that sleeps is deleted after this long, used or not. */
+export const SANDBOX_ASLEEP_DAYS = 14
+export const SANDBOX_DELETE_SHOWN_DAYS = 3
+
+/** The date a person sees on a sandbox about to be deleted; undefined: not yet, or never. */
+export function sandboxDeleteShown(
+  cloud: Pick<CloudMachineWire, 'deleteAt'> | null | undefined,
+  now: number,
+): string | undefined {
+  const at = cloud?.deleteAt
+  if (!at || Date.parse(at) - now > SANDBOX_DELETE_SHOWN_DAYS * 86_400_000) return undefined
+  return at
+}
 
 /** Read by machine and session views. A live daemon wins over a late provider observation. */
 export function cloudSleepState(

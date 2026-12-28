@@ -1,0 +1,149 @@
+/**
+ * THE END OF A SANDBOX (POD-9333; docs/design/cloud-sandboxes.md 3.10). It lives as long as
+ * anybody uses it. A USER is an open task placed in it, or a session in it that has not ended;
+ * both are read from the rows that say it, whoever the sandbox was made for.
+ *
+ * | what is so                                    | what happens                                  |
+ * |-----------------------------------------------|-----------------------------------------------|
+ * | the last user is gone                         | sleep now, delete after 3 days                |
+ * | somebody uses it again before that            | nothing is deleted; a use wakes it            |
+ * | no task and no session is left in it at all   | delete now (its last agent moved away)        |
+ * | it sleeps for 14 days                         | delete, used or not                           |
+ * | a branch in it is too large to save           | never deleted by itself                       |
+ *
+ * `delete_at` is on the synced record, so a person sees the date. {@link judgeSandbox} is the one
+ * rule. A job asks it when a task or a session ends (`end-refs.ts`), and the cloud reconcile asks
+ * it for every sandbox each five minutes, which is also what makes a date come true. A delete
+ * saves first (`prepare-sleep.ts`); the work comes back with the next use (`return.ts`).
+ */
+import {
+  isIssueClosed,
+  type MachineId,
+  SANDBOX_ASLEEP_DAYS,
+  SANDBOX_UNUSED_DAYS,
+  type UserId,
+} from '@podium/model'
+import type { SessionStore } from '../../store'
+import type { CloudMachineRow } from '../../store/cloud-machines'
+import type { SessionRow } from '../../store/types'
+import { type JobKinds, jobKinds } from '../jobs/kinds'
+import { SANDBOX_END } from './end-refs'
+import { scheduleCloudMachineJob } from './jobs-refs'
+import { stopping } from './power'
+import { letGoOf, unsavedWork } from './saves'
+
+const DAY_MS = 86_400_000
+
+export interface SandboxUse {
+  /** The open tasks placed in it, and its sessions that have not ended. */
+  readonly tasks: readonly { readonly id: string; readonly seq: number; readonly title: string }[]
+  readonly sessions: readonly SessionRow[]
+  /** Nobody could come back to it: no task is placed in it and no session is in it, ended or not. */
+  readonly empty: boolean
+}
+
+/** Whether a session keeps its sandbox: it runs, starts or waits, or it is parked on open work. */
+function keeps(session: SessionRow, closed: ReadonlySet<string>): boolean {
+  if (session.deletedAt || session.archived) return false
+  if (session.startWaitsOn || session.status === 'live' || session.status === 'starting')
+    return true
+  if (session.status !== 'hibernated') return false
+  return session.issueId == null || !closed.has(session.issueId)
+}
+
+export async function useOf(store: SessionStore, machineId: MachineId): Promise<SandboxUse> {
+  const placed = await store.issues.placedOn(machineId)
+  const sessions = (await store.sessions.sessionsOnMachine(machineId)).filter(
+    (session) => !session.deletedAt,
+  )
+  const closed = new Set<string>()
+  for (const id of new Set(sessions.flatMap((session) => session.issueId ?? []))) {
+    const issue = await store.issues.getIssueLive(id)
+    if (!issue || issue.deletedAt || issue.archived || isIssueClosed(issue)) closed.add(id)
+  }
+  return {
+    tasks: placed.filter((issue) => !issue.archived && !isIssueClosed(issue)),
+    sessions: sessions.filter((session) => keeps(session, closed)),
+    empty: placed.length === 0 && sessions.length === 0,
+  }
+}
+
+const later = (iso: string, days: number): string =>
+  new Date(Date.parse(iso) + days * DAY_MS).toISOString()
+
+/** Ask for the delete, which saves first. In the caller's transaction. */
+export async function deleteSandbox(store: SessionStore, row: CloudMachineRow): Promise<void> {
+  const generation = await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+  if (generation !== undefined)
+    await scheduleCloudMachineJob(store, 'delete', row.machineId, generation)
+}
+
+/** A member left (docs/design/cloud-sandboxes.md 3.10): their sandboxes go with their saves, and
+ *  nothing is saved first. In the removal's transaction. */
+export async function endSandboxesOf(store: SessionStore, member: UserId): Promise<void> {
+  for (const row of await store.cloudMachines.all()) {
+    if (row.createdByUserId !== member || row.purpose !== 'sandbox') continue
+    await letGoOf(store, await store.sandboxSaves.ofMachine(row.machineId))
+    if (row.powerDesired === 'deleted' && row.operationKind !== 'preparing-end') continue
+    await store.cloudMachines.setEnd(row.machineId, { deleteUnsaved: true })
+    await deleteSandbox(store, row)
+  }
+}
+
+/** What is so of one sandbox now, and what follows. In the caller's transaction. */
+export async function judgeSandbox(
+  store: SessionStore,
+  machineId: MachineId,
+  now: number,
+): Promise<void> {
+  const row = await store.cloudMachines.get(machineId)
+  if (row?.purpose !== 'sandbox') return
+  const { empty, tasks, sessions } = await useOf(store, machineId)
+  if (row.powerDesired === 'deleted') {
+    // Its saves wait for whoever comes back. When nobody can, they go.
+    if (row.powerObserved === 'deleted' && empty)
+      await letGoOf(store, await store.sandboxSaves.ofMachine(machineId))
+    return
+  }
+  // A command on its way is a use, whatever the rows say a moment later.
+  const busy = stopping(row) || (await store.machineCommands.hasOpen(machineId))
+  const used = tasks.length > 0 || sessions.length > 0
+  if (!used && empty && !busy) return await deleteSandbox(store, row)
+
+  const at = new Date(now).toISOString()
+  const unusedSince = used ? null : (row.unusedSince ?? at)
+  const asleep = row.powerDesired === 'asleep' && row.powerObserved === 'asleep'
+  const dates = [
+    ...(unusedSince ? [later(unusedSince, SANDBOX_UNUSED_DAYS)] : []),
+    ...(asleep ? [later(row.observedAt, SANDBOX_ASLEEP_DAYS)] : []),
+  ].sort()
+  const kept = unsavedWork(await store.sandboxSaves.ofMachine(machineId))
+  const deleteAt = kept ? null : (dates[0] ?? null)
+  await store.cloudMachines.setEnd(machineId, { unusedSince, deleteAt })
+  if (busy) return
+  if (deleteAt !== null && Date.parse(deleteAt) <= now) return await deleteSandbox(store, row)
+  if (!used && row.powerDesired === 'awake' && row.powerObserved === 'awake') {
+    const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
+    if (generation !== undefined)
+      await scheduleCloudMachineJob(store, 'sleep', machineId, generation)
+  }
+}
+
+/** Declare the kind with `registry`; tests pass their own registry and clock. */
+export function defineSandboxEndJob(registry: JobKinds = jobKinds, now: () => number = Date.now) {
+  return registry.define({
+    ...SANDBOX_END,
+    maxItems: 1,
+    retry: { limit: 10, baseMs: 5_000, maxMs: 10 * 60_000 },
+    run: async (ctx) => {
+      const { store } = ctx
+      if (store === undefined) throw new Error(`${ctx.kind} is a workspace's job`)
+      return await ctx.commit(
+        async () => await judgeSandbox(store, ctx.key as MachineId, now()),
+        'done',
+      )
+    },
+  })
+}
+
+export const SANDBOX_END_JOB = defineSandboxEndJob()

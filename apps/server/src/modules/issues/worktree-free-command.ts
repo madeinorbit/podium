@@ -292,6 +292,9 @@ export async function freeWorktreeIfUnused(
   return await store.transact(async (): Promise<FreeIfUnused> => {
     const planned = await planFree(store, issueId, opts)
     if (typeof planned === 'string') return planned
+    // A sandbox goes with its last user, and comes back whole if the task does (POD-9333): its
+    // folder is not removed before, and a sleeping one is not woken for it.
+    if (await sandboxKeepsFolders(store, planned.machineId)) return 'in-use'
     try {
       await createMachineCommand(store, {
         kind: WORKTREE_FREE_KIND,
@@ -313,6 +316,17 @@ export async function freeWorktreeIfUnused(
     }
     return 'stored'
   })
+}
+
+async function sandboxKeepsFolders(store: SessionStore, machineId: MachineId): Promise<boolean> {
+  const cloud = await store.cloudMachines.get(machineId)
+  if (cloud?.purpose !== 'sandbox') return false
+  const { askSandboxEnd } = await import('../cloud/end-refs')
+  await askSandboxEnd(store, machineId)
+  if (cloud.powerDesired !== 'awake') return true
+  const { useOf } = await import('../cloud/end')
+  const { tasks, sessions } = await useOf(store, machineId)
+  return tasks.length + sessions.length === 0
 }
 
 /** A refused follow-up still has a visible result, in its flow's transaction. */
@@ -383,6 +397,8 @@ export async function freeWorktreesAfterSessionGone(
   // that module brings the branch transfer, and with it the session start's, along.
   const { saveBranchesOfGoneSession } = await import('../cloud/agent-branches')
   await saveBranchesOfGoneSession(store, session)
+  const { askSandboxEnd } = await import('../cloud/end-refs')
+  await askSandboxEnd(store, session.machineId)
   const owners = await store.issues.worktreeOwnerCandidates([session.cwd])
   for (const owner of owners) {
     if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue

@@ -34,9 +34,12 @@ import { createLogger } from '@podium/logger'
 import type { AgentKind, Attribution, IssueId, SessionId, UserId } from '@podium/model'
 import type { TurnReceipt } from '@podium/protocol/daemon'
 import { driverFamilyForId } from '../../harness-manifest'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionRow, SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
+import { reviveSandbox } from '../cloud/return'
 import { resolveSessionAccess } from '../credentials/access'
+import { commandEndedContext } from '../machine-commands'
 import type { MessageWriter } from '../messages/writer'
 import { ensureDeliverCommands, withdrawQueuedRow } from './deliver-command'
 import {
@@ -49,6 +52,7 @@ import {
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
 import { storedCredentialOf } from './launch-config'
+import { holdRunForLogin } from './login-start'
 import { authorizeQueuedInput, type QueuedInputAuthzPorts } from './queued-input-authz'
 import { enqueueWithRetry } from './queued-input-retry'
 import { inboxRowOf } from './queued-row'
@@ -161,6 +165,8 @@ export async function sendTurnOnRows(
   const parked = isParked(row.status)
   const archived = archivedSessionSendReason(row)
   if (archived) return { ok: false, reason: archived }
+  // Its sandbox was deleted: it comes back, asleep, before anything asks who may use it (POD-9333).
+  if (parked) await reviveSandbox(store, row.machineId)
   const issueId = row.issueId ?? undefined
   const attachments = await attachmentsBelonging(input, (_sessionId, uploadId) =>
     issueId ? parts.chatUploadOwner(issueId, uploadId) : undefined,
@@ -388,13 +394,25 @@ async function wakeForQueuedRow(
     // The status again, in the transaction: a session that started meanwhile takes the row.
     const now = await store.sessions.getSession(sessionId)
     if (now && isParked(now.status)) {
-      await createRunCommand(store, {
+      const run = {
         id: runCommandId.fresh(sessionId, randomUUID()),
-        sessionId,
-        machineId: now.machineId,
-        cwd: now.cwd,
-        wish: { origin: 'queued-message' },
-      })
+        wish: { origin: 'queued-message' as const },
+      }
+      // In a sandbox it may wait for the sandbox itself, or for its login.
+      const { result: hold } = await asSystemWrite(
+        async () =>
+          await commandEndedContext(store)
+            .ledger.writes.system('sessions.lifecycle')
+            .commit({ write: async (scope) => await holdRunForLogin(store, scope, now, run) }),
+      )
+      if (hold === undefined)
+        await createRunCommand(store, {
+          ...run,
+          sessionId,
+          machineId: now.machineId,
+          cwd: now.cwd,
+        })
+      else if (hold !== 'held') await parts.onWakeUnavailable(sessionId, hold.refused)
     }
     await ensureDeliverCommands(store, sessionId)
   })

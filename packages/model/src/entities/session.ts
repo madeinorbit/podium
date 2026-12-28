@@ -573,7 +573,8 @@ export const SessionMetaEntity = z.object({
    *  repository's clone onto its machine (POD-8115); `branch-tips`, `branch-export`,
    *  `branch-import`, a leg of its issue's branch transfer (POD-8071); in a cloud sandbox
    *  (POD-9336) `signing-in`, the owner's login on its way there, and `sign-in`: nobody is signed
-   *  in to its harness there, and the owner's sign-in on its machine starts it. Absent: nothing. */
+   *  in to its harness there, and the owner's sign-in on its machine starts it; `sandbox`: its sandbox was deleted,
+   *  and a new one is made with the saved work (POD-9333). Absent: nothing. */
   startWait: z
     .enum([
       'cloning',
@@ -583,6 +584,7 @@ export const SessionMetaEntity = z.object({
       'worktree',
       'signing-in',
       'sign-in',
+      'sandbox',
     ])
     .optional(),
   /** While cloning, the exact effect to follow even when several tasks share the sandbox. */
