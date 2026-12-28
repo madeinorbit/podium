@@ -4119,6 +4119,60 @@ describe('observation translation', () => {
       )
     })
 
+    describe('the first window of a session that came back (POD-9259)', () => {
+      const resumed = async (history: TranscriptItem[]) => {
+        const world = makeWorld({ readItems: async () => [...history] })
+        const session = await world.runtime
+          .driverFor('grok', GROK)
+          .resume({ kind: 'grok-session', value: 'native-grok' }, { ...SPEC, harness: 'grok' })
+        const window = (items: readonly TranscriptItem[]) =>
+          world.runtime.observe({
+            type: 'transcriptDelta',
+            sessionId: session.binding.sessionId,
+            items: [...items],
+            reset: true,
+          })
+        return { world, session, window }
+      }
+      const sent = (world: World) => completeItems(world).map((item) => item.id)
+
+      it('sends the first turn of a session whose source was empty when it came back', async () => {
+        const history: TranscriptItem[] = []
+        const { world, session, window } = await resumed(history)
+        await session.readOn?.({ kind: 'start' })
+        history.push(historyItem(0), historyItem(1))
+        window(history)
+        expect(sent(world)).toEqual(['history-0', 'history-1'])
+        // The turn's end finds nothing left to send.
+        turnEnd(world, session.binding.sessionId)
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(sent(world)).toEqual(['history-0', 'history-1'])
+      })
+
+      it('sends what was written between the read-on and the window, and no history', async () => {
+        const history = Array.from({ length: 4 }, (_, n) => historyItem(n))
+        const { world, session, window } = await resumed(history)
+        await session.readOn?.({ kind: 'after', key: 'history-2' })
+        history.push(historyItem(4), historyItem(5))
+        window(history)
+        expect(sent(world)).toEqual(['history-3', 'history-4', 'history-5'])
+      })
+
+      it('sends it after the read-on when the window comes while the read-on runs', async () => {
+        const history = Array.from({ length: 4 }, (_, n) => historyItem(n))
+        const { world, session, window } = await resumed(history)
+        const reading = session.readOn?.({ kind: 'after', key: 'history-2' })
+        window([...history, historyItem(4)])
+        world.runtime.observe({
+          type: 'transcriptDelta',
+          sessionId: session.binding.sessionId,
+          items: [historyItem(5)],
+        })
+        await reading
+        expect(sent(world)).toEqual(['history-3', 'history-4', 'history-5'])
+      })
+    })
+
     it('re-emits a streamed record the store rewrote, and nothing older that it never streamed', async () => {
       const history = Array.from({ length: 5 }, (_, n) => historyItem(n))
       const world = makeWorld({ readItems: async () => history })
@@ -7492,7 +7546,11 @@ describe('the driver-local prefix hands over to the provider segment (POD-9169, 
       'human',
     )
     if (!opened) throw new Error('expected a Claude turn-opened observation')
-    expect(opened).toMatchObject({ transitionKind: 'turn_opened', provenance: 'live', turnEpoch: 1 })
+    expect(opened).toMatchObject({
+      transitionKind: 'turn_opened',
+      provenance: 'live',
+      turnEpoch: 1,
+    })
     world.observe(sessionId, opened)
 
     const events = world.frames.flatMap((frame) =>
