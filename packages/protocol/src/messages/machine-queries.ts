@@ -338,7 +338,12 @@ export const MACHINE_QUERY_KINDS = {
   cloudSleepCheck: machineQueryKind({
     kind: 'cloud.sleepCheck',
     request: z.object({}),
-    answer: z.object({ working: z.boolean(), terminalOpen: z.boolean() }),
+    answer: z.object({
+      working: z.boolean(),
+      terminalOpen: z.boolean(),
+      workingSessionIds: z.array(z.string()),
+      terminalSessionIds: z.array(z.string()),
+    }),
     timeoutMs: 10_000,
     askedBy: ['member', 'server'],
   }),

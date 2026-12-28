@@ -16,7 +16,11 @@
  * and no type in this file grows an owner field.
  */
 
-import { SANDBOX_IMAGE_HARNESSES } from '../entities/cloud-machine'
+import {
+  type CloudMachineWire,
+  cloudSleepState,
+  SANDBOX_IMAGE_HARNESSES,
+} from '../entities/cloud-machine'
 import {
   type AgentProbeError,
   type MachineComponent,
@@ -464,8 +468,11 @@ export function agentLoginCondition<M extends HandoffMachine>(
  * not offline, so existing `online:true` fixtures keep meaning online.
  */
 export function isMachineOfflineForLiveTerminal(
-  machine: Pick<SelectableMachine, 'online' | 'onlineKnown' | 'availability'>,
+  machine: Pick<SelectableMachine, 'online' | 'onlineKnown' | 'availability'> & {
+    cloud?: CloudMachineWire | null
+  },
 ): boolean {
+  if (cloudSleepState(machine.cloud, machine.online)) return false
   if (machinePresence(machine) === 'Reconnecting') return false
   if (machinePresence(machine) === 'Offline') return true
   return machine.availability?.daemon === false

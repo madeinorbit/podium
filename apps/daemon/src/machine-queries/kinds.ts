@@ -44,7 +44,12 @@ export interface QueryRunContext {
   ) => Promise<{ changed: boolean }>
   /** Live machine services, supplied by this daemon's runner, never by the registry. */
   readonly sessions: DaemonContext['sessions']
-  readonly cloudSleepCheck?: () => Promise<{ working: boolean; terminalOpen: boolean }>
+  readonly cloudSleepCheck?: () => Promise<{
+    working: boolean
+    terminalOpen: boolean
+    workingSessionIds: string[]
+    terminalSessionIds: string[]
+  }>
   readonly agentRuntime?: DaemonContext['agentRuntime']
   readonly workerClient: DaemonContext['workerClient']
   readonly harnessInstalls?: DaemonContext['harnessInstalls']

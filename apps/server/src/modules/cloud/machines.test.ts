@@ -23,6 +23,7 @@ import type {
   CloudRuntime,
   CloudRuntimeProvider,
 } from '../../cloud-runtime'
+import { CloudControlPlaneError } from '../../cloud-runtime'
 import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../live/relay'
 import type { WorkspaceLimits } from '../../plugins'
@@ -34,12 +35,14 @@ import { runJobNow } from '../../test-support/jobs'
 import { requestPartsOf } from '../../test-support/request-parts'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { createJobKinds } from '../jobs/kinds'
+import { createMachineCommand } from '../machine-commands/commands'
 import { CLOUD_MACHINE_NOT_SHARED } from '../machines/cloud-custody'
 import { envelope } from '../sync-write/outbox-test-support'
 import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
 import { CLOUD_MACHINE_UNKNOWN } from './machines'
 import { MACHINE_LOST } from './observe'
+import { idleSleepDue, wakeForRead } from './power'
 
 const AT = '2026-12-14T10:00:00.000Z'
 const NOW = Date.parse(AT)
@@ -337,6 +340,100 @@ describe('cloud.createMachine', () => {
     expect(reply.reply).toMatchObject({ outcome: 'rejected', refusal: { kind: 'unauthorized' } })
     expect(await store.cloudMachines.all()).toEqual([])
     expect(cloud.calls).toEqual([])
+  })
+})
+
+describe('sleep and wake on use', () => {
+  async function guest() {
+    const [store] = await stores(['ws_sleep'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const machineId = await createdBy(w)
+    await w.runJob('create', machineId)
+    cloud.calls.length = 0
+    vi.spyOn(store.machines, 'awaitsEnrollment').mockResolvedValue(false)
+    const observe = async (powerObserved: 'awake' | 'asleep') =>
+      await store.transact(async () => {
+        await store.cloudMachines.observe(machineId, {
+          powerObserved,
+          observedAt: AT,
+          failureCode: null,
+          failureReason: null,
+        })
+      })
+    await observe('awake')
+    const use = async (sessionId: string) =>
+      await store.transact(
+        async () =>
+          await createMachineCommand(store, {
+            id: `park:${sessionId}:1`,
+            kind: 'session.park',
+            machineId,
+            partition: `session:${sessionId}`,
+            body: { sessionId, durableLabel: `podium-${sessionId}` },
+          }),
+      )
+    const idle = async (settingRevision = 1) =>
+      await store.transact(
+        async () => await idleSleepDue(store, machineId, { idleSince: AT, settingRevision }),
+      )
+    const row = () => store.cloudMachines.get(machineId)
+    return { store, w, machineId, cloud, use, idle, row, observe }
+  }
+  it('a stale clock or a command crossing the report cannot put a busy guest to sleep', async () => {
+    const { w, machineId, cloud, use, idle, row } = await guest()
+    expect((await row())?.sleepAfterMinutes).toBe(10)
+    await idle()
+    expect((await row())?.powerDesired).toBe('asleep')
+    // Change the setting between the transaction and the job.
+    applied(
+      await w.submitAs(w.alice, 'member', 'cloud.setSleepAfter', {
+        machineId,
+        sleepAfterMinutes: 0,
+      }),
+    )
+    await w.runJob('sleep', machineId)
+    await idle(2)
+    expect((await row())?.powerDesired).toBe('awake')
+    applied(
+      await w.submitAs(w.alice, 'member', 'cloud.setSleepAfter', {
+        machineId,
+        sleepAfterMinutes: 5,
+      }),
+    )
+    await idle()
+    expect((await row())?.powerDesired).toBe('awake')
+    await idle(3)
+    expect((await row())?.powerDesired).toBe('asleep')
+    await use('ses_busy')
+    await w.runJob('sleep', machineId)
+    await idle(3)
+    expect((await row())?.powerDesired).toBe('awake')
+    expect(cloud.calls).toEqual([])
+  })
+
+  it.each([
+    [403, 'quota_exceeded', 'limit'],
+    [404, 'not_found', 'platform-lost'],
+  ] as const)('two competing commands and a file read join a wake, retaining both commands on %s', async (status, code, failureCode) => {
+    const { store, w, machineId, cloud, use, idle, row, observe } = await guest()
+    await idle()
+    await observe('asleep')
+    await Promise.all([use('ses_a'), use('ses_b'), wakeForRead(store, machineId)])
+    expect(await row()).toMatchObject({ generation: 3, powerDesired: 'awake' })
+    const request = vi
+      .spyOn(cloud.provider, 'requestOperation')
+      .mockRejectedValue(new CloudControlPlaneError(status, code))
+    await w.runJob('wake', machineId)
+    expect(request).toHaveBeenCalledTimes(1)
+    expect(await row()).toMatchObject({
+      powerObserved: 'failed',
+      failureCode,
+      failureReason: expect.any(String),
+    })
+    for (const id of ['ses_a', 'ses_b']) {
+      expect(await store.machineCommands.get(`park:${id}:1`)).toMatchObject({ state: 'waiting' })
+    }
   })
 })
 

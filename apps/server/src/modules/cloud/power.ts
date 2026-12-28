@@ -39,9 +39,14 @@ export async function wakeOnUse(store: SessionStore, machineId: MachineId): Prom
 }
 
 /** A terminal or file read has no enclosing command transaction. */
-export async function wakeForRead(store: SessionStore, machineId: MachineId): Promise<void> {
-  if ((await store.cloudMachines.get(machineId))?.powerDesired !== 'asleep') return
-  await store.transact(async () => await wakeOnUse(store, machineId))
+export async function wakeForRead(store: SessionStore, machineId: MachineId): Promise<boolean> {
+  const row = await store.cloudMachines.get(machineId)
+  if (!row) return false
+  if (row.powerDesired === 'asleep') {
+    await store.transact(async () => await wakeOnUse(store, machineId))
+    return true
+  }
+  return stopping(row) || row.powerObserved === 'asleep' || row.powerObserved === 'waking'
 }
 
 export type IdleSleepDue = MachineReportBody<'idleSleepDue'>

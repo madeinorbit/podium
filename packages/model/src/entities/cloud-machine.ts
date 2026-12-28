@@ -114,3 +114,15 @@ export const CloudMachineWire = z.object({
   createdAt: z.string(),
 })
 export type CloudMachineWire = z.infer<typeof CloudMachineWire>
+
+/** Read by machine and session views. A live daemon wins over a late provider observation. */
+export function cloudSleepState(
+  cloud: Pick<CloudMachineWire, 'powerDesired' | 'powerObserved'> | null | undefined,
+  online: boolean | undefined,
+): 'sleeping' | 'asleep' | 'waking' | undefined {
+  if (!cloud || online || cloud.powerDesired === 'deleted' || cloud.powerObserved === 'failed')
+    return
+  if (cloud.powerDesired === 'asleep')
+    return cloud.powerObserved === 'asleep' ? 'asleep' : 'sleeping'
+  if (['sleeping', 'asleep', 'waking'].includes(cloud.powerObserved)) return 'waking'
+}

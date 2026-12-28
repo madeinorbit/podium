@@ -26,7 +26,7 @@ interface SleepDeps {
   rows(): readonly Pick<HeldSessionRecord, 'sessionId' | 'agentKind' | 'state'>[]
   state(id: SessionId): AgentRuntimeState | undefined
   workBeyondTurn(id: SessionId): Promise<boolean>
-  terminalOpen(): boolean
+  terminals(): string[]
   viewer(): boolean
   commandRunning(): boolean
   commandRevision(): number
@@ -55,25 +55,24 @@ export function createCloudSleep(deps: SleepDeps) {
   function setting() {
     return deps.settings.currentSetting('machine', deps.machineId, CLOUD_SLEEP_SETTING)
   }
-  async function working() {
-    const rows = deps.rows()
-    for (const row of rows) {
-      const state = deps.state(asSessionId(row.sessionId))
+  async function work(ids?: string[]) {
+    for (const row of deps.rows()) {
+      const sessionId = asSessionId(row.sessionId)
+      const state = deps.state(sessionId)
       if (
         row.state !== 'running' ||
         state?.phase === 'working' ||
         state?.phase === 'compacting' ||
         state?.awaitingSubagents ||
         state?.nativeSubagentCount ||
-        state?.nativeSubagents?.length
-      )
-        return true
+        state?.nativeSubagents?.length ||
+        (await deps.workBeyondTurn(sessionId))
+      ) {
+        if (!ids) return true
+        ids.push(sessionId)
+      }
     }
-    if (deps.backgroundWork()) return true
-    for (const row of rows) {
-      if (await deps.workBeyondTurn(asSessionId(row.sessionId))) return true
-    }
-    return false
+    return Boolean(ids?.length) || deps.backgroundWork()
   }
   async function busy() {
     const previous = commands
@@ -81,9 +80,9 @@ export function createCloudSleep(deps: SleepDeps) {
     return (
       commands !== previous ||
       deps.commandRunning() ||
-      deps.terminalOpen() ||
+      deps.terminals().length > 0 ||
       deps.viewer() ||
-      (await working()) ||
+      (await work()) ||
       deps.commandRevision() !== commands
     )
   }
@@ -161,7 +160,17 @@ export function createCloudSleep(deps: SleepDeps) {
   return {
     sample,
     reset,
-    check: async () => ({ working: await working(), terminalOpen: deps.terminalOpen() }),
+    async check() {
+      const workingSessionIds: string[] = []
+      const working = await work(workingSessionIds)
+      const terminalSessionIds = deps.terminals()
+      return {
+        working,
+        workingSessionIds,
+        terminalOpen: terminalSessionIds.length > 0,
+        terminalSessionIds,
+      }
+    },
     close() {
       closed = true
       if (timer) clearInterval(timer)

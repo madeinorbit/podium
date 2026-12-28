@@ -25,6 +25,7 @@ import { ClientRegistry } from '../../gateway/client-registry'
 import { harnessInterrupt } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { wakeForRead } from '../cloud/power'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
 import { AgentConcurrencyHistory } from './concurrency-history'
@@ -335,6 +336,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       if (client) bag.clients.deliver(client, message)
     },
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
+    onNativeViewOpened: (sessionId, machineId) => {
+      void wakeForRead(store, machineId).catch(() =>
+        log.warn('Could not wake sandbox for terminal', { sessionId }),
+      )
+    },
     onNativeViewReleased: (sessionId) => bag.inbox?.drain(sessionId),
     onHeldChanged: (sessionId) => bag.bus.emit('session.heldChanged', { sessionId }),
   })

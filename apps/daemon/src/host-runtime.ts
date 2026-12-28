@@ -2551,8 +2551,10 @@ export async function createDaemonHostRuntime(args: {
           commands: machineCommandKinds,
           rows: () => heldSessionStore.list(),
           state: (id) => args.agentState?.current(id),
-          terminalOpen: () =>
-            [...ctx.sessions.entries()].some(([, session]) => session.nativeRequested),
+          terminals: () =>
+            [...ctx.sessions.entries()].flatMap(([id, session]) =>
+              session.nativeRequested ? [id] : [],
+            ),
           viewer: () => desktops.hasViewer() || ctx.agentRuntime?.hasPreviewViewer?.() === true,
           commandRunning: () => machineCommands.hasWork(),
           commandRevision: () => machineCommands.activityRevision,
