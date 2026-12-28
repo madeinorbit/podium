@@ -78,8 +78,10 @@ import {
   runLine,
   SESSION_RUNS_SCHEMA,
   START_CHOICE_PROPERTIES,
+  STATE_WORDS,
   type StartChoice,
   sessionRuns,
+  stateLabel,
   taskRun,
 } from './start-options'
 import { oneLine } from './text'
@@ -759,7 +761,8 @@ const NULLABLE_STRING: JsonSchemaType = { type: ['string', 'null'] }
 const WORD: JsonSchemaType = {
   type: 'string',
   enum: [...TASK_WORDS],
-  description: "Podium's task word (the deck's verdict).",
+  description:
+    "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine.",
 }
 const AGENT_TEXT: JsonSchemaType = {
   type: 'object',
@@ -1057,7 +1060,7 @@ const startTask: AssistantTool = {
               : 'started'
     return textResult(
       [
-        `${line.task} ${said}: ${line.wordLabel} · ${line.stage}`,
+        `${line.task} ${said}: ${stateLabel(line.wordLabel, line.agentState)} · ${line.stage}`,
         ...(runsWith ? [`Runs with ${runLine(runsWith)}.`] : []),
         ...(runsWith?.signedIn === false
           ? [
@@ -1174,6 +1177,7 @@ const listTasks: AssistantTool = {
             mine: { type: 'boolean', description: 'This assistant started it.' },
             draft: { type: 'boolean', description: 'An agent running without a task yet.' },
             updatedAt: { type: 'string', description: 'When it last changed.' },
+            agentState: { ...NULLABLE_STRING, description: `Its leading agent. ${STATE_WORDS}` },
             machines: {
               type: 'array',
               description:
@@ -1212,6 +1216,7 @@ const listTasks: AssistantTool = {
             'mine',
             'draft',
             'updatedAt',
+            'agentState',
             'machines',
             'asks',
             'closeReason',
@@ -1283,6 +1288,7 @@ const listTasks: AssistantTool = {
         mine: task.mine,
         draft: task.draft,
         updatedAt: task.updatedAt,
+        agentState: task.agentState,
         machines: task.machines,
         asks: wordWantsAttention(task.node.word) ? await asksOf(ctx, task.asking, task.node) : [],
         closeReason: task.closeReason,
@@ -1300,7 +1306,7 @@ const listTasks: AssistantTool = {
       nextCursor,
     }
     const lines = tasks.flatMap((t) => [
-      `${t.task} ${t.wordLabel} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.project)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}`,
+      `${t.task} ${stateLabel(t.wordLabel, t.agentState)} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.project)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}`,
       ...t.asks.map((ask) => `  ${askLine(ask)}`),
     ])
     const head =
@@ -1443,7 +1449,7 @@ const getTask: AssistantTool = {
       artifacts,
     }
     const lines = [
-      `${ref} ${quoted(report.title, 100)}: ${state.wordLabel} · ${state.stage}${report.closedReason ? ` (${report.closedReason})` : ''}`,
+      `${ref} ${quoted(report.title, 100)}: ${stateLabel(state.wordLabel, structured.sessions[0]?.state)} · ${state.stage}${report.closedReason ? ` (${report.closedReason})` : ''}`,
       structured.url,
       ...(structured.branch ? [`Branch: ${literal(structured.branch)}`] : []),
       ...(landing ? [landing] : []),

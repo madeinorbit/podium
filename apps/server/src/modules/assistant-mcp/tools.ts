@@ -114,6 +114,8 @@ export interface AssistantTask {
   readonly mine: boolean
   readonly draft: boolean
   readonly updatedAt: string
+  /** What its leading agent does (`agentStateOf`); null without one. */
+  readonly agentState: string | null
   /** Where its agents run, or else where it would: `online` is Podium's link to the machine. */
   readonly machines: readonly { readonly name: string; readonly online: boolean }[]
   readonly asking: AskSubject

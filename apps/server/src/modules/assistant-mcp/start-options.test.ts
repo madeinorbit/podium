@@ -24,7 +24,7 @@ import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { LIST_OPTIONS_TOOL } from './list-options'
 import { assistantReads } from './reads'
 import { assistantRunReads } from './run-control'
-import { modelsNamed } from './start-options'
+import { agentStateOf, modelsNamed } from './start-options'
 import { derivedUuid, TASK_TOOLS } from './task-tools'
 import type { AssistantToolContext } from './tools'
 
@@ -239,6 +239,20 @@ describe('a model as people say it', () => {
   })
 })
 
+describe('what an agent does', () => {
+  it.each([
+    ['starting', true, 'starting'],
+    ['starting', false, 'queued'],
+    ['live', true, 'running'],
+    ['live', false, 'unreachable'],
+    ['reconnecting', false, 'unreachable'],
+    ['hibernated', false, 'parked'],
+    ['exited', true, 'stopped'],
+  ])('%s, machine online %s: %s', (status, online, expected) => {
+    expect(agentStateOf(status, online)).toBe(expected)
+  })
+})
+
 describe('list_options', () => {
   it('shows what the member can use now, and nothing private', async () => {
     const h = await setup()
@@ -308,8 +322,14 @@ describe('start_task runs with what the person named', () => {
       signedIn: true,
     })
     expect(data).toMatchObject({ failure: null, agentState: 'queued' })
+    expect(text).toMatch(/^\S+ queued on "Robins MacBook", which is offline.*: Queued · /)
     expect(text).toContain('Runs with Claude Code, "Opus 5.6", on "Robins MacBook".')
-    expect(text).toContain('"Robins MacBook" is offline; the task waits')
+    // The other two say the same: nothing on an offline machine reads as running.
+    const got = await h.call('get_task', { task: data.task })
+    expect(got.data.sessions).toMatchObject([{ state: 'queued', machineOnline: false }])
+    const listed = await h.call('list_tasks')
+    expect(listed.data.tasks).toMatchObject([{ task: data.task, agentState: 'queued' }])
+    for (const said of [text, got.text, listed.text]) expect(said).not.toMatch(/Working|running/)
   })
 
   it('a model finds its agent, and the agent runs with it; get_task says so', async () => {
