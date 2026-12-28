@@ -148,6 +148,19 @@ export interface Runtime {
 /** Headers of the caller that reach the library; nothing a caller can use to choose a host. */
 const FORWARDED_CALLER_HEADERS = ['cookie', 'authorization', 'user-agent', 'content-type']
 
+/**
+ * The same error, carrying the database's own code. Drizzle wraps the driver's error and
+ * leaves the code on `cause`; the library reads it on the error itself to tell a row that
+ * another process has just added from a failure.
+ */
+function withDriverCode(error: unknown): unknown {
+  if (!(error instanceof Error) || 'code' in error) return error
+  const { cause } = error
+  if (cause instanceof Error && 'code' in cause && typeof cause.code === 'string')
+    return Object.assign(error, { code: cause.code })
+  return error
+}
+
 export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
   const { dialect } = config.database
   const root = config.database.db as object
@@ -201,7 +214,13 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
     const adapter: LibraryAdapter = {
       ...inner,
       async create(args: { model: string; data: Omit<RateLimitBucket, 'id'> & { id?: string } }) {
-        if (args.model !== 'rateLimit') return inner.create(args as never)
+        if (args.model !== 'rateLimit') {
+          try {
+            return await inner.create(args as never)
+          } catch (error) {
+            throw withDriverCode(error)
+          }
+        }
         const [created] = await createRateLimitBucket(db).run({
           ...args.data,
           id: args.data.id ?? runtime.newId('rateLimit'),
