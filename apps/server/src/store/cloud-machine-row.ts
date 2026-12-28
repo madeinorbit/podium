@@ -33,7 +33,6 @@ export interface CloudMachineRow {
   readonly unusedSince: string | null
   readonly deleteAt: string | null
   readonly deleteUnsaved: boolean
-  readonly returnsFrom: MachineId | null
   readonly returnJson: string | null
   readonly createdByUserId: UserId
   readonly createdAt: string

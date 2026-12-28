@@ -74,7 +74,6 @@ const endOf = (row: CloudMachineRow) => ({
   unusedSince: row.unusedSince,
   deleteAt: row.deleteAt,
   deleteUnsaved: row.deleteUnsaved,
-  returnsFrom: row.returnsFrom,
   returnJson: row.returnJson,
 })
 export type CloudMachineEndChange = Partial<ReturnType<typeof endOf>>
@@ -101,7 +100,6 @@ const COLUMNS = (t: StoreTables) => ({
   unusedSince: t.cloudMachines.unusedSince,
   deleteAt: t.cloudMachines.deleteAt,
   deleteUnsaved: t.cloudMachines.deleteUnsaved,
-  returnsFrom: t.cloudMachines.returnsFrom,
   returnJson: t.cloudMachines.returnJson,
   createdByUserId: t.cloudMachines.createdByUserId,
   createdAt: t.cloudMachines.createdAt,
@@ -189,22 +187,6 @@ const recentSandbox = prepared((db, t) =>
     .prepare(),
 )
 
-/** The sandbox that takes over from a deleted one, while it is not deleted itself. */
-const returnOf = prepared((db, t) =>
-  db
-    .select(COLUMNS(t))
-    .from(t.cloudMachines)
-    .where(
-      inWorkspace(
-        t.cloudMachines,
-        eq(t.cloudMachines.returnsFrom, param(t.cloudMachines.returnsFrom, 'from')),
-        ne(t.cloudMachines.powerDesired, 'deleted'),
-      ),
-    )
-    .limit(1)
-    .prepare(),
-)
-
 /** Every row of the workspace: the record kind's full truth, and the reconcile job's list. */
 const allRows = prepared((db, t) =>
   db
@@ -240,7 +222,6 @@ const insertRow = prepared((db, t) =>
       unusedSince: null,
       deleteAt: null,
       deleteUnsaved: false,
-      returnsFrom: null,
       returnJson: null,
       createdByUserId: sql.placeholder('createdByUserId'),
       createdAt: sql.placeholder('createdAt'),
@@ -356,7 +337,6 @@ const setEnd = prepared((db, t) =>
         unusedSince: sql.placeholder('unusedSince'),
         deleteAt: sql.placeholder('deleteAt'),
         deleteUnsaved: sql.placeholder('deleteUnsaved'),
-        returnsFrom: sql.placeholder('returnsFrom'),
         returnJson: sql.placeholder('returnJson'),
       })
       .where(
@@ -435,11 +415,6 @@ export class CloudMachinesRepository {
       )
     }
     return out
-  }
-
-  /** The sandbox that took over from `from`, unless it is deleted, too. */
-  async returnOf(from: MachineId): Promise<CloudMachineRow | undefined> {
-    return (await returnOf(this.db).get({ from })) as CloudMachineRow | undefined
   }
 
   /** Write `change` over the row as it is now, in the caller's transaction; the row after it. */

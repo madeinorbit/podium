@@ -304,7 +304,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   cloud_machines: {
     timestamp: 'observed_at saved_at unused_since delete_at created_at',
     json: 'return_json',
-    text: 'workspace_id machine_id made_for_issue_id purpose provider runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason save_problem returns_from created_by_user_id',
+    text: 'workspace_id machine_id made_for_issue_id purpose provider runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason save_problem created_by_user_id',
   },
   sandbox_saves: {
     json: 'facts_json',

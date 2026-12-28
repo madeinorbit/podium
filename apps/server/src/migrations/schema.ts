@@ -1249,9 +1249,7 @@ export const cloudMachines = sqliteTable(
     deleteAt: text('delete_at'),
     /** Its delete waits for no other save: a person said so, or it cannot be reached. */
     deleteUnsaved: integer('delete_unsaved', { mode: 'boolean' }).notNull().default(false),
-    /** The deleted sandbox whose tasks, agents and saved work this one took over. */
-    returnsFrom: text('returns_from').$type<MachineId>(),
-    /** That return while it is not finished (`modules/cloud/return.ts`); null: done, or none. */
+    /** Its return after a delete while that is not finished (`modules/cloud/return.ts`); null: none. */
     returnJson: text('return_json'),
     createdByUserId: text('created_by_user_id').$type<UserId>().notNull(),
     createdAt: text('created_at').notNull(),
