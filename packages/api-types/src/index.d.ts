@@ -855,6 +855,20 @@ interface CloudMachineCapabilities {
     readonly sandboxChoices: readonly SandboxChoiceOffer[];
 }
 
+interface CloudSettings {
+    /** The server has an issuer. Repository access is checked when git asks. */
+    githubApp: boolean;
+    admin?: {
+        /** null means the control plane could not answer. */
+        providers: {
+            id: string;
+            name: string;
+            state: 'connected' | 'not-configured' | 'at-capacity';
+        }[] | null;
+        limits: WorkspaceLimits['cloudMachines'] | null;
+    };
+}
+
 /** What the command line app reads of one record. */
 interface CommandRecordReply {
     readonly record: EffectRecordWire;
@@ -6911,6 +6925,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 [k: string]: unknown;
             } & {});
             output: CloudMachineCapabilities;
+            meta: unknown;
+        }>;
+        "settings": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: CloudSettings;
             meta: unknown;
         }>;
     };
