@@ -133,8 +133,8 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
         })
     },
     async preview() {
-      // The save service owns this answer. A server without a preview may not
-      // delete a sandbox through this UI: a partial client roster is unsafe.
+      // Only a valid preview can promise that work is saved. Otherwise the
+      // confirmation lists known occupants and warns about losing unpushed work.
       const cloud = api.cloud as typeof api.cloud & {
         deletePreview?: { query: (input: { machineId: MachineId }) => Promise<DeletePreview> }
       }

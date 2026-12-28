@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
-import { type ReactNode, useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useId, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -329,6 +329,7 @@ const DeleteDetails = observer(function DeleteDetails({
   cancel: () => void
   confirm: () => void
 }) {
+  const warningId = useId()
   const [preview, setPreview] = useState<DeletePreview | null>()
   // Recheck when a task or agent arrives while the confirmation is open.
   const [request] = useState(() => actions.preview)
@@ -362,7 +363,9 @@ const DeleteDetails = observer(function DeleteDetails({
           Checking unpushed work…
         </span>
       ) : !preview ? (
-        <p role="alert">Podium couldn’t check the saved work. The sandbox will stay in place.</p>
+        <p id={warningId} role="alert" className="text-sm font-medium text-destructive">
+          Unpushed work in this sandbox will be lost.
+        </p>
       ) : (
         <div className="text-xs">
           {preview.work.length ? (
@@ -388,7 +391,12 @@ const DeleteDetails = observer(function DeleteDetails({
         <Button variant="ghost" disabled={busy} onClick={cancel}>
           Cancel
         </Button>
-        <Button variant="destructive" disabled={!preview || busy} onClick={confirm}>
+        <Button
+          variant="destructive"
+          disabled={preview === undefined || busy}
+          aria-describedby={preview === null ? warningId : undefined}
+          onClick={confirm}
+        >
           Delete sandbox
         </Button>
       </DialogFooter>
