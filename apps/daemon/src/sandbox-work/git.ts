@@ -17,7 +17,15 @@ export function gitStep(
       {
         timeout: STEP_MAX_MS,
         maxBuffer: LIST_MAX_BYTES,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C', ...opts.env },
+        env: {
+          ...process.env,
+          GIT_TERMINAL_PROMPT: '0',
+          // A look never takes the index lock from under an agent's own git.
+          GIT_OPTIONAL_LOCKS: '0',
+          LC_ALL: 'C',
+          LANG: 'C',
+          ...opts.env,
+        },
         ...(opts.signal ? { signal: opts.signal } : {}),
       },
       (error, stdout, stderr) => {
