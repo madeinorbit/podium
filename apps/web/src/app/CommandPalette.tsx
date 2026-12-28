@@ -1,4 +1,5 @@
 import type { SpawnTarget } from '@podium/client-core'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import {
   issueReferenceModel,
@@ -62,7 +63,7 @@ import { issueMenuPaletteCommands } from '@/features/issues/issue-menu-palette-c
 import { NewIssueDialog } from '@/features/issues/NewIssueDialog'
 import { useAdminSections } from '@/features/settings/admin-viewer'
 import { SETTINGS_TABS } from '@/features/settings/page-definitions'
-import { adminSectionOf } from '@/features/settings/surfaces'
+import { adminSectionOf, pageServed } from '@/features/settings/surfaces'
 import { openPodiumRepo } from '@/features/tips/github-star-link'
 import { agentIconFor } from '@/lib/agent-tone'
 import { useSessionGuard } from '@/lib/hooks/use-session-guard'
@@ -286,6 +287,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
   const automationsEnabled = useFeature('automations')
   // Admin tabs only for a viewer the server offers them to (POD-6299).
   const { sections: adminSections } = useAdminSections()
+  const server = useServerCapabilities()
   const handoffEnabled = useFeature('session-handoff')
   const gitPanelEnabled = useFeature('git-panel')
   const messagesPanelEnabled = useFeature('messages-panel')
@@ -723,6 +725,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     for (const tab of SETTINGS_TABS) {
       const section = adminSectionOf(tab.key)
       if (section && !adminSections.includes(section)) continue
+      if (!pageServed(tab.key, server)) continue
       add({
         id: `action:settings-${tab.key}`,
         group: 'action',

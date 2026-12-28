@@ -122,6 +122,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
     'status',
     'transcriptRead',
   ]),
+  ...reads('assistantConnections', ['names']), // who created a task, by name
   ...reads('settings', ['viewer']),
   ...reads('setup', ['channel', 'info', 'options', 'provenance']),
   ...reads('snoozes', ['list']),

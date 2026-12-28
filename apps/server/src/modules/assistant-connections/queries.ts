@@ -1,12 +1,24 @@
 /**
- * THE ASSISTANT-CONNECTION READ: `assistantConnections.list` (POD-9275). The caller's own live
- * connections, newest first, and the repositories an allowlist may name. Ended ones are left
- * out: a revoke cannot be undone, and connecting again makes a new one. People only.
+ * THE ASSISTANT-CONNECTION READS.
+ *
+ * `list` (POD-9275): the caller's own live connections, newest first, each with the state of its
+ * sign-in, and the repositories an allowlist may name. Ended ones are left out: a revoke cannot
+ * be undone, and connecting again makes a new one. People only.
+ *
+ * `names` (POD-9279): what the assistants that created tasks are called, for any member. Every
+ * member reads every task, and a task names its creator by connection id only. An ended
+ * connection keeps its name; an unknown id is left out.
  */
 
 import type { TransportTag } from '@podium/commands'
+import { AssistantConnectionIdField } from '@podium/model'
 import { z } from 'zod'
-import { type AssistantConnectionState, connectionView, repoChoices } from './registry'
+import {
+  type AssistantConnectionState,
+  type AssistantName,
+  listConnections,
+  repoChoices,
+} from './registry'
 
 const SERVED_ON: readonly TransportTag[] = ['trpc']
 
@@ -25,10 +37,15 @@ export const ASSISTANT_CONNECTION_QUERIES = {
   list: query(z.object({}).passthrough().optional(), async (state) => {
     state.requirePerson()
     return {
-      connections: (await state.connections.list(state.member)).map(connectionView),
+      connections: await listConnections(state),
       repos: await repoChoices(state.repos),
     }
   }),
+  names: query(
+    z.object({ ids: z.array(z.string().max(64).pipe(AssistantConnectionIdField)).max(100) }),
+    async (state, { ids }): Promise<AssistantName[]> =>
+      [...(await state.connections.namesOf(ids))].map(([id, name]) => ({ id, name })),
+  ),
 } as const
 
 export type AssistantConnectionQueryName = keyof typeof ASSISTANT_CONNECTION_QUERIES

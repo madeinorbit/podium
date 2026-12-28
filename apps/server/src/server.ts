@@ -998,6 +998,9 @@ async function bootServer(
     mode: opts.mode,
     hostMachine: opts.hostMachine,
     noticeEmail: !!opts.mail,
+    // What people give their assistant (POD-9279): public, like the endpoint's own metadata.
+    assistantAddress: opts.plugins?.find((plugin) => plugin.assistantEndpoint)?.assistantEndpoint
+      ?.resource,
   })
   // WORKSPACES LOADED ON DEMAND (POD-8102): a hosted process names no workspace at start; its
   // data host loads one on its first request, its live host on its first admitted link. A

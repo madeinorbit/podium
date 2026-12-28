@@ -9,6 +9,7 @@ export function publicServerInfo(capabilities: ServerCapabilities) {
     capabilities: {
       hosted: capabilities.mode === 'hosted',
       ...(capabilities.noticeEmail ? { noticeEmail: true as const } : {}),
+      ...(capabilities.assistantAddress ? { assistantAddress: capabilities.assistantAddress } : {}),
       serverUpdates: capabilities.serverUpdates,
       serverTransfer: capabilities.serverTransfer,
       setupRoutes: capabilities.setupRoutes,

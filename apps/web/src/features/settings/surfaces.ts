@@ -1,6 +1,7 @@
 /** Page ownership is navigation; write authority still comes from the server.
  * Every settings leaf keeps a declared page or an explicit absence reason. */
 import type { SettingsPage } from '@podium/client-core/ui-state'
+import type { ClientServerCapabilities } from '@podium/model'
 
 export const PERSONAL_SURFACE = 'personal' as const
 export const SETTINGS_SURFACES = [PERSONAL_SURFACE, 'workspace'] as const
@@ -13,6 +14,8 @@ export const TAB_PATHS = {
     'concertmaster.activityLabels',
   ],
   credentials: ['credentialDefaults'],
+  // Connected assistants (POD-9279) are rows of their own, one per member and assistant.
+  connections: [],
   // The memory switch and the section's budget (POD-7748), beside the facts and the preview.
   memory: ['memory'],
   notifications: [
@@ -50,6 +53,7 @@ export const TAB_PATHS = {
 export const TAB_SURFACE = {
   agents: PERSONAL_SURFACE,
   credentials: PERSONAL_SURFACE,
+  connections: PERSONAL_SURFACE,
   memory: PERSONAL_SURFACE,
   notifications: PERSONAL_SURFACE,
   appearance: PERSONAL_SURFACE,
@@ -69,6 +73,7 @@ export const TAB_SURFACE = {
 export const PAGE_SETTINGS_TIER = {
   agents: 'personal-preference',
   credentials: 'personal-preference',
+  connections: 'personal-preference',
   memory: 'personal-preference',
   notifications: 'personal-preference',
   appearance: 'personal-preference',
@@ -123,15 +128,28 @@ export function adminSectionOf(page: SettingsPage): AdminSection | undefined {
   }
 }
 
+/** Whether this server has the page at all. Connections needs a sign-in for assistants, which
+ * only a server that names an address for them has. */
+export function pageServed(
+  page: SettingsPage,
+  server: Pick<ClientServerCapabilities, 'assistantAddress'>,
+): boolean {
+  return page !== 'connections' || server.assistantAddress !== undefined
+}
+
 export function visibleSettingsGroups<
   G extends { surface: SettingsSurface; tabs: readonly { key: SettingsPage; label: string }[] },
->(groups: readonly G[], sections: readonly string[]): G[] {
+>(
+  groups: readonly G[],
+  sections: readonly string[],
+  server: Pick<ClientServerCapabilities, 'assistantAddress'>,
+): G[] {
   return groups
     .map((group) => ({
       ...group,
       tabs: group.tabs.filter((page) => {
         const section = adminSectionOf(page.key)
-        return section === undefined || sections.includes(section)
+        return (section === undefined || sections.includes(section)) && pageServed(page.key, server)
       }),
     }))
     .filter((group) => group.tabs.length > 0)

@@ -355,7 +355,7 @@ function MachinesStub(): JSX.Element {
 
 function Shell(): JSX.Element {
   const viewer = useAdminSections()
-  const rail = visibleSettingsGroups(groups, viewer.sections)
+  const rail = visibleSettingsGroups(groups, viewer.sections, {})
   const [tab, setTab] = useState(params.get('tab') ?? 'members')
   const allowed = rail.some((g) => g.tabs.some((t) => t.key === tab))
   const pending = !allowed && viewer.status !== 'ready'
