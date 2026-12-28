@@ -26,6 +26,11 @@ export function bindMembershipSource(users: UsersRepository): MembershipSource {
       if (source.unavailable) throw new Error('the platform database is busy')
       return source.ended.has(memberId) ? undefined : await rows.accountOfActiveMember(memberId)
     },
+    async activeMemberOfAccount(accountId) {
+      if (source.unavailable) throw new Error('the platform database is busy')
+      const memberId = await rows.activeMemberOfAccount(accountId)
+      return memberId !== undefined && source.ended.has(memberId) ? undefined : memberId
+    },
   })
   return source
 }

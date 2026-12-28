@@ -62,6 +62,10 @@ export async function assistantHarness(options: AssistantHarnessOptions = {}) {
       if (source.unavailable) throw new Error('the platform database is busy')
       return memberships.get(id)
     },
+    activeMemberOfAccount: async (accountId) => {
+      if (source.unavailable) throw new Error('the platform database is busy')
+      return [...memberships].find(([, account]) => account === accountId)?.[0]
+    },
   })
   const composition = {
     id: store.workspaceId,

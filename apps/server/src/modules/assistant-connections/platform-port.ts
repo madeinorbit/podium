@@ -63,19 +63,17 @@ export interface AssistantConnectionEnded {
 export type AssistantWorkspace = Pick<DataComposition, 'store' | 'identity' | 'services'>
 
 /**
- * The active member this account is in the workspace, or `undefined`. The member row names the
- * member and the membership, read where it is kept, confirms it: a membership that ended a
- * moment ago may not have reached the row yet. A support grant is no membership to act with.
+ * The active member this account is in the workspace, or `undefined`. The membership, read where
+ * it is kept, names the member; the member row gives the role. The row's own account id decides
+ * nothing: a workspace moved from another server can miss it (POD-9311). A support grant is no
+ * membership to act with.
  */
 export async function memberOfAccount(
   workspace: Pick<AssistantWorkspace, 'store'>,
   accountId: string,
 ): Promise<UserId | undefined> {
-  const row = await workspace.store.users.findMemberByAccount(accountId)
-  if (!row || row.role === 'support') return undefined
-  const member = asUserId(row.id)
-  const account = await workspace.store.users.accountOfActiveMember(member)
-  return account === accountId ? member : undefined
+  const row = await workspace.store.users.activeMemberOfAccount(accountId)
+  return row && row.role !== 'support' ? asUserId(row.id) : undefined
 }
 
 /** What a verified access token says about who is calling. */
