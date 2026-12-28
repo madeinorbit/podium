@@ -29,7 +29,7 @@ const SubtaskOptions = observer(function SubtaskOptions({
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const save = async (value: SubtaskPlace) => {
-    const patch: IssueUpdatePatch & { subtaskSandbox: SubtaskPlace } = {
+    const patch: IssueUpdatePatch = {
       subtaskSandbox: value,
     }
     setSaving(true)

@@ -457,6 +457,7 @@ const ISSUE_AGGREGATE_KEYS = [
   'sortKey',
   'stage',
   'startedBySession',
+  'subtaskSandbox',
   'suggestedReason',
   'suggestedStage',
   'supersededBy',

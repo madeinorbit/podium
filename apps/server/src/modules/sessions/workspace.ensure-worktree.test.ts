@@ -1,5 +1,6 @@
 import { asMachineId, asRepoId, type MachineId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
+import type { AgentBranchRow } from '../../store/agent-branches'
 import { findRepoOnMachine } from '../repos/identity'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { Session } from './session'
@@ -45,7 +46,7 @@ const PLAN: Plan = {
   },
 }
 
-function harness(meta: ReturnType<typeof issueMeta>) {
+function harness(meta: ReturnType<typeof issueMeta>, own?: Partial<AgentBranchRow>) {
   const resumeWorktreePlan = vi.fn(
     async (
       _issueId: string,
@@ -57,6 +58,7 @@ function harness(meta: ReturnType<typeof issueMeta>) {
   )
   const ensureWorktree = vi.fn()
   const workspace = new SessionWorkspace({
+    store: { agentBranches: { get: async () => own } },
     issueAccess: { getMeta: () => meta, issueForCwd: () => 'iss_7' },
   } as unknown as SessionWorkspacePorts)
   const issues = { resumeWorktreePlan, ensureWorktree } as unknown as SessionIssueWorkflowPort
@@ -70,6 +72,38 @@ const session = (over: Partial<Session>) =>
     machineId: 'machine-b',
     ...over,
   }) as Session
+
+describe('an agent with a branch of its own (POD-9345)', () => {
+  it("resumes in its own checkout, from the commit it was cut from, never in the task's worktree", async () => {
+    const { workspace, issues, resumeWorktreePlan } = harness(
+      issueMeta({ worktreePath: '/repo/.worktrees/issue-7', branch: 'issue/7-thing' }),
+      {
+        issueId: PLAN.issueId,
+        branch: 'issue/7-thing--codex-1a2b',
+        repoPath: '/box/repo',
+        worktreePath: '/box/repo/.worktrees/issue-7-thing--codex-1a2b',
+        baseCommit: 'abc',
+      },
+    )
+    expect(await workspace.resumeWorkFolder(session({}), issues)).toEqual({
+      ok: true,
+      cwd: '/box/repo/.worktrees/issue-7-thing--codex-1a2b',
+      ownBranch: true,
+      plan: {
+        issueId: PLAN.issueId,
+        repoPath: '/box/repo',
+        path: '/box/repo/.worktrees/issue-7-thing--codex-1a2b',
+        branch: 'issue/7-thing--codex-1a2b',
+        fallback: {
+          branch: 'resume/issue/7-thing--codex-1a2b',
+          path: '/box/repo/.worktrees/resume-issue-7-thing--codex-1a2b',
+          startPoints: ['abc', 'HEAD'],
+        },
+      },
+    })
+    expect(resumeWorktreePlan).not.toHaveBeenCalled()
+  })
+})
 
 describe('resumeWorkFolder plans the worktree regardless of how the process died', () => {
   // A crash leaves no stopReason. This is the case the old gate dropped.

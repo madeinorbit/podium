@@ -323,6 +323,20 @@ async function writeEnd(
     }
   }
   if (!row || row.deletedAt) return false
+  if (command.state === 'succeeded' && result.workFolder) {
+    // An agent with a branch of its own (POD-9345): its checkout is where this run made it.
+    const { path, branch, commit } = result.workFolder
+    const repoPath =
+      body.wish.firstStart?.workFolder?.repoPath ?? body.setup?.workFolder?.repoPath ?? ''
+    const { agentCheckoutMade } = await import('../cloud/agent-branches')
+    await agentCheckoutMade(store, sessionId, {
+      machineId: command.machineId,
+      repoPath,
+      path,
+      branch,
+      commit,
+    })
+  }
   await settlePlacedMove(store, scope, row, command, body)
   // The first run of a session kept on a move's target that ends well used the move's binding
   // (POD-8072): the column clears, only for that move (an older run never clears a newer one).

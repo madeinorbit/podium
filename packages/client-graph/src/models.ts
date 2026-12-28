@@ -2513,7 +2513,13 @@ export interface IssueModel
   extends Readonly<
       Pick<
         IssueProjection,
-        'priority' | 'visibility' | 'acceptance' | 'assignee' | 'machineId' | 'cloudPlace'
+        | 'priority'
+        | 'visibility'
+        | 'acceptance'
+        | 'assignee'
+        | 'machineId'
+        | 'cloudPlace'
+        | 'subtaskSandbox'
       >
     >,
     Readonly<Omit<SliceIssue, 'title' | 'stage' | 'readAt' | 'description' | 'gitState'>>,

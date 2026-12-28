@@ -109,6 +109,7 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
       "which process of the SOURCE server holds each machine's link; on the new home no process holds one until the machine connects there",
   },
   machine_moves: ROWS,
+  agent_branches: ROWS,
   machine_nudges: ROWS,
   machine_pairing_codes: ROWS,
   machine_quota_readings: ROWS,

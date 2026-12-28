@@ -470,8 +470,16 @@ async function planSpawn(
     step?.effort ?? input.effort ?? (inheritsIssuePick ? stored(issue.defaultEffort) : undefined)
   // THE CLOUD (POD-9344): asked for here, or the place of a task that has not started. The start
   // finds or makes the sandbox, which is the session owner's own, so there is no machine to name
-  // or to check. A task that is in a sandbox already is an ordinary placement on its machine.
-  const cloud = input.cloud ?? (issue.machineId ? undefined : (issue.cloudPlace ?? undefined))
+  // or to check. So does one on a task that is in a sandbox already: the child joins it, or gets
+  // one of its own when the task says so or the sandbox is another member's (POD-9345).
+  const inSandbox = issue.machineId != null && (await deps.isSandbox?.(issue.machineId)) === true
+  const cloud =
+    input.cloud ??
+    (inSandbox && step?.machineId === undefined
+      ? {}
+      : issue.machineId
+        ? undefined
+        : (issue.cloudPlace ?? undefined))
   const machineId = cloud ? undefined : (step?.machineId ?? issue.machineId)
   /**
    * A DELEGATE CANNOT CROSS MACHINES AWAY FROM ITS ISSUE'S WORKTREE (POD-1386).

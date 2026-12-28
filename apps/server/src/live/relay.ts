@@ -2457,6 +2457,8 @@ export class SessionRegistry {
           if (folder.repoRoot !== undefined && !machinePathsEqual(folder.repoRoot, issue.repoPath))
             break
           if (await issueAccess.isIssueWorktree(folder.cwd)) break
+          // An agent's own checkout is never its task's worktree (POD-9345).
+          if (await this.store.agentBranches.get(folder.sessionId)) break
           // A daemon's worktree report: the server's own issue write.
           try {
             await issues.crud.update(writes.system('issues.server'), issue.id, {

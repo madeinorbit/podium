@@ -25,6 +25,7 @@ import type {
   RepoId,
   SessionId,
   SessionMeta,
+  SubtaskSandbox,
   ThreadId,
   TranscriptItemRef,
   UpdateChannel,
@@ -422,6 +423,8 @@ export interface IssueRow {
   machineId?: MachineId | null
   /** The task's place is the cloud (POD-9344); see `IssueWorkspace.cloudPlace`. */
   cloudPlace?: CloudPlace | null
+  /** Where its sub-tasks run in the cloud (POD-9345); see `IssueWorkspace.subtaskSandbox`. */
+  subtaskSandbox?: SubtaskSandbox | null
   linearId: string | null
   linearIdentifier: string | null
   linearUrl: string | null

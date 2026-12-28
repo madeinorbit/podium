@@ -68,6 +68,7 @@ import {
   NewIssueId,
   NewSessionId,
   PlacementField,
+  SubtaskSandbox,
   Revision,
   SessionIdField,
   SORT_KEY_MAX_LEN,
@@ -429,6 +430,9 @@ export const updateInput = z.object({
     machineId: PlacementField.nullable().optional(),
     /** With `cloud`: which sandbox, its size, its provider. */
     cloud: CloudPlace.optional(),
+    /** Where this task's sub-tasks run in the cloud: their own sandboxes (`task`) or this task's
+     *  (`parent`); null: not said here (docs/design/cloud-sandboxes.md 3.1). */
+    subtaskSandbox: SubtaskSandbox.nullable().optional(),
     archived: z.boolean().optional(),
     priority: z.number().int().min(0).max(4).optional(),
     type: IssueType.optional(),

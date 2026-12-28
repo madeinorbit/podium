@@ -24,6 +24,23 @@ export const SANDBOX_CHOICES = ['task', 'own', 'parent'] as const
 export const SandboxChoice = z.union([z.enum(SANDBOX_CHOICES), MachineIdField])
 export type SandboxChoice = z.infer<typeof SandboxChoice>
 
+/**
+ * WHERE THE SUB-TASKS OF A TASK RUN (design 3.1): their own sandboxes, or the task's. Set on the
+ * parent task; a start that says nothing itself takes the nearest one above it.
+ */
+export const SubtaskSandbox = z.enum(['task', 'parent'])
+export type SubtaskSandbox = z.infer<typeof SubtaskSandbox>
+
+/**
+ * How many agents a sandbox of a size runs without getting slow. More are started all the same,
+ * with a warning (`sandboxCrowdedText`).
+ */
+export const SANDBOX_COMFORTABLE_AGENTS: Readonly<Record<CloudMachineSize, number>> = {
+  small: 2,
+  medium: 4,
+  large: 8,
+}
+
 /** The sharing choices a server carries out now (`cloud.capabilities`): a client app offers these
  *  and no other. `named`: a sandbox that already runs, by its id. */
 export type SandboxChoiceOffer = (typeof SANDBOX_CHOICES)[number] | 'named'

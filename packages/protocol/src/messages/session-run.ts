@@ -353,6 +353,8 @@ export const SessionRunCommandResult = z.object({
       branch: z.string().max(4096),
       /** A worktree was added (false: an existing one was used or adopted). */
       created: z.boolean(),
+      /** The commit it is at: what a new branch was cut from (POD-9345). */
+      commit: z.string().max(128).optional(),
       /** For the fallback: the branch that was asked for, and Git's reason. */
       requestedBranch: z.string().max(4096).optional(),
       fallbackReason: z.string().max(4096).optional(),

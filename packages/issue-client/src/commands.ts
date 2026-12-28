@@ -1050,6 +1050,8 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       sandbox: z.string().min(1).optional(),
       size: z.string().min(1).optional(),
       provider: z.string().min(1).optional(),
+      // Where its sub-tasks run in the cloud (POD-9345); 'none' leaves it to the tasks above.
+      subtaskSandbox: z.enum(['task', 'parent', 'none']).optional(),
       parentId: z.string().optional(),
       parentBranch: z.string().optional(),
       acceptance: z.string().optional(),
@@ -1101,6 +1103,8 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       const cloud = cloudPlaceFromFlags(a)
       if (cloud) Object.assign(patch, { machineId: CLOUD_PLACE, cloud })
       else if (a.machine != null) patch.machineId = a.machine === 'none' ? null : a.machine
+      if (a.subtaskSandbox != null)
+        patch.subtaskSandbox = a.subtaskSandbox === 'none' ? null : a.subtaskSandbox
       const pinned = a.pinned as boolean | undefined
       // An empty patch is a caller mistake (typo'd/absent flags), not a success (#345).
       if (Object.keys(patch).length === 0 && pinned === undefined) {

@@ -181,7 +181,12 @@ export async function makeWorkFolder(
   if (asked.ok) {
     return {
       ok: true,
-      folder: { path: asked.workFolder, branch: asked.branch, created: asked.created },
+      folder: {
+        path: asked.workFolder,
+        branch: asked.branch,
+        created: asked.created,
+        ...(asked.commit ? { commit: asked.commit } : {}),
+      },
     }
   }
   if (asked.reason !== 'missing-branch') return asked
@@ -398,7 +403,12 @@ export async function runSessionRun(
         detail: made.detail,
       })
     }
-    result.workFolder = { path: made.workFolder, branch: made.branch, created: made.created }
+    result.workFolder = {
+      path: made.workFolder,
+      branch: made.branch,
+      created: made.created,
+      ...(made.commit ? { commit: made.commit } : {}),
+    }
     cwd = made.workFolder
   }
   // A FOLDER THAT IS GONE (POD-8837): a session always runs again, in the first fallback that

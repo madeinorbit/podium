@@ -262,7 +262,26 @@ export async function shareCommandFile(
   return shared?.storageKey === file.storageKey && shared.generation === file.generation
 }
 
-/** Does `kind` declare a staged file whose rows go with the command? */
+/**
+ * KEEP A COMMAND'S FILE BEYOND ITS COMMAND (POD-9345): its bytes, named under `holdId`, stay until
+ * `deleteCommandFiles([holdId])` or the next hold under that id. This is how work of a sandbox is saved in
+ * Podium: the export's pack is held, and shared (`shareCommandFile`) with each import that brings
+ * it somewhere. `holdId` is no command's id, so no command's end or removal touches it. `false`:
+ * the command wrote no complete file, and what was held before stays. In the ending transaction.
+ */
+export async function holdCommandFile(
+  store: SessionStore,
+  from: { readonly commandId: string; readonly name: string },
+  holdId: string,
+): Promise<boolean> {
+  const file = await store.machineCommandFiles.get(from.commandId, from.name)
+  if (file === undefined || file.sha256 === null) return false
+  const before = await store.machineCommandFiles.deleteOfCommands([holdId])
+  await store.machineCommandFiles.insert(holdId, [file], file.createdAt)
+  await deleteObjectsAfterCommit(store, before)
+  return true
+}
+
 /** The staged files of `kind` that go when its command ends. */
 function removedAtCommandEnd(kinds: MachineCommandKinds, kind: string): string[] {
   return Object.entries({ ...kinds.get(kind)?.files?.in, ...kinds.get(kind)?.files?.out })
