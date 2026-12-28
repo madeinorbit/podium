@@ -51,6 +51,27 @@ it('reports a wake as soon as the composer queues a message, then trusts an onli
   expect(screen.getByRole('status').textContent).toBe('Waking')
   expect(powerLabel(asleep, true)).toBe('Running')
 })
+it('replaces automatic sign-in progress with the sandbox login action when needed', () => {
+  const open = vi.fn()
+  const line = (startWait: 'signing-in' | 'sign-in') =>
+    startLine(cloud, true, { ...session, startWait })
+  const { rerender } = render(<SandboxStartLine line={line('signing-in')} />)
+  expect(screen.getByText('Signing in')).toBeTruthy()
+  rerender(
+    <SandboxStartLine
+      line={line('sign-in')}
+      signIn={(label) => (
+        <button type="button" onClick={open}>
+          {label}
+        </button>
+      )}
+    />,
+  )
+  expect(screen.queryByText('12s')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in to Codex' }))
+  expect(open).toHaveBeenCalledOnce()
+})
+
 it('uses the capacity fallback only when the server does not supply a reason', () => {
   const failed = { ...cloud, powerObserved: 'failed' as const, failureCode: 'limit' }
   expect(startLine(failed, false, session)?.failure).toBe('No sandbox is free right now.')

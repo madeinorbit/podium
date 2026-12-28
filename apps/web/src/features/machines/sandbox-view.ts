@@ -127,10 +127,10 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
   const startFailure =
     session?.spawnFailure ??
     (session?.desired === 'running' ? session.lifecycleFailure?.reason : undefined)
-  const wait: string | undefined = session?.startWait
-  // A missing login needs the session's interactive sign-in bar. Only the
-  // automatic copy is a step, on both first starts and wakes.
-  if (online && wait === 'sign-in') return
+  const wait = session?.startWait
+  const agent = session ? panelLabel(session.agentKind) : 'agent'
+  // Only an automatic login is a timed step. A manual one waits for the person.
+  if (online && wait === 'sign-in') return { label: `Sign in to ${agent}`, needsSignIn: true }
   const loginOpen = wait === 'signing-in'
   if (state === 'Running' && !runOpen && !startFailure && !loginOpen) return
   const capacity =
@@ -149,7 +149,6 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
     codeOpen: runOpen && !!wait && !loginOpen,
   })
   if (!progress.step) return
-  const agent = session ? panelLabel(session.agentKind) : 'agent'
   const label =
     waking && progress.step === 'sandbox' ? 'Waking' : sandboxStepLabel(progress.step, agent)
   return {

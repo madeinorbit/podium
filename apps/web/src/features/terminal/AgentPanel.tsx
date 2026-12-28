@@ -31,7 +31,6 @@ import { SessionLoginBar } from './SessionLoginBar'
 
 export { effectivePanelMode, effectivePanelMode as initialPanelMode, type PanelMode }
 
-import { issueAgentKind } from '@podium/client-core/agent-models'
 import { attentionGroup } from '@podium/client-core/focus'
 import {
   formatClock,
@@ -111,6 +110,7 @@ import {
 } from './SessionLifecyclePanes'
 import { SessionWatchers } from './SessionWatchers'
 import { sessionAgeMs, startupOverlay } from './startup-overlay'
+import { useLoginTerminal } from './use-login-terminal'
 import { usePanelSurface } from './use-panel-surface'
 import {
   usePaneGeometry,
@@ -148,7 +148,6 @@ export const AgentPanel = observer(function AgentPanel({
     sendChat,
     openFile,
     uiState,
-    navigateToSession,
   } = {
     hub: useSocketHub(),
     trpc: useRequestClient<Trpc>(),
@@ -157,7 +156,6 @@ export const AgentPanel = observer(function AgentPanel({
     sendChat: useChatSends().sendChat,
     openFile: useUi().openFile,
     uiState: useDeviceState(),
-    navigateToSession: useUi().navigateToSession,
   }
   const session = usePaneSession(sessionId)
   const sandbox = useSandbox({ sessionId })
@@ -182,32 +180,7 @@ export const AgentPanel = observer(function AgentPanel({
   // A session its issue's closing stopped ends with that outcome (POD-2151).
   const outcome = usePaneIssueOutcome(sessionId)
   const selectedIssueId = usePaneSelectedIssueId()
-  const [loginTerminalBusy, setLoginTerminalBusy] = useState(false)
-  const [loginTerminalError, setLoginTerminalError] = useState<string | null>(null)
-  const [pendingLoginSessionId, setPendingLoginSessionId] = useState<SessionId | null>(null)
-  const pendingLoginSession = usePaneSession(pendingLoginSessionId ?? undefined)
-  useEffect(() => {
-    if (!pendingLoginSession) return
-    navigateToSession(pendingLoginSession.sessionId)
-    setPendingLoginSessionId(null)
-  }, [navigateToSession, pendingLoginSession])
-  const openLoginTerminal = useCallback(async (): Promise<void> => {
-    const harness = issueAgentKind(session?.agentKind)
-    if (!session || !harness || loginTerminalBusy) return
-    setLoginTerminalBusy(true)
-    setLoginTerminalError(null)
-    try {
-      const result = await trpc.credentials.login.mutate({
-        harness,
-        ...(session.machineId ? { machineId: session.machineId } : {}),
-      })
-      setPendingLoginSessionId(result.sessionId)
-    } catch (cause) {
-      setLoginTerminalError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setLoginTerminalBusy(false)
-    }
-  }, [loginTerminalBusy, session, trpc])
+  const { loginTerminalBusy, loginTerminalError, openLoginTerminal } = useLoginTerminal(session)
   const spawnConfirmed = usePaneSpawnConfirmed(sessionId)
   const observedOptimisticFirstPrompt = usePendingSpawnPrompt(sessionId)
   // Replica confirmation retires the engine's prompt seed at the same time it
@@ -990,7 +963,7 @@ export const AgentPanel = observer(function AgentPanel({
         </div>
       )}
       {/* A start refused for its credential never ran: no login to ask for. */}
-      {session?.condition === 'logged-out' && !launchRefusal && (
+      {session?.condition === 'logged-out' && !launchRefusal && !sandboxProgress && (
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}

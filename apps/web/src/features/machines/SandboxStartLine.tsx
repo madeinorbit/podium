@@ -22,13 +22,24 @@ export function SandboxStartLine({
   retry,
   busy,
   instead,
+  signIn,
 }: {
   line: ReturnType<typeof startLine>
   retry?: () => void
   busy?: boolean
   instead?: ReactNode
+  signIn?: (label: string) => ReactNode
 }) {
   if (!line) return null
+  if (line.needsSignIn)
+    return (
+      <div
+        role="status"
+        className="flex min-h-7 flex-wrap items-center gap-2 text-xs text-foreground/80"
+      >
+        {signIn?.(line.label) ?? line.label}
+      </div>
+    )
   return (
     <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground/80">
       <span

@@ -8,6 +8,7 @@ import { observer } from 'mobx-react-lite'
 import { useContext } from 'react'
 import { usePoolMachines } from '@/app/header-data'
 import type { Trpc } from '@/app/trpc'
+import { useLoginTerminal } from '@/features/terminal/use-login-terminal'
 import { useSessionHandoff } from '@/lib/session-handoff'
 import { CloudContext } from './cloud-place'
 import {
@@ -152,6 +153,34 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
       actions={actions}
       line={line}
       lineOnly={lineOnly}
+      signIn={session ? (label) => <SignIn session={session} label={label} /> : undefined}
     />
+  )
+})
+
+const SignIn = observer(function SignIn({
+  session,
+  label,
+}: {
+  session: SessionModel
+  label: string
+}) {
+  const { loginTerminalBusy, loginTerminalError, openLoginTerminal } = useLoginTerminal(session)
+  return (
+    <>
+      <button
+        type="button"
+        className="font-medium text-text-strong hover:underline"
+        disabled={loginTerminalBusy}
+        onClick={() => void openLoginTerminal()}
+      >
+        {loginTerminalBusy ? 'Opening…' : label}
+      </button>
+      {loginTerminalError && (
+        <span role="alert" className="text-destructive">
+          {loginTerminalError}
+        </span>
+      )}
+    </>
   )
 })

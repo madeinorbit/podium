@@ -12,7 +12,7 @@ import {
   Trash2,
 } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
-import { useEffect, useState } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import {
@@ -72,12 +72,14 @@ export const SandboxControls = observer(function SandboxControls({
   session,
   line,
   lineOnly,
+  signIn,
   actions,
 }: {
   box: Sandbox
   session?: SessionModel
   line?: boolean
   lineOnly?: boolean
+  signIn?: (label: string) => ReactNode
   actions: SandboxActions
 }) {
   const [dialog, setDialog] = useState<'sleep' | 'delete' | 'move'>()
@@ -180,6 +182,7 @@ export const SandboxControls = observer(function SandboxControls({
       {progress && (
         <SandboxStartLine
           line={progress}
+          signIn={signIn}
           busy={busy}
           retry={() => power('retry')}
           instead={
