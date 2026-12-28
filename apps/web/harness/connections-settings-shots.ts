@@ -30,7 +30,13 @@ const revoke: Act = async (page) => {
 }
 const WIDE = { width: 1180, height: 860 }
 const NARROW = { width: 390, height: 844 }
-const scenes: { name: string; scene?: string; size: typeof WIDE; act?: Act }[] = [
+interface Scene {
+  readonly name: string
+  readonly scene?: string
+  readonly size: typeof WIDE
+  readonly act?: Act
+}
+const scenes: readonly Scene[] = [
   { name: 'wide', size: WIDE },
   { name: 'narrow', size: NARROW },
   { name: 'empty', scene: 'empty', size: WIDE },
@@ -44,33 +50,52 @@ const scenes: { name: string; scene?: string; size: typeof WIDE; act?: Act }[] =
 
 const browser = await chromium.launch()
 const problems: string[] = []
-for (const theme of ['light', 'dark']) {
-  for (const { name, scene = 'list', size, act } of scenes) {
-    const shot = `${name}-${theme}`
-    const page = await browser.newPage({ viewport: size, deviceScaleFactor: 2 })
-    page.on('pageerror', (error) => problems.push(`${shot}: ${error}`))
-    page.on('console', (line) => {
-      if (line.type() === 'error') problems.push(`${shot}: ${line.text()}`)
-    })
-    await page.goto(`${base}/harness/connections-settings.html?theme=${theme}&scene=${scene}`, {
-      waitUntil: 'domcontentloaded',
-      timeout: 180_000,
-    })
-    await page
-      .locator('[data-testid="assistant-connection"], [data-testid="assistant-connections-empty"]')
-      .first()
-      .waitFor({ timeout: 180_000 })
-    try {
-      await act?.(page)
-    } catch (error) {
-      problems.push(`${shot}: ${String(error).split('\n')[0]}`)
-    }
-    await page.waitForTimeout(400)
-    await page.screenshot({ path: `${out}/${shot}.png` })
-    const wide = await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)
-    if (wide) problems.push(`${shot}: scrolls sideways`)
-    await page.close()
+type Theme = 'light' | 'dark'
+async function shoot(theme: Theme, { name, scene = 'list', size, act }: Scene): Promise<void> {
+  const shot = `${name}-${theme}`
+  const page = await browser.newPage({ viewport: size, deviceScaleFactor: 2 })
+  page.setDefaultTimeout(5_000)
+  page.on('pageerror', (error) => problems.push(`${shot}: ${error}`))
+  page.on('console', (line) => {
+    if (line.type() === 'error') problems.push(`${shot}: ${line.text()}`)
+  })
+  try {
+    await load(page, theme, scene, 20_000)
+    await act?.(page)
+  } catch (error) {
+    problems.push(`${shot}: ${String(error).split('\n')[0]}`)
   }
+  await page.waitForTimeout(400)
+  await page.screenshot({ path: `${out}/${shot}.png` })
+  if (await page.evaluate(() => document.documentElement.scrollWidth > innerWidth))
+    problems.push(`${shot}: scrolls sideways`)
+  await page.close()
 }
+
+async function load(page: Page, theme: Theme, scene: string, timeout: number): Promise<void> {
+  await page.goto(`${base}/harness/connections-settings.html?theme=${theme}&scene=${scene}`, {
+    waitUntil: 'domcontentloaded',
+    timeout,
+  })
+  await page
+    .locator('[data-testid="assistant-connection"], [data-testid="assistant-connections-empty"]')
+    .first()
+    .waitFor({ timeout })
+}
+
+// The first load bundles the dependencies, so it gets more time and no shot. A page that does
+// not come up is reported at once, before every scene waits for it.
+const first = await browser.newPage()
+first.on('pageerror', (error) => problems.push(`first load: ${error}`))
+await load(first, 'light', 'list', 60_000).catch((error) => {
+  console.log(`did not load: ${String(error).split('\n')[0]}; ${JSON.stringify(problems, null, 1)}`)
+  process.exit(1)
+})
+await first.close()
+await Promise.all(
+  (['light', 'dark'] as const).map(async (theme) => {
+    for (const scene of scenes) await shoot(theme, scene)
+  }),
+)
 await browser.close()
 console.log(`shots in ${out}; problems: ${JSON.stringify(problems, null, 1)}`)

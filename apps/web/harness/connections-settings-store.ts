@@ -5,6 +5,7 @@
  */
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
+import { createPoolProjection } from '@podium/client-graph/runtime-pool'
 import {
   type AssistantConnectionId,
   asAssistantConnectionId,
@@ -13,6 +14,7 @@ import {
   type IssueId,
   type RepoId,
 } from '@podium/model/browser'
+import { useMemo, useSyncExternalStore } from 'react'
 import type { Connection, ConnectionsApi } from '@/features/settings/sections/connections-view'
 import { makeIssue } from '@/lib/test-issue'
 
@@ -48,6 +50,12 @@ pool.apply({
   ],
 })
 export const useWorklistPool = (): MobxPool => pool
+
+/** The real module's other reader, which components the frame imports name. */
+export function useWorklistPoolProjection<T>(read: (pool: MobxPool) => T): T {
+  const projection = useMemo(() => createPoolProjection(pool, read), [read])
+  return useSyncExternalStore(projection.subscribe, projection.getSnapshot)
+}
 
 const connection = (name: string, over: Partial<Connection>): Connection => ({
   id: asAssistantConnectionId(`acn-${name}`),

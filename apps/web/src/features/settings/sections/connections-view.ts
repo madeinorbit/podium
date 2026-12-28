@@ -12,7 +12,7 @@ import { isGone } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import { lazy } from '@podium/mobx-helpers'
-import type { AssistantConnectionId, RepoId } from '@podium/model/browser'
+import { type AssistantConnectionId, isFinished, type RepoId } from '@podium/model/browser'
 import { action, observable } from 'mobx'
 import type { Trpc } from '@/app/trpc'
 
@@ -131,8 +131,7 @@ export class ConnectionsView extends RequestAnswer<Answer> {
     const { displayRef: ref, title } = issue
     if (issue.deletedAt) return { ref, title, state: 'deleted' }
     if (issue.archived) return { ref, title, state: 'archived' }
-    const closed = issue.stage === 'done' || issue.closedReason != null
-    return { ref, title, state: closed ? 'closed' : 'open' }
+    return { ref, title, state: isFinished(issue) ? 'closed' : 'open' }
   }
 
   /** Every project, or only those picked. */

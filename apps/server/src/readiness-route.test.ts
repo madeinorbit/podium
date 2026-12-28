@@ -1,7 +1,7 @@
 import { isServerReadiness, type ServerReadiness } from '@podium/model'
 import { Hono } from 'hono'
 import { describe, expect, it } from 'vitest'
-import { registerReadinessRoute } from './readiness-route'
+import { publicServerInfo, registerReadinessRoute } from './readiness-route'
 import { serverCapabilities } from './server-mode'
 
 const selfHosted = {
@@ -111,5 +111,24 @@ describe('public readiness route', () => {
     expect(await (await app.request('/setup/mobile')).text()).toContain(
       'Setup is saved; Podium needs to restart',
     )
+  })
+})
+
+describe('the address assistants connect to (POD-9279)', () => {
+  const assistantAddress = 'https://api.example/assistant/mcp'
+  it('is public on a hosted server that has one, in a shape clients accept', () => {
+    const server = publicServerInfo(serverCapabilities({ mode: 'hosted', assistantAddress }))
+    expect(server.capabilities).toMatchObject({ hosted: true, assistantAddress })
+    const ready = { state: 'ready', dataPlane: 'available', reason: null }
+    expect(isServerReadiness({ ...ready, server })).toBe(true)
+    const wrong = { capabilities: { ...server.capabilities, assistantAddress: 1 } }
+    expect(isServerReadiness({ ...ready, server: wrong })).toBe(false)
+  })
+  it('is absent without one, and on every self-hosted server', () => {
+    for (const capabilities of [
+      serverCapabilities({ mode: 'hosted' }),
+      serverCapabilities({ assistantAddress }),
+    ])
+      expect(publicServerInfo(capabilities).capabilities).not.toHaveProperty('assistantAddress')
   })
 })
