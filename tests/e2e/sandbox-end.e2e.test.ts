@@ -66,7 +66,11 @@ import { SANDBOX_RETURN_TOLD } from '../../apps/server/src/modules/cloud/return-
 import { saveRequestOf } from '../../apps/server/src/modules/cloud/saves'
 import { bindFileJobStorage } from '../../apps/server/src/modules/files/job-storage'
 import { createJobKinds } from '../../apps/server/src/modules/jobs/kinds'
-import { announceEnded, commandEndedContext } from '../../apps/server/src/modules/machine-commands'
+import {
+  announceEnded,
+  commandEndedContext,
+  createMachineCommand,
+} from '../../apps/server/src/modules/machine-commands'
 import { answerCommandFileRead } from '../../apps/server/src/modules/machine-commands/command-file-reads'
 import { answerCommandFileWrite } from '../../apps/server/src/modules/machine-commands/command-file-writes'
 import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
@@ -629,7 +633,21 @@ it('lives as long as anybody uses it, and saves every branch in it', async () =>
   w.clock.now += 4 * DAY
   await w.judge(first.machineId)
   expect(await w.box(first.machineId)).toMatchObject({ powerDesired: 'asleep', unusedSince: null })
-  // Asleep for two weeks it goes all the same.
+  // Asleep for two weeks it goes all the same, with the resume that waits for its next wake.
+  await w.store.transact(
+    async () =>
+      await createMachineCommand(
+        w.store,
+        {
+          id: `session-run:${second.sessionId}:sleep:9`,
+          machineId: first.machineId,
+          kind: 'session.run',
+          partition: `session:${second.sessionId}`,
+          body: { sessionId: second.sessionId, wish: { origin: 'request' } },
+        },
+        { afterSleep: true },
+      ),
+  )
   w.clock.now += 14 * DAY
   await w.judge(first.machineId)
   await w.settle()

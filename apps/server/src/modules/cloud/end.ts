@@ -108,8 +108,11 @@ export async function judgeSandbox(
       await letGoOf(store, await store.sandboxSaves.ofMachine(machineId))
     return
   }
-  // A command on its way is a use, whatever the rows say a moment later.
-  const busy = stopping(row) || (await store.machineCommands.hasOpen(machineId))
+  // A command on its way is a use, whatever the rows say a moment later. One that sleeps has none:
+  // a use would have woken it, and what waits there is each session's own resume (`orderSleep`).
+  const busy =
+    stopping(row) ||
+    (row.powerDesired === 'awake' && (await store.machineCommands.hasOpen(machineId)))
   const used = tasks.length > 0 || sessions.length > 0
   if (!used && empty && !busy) return await deleteSandbox(store, row)
 
