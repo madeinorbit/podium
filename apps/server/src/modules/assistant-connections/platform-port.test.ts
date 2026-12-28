@@ -12,6 +12,7 @@ import {
   type WorkspaceId,
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { composeWorkspaceLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { MembershipUnavailable, memberRowsAsMemberships } from '../../store/users'
 import { runJobNow } from '../../test-support/jobs'
@@ -86,6 +87,8 @@ async function workspace(store: SessionStore, account: string) {
     },
   })
   const catchUp = vi.fn(async () => ({ applied: 0 }))
+  // The members' and machines' rows are synced: their writes need the change log.
+  composeWorkspaceLedger(store, { now: Date.now })
   const services = {
     assistantConnections: new AssistantConnectionService({
       store,
