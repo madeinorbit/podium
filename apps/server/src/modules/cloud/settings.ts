@@ -17,6 +17,9 @@ export interface CloudSettings {
   }
 }
 
+/** The read as the server's services offer it. */
+export type CloudSettingsRead = (user: UserId | undefined) => Promise<CloudSettings>
+
 /** Only an admin opening Settings waits for provider capacity. No machine command,
  * picker or ordinary member needs this read. Never forward provider diagnostics. */
 export async function cloudSettings(

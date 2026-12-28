@@ -82,7 +82,7 @@ import { AutomationsService } from './modules/automations/service'
 import { scanCheckouts } from './modules/checkouts/query'
 import { CloudMachineService } from './modules/cloud/machines'
 import { SandboxPlacement } from './modules/cloud/placement'
-import { type CloudSettings, cloudSettings } from './modules/cloud/settings'
+import { type CloudSettingsRead, cloudSettings } from './modules/cloud/settings'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import {
@@ -419,7 +419,7 @@ export interface ApiServiceMembers {
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
-  readonly cloudSettings: (user: UserId | undefined) => Promise<CloudSettings>
+  readonly cloudSettings: CloudSettingsRead
   /** Which sandbox a start in the cloud uses (POD-9344). */
   readonly sandboxes: SandboxPlacement
   readonly memoryPrompt: MemoryPrompt
