@@ -1484,9 +1484,13 @@ type Input_conversations_search = {
     query?: string | undefined;
 };
 type Input_credentials_add = {
+    git?: undefined | {
+        host: string;
+        username?: string | undefined;
+    };
     label: string;
     secret: string;
-    type: "anthropic.api-key" | "anthropic.claude-login" | "anthropic.claude-token" | "google.antigravity-login" | "google.api-key" | "openai.api-key" | "openai.chatgpt-login" | "openai.chatgpt-plan" | "openrouter.api-key" | "xai.grok-login";
+    type: "anthropic.api-key" | "anthropic.claude-login" | "anthropic.claude-token" | "git.token" | "google.antigravity-login" | "google.api-key" | "openai.api-key" | "openai.chatgpt-login" | "openai.chatgpt-plan" | "openrouter.api-key" | "xai.grok-login";
 };
 type Input_credentials_login = {
     harness: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi";
@@ -1505,7 +1509,7 @@ type Input_credentials_signInStart = {
     credentialId?: string | undefined;
     label?: string | undefined;
     machineId: string;
-    type: "anthropic.api-key" | "anthropic.claude-login" | "anthropic.claude-token" | "google.antigravity-login" | "google.api-key" | "openai.api-key" | "openai.chatgpt-login" | "openai.chatgpt-plan" | "openrouter.api-key" | "xai.grok-login";
+    type: "anthropic.api-key" | "anthropic.claude-login" | "anthropic.claude-token" | "git.token" | "google.antigravity-login" | "google.api-key" | "openai.api-key" | "openai.chatgpt-login" | "openai.chatgpt-plan" | "openrouter.api-key" | "xai.grok-login";
 };
 type Input_credentials_useOnMyMachines = {
     enabled: boolean;
