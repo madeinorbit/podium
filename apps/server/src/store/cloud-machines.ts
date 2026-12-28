@@ -19,6 +19,7 @@
  */
 
 import type {
+  CloudCapacityWait,
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
   CloudMachinePurpose,
@@ -83,6 +84,9 @@ const COLUMNS = (t: StoreTables) => ({
   madeForIssueId: t.cloudMachines.madeForIssueId,
   purpose: t.cloudMachines.purpose,
   provider: t.cloudMachines.provider,
+  requestedProvider: t.cloudMachines.requestedProvider,
+  startOrder: t.cloudMachines.startOrder,
+  capacityWait: t.cloudMachines.capacityWait,
   runtimeRef: t.cloudMachines.runtimeRef,
   size: t.cloudMachines.size,
   powerDesired: t.cloudMachines.powerDesired,
@@ -120,29 +124,48 @@ const byMachine = prepared((db, t) =>
     .prepare(),
 )
 
-// Count reservations as well as running guests. Two simultaneous wakes cannot
-// both take the last place. The machine asking for one never counts itself.
-const otherAwake = prepared((db, t) =>
+// The workspace writer assigns a total order even when starts share a clock tick.
+const lastStart = prepared((db, t) =>
+  db
+    .select({ last: sql<number>`coalesce(max(${t.cloudMachines.startOrder}), 0)`.mapWith(Number) })
+    .from(t.cloudMachines)
+    .where(inWorkspace(t.cloudMachines))
+    .prepare(),
+)
+
+// Only current machines participate, with the columns needed to choose the next member.
+const places = prepared((db, t) =>
   db
     .select({
-      // Named: Postgres calls both columns `count`, and one would take the other's value.
-      workspace: sql<number>`count(*)`.mapWith(Number).as('workspace'),
-      member:
-        sql<number>`count(case when ${t.cloudMachines.createdByUserId} = ${sql.placeholder('owner')} then 1 end)`
-          .mapWith(Number)
-          .as('member'),
+      machineId: t.cloudMachines.machineId,
+      createdByUserId: t.cloudMachines.createdByUserId,
+      generation: t.cloudMachines.generation,
+      powerDesired: t.cloudMachines.powerDesired,
+      powerObserved: t.cloudMachines.powerObserved,
+      startOrder: t.cloudMachines.startOrder,
+      capacityWait: t.cloudMachines.capacityWait,
     })
     .from(t.cloudMachines)
-    .where(
-      inWorkspace(
-        t.cloudMachines,
-        ne(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
-        eq(t.cloudMachines.powerDesired, 'awake'),
-        ne(t.cloudMachines.powerObserved, 'failed'),
-        ne(t.cloudMachines.powerObserved, 'deleted'),
-      ),
-    )
+    .where(inWorkspace(t.cloudMachines, ne(t.cloudMachines.powerObserved, 'deleted')))
     .prepare(),
+)
+
+const setCapacity = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.cloudMachines)
+      .set({
+        startOrder: sql.placeholder('startOrder'),
+        capacityWait: sql.placeholder('capacityWait'),
+      })
+      .where(
+        inWorkspace(
+          t.cloudMachines,
+          eq(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
+          eq(t.cloudMachines.generation, param(t.cloudMachines.generation, 'generation')),
+        ),
+      ),
+  ).prepare(),
 )
 
 const byRuntimeRef = prepared((db, t) =>
@@ -205,6 +228,7 @@ const insertRow = prepared((db, t) =>
       madeForIssueId: sql.placeholder('madeForIssueId'),
       purpose: sql.placeholder('purpose'),
       provider: sql.placeholder('provider'),
+      requestedProvider: sql.placeholder('provider'),
       runtimeRef: null,
       size: sql.placeholder('size'),
       powerDesired: 'awake',
@@ -236,6 +260,7 @@ const setDesired = prepared((db, t) =>
       .update(t.cloudMachines)
       .set({
         powerDesired: sql.placeholder('powerDesired'),
+        capacityWait: null,
         generation: sql`${t.cloudMachines.generation} + 1`,
         operationRef: sql.placeholder('operationRef'),
         operationKind: sql.placeholder('operationKind'),
@@ -394,8 +419,22 @@ export class CloudMachinesRepository {
     return (await byMachine(this.db).get({ machineId })) as CloudMachineRow | undefined
   }
 
-  async otherAwake(machineId: MachineId, owner: UserId) {
-    return await otherAwake(this.db).get({ machineId, owner })
+  async places() {
+    return await places(this.db).all()
+  }
+
+  /** Under the workspace lock. A retry for capacity keeps its original place. */
+  async setCapacity(
+    machineId: MachineId,
+    generation: number,
+    capacityWait: CloudCapacityWait | null,
+    order?: number | null,
+  ): Promise<void> {
+    const startOrder = order ?? ((await lastStart(this.db).get())?.last ?? 0) + 1
+    await this.write(
+      async () =>
+        await setCapacity(this.db).run({ machineId, generation, capacityWait, startOrder }),
+    )
   }
 
   /** The row whose runtime the control plane names. */

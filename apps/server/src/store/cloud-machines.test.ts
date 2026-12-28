@@ -101,6 +101,9 @@ describe('a cloud machine row', () => {
       madeForIssueId: null,
       purpose: 'machine',
       provider: null,
+      requestedProvider: null,
+      startOrder: null,
+      capacityWait: null,
       runtimeRef: null,
       size: 'small',
       powerDesired: 'awake',
@@ -224,6 +227,9 @@ describe('a cloud machine row', () => {
     const id = await createCloudMachine(a, 'cloud-a')
     expect(await b.cloudMachines.get(id)).toBeUndefined()
     expect(await b.cloudMachines.all()).toEqual([])
+    expect(await b.cloudMachines.places()).toEqual([])
+    await b.cloudMachines.setCapacity(id, 1, { kind: 'create', reason: 'turn' })
+    expect((await a.cloudMachines.get(id))?.capacityWait).toBeNull()
     expect(await b.cloudMachines.ofMachines([id])).toEqual([])
     // B has no machine of that id: the key to `machines` is the workspace's (enforced where
     // foreign keys are: Postgres here, and every store).
