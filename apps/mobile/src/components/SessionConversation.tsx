@@ -29,7 +29,7 @@ import {
 import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
-import { sandboxes, startLine } from '@podium/client-graph/sandbox-view'
+import { sandboxes } from '@podium/client-graph/sandbox-view'
 import {
   asMutationId,
   asSessionId,
@@ -458,10 +458,8 @@ const SessionConversationBody = observer(function SessionConversationBody({
   }, [requestedRef, referencedIssue, onOpenTerminalRef])
   const machine = useSessionContextMachine(session.machineId)
   const sandbox = pool && sandboxes(pool).at(session.machineId)
-  const sandboxLine =
-    sandbox?.machine.cloud &&
-    startLine(sandbox.machine.cloud, sandbox.machine.online, model.session)
-  const asleep = sandbox?.state === 'Asleep'
+  const sandboxLine = sandbox?.progress(model.session)
+  const sleep = sandbox && model.session?.cloudSleepState
   const sessionId = session.sessionId
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.
@@ -666,7 +664,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const hasTranscript = session.transcriptAvailable ?? defaultChatCapable(session.agentKind)
   const composer = conversation.composer
   const readOnly = session.status === 'hibernated' || session.status === 'exited'
-  const wakingByMessage = asleep && composer.deliverable
+  const wakingByMessage = !!sleep && composer.deliverable
   const composerHidden =
     !wakingByMessage && (session.status === 'exited' || (readOnly && !hasTranscript))
   if (composerHidden || Platform.OS === 'web' || composerHeight !== null)
@@ -1035,9 +1033,11 @@ const SessionConversationBody = observer(function SessionConversationBody({
             placeholder={
               resumeTimedOut
                 ? 'Message the agent…'
-                : wakingByMessage || session.status === 'hibernated'
-                  ? 'Message to wake it'
-                  : composer.placeholder
+                : sleep === 'waking'
+                  ? 'Waking the agent. Your message will queue…'
+                  : wakingByMessage || session.status === 'hibernated'
+                    ? 'Message to wake it'
+                    : composer.placeholder
             }
             onSend={send}
             caption={composerCaption}

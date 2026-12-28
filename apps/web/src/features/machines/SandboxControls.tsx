@@ -1,7 +1,7 @@
 import { sandboxMoveChoices, sandboxSleepWarning } from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
-import { type Sandbox, startLine } from '@podium/client-graph/sandbox-view'
+import type { Sandbox } from '@podium/client-graph/sandbox-view'
 import type { MachineFacts } from '@podium/model/browser'
 import {
   ChevronDown,
@@ -110,7 +110,7 @@ export const SandboxControls = observer(function SandboxControls({
     }
   }
   if (!cloud) return null
-  const progress = (line || lineOnly) && startLine(cloud, box.machine.online, session)
+  const progress = (line || lineOnly) && box.progress(session)
   if (lineOnly && !progress) return null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">

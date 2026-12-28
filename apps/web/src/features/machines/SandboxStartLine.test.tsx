@@ -49,6 +49,13 @@ it('reports a wake as soon as the composer queues a message, then trusts an onli
     <SandboxStartLine line={startLine(asleep, false, { ...session, queuedMessageCount: 1 })} />,
   )
   expect(screen.getByRole('status').textContent).toBe('Waking')
+  const interrupted = {
+    ...asleep,
+    powerDesired: 'awake' as const,
+    powerObserved: 'sleeping' as const,
+  }
+  expect(startLine(interrupted, false)?.label).toBe('Waking')
+  expect(powerLabel(interrupted, false)).toBe('Starting')
   expect(powerLabel(asleep, true)).toBe('Running')
 })
 it('replaces automatic sign-in progress with the sandbox login action when needed', () => {

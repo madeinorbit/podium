@@ -4,6 +4,7 @@ import { companion, lazy } from '@podium/mobx-helpers'
 import {
   type CloudMachineWire,
   type CloudPlace,
+  cloudSleepState,
   isFinished,
   type SandboxChoice,
   sandboxStartProgress,
@@ -47,15 +48,23 @@ class Sandboxes {
 export function powerLabel(cloud: CloudMachineWire, online: boolean) {
   if (online) return 'Running'
   if (cloud.powerObserved === 'failed') return 'Failed'
-  if (cloud.powerDesired === 'asleep' || cloud.powerObserved === 'sleeping') return 'Asleep'
+  const sleep = cloudSleepState(cloud, online)
+  if (sleep === 'sleeping' || sleep === 'asleep') return 'Asleep'
   return 'Starting'
 }
 
 export class Sandbox {
   constructor(readonly machine: MachineModel) {}
+  @lazy get online() {
+    return this.machine.online && this.machine.availability?.daemon !== false
+  }
+  progress(session?: StartSession) {
+    const cloud = this.machine.cloud
+    return cloud && startLine(cloud, this.online, session)
+  }
   @lazy get state() {
     const cloud = this.machine.cloud
-    return cloud && powerLabel(cloud, this.machine.online)
+    return cloud && powerLabel(cloud, this.online)
   }
   @lazy({ equals: compareShallow }) get tasks(): IssueModel[] {
     return this.machine.issues.ready.filter(
@@ -153,7 +162,7 @@ class TaskPlacement {
       )
         return false
       const box = this.view.at(agent.machineId)
-      return box?.machine.cloud && !!startLine(box.machine.cloud, box.machine.online, agent)
+      return !!box?.progress(agent)
     })
   }
 }
@@ -173,10 +182,8 @@ export type StartSession = Pick<
 export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
   const state = powerLabel(cloud, online)
   const waking =
-    !online &&
-    (cloud.powerObserved === 'waking' ||
-      (cloud.powerObserved === 'asleep' &&
-        (cloud.powerDesired === 'awake' || !!session?.queuedMessageCount)))
+    cloudSleepState(cloud, online) === 'waking' ||
+    (state === 'Asleep' && !!session?.queuedMessageCount)
   if (state === 'Asleep' && !waking) return { label: 'Asleep · wakes when you write' }
   const runOpen = session?.status === 'starting'
   const startFailure =

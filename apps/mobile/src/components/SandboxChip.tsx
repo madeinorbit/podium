@@ -6,7 +6,7 @@ import {
 } from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
-import { type Sandbox, startLine } from '@podium/client-graph/sandbox-view'
+import type { Sandbox } from '@podium/client-graph/sandbox-view'
 import { type MachineFacts, machineOptionLabel } from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { type Ref, useImperativeHandle, useState } from 'react'
@@ -28,8 +28,7 @@ const powerLabels = {
 }
 
 export function powerChoice(box: Sandbox, session?: SessionModel) {
-  const cloud = box.machine.cloud
-  const progress = cloud && startLine(cloud, box.machine.online, session)
+  const progress = box.progress(session)
   const action: Power =
     progress?.failure || box.state === 'Failed'
       ? 'retry'
