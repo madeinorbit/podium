@@ -115,7 +115,7 @@ export function sandboxCrowdedText(size: CloudMachineSize, agents: number): stri
 // What a person sees while a sandbox starts (design 3.3)
 // ---------------------------------------------------------------------------
 
-export type SandboxStartStep = 'sandbox' | 'connecting' | 'code' | 'signing-in' | 'agent'
+export type SandboxStartStep = 'sandbox' | 'connecting' | 'code' | 'setup' | 'signing-in' | 'agent'
 
 export interface SandboxStartFacts {
   readonly cloud: Pick<
@@ -126,6 +126,7 @@ export interface SandboxStartFacts {
   readonly online: boolean
   /** The session's start waits for its repository's clone or its branch (`startWaitsOn` is set). */
   readonly codeOpen: boolean
+  readonly setupOpen?: boolean
   /** A copy of a login this session needs has not ended. */
   readonly loginOpen: boolean
   /** The session's first run has not reported (`starting`). */
@@ -143,7 +144,14 @@ export interface SandboxStartProgress {
   readonly failure?: string
 }
 
-const STEPS: readonly SandboxStartStep[] = ['sandbox', 'connecting', 'code', 'signing-in', 'agent']
+const STEPS: readonly SandboxStartStep[] = [
+  'sandbox',
+  'connecting',
+  'code',
+  'setup',
+  'signing-in',
+  'agent',
+]
 
 const at = (step: SandboxStartStep, failure?: string): SandboxStartProgress => ({
   step,
@@ -166,6 +174,7 @@ export function sandboxStartProgress(facts: SandboxStartFacts): SandboxStartProg
     if (facts.startFailure === undefined) return at('connecting')
   }
   if (facts.codeOpen) return at('code')
+  if (facts.setupOpen) return at('setup')
   if (facts.loginOpen) return at('signing-in')
   if (facts.startFailure !== undefined) return at('agent', facts.startFailure)
   if (facts.runOpen) return at('agent')
@@ -181,6 +190,8 @@ export function sandboxStepLabel(step: SandboxStartStep, agent: string): string 
       return 'Connecting'
     case 'code':
       return 'Getting the code'
+    case 'setup':
+      return 'Setting up'
     case 'signing-in':
       return 'Signing in'
     case 'agent':

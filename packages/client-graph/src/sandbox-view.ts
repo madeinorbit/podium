@@ -233,7 +233,8 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
     runOpen,
     startFailure,
     loginOpen,
-    codeOpen: !!wait && !loginOpen,
+    codeOpen: !!wait && !loginOpen && wait !== 'setup',
+    setupOpen: wait === 'setup',
   })
   if (!progress.step) return
   // Only an automatic login is timed. A manual one waits for the person.
