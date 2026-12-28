@@ -410,6 +410,10 @@ server does not have. A save that fails keeps the sandbox up.
 - A session whose harness keeps no file of its conversation (OpenCode, Grok, Cursor, Antigravity)
   goes on in a new one. It is given the end of the old one and `podium session read` for the rest.
 - A sandbox its provider lost counts as deleted, and comes back the same way.
+- Until the work is back, a move of the chat and an agent with a checkout of its own are refused with
+  the way out: write to the task's agent first.
+- Tidying up after a task (parking, removing a session, freeing a worktree) wakes no sandbox. A
+  worktree in a sandbox nobody uses is not removed before the sandbox.
 - When the last agent and task moved away, nothing can come back to it, and it is deleted at once.
 - Code: `apps/daemon/src/sandbox-work/`, and `saves.ts`, `end.ts` and `return.ts` in
   `apps/server/src/modules/cloud/`.
