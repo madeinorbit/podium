@@ -639,6 +639,8 @@ export interface RunView {
   readonly effort: string | null
   readonly machine: string | null
   readonly machineOnline: boolean | null
+  /** False: the agent is signed out there, by the machine's last report. */
+  readonly signedIn: boolean | null
 }
 
 export interface SessionRunView extends RunView {
@@ -662,6 +664,11 @@ const RUN_PROPERTIES = {
   machineOnline: {
     type: ['boolean', 'null'],
     description: 'False: that machine is offline, and work on it waits.',
+  },
+  signedIn: {
+    type: ['boolean', 'null'],
+    description:
+      'False: the agent is signed out on that machine; the person must sign it in there before it can work.',
   },
 } as const
 
@@ -727,6 +734,7 @@ async function runViews(ctx: AssistantToolContext, runs: readonly RunFacts[]): P
       effort: isAgentFieldSet(run.effort) ? run.effort : null,
       machine: id ? facts.name(id) : null,
       machineOnline: id ? facts.online(id) : null,
+      signedIn: id ? facts.loginCondition(id, run.agent as AgentKind) !== 'logged-out' : null,
     }
   })
 }

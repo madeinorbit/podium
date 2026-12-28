@@ -1059,6 +1059,11 @@ const startTask: AssistantTool = {
       [
         `${line.task} ${said}: ${line.wordLabel} · ${line.stage}`,
         ...(runsWith ? [`Runs with ${runLine(runsWith)}.`] : []),
+        ...(runsWith?.signedIn === false
+          ? [
+              `${runsWith.agentName} is signed out on ${literal(runsWith.machine ?? '')}; the person must sign it in there before it can work.`,
+            ]
+          : []),
         line.url,
       ].join('\n'),
       line,

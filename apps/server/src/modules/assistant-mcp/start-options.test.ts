@@ -305,6 +305,7 @@ describe('start_task runs with what the person named', () => {
       effort: null,
       machine: 'Robins MacBook',
       machineOnline: false,
+      signedIn: true,
     })
     expect(data).toMatchObject({ failure: null, agentState: 'queued' })
     expect(text).toContain('Runs with Claude Code, "Opus 5.6", on "Robins MacBook".')
@@ -497,6 +498,8 @@ describe('a start that fails', () => {
       failure: 'machine Robins MacBook has no advertised terminal runtime driver for codex',
     })
     expect(text).toContain('its agent did not start')
+    expect(data.runsWith.signedIn).toBe(false)
+    expect(text).toContain('Codex is signed out on "Robins MacBook"')
     expect(`${text}${JSON.stringify(data)}`).not.toMatch(/\/Users\/|m-mac/)
   })
 })
