@@ -193,7 +193,12 @@ function Workspace() {
           </aside>
         )}
         {showTask && (
-          <PoolIssuePage issueId={taskId} orderedIds={[]} onBack={noop} onNavigate={noop} />
+          <PoolIssuePage
+            issueId={scene === 'list' ? 'demo-issue-auth' : taskId}
+            orderedIds={[]}
+            onBack={noop}
+            onNavigate={noop}
+          />
         )}
         {showComposer && (
           <>

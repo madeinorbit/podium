@@ -4,7 +4,7 @@ import { homedir } from 'node:os'
 import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
-import { createServer } from 'vite'
+import { build } from 'vite'
 
 const workspace = process.argv.includes('--workspace')
 const output = resolve(process.argv[2] ?? '.artifacts/cloud')
@@ -13,17 +13,37 @@ const web = fileURLToPath(new URL('..', import.meta.url))
 const env = { ...process.env }
 const deps = resolve(homedir(), '.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu')
 if (existsSync(deps)) env.LD_LIBRARY_PATH = [deps, env.LD_LIBRARY_PATH].filter(Boolean).join(':')
-const browser = await chromium.launch({ env, args: ['--disable-dev-shm-usage', '--no-sandbox'] })
-const server = await createServer({
+// Bundle just this fixture. A development server can reload the workspace
+// route that the real sidebar writes into history during a dependency scan.
+const entry = workspace ? 'harness/cloud-workspace.html' : 'harness/cloud.html'
+const bundle = await build({
   configFile: resolve(web, 'vite.harness.config.ts'),
-  optimizeDeps: { entries: [workspace ? 'harness/cloud-workspace.html' : 'harness/cloud.html'] },
-  server: { host: '127.0.0.1', port: 0, strictPort: false, proxy: {} },
+  logLevel: 'warn',
+  build: {
+    write: false,
+    sourcemap: false,
+    minify: false,
+    rollupOptions: { input: resolve(web, entry) },
+  },
+})
+const files = [bundle].flat().flatMap((part) => part.output)
+const assets = new Map(files.map((file) => ['/' + file.fileName, file]))
+const browser = await chromium.launch({ env, args: ['--disable-dev-shm-usage', '--no-sandbox'] })
+const server = Bun.serve({
+  hostname: '127.0.0.1',
+  port: 0,
+  fetch(request) {
+    const file = assets.get(new URL(request.url).pathname)
+    if (!file) return new Response(null, { status: 404 })
+    return new Response(file.type === 'chunk' ? file.code : file.source, {
+      headers: { 'Content-Type': Bun.file(file.fileName).type },
+    })
+  },
 })
 try {
-  await server.listen()
-  const url = 'http://127.0.0.1:' + server.httpServer.address().port + '/harness/cloud.html'
+  const url = new URL(entry, server.url).href
   if (workspace) {
-    await workspaceShots(url.replace('/cloud.html', '/cloud-workspace.html'))
+    await workspaceShots(url)
   } else
     for (const width of [1024, 390])
       for (const theme of ['light', 'dark']) {
@@ -32,6 +52,7 @@ try {
           serviceWorkers: 'block',
           reducedMotion: 'reduce',
         })
+        page.setDefaultNavigationTimeout(60000)
         page.setDefaultTimeout(7500)
         page.on('pageerror', (error) => console.error(error.message))
         page.on('console', (message) => {
@@ -127,7 +148,7 @@ try {
       }
 } finally {
   await browser.close()
-  await server.close()
+  await server.stop(true)
 }
 
 async function workspaceShots(url) {
@@ -145,6 +166,7 @@ async function workspaceShots(url) {
       page.on('console', (message) => {
         if (message.type() === 'error') console.error(message.text().slice(0, 210))
       })
+      page.setDefaultNavigationTimeout(60000)
       page.setDefaultTimeout(7500)
       const capture = async (file) => {
         await page.evaluate(() => document.fonts.ready)
@@ -188,10 +210,15 @@ async function workspaceShots(url) {
             const composer = page.locator('textarea:visible').last()
             await expect(composer).toBeEnabled()
             await composer.fill('Can you check the mobile layout too?')
+            await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
             await capture('sleeping-composer')
           } else if (scene === 'list') {
             const list = page.getByTestId('work-scroll')
             await list.getByText('Export invoices', { exact: true }).first().waitFor()
+            await list
+              .getByText(/OAuth refresh loop/)
+              .first()
+              .waitFor()
             await list
               .getByText(/Cloud · Starting/)
               .first()
