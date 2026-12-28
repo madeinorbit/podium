@@ -11,6 +11,7 @@
  * plane's report (an api process) or a cloud job (the background worker).
  */
 import type { MachineId, SessionId } from '@podium/model'
+import { SessionRunCommandBody } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
@@ -18,7 +19,7 @@ import type { CloudMachineRow } from '../../store/cloud-machines'
 import type { SessionRow } from '../../store/types'
 import type { SyncCommandWriter } from '../../write-contexts'
 import { applyIssueWorktreeEnd } from '../issues/issue-worktree-end'
-import { announceEnded, commandEndedContext } from '../machine-commands/commands'
+import { announceEnded, commandEndedContext, getMachineCommand } from '../machine-commands/commands'
 import { advanceQueue } from './capacity'
 import { scheduleCloudMachineJob } from './jobs-refs'
 
@@ -110,6 +111,35 @@ export async function restartSandboxStarts(
   })
 }
 
+/** The repository and login can already be on a sleeping sandbox. In that
+ * case the plan is in its first run, which must never have left the server. */
+async function unsentFirstStart(store: SessionStore, session: SessionRow) {
+  const { runCommandId, SESSION_RUN_KIND } = await import('../sessions/run-command')
+  const command = await getMachineCommand(store, runCommandId.forFirstStart(session.id))
+  if (
+    !command ||
+    command.kind !== SESSION_RUN_KIND ||
+    command.machineId !== session.machineId ||
+    !command.onBehalfOf ||
+    command.handedOver ||
+    command.endedAt !== null
+  )
+    return
+  const run = SessionRunCommandBody.parse(command.body)
+  if (run.sessionId !== session.id || !run.wish.firstStart) return
+  const { repeatablePlan } = await import('../sessions/clone-start')
+  const plan = await repeatablePlan(store, session.machineId, {
+    cwd: session.cwd,
+    plan: {
+      runId: runCommandId.fresh(session.id, crypto.randomUUID()),
+      run,
+      onBehalfOf: command.onBehalfOf,
+      cwdSuffix: [],
+    },
+  })
+  return plan.sourceRepo ? plan : undefined
+}
+
 /**
  * Withdraw a queued start and any helpers waiting for its worktree. Independent
  * starts sharing this sandbox keep their ticket. A move repeats the same plans
@@ -169,11 +199,29 @@ export async function withdrawStart(
       }
     }
     if (waiting.length > group.length) return
-  } else if (target || waiting.length) {
-    return stale
-  } else if (session?.status === 'starting') {
+  } else if (session?.status === 'starting' && capacityWait.kind === 'wake') {
+    const direct = target && (await unsentFirstStart(store, session))
+    if (target && !direct) return stale
     const { cancelWaitingSessionCommands } = await import('../sessions/session-remove-command')
     await cancelWaitingSessionCommands(store, session.id)
+    if (target && direct) {
+      const stopped = await store.sessions.getSession(session.id)
+      if (!stopped) return stale
+      const failure = await restartPlannedStart(
+        store,
+        scope,
+        {
+          ...stopped,
+          startRunJson: JSON.stringify(direct),
+        },
+        target,
+        at,
+      )
+      if (failure) return failure.refused
+    }
+    if (waiting.length) return
+  } else if (target || waiting.length) {
+    return stale
   }
   // An unmade sandbox has no disk. A wake always retains the existing one.
   const desired = capacityWait.kind === 'create' ? 'deleted' : 'asleep'

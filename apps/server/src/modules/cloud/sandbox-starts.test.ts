@@ -497,6 +497,60 @@ describe('a sandbox that could not be made', () => {
     expect((await w.store.cloudMachines.get(id))?.powerDesired).toBe('deleted')
   })
 
+  it('redirects an unsent first run behind a wake and keeps the existing disk', async () => {
+    const w = await world()
+    const issueId = await w.file({})
+    const sessionId = await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+    // The code and login are already present when a first run queues a wake.
+    const { commandEndedContext } = await import('../machine-commands')
+    const { placePlanned, plannedStartOf } = await import('../sessions/clone-start')
+    await w.store.repos.addRepo(REPO, machineId, ORIGIN)
+    const writer = commandEndedContext(w.store).ledger.writes.system('sessions.lifecycle')
+    await writer.commit({
+      write: async (scope) => {
+        const row = await w.store.sessions.getSession(sessionId)
+        const plan = row && plannedStartOf(row)
+        if (!row || !plan) throw new Error('Missing start')
+        await w.store.cloudMachines.setRuntimeRef(machineId, 'rt-sleeping')
+        await w.store.cloudMachines.setCapacity(machineId, 1, {
+          kind: 'wake',
+          reason: 'limit',
+          awake: 1,
+          limit: 1,
+        })
+        await w.store.cloudMachines.observe(machineId, {
+          powerObserved: 'asleep',
+          observedAt: AT,
+          failureCode: null,
+          failureReason: null,
+        })
+        await placePlanned(w.store, scope, row, {
+          machineId,
+          plan,
+          signedIn: true,
+          waiting: { machineId },
+        })
+      },
+    })
+    expect(await w.store.machineCommands.openOfKind(machineId, 'session.run')).toHaveLength(1)
+    const { startOnTargetInstead } = await import('../sessions/handoff/move-open')
+    expect(
+      await startOnTargetInstead(w.store, {
+        sessionId,
+        targetMachineId: w.laptop,
+        asker: { requestedBy: `user:${w.alice}`, accountableMember: w.alice },
+      }),
+    ).toBe(true)
+    expect(await w.store.machineCommands.openOfKind(machineId, 'session.run')).toEqual([])
+    expect(await w.store.machineCommands.openOfKind(w.laptop, 'session.run')).toHaveLength(1)
+    expect(await w.store.cloudMachines.get(machineId)).toMatchObject({
+      runtimeRef: 'rt-sleeping',
+      powerDesired: 'asleep',
+      capacityWait: null,
+    })
+  })
+
   it.each([
     'queued',
     'failed',

@@ -270,9 +270,7 @@ export async function startOnTargetInstead(
     const row = await store.sessions.getSession(input.sessionId)
     if (!row || row.deletedAt) return false
     const queued =
-      row.status === 'starting' && row.startWaitsOn
-        ? await store.cloudMachines.get(row.machineId)
-        : undefined
+      row.status === 'starting' ? await store.cloudMachines.get(row.machineId) : undefined
     if (queued?.capacityWait) {
       if (queued.createdByUserId !== member || input.targetMachineId === row.machineId)
         return refuse('Choose another machine for your own sandbox start.')
