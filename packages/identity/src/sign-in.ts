@@ -1,5 +1,6 @@
 /** Password sign-in and sign-out (specification, sections 2.4, 7.2 and 13.4). */
 
+import { addressLimitKey } from '@podium/model/net/address'
 import type { CountedAttempt, CountedLimits, LimitKey } from './counted-limits'
 import type { Credentials } from './credentials'
 import type { Configuration, Runtime } from './runtime'
@@ -31,31 +32,6 @@ export const IDENTIFIER_SOURCE_LIMITS = {
 } as const
 export const SOURCE_LIMITS = { max: 30, lockMs: 5 * 60_000, windowMs: 5 * 60_000 } as const
 
-/**
- * The key of a source address. An IPv6 client is free to use any address in
- * its /64, so the /64 is the source; IPv4 and anything unreadable count whole.
- */
-export function sourceKeyOf(address: string): string {
-  const bare = address
-    .trim()
-    .toLowerCase()
-    .replace(/^\[|\]$/g, '')
-    .replace(/%.*$/, '')
-  if (!bare.includes(':') || bare.includes('.')) return bare.slice(0, 64)
-  const halves = bare.split('::')
-  if (halves.length > 2) return bare.slice(0, 64)
-  const head = halves[0] ? halves[0].split(':') : []
-  const tail = halves.length === 2 && halves[1] ? halves[1].split(':') : []
-  const missing = 8 - head.length - tail.length
-  if (missing < 0 || (halves.length === 1 && missing !== 0)) return bare.slice(0, 64)
-  const groups = [...head, ...Array<string>(missing).fill('0'), ...tail]
-  if (!groups.every((group) => /^[0-9a-f]{1,4}$/.test(group))) return bare.slice(0, 64)
-  return `${groups
-    .slice(0, 4)
-    .map((group) => group.replace(/^0+(?=.)/, ''))
-    .join(':')}::/64`
-}
-
 /** All three layers are read and counted in one statement each, across all processes. */
 const SIGN_IN_LIMITS = {
   'sign-in.identifier': IDENTIFIER_LIMITS,
@@ -67,10 +43,14 @@ const SIGN_IN_LIMITS = {
 const identifierSourceKeyOf = (identifier: string, source: string) =>
   identifierKeyOf(JSON.stringify([identifier, source]))
 
-export function signInBudget(limits: CountedLimits) {
+/**
+ * `hosted`: a server on fixed hosts knows every caller's address, so one without is
+ * charged to a budget all such callers share. Elsewhere it is charged to no source.
+ */
+export function signInBudget(limits: CountedLimits, options: { hosted?: boolean } = {}) {
   const keysOf = (identifier: string, source: string | null): LimitKey[] => {
     const keys: LimitKey[] = [{ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) }]
-    const sourceKey = budgetedSource(source)
+    const sourceKey = budgetedSource(source, options.hosted ?? false)
     if (sourceKey !== undefined) {
       keys.push(
         { scope: 'sign-in.identifier-source', key: identifierSourceKeyOf(identifier, sourceKey) },
@@ -92,7 +72,7 @@ export function signInBudget(limits: CountedLimits) {
     // One good sign-in buys no source-address guesses.
     succeeded: async (identifier: string, source: string | null) => {
       await limits.clear({ scope: 'sign-in.identifier', key: identifierKeyOf(identifier) })
-      const sourceKey = budgetedSource(source)
+      const sourceKey = budgetedSource(source, options.hosted ?? false)
       if (sourceKey !== undefined) {
         await limits.clear({
           scope: 'sign-in.identifier-source',
@@ -107,20 +87,18 @@ export function signInBudget(limits: CountedLimits) {
  * The source key a failure is charged to, or undefined for none. A loopback
  * source is not budgeted: behind a reverse proxy on this machine with no
  * trusted hop configured, every client arrives from loopback, and locking that
- * one source would lock everybody out.
+ * one source would lock everybody out. A self-hosted server does not know the
+ * address of a client behind an untrusted proxy; the same holds for it.
  */
-function budgetedSource(source: string | null): string | undefined {
-  if (source === null) return undefined
+function budgetedSource(source: string | null, hosted: boolean): string | undefined {
+  if (source === null && !hosted) return undefined
+  const key = addressLimitKey(source)
   const bare = source
-    .trim()
+    ?.trim()
     .toLowerCase()
     .replace(/^\[|\]$/g, '')
-  const loopback =
-    bare.startsWith('127.') ||
-    bare.startsWith('::ffff:127.') ||
-    bare === '::1' ||
-    bare === '0:0:0:0:0:0:0:1'
-  return loopback ? undefined : sourceKeyOf(source)
+  const loopback = key.startsWith('127.') || bare === '::1' || bare === '0:0:0:0:0:0:0:1'
+  return loopback ? undefined : key
 }
 
 /** A fixed-size key (128 bits of a hash), so a long typed address costs no more memory than a short one. */
@@ -145,7 +123,7 @@ export function signInOperations(
   credentials: Credentials,
   limits: CountedLimits,
 ): SignInOperations {
-  const throttle = signInBudget(limits)
+  const throttle = signInBudget(limits, { hosted: runtime.config.hosts.kind === 'fixed' })
 
   /** Who a sign-in without an email means (section 7.2), or undefined. */
   async function identifierWithoutEmail(): Promise<string | undefined> {
