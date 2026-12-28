@@ -229,7 +229,7 @@ export class MachineCommandService {
     if (effectIdOfCommand(report.id) === undefined) return
     const heads = await this.store.machineCommands.heads(machineId, this.now())
     if (report.epoch !== heads.epoch) return
-    await commandProgressed(this.store, machineId, report.id, report.stage)
+    await commandProgressed(this.store, machineId, report.id, report.stage, report.percent)
   }
 
   /**

@@ -106,7 +106,7 @@ export interface MachineCommandStore {
     opts?: { readonly nowMs?: number; readonly progressed?: boolean },
   ): boolean
   /** The step a running command is at (POD-8017): its progress value, for the server. */
-  progress(command: Pick<HeldMachineCommand, 'id' | 'epoch'>, stage: string): void
+  progress(command: Pick<HeldMachineCommand, 'id' | 'epoch'>, stage: string, percent?: number): void
   /** Note that the server asked to stop the command. The command as it is now, or `undefined`. */
   requestCancel(id: string): HeldMachineCommand | undefined
 }
@@ -288,8 +288,13 @@ export function openMachineCommandStore(
         return true
       })
     },
-    progress(command, stage) {
-      kinds.progress.set({ epoch: command.epoch, id: command.id, stage })
+    progress(command, stage, percent) {
+      kinds.progress.set({
+        epoch: command.epoch,
+        id: command.id,
+        stage,
+        ...(percent === undefined ? {} : { percent }),
+      })
     },
     requestCancel(id) {
       return reports.transaction(() => {

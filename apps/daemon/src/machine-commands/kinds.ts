@@ -40,9 +40,9 @@ export interface CommandRunContext {
    * The step the command is at now ("downloading", "installing"), a name its kind's status
    * declares in `stages` (POD-8017); at most 64 characters. It never throws and never waits.
    * Only the newest step goes to the server, at most one per 2 seconds; a call after the
-   * command ended, or with the step it is already at, does nothing.
+   * command ended, or with unchanged progress, does nothing. Only a clone reports a percent.
    */
-  progress(stage: string): void
+  progress(stage: string, percent?: number): void
 }
 
 export interface CommandFileReadOptions {

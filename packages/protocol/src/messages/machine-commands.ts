@@ -985,6 +985,8 @@ export const MachineCommandProgressReport = z.object({
   epoch: Epoch,
   id: CommandId,
   stage: z.string().min(1).max(MACHINE_COMMAND_STAGE_MAX_CHARS),
+  /** Git's percentage within this step, for a running sandbox clone. Never raw output. */
+  percent: z.number().int().min(0).max(100).optional(),
 })
 export type MachineCommandProgressReport = z.infer<typeof MachineCommandProgressReport>
 

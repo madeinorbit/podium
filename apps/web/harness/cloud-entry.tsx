@@ -74,12 +74,34 @@ const rows = cases.map(([label, observed, online, wait], n) => {
     status: n === 0 ? 'live' : 'starting',
     agentState: n === 0 ? { phase: 'working', since: createdAt } : undefined,
     startWait: wait,
+    startCloneId: wait === 'cloning' ? 'clone' : undefined,
   }
   pool.apply({
     type: 'update',
     rows: [
       { kind: 'machine', id, value: machine as never },
       { kind: 'session', id: sessionId, value: session as never },
+      ...(wait === 'cloning'
+        ? [
+            {
+              kind: 'effect' as const,
+              id: 'clone',
+              value: {
+                id: 'clone',
+                kind: 'repo.clone',
+                target: { kind: 'machine', id },
+                machineId: id,
+                input: {},
+                cancelRequested: false,
+                effect: { status: 'running', stage: 'receiving', attempts: 1 },
+                result: { percent: 64 },
+                createdAt,
+                updatedAt: createdAt,
+                revision: 1,
+              },
+            },
+          ]
+        : []),
       ...(n === 0
         ? [
             ...tasks.map((title, index) => ({
