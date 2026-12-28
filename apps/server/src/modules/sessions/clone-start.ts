@@ -50,6 +50,7 @@ import {
   MachineCommandRefusedError,
   type MachineCommandView,
 } from '../machine-commands'
+import { sandboxSetupForRun } from '../machines/sandbox-setup'
 import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import type { SourceRepo } from '../repos/ensure-on-machine'
 import { ensureDeliverCommands } from './deliver-command'
@@ -237,6 +238,9 @@ export async function placePlanned(
   if (placed.kind !== 'updated') return undefined
   if (hold) {
     await wantHeld(store, hold)
+    // Let setup travel during an existing login wait. It never holds this row:
+    // the daemon checks the latest version at hand-over with its own deadline.
+    if (row.ownerUserId) await sandboxSetupForRun(store, machineId, row.ownerUserId)
     return undefined
   }
   const refusal = await createPlannedRun(store, machineId, row.id, plan)

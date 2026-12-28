@@ -35,6 +35,7 @@ import { LoginPropagationService } from '../machines/login-propagation'
 import { heldLogin, sandboxConnected, sandboxSubscription } from '../machines/sandbox-login'
 import { defineSandboxLoginJob, RENEW_BEFORE_MS } from '../machines/sandbox-login-job'
 import { loginWaitId, SANDBOX_LOGIN, sandboxLoginKey } from '../machines/sandbox-login-refs'
+import { SANDBOX_SETUP_PREFERENCE, SETUP_REFRESH } from '../machines/sandbox-setup'
 import { REPO_CLONE_KIND } from '../repos/clone-command'
 import { startOnTargetInstead } from './handoff/move-open'
 import { sandboxSignInReported } from './login-start'
@@ -250,6 +251,11 @@ describe('a start in a sandbox', () => {
 
   it('asks for the login when its clone ended, and not before', async () => {
     const r = await rig({ repo: false })
+    await r.store.settings.applyPreferencePatch(
+      r.owner,
+      { [SANDBOX_SETUP_PREFERENCE]: true },
+      new Date().toISOString(),
+    )
     await r.put(LAPTOP, '.codex/auth.json', codexLogin(END))
     const id = await r.start()
     const [clone] = await r.store.machineCommands.openOfKind(SANDBOX, REPO_CLONE_KIND)
@@ -271,7 +277,11 @@ describe('a start in a sandbox', () => {
     })
     expect(await jobOf(r)).toBeDefined()
     expect(await runOf(r.store, id)).toBeUndefined()
-    // One chain, one row: the sandbox, the code, the login, and only then the run.
+    // A worker can collect setup during this wait. The login alone releases
+    // the row, even when no setup worker has run yet.
+    expect(
+      await r.store.database.jobs.get(r.store.workspaceId, SETUP_REFRESH.kind, r.owner),
+    ).toBeDefined()
     await r.bring()
     expect(await runOf(r.store, id)).toMatchObject({ id: firstStartRunId(id), state: 'waiting' })
     expect(await rowOf(r.store, id)).toMatchObject({
