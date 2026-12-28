@@ -12,7 +12,8 @@ worktree, as on a person's own machine. No billing yet.
 
 ## 1. The idea in one page
 
-- **A cloud sandbox is an ordinary Podium machine that belongs to one task.** It has a `machines`
+- **A cloud sandbox is an ordinary Podium machine, by default one per task.** Agents can also get
+  their own, and sub-tasks can share their parent's (3.1). It has a `machines`
   row, a daemon, a worktree and sessions. Everything that works on a machine works in it: chat,
   terminal, files, diff, desktop, moving a session, agents spawning agents.
 - **"Cloud" is a place, not a machine.** A person picks it once, in the same picker as a machine.
@@ -23,7 +24,7 @@ worktree, as on a person's own machine. No billing yet.
   command wakes it.
 - **Work is never lost.** Before a sandbox goes away its unpushed work is saved in Podium, and the
   next message brings it back in a new sandbox.
-- **It goes away with the task.** Nobody manages a list of virtual machines.
+- **It goes away when nothing uses it any more.** Nobody manages a list of virtual machines.
 - **Providers are adapters behind the control plane.** One contract, one conformance suite, one
   folder per provider.
 
@@ -32,7 +33,7 @@ worktree, as on a person's own machine. No billing yet.
 | Topic | Amp (orbs) | Capy | Podium |
 | --- | --- | --- | --- |
 | Choice | executor "New Orb" and a size | Machine menu: "Cloud machine" | "Cloud" is the first row of the machine picker |
-| Unit | one orb per thread | one VM per thread | one sandbox per task; all its sessions share the worktree |
+| Unit | one orb per thread | one VM per thread | one sandbox per task by default; per agent, or shared by an epic, when wanted |
 | While it starts | nothing until the agent runs; a setup log on failure | a terminal per startup entry | named steps with times, on the task, and the reason and Retry on failure |
 | Sleep | 5 min without agent work and 20 min without a person | about 2 min | 10 min without work and without a viewer |
 | Wake | open, message, portal | message, "Wake machine" | message, terminal, any command, Wake. Reading a chat does not wake |
@@ -47,29 +48,50 @@ sandbox starts, setup that fails without saying why, a sandbox without the perso
 
 ## 3. Decisions
 
-### 3.1 One sandbox per task
+### 3.1 Who shares a sandbox
 
-A sandbox belongs to one task and one member. The task's sessions, reviewers and helpers all run in
-it and share its worktree, exactly like a task on a machine today. A sub-task gets its own sandbox
-when it starts in the cloud. A session without a task gets a draft task, as everywhere.
+**One sandbox per task is the default, not a rule** (operator, 2026-12-28). How tightly agents are
+packed is a choice at every start:
 
-`cloud_machines` gains `issue_id` (nullable, one live sandbox per task) and `purpose`
-(`task` | `machine`). A named, long-lived cloud machine (`purpose = machine`) stays possible with the
-same rows; this epic builds no screen for it.
+| Choice | Who runs in the sandbox | Typical use |
+| --- | --- | --- |
+| `task` (default) | all agents of the task, in one worktree | an agent with its reviewers and helpers |
+| `own` | this one agent | risky or heavy work, competing attempts, clashing ports or builds |
+| `parent` | a sub-task runs in the sandbox of its parent task, in its own worktree | many small sub-tasks of one epic |
+| a named sandbox | whoever is sent there | joining one that already runs |
 
-Isolation: each sandbox is its own virtual machine with its own kernel, for one member. Use grants
-stay forbidden (cloud-machines.md 5.3).
+- **Where the choice comes from**, first answer wins: the start itself; the task; the nearest parent
+  task that sets it for its sub-tasks ("Sub-tasks run in: their own sandboxes | this sandbox"); the
+  member's default; `task`.
+- **Nothing in the rows assumes one task per sandbox.** `cloud_machines` gains `purpose`
+  (`sandbox` | `machine`) and `made_for_issue_id` (where it came from, for display only). Who uses a
+  sandbox is read from the rows that already say it: tasks and sessions with that `machine_id`.
+  There is no unique constraint on the task. A task may have agents in several sandboxes.
+- **A sandbox lives as long as anybody uses it** (3.10), and sleeps only when all of them are idle.
+- **`own` and git.** An agent in its own sandbox gets its own checkout on its own branch,
+  `<task branch>--<short agent name>`, cut from the task's branch as it is now, unpushed commits
+  included (branch transfer, POD-8071). When the agent settles or its sandbox ends, its commits are
+  brought back to the task's worktree as that branch. Podium never merges them by itself: the
+  task's agent or the person does, and both are told the branch name.
+- **One member per sandbox, always.** Another member's agent on a shared task gets a sandbox of that
+  member, by the same rules as `own`: credentials in a sandbox are readable by every agent in it.
+  `parent` and a named sandbox are refused across members with that sentence.
+- A session without a task gets a draft task, as everywhere.
+
+A named, long-lived cloud machine (`purpose = machine`) stays possible with the same rows; this epic
+builds no screen for it. Each sandbox is its own virtual machine with its own kernel.
 
 ### 3.2 Choosing the cloud
 
-A placement is a machine id or the word `cloud`. It is accepted wherever a machine is chosen:
+A placement is a machine id or the word `cloud`, with an optional sandbox choice (3.1). It is accepted wherever a machine is chosen:
 
 - the New task dialog, the start and add-agent menus, the task's agent settings, the phone app;
-- `podium issue create|start --machine cloud`, `podium agent spawn --new … --machine cloud`, and the
-  assistant tools that take a machine;
+- `podium issue create|start --machine cloud`, `podium agent spawn … --machine cloud`, both with
+  `--sandbox own|task|parent|<id>`, and the assistant tools that take a machine. A coordinating
+  agent can therefore decide per delegate;
 - a task that is not started yet stores the wish (the task's placement), so it starts there later.
 
-Optional with `cloud`: `size` (`small` 2 vCPU 4 GB, `medium` 4/8, `large` 8/16; default `medium`)
+Optional with `cloud`: `sandbox` (`task`, `own`, `parent` or a sandbox's id), `size` (`small` 2 vCPU 4 GB, `medium` 4/8, `large` 8/16; default `medium`)
 and `provider` (default: automatic). Size is offered in the picker's second line; the provider only
 in Settings and on the CLI.
 
@@ -182,8 +204,8 @@ missing.
 
 ### 3.9 Sleep and wake
 
-- The daemon judges idleness (cloud-machines.md 5.6): no session working, nothing running that an
-  agent waits for, no terminal, desktop or preview viewer. After 10 minutes (setting, 5 to 240, or
+- The daemon judges idleness (cloud-machines.md 5.6): no session of any task in it working,
+  nothing running that an agent waits for, no terminal, desktop or preview viewer. After 10 minutes (setting, 5 to 240, or
   "while the task is open") it reports, and the server puts the sandbox to sleep.
 - A new command for an asleep sandbox wakes it in the same transaction. Reading the chat, the diff
   or the files list Podium already holds does not.
@@ -192,17 +214,20 @@ missing.
 
 ### 3.10 The end of a sandbox
 
+A sandbox ends when its last user does. A user is an open task placed in it, or a session in it that
+is not ended. The first row below applies when the last one goes.
+
 | Event | What happens |
 | --- | --- |
-| Task done or closed | sleep at once; delete after 3 days |
-| Task reopened or messaged before that | wakes, nothing lost |
+| The last task or agent using it is done | sleep at once; delete after 3 days |
+| A task or agent in it is reopened or messaged before that | wakes, nothing lost |
 | 14 days asleep | delete; the task shows the date in the last 3 days |
 | "Delete sandbox" | says what is unpushed, saves it, deletes |
 | Message after deletion | a new sandbox is made, the saved work and the conversation are restored |
 | Member leaves, workspace deleted | deleted with the person's or workspace's data |
 
 **Saving work.** Before every sleep and before a delete, the daemon saves what is not on the origin:
-unpushed commits and uncommitted changes, as a git bundle in the workspace's file storage (the
+unpushed commits and uncommitted changes of every worktree in it, one save per branch, as a git bundle in the workspace's file storage (the
 branch-transfer mechanism of POD-8071). A delete waits for a saved or clean state; if the sandbox is
 lost, the save of its last sleep is used. The transcript is already in Podium.
 
@@ -222,12 +247,17 @@ awake)", with "Put one to sleep". The control plane's quotas are the safety net.
 ## 4. What the person sees
 
 - **Picker:** `Cloud · own sandbox` first, with a cloud mark; then the machines. The pill reads
-  "Cloud". The second line offers the size.
+  "Cloud". The second line offers the size and, only
+  where there is a real choice, the sandbox: "This task's sandbox · Its own" when adding an agent,
+  "Its own · Shared with <parent task>" for a sub-task. A task with sub-tasks has the setting
+  "Sub-tasks run in".
 - **Task while it starts:** the steps of 3.3 in one quiet line under the title, with elapsed time.
   The first prompt is already in the chat. The composer works.
 - **Failure:** the step that failed, one sentence why, Retry, and "Run on a machine instead".
-- **Sandbox chip** on the task and its sessions: Cloud, with Running, Asleep, Starting or Failed. Its
-  menu: Open terminal, Put to sleep or Wake, Size, Move to a machine…, Delete sandbox.
+- **Sandbox chip** on the task and its sessions: Cloud, with Running, Asleep, Starting or Failed. When
+  more than one task or agent shares it, the chip says so ("Shared by 4") and lists them. Its menu:
+  Open terminal, Put to sleep or Wake, Size, Move to a machine…, Delete sandbox (names every task
+  and agent that would lose it).
 - **Machines settings** do not list task sandboxes among the machines. Settings → Cloud shows them
   in one table (task, state, size, provider, last used), the default size, the sleep time, git
   connections, and for admins the provider order.
@@ -239,7 +269,7 @@ Words: "Cloud" for the place, "sandbox" for the thing. Never "runtime", "VM" or 
 
 As cloud-machines.md section 9, plus:
 
-- `POST /v1/cloud-machines` body: `purpose: 'task' | 'machine'`, `provider?: string`,
+- `POST /v1/cloud-machines` body: `purpose: 'sandbox' | 'machine'`, `provider?: string`,
   `labels: { issue?: string }`.
 - `Runtime` gains `provider: string` and `imageVersion: string | null`.
 - `GET /v1/capabilities` gains `providers: { id, name, sizes, available, reason? }[]` and
@@ -278,7 +308,7 @@ merged copy; other repositories use it through its API or SDK and do not copy it
 
 ## 9. What changes in cloud-machines.md
 
-- 4.1: "Not per session" stands, but the unit is now one task, not one member.
+- 4.1: "Not per session" stands, is replaced: the unit is a choice (3.1), one task by default; still never shared by two members.
 - 4.5 and appendix C: enrollment is driven through the provider's exec for our own hosts too.
 - 4.8 and 5.2: two more git sources after the GitHub App.
 - 4.9: login copies do run for sandboxes of the same member (operator, 2026-12-28).
