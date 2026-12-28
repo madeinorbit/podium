@@ -1,0 +1,162 @@
+/**
+ * The queue is the create and wake jobs themselves (cloud-sandboxes.md 3.12).
+ * Every new request takes a ticket under the workspace lock. A job holding a
+ * ticket does not count as awake until admission commits, before the HTTP call.
+ * Replaying an admitted job keeps its reservation and provider idempotency key.
+ */
+import type { CloudCapacityWait, MachineId, UserId } from '@podium/model'
+import type { CloudRuntimeProvider } from '../../cloud-runtime'
+import type { WorkspaceLimits } from '../../plugins'
+import type { SessionStore } from '../../store'
+import type { CloudMachineRow } from '../../store/cloud-machines'
+import { scheduleCloudMachineJob } from './jobs-refs'
+
+type Start = CloudCapacityWait['kind']
+type Limits = WorkspaceLimits['cloudMachines']
+type Place = Awaited<ReturnType<SessionStore['cloudMachines']['places']>>[number]
+
+// Plan changes and a host gaining room have no callback. A normal job due
+// time keeps the wait alive indefinitely without spending the failure budget.
+export const CAPACITY_CHECK_MS = 30_000
+
+export async function queueStart(
+  store: SessionStore,
+  kind: Start,
+  id: MachineId,
+  generation: number,
+) {
+  await store.cloudMachines.setCapacity(id, generation, { kind, reason: 'pending' })
+  await scheduleCloudMachineJob(store, kind, id, generation)
+}
+
+/** A terminal capacity answer needs a fresh key, but keeps the original ticket.
+ * A failed create's runtime will be discarded by create, a wake keeps its disk. */
+export async function waitForProvider(
+  store: SessionStore,
+  row: CloudMachineRow,
+  kind: Start,
+  at: string,
+) {
+  const id = row.machineId
+  const generation = await store.cloudMachines.setDesired(id, 'awake', row.generation)
+  if (generation === undefined) return
+  await store.cloudMachines.observe(id, {
+    powerObserved: kind === 'create' ? 'provisioning' : 'asleep',
+    observedAt: at,
+    failureCode: null,
+    failureReason: null,
+  })
+  await store.cloudMachines.setCapacity(
+    id,
+    generation,
+    { kind, reason: 'provider' },
+    row.startOrder,
+  )
+  await scheduleCloudMachineJob(store, kind, id, generation, undefined, undefined, CAPACITY_CHECK_MS)
+}
+
+/** A provider that explicitly reports no room need not create and discard
+ * another runtime every check. An absent offer leaves placement to the API. */
+export async function providerFull(provider: CloudRuntimeProvider, row: CloudMachineRow) {
+  if (row.capacityWait?.reason !== 'provider') return false
+  const requested = row.capacityWait.kind === 'wake' ? row.provider : row.requestedProvider
+  const { providers } = await provider.capabilities()
+  const matching = providers.filter(
+    (p) => (!requested || p.id === requested) && p.sizes.includes(row.size),
+  )
+  return matching.length > 0 && !matching.some((p) => p.available)
+}
+
+interface Member {
+  awake: number
+  last: number
+  first?: Place
+}
+
+/** FIFO within a member, then prefer members holding fewer places and those
+ * served less recently. A member at their own limit cannot block another.
+ * Keep charging a stop until it actually finishes. */
+function queue(places: Place[], limits?: Limits, checking?: MachineId) {
+  const members = new Map<UserId, Member>()
+  let awake = 0
+  for (const place of places) {
+    const owner = place.createdByUserId
+    const member: Member = members.get(owner) ?? { awake: 0, last: 0 }
+    members.set(owner, member)
+    if (place.capacityWait) {
+      if (!member.first || (place.startOrder ?? 0) < (member.first.startOrder ?? 0))
+        member.first = place
+      continue
+    }
+    member.last = Math.max(member.last, place.startOrder ?? 0)
+    if (
+      place.powerObserved === 'failed' ||
+      (place.powerObserved === 'asleep' && place.powerDesired !== 'awake')
+    )
+      continue
+    member.awake++
+    awake++
+  }
+  const eligible = [...members.values()].filter(
+    ({ first, awake }) =>
+      first &&
+      (!limits || awake < limits.awakePerMember) &&
+      (first.machineId === checking || first.capacityWait?.reason !== 'provider'),
+  )
+  eligible.sort(
+    (a, b) =>
+      a.awake - b.awake ||
+      a.last - b.last ||
+      (a.first?.startOrder ?? 0) - (b.first?.startOrder ?? 0),
+  )
+  return { members, awake, next: eligible[0]?.first }
+}
+
+async function expedite(store: SessionStore, next?: Place) {
+  if (next?.capacityWait)
+    await scheduleCloudMachineJob(store, next.capacityWait.kind, next.machineId, next.generation)
+}
+
+/** A place was freed. Do not wait for the next plan check. */
+export async function advanceQueue(store: SessionStore) {
+  await expedite(store, queue(await store.cloudMachines.places()).next)
+}
+
+/** The caller holds the workspace lock and checked the generation. */
+export async function admitStart(
+  store: SessionStore,
+  row: CloudMachineRow,
+  kind: Start,
+  limits: Limits,
+  full: boolean,
+  at: string,
+): Promise<boolean> {
+  const { machineId, generation, capacityWait: before } = row
+  if (!before) return true
+  const { members, awake, next } = queue(await store.cloudMachines.places(), limits, machineId)
+  const member = members.get(row.createdByUserId)?.awake ?? 0
+  let wait: CloudCapacityWait | undefined
+  if (full) wait = { kind, reason: 'provider' }
+  else if (limits && awake >= limits.awakePerWorkspace)
+    wait = { kind, reason: 'limit', awake, limit: limits.awakePerWorkspace }
+  else if (limits && member >= limits.awakePerMember)
+    wait = { kind, reason: 'limit', awake: member, limit: limits.awakePerMember }
+  else if (next?.machineId !== machineId) {
+    wait = { kind, reason: 'turn' }
+    await expedite(store, next)
+  }
+  if (wait) {
+    if (wait.reason !== before.reason || wait.awake !== before.awake || wait.limit !== before.limit)
+      await store.cloudMachines.setCapacity(machineId, generation, wait, row.startOrder)
+    return false
+  }
+  await store.cloudMachines.setCapacity(machineId, generation, null, row.startOrder)
+  // Operation timeouts start here. Time in the queue is unbounded.
+  await store.cloudMachines.observe(machineId, {
+    powerObserved: kind === 'create' ? 'provisioning' : 'waking',
+    observedAt: at,
+    failureCode: null,
+    failureReason: null,
+  })
+  return true
+}

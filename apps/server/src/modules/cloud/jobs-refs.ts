@@ -66,11 +66,13 @@ export async function scheduleCloudMachineJob(
   generation: number,
   idle?: CloudMachineJobPayload['idle'],
   byItself?: true,
+  delayMs = 0,
 ): Promise<void> {
   await scheduleJob(store.database, CLOUD_MACHINE_JOBS[kind], {
     workspaceId: store.workspaceId,
     key: machineId,
     payload: { generation, idle, byItself },
+    due: { delayMs },
   })
 }
 

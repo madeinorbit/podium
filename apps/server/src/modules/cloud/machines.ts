@@ -44,6 +44,7 @@ import { nudgeMachine } from '../machine-nudges'
 import { defineMachineSetting, MACHINE_SETTINGS_NUDGE } from '../machine-settings'
 import { type MachineLimit, requireMachineRoom } from '../machines/machine-limit'
 import { setupSandboxCreated } from '../machines/sandbox-setup'
+import { queueStart } from './capacity'
 import {
   type CloudLifecycleKind,
   scheduleCloudMachineJob,
@@ -247,7 +248,7 @@ export class CloudMachineService {
       createdByUserId: owner,
       createdAt: new Date(this.deps.now()).toISOString(),
     })
-    await scheduleCloudMachineJob(store, 'create', machineId, 1)
+    await queueStart(store, 'create', machineId, 1)
     await scheduleCloudReconcile(store)
   }
 
@@ -298,7 +299,7 @@ export class CloudMachineService {
       failureCode: null,
       failureReason: null,
     })
-    await scheduleCloudMachineJob(store, 'create', machineId, generation)
+    await queueStart(store, 'create', machineId, generation)
     await restartSandboxStarts(store, machineId, writer, now)
     return { machineId, generation }
   }
@@ -333,7 +334,7 @@ export class CloudMachineService {
       throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)
     }
     if (desired === 'awake') {
-      const refusal = await wakeRefusal(store, row, plan.cloudLimits)
+      const refusal = wakeRefusal(row, plan.cloudLimits)
       if (refusal) throw new CloudMachineRefusal('conflict', refusal)
       return { machineId, generation: await wantAwake(store, row) }
     }

@@ -22,7 +22,7 @@ import { nudgeMachine } from '../machine-nudges'
 import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
-import { scheduleCloudMachineJob } from './jobs-refs'
+import { advanceQueue, queueStart, waitForProvider } from './capacity'
 import { wakeOnUse } from './power'
 import { orderProjectResumes } from './project-hooks'
 import { newSandboxFailed, sandboxGone } from './return'
@@ -139,6 +139,16 @@ export async function observeCloudMachine(
     observation === seen
   )
     await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+  if (
+    row.powerDesired === 'awake' &&
+    observation.failureCode === 'no-capacity' &&
+    (row.operationKind === 'create' || row.operationKind === 'wake')
+  ) {
+    await waitForProvider(store, row, row.operationKind, observation.observedAt)
+    return true
+  }
+  if (row.capacityWait && observation.powerObserved === 'failed')
+    await store.cloudMachines.setCapacity(row.machineId, row.generation, null, row.startOrder)
   const changed = changes(row, observation)
   if (changed) await store.cloudMachines.observe(row.machineId, observation)
   if (
@@ -149,7 +159,7 @@ export async function observeCloudMachine(
     // A write arrived past the point of no return. Release its wake now,
     // including when reconcile found the end after a lost callback.
     await store.cloudMachines.setOperation(row.machineId, row.generation, null)
-    await scheduleCloudMachineJob(store, 'wake', row.machineId, row.generation)
+    await queueStart(store, 'wake', row.machineId, row.generation)
   }
   if (
     row.powerObserved === 'awake' &&
@@ -186,6 +196,8 @@ export async function observeCloudMachine(
       await sandboxGone(store, row.machineId, Date.parse(observation.observedAt))
     }
   }
+  if (changed && ['asleep', 'failed', 'deleted'].includes(observation.powerObserved))
+    await advanceQueue(store)
   return changed
 }
 

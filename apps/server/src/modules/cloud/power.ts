@@ -9,6 +9,7 @@ import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
+import { queueStart } from './capacity'
 import { scheduleCloudMachineJob } from './jobs-refs'
 
 export function stopping(row: CloudMachineRow): boolean {
@@ -20,27 +21,19 @@ export function stopping(row: CloudMachineRow): boolean {
   )
 }
 
-export async function wakeRefusal(
-  store: SessionStore,
-  row: CloudMachineRow,
-  limits: WorkspaceLimits['cloudMachines'] | null,
-) {
-  if (limits === undefined) return
-  if (!limits || !limits.sizes.includes(row.size))
+export function wakeRefusal(row: CloudMachineRow, limits: WorkspaceLimits['cloudMachines'] | null) {
+  if (limits !== undefined && (!limits || !limits.sizes.includes(row.size)))
     return 'This plan does not allow this sandbox size.'
-  const awake = await store.cloudMachines.otherAwake(row.machineId, row.createdByUserId)
-  if (
-    awake &&
-    (awake.workspace >= limits.awakePerWorkspace || awake.member >= limits.awakePerMember)
-  )
-    return 'All sandbox places are in use. Put another sandbox to sleep and try again.'
 }
 
 export async function wantAwake(store: SessionStore, row: CloudMachineRow): Promise<number> {
   const { machineId } = row
   if (
     row.powerDesired === 'awake' &&
-    (stopping(row) || row.powerObserved === 'waking' || row.powerObserved === 'asleep')
+    (row.capacityWait ||
+      stopping(row) ||
+      row.powerObserved === 'waking' ||
+      row.powerObserved === 'asleep')
   )
     return row.generation
   const generation = await store.cloudMachines.setDesired(
@@ -50,7 +43,8 @@ export async function wantAwake(store: SessionStore, row: CloudMachineRow): Prom
     stopping(row) ? row : undefined,
   )
   if (generation === undefined) throw new Error('Cloud machine generation moved during wake')
-  await scheduleCloudMachineJob(store, 'wake', machineId, generation)
+  // A committed stop releases the wake when the provider confirms sleep.
+  if (!stopping(row)) await queueStart(store, 'wake', machineId, generation)
   return generation
 }
 
