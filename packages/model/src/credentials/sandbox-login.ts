@@ -4,6 +4,7 @@
  * harness adapter's declaration, served to clients as its descriptor's `sandboxLogin`.
  */
 
+import { LOGIN_OPTIONAL_HARNESS_KINDS } from '../entities/agent'
 import type { CredentialView } from '../entities/credential'
 import type { Inventory } from '../entities/machine'
 import { CREDENTIAL_TYPES, isCredentialTypeId } from './types'
@@ -127,10 +128,10 @@ export function sandboxLoginStatus(
       return choose
   }
   if (accounts.size) return machineLogin([...accounts.values()].some(Boolean), description)
-  if (agent.kind === 'opencode')
+  if (LOGIN_OPTIONAL_HARNESS_KINDS.some((kind) => kind === agent.kind))
     return {
       label: 'Ready',
-      description: 'OpenCode can start without a login. Choose a key to use a paid model.',
+      description: `${agent.label} can start without a login. Choose a key to use a paid model.`,
     }
   if (!selected && choices.some((c) => usable(c) && vault(c))) return choose
   return {

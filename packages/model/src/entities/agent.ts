@@ -216,6 +216,9 @@ export const PORTABLE_CREDENTIAL_HARNESS_KINDS = [
   'opencode',
 ] as const
 
+/** Harnesses that answer without any login, on a free model of their own. */
+export const LOGIN_OPTIONAL_HARNESS_KINDS: readonly AgentKind[] = ['opencode']
+
 /**
  * Harnesses offered by the "which harness starts a generic new agent"
  * preference (runtime settings.ts `AgentChoice`: `'auto'` plus these). `pi`

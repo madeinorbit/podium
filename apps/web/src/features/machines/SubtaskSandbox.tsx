@@ -7,7 +7,7 @@ import type { Trpc } from '@/app/trpc'
 import { useCloudPicker } from './cloud-place'
 import { type SubtaskPlace, SubtaskSandboxField } from './SubtaskSandboxField'
 
-export const SubtaskSandbox = observer(function SubtaskSandbox({
+export const SubtaskSandboxChoice = observer(function SubtaskSandboxChoice({
   issue,
   disabled,
 }: {
