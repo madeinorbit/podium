@@ -13,7 +13,10 @@ import { TURN_CLOSE_RULE } from '../messages/render'
 import { anchorSeq, transcriptAnchor } from '../sessions/transcript-read'
 import {
   agentTextSchema,
+  NULLABLE_COUNT,
   NULLABLE_TEXT,
+  OFFSET_ARGUMENT,
+  pageOf,
   READ_ONLY,
   RESULT_TEXT_MAX,
   readTaskResults,
@@ -27,7 +30,7 @@ import type { AssistantTool, AssistantToolContext } from './tools'
 
 const DEFAULT_LIMIT = 20
 const MAX_LIMIT = 50
-/** One message shows at most this much; the rest is in Podium. */
+/** One message shows at most this much in a page; `message` reads all of it. */
 export const MESSAGE_TEXT_MAX = 8_000
 /** Items one store read takes, and reads one call takes: a page may lie behind many tool calls. */
 const ITEMS_PER_READ = 200
@@ -47,6 +50,8 @@ interface TaskSession {
 type Said =
   | {
       readonly from: 'person' | 'agent' | 'other'
+      /** The item's place in the conversation, for `message`. */
+      readonly id: string
       readonly at: string | null
       readonly cut: boolean
       readonly agentText: { readonly text: string; readonly sender?: string }
@@ -60,15 +65,15 @@ type Said =
 /** Mail Podium typed to the agent, for another agent or itself: `renderEnvelope`'s frame. */
 const FRAME = /^\[podium message (\S+) · from (.+?) · to .+?\]\n([\s\S]*?)(?:\n?\[end podium message \1\])?\s*$/
 
-function messageOf(item: TranscriptItem, shown: ShownText): Said | undefined {
+type Message = Exclude<Said, { from: 'tools' }>
+
+/** The item as a message with all of its text; undefined when nobody said it. */
+function messageOf(item: TranscriptItem, shown: ShownText): Message | undefined {
   if (item.role !== 'user' && item.role !== 'assistant') return undefined
   if (item.queued || item.dropped) return undefined
   const words = item.event === 'interrupt' ? '(stopped the agent)' : item.text.trim()
   if (words === '') return undefined
   const frame = item.role === 'user' ? FRAME.exec(words) : null
-  // Masked before it is cut, so a cut never leaves half a secret unknown.
-  const whole = shown(frame ? (frame[3] ?? '').replace(TURN_CLOSE_RULE, '').trim() : words)
-  const cut = whole.length > MESSAGE_TEXT_MAX
   return {
     // A generated entry (a command's output, a notice) is no person's.
     from:
@@ -77,13 +82,22 @@ function messageOf(item: TranscriptItem, shown: ShownText): Said | undefined {
         : frame || (item.promptEntry === false && item.event !== 'interrupt')
           ? 'other'
           : 'person',
+    id: transcriptAnchor(item.seq ?? 0),
     at: item.ts ?? null,
-    cut,
+    cut: false,
     agentText: {
-      text: cut ? `${whole.slice(0, MESSAGE_TEXT_MAX)}…` : whole,
+      text: shown(frame ? (frame[3] ?? '').replace(TURN_CLOSE_RULE, '').trim() : words),
       ...(frame?.[2] ? { sender: shown(frame[2]) } : {}),
     },
   }
+}
+
+/** Cut to a page's share. It was masked whole, so a cut never leaves half a secret unknown. */
+function shortened(message: Message): Message {
+  const { text } = message.agentText
+  if (text.length <= MESSAGE_TEXT_MAX) return message
+  const cut = pageOf(text, 0, MESSAGE_TEXT_MAX).text
+  return { ...message, cut: true, agentText: { ...message.agentText, text: cut } }
 }
 
 const activity = (session: TaskSession): string => session.lastActiveAt ?? session.createdAt ?? ''
@@ -122,8 +136,9 @@ async function readPage(
         const name = shown(item.toolName).slice(0, 80)
         tools[name] = (tools[name] ?? 0) + 1
       }
-      const message = messageOf(item, shown)
-      if (message && message.from !== 'tools') {
+      const said = messageOf(item, shown)
+      const message = said && shortened(said)
+      if (message) {
         const size = message.agentText.text.length
         if (messages > 0 && (messages >= limit || chars + size > RESULT_TEXT_MAX)) {
           endRun()
@@ -144,6 +159,30 @@ async function readPage(
   }
   endRun()
   return { said: newestFirst.reverse(), older: anchor ?? null }
+}
+
+/** One message by its id, all of it in pages. */
+async function readMessage(
+  ctx: AssistantToolContext,
+  sessionId: SessionId,
+  id: string,
+  offset: number,
+): Promise<{ message: Message; nextOffset: number | null } | undefined> {
+  const seq = anchorSeq(id)
+  if (seq === undefined) return undefined
+  const page = await ctx.services.transcripts.read(
+    { sessionId, direction: 'before', limit: 1, anchor: transcriptAnchor(seq + 1) },
+    { kind: 'user', id: ctx.principal.onBehalfOf },
+    { positions: true },
+  )
+  const item = page.items.find((each) => each.seq === seq)
+  const message = item && messageOf(item, await shownText(ctx))
+  if (!message) return undefined
+  const { text, nextOffset } = pageOf(message.agentText.text, offset)
+  return {
+    message: { ...message, cut: nextOffset !== null, agentText: { ...message.agentText, text } },
+    nextOffset,
+  }
 }
 
 export const READ_MESSAGES_TOOL: AssistantTool = {
@@ -167,6 +206,17 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
         minLength: 1,
         maxLength: 200,
         description: 'For the next older page: the "older" value of the answer before.',
+      },
+      message: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description:
+          'Read one message in full, for one marked "cut": its id. Pass the same "conversation" with it.',
+      },
+      offset: {
+        ...OFFSET_ARGUMENT,
+        description: 'With "message": the nextOffset of the answer before, for a very long one.',
       },
       limit: {
         type: 'integer',
@@ -197,13 +247,18 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
               description:
                 'person: sent to the agent by the person, or by an assistant for them. agent: the agent\'s words. other: sent to the agent by another agent or by Podium. tools: tool calls made at this point.',
             },
+            id: { type: 'string', description: 'The message, to read it in full.' },
             at: NULLABLE_TEXT,
-            cut: { type: 'boolean', description: 'The message is longer; Podium shows all of it.' },
+            cut: { type: 'boolean', description: 'There is more: read it with "message".' },
             calls: { type: 'integer', description: 'For tools: how many calls.' },
             agentText: agentTextSchema('The words, or for tools the count of each tool.'),
           },
           required: ['from', 'agentText'],
         },
+      },
+      nextOffset: {
+        ...NULLABLE_COUNT,
+        description: 'With "message": pass as "offset" for more of it; null: the end.',
       },
       older: { ...NULLABLE_TEXT, description: 'Pass as "before" for older messages; null: none.' },
       conversations: {
@@ -241,15 +296,26 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
     const linkOf = (id: SessionId): string =>
       formatPodiumLink(ctx.origin, { kind: 'session', session: id })
     const limit = typeof args.limit === 'number' ? args.limit : DEFAULT_LIMIT
-    const page = session
-      ? await readPage(ctx, session.sessionId, before, limit)
-      : { said: [], older: null }
+    const one = typeof args.message === 'string' ? args.message : undefined
+    const offset = typeof args.offset === 'number' ? args.offset : 0
+    const full =
+      session && one !== undefined
+        ? await readMessage(ctx, session.sessionId, one, offset)
+        : undefined
+    if (one !== undefined && !full)
+      throw new ToolRefusal(`this conversation has no message ${literal(one)}`)
+    const page: { said: Said[]; older: string | null } = full
+      ? { said: [full.message], older: null }
+      : session
+        ? await readPage(ctx, session.sessionId, before, limit)
+        : { said: [], older: null }
     const shown = await shownText(ctx)
     const structured = {
       task: report.displayRef,
       url: session ? linkOf(session.sessionId) : issueUrl(ctx, report.displayRef),
       conversation: session?.sessionId ?? null,
       messages: page.said,
+      ...(full ? { nextOffset: full.nextOffset } : {}),
       older: page.older,
       conversations: sessions.slice(0, CONVERSATIONS_MAX).map((each) => ({
         id: each.sessionId,
@@ -272,6 +338,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
     const count = page.said.filter((each) => each.from !== 'tools').length
     const words = [
       `${report.displayRef}: ${count} message${count === 1 ? '' : 's'}, oldest first.`,
+      ...(full?.nextOffset ? [`More of this message: offset=${full.nextOffset}`] : []),
       ...(page.older ? [`Older ones: before=${literal(page.older)}`] : []),
       ...(sessions.length > 1
         ? [`${sessions.length} conversations on this task; this is ${session.sessionId}.`]
