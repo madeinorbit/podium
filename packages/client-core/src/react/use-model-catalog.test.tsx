@@ -23,8 +23,8 @@ vi.mock('./provider', async () => {
 const { useModelCatalogState } = await import('./use-model-catalog')
 const machineId = asMachineId('machine')
 const otherId = asMachineId('other')
-function Probe({ id = machineId }: { id?: typeof machineId }) {
-  const state = useModelCatalogState(id)
+function Probe({ id = machineId, cloud }: { id?: typeof machineId; cloud?: boolean }) {
+  const state = useModelCatalogState(id, cloud ? 'codex' : undefined)
   return (
     <div>
       <span>{state.status}</span>
@@ -47,12 +47,13 @@ function replica() {
   return {
     api,
     listeners,
-    publish(id: typeof machineId, snapshot?: MachineModelCatalog) {
+    publish(id: typeof machineId, snapshot?: MachineModelCatalog, use = 'granted') {
       cursor = 1
       rows = [
         ...rows.filter((row) => row.machineId !== id),
         {
           userId: asUserId('person'),
+          use,
           machineId: id,
           hostsServer: id === machineId,
           ...(snapshot ? { machineModels: snapshot } : {}),
@@ -73,6 +74,17 @@ describe('saved model lists in the client store', () => {
   afterEach(() => {
     cleanup()
     vi.useRealTimers()
+  })
+
+  it('uses the newest granted report for a cloud agent before its sandbox exists', () => {
+    const f = replica()
+    activeReplica = f.api
+    f.publish(machineId, saved(machineId, 'Old'))
+    f.publish(otherId, { ...saved(otherId, 'New'), fetchedAt: 2 })
+    render(<Probe cloud />)
+    expect(screen.getByText('New')).toBeTruthy()
+    act(() => f.publish(otherId, { ...saved(otherId, 'Denied'), fetchedAt: 3 }, 'denied'))
+    expect(screen.getByText('Old')).toBeTruthy()
   })
 
   it('updates mounted pickers when a model report reaches sync, with no request or timer', async () => {

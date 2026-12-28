@@ -180,7 +180,7 @@ function MissionAgentMenuContent({
             const kind = issueDefaultAgentKind(option.value || defaultAgent)
             return (
               <CapabilityAgentItem
-                key={kind}
+                key={option.value || 'default'}
                 icon={option.icon}
                 label={`Add ${option.label}`}
                 status={cloud.status(kind)}

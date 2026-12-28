@@ -679,6 +679,9 @@ export const IssueContextMenu = observer(function IssueContextMenu({
     return (
       <Fragment key={entry.kind === 'action' ? entry.id : entry.id}>
         {divider}
+        {entry.kind === 'action' && entry.id === 'start' && (
+          <CloudStartMenu data={menuData} close={onClose} onCloudOpenChange={setCloudOpen} start />
+        )}
         {entry.kind === 'submenu' ? (
           subTrigger(entry)
         ) : (
@@ -767,57 +770,11 @@ function IssueAgentSubmenu({
   onOpenSetup: () => void
   onCloudOpenChange: (open: boolean) => void
 }): JSX.Element {
-  const cloud = useCloudPicker()
   const fleet = useAgentFleet(data.first)
   const options = entry.options({ ...data, agentMachines: fleet.machines })
   return (
     <>
-      {cloud.visible && (
-        <DropdownMenu modal={false} onOpenChange={onCloudOpenChange}>
-          <DropdownMenuTrigger
-            role="menuitem"
-            disabled={!cloud.enabled}
-            className={cloud.enabled ? MENU_ITEM : MENU_ITEM_DISABLED}
-          >
-            <Cloud size={14} aria-hidden="true" />
-            Cloud
-            {cloud.reason ? (
-              <span className={MENU_HINT}>{cloud.reason}</span>
-            ) : (
-              <ChevronRight className="ml-auto" size={12} aria-hidden="true" />
-            )}
-          </DropdownMenuTrigger>
-          <DropdownMenuContent side="right" className="w-60">
-            <CloudChoices
-              picker={cloud}
-              adding={!isIssueStartable(data.first)}
-              parentId={data.first.parentId}
-              expanded
-              agents={issueAgentOptions(data.first.defaultAgent).map((option) => {
-                const kind = issueDefaultAgentKind(
-                  option.value || data.first.defaultAgent,
-                  data.codingHarness,
-                )
-                return (
-                  <CapabilityAgentItem
-                    key={kind}
-                    icon={option.icon}
-                    status={cloud.status(kind)}
-                    label={option.label}
-                    onSelect={() => {
-                      cloud.select(cloud.place)
-                      onOpenSetup()
-                      void cloud
-                        .start?.(data.first.id, kind, cloud.place)
-                        .catch((error) => toast.error(String(error)))
-                    }}
-                  />
-                )
-              })}
-            />
-          </DropdownMenuContent>
-        </DropdownMenu>
-      )}
+      <CloudStartMenu data={data} close={onOpenSetup} onCloudOpenChange={onCloudOpenChange} />
       {options.map((option) => (
         <button
           data-pressable
@@ -842,6 +799,71 @@ function IssueAgentSubmenu({
         onOpen={onOpenSetup}
         onStart={(harness) => onSelect(harness)}
       />
+    </>
+  )
+}
+
+function CloudStartMenu({
+  data,
+  close,
+  onCloudOpenChange,
+  start,
+}: {
+  data: IssueMenuData
+  close: () => void
+  onCloudOpenChange: (open: boolean) => void
+  start?: boolean
+}) {
+  const cloud = useCloudPicker()
+  return (
+    <>
+      {' '}
+      {cloud.visible && (
+        <DropdownMenu modal={false} onOpenChange={onCloudOpenChange}>
+          <DropdownMenuTrigger
+            role="menuitem"
+            disabled={!cloud.enabled}
+            className={cloud.enabled ? MENU_ITEM : MENU_ITEM_DISABLED}
+          >
+            <Cloud size={14} aria-hidden="true" />
+            {start ? 'Start in Cloud' : 'Cloud'}
+            {cloud.reason ? (
+              <span className={MENU_HINT}>{cloud.reason}</span>
+            ) : (
+              <ChevronRight className="ml-auto" size={12} aria-hidden="true" />
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" className="w-60">
+            <CloudChoices
+              picker={cloud}
+              adding={!isIssueStartable(data.first)}
+              parentId={data.first.parentId}
+              expanded
+              agents={issueAgentOptions(data.first.defaultAgent).map((option) => {
+                const kind = issueDefaultAgentKind(
+                  option.value || data.first.defaultAgent,
+                  data.codingHarness,
+                )
+                return (
+                  <CapabilityAgentItem
+                    key={option.value || 'default'}
+                    icon={option.icon}
+                    status={cloud.status(kind)}
+                    label={option.label}
+                    onSelect={() => {
+                      cloud.select(cloud.place)
+                      close()
+                      void cloud
+                        .start?.(data.first.id, kind, cloud.place)
+                        .catch((error) => toast.error(String(error)))
+                    }}
+                  />
+                )
+              })}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </>
   )
 }

@@ -1,0 +1,73 @@
+import '@podium/client-graph/synced-models'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { MobxPool } from '@podium/client-graph/pool'
+import { autorun } from 'mobx'
+import { expect, it } from 'vitest'
+import { sandboxes } from './sandbox-view'
+
+it('tracks tasks and agents independently through a move and a closure', () => {
+  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+  const box = (id: string, owned = true) => ({
+    kind: 'machine' as const,
+    id,
+    value: {
+      id,
+      name: id,
+      owned,
+      use: 'granted',
+      sandbox: true,
+      cloud: { purpose: 'sandbox', powerDesired: 'awake', madeForIssueId: 'task' },
+    } as never,
+  })
+  const task = (id: string) => ({
+    kind: 'issue' as const,
+    id,
+    value: { id, title: id, stage: 'in_progress', machineId: 'primary' } as never,
+  })
+  const agent = (sessionId: string, machineId: string, status = 'live') => ({
+    kind: 'session' as const,
+    id: sessionId,
+    value: {
+      sessionId,
+      issueId: 'task',
+      machineId,
+      status,
+      agentKind: 'codex',
+      name: sessionId,
+    } as never,
+  })
+  pool.apply({
+    type: 'update',
+    rows: [
+      box('primary'),
+      box('separate'),
+      box('another-member', false),
+      task('task'),
+      task('child'),
+      agent('worker', 'primary'),
+      agent('reviewer', 'separate'),
+    ],
+  })
+  const view = sandboxes(pool)
+  const primary = view.at('primary')
+  const own = view.at('separate')
+  expect(view.named.map((m) => m.id)).toEqual(['primary', 'separate'])
+  expect(primary?.tasks.map((t) => t.id)).toEqual(['task', 'child'])
+  expect(primary?.agents.map((a) => a.sessionId)).toEqual(['worker'])
+  expect(own?.agents.map((a) => a.sessionId)).toEqual(['reviewer'])
+  const seen: number[][] = []
+  const stop = autorun(() => {
+    seen.push([primary?.count ?? 0, own?.count ?? 0])
+  })
+  try {
+    pool.apply({ type: 'update', rows: [agent('reviewer', 'primary')] })
+    pool.apply({ type: 'update', rows: [agent('worker', 'primary', 'exited')] })
+    expect(seen).toEqual([
+      [3, 1],
+      [4, 0],
+      [3, 0],
+    ])
+  } finally {
+    stop()
+  }
+})
