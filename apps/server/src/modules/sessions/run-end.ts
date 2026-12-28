@@ -16,7 +16,8 @@
  * - A RESUME that succeeded: the process's folder as `cwd`, `WHERE machine_id = <the command's
  *   machine>`. One that failed before the daemon held it, with no newer run: the status it had
  *   before the hand-over (`hibernated` or `exited`), `WHERE status = 'starting'`. A RESTART that
- *   did not succeed: `live` (nothing was touched) or `hibernated` (the old process stopped).
+ *   did not succeed: `live` (nothing was touched, and the observer generation taken for the new
+ *   process goes back, POD-9264) or `hibernated` (the old process stopped).
  * - The desired state's revision this run served is acknowledged (`observed_revision`, and the
  *   failure when the row is not running), `WHERE revision = <that revision>`.
  * - An issue's planned worktree (`wish.issueWorktree`, a resume's `setup.issueWorktree`): the
@@ -344,6 +345,11 @@ async function writeEnd(
       ...(end.status !== undefined ? { status: 'starting' as const } : {}),
     })
     if (written.kind === 'updated') status = written.row.status
+    const taken = body.setup?.spawn.observationGeneration
+    if (written.kind === 'updated' && end.status === 'live' && taken !== undefined) {
+      // The restart touched nothing: the old process runs on under the generation before.
+      await store.observationCheckpoints.returnGeneration(sessionId, taken)
+    }
   }
   if (end.startFailed === true && status === 'exited') {
     // The failed start's exit, as a `start-failed` report records it.
