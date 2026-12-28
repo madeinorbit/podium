@@ -24,7 +24,6 @@ import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { wakeOnUse } from './power'
-import { sandboxGone } from './return'
 import { newSandboxFailed, sandboxGone } from './return'
 import { failSandboxStarts } from './sandbox-starts'
 
