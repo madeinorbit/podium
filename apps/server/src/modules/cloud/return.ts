@@ -47,6 +47,7 @@ import {
 import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
+import type { CloudMachineRow } from '../../store/cloud-machine-row'
 import type { SandboxSaveRow } from '../../store/sandbox-saves'
 import type { SessionRow } from '../../store/types'
 import {
@@ -64,7 +65,7 @@ import {
 import { createRepoCloneCommand, managedDestination } from '../repos/clone-command'
 import { type CloneOutcome, cloneEffectId } from '../repos/clone-follow-ups'
 import { cloneRefusalOf } from '../repos/ensure-on-machine'
-import { scheduleCloudReconcile } from './jobs-refs'
+import { scheduleCloudMachineJob, scheduleCloudReconcile } from './jobs-refs'
 import { wakeOnUse } from './power'
 import { isReturnWait, type ReturnState, returnStateOf, returnWaitId } from './return-refs'
 import { scheduleReturnTold } from './return-told-refs'
@@ -139,8 +140,27 @@ export async function wantReturn(store: SessionStore, machineId: MachineId): Pro
   await reviveSandbox(store, machineId)
   const now = await store.cloudMachines.get(machineId)
   const state = now && returnStateOf(now)
-  if (state?.failed && now?.runtimeRef) await beginReturn(store, machineId)
+  if (state?.failed && now?.runtimeRef) {
+    if (now.powerObserved === 'failed' && (await store.machines.awaitsEnrollment(machineId)))
+      return await askAgain(store, now)
+    await beginReturn(store, machineId)
+  }
   await wakeOnUse(store, machineId)
+}
+
+/** The new sandbox could not be made: ask for another, as Retry does. The steps follow it. */
+async function askAgain(store: SessionStore, row: CloudMachineRow): Promise<void> {
+  const { machineId } = row
+  await setState(store, machineId, { open: {} })
+  const generation = await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
+  if (generation === undefined) return
+  await store.cloudMachines.observe(machineId, {
+    powerObserved: 'provisioning',
+    observedAt: new Date().toISOString(),
+    failureCode: null,
+    failureReason: null,
+  })
+  await scheduleCloudMachineJob(store, 'create', machineId, generation)
 }
 
 /**
