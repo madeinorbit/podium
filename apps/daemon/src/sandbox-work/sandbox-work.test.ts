@@ -64,11 +64,12 @@ const commit = (repo: string, name: string) => {
   return git(repo, 'rev-parse', 'HEAD')
 }
 
-function setUp(maxBytes?: number) {
+function setUp(maxBytes?: number, partial = false) {
   const root = temp('work')
   const origin = join(root, 'origin.git')
   execFileSync('git', ['init', '-q', '--bare', '-b', 'main', origin])
   git(origin, 'config', 'uploadpack.allowAnySHA1InWant', 'true')
+  git(origin, 'config', 'uploadpack.allowFilter', 'true')
   const seed = join(root, 'seed')
   execFileSync('git', ['clone', '-q', origin, seed], { stdio: 'ignore' })
   git(seed, 'checkout', '-q', '-B', 'main')
@@ -80,7 +81,8 @@ function setUp(maxBytes?: number) {
   const clone = (home: string) => {
     const repo = join(root, home, 'app')
     mkdirSync(join(root, home))
-    execFileSync('git', ['clone', '-q', origin, repo])
+    const from = partial ? ['--filter=blob:none', `file://${origin}`] : [origin]
+    execFileSync('git', ['clone', '-q', ...from, repo], { stdio: 'ignore' })
     return repo
   }
   const repo = clone('one')
@@ -299,6 +301,25 @@ it('saves a detached head, a branch with no upstream and a repository with no or
     'https://git.example.com/a.git',
   )
   expect(withoutLogin('git@git.example.com:a/b.git')).toBe('git@git.example.com:a/b.git')
+})
+
+it('works between clones that fetch files only when they need them', async () => {
+  const { seed, tree, save, restore } = setUp(undefined, true)
+  put(tree, 'kept', 'a changed line\nkept\n')
+  git(tree, 'commit', '-q', '-am', 'leans on a file of the origin')
+  const tip = git(tree, 'rev-parse', 'HEAD')
+  put(tree, 'kept', 'a changed line\nanother\nkept\n')
+  const saved = await save()
+  // The new clone has the commit it stands on, and not the files of it.
+  commit(seed, 'kept later')
+  put(seed, 'kept', 'theirs\n')
+  git(seed, 'commit', '-q', '-am', 'the file changed there')
+  git(seed, 'push', '-q', 'origin', 'main')
+  const back = await restore(saved)
+  expect(back.outcome).toMatchObject({ state: 'succeeded' })
+  expect(git(back.tree, 'rev-parse', 'HEAD')).toBe(tip)
+  expect(readFileSync(join(back.tree, 'kept'), 'utf8')).toBe('a changed line\nanother\nkept\n')
+  expect(git(back.tree, 'diff', '--stat')).toContain('kept')
 })
 
 it('an interrupted save is no save, and the one before still opens', async () => {
