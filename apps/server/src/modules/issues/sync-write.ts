@@ -296,7 +296,8 @@ type CreatedIssue = { readonly id: string; readonly worktreePath?: string | null
  * After an adapter's create committed: start the task when the caller asked to
  * and the family's rules let the create start (`registry.ts` `create`): an
  * agent's top-level task is a proposal (an outside assistant's is not, POD-9313)
- * and an agent's task under a proposal is inert, and neither starts. Answers what the create would have answered had it
+ * and an agent's task under a proposal is inert, and neither starts. Answers
+ * what the create would have answered had it
  * started: the started issue with the create's notes, or the create's own
  * answer when nothing starts. A replayed create whose task already started is
  * not started twice.

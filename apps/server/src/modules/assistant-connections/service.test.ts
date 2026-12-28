@@ -462,6 +462,17 @@ describe('nothing else', () => {
     await refusedAll(h, await h.principalOf(narrow.id), outside[0]?.id ?? '', /this assistant's/)
   })
 
+  it('a deleted task is gone for it too', async () => {
+    const h = await harness()
+    const principal = await h.principalOf((await h.connect()).id)
+    const own = await h.task(principal)
+    const theirs = await h.issueBy(h.admin, 'Theirs')
+    for (const { id } of [own, theirs]) {
+      await h.o.call.issues.delete({ id })
+      await refusedAll(h, principal, id, /not one of the tasks/)
+    }
+  })
+
   it('board-wide reads are not on its list', async () => {
     const h = await harness()
     const principal = await h.principalOf((await h.connect()).id)

@@ -121,8 +121,9 @@ export async function guardConnectionCommand(
     return
   }
   await requireMember(principal, access, name, def.action, targetId)
-  // Starting a closed issue, or an agent on it, reopens it, which is the person's to do. A start's run asks here
-  // again, so one that waited for its machine cannot bring back a task stopped meanwhile.
+  // Starting a closed issue, or an agent on it, reopens it, which is the person's to do. A
+  // start's run asks here again, so one that waited for its machine cannot bring back a task
+  // stopped meanwhile.
   if ((name === 'start' || name === 'addSession') && isIssueClosed(row)) {
     throw refuse('this task is closed; the person can reopen it in Podium')
   }
@@ -199,7 +200,8 @@ async function requireReach(
   ref: string,
 ): Promise<IssueRow> {
   const row = await access.getMeta(id)
-  if (!row) throw outside(principal, ref)
+  // A deleted task is gone for its person too; only they bring it back.
+  if (!row || row.deletedAt) throw outside(principal, ref)
   const own = row.createdByActor === connectionActor(principal.connectionId)
   if (!own && !principal.allTasks) throw outside(principal, ref)
   if (principal.repos !== null && !(row.repoId && principal.repos.includes(row.repoId)))
