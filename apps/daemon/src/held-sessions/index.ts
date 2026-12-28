@@ -460,7 +460,10 @@ export class HeldSessions {
 
   /** The list: every held session, and the labels alive here that belong to none. */
   async list(requestId: string): Promise<MachineSessionsHeldMessage> {
+    // One moment of one database, with no await between: a session is held, or its end waits, or
+    // the server confirmed its end.
     const rows = this.deps.store.list()
+    const endsWaiting = this.deps.store.endsWaiting().map((id) => asSessionId(id))
     const held = new Set(rows.map((row) => row.durableLabel))
     const heldIds = new Set(rows.map((row) => row.sessionId))
     const sessions: HeldSessionEntry[] = rows.map((row) => {
@@ -492,6 +495,7 @@ export class HeldSessions {
       requestId,
       sessions,
       otherDurableLabels: [...other],
+      ...(endsWaiting.length > 0 ? { endsWaiting } : {}),
     }
   }
 

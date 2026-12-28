@@ -13,7 +13,8 @@
  *
  * Daemon to server:
  * - `machineSessionsHeld`: the answer, made off the connect path: one entry per held session,
- *   and the durable labels alive on the machine that belong to no held session.
+ *   the durable labels alive on the machine that belong to no held session, and the sessions
+ *   whose `sessionEnded` report the server has not confirmed.
  * - the `sessionEnded` report (a kind of machine report, `machine-reports.ts`, POD-7725): a held
  *   session's process exited, its start failed or its recovery failed. It is removed from the
  *   record and stored for the server in one daemon transaction, and waits until the server says
@@ -94,6 +95,11 @@ export const MachineSessionsHeldMessage = z.object({
   sessions: boundedArray(HeldSessionEntry, MACHINE_SESSIONS_MAX),
   /** Labels alive in the durable host that belong to no held session. */
   otherDurableLabels: boundedArray(z.string(), MACHINE_SESSIONS_MAX),
+  /**
+   * Sessions whose `sessionEnded` report waits on the daemon or for the server's confirmation
+   * (POD-9264): that report says how they ended, so the list does not end them as lost.
+   */
+  endsWaiting: boundedArray(SessionIdField, MACHINE_SESSIONS_MAX).optional(),
 })
 export type MachineSessionsHeldMessage = z.infer<typeof MachineSessionsHeldMessage>
 
