@@ -102,6 +102,8 @@ async function keepUnreached(store: SessionStore, row: CloudMachineRow, now: num
     kind: 'prepared-sleep',
     ref: prepareId(machineId, generation),
   })
+  if (row.purpose === 'sandbox')
+    await orderProjectResumes(store, machineId, row.createdByUserId, generation)
   await scheduleCloudMachineJob(store, 'sleep', machineId, generation)
 }
 

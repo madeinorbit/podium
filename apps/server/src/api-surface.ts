@@ -525,6 +525,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     // Capabilities use the plan and settings. The caller's setup report reads the
     // saved workspace bundle. Neither read needs a live machine (POD-8516, POD-9347).
     [['capabilities', 'agentSetup', 'projectEnvironment', 'projectLog'], A],
+    [['deletePreview'], A],
     // Only the admin view requests provider capacity from the control plane (POD-9339).
     [['settings'], A],
   ]),

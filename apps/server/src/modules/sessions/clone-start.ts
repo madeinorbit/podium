@@ -41,7 +41,6 @@ import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import type { SessionColumnPatch } from '../../store/sessions'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
-import { setupHoldOf } from '../cloud/project-hooks'
 import { applyIssueWorktreeEnd, machineNameOf } from '../issues/issue-worktree-end'
 import {
   type CommandEndedContext,
@@ -223,12 +222,12 @@ export async function placePlanned(
   const { plan, machineId, waiting } = step
   const hold = step.signedIn
     ? undefined
-    : ((await setupHoldOf(
+    : await loginHoldOf(
         store,
         row,
         machineId,
         plan.run.wish.firstStart?.workFolder?.repoPath ?? step.cwd ?? row.cwd,
-      )) ?? (await loginHoldOf(store, row, machineId)))
+      )
   if (hold && 'refused' in hold) return { refused: hold.refused }
   const placed = await store.sessions.updateColumns(
     scope,

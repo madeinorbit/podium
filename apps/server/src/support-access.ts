@@ -135,6 +135,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ['assistantConnections.list', 'deny'], // connected assistants; a support member has none
   ['cloud.agentSetup', 'deny'],
   ['cloud.settings', 'deny'],
+  ['cloud.deletePreview', 'deny'],
   ['cloud.projectEnvironment', 'deny'],
   ['cloud.projectLog', 'deny'],
   ['connect.check', 'deny'], // reaches out from the server

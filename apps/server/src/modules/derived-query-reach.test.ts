@@ -110,6 +110,7 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'agentProfiles.show': none('shared deployment profiles'),
   'agentProfiles.export': none('shared deployment profiles'),
   'cloud.capabilities': none('provider capabilities'),
+  'cloud.deletePreview': ownerChecked('the sandbox manager alone (cloud/trpc.ts)'),
   'cloud.projectEnvironment': callerKeyed('workspace and caller names only'),
   'cloud.projectLog': ownerChecked('the session and sandbox owner (cloud/project-environment.ts)'),
   'cloud.agentSetup': callerKeyed("only the caller's own file names and omissions"),

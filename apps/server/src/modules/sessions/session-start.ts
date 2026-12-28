@@ -94,7 +94,6 @@ import { type ResolvedLaunchSelection, resolveLaunchSelection } from '../../mode
 import { soleMemberFor } from '../../sole-member'
 import type { SessionRow, SessionStore } from '../../store'
 import { NO_LIFECYCLE } from '../../store/types'
-import { setupHoldOf } from '../cloud/project-hooks'
 import { ACCESS_REFUSAL_MESSAGES } from '../credentials/access'
 import { recordCredentialEvent } from '../credentials/events'
 import { openBranchTransfer, type StartTransfer, startRevisionOf } from '../issues/branch-transfer'
@@ -1150,12 +1149,12 @@ export class SessionSpawn {
         // it itself (`placePlanned`). The run is created when the harness can start signed in.
         const hold =
           waitsOn === undefined
-            ? ((await setupHoldOf(
+            ? await loginHoldOf(
                 this.ports.store,
                 placed,
                 machineId,
                 workFolder?.repoPath ?? placed.cwd,
-              )) ?? (await loginHoldOf(this.ports.store, placed, machineId)))
+              )
             : undefined
         if (hold) {
           const plan = await repeatablePlan(this.ports.store, machineId, {

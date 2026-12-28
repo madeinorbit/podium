@@ -224,6 +224,14 @@ const jobOf = async (r: Rig, harness: Harness = 'codex') =>
 const inSandbox = async (r: Rig, path: string) =>
   await readFile(join(r.root, SANDBOX, path), 'utf8')
 
+async function finishSetup(r: Rig, id: SessionId) {
+  const [setup] = await r.store.machineCommands.openOfKind(SANDBOX, 'cloud.projectSetup')
+  if (!setup) throw new Error('the clone did not order project setup')
+  expect((await rowOf(r.store, id)).startWaitsOn).toBe(setup.id)
+  expect(await jobOf(r)).toBeUndefined()
+  await endCommandAsMachine(r.store, setup.id, { state: 'succeeded', result: r.noScript })
+}
+
 describe('a start in a sandbox', () => {
   it('waits for the copy of the login, then runs signed in; the refresh token never travels', async () => {
     const r = await rig()
@@ -298,11 +306,7 @@ describe('a start in a sandbox', () => {
         existed: false,
       },
     })
-    const [setup] = await r.store.machineCommands.openOfKind(SANDBOX, 'cloud.projectSetup')
-    if (!setup) throw new Error('the clone did not order project setup')
-    expect((await rowOf(r.store, id)).startWaitsOn).toBe(setup.id)
-    expect(await jobOf(r)).toBeUndefined()
-    await endCommandAsMachine(r.store, setup.id, { state: 'succeeded', result: r.noScript })
+    await finishSetup(r, id)
     expect(await rowOf(r.store, id)).toMatchObject({
       cwd: '/home/t/podium-repos/sandboxed',
       startWaitsOn: loginWaitId('copy', SANDBOX, 'codex'),
@@ -368,6 +372,7 @@ describe('a start in a sandbox', () => {
         existed: false,
       },
     })
+    await finishSetup(r, id)
     for (let i = 0; i < 6 && (await rowOf(r.store, id)).status === 'starting'; i++) await r.bring()
     expect((await rowOf(r.store, id)).spawnFailure).toContain('which is offline')
     const moved = await startOnTargetInstead(r.store, {

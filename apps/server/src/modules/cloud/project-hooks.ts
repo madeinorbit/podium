@@ -1,7 +1,7 @@
 /** Repository hooks run only on a sandbox, as the machine's ordinary agent user.
  * Progress belongs to the waiting session, results to the project's task log.
  * A command contains no environment. Its open id authorizes a live material request. */
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { MachineId, UserId } from '@podium/model'
 import { ProjectHookBody, ProjectHookReport } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
@@ -39,14 +39,19 @@ export async function setupHoldOf(
   if (!row.ownerUserId) return
   const repo = await sandboxProject(store, machineId, cwd)
   if (!repo || (await store.settings.projectReceipt(machineId, repo.repoId))) return
-  const id = 'project-setup:' + projectId(machineId, repo.repoId)
+  // A restored sandbox has the same machine id and a fresh disk. Join an open
+  // command, but never confuse a retained, ended one with this checkout.
+  const partition = 'project-setup:' + projectId(machineId, repo.repoId)
+  const open = await store.machineCommands.openOfKindInPartition(partition, SETUP)
+  if (open) return { waitsOn: open.id }
+  const id = partition + ':' + randomUUID()
   const sessionId = row.id
   try {
     const { command } = await createMachineCommand(store, {
       id,
       kind: SETUP,
       machineId,
-      partition: id,
+      partition,
       body: { ...repo, sessionId },
       onBehalfOf: row.ownerUserId,
     })

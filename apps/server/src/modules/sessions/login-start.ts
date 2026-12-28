@@ -50,13 +50,17 @@ export type LoginHold =
 /** What `row`'s start must wait for on `machineId`; `undefined`: nothing, create the run. */
 export async function loginHoldOf(
   store: SessionStore,
-  row: Pick<SessionRow, 'agentKind' | 'ownerUserId' | 'credentialId'>,
+  row: Pick<SessionRow, 'agentKind' | 'ownerUserId' | 'credentialId' | 'id' | 'cwd'>,
   machineId: MachineId,
+  cwd = row.cwd,
 ): Promise<LoginHold | undefined> {
   // First its sandbox, with the work in it; the login is asked again when that is back.
   const back = await returnWaitOf(store, machineId)
   if (back !== undefined) return { waitsOn: back, back: machineId }
   if (!row.ownerUserId) return undefined
+  // A fresh start, a move, and a restored sandbox all pass this point once the code is ready.
+  const setup = await setupHoldOf(store, row, machineId, cwd)
+  if (setup) return setup
   const state = await sandboxLoginState(store, {
     machineId,
     harness: row.agentKind as AgentKind,
@@ -105,11 +109,14 @@ export async function holdRunForLogin(
   row: SessionRow,
   run: { readonly id: string; readonly wish: SessionRunWish },
 ): Promise<'held' | { readonly refused: string } | undefined> {
-  if (loginWaitOf(row.startWaitsOn) || row.startWaitsOn?.startsWith('project-setup:') || isReturnWait(row.startWaitsOn)) return 'held'
+  if (
+    loginWaitOf(row.startWaitsOn) ||
+    row.startWaitsOn?.startsWith('project-setup:') ||
+    isReturnWait(row.startWaitsOn)
+  )
+    return 'held'
   if (row.startWaitsOn || !row.ownerUserId) return undefined
-  const moving = run.wish.adoptedBinding?.role === 'target' || row.adoptMoveId
-  const setup = moving ? await setupHoldOf(store, row, row.machineId, row.cwd) : undefined
-  const hold = setup ?? (await loginHoldOf(store, row, row.machineId))
+  const hold = await loginHoldOf(store, row, row.machineId)
   if (hold === undefined) return undefined
   if ('refused' in hold) return hold
   const plan: PlannedStart = {
@@ -182,7 +189,8 @@ export async function releaseStartWaits(
 ): Promise<void> {
   if (rows.length === 0) return
   await sessionWrite(store, async (scope) => {
-    for (const row of rows) await releaseOne(store, scope, machineId, row, now, !row.startWaitsOn?.startsWith('project-setup:'))
+    for (const row of rows)
+      await releaseOne(store, scope, machineId, row, now, !!loginWaitOf(row.startWaitsOn))
   })
 }
 
