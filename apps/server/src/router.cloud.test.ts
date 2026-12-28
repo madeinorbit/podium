@@ -1,4 +1,4 @@
-import { asUserId, firstAdminMemberId } from '@podium/model'
+import { asMachineId, asUserId, firstAdminMemberId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { userCommandPrincipal } from './command-principal'
 import { SessionRegistry } from './live/relay'
@@ -37,6 +37,23 @@ describe('cloud router', () => {
         principal: permissiveFixturePrincipal(registry.workspaceId, operator),
       })
 
+      const store = registry.sessionStore
+      const machine = store.hostMachine?.id ?? asMachineId('fixture')
+      await store.repos.addRepo('/workspace/demo', machine, 'https://git.example.com/team/demo')
+      const repoId = await store.repos.resolveRepoIdForPath('/workspace/demo', machine)
+      const input = { repoId, name: 'PREVIEW_KEY', scope: 'personal' as const }
+      await expect(
+        call.credentials.projectEnvironment({ ...input, secret: 'fixture-value' }),
+      ).resolves.toEqual({ ok: true })
+      await expect(call.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+        personal: ['PREVIEW_KEY'],
+        workspace: [],
+      })
+      await call.credentials.projectEnvironment({ ...input, secret: null })
+      await expect(call.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+        personal: [],
+        workspace: [],
+      })
       await expect(call.cloud.agentSetup()).resolves.toBeNull()
       await expect(call.cloud.settings()).resolves.toEqual({
         githubApp: false,

@@ -49,7 +49,7 @@ export async function projectEnvironment(
   return { ...workspace, ...personal }
 }
 
-type ProjectLogEntry = { ran: boolean; failed: boolean; log: string; logPath?: string | undefined }
+type ProjectLogEntry = import('@podium/protocol/daemon').ProjectHookReport
 
 export async function projectLog(
   store: SessionStore,

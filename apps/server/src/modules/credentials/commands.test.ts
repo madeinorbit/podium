@@ -153,6 +153,13 @@ function invoke(
   credentialId: CredentialId,
 ): Promise<unknown> {
   switch (name) {
+    case 'projectEnvironment':
+      return caller.credentials.projectEnvironment({
+        repoId: 'unknown',
+        scope: 'personal',
+        name: 'DEMO',
+        secret: 'fixture',
+      })
     case 'login':
       return caller.credentials.login({ harness: 'codex', machineId: MACHINE })
     case 'useOnMyMachines':
@@ -255,19 +262,21 @@ describe('acceptance 1: who may run which command', () => {
       // cancelling a sign-in nobody started is not found for all. A login or a copy with no machine of the caller's to
       // run it on is refused as a precondition (POD-7617), not a server fault.
       expected:
-        name === 'login' || name === 'useOnMyMachines'
-          ? 'PRECONDITION_FAILED'
-          : name === 'add' || name === 'chatgptSignInStart'
-            ? 'applied'
-            : name === 'chatgptSignInComplete'
-              ? 'BAD_REQUEST'
-              : name === 'signInStart'
-                ? who === 'no grant'
-                  ? 'applied'
-                  : 'FORBIDDEN'
-                : name === 'signInCancel'
-                  ? 'NOT_FOUND'
-                  : WRITES_ON_TARGET[who],
+        name === 'projectEnvironment'
+          ? 'NOT_FOUND'
+          : name === 'login' || name === 'useOnMyMachines'
+            ? 'PRECONDITION_FAILED'
+            : name === 'add' || name === 'chatgptSignInStart'
+              ? 'applied'
+              : name === 'chatgptSignInComplete'
+                ? 'BAD_REQUEST'
+                : name === 'signInStart'
+                  ? who === 'no grant'
+                    ? 'applied'
+                    : 'FORBIDDEN'
+                  : name === 'signInCancel'
+                    ? 'NOT_FOUND'
+                    : WRITES_ON_TARGET[who],
     })),
   )
 
@@ -286,6 +295,27 @@ describe('acceptance 1: who may run which command', () => {
     expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(ORIGINAL)
     expect((await store.grants.listForResource('credential', credentialId)).length).toBe(2)
     expect(await store.credentials.isMachineAllowed(credentialId, MACHINE)).toBe(false)
+  })
+
+  it('keeps project values private and reserves shared writes for admins', async () => {
+    const { store, as } = await harness()
+    const path = '/workspace/demo'
+    await store.repos.addRepo(path, MACHINE, 'https://git.example.com/team/demo')
+    const repoId = await store.repos.resolveRepoIdForPath(path, MACHINE)
+    const input = { repoId, name: 'PREVIEW', secret: 'fixture' }
+    const owner = as(member(OWNER))
+    await expect(
+      owner.credentials.projectEnvironment({ ...input, scope: 'workspace' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await owner.credentials.projectEnvironment({ ...input, scope: 'personal' })
+    await expect(owner.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: ['PREVIEW'],
+    })
+    await expect(as(member(USER)).cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: [],
+    })
   })
 
   it('credentials.list shows each person what they may see, with their access', async () => {
@@ -336,6 +366,7 @@ describe('acceptance 1: who may run which command', () => {
     const onTarget = CREDENTIAL_CONTRACT_NAMES.filter(
       (n) =>
         n !== 'login' &&
+        n !== 'projectEnvironment' &&
         n !== 'useOnMyMachines' &&
         n !== 'remove' &&
         n !== 'chatgptSignInStart' &&

@@ -14,8 +14,8 @@ import type { MachineId } from '@podium/model'
 import type { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import type { DeletePreview } from './delete-preview'
 import type { CloudMachineService } from './machines'
+import type { projectNames, projectLog as readProjectLog } from './project-environment'
 import type { CloudSettings } from './settings'
-import type { projectLog, projectNames } from './project-environment'
 
 export class CloudService {
   constructor(
@@ -27,7 +27,7 @@ export class CloudService {
     readonly projectEnvironment: (
       repoId: string,
     ) => Promise<Awaited<ReturnType<typeof projectNames>> | null>,
-    readonly projectLog: (sessionId: string) => ReturnType<typeof projectLog>,
+    readonly projectLog: (sessionId: string) => ReturnType<typeof readProjectLog>,
   ) {}
 
   /** Whether this workspace may have cloud machines, and their sizes (POD-8516). */

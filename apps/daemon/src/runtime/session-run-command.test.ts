@@ -236,6 +236,8 @@ describe('the session.run kind, on the daemon', () => {
       ok: true,
       access: SECRET as never,
       instructions: [{ source: 'podium:workflow', content: 'rules' }],
+      projectEnv: { PREVIEW: 'fixture-only' },
+      setupNotice: 'Setup failed. See setup.log.',
     }
     const first = body({ priorStatus: undefined })
     const firstStart: SessionRunCommandBody = {
@@ -261,7 +263,8 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.starts[0]).toMatchObject({
       type: 'spawn',
       cwd: '/p',
-      initialPrompt: 'do the task',
+      env: { PREVIEW: 'fixture-only' },
+      initialPrompt: 'Setup failed. See setup.log.\ndo the task',
       loginHarness: 'codex',
       access: SECRET,
       instructions: [{ source: 'podium:workflow', content: 'rules' }],

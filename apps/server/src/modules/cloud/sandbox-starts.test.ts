@@ -20,11 +20,15 @@ import { userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../live/relay'
 import type { WorkspaceLimits } from '../../plugins'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { NO_ORIGIN_TEXT } from '../repos/ensure-on-machine'
+import { releaseLoginWaits } from '../sessions/login-start'
 import { envelope } from '../sync-write/outbox-test-support'
 import { observeCloudMachine } from './observe'
 import { SANDBOX_NO_PARENT, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
+import { projectEnvironment, projectLog, setupNotice } from './project-environment'
+import { orderProjectResumes, setupHoldOf } from './project-hooks'
 
 const AT = '2026-12-28T10:00:00.000Z'
 const ORIGIN = 'https://git.example.com/team/shared.git'
@@ -139,6 +143,69 @@ async function world(options: { limits?: WorkspaceLimits | null; origin?: string
 }
 
 describe('a start in the cloud', () => {
+  it('shares setup after the clone, and a failure releases login and run with a log', async () => {
+    const w = await world()
+    const { store, alice, bob, laptop } = w
+    const issue = await w.file({})
+    const sessionId = await w.start(issue)
+    const machineId = await w.sandboxOf(issue)
+    const [clone] = await store.machineCommands.openOfKind(machineId, 'repo.clone')
+    if (!clone) throw new Error('missing clone')
+    const path = '/workspace/shared'
+    await endCommandAsMachine(store, clone.id, {
+      state: 'succeeded',
+      result: { path, originUrl: ORIGIN, head: 'a'.repeat(40), existed: false },
+    })
+    const row = await w.waiting(sessionId)
+    const [setup] = await store.machineCommands.openOfKind(machineId, 'cloud.projectSetup')
+    if (!setup || !row) throw new Error('setup should precede login')
+    expect(row.startWaitsOn).toBe(setup.id)
+    expect(JSON.parse(setup.bodyJson)).toMatchObject({ path, sessionId })
+    expect(await setupHoldOf(store, row, machineId, path)).toEqual({ waitsOn: setup.id })
+    expect(await setupHoldOf(store, row, laptop, REPO)).toBeUndefined()
+    const repoId = await store.repos.resolveRepoIdForPath(path, machineId)
+    await store.transact(async () => {
+      await store.secrets.setProjectValue(repoId, null, 'SHARED', 'workspace')
+      await store.secrets.setProjectValue(repoId, null, 'PREFERRED', 'workspace')
+      await store.secrets.setProjectValue(repoId, alice, 'PREFERRED', 'personal')
+      await store.secrets.setProjectValue(repoId, bob, 'OTHER', 'other')
+    })
+    expect(await projectEnvironment(store, machineId, alice, row.cwd)).toEqual({
+      SHARED: 'workspace',
+      PREFERRED: 'personal',
+    })
+    expect(await projectEnvironment(store, machineId, bob, path)).toBeUndefined()
+    expect(await projectEnvironment(store, laptop, alice, REPO)).toBeUndefined()
+    expect(await projectEnvironment(store, machineId, alice, '/workspace/other')).toBeUndefined()
+    const report = { ran: true, failed: true, log: 'Exit code 3', logPath: '/logs/setup.log' }
+    await endCommandAsMachine(store, setup.id, {
+      state: 'failed',
+      reason: 'script-failed',
+      result: report,
+    })
+    const held = await w.waiting(sessionId)
+    expect(held?.startWaitsOn).toMatch(/^login-sign-in:/)
+    expect(await setupHoldOf(store, row, machineId, path)).toBeUndefined()
+    expect(await projectLog(store, alice, sessionId)).toMatchObject({ setup: report })
+    expect(await projectLog(store, bob, sessionId)).toBeNull()
+    expect(await setupNotice(store, machineId, row.cwd)).toBe('Setup failed. See /logs/setup.log.')
+    if (!held) throw new Error('missing login wait')
+    await releaseLoginWaits(store, machineId, [held])
+    expect(await store.machineCommands.openOfKind(machineId, 'session.run')).toHaveLength(1)
+    await store.transact(async () => {
+      await orderProjectResumes(store, machineId, alice, 2)
+      await orderProjectResumes(store, machineId, alice, 2)
+    })
+    const [resume, ...others] = await store.machineCommands.openOfKind(
+      machineId,
+      'cloud.projectResume',
+    )
+    expect(others).toEqual([])
+    if (!resume) throw new Error('missing resume')
+    expect(JSON.parse(resume.bodyJson)).toEqual({ path, repoId, sessionId })
+    expect(resume.bodyJson).not.toContain('personal')
+  })
+
   it('makes one sandbox for the task, and the next agent on it waits for the same worktree', async () => {
     const w = await world()
     const issueId = await w.file({ size: 'large', provider: 'boat' })
