@@ -246,6 +246,13 @@
                 "null"
               ],
               "description": "False: that machine is offline, and work on it waits."
+            },
+            "signedIn": {
+              "type": [
+                "boolean",
+                "null"
+              ],
+              "description": "False: the agent is signed out on that machine; the person must sign it in there before it can work."
             }
           },
           "required": [
@@ -255,7 +262,8 @@
             "modelName",
             "effort",
             "machine",
-            "machineOnline"
+            "machineOnline",
+            "signedIn"
           ]
         }
       },
@@ -638,6 +646,13 @@
                   "null"
                 ],
                 "description": "False: that machine is offline, and work on it waits."
+              },
+              "signedIn": {
+                "type": [
+                  "boolean",
+                  "null"
+                ],
+                "description": "False: the agent is signed out on that machine; the person must sign it in there before it can work."
               }
             },
             "required": [
@@ -650,7 +665,8 @@
               "modelName",
               "effort",
               "machine",
-              "machineOnline"
+              "machineOnline",
+              "signedIn"
             ]
           }
         },
