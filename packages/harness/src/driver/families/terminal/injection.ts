@@ -157,7 +157,15 @@ export interface InputHeldNotice {
   draftLength: number
   /** The box held this machine's own unconfirmed sends, which did not submit. */
   ours: boolean
+  /** A dialog stands where the box would be (POD-9245). */
+  dialog: boolean
   waitedMs: number
+}
+/** What a send found where it wanted to type: text, or a dialog in the box's place. */
+interface HeldInput {
+  draft: string
+  ours: boolean
+  dialog?: boolean
 }
 /** Unconfirmed sends remembered as possibly still sitting in the box. */
 const UNSUBMITTED_MEMORY = 16
@@ -327,6 +335,12 @@ export interface TerminalInjectionPorts {
   phase(): string | undefined
   /** Fresh input-box evidence; undefined means no identifiable input box. */
   readInput?(): Promise<string | undefined>
+  /**
+   * Whether a dialog on the current screen would take what is typed (POD-9245):
+   * its Enter picks a row, and the message is lost. Absent where the screen
+   * cannot tell.
+   */
+  dialogOpen?(): Promise<boolean>
   /** A send waits on, or gave up on, a box holding text (POD-9033). */
   inputHeld?(notice: InputHeldNotice): void
   /** Foreign writes while the host owns the writer lease; undefined otherwise. */
@@ -545,6 +559,8 @@ export function createTerminalInjection(
   }
   const readInput = async (): Promise<string | undefined> =>
     ports.readInput?.().catch(() => undefined)
+  const dialogOpen = async (): Promise<boolean> =>
+    (await ports.dialogOpen?.().catch(() => false)) ?? false
   const ownsInput = (submission: InputSubmission): boolean =>
     submission.startedEmpty &&
     submission.generation === pasteGeneration &&
@@ -619,7 +635,8 @@ export function createTerminalInjection(
    * otherwise the text it holds — never type on top of it. Without input
    * evidence the existing path stands.
    */
-  async function flushInputBox(): Promise<{ draft: string; ours: boolean } | undefined> {
+  async function flushInputBox(): Promise<HeldInput | undefined> {
+    if (ports.dialogOpen && (await dialogOpen())) return { draft: '', ours: false, dialog: true }
     if (!ports.readInput) return undefined
     const draft = await readInput()
     if (draft === undefined || draft.trim() === '') return undefined
@@ -639,10 +656,7 @@ export function createTerminalInjection(
   const heldRows = new Map<string, { draft: string; since: number }>()
 
   /** The answer for a send the box would not take: wait, or past the ceiling give up. */
-  function holdOnInput(
-    held: { draft: string; ours: boolean },
-    turnId: string | undefined,
-  ): TurnReceipt {
+  function holdOnInput(held: HeldInput, turnId: string | undefined): TurnReceipt {
     const key = turnId ?? ''
     const now = ports.now()
     const seen = heldRows.get(key)
@@ -654,13 +668,19 @@ export function createTerminalInjection(
       turnId,
       draftLength: held.draft.length,
       ours: held.ours,
+      dialog: held.dialog ?? false,
       waitedMs: now - row.since,
     }
     if (row !== seen) ports.inputHeld?.({ kind: 'waiting', ...notice })
     if (notice.waitedMs < INPUT_HELD_CEILING_MS) {
       return {
         outcome: 'refused',
-        refusal: { reason: 'busy', detail: 'the input box holds text that was not submitted' },
+        refusal: {
+          reason: 'busy',
+          detail: held.dialog
+            ? 'the agent has a dialog open'
+            : 'the input box holds text that was not submitted',
+        },
       }
     }
     // A later hand-over of the same row is a new try with its own wait.
@@ -671,9 +691,11 @@ export function createTerminalInjection(
       refusal: {
         reason: 'input_held',
         cause: 'not-accepting-input',
-        detail: held.ours
-          ? "the agent's input box holds earlier text that would not submit"
-          : "the agent's input box holds text somebody typed there",
+        detail: held.dialog
+          ? 'the agent has a dialog open that must be answered in its terminal'
+          : held.ours
+            ? "the agent's input box holds earlier text that would not submit"
+            : "the agent's input box holds text somebody typed there",
       },
     }
   }
@@ -781,6 +803,8 @@ export function createTerminalInjection(
         // not authorize a blind CR after we had an identifiable input box.
         if (inputSubmission?.inputWasKnown) continue
       }
+      // A dialog that opened after the typing would take this Enter (POD-9245).
+      if (nudging && ports.dialogOpen && (await dialogOpen())) continue
       // Hosts without input evidence retain their existing idle-only ladder.
       if (nudging) {
         retriesLeft -= 1
@@ -808,7 +832,7 @@ export function createTerminalInjection(
     // BEFORE ANY WATCH IS ARMED: the Enter for text already in the box makes
     // a prompt entry, which is those sends', never this one's (POD-9033).
     // Synchronous without input evidence: the paste goes out as before.
-    if (ports.readInput) {
+    if (ports.readInput || ports.dialogOpen) {
       const held = await flushInputBox()
       if (held) return holdOnInput(held, options.turnId)
       heldRows.clear()
@@ -891,11 +915,18 @@ export function createTerminalInjection(
       // the agent's prompt, to be sent along with whatever the operator types
       // next. An abort after this point ends the wait for proof below, never
       // the submit itself.
+      // The one exception is a dialog that opened since: it swallowed the text
+      // or stands over it, and the Enter would answer it (POD-9245).
+      const submit = (): void => {
+        if (!ports.running()) return
+        submitted()
+        ports.write('\r', 'message')
+      }
       setTimer(() => {
-        if (ports.running()) {
-          submitted()
-          ports.write('\r', 'message')
-        }
+        if (!ports.dialogOpen) return submit()
+        void dialogOpen().then((open) => {
+          if (!open && !disposed) submit()
+        })
       }, SUBMIT_CR_DELAY_MS)
 
       const verificationStartedAt = ports.now()

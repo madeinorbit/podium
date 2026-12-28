@@ -180,6 +180,8 @@ export interface TerminalHostPorts {
   trackedState(sessionId: SessionId): AgentRuntimeState | undefined
   /** Flush and read the current harness input box, without changing tracked state. */
   readInput?(sessionId: SessionId): Promise<string | undefined>
+  /** Whether a dialog on the current screen would take what is typed (POD-9245). */
+  dialogOpen?(sessionId: SessionId): Promise<boolean>
   /**
    * The observation lease the server issued with the spawn or reattach this
    * host is carrying out for a session — the generation and binding version

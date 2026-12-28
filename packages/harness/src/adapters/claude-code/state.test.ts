@@ -59,11 +59,21 @@ const RESUME_SUMMARY_SCREEN = [
 describe('Claude terminal screen classifier', () => {
   describe('an open dialog (POD-9245)', () => {
     it.each([
-      ['the folder-trust question of 2.1.358', FOLDER_TRUST_SCREEN_2_1_358, CLAUDE_FOLDER_TRUST_SUMMARY],
+      [
+        'the folder-trust question of 2.1.358',
+        FOLDER_TRUST_SCREEN_2_1_358,
+        CLAUDE_FOLDER_TRUST_SUMMARY,
+      ],
       ['the resume question', RESUME_SUMMARY_SCREEN, CLAUDE_RESUME_SUMMARY],
       [
         'the usage-limit resume question',
-        [RULE, ' Resume this conversation?', ' ❯ Resume', '   Start a new conversation', ' enter to confirm · esc to cancel'],
+        [
+          RULE,
+          ' Resume this conversation?',
+          ' ❯ Resume',
+          '   Start a new conversation',
+          ' enter to confirm · esc to cancel',
+        ],
         CLAUDE_RESUME_SUMMARY,
       ],
     ] as const)('reports %s as a wait, without options', (_label, screen, summary) => {
@@ -89,9 +99,15 @@ describe('Claude terminal screen classifier', () => {
     })
 
     it.each([
-      ['an empty input box', ['❯ an earlier prompt', '● Resume from summary', RULE, '❯ ', RULE, '  ⏵⏵ auto mode on']],
+      [
+        'an empty input box',
+        ['❯ an earlier prompt', '● Resume from summary', RULE, '❯ ', RULE, '  ⏵⏵ auto mode on'],
+      ],
       ['a draft', [RULE, '❯ enter to confirm', RULE, '  ⏵⏵ auto mode on']],
-      ['a half-painted screen without a box', ['❯ an earlier prompt', '● Resume full session as-is']],
+      [
+        'a half-painted screen without a box',
+        ['❯ an earlier prompt', '● Resume full session as-is'],
+      ],
       ['a blank screen', ['', '']],
     ] as const)('does not take %s for one', (_label, screen) => {
       const observation = classifyClaudeScreen(screen)

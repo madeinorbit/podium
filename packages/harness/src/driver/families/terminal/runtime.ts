@@ -2601,11 +2601,16 @@ export function createTerminalRuntime(
         live: () => session.live && session.alive && terminalFor(session) !== undefined,
         phase: () => host.trackedState(session.sessionId)?.phase,
         ...(host.readInput ? { readInput: () => host.readInput!(session.sessionId) } : {}),
+        ...(host.dialogOpen ? { dialogOpen: () => host.dialogOpen!(session.sessionId) } : {}),
         inputHeld: (notice) =>
           log[notice.kind === 'gave-up' ? 'warn' : 'info'](
-            notice.kind === 'gave-up'
-              ? 'a send gave up on an input box holding text; not typed'
-              : 'a send waits: the input box holds text',
+            notice.dialog
+              ? notice.kind === 'gave-up'
+                ? 'a send gave up on an open dialog; not typed'
+                : 'a send waits: a dialog is open'
+              : notice.kind === 'gave-up'
+                ? 'a send gave up on an input box holding text; not typed'
+                : 'a send waits: the input box holds text',
             { sessionId: session.sessionId, ...notice },
           ),
         foreignWriteCount: () =>

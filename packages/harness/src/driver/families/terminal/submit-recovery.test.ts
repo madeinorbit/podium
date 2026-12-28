@@ -689,7 +689,10 @@ describe('a dialog in place of the input box', () => {
       const delivery = world.send()
       await vi.advanceTimersByTimeAsync(200)
       expect(await delivery).toMatchObject({ outcome: 'accepted' })
-      expect(world.writes).toEqual([injectionPayload('Which trial?', { rawFirstTurn: false }).bytes, '\r'])
+      expect(world.writes).toEqual([
+        injectionPayload('Which trial?', { rawFirstTurn: false }).bytes,
+        '\r',
+      ])
     } finally {
       world.machine.dispose()
       vi.useRealTimers()

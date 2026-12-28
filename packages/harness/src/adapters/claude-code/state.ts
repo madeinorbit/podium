@@ -116,8 +116,9 @@ function autoModeVisible(text: string, visibleLines: readonly string[]): boolean
 
 /** What a person reads for Claude Code's first-run folder-trust dialog. */
 export const CLAUDE_FOLDER_TRUST_SUMMARY = 'Claude Code asks whether you trust this folder'
-/** The dialog's question, current copy first (2.1.280), then the older one. */
+/** The dialog's question, current copy first (2.1.358, 2.1.280), then the older one. */
 const FOLDER_TRUST_QUESTIONS = [
+  'Trust this folder?',
   'Is this a project you created or one you trust?',
   'Do you trust the files in this folder?',
 ] as const
@@ -138,6 +139,45 @@ function folderTrustVisible(text: string, visibleLines: readonly string[]): bool
     FOLDER_TRUST_QUESTIONS.some((question) => text.includes(question)) &&
     visibleLines.some((line) => FOLDER_TRUST_ACCEPT_ROW.test(line))
   )
+}
+
+/** What a person reads when Claude Code asks how to resume a conversation. */
+export const CLAUDE_RESUME_SUMMARY =
+  'Claude Code asks how to resume this conversation: in full or from a summary'
+/** Both rows of each resume question, a line of their own as above. The label's
+ *  end is left open: 2.1.358 writes "(instant, recommended)" after the first. */
+const RESUME_QUESTION_ROWS = [
+  [/^(?:❯ )?(?:\d+\. )?Resume from summary\b/, /^(?:❯ )?(?:\d+\. )?Resume full session as-is$/],
+  [/^(?:❯ )?(?:\d+\. )?Resume$/, /^(?:❯ )?(?:\d+\. )?Start a new conversation\b/],
+] as const
+
+/**
+ * Claude Code's questions on resuming a long conversation after a break
+ * (POD-9245). The first row compacts the conversation, so a message typed into
+ * it is lost and its Enter runs `/compact`. No hook fires for it. Reported
+ * WITHOUT options, like the dialogs above: which way to go is the person's
+ * choice, made in the terminal.
+ */
+function resumeQuestionVisible(visibleLines: readonly string[]): boolean {
+  return RESUME_QUESTION_ROWS.some((rows) =>
+    rows.every((row) => visibleLines.some((line) => row.test(line))),
+  )
+}
+
+/**
+ * ANY DIALOG IN PLACE OF THE INPUT BOX (POD-9245), known wording or not: no
+ * input box, but a menu cursor on a row, under a full-width rule or with the
+ * dialogs' key hint. A message typed now would be swallowed and its Enter would
+ * pick a row. A missing box alone proves nothing: the screen may be half painted.
+ */
+const MENU_CURSOR_ROW = /^❯ \S/u
+const DIALOG_KEY_HINT = /\benter to confirm\b|\besc to (?:cancel|exit)\b/i
+
+function dialogVisible(visibleLines: readonly string[]): boolean {
+  const rule = visibleLines.findLastIndex((line) => INPUT_BOX_RULE.test(line))
+  const below = visibleLines.slice(rule + 1)
+  if (!below.some((line) => MENU_CURSOR_ROW.test(line))) return false
+  return rule !== -1 || below.some((line) => DIALOG_KEY_HINT.test(line))
 }
 
 /**
@@ -226,20 +266,26 @@ export function classifyClaudeScreen(
   const visibleLines = screenLines(lines)
   const autoMode = autoModeVisible(text, visibleLines)
   const folderTrust = !autoMode && folderTrustVisible(text, visibleLines)
-  const interactionVisible = autoMode || folderTrust
+  const resumeQuestion = !autoMode && !folderTrust && resumeQuestionVisible(visibleLines)
   const transcriptDisabled = visibleLines.some((line) => line.includes(CLAUDE_TRANSCRIPT_DISABLED))
   const inputDraft = inputDraftVisible(lines, dimless)
+  // With an input box on screen, the resume rows are text somebody quoted.
+  const resumeOpen = resumeQuestion && inputDraft === undefined
+  const interactionVisible = autoMode || folderTrust || resumeOpen
   const events: AgentStateEvent[] = autoMode
     ? [{ kind: 'needs_user', need: 'question', summary: CLAUDE_AUTO_MODE_PROMPT }]
     : folderTrust
       ? [{ kind: 'needs_user', need: 'question', summary: CLAUDE_FOLDER_TRUST_SUMMARY }]
-      : transcriptDisabled
-        ? [{ kind: 'observation_gap', reason: 'transcript_disabled' }]
-        : []
+      : resumeOpen
+        ? [{ kind: 'needs_user', need: 'question', summary: CLAUDE_RESUME_SUMMARY }]
+        : transcriptDisabled
+          ? [{ kind: 'observation_gap', reason: 'transcript_disabled' }]
+          : []
 
   return {
     events: withStateChannel(events, 'classifier'),
     interactionVisible,
+    dialogOpen: interactionVisible || (inputDraft === undefined && dialogVisible(visibleLines)),
     turnRunning: turnRunningVisible(visibleLines),
     ...(inputDraft !== undefined ? { inputDraft } : {}),
     // Claude prints this exact standalone status line after the browser login

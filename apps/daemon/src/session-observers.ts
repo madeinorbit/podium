@@ -2377,6 +2377,10 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const readInput = async (sessionId: SessionId): Promise<string | undefined> =>
     (await screenObservers.get(sessionId)?.read())?.inputDraft
 
+  /** Whether a dialog on the current screen would take what is typed (POD-9245). */
+  const dialogOpen = async (sessionId: SessionId): Promise<boolean> =>
+    (await screenObservers.get(sessionId)?.read())?.dialogOpen ?? false
+
   /** Tear down every observer + tail + tracker one session holds (exit/kill path). */
   const clearSession = (sessionId: SessionId): void => {
     cancelPendingIdleEmit(sessionId)
@@ -2424,6 +2428,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     onResize,
     trackedState,
     readInput,
+    dialogOpen,
     onInterruptRequested,
     recordInputOrigin,
     titleSeen,
