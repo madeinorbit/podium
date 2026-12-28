@@ -341,8 +341,8 @@ export const MACHINE_QUERY_KINDS = {
     answer: z.object({
       working: z.boolean(),
       terminalOpen: z.boolean(),
-      workingSessionIds: z.array(z.string()),
-      terminalSessionIds: z.array(z.string()),
+      workingSessionIds: boundedArray(z.string().max(512), WIRE_ANSWER_LIST_MAX),
+      terminalSessionIds: boundedArray(z.string().max(512), WIRE_ANSWER_LIST_MAX),
     }),
     timeoutMs: 10_000,
     askedBy: ['member', 'server'],

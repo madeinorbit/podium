@@ -367,7 +367,7 @@ export async function createMachineCommand(
         `a machine command carries at most ${MACHINE_COMMAND_JSON_MAX_BYTES} bytes; name large data instead`,
       )
     }
-    const machine = await store.machines.getMachine(input.machineId)
+    const machine = await store.machines.commandTarget(input.machineId)
     if (!machine || machine.revokedAt) {
       throw new MachineCommandRefusedError(
         'machine-unknown',
@@ -404,7 +404,11 @@ export async function createMachineCommand(
       runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
       now,
     })
-    if (input.kind !== 'cloud.prepareSleep' && !(input.kind === 'session.run' && opts.afterSleep))
+    if (
+      machine.cloud &&
+      input.kind !== 'cloud.prepareSleep' &&
+      !(input.kind === 'session.run' && opts.afterSleep)
+    )
       await wakeOnUse(store, input.machineId)
     await insertCommandFiles(store, id, input.files, now)
     // A command that must start by a time expires at that time if it was not handed over: the

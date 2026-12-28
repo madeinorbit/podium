@@ -484,7 +484,7 @@ const requestCancel = prepared((db, t) =>
 const anyOpen = prepared((db, t) =>
   db
     .select({ id: mc(t).id })
-    .from(mc(t))
+    .from(throughIndex(db, mc(t), 'idx_machine_commands_machine_state'))
     .where(inWorkspace(mc(t), machineIs(t), open(t)))
     .limit(1)
     .prepare(),

@@ -13,6 +13,7 @@ import { scheduleCloudMachineJob } from './jobs-refs'
 import { type IdleSleepDue, idleStillCurrent } from './power'
 
 const KIND = 'cloud.prepareSleep'
+// The cloudMachine record carries the command's status and failure sentence.
 defineCommandKind({ kind: KIND, schema: PrepareSleepBody })
 
 export const prepareId = (id: MachineId, generation: number) => `prepare-sleep:${id}:${generation}`
@@ -55,7 +56,13 @@ export async function orderSleep(
   // ordinary FIFO. The run uses the normal credential, folder and resume
   // checks at hand-over. If the daemon vetoes sleep, a live run only rebinds.
   for (const session of await store.sessions.sessionsOnMachine(machineId)) {
-    if (session.status !== 'live' || session.archived || session.deletedAt) continue
+    if (
+      session.status !== 'live' ||
+      session.archived ||
+      session.deletedAt ||
+      session.handoffTargetMachineId
+    )
+      continue
     await createMachineCommand(
       store,
       {

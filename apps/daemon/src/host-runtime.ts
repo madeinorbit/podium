@@ -2558,7 +2558,15 @@ export async function createDaemonHostRuntime(args: {
           viewer: () => desktops.hasViewer() || ctx.agentRuntime?.hasPreviewViewer?.() === true,
           commandRunning: () => machineCommands.hasWork(),
           commandRevision: () => machineCommands.activityRevision,
-          backgroundWork: () => sessionChildrenRunning(ctx.instanceUuid),
+          backgroundWork: () =>
+            sessionChildrenRunning(
+              ctx.instanceUuid,
+              [...ctx.sessions.entries()].flatMap(([, session]) =>
+                session.terminal?.kind === 'headed' && session.terminal.pid
+                  ? [session.terminal.pid]
+                  : [],
+              ),
+            ),
           workBeyondTurn: async (id) => {
             const handle = ctx.agentRuntime?.handleFor(id)
             const deliveries = handle?.heldDeliveries?.()
@@ -2572,7 +2580,16 @@ export async function createDaemonHostRuntime(args: {
           report: (idle) => discoveryReports.kinds.idleSleepDue.report(idle),
           stop: () => held.stopForSleep((id, label) => endSessionProcess(ctx, id, label)),
         })
-        forgetSleepListener = args.agentState?.onChange(() => cloudSleep?.reset())
+        forgetSleepListener = args.agentState?.onChange((_id, state, replayed) => {
+          if (
+            !replayed &&
+            (state.phase === 'working' ||
+              state.phase === 'compacting' ||
+              state.nativeSubagentCount ||
+              state.awaitingSubagents)
+          )
+            cloudSleep?.reset()
+        })
       }
     }
     // Making a parked session run again is one machine command this daemon runs (POD-7680).

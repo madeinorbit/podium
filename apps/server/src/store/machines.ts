@@ -1226,6 +1226,13 @@ export class MachinesRepository {
     }
   }
 
+  /** A command needs the target and its cloud membership in the same read.
+   * Neither the inventory nor a second read of a local machine is needed. */
+  async commandTarget(id: MachineId) {
+    const row = await machineById(this.db).get({ id })
+    return row && { revokedAt: row.revokedAt, cloud: row.cloudPurpose !== null }
+  }
+
   async getMachine(id: string): Promise<MachineRecord | undefined> {
     const r = await machineById(this.db).get({ id: id as MachineId })
     if (!r) return undefined

@@ -469,10 +469,11 @@ export function agentLoginCondition<M extends HandoffMachine>(
  */
 export function isMachineOfflineForLiveTerminal(
   machine: Pick<SelectableMachine, 'online' | 'onlineKnown' | 'availability'> & {
-    cloud?: CloudMachineWire | null
+    cloud?: Pick<CloudMachineWire, 'powerDesired' | 'powerObserved'> | null | undefined
   },
 ): boolean {
-  if (cloudSleepState(machine.cloud, machine.online)) return false
+  if (cloudSleepState(machine.cloud, machine.online && machine.availability?.daemon !== false))
+    return false
   if (machinePresence(machine) === 'Reconnecting') return false
   if (machinePresence(machine) === 'Offline') return true
   return machine.availability?.daemon === false

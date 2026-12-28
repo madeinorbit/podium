@@ -37,7 +37,11 @@ export async function wakeRefusal(
 
 export async function wantAwake(store: SessionStore, row: CloudMachineRow): Promise<number> {
   const { machineId } = row
-  if (row.powerDesired === 'awake' && stopping(row)) return row.generation
+  if (
+    row.powerDesired === 'awake' &&
+    (stopping(row) || row.powerObserved === 'waking' || row.powerObserved === 'asleep')
+  )
+    return row.generation
   const generation = await store.cloudMachines.setDesired(
     machineId,
     'awake',
@@ -67,7 +71,7 @@ export async function wakeForRead(store: SessionStore, machineId: MachineId): Pr
   if (!row) return false
   if (row.powerDesired === 'asleep') {
     await store.transact(async () => await wakeOnUse(store, machineId))
-    return true
+    return row.powerObserved !== 'awake' || stopping(row)
   }
   return stopping(row) || row.powerObserved === 'asleep' || row.powerObserved === 'waking'
 }

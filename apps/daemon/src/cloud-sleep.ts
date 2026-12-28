@@ -150,9 +150,12 @@ export function createCloudSleep(deps: SleepDeps) {
         if (await deps.stop()) return { state: 'succeeded' }
       } catch {
         // A failed save or stop leaves the sandbox up. Never include machine output.
+      } finally {
+        // A provider can refuse sleep after the guest is ready. This daemon
+        // must still be able to judge a new idle period after the next use.
+        stopping = false
+        reset()
       }
-      stopping = false
-      reset()
       return { state: 'failed', reason: 'prepare-sleep' }
     },
   })

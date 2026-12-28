@@ -537,7 +537,10 @@ export class MachineQueryService {
     const prepared = await this.prepare(spec, machineId, request, options)
     // Only an authorized request for guest files comes here. Cached chat and
     // diff reads need no machine. Queries never queue behind an offline link.
-    if (spec.kind.startsWith('file.') && (await wakeForRead(this.deps.store, machineId)))
+    if (
+      (spec.kind.startsWith('file.') || spec.kind === 'dir.browse') &&
+      (await wakeForRead(this.deps.store, machineId))
+    )
       throw new MachineQueryRefused('busy', 'The sandbox is waking. Try again shortly.')
     return await this.route(
       spec,

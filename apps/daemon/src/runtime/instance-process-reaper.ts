@@ -128,7 +128,10 @@ const defaultIo: InstanceProcessReapIo = {
  * the harness itself are long lived. Their child processes are work, even
  * after the caller returned to the prompt (including detached build tools).
  */
-export function sessionChildrenRunning(instanceUuid: string): boolean {
+export function sessionChildrenRunning(
+  instanceUuid: string,
+  terminalPids: readonly number[],
+): boolean {
   if (process.platform !== 'linux') return false
   const owners = new Map<number, string>()
   const parents = new Map<number, number>()
@@ -145,8 +148,20 @@ export function sessionChildrenRunning(instanceUuid: string): boolean {
       /* The process exited during the census. */
     }
   }
+  // A durable terminal host is also stamped and can be reparented to
+  // init. The actual program pid comes from the host's WELCOME. Neither
+  // that program nor the host(s) above it are background work.
+  const terminals = new Set<number>()
+  for (const root of terminalPids) {
+    let pid: number | undefined = root
+    while (pid && !terminals.has(pid)) {
+      terminals.add(pid)
+      pid = parents.get(pid)
+    }
+  }
   for (const [pid, parent] of parents) {
-    if (parent === 1 || owners.get(pid) === owners.get(parent)) return true
+    if (terminals.has(pid)) continue
+    if (parent === 1 || owners.get(pid) === owners.get(parent) || terminals.has(parent)) return true
   }
   return false
 }
