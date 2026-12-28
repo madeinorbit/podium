@@ -46,8 +46,8 @@ const DaemonPtyPictureMetadata = z
     type: z.literal('ptyPicture'),
     sessionId: SessionIdField,
     /** `reset`: an answer to a request, or a resize. `cut`: bounds the tail.
-     *  `end`: the last screen of a program that ended while nobody watched it
-     *  (POD-7760), sent once, right before the end. */
+     *  LEGACY(remove-after: 2027-03): `end`, the last screen of a program that ended
+     *  unwatched, from a daemon before POD-9264. Read so that its link stays up, and ignored. */
     reason: z.enum(['reset', 'cut', 'end']),
     cols: Geometry.shape.cols,
     rows: Geometry.shape.rows,
