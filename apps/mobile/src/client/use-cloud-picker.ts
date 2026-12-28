@@ -43,7 +43,7 @@ export function useCloudPicker(choice?: CloudPlace) {
     last,
     remember(machineId: string, size = picker.place.size) {
       // Only a place and its size travel from one launch to the next.
-      if (picker.enabled) remember({ machineId, size })
+      if (picker.enabled) remember({ ...last, machineId, size })
     },
   }
 }

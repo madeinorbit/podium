@@ -704,7 +704,7 @@ describe('native New Task sheet logic', () => {
   ])('sends Cloud with its size and no host pin on %s', async (label) => {
     const start = vi.fn()
     const save = vi.fn(async () => ({ id: 'iss_saved' }))
-    await mount({
+    const { runtime } = await mount({
       api: {
         cloud: {
           capabilities: {
@@ -720,6 +720,8 @@ describe('native New Task sheet logic', () => {
       },
     })
     await ready()
+    const placeKey = 'podium.launch.place'
+    act(() => runtime.deviceState.set(placeKey, JSON.stringify({ defaultSize: 'medium' })))
     fireEvent.click(screen.getByRole('button', { name: /Machine, Studio/ }))
     const choices = within(screen.getByRole('menu', { name: 'Machine' })).getAllByRole(
       'menuitemradio',
@@ -734,6 +736,11 @@ describe('native New Task sheet logic', () => {
     fireEvent.change(prompt(), { target: { value: 'Check the invoice' } })
     await ready(label)
     fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(JSON.parse(runtime.deviceState.get(placeKey) ?? '{}')).toEqual({
+      machineId: 'cloud',
+      defaultSize: 'medium',
+      size: 'large',
+    })
     const placement = { machineId: 'cloud', cloud: { size: 'large' } }
     if (label === 'Start') {
       await waitFor(() =>

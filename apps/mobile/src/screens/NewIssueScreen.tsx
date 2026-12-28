@@ -63,6 +63,7 @@ import {
   asSessionId,
   CLOUD_MACHINE_SIZES,
   CLOUD_PLACE,
+  type CloudMachineSize,
   DEFAULT_HARNESS_AGENT,
   HOST_REPOS,
   machinePathBasename,
@@ -162,7 +163,8 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   const presetPath = !presetApplied.current ? params.repoPath : undefined
   const selectedRepo = selectedFirstTaskRepository(repoChoices, presetPath ?? draft.repoPath)
   const targetMachines = firstTaskMachines(selectedRepo, machines)
-  const picker = useCloudPicker()
+  const [cloudSize, setCloudSize] = useState<CloudMachineSize>()
+  const picker = useCloudPicker(cloudSize ? { size: cloudSize } : undefined)
   const remembered = presetPath ? '' : draft.machineId
   const local = selectedFirstTaskMachine(
     targetMachines,
@@ -685,6 +687,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
             selected: size === picker.place.size,
             disabled: !picker.sizes.includes(size),
             onPress: () => {
+              setCloudSize(size)
               picker.remember(CLOUD_PLACE, size)
               write({ machineId: CLOUD_PLACE })
             },
