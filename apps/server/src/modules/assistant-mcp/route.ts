@@ -251,7 +251,8 @@ function whenBodyEnds(response: Response, written: (outcome: string) => void): R
       }
     },
     async cancel(reason) {
-      once('cancelled')
+      // A client may stop reading as soon as it has its answer.
+      once(seen.includes('"jsonrpc"') ? outcomeOf(contentType, seen) : 'cancelled')
       await reader.cancel(reason)
     },
   })

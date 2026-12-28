@@ -13,8 +13,8 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 468 |
-| Apache-2.0 | 31 |
+| MIT | 470 |
+| Apache-2.0 | 33 |
 | ISC | 26 |
 | BSD-3-Clause | 8 |
 | BSD-2-Clause | 6 |
@@ -712,10 +712,26 @@ package and are omitted.
 - Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - https://github.com/marijnh/find-cluster-break#readme
 
+### @modelcontextprotocol/core@2.4.0
+
+- License: Apache-2.0
+- copyright notice that is included in or attached to the work
+- copyright license to reproduce, prepare Derivative Works of,
+- Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
+- https://modelcontextprotocol.io
+
 ### @modelcontextprotocol/sdk@1.32.2
 
 - License: MIT
 - Copyright (c) 2024 Anthropic, PBC
+- https://modelcontextprotocol.io
+
+### @modelcontextprotocol/server@2.4.0
+
+- License: Apache-2.0
+- copyright notice that is included in or attached to the work
+- copyright license to reproduce, prepare Derivative Works of,
+- Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
 - https://modelcontextprotocol.io
 
 ### @noble/ciphers@1.3.0
@@ -3184,6 +3200,18 @@ package and are omitted.
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 
 ### zod@3.25.76
+
+- License: MIT
+- Copyright (c) 2025 Colin McDonnell
+- https://zod.dev
+
+### zod@4.6.7
+
+- License: MIT
+- Copyright (c) 2025 Colin McDonnell
+- https://zod.dev
+
+### zod@4.6.7
 
 - License: MIT
 - Copyright (c) 2025 Colin McDonnell

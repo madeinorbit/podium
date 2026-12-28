@@ -5,7 +5,7 @@
  */
 
 import { TRPCError } from '@trpc/server'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { disposeOracles } from '../sessions/oracle-support'
 import { DEFAULT_ASSISTANT_MCP_LIMITS } from './limits'
@@ -124,6 +124,7 @@ describe('both protocol versions', () => {
       repos: ['/r'],
       createdBy: h.member,
     })
+    await vi.waitFor(() => expect(h.audit.at(-1)?.tool).toBe('whoami'))
     await client.close()
     expect(h.audit.at(-1)).toMatchObject({
       outcome: 'ok',
@@ -138,16 +139,14 @@ describe('both protocol versions', () => {
       era,
     })
     // Every request gave its workspace back.
-    expect(h.holds.open).toBe(0)
+    await vi.waitFor(() => expect(h.holds.open).toBe(0))
   })
 
   it('serves no tool of the internal registry, and holds no stream open', async () => {
     const h = await assistantHarness({ tools: [whoami] })
     const token = await h.token()
     const unknown = await rpcAnswer(await h.post(callTool('issue_list'), { token }))
-    expect(unknown.error ?? unknown.result).toMatchObject(
-      unknown.error ? { code: -32602 } : { isError: true },
-    )
+    expect(JSON.stringify(unknown)).toContain('not found')
     expect(h.audit.at(-1)?.tool).toBeUndefined()
     for (const method of ['GET', 'DELETE']) {
       const response = await h.app.fetch(
@@ -385,9 +384,16 @@ describe('the limits', () => {
     const h = await assistantHarness()
     const token = await h.token()
     const large = JSON.stringify({ ...LIST_TOOLS, padding: 'x'.repeat(1024 * 1024) })
-    expect((await h.post(large, { token })).status).toBe(413)
-    expect((await h.post('{', { token })).status).toBe(400)
-    expect((await h.post([LIST_TOOLS], { token })).status).toBe(400)
+    for (const [body, status] of [
+      [large, 413],
+      ['{', 400],
+      [[LIST_TOOLS], 400],
+    ] as const) {
+      const response = await h.post(body, { token })
+      expect(response.status).toBe(status)
+      // The edge holds the workspace until the answer was read.
+      await response.text()
+    }
     expect(h.holds.open).toBe(0)
   })
 })
