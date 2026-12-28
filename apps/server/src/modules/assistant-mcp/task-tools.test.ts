@@ -30,7 +30,6 @@ import {
   derivedUuid,
   literal,
   mergeView,
-  oneLine,
   quoted,
   RETRY_WINDOW_MS,
   startMutationId,
@@ -38,6 +37,8 @@ import {
   type TaskReport,
   ToolRefusal,
 } from './task-tools'
+import { assistantHarness } from './test-support'
+import { oneLine } from './text'
 import type { AssistantToolContext } from './tools'
 
 afterEach(async () => {
@@ -611,20 +612,41 @@ describe('only the connection’s own tasks', () => {
   })
 })
 
-describe('tools/list', () => {
-  it('is what was approved, pinned by the snapshot', () => {
-    const pinned = JSON.parse(
-      readFileSync(new URL('./task-tools.tools-list.json', import.meta.url), 'utf8'),
-    )
-    const shown = TASK_TOOLS.map((t) => ({
-      name: t.name,
-      title: t.title,
-      description: t.description,
-      annotations: t.annotations,
-      inputSchema: t.inputSchema,
-      outputSchema: t.outputSchema,
-    }))
-    expect(JSON.parse(JSON.stringify(shown))).toEqual(pinned)
+describe('through the endpoint', () => {
+  const pinned = JSON.parse(
+    readFileSync(new URL('./task-tools.tools-list.json', import.meta.url), 'utf8'),
+  )
+
+  it.each([
+    'legacy',
+    'modern',
+  ] as const)('the %s client lists what was approved, and calls it', async (era) => {
+    const h = await assistantHarness({ tools: TASK_TOOLS })
+    await h.oracle.store.repos.addRepo('/srv/tempconv', h.oracle.machineId)
+    const client = await h.client(era)
+    const { tools } = await client.listTools()
+    expect(
+      tools.map((t) => ({
+        name: t.name,
+        title: t.title,
+        description: t.description,
+        annotations: t.annotations,
+        inputSchema: t.inputSchema,
+        outputSchema: t.outputSchema,
+      })),
+    ).toEqual(pinned)
+    const repos = await client.callTool({ name: 'list_repos', arguments: {} })
+    expect(repos.isError).toBeFalsy()
+    expect(repos.structuredContent).toMatchObject({
+      repos: expect.arrayContaining([{ name: 'tempconv' }]),
+    })
+    // A tool's own refusal reaches the assistant in its own words.
+    const refused = await client.callTool({
+      name: 'start_task',
+      arguments: { repo: 'nowhere', instructions: 'x' },
+    })
+    expect(refused.isError).toBe(true)
+    expect(JSON.stringify(refused.content)).toMatch(/list_repos shows the ones/)
   })
 })
 

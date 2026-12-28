@@ -51,6 +51,7 @@ import { connectionActor } from '../../command-principal'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName } from '../assistant-connections/repo-names'
 import { unsupportedAnswerReason } from '../interactions/service'
+import { oneLine } from './text'
 import type { AssistantTool, AssistantToolContext } from './tools'
 
 // ---------------------------------------------------------------------------
@@ -385,34 +386,6 @@ function mergeLine(report: TaskReport, merge: ReturnType<typeof mergeView>): str
     return `Not landed: the branch is ${count}${merge.awaitingMerge ? ' (Ready to merge)' : ''}`
   }
   return `Landing unknown: Podium holds no git probe of the branch against ${parent}`
-}
-
-/**
- * What could break or disguise a line of text output: the C0 controls (CR, LF,
- * ESC, …), DEL, the C1 controls (U+0085 is a line break), the Unicode line and
- * paragraph separators and the bidirectional embedding, override and isolate
- * controls.
- */
-const isLineBreaking = (c: number): boolean =>
-  c <= 0x1f ||
-  (c >= 0x7f && c <= 0x9f) ||
-  c === 0x2028 ||
-  c === 0x2029 ||
-  (c >= 0x202a && c <= 0x202e) ||
-  (c >= 0x2066 && c <= 0x2069)
-
-/**
- * A message kept on one line: each such character becomes a visible `\uXXXX`
- * escape. The endpoint does the same to every error a tool throws, so a refusal
- * that echoes a ref cannot start a line of its own either (POD-6334).
- */
-export const oneLine = (text: string): string => {
-  let out = ''
-  for (const ch of text) {
-    const c = ch.codePointAt(0) ?? 0
-    out += isLineBreaking(c) ? `\\u${c.toString(16).padStart(4, '0')}` : ch
-  }
-  return out
 }
 
 /**
