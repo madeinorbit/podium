@@ -83,9 +83,9 @@ async function lastSaveEnded(
   await store.cloudMachines.setOperation(machineId, generation, null)
   const saved = command.state === 'succeeded' && (await recordSaves(store, machineId, command, now))
   const kept = saved ? await store.sandboxSaves.ofMachine(machineId) : []
-  // Nobody answered: the sandbox cannot be reached, and its last save counts.
-  const unreachable =
-    command.state === 'expired' || command.state === 'unknown' || command.state === 'cancelled'
+  // It never took the stop: the sandbox cannot be reached, and its last save counts. One that took
+  // it and cannot say how it ended (its daemon restarted) is there, and may hold unsaved work.
+  const unreachable = command.state === 'expired'
   if ((saved && !unsavedWork(kept)) || unreachable) {
     if (unreachable) await store.cloudMachines.setEnd(machineId, { deleteUnsaved: true })
     await scheduleCloudMachineJob(store, 'delete', machineId, generation)

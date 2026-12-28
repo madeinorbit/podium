@@ -340,8 +340,16 @@ async function world() {
     })
     ran.push(next.kind)
     const outcome = await run(next.machineId, next.id, next.kind, body)
+    await ended(next, outcome)
+    return true
+  }
+  const ended = async (
+    next: { readonly id: string; readonly machineId: MachineId },
+    outcome: CommandRunOutcome | { readonly state: 'unknown' },
+  ): Promise<void> => {
+    const now = Date.now()
     await store.transact(async () => {
-      const ended = await store.machineCommands.endReported(next.id, next.machineId, {
+      const row = await store.machineCommands.endReported(next.id, next.machineId, {
         state: outcome.state,
         reason: ('reason' in outcome ? outcome.reason : undefined) ?? null,
         resultJson:
@@ -350,10 +358,25 @@ async function world() {
             : null,
         now,
       })
-      if (!ended) throw new Error(`${next.id} could not end`)
-      await announceEnded(commandEndedContext(store), [ended])
+      if (!row) throw new Error(`${next.id} could not end`)
+      await announceEnded(commandEndedContext(store), [row])
     })
-    return true
+  }
+  /** The open stop of a sandbox was taken, and ended like this. */
+  const end = async (machineId: MachineId, outcome: { readonly state: 'unknown' }) => {
+    const [open] = await store.machineCommands.openOfKind(machineId, 'cloud.prepareSleep')
+    const command = open && (await store.machineCommands.get(open.id))
+    if (!command) throw new Error('there is no stop')
+    await store.transact(async () => {
+      await store.machineCommands.handOver({
+        id: command.id,
+        afterSeq: command.seq - 1,
+        epoch: 1,
+        bodyJson: command.bodyJson,
+        now: Date.now(),
+      })
+    })
+    await ended(command, outcome)
   }
 
   // ---- the background worker ----
@@ -485,7 +508,7 @@ async function world() {
   }
   return {
     ...{ root, store, registry, cloud, clock, chats, ran, alice, laptop, bare },
-    ...{ client, settle, step, judge, start, park, close, say, issue, box, task, daemonOf },
+    ...{ client, settle, step, end, judge, start, park, close, say, issue, box, task, daemonOf },
   }
 }
 
@@ -610,6 +633,31 @@ it('a delete waits for a save; a message meanwhile is not lost', async () => {
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(tip)
   expect((await w.store.sessions.getSession(sessionId))?.startWaitsOn ?? null).toBeNull()
   expect(await w.store.sync.listQueuedMessages(sessionId)).toHaveLength(1)
+}, 60_000)
+
+it('is not deleted when nobody can say that its work was saved', async () => {
+  const w = await world()
+  const { machineId, worktree } = await w.task()
+  commit(worktree, 'at risk')
+  const { cloudMachines } = w.registry.services
+  const plan = await cloudMachines.plan()
+  const ask = async (withoutSaving: boolean) =>
+    await w.store.transact(
+      async () => await cloudMachines.setPower(machineId, 'deleted', plan, withoutSaving),
+    )
+  await ask(false)
+  await runDelete(w, machineId)
+  // The daemon restarted while it saved.
+  await w.end(machineId, { state: 'unknown' })
+  await w.settle()
+  expect(w.cloud.calls).toEqual(['create'])
+  expect(await w.box(machineId)).toMatchObject({
+    powerDesired: 'awake',
+    failureCode: 'save-failed',
+  })
+  await ask(true)
+  await w.settle()
+  expect(w.cloud.calls).toEqual(['create', 'delete'])
 }, 60_000)
 
 it('a sandbox its provider lost comes back from its last save, with the conversation', async () => {
