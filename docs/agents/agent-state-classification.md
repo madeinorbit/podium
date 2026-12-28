@@ -71,9 +71,14 @@ Distribution of `text`-bearing records: `tool_use`/has-text = 412 (narration),
 ### Thinking
 
 `thinking` blocks have shape `{ type:"thinking", thinking:"…", signature:"…" }` — the reasoning text
-is in `.thinking` (sometimes empty/redacted, signature-only). **The current parser drops them**
-(`assistantItems` in `claude.ts` only handles `b.type === "text"` and `b.type === "tool_use"`). If we
-ever want a collapsed "thoughts" affordance, read `b.thinking` from `type:"thinking"` blocks.
+is in `.thinking` (often empty/redacted, signature-only). `assistantItems` in
+`packages/harness/src/adapters/claude-code/transcript.ts` keeps them as `role: 'thinking'` items,
+which the chat folds into a "Thought" line.
+
+**Some `thinking` blocks are not reasoning.** Claude also writes short progress updates for the reader
+as `thinking` blocks. The head of the `signature` names the kind (protobuf field 2 > 1 > 8,
+`narration` or `thinking`), and `claude-code/narration.ts` reads it. A narration block becomes an
+ordinary assistant message without `answer`, as in Claude Desktop.
 
 ### Edge cases
 
