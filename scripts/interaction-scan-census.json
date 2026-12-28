@@ -3152,7 +3152,7 @@
       "file": "apps/web/src/features/issues/IssueContextMenu.tsx",
       "holder": "IssueContextMenu/IssueContextMenu",
       "rule": "loop:for-of",
-      "tokens": "c424071cfc357d9d7b97a90f928d92d29d5abd20449d542db7213b907e9b03c5",
+      "tokens": "fa7c6044dfbb9832e1b820a2d7786a4b3dafc3930e966934298af3f5bd65270c",
       "gate": [
         "exit:then:76f123297670b5a163440e69aeda15a69e75e517f0b03f56f0c40859ebf71a7d",
         "exit:then:c6f4dae444f8a54d4e095bf0f49d5e62cda06c9f73521f138f21e11eadb25806",
@@ -3162,13 +3162,13 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "8356f63db3421dcde18afdc16efe5ce9a172003d3f4171c14153ffaf2caba707",
+      "fingerprint": "2b74ff800748a9ec84930f6e61a462c827cf7e8d74cf623b678d5c6750b7e708",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened Handoff submenu requests its destination choices.",
       "bound": "The source is one addressed session and repository; destination machines and clone identities are projected only while their target list is shown.",
-      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced.",
+      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-9331 adds Cloud to the fixed menu configuration and the selected agent submenu. This iteration still covers the displayed actions.",
       "guard": "mission-menu.test.ts proves no destination reads or publications before opening and releases them after closing at 1x/4x; real SessionContextMenu and IssueContextMenu tests preserve targets and blocker text."
     },
     {
@@ -4687,18 +4687,18 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback",
       "rule": "helper-consumer",
-      "tokens": "5e357b0c36b65c8772142f3114a01d289b25d4ccf421866125786a1b1610775b",
+      "tokens": "6129d6bc760b9f9104b5123fec6af5b7bb75e396de7e2258e10ca44dc630a67d",
       "gate": [],
       "origin": [
         "fed6f40c85ad63cf19a5d0654e1b924acd72ef0de90dcb834e12051b3120b904"
       ],
-      "fingerprint": "405a013c7ec1d5613ef2c729c027d18f213e31aa84a1c948e97366d853f045c2",
+      "fingerprint": "4db58075f40ebbcf1a91be70a536086473e87079fd8febea5e4d099536dea8ef",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of PoolIssueContextMenu/read/useCallback:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -30691,37 +30691,37 @@
       "file": "apps/web/src/app/FlightDeckPool.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "helper-consumer",
-      "tokens": "95abee4ee9747158e1d7a0617293b6caef596703326748cacdab471cea17efdf",
+      "tokens": "3d7af35afda4cf4dc5da1ab3bb0c6f3d57bae327666370a40a5c697033aeea96",
       "gate": [],
       "origin": [
         "e1c84ca57e58d4fc4e2514dea3bba5302620b0f9640ad01d702cb0965b86c365"
       ],
-      "fingerprint": "22a9789946e738ec405424809d77bcc627ddc063279d8a865858096d175acdc2",
+      "fingerprint": "a028ed1e8203c781847180f0aa837370bd277721d49eb4d8bac687cb25821a8a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/app/FlightDeckPool.tsx",
       "holder": "PoolIssueContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "reader-summary",
-      "tokens": "93efb2719e2b0877cca49261d7dcc34453f5eb8216924bbe0c732608564b1587",
+      "tokens": "c1ac53abb6e7ed7b5f7ae505129d801df92f3a9bf3c668a9ec398e04e83c85e1",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "7e96cc743ccbf30ee4d01784f07b0a6a819573d2cefd72206059a6b13b375283",
+      "fingerprint": "d897209d9718e7f642a00c9c2c81c77d37ed74058e3121d051af1012c7c5efc8",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened task/session menu with a movable handoff subject prepares the destination choices shown by its Handoff submenu.",
       "bound": "One addressed session and selected issue metadata; the sole eligible sender uses a declared count. Machine iteration is limited to the Handoff destination choice list, excluding the sender before payload reads. No issue/session/repository catalogue iteration.",
-      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "mission-menu.test.ts: equal hidden-data work at 1x/4x, exact handoff parity, and zero menu publications/row reads on sender login changes; PoolSessionContextMenu.test.tsx: no closed demand and equal open work. Complete structural census required before final allowance retirement."
     },
     {
@@ -30766,55 +30766,55 @@
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "helper-consumer",
-      "tokens": "e32fb6140a184c47fb100fa537f1706449b7ce234e1ecd4ae7fa98c1659d30e8",
+      "tokens": "c3d8aac5626a5a6e4506304f6d79e705055c6c4c528140e2ec825d31939b1774",
       "gate": [],
       "origin": [
         "8cf8cdc46a8e75853423dad6a8148d6c14047ae6ebd7c598c9a6d89997a656e1"
       ],
-      "fingerprint": "e0d66fff7e0a6589b1e452847befa358a7e69009d406c26f3e975d96abd562d6",
+      "fingerprint": "35df9adc27bfe4d4d94a6175453e1857e998611925a1082300e6f3f511c397e3",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of readIssueMenuPoolInputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "reader-summary",
-      "tokens": "ea68020cbf0306845204c41db3f9f74adee029517ba9adc142ec218f93027c3c",
+      "tokens": "73c65f307e1408c9293a804164e63f738945bc5c784c54e993ab646a73891f70",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "55660a72293daf2e2f20643db5a315cc1288d7e8b1c29ce9dba65423baee02c9",
+      "fingerprint": "3fdc329a605fdeddf5e5fac409c200336c245ec8bbf844ae87ff6682f017b649",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of readIssueMenuPoolInputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/issues/issue-menu-pool-inputs.tsx",
       "holder": "readIssueMenuPoolInputs",
       "rule": "helper-consumer",
-      "tokens": "e32fb6140a184c47fb100fa537f1706449b7ce234e1ecd4ae7fa98c1659d30e8",
+      "tokens": "c3d8aac5626a5a6e4506304f6d79e705055c6c4c528140e2ec825d31939b1774",
       "gate": [],
       "origin": [
         "fed6f40c85ad63cf19a5d0654e1b924acd72ef0de90dcb834e12051b3120b904"
       ],
-      "fingerprint": "c1a14a19dfb609b93f0fe7e200191b23fde92266236c70c14278edb7a2fbb837",
+      "fingerprint": "fc61429958a38c035f5208353a4b8c116d83a00361e5355fab46622892396bf8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of readIssueMenuPoolInputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "helper-consumer carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -31002,7 +31002,7 @@
       "file": "apps/web/src/features/issues/IssueContextMenu.tsx",
       "holder": "IssueContextMenu/IssueContextMenu/renderedEntries",
       "rule": "consume:map",
-      "tokens": "3869321befb6c02626b00c6537f7c076a6f2285528e6f31617b2132601bd52f7",
+      "tokens": "9ba82360206813998c148cef866bbba7ca83b64222227edd70439088940a51ef",
       "gate": [
         "exit:then:76f123297670b5a163440e69aeda15a69e75e517f0b03f56f0c40859ebf71a7d",
         "exit:then:c6f4dae444f8a54d4e095bf0f49d5e62cda06c9f73521f138f21e11eadb25806",
@@ -31012,13 +31012,13 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "6d0ca972a3e3b0e6fa68f68e7d23cc86b3c398ff1efcd290f78af80c868d8849",
+      "fingerprint": "de64dc934a72957f6182d88502113b6c597aa12dafd4d53e77be611e1a86e0ec",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened Handoff submenu requests its destination choices.",
       "bound": "The source is one addressed session and repository; destination machines and clone identities are projected only while their target list is shown.",
-      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-6526 moves the menu's start and agent entries onto the issue's effect record (startIssueSession) instead of the issues.start/addSession routes; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced.",
+      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-2102 removes task color controls and tint props; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-6526 moves the menu's start and agent entries onto the issue's effect record (startIssueSession) instead of the issues.start/addSession routes; the retained operation keeps its trigger and classification, with collection demand unchanged or reduced. POD-9331 adds Cloud to the fixed menu configuration and the selected agent submenu. This iteration still covers the displayed actions.",
       "guard": "mission-menu.test.ts proves no destination reads or publications before opening and releases them after closing at 1x/4x; real SessionContextMenu and IssueContextMenu tests preserve targets and blocker text."
     },
     {
@@ -31140,57 +31140,57 @@
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "createPoolWorkActions/resolveMenuData/callback",
       "rule": "reader-summary",
-      "tokens": "fcda58378ab240d913c6218d795598f2a910dbef2d60d6e06095ee2f8c19ff22",
+      "tokens": "46343e33d29ef9f0eab5eb213804af21d4166ac3264d478e0ab03272343ad664",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "44227027c6bb26744136f4e978aabe1c356ca9fbc387be7e60ad50717d43c240",
+      "fingerprint": "22bf0feec1ada49c22bb21b5a3998890bb20b3dd93d7921c48f551100515c342",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createPoolWorkActions/resolveMenuData/callback",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "createPoolWorkActions/resolveMenuData/callback/allowImperativeRead:callback/inputs",
       "rule": "reader-summary",
-      "tokens": "2dbaaa1f42e284419c3ee76ff5ceb305156fe274aef1eb4a38b0620f96a52afc",
+      "tokens": "103e29077388e368f4f62b79584fa6f237c04bd66d315b16885e911f43632a91",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "dc53086c33c92a8c38b394f654d5763dff88138f82b23fd653202d1df650c977",
+      "fingerprint": "bf1308dccc096e130126597db9b94b8799563f96a90e1455bc9230d31ee1002a",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of createPoolWorkActions/resolveMenuData/callback/allowImperativeRead:callback/inputs",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
       "file": "apps/web/src/lib/PoolSessionContextMenu.tsx",
       "holder": "PoolSessionContextMenu/read/useCallback:callback/measurePoolMission:callback",
       "rule": "reader-summary",
-      "tokens": "da3dcd69953c5f4c9a9a9f3d2d40c038ccbbe18b4c9805d76003f5ba6cd011cc",
+      "tokens": "964cd9d74809a0a0c9646609d4847bcccced787220cc21484b48f0bfd2038980",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "ebe239a51ec5d0af8a56a920fa01c0827ece8e1eef44f8376ca69d227ac4da4e",
+      "fingerprint": "11e5f3cbb969902a5bfc74272e47adb4a45bc11bebc27a89b4350222144497eb",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened task/session menu with a movable handoff subject prepares the destination choices shown by its Handoff submenu.",
       "bound": "One addressed session and selected issue metadata; the sole eligible sender uses a declared count. Machine iteration is limited to the Handoff destination choice list, excluding the sender before payload reads. No issue/session/repository catalogue iteration.",
-      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "mission-menu.test.ts: equal hidden-data work at 1x/4x, exact handoff parity, and zero menu publications/row reads on sender login changes; PoolSessionContextMenu.test.tsx: no closed demand and equal open work. Complete structural census required before final allowance retirement."
     },
     {
@@ -31810,56 +31810,56 @@
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities",
       "rule": "reader-summary",
-      "tokens": "3f2835983822a2ce979f96fa89587c1d0994f18d593e8f672d9a6789c9727ac8",
+      "tokens": "7366882592802b15fb6a08b11ac724da348d94e015b02dfa281af7d46cf6e6f8",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "7a2ce8b50a6be9c5519bc826a1263fd1daa6b17ac7fb35ad3df655359cab8197",
+      "fingerprint": "4eba5731edf893e7b952425d60f9874faca00b3b0d5c1599ca7394229df21649",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities/view:callback/view",
       "rule": "reader-summary",
-      "tokens": "453fa74a314b32d51e89c0bf5ac9cbba5f0cd7a28266f8f190a8a9d174abc46d",
+      "tokens": "ede54de192083cceae1543b9775f40d7ddc356e85399504691298937efb699e4",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "5ef7e8536dddedd59f60cad840e8d0fd0f91e4a413734a9e7b147543c351f3c5",
+      "fingerprint": "1f89534bab18b565c7caa6c3ddc7d0ab8086766500058d3966f2afb7c6cf1f24",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "createHeaderEntities/runInAction:callback",
       "rule": "loop:for-of",
-      "tokens": "a99d6245d7405ebd59ab04f7def81de73765ff84e408dcf1e1e28a7ab75293cc",
+      "tokens": "c1c2ce509bcdd2a8db9cc7a0c562b18e202a0cb921ee60025a225c269b4e4b0e",
       "gate": [],
       "origin": [
         "0ba272d2d19ab1f899a84b77414a2158ef66082d72e274a0ad30a92fcf87ae58"
       ],
-      "fingerprint": "9ac293d82b0d86565515ab499bf9c7e88a5f007b4c043f724483e1fd053ad922",
+      "fingerprint": "0a308e462ff4324303f0cf94144232a484623a4435f3b0417318b37e7551a182",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
@@ -33067,7 +33067,7 @@
       "file": "packages/client-graph/src/launch-option-views.ts",
       "holder": "launchOptionViews/view:callback/machines/computed:callback",
       "rule": "reader-summary",
-      "tokens": "eb242db5073a795ec5bf65ce6a329b6b64923f0572889eed0298e01b48de2151",
+      "tokens": "62e12f7cd9a689fea51d5c416025a065354065593084853eac657fcd8ebdc455",
       "gate": [
         "else:3c5014aebe0374bed58976c8da15a440a9804025353a0b07d0ff02c3070d42db"
       ],
@@ -33075,13 +33075,13 @@
         "257e63cb72b3926d81735e7b826378cd53639ed3bc74aaba15e6fcdf3c774e35",
         "77275ca7cf481e6ceed3dd8b1d1f87a6d2ec380ca1884747ae113a50b8f77318"
       ],
-      "fingerprint": "f9073bdd09255ed2fa0adfe308dec194e76d7a9803bc872419254faf0562462f",
+      "fingerprint": "07a5352bcd2b41f9c7a6ab16995543196b7fe549464d4ec51f840998db8e57a9",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed. POD-9331 omits sandbox machines in the existing computed list before sorting launch choices.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
@@ -33207,7 +33207,7 @@
       "file": "packages/client-graph/src/launch-option-views.ts",
       "holder": "launchOptionViews/view:callback/machines/computed:callback",
       "rule": "helper-consumer",
-      "tokens": "89c7c4f40381c4406db72b2fb2950622715294f062cfe19315fd40031429d694",
+      "tokens": "3a4554dab6ea04e60e0945e16f4f191760d945ce0c87a5939fb3bb28fe41cda9",
       "gate": [
         "else:3c5014aebe0374bed58976c8da15a440a9804025353a0b07d0ff02c3070d42db"
       ],
@@ -33215,20 +33215,20 @@
         "257e63cb72b3926d81735e7b826378cd53639ed3bc74aaba15e6fcdf3c774e35",
         "77275ca7cf481e6ceed3dd8b1d1f87a6d2ec380ca1884747ae113a50b8f77318"
       ],
-      "fingerprint": "c1e06e1b17c658808a7a67154cab3ba217dd18780820d7f58d4d8e6ef181f743",
+      "fingerprint": "39f56ef839fc7edc2a2658501c441a339760ad92c692e5d51f012beaca961a90",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed. POD-9331 omits sandbox machines in the existing computed list before sorting launch choices.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/launch-option-views.ts",
       "holder": "launchOptionViews/view:callback/machines/computed:callback",
       "rule": "consume:sort",
-      "tokens": "7b196398ee34c3f67d66e40abd76754e2f727fced127eb7e8a9807695e884d57",
+      "tokens": "918c7785efd285c278e069f1a451094d9bf4273d40be3d69d25313a40a75147a",
       "gate": [
         "else:3c5014aebe0374bed58976c8da15a440a9804025353a0b07d0ff02c3070d42db"
       ],
@@ -33236,32 +33236,32 @@
         "257e63cb72b3926d81735e7b826378cd53639ed3bc74aaba15e6fcdf3c774e35",
         "77275ca7cf481e6ceed3dd8b1d1f87a6d2ec380ca1884747ae113a50b8f77318"
       ],
-      "fingerprint": "301b03c275bebf9d7dca5a3cb7b5b35e57d81f1d7be6409cf2836be68a1b1a5f",
+      "fingerprint": "67b8895e9c58fcfc9b538ea21ae4beeb6177623bd1f38912a95ee10f7d35cc9f",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed. POD-9331 omits sandbox machines in the existing computed list before sorting launch choices.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/launch-option-views.ts",
       "holder": "launchOptionViews/view:callback/machines/computed:callback/facts/callback",
       "rule": "consume:flatMap",
-      "tokens": "9404c3afc020a4c12c9edee39916254e4a9d3ff2ddf003f4318877e309791328",
+      "tokens": "ac93bda904d89e4c9b4d823bd4e98e3f1c0a986bde887f42c6adc93df311921b",
       "gate": [],
       "origin": [
         "257e63cb72b3926d81735e7b826378cd53639ed3bc74aaba15e6fcdf3c774e35",
         "77275ca7cf481e6ceed3dd8b1d1f87a6d2ec380ca1884747ae113a50b8f77318"
       ],
-      "fingerprint": "a49ef5b726743fdcb02584367946855d015000788b15cf7f567084db691e8036",
+      "fingerprint": "1c2c95615ac8a7fcff533f71172e1833dc20533a2debccec563a023a3307cdf0",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-6682: source formatting refreshed this fingerprint; this existing collection path and its reviewed classification are unchanged. No new bound is claimed. POD-9331 omits sandbox machines in the existing computed list before sorting launch choices.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
@@ -33548,7 +33548,7 @@
       "file": "packages/client-graph/src/mission-view.ts",
       "holder": "readMissionActionInputs/machines",
       "rule": "consume:flatMap",
-      "tokens": "be9b0ad409ba9341d97f5ddb571f8d164e3c28b5f22dc6be2e67abad6b9319e2",
+      "tokens": "f4c35b6f43682b46d960c96c5078a2e641b97bb6317b6a1e40a11a480b1c1469",
       "gate": [
         "exit:then:6122018d3ce5746119920dd7a42e6614663d31464d163a9f8d1a6f02907ca13c",
         "exit:then:af3f31ac09a111fcacab6ad6ce9fe2461daabbc6fb51e85e09983be873c5cd97",
@@ -33558,13 +33558,13 @@
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "827df7c5e74e0af857215f173bd9d7ee9c914bca7a68e80a64db1a6b38947a53",
+      "fingerprint": "147c971c8def087a052cb25904c4dbca9e9c479e9cbbe19dd835c9f1c95418da",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened task/session menu with a movable handoff subject prepares the destination choices shown by its Handoff submenu.",
       "bound": "One addressed session and selected issue metadata; the sole eligible sender uses a declared count. Machine iteration is limited to the Handoff destination choice list, excluding the sender before payload reads. No issue/session/repository catalogue iteration.",
-      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection.",
+      "reason": "The menu displays the addressed actions and possible destination machines. Sender login and other unshown companion labels are absent from its projection. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "mission-menu.test.ts: equal hidden-data work at 1x/4x, exact handoff parity, and zero menu publications/row reads on sender login changes; PoolSessionContextMenu.test.tsx: no closed demand and equal open work. Complete structural census required before final allowance retirement."
     },
     {
@@ -33618,19 +33618,19 @@
       "file": "packages/client-graph/src/mission-view.ts",
       "holder": "readMissionHandoffTargets/inputs",
       "rule": "reader-summary",
-      "tokens": "e4895d23c15aeaf09effb0f2d2e3d5987d4ca99bd1ad0811c3031d196fc37b54",
+      "tokens": "68a0145da84883c2eb5bf06b81ed680d2abaa1e1decd48987b249b512c375420",
       "gate": [],
       "origin": [
         "3bdb0405ec1c72c55f6d4bd80a31302c2a522bb6301b4406e9097cce5315182b",
         "d779962db7a7b2e762478ca3ca6b3c6892e22e5fd84475a61637dff86b3683ed"
       ],
-      "fingerprint": "cf4af4faa2ca86ef03e1e7abcc457edddf4850f03bc9d5efa119169211b80fa5",
+      "fingerprint": "6d21fe17ae88a68557c45abf4fd7702e07db8893298e305ef034faccf617e3e1",
       "count": 1,
       "classification": "visible output",
       "owner": "POD-5672",
       "trigger": "An opened Handoff submenu requests its destination choices.",
       "bound": "The source is one addressed session and repository; destination machines and clone identities are projected only while their target list is shown.",
-      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-8250 removes retired branches without changing this retained scan's classification.",
+      "reason": "The new origins flow through the existing menu-entry projection and its displayed Handoff choices. Hidden history worktrees are not walked. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 filters sandbox machines out of the Handoff destinations in readMissionActionInputs. Its callers still pass the selection or a single session. Only an open target submenu requests the fleet.",
       "guard": "mission-menu.test.ts proves no destination reads or publications before opening and releases them after closing at 1x/4x; real SessionContextMenu and IssueContextMenu tests preserve targets and blocker text."
     },
     {
@@ -38578,18 +38578,18 @@
       "file": "packages/client-core/src/spawn-agent.ts",
       "holder": "draftLaunchEffect/input",
       "rule": "spread",
-      "tokens": "13ef17782b6405cf4b9b35419df4cd34bf4a649ee723ae92cf63b01ff4197cee",
+      "tokens": "a66ffc4cea1028d00703e4ecdd1713b104ea4aa4b337446b0d2e7b9bb9a6f5ea",
       "gate": [],
       "origin": [
         "f5b977e6e8ecbf9af1504c61091d5b1917b2e77fd916e4c3e6bfcb71028389ff"
       ],
-      "fingerprint": "114a7ffcbca39738a95b0ba32f25527bac67b88b13909483d1e8be9c1a6ffd34",
+      "fingerprint": "0e82b06294e865b4338fb38ac7f0baba067c7563da9626d9ec2351b8ff25f1b5",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
       "trigger": "Invocation of draftLaunchEffect",
       "bound": "No proven named-demand or cardinality cap for this collection path.",
-      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved from createDraftAgent by POD-6408 (the same launch spec, now a session.launch effect input). Predecessors: 0f6f2a9f3e55eab22fd1625874a9d804d9182d4a12bdea56d47c99c9f067aa21, 64999e19f2c06980f0a7386417b52c8a27b892dfd9675c08b09b1d03ffa78f54, 844bbf0ba91508302edadce91665efcd240ce7f935c3642aff4a33b8849de3ad, 98494e50b9d3c3ba596b7c6a593ed1770cef5b53a4112211d9ac940559a065f2, db808fb7eb1896c45a144d9140220c81ba9163f104f85250c0358820bb9890e6, f163983bb70d549b052befa36b33dc3dfa3ed4a7b1aaad3e5eb1831c3cd964d3, f568288e889356ef2f0b4fa6275f7b61e7177961970e0820430598c536ecdf7e. Predecessor c740114ce0ab6fde80d17ce190f961e77fad376123a73ae28e20070e5a6a4a25. POD-6904: the launch carries the chosen credential (credential management \u00a79), one more conditional field in this input; the collection bound and classification are unchanged.",
+      "reason": "spread carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required. Moved from createDraftAgent by POD-6408 (the same launch spec, now a session.launch effect input). Predecessors: 0f6f2a9f3e55eab22fd1625874a9d804d9182d4a12bdea56d47c99c9f067aa21, 64999e19f2c06980f0a7386417b52c8a27b892dfd9675c08b09b1d03ffa78f54, 844bbf0ba91508302edadce91665efcd240ce7f935c3642aff4a33b8849de3ad, 98494e50b9d3c3ba596b7c6a593ed1770cef5b53a4112211d9ac940559a065f2, db808fb7eb1896c45a144d9140220c81ba9163f104f85250c0358820bb9890e6, f163983bb70d549b052befa36b33dc3dfa3ed4a7b1aaad3e5eb1831c3cd964d3, f568288e889356ef2f0b4fa6275f7b61e7177961970e0820430598c536ecdf7e. Predecessor c740114ce0ab6fde80d17ce190f961e77fad376123a73ae28e20070e5a6a4a25. POD-6904: the launch carries the chosen credential (credential management §9), one more conditional field in this input; the collection bound and classification are unchanged. POD-9331 spreads the placement for one draft from launchPlacement. The spread adds at most machineId and cloud. The existing upstream classification stays in place.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
@@ -43256,6 +43256,172 @@
       "bound": "One identifier sent to sessions.resolve, answered with one session or none; the session itself is read by its id.",
       "reason": "The origin is the procedure group trpc.sessions, matched by name through useSessionLink; no session collection is read.",
       "guard": "apps/mobile/src/screens/ShellScreen.test.tsx covers the answer; no test counts the reads."
+    },
+    {
+      "file": "apps/web/src/app/demo-mode.tsx",
+      "holder": "WebDemoProvider/useState:callback",
+      "rule": "reader-summary",
+      "tokens": "6c739319f383a9dc897a43538ee4411c14f413fe9851ac36c92cfb4edcde47ff",
+      "gate": [],
+      "origin": [
+        "6a38dd81c5dae2ff245d1a2187718e0367d4b389f2610fbbf87b1b2efaae894a"
+      ],
+      "fingerprint": "b1e2a44fd5f824eb8872153485076e334d5d212a661d880b223b9dc4df00788b",
+      "count": 1,
+      "classification": "ingest",
+      "owner": "POD-9331",
+      "trigger": "WebDemoProvider initializes the demo replica on mount.",
+      "bound": "One supplied fixture snapshot or the built-in demo records.",
+      "reason": "The state initializer indexes synthetic records for the demo and browser harness. It runs only when creating the demo store.",
+      "guard": "cloud-workspace.tsx supplies the snapshot before the first read. cloud-shots.mjs checks the seeded workspace screens."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "Sandbox/agents",
+      "rule": "consume:filter",
+      "tokens": "7d93c3881eb9b99624e2422c110b0bd5e5efc8367474efb23e1437e8f57fb262",
+      "gate": [],
+      "origin": [
+        "634c554823f4880976d7e21fae4b3402edb1942dcca9257a5a8bf0817ef92b34"
+      ],
+      "fingerprint": "982d8eded6975ac4c313e014d0274b56cc79f01e4f074750c061c7c1eede0325",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "An observed sandbox roster changes membership or a session opens or closes.",
+      "bound": "The machine.sessions relation for one sandbox, including terminals and agents placed independently of their task.",
+      "reason": "The shared sandbox companion filters indexed session models by open state once for all readers of that machine.",
+      "guard": "sandbox-view.test.ts checks separate agents, a machine move and an exit, and rejects enumeration of session keys."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "Sandbox/tasks",
+      "rule": "consume:filter",
+      "tokens": "473b4f929deda0656902f4164e39355c291ba9bb9fbb5c8f793833c2937fa82e",
+      "gate": [],
+      "origin": [
+        "22e2d5b0636bc40a3b37f4866bb63f3898c6ff830b49691de7f8357770791e30"
+      ],
+      "fingerprint": "989248f95bd71d3058eb8ebf12cc91f95102ebcacfa30f38437e2de31f9c0137",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "An observed sandbox roster changes membership or a task changes lifecycle state.",
+      "bound": "The machine.issues relation for one sandbox, including tasks that share it.",
+      "reason": "The shared sandbox companion filters indexed task models for active tasks. Reading the roster does not load task bodies.",
+      "guard": "sandbox-view.test.ts checks two tasks on one machine and an archive, and rejects enumeration of issue keys."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "Sandboxes/machines",
+      "rule": "enumerate:keys",
+      "tokens": "a00357eca7caec26469ad5f5fc44c7019509f440770ad215b1a154906464f978",
+      "gate": [],
+      "origin": [
+        "28f8237a074db8c2fc23eb7c16e90caa16a1effccb6e8961ddf076cd8dcc9982"
+      ],
+      "fingerprint": "1966f2d7b6c9067a1399aca9a2341c5e4e54b038596c981c140010abb8d4a800",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "The first observed Cloud chip or named sandbox picker reads the machine list, or its membership or sandbox facts change.",
+      "bound": "One workspace machine table, including sandbox rows. No task or session tables.",
+      "reason": "A single lazy list on the pool view resolves each machine ID and retains active sandboxes. Rows share this list and look up their own machine by ID.",
+      "guard": "sandbox-view.test.ts checks the named list and excludes task and session key scans. CloudChoices.test.tsx covers availability in the picker."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "Sandboxes/machines",
+      "rule": "materialize:from",
+      "tokens": "e04402f27dc470354c443302ee5fcf28fdff5f73ff4cc68dce2e4f473e1fb653",
+      "gate": [],
+      "origin": [
+        "28f8237a074db8c2fc23eb7c16e90caa16a1effccb6e8961ddf076cd8dcc9982",
+        "9da9d12201101429d3bd354e11d7a10c8a4c048fba81473f9b478bde815cad80"
+      ],
+      "fingerprint": "7662871312b6ebab6b0eae0172ecdd69f08ba605f43938deeeffa4d801bb5f03",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "The first observed Cloud chip or named sandbox picker reads the machine list, or its membership or sandbox facts change.",
+      "bound": "One workspace machine table, including sandbox rows. No task or session tables.",
+      "reason": "A single lazy list on the pool view resolves each machine ID and retains active sandboxes. Rows share this list and look up their own machine by ID.",
+      "guard": "sandbox-view.test.ts checks the named list and excludes task and session key scans. CloudChoices.test.tsx covers availability in the picker."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "Sandboxes/machines",
+      "rule": "consume:flatMap",
+      "tokens": "04223d1431b5422d5e11d94d6910be92ed486d0015ec3df9e79fb74864784372",
+      "gate": [],
+      "origin": [
+        "28f8237a074db8c2fc23eb7c16e90caa16a1effccb6e8961ddf076cd8dcc9982",
+        "9da9d12201101429d3bd354e11d7a10c8a4c048fba81473f9b478bde815cad80"
+      ],
+      "fingerprint": "c5c0790bb7803036c54358f2601537d5f18aea005192401cb9e240b1d9d9f1b6",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "The first observed Cloud chip or named sandbox picker reads the machine list, or its membership or sandbox facts change.",
+      "bound": "One workspace machine table, including sandbox rows. No task or session tables.",
+      "reason": "A single lazy list on the pool view resolves each machine ID and retains active sandboxes. Rows share this list and look up their own machine by ID.",
+      "guard": "sandbox-view.test.ts checks the named list and excludes task and session key scans. CloudChoices.test.tsx covers availability in the picker."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "TaskPlacement/lead",
+      "rule": "loop:for-of",
+      "tokens": "6dd69dcae1532840ecb070ec9137584d9c656d9d27c67de9a6a5f47dfc51dbb2",
+      "gate": [
+        "exit:then:f4756c0bf34c8698bca3afa864457a5271cd9b7f452affc1a8c9f60579a6c064"
+      ],
+      "origin": [
+        "d535a66bdf4f769185ca33b039a9ccae64daea85e9804230ff6a4f4d09b38738"
+      ],
+      "fingerprint": "bdc97425eef4fd47b4ff6551d544ecd2979bd25b3b4e65d413382be09e45b574",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "A task header reads its primary agent, or placement or membership changes.",
+      "bound": "One issue.sessions relation for the addressed task.",
+      "reason": "A lazy getter picks the newest unarchived session on the primary machine in one pass, including failed starts.",
+      "guard": "sandbox-view.test.ts checks the primary agent when a helper starts on another machine and rejects session table enumeration."
+    },
+    {
+      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "holder": "TaskPlacement/pending",
+      "rule": "consume:filter",
+      "tokens": "9d7c4a98f50bea5920377672b910c7a1c4fe60507c3894c0e63aa80184cd4ecf",
+      "gate": [],
+      "origin": [
+        "6c273b219c3bdacd1ad42d311f425980a310994c6671ce7aa977ae4dffe8c51d"
+      ],
+      "fingerprint": "9653b778452884cd578ee799b847d39e6339e151aed6c17f0eb964b445cafeab",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "A task header needs the list of additional agents waiting or failing to start.",
+      "bound": "One issue.sessions relation for the addressed task and a point lookup per candidate machine.",
+      "reason": "The task companion derives pending agents once per relevant change. The component renders that list and leaves other tasks untouched.",
+      "guard": "sandbox-view.test.ts checks a pending helper on a separate machine, its transition out of the list and the absence of session key scans."
+    },
+    {
+      "file": "packages/client-core/src/spawn-agent.ts",
+      "holder": "draftLaunchEffect/input",
+      "rule": "reader-summary",
+      "tokens": "39d73f543d1022a0afed70757e7c9f527691928eceba0804978c8014c0105a8d",
+      "gate": [],
+      "origin": [
+        "f5b977e6e8ecbf9af1504c61091d5b1917b2e77fd916e4c3e6bfcb71028389ff"
+      ],
+      "fingerprint": "ff78afb2e7291c9c5e8ab5be35dd42c5bdb6cd6c8cd5abe266f24342a45036eb",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9331",
+      "trigger": "A draft start constructs its session.launch input.",
+      "bound": "One SpawnTarget with a single machine ID or a Cloud placement.",
+      "reason": "launchPlacement reads only the two placement fields and returns at most those two keys. It never enumerates sessions or tasks.",
+      "guard": "spawn-agent.test.ts checks the exact placement payload for a draft. The census fingerprints the helper body."
     }
   ]
 }
