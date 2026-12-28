@@ -56,6 +56,9 @@ export interface CredentialIdentity {
   organisation?: string
   /** A display-only preview of a pasted secret. */
   masked?: string
+  /** A git token: its host, and the user name git sends with it (POD-9341). */
+  host?: string
+  username?: string
 }
 
 /** A credential as stored, without any secret. */
@@ -209,7 +212,15 @@ function parseIdentity(raw: string): CredentialIdentity {
     const parsed: unknown = JSON.parse(raw)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {}
     const out: CredentialIdentity = {}
-    for (const key of ['fingerprint', 'email', 'plan', 'organisation', 'masked'] as const) {
+    for (const key of [
+      'fingerprint',
+      'email',
+      'plan',
+      'organisation',
+      'masked',
+      'host',
+      'username',
+    ] as const) {
       const value = (parsed as Record<string, unknown>)[key]
       if (typeof value === 'string' && value !== '') out[key] = value
     }

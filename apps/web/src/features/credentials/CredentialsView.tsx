@@ -11,7 +11,7 @@ import { ClipboardPaste, Plus } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
-import { EntityRow, Section } from '@/features/settings/sections/shared'
+import { EntityRow, Section, SwitchRow } from '@/features/settings/sections/shared'
 import { useSettingsFrame } from '@/features/settings/settings-frame'
 import { type AddEntry, registeredAddEntries } from './add-menu'
 import { CredentialDetail } from './credential-detail'
@@ -30,7 +30,9 @@ export function pasteEntries(): AddEntry[] {
     hint:
       type === 'anthropic.claude-token'
         ? 'Paste a token from claude setup-token'
-        : 'Paste a key from the provider',
+        : type === 'git.token'
+          ? 'For git and gh in your cloud sandboxes'
+          : 'Paste a key from the provider',
     render: ({ deps, done }) => (
       <PasteForm mode={{ kind: 'add', type }} deps={deps} onDone={done} />
     ),
@@ -74,7 +76,7 @@ export const CredentialsView = observer(function CredentialsView({
   loadError?: string | null
   deps: CredentialDeps
   descriptors: readonly HarnessDescriptorWire[]
-  settings: Pick<PodiumSettings, 'credentialDefaults'>
+  settings: Pick<PodiumSettings, 'credentialDefaults' | 'sandboxes'>
   patch: (patch: Partial<PodiumSettings>) => void
   children?: ReactNode
 }) {
@@ -140,6 +142,17 @@ export const CredentialsView = observer(function CredentialsView({
           descriptors={descriptors}
           defaults={settings.credentialDefaults}
           patch={patch}
+        />
+      </Section>
+      <Section title="Git in your cloud sandboxes">
+        <SwitchRow
+          setting="sandboxes.useMachineGitLogins"
+          label="Use the git logins of my machines in my sandboxes"
+          description="When git or gh in one of your sandboxes needs a login, Podium asks one of your own machines that is online and passes its login on. Nothing is stored in the sandbox, but an agent there can read the login and do with it what you can."
+          value={settings.sandboxes.useMachineGitLogins}
+          onChange={(useMachineGitLogins) =>
+            patch({ sandboxes: { ...settings.sandboxes, useMachineGitLogins } })
+          }
         />
       </Section>
       {children}

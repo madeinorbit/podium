@@ -110,6 +110,24 @@ export const credentialsAddInput = z.object({
   type: z.enum(CREDENTIAL_TYPE_IDS),
   label,
   secret: z.string().min(1).max(16_384),
+  /** For a `git.token`, and only for one: the host it is for, and the user name git sends. */
+  git: z
+    .object({
+      host: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .max(255)
+        .regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/, 'not a host name'),
+      username: z
+        .string()
+        .trim()
+        .min(1)
+        .max(256)
+        .regex(/^[^\s\p{Cc}]+$/u, 'not a user name')
+        .optional(),
+    })
+    .optional(),
 })
 
 export const credentialsRenameInput = z.object({ credentialId, label })

@@ -177,6 +177,10 @@ import '../modules/files/machine-queries'
 import '../modules/machines/refresh-query'
 import '../modules/machines/small-queries'
 import '../modules/machines/login-queries'
+import '../modules/sandbox-git/setting'
+import type { GithubInstallationIssue } from '../modules/sandbox-git/github-app'
+import { sandboxGitLinkHandlers } from '../modules/sandbox-git/link-handlers'
+import { SandboxGitService } from '../modules/sandbox-git/service'
 import '../modules/hibernation/settings'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
 import type { LiveAnswers } from '../modules/interactions/live-answers'
@@ -486,6 +490,8 @@ interface SessionRegistryOptions {
   pairing?: PairingCodes
   /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
   workspaceLimits?: WorkspaceLimitsOf
+  /** The hosted edition's GitHub App, bound to this workspace (POD-9341). */
+  githubInstallation?: GithubInstallationIssue
   /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
   cloud?: Pick<CloudRuntimeProvider, 'configured'>
   /**
@@ -4039,6 +4045,18 @@ export class SessionRegistry {
             store: this.store,
             files: workspaceFiles,
             writer: this.writes.system('sessions.daemon'),
+          }),
+          toMachine: (machineId, message) => machines.toMachine(machineId, message),
+        }),
+        // Git in a cloud sandbox (POD-9341): a login for the sandbox's member, and who their
+        // commits are by. Nothing of a login is kept here.
+        sandboxGit: sandboxGitLinkHandlers({
+          git: new SandboxGitService({
+            store: this.store,
+            queries: machineQueries,
+            ...(options.githubInstallation
+              ? { githubInstallation: options.githubInstallation }
+              : {}),
           }),
           toMachine: (machineId, message) => machines.toMachine(machineId, message),
         }),

@@ -22,6 +22,11 @@
  *      ends `failed` `clone` with git's last 32 KB. On success the origin and the head are read
  *      from the clone's own config. The marker goes last.
  *
+ * IN A CLOUD SANDBOX (`sandbox: true`, POD-9341) the clone always goes over https with git's logins
+ * from Podium: a `git@` or `ssh://` address is turned into its https form, a GitHub repository is
+ * cloned by its address, and nothing needs to be signed in. A clone that failed because no source
+ * had a login ends `failed` `no-git-access`, its `error` the sentence that names what to connect.
+ *
  * AFTER A DAEMON RESTART (`onRestart: { check }`), one of three answers, and a folder this command
  * did not make is never removed:
  *  - a complete clone of the repository at the folder → `succeeded` with its result;
@@ -35,7 +40,7 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { normalizeOriginUrl } from '@podium/model'
+import { httpsOriginUrl, normalizeOriginUrl } from '@podium/model'
 import type { GitHubCliStatusWire } from '@podium/protocol'
 import {
   MANAGED_CLONES_FOLDER,
@@ -47,6 +52,7 @@ import { cutGitOutput } from '../git/output'
 import { RepoBusyError, type RepoLockOptions, withWorktreePathLock } from '../git/repo-lock'
 import { type GitRunner, runGit } from '../git/run-git'
 import { githubCliStatus } from '../github-cli'
+import { currentSandboxGit, type SandboxGit } from '../sandbox-git/sandbox-git'
 import {
   type CommandCheckOutcome,
   type CommandKindDefinition,
@@ -97,9 +103,18 @@ export interface RepoCloneCommandDeps {
   readonly spawnClone?: CloneSpawn
   /** The git that reads the folder (origin, head, status). */
   readonly git?: GitRunner
+  /** This machine's git as a cloud sandbox's (POD-9341). */
+  readonly sandboxGit?: () => SandboxClone | undefined
   /** The folder lock's wait (60 s). */
   readonly lock?: RepoLockOptions
 }
+
+/** What a clone in a cloud sandbox needs of its git set-up (`sandbox-git/sandbox-git.ts`). */
+export type SandboxClone = Pick<SandboxGit, 'cloneAddress' | 'configPath' | 'refusalFor'>
+
+/** The address a sandbox clones: a GitHub repository by its https address. */
+const sandboxOrigin = (repository: RepoCloneCommandBody['repository']): string =>
+  'github' in repository ? `https://github.com/${repository.github}.git` : repository.originUrl
 
 /** A marker: this command made (or was about to make) `destination`. */
 interface CloneMarker {
@@ -129,6 +144,13 @@ const githubKey = (repository: string): string => `github.com/${repository}`.toL
 
 /** Whether `origin` (a clone's `remote.origin.url`) is the body's repository. */
 export function sameRepository(body: RepoCloneCommandBody, origin: string): boolean {
+  if (body.sandbox && 'originUrl' in body.repository) {
+    // A sandbox's clone holds the https form of the address it was asked for.
+    const asked = httpsOriginUrl(body.repository.originUrl)
+    if (asked !== undefined) {
+      return normalizeOriginUrl(httpsOriginUrl(origin)) === normalizeOriginUrl(asked)
+    }
+  }
   const found = normalizeOriginUrl(origin)
   if (found === '') return false
   if ('github' in body.repository) return found.toLowerCase() === githubKey(body.repository.github)
@@ -209,6 +231,7 @@ export function repoCloneCommand(
   const signedIn = deps.githubStatus ?? (() => githubCliStatus())
   const spawnClone = deps.spawnClone ?? spawnCloneChild
   const git = deps.git ?? runGit
+  const sandboxGit = deps.sandboxGit ?? currentSandboxGit
 
   const markerPath = (commandId: string) => join(markersDir(), markerName(commandId))
 
@@ -300,7 +323,10 @@ export function repoCloneCommand(
   ): Promise<CommandRunOutcome> => {
     const existing = await judgeExisting(body, path)
     if (existing !== undefined) return existing
-    if ('github' in body.repository) {
+    // In a cloud sandbox git asks Podium for each login (POD-9341): over https, never `gh`'s own.
+    const sandbox = body.sandbox ? sandboxGit() : undefined
+    const address = await sandbox?.cloneAddress(sandboxOrigin(body.repository))
+    if ('github' in body.repository && sandbox === undefined) {
       const status = await signedIn()
       if (status.state !== 'ready') {
         return failed('not-signed-in', {
@@ -325,10 +351,13 @@ export function repoCloneCommand(
     }
     const limit = limitSignal(limitMs)
     const stop = AbortSignal.any([context.signal, limit])
+    const startedAt = Date.now()
     const [file, argv] =
-      'github' in body.repository
-        ? [ghBin, ['repo', 'clone', body.repository.github, path]]
-        : [gitBin, ['clone', '--', body.repository.originUrl, path]]
+      sandbox !== undefined && address !== undefined
+        ? [gitBin, ['-c', `include.path=${sandbox.configPath}`, 'clone', '--', address, path]]
+        : 'github' in body.repository
+          ? [ghBin, ['repo', 'clone', body.repository.github, path]]
+          : [gitBin, ['clone', '--', body.repository.originUrl, path]]
     const ran = await spawnClone(file, argv, { cwd: parent, signal: stop })
     const removeMade = async () => {
       await rm(path, { recursive: true, force: true })
@@ -344,6 +373,14 @@ export function repoCloneCommand(
     }
     if (ran.code !== 0) {
       await removeMade()
+      const refusal = address && sandbox?.refusalFor(address, startedAt)
+      if (refusal) {
+        return failed('no-git-access', {
+          path,
+          error: refusal.slice(0, ERROR_MAX),
+          ...cutGitOutput(ran.output),
+        })
+      }
       return failed('clone', { path, ...cutGitOutput(ran.output) })
     }
     const clone = await completeClone(path)

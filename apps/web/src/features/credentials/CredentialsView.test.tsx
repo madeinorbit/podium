@@ -85,7 +85,10 @@ function Page({
           views={views}
           deps={deps}
           descriptors={DESCRIPTORS}
-          settings={{ credentialDefaults: defaults as never }}
+          settings={{
+            credentialDefaults: defaults as never,
+            sandboxes: { useMachineGitLogins: false },
+          }}
           patch={patch as never}
         />
       </div>

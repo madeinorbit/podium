@@ -26,6 +26,9 @@ export const CredentialIdentity = z.object({
   organisation: z.string().optional(),
   /** A display-only preview of a pasted secret (`sk-a…1234`); never the secret. */
   masked: z.string().optional(),
+  /** A git token's host, and the user name git sends with it (POD-9341). */
+  host: z.string().optional(),
+  username: z.string().optional(),
 })
 export type CredentialIdentity = z.infer<typeof CredentialIdentity>
 

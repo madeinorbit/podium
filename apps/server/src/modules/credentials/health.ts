@@ -278,6 +278,11 @@ const VERIFY_CALLS: Partial<
   }),
 }
 
+const GITHUB_VERIFY_CALL = (secret: string) => ({
+  url: 'https://api.github.com/user',
+  headers: { authorization: `Bearer ${secret}`, 'user-agent': 'podium' },
+})
+
 /** The shape `claude setup-token` prints. */
 const CLAUDE_TOKEN = /^sk-ant-oat\d{2}-[A-Za-z0-9_-]{20,}$/
 
@@ -327,7 +332,7 @@ async function providerMessage(res: Response): Promise<string | undefined> {
 export async function verifyPastedSecret(
   type: string,
   secret: string,
-  opts: { fetch: FetchLike; now: number },
+  opts: { fetch: FetchLike; now: number; host?: string | undefined },
 ): Promise<Verification> {
   if (type === 'anthropic.claude-token') {
     if (!CLAUDE_TOKEN.test(secret.trim())) {
@@ -343,9 +348,16 @@ export async function verifyPastedSecret(
       expiresAt: new Date(opts.now + CLAUDE_TOKEN_LIFETIME_MS).toISOString(),
     }
   }
-  const call = isCredentialTypeId(type) ? VERIFY_CALLS[type] : undefined
+  // A git token is tried only at a host whose address is fixed here: a host a person typed is
+  // never called from the server.
+  const github = type === 'git.token' && opts.host === 'github.com'
+  const call = github
+    ? GITHUB_VERIFY_CALL
+    : isCredentialTypeId(type)
+      ? VERIFY_CALLS[type]
+      : undefined
   if (!call) return { ok: true, providerChecked: false }
-  const provider = providerTitle(type)
+  const provider = github ? 'GitHub' : providerTitle(type)
   const { url, headers } = call(secret)
   let res: Response
   try {
@@ -500,8 +512,12 @@ export class CredentialHealth {
   }
 
   /** Try a pasted secret with its provider before it is stored. */
-  async verify(type: string, secret: string): Promise<Verification> {
-    return await verifyPastedSecret(type, secret, { fetch: this.fetchImpl, now: this.now() })
+  async verify(type: string, secret: string, host?: string): Promise<Verification> {
+    return await verifyPastedSecret(type, secret, {
+      fetch: this.fetchImpl,
+      now: this.now(),
+      host,
+    })
   }
 
   /** It worked just now: record when. */

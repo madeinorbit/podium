@@ -13,7 +13,7 @@ export const TAB_PATHS = {
     'roles.background',
     'concertmaster.activityLabels',
   ],
-  credentials: ['credentialDefaults'],
+  credentials: ['credentialDefaults', 'sandboxes'],
   // Connected assistants (POD-9279) are rows of their own, one per member and assistant.
   connections: [],
   // The memory switch and the section's budget (POD-7748), beside the facts and the preview.

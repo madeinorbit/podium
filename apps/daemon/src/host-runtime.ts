@@ -130,6 +130,7 @@ import {
 import { requestParentHandover, requestParentSwap } from '@podium/runtime/parent-control'
 import { PARENT_HAS_SERVER_ENV } from '@podium/runtime/parent-process'
 import { fetchArtifact, PODIUM_UPDATE_PUBKEY } from '@podium/runtime/update-delivery'
+import { gitCredentialSocketPath } from '@podium/runtime/user-socket'
 import type { RawData } from 'ws'
 import { type ProvisionedAccountHomeSource, provisionedAccountHome } from './account-home'
 import { createAgentRelayHub, startAgentRelayServer } from './agent-relay'
@@ -214,6 +215,7 @@ import { registerHomeEnsureCommandKind } from './machine-commands/home-ensure'
 import type { CommandKinds } from './machine-commands/kinds'
 import { registerRemovalCommandKinds } from './machine-commands/removals'
 import type { MachineCommandRunner } from './machine-commands/runner'
+import { podiumCommand } from './machine-commands/uninstall'
 import { uploadPlaceCommand } from './machine-commands/upload-place'
 import { MachineModels } from './machine-models'
 import { MachineQueryRunner, machineQueryKinds } from './machine-queries'
@@ -273,6 +275,8 @@ import { ensureWorkFolder } from './runtime/work-folder'
 import { worktreeEnsureCommand } from './runtime/worktree-ensure-command'
 import { worktreeFreeCommand } from './runtime/worktree-free-command'
 import { worktreeRemoveCommand } from './runtime/worktree-remove-command'
+import { SandboxGitCalls } from './sandbox-git/calls'
+import { SandboxGit, useSandboxGit } from './sandbox-git/sandbox-git'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
 import { createSessionEngineScope } from './session/engines.js'
@@ -487,6 +491,8 @@ export async function createDaemonHostRuntime(args: {
   topicsAccepted?: () => boolean
   /** The live link accepted chat-history.problem.v1 (POD-9195). */
   historyProblemsAccepted?: () => boolean
+  /** The live link's server answers a cloud sandbox's git calls (POD-9341). */
+  gitCallsAccepted?: () => boolean
   retryHandshake?: () => void
   /** Settings held by the daemon (POD-7689), when the daemon database is open. Features
    *  register their handlers on it through the context; the caller starts it. */
@@ -2418,6 +2424,25 @@ export async function createDaemonHostRuntime(args: {
     problemsAccepted: () => args.historyProblemsAccepted?.() === true,
   })
   ctx.chatHistoryCalls = chatHistoryCalls
+  // Git in a cloud sandbox (POD-9341): idle until the server says this machine is one.
+  const sandboxGitCalls = new SandboxGitCalls({
+    send,
+    accepted: () => args.gitCallsAccepted?.() === true,
+  })
+  ctx.sandboxGitCalls = sandboxGitCalls
+  const sandboxGit =
+    process.platform === 'win32'
+      ? undefined
+      : new SandboxGit({
+          calls: sandboxGitCalls,
+          folder: join(stateDir(), 'sandbox-git'),
+          socketPath: gitCredentialSocketPath(),
+          podium: podiumCommand(),
+        })
+  useSandboxGit(sandboxGit)
+  const unregisterSandboxGit = args.machineSettings
+    ? sandboxGit?.register(args.machineSettings, () => machineId)
+    : undefined
   const chatHistory =
     args.runtimeEventsPending && args.machineUploadUrl
       ? new ChatHistoryBackfill({
@@ -2866,6 +2891,9 @@ export async function createDaemonHostRuntime(args: {
     ctx.chatgptCallbacks?.linkUp()
     // The history backfill's open calls go again, and a pass starts if none runs (POD-9060).
     ctx.chatHistoryCalls?.linkUp()
+    // A git that waits for its login asks again, and the commit identity is read anew (POD-9341).
+    sandboxGitCalls.linkUp()
+    sandboxGit?.linkUp()
     void chatHistory?.linkUp()
     // Tool output bodies waiting since before this link go now (POD-9059).
     void chatBodies?.linkUp()
@@ -2943,6 +2971,10 @@ export async function createDaemonHostRuntime(args: {
     metricsSampling.close()
     hibernation?.close()
     chatHistory?.close()
+    unregisterSandboxGit?.()
+    sandboxGitCalls.close()
+    useSandboxGit(undefined)
+    await sandboxGit?.close().catch(() => {})
     chatBodies?.close()
     activity.close()
     if (uploadsGcTimer) clearInterval(uploadsGcTimer)

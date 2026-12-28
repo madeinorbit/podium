@@ -186,6 +186,18 @@ export const ConcertmasterPreferences = z.object({
 export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
 
 /**
+ * A person's cloud sandboxes (POD-9341).
+ *
+ * `useMachineGitLogins`: git in the person's own sandboxes may use the git logins of the
+ * person's own machines, asked of the machine for each address and never stored. Off by default:
+ * an agent in a sandbox can read the login it is given, so this is the person's own consent.
+ */
+export const SandboxPreferences = z.object({
+  useMachineGitLogins: z.boolean().default(false),
+})
+export type SandboxPreferences = z.infer<typeof SandboxPreferences>
+
+/**
  * PUSH PER NOTICE KIND (POD-6881). A mention, a credential that needs
  * attention, a Podium-installed harness that stopped updating and a
  * Concertmaster's ask are pushed by default; a credential someone shared is not.
@@ -253,6 +265,8 @@ export const PersonalPreferences = PerUserSingletonKey.extend({
   timeZone: PersonTimeZone.default(''),
   /** The person's memory: the on/off switch and the section's budget (POD-7746). */
   memory: MemoryPreferences.default({}),
+  /** The person's cloud sandboxes: whether git there may use their machines' logins (POD-9341). */
+  sandboxes: SandboxPreferences.default({}),
 })
 export type PersonalPreferences = z.infer<typeof PersonalPreferences>
 

@@ -58,9 +58,25 @@ export async function prepareUserSocketPath(path: string, purpose: string): Prom
 export function serverControlSocketPath(
   opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform; recovery?: boolean } = {},
 ): string {
-  const root = opts.root ?? stateDir()
   // A machine child can reboot into recovery while its API parent still holds control.sock.
-  const name = opts.recovery ? 'recover.sock' : 'control.sock'
+  return runSocketPath(opts.recovery ? 'recover.sock' : 'control.sock', opts)
+}
+
+/**
+ * Where a cloud sandbox's daemon answers `podium git-credential` (POD-9341). The sandbox's git
+ * config names the path, so only the daemon works it out.
+ */
+export function gitCredentialSocketPath(
+  opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform } = {},
+): string {
+  return runSocketPath('git.sock', opts)
+}
+
+function runSocketPath(
+  name: string,
+  opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform },
+): string {
+  const root = opts.root ?? stateDir()
   const preferred = join(root, 'run', name)
   const platform = opts.platform ?? process.platform
   if (platform === 'win32' || unixSocketPathFits(preferred, platform)) return preferred

@@ -689,6 +689,8 @@ export const RepoCloneCommandBody = z.object({
     .string()
     .regex(/^[A-Za-z]{2,5}$/u)
     .optional(),
+  /** The machine is a cloud sandbox (POD-9341): clone over https, git's logins from Podium. */
+  sandbox: z.literal(true).optional(),
 })
 export type RepoCloneCommandBody = z.infer<typeof RepoCloneCommandBody>
 

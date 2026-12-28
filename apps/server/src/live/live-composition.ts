@@ -48,6 +48,7 @@ import { workspaceSendBudget } from '../gateway/ordered-client-send'
 import { WorkspaceSockets } from '../gateway/workspace-sockets'
 import type { IdentityListening } from '../identity/identity-changes'
 import { DEPLOYMENT, perf } from '../modules/perf/registry'
+import { githubInstallationOf } from '../modules/sandbox-git/github-app'
 import { serverMoveCommitEvidenceHook } from '../modules/server-transfer/operation'
 import { openPluginHooks } from '../plugin-workspace-hooks'
 import type { ServerProcess } from '../server-process-context'
@@ -164,6 +165,7 @@ async function composeLiveIn(
       )
     }
   }
+  const githubInstallation = githubInstallationOf(process.options.plugins, api.id)
   const registry: SessionRegistry = await SessionRegistry.create(store, undefined, {
     // The data composition's ledger, executor registry and feed position: the registry
     // composes none (POD-8101, POD-8102).
@@ -217,6 +219,8 @@ async function composeLiveIn(
     ...(api.services.machines.pairing ? { pairing: api.services.machines.pairing } : {}),
     // The plan's limits (POD-8439): the data composition's, so a pair compares what a mint did.
     workspaceLimits: api.limits,
+    // The hosted edition's GitHub App (POD-9341), asked per repository a sandbox's git names.
+    ...(githubInstallation ? { githubInstallation } : {}),
     // The fleet's hub-only writes on `sync.submit` follow the role too (POD-6417).
     servesHub: process.role.hub,
     installationId,
