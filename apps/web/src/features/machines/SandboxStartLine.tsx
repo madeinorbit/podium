@@ -46,7 +46,7 @@ export function SandboxStartLine({
       </div>
     )
   return (
-    <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground/80">
+    <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground/80 max-sm:[&>button]:min-h-9">
       <span
         role={line.failure ? 'alert' : 'status'}
         className="inline-flex min-w-0 items-center gap-1.5"

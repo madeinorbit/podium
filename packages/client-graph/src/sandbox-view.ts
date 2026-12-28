@@ -48,6 +48,7 @@ class Sandboxes {
 
 export function powerLabel(cloud: CloudMachineWire, online: boolean) {
   if (online) return 'Running'
+  if (cloud.capacityWait) return 'Waiting'
   if (cloud.powerObserved === 'failed') return 'Failed'
   const sleep = cloudSleepState(cloud, online)
   if (sleep === 'sleeping' || sleep === 'asleep') return 'Asleep'

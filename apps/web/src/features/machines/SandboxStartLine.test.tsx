@@ -124,6 +124,7 @@ it('offers sleep, move and cancellation while the sandbox waits without failing'
       instead={<button type="button">Run on a machine instead</button>}
     />,
   )
+  expect(powerLabel(waiting, false)).toBe('Waiting')
   expect(screen.getByRole('status').textContent).toBe('Waiting for a free sandbox (2 of 2 awake)')
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Run on a machine instead' })).toBeTruthy()
