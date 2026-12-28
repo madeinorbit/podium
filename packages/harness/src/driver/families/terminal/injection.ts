@@ -158,7 +158,7 @@ export interface InputHeldNotice {
   /** The box held this machine's own unconfirmed sends, which did not submit. */
   ours: boolean
   /** A dialog stands where the box would be (POD-9245). */
-  dialog: boolean
+  dialog?: boolean
   waitedMs: number
 }
 /** What a send found where it wanted to type: text, or a dialog in the box's place. */
@@ -668,7 +668,7 @@ export function createTerminalInjection(
       turnId,
       draftLength: held.draft.length,
       ours: held.ours,
-      dialog: held.dialog ?? false,
+      ...(held.dialog ? { dialog: true } : {}),
       waitedMs: now - row.since,
     }
     if (row !== seen) ports.inputHeld?.({ kind: 'waiting', ...notice })
