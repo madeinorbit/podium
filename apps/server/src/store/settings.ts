@@ -249,6 +249,12 @@ export type InstancePreferencesFeedCapture = (
   next?: PodiumSettings,
 ) => Promise<void>
 
+export type ProjectReceipt = {
+  sessionId: string
+  setup: import('@podium/protocol/daemon').ProjectHookReport
+  resume?: import('@podium/protocol/daemon').ProjectHookReport
+}
+
 /** A pointer only. File names, omissions and contents stay in the sealed object. */
 export type SandboxSetupRef = {
   version: number
@@ -428,6 +434,21 @@ export class SettingsRepository {
       await this.writeMeta(key, String(now))
       return now
     })
+  }
+
+  /** Receipt outlives command retention, so a later agent never runs setup twice. */
+  async projectReceipt(machineId: MachineId, repoId: string): Promise<ProjectReceipt | undefined> {
+    const row = await workspaceValue(this.db).get({
+      key: 'project_setup:' + JSON.stringify([machineId, repoId]),
+    })
+    return row && JSON.parse(row.value)
+  }
+
+  async saveProjectReceipt(machineId: MachineId, repoId: string, receipt: ProjectReceipt) {
+    await this.writeMeta(
+      'project_setup:' + JSON.stringify([machineId, repoId]),
+      JSON.stringify(receipt),
+    )
   }
 
   async sandboxSetup(user: UserId): Promise<SandboxSetupRef> {

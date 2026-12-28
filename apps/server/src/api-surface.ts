@@ -168,6 +168,9 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:cloud.agentSetup',
   'trpc:cloud.settings',
   'trpc:cloud.deletePreview',
+  'trpc:cloud.projectEnvironment',
+  'trpc:cloud.projectLog',
+  'trpc:credentials.projectEnvironment',
   'trpc:lock.status',
   'trpc:workflows.bindings',
   'trpc:workflows.get',
@@ -521,7 +524,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   ...procedures('cloud', [
     // Capabilities use the plan and settings. The caller's setup report reads the
     // saved workspace bundle. Neither read needs a live machine (POD-8516, POD-9347).
-    [['capabilities', 'agentSetup'], A],
+    [['capabilities', 'agentSetup', 'projectEnvironment', 'projectLog'], A],
     // Only the admin view requests provider capacity from the control plane (POD-9339).
     [['settings'], A],
   ]),
@@ -579,7 +582,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['signInStart', 'signInCancel', 'login', 'renew'], spec('c', 'POD-8106', 'POD-8027')],
     // The attempt and its `chatgpt.listen` in one transaction; a paste cancels it (POD-8189).
     [['chatgptSignInStart', 'chatgptSignInComplete'], spec('c', 'POD-8189')],
-    [['rename', 'share'], A],
+    [['rename', 'share', 'projectEnvironment'], A],
     // A pasted key is verified by the data composition's credential health (POD-8190).
     [['add'], A],
     // Its stops are judged from rows and saved in its transaction (POD-8188).

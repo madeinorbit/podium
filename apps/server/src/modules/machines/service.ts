@@ -132,6 +132,7 @@ const fencedSessionOf = (delivery: PendingDaemonDelivery): SessionId | undefined
 
 /** A control frame whose `access` holds a secret (an `env` delivery). */
 function carriesAccessSecret(message: ControlMessage): boolean {
+  if (message.type === 'sessionStartMaterial' && message.projectEnv) return true
   if (!carriesAccess(message.type)) return false
   const access = (message as { access?: { delivery: { kind: string } } }).access
   return access?.delivery.kind === 'env'

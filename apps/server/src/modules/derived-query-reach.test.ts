@@ -110,6 +110,8 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'agentProfiles.show': none('shared deployment profiles'),
   'agentProfiles.export': none('shared deployment profiles'),
   'cloud.capabilities': none('provider capabilities'),
+  'cloud.projectEnvironment': callerKeyed('workspace and caller names only'),
+  'cloud.projectLog': callerKeyed('only the sandbox owner can read a project log'),
   'cloud.agentSetup': callerKeyed("only the caller's own file names and omissions"),
   'cloud.settings': none('git issuer and admin-only provider status and limits'),
   'layout.get': callerKeyed("the caller's own layout snapshot (layoutAuthzDepsOf -> layoutActor)"),

@@ -63,6 +63,7 @@ export type { CredentialsStore }
 /** Exactly what the credential family reaches, named. */
 export interface CredentialsState {
   readonly store: CredentialsStore
+  readonly projects?: SessionStore['repos']
   readonly callerUserId: UserId
   /**
    * Verification, removal everywhere and share notices (Task 13), as a request makes them: rows,
@@ -237,6 +238,32 @@ function endedWith(ended: readonly GrantRow[]): string {
 type In<N extends CredentialContractName> = z.infer<(typeof CREDENTIAL_CONTRACTS)[N]['input']>
 
 export const CREDENTIAL_COMMANDS_TRPC = {
+  projectEnvironment: {
+    contract: CREDENTIAL_CONTRACTS.projectEnvironment,
+    targetPermitted: personOnly,
+    handler: (async ({ store, projects, callerUserId }, { repoId, scope, name, secret }) =>
+      await store.transact(async () => {
+        const caller = await store.users.get(callerUserId)
+        if (
+          !caller ||
+          caller.role === 'support' ||
+          (scope === 'workspace' && caller.role !== 'admin')
+        )
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message: 'Only admins can change workspace values.',
+          })
+        if (!(await projects?.listRepos())?.some((repo) => repo.repoId === repoId))
+          throw new TRPCError({ code: 'NOT_FOUND', message: 'Project not found.' })
+        await store.secrets.setProjectValue(
+          repoId,
+          scope === 'personal' ? callerUserId : null,
+          name,
+          secret,
+        )
+        return { ok: true }
+      })) satisfies CredentialHandler<In<'projectEnvironment'>, unknown>,
+  },
   login: {
     contract: CREDENTIAL_CONTRACTS.login,
     targetPermitted: personOnly,

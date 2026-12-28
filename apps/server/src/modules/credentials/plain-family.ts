@@ -15,6 +15,7 @@ export const CREDENTIALS_PLAIN_FAMILY = definePlainFamily({
   // the api services' (POD-8190): rows, the provider's check and machine commands, in any process.
   service: (state): CredentialsState => ({
     store: state.store,
+    projects: state.store.repos,
     callerUserId: asUserId(state.caller.userId),
     health: state.services.credentialHealth,
     // Rows only (POD-8361): a renewal's notices and its sessions' restarts, in any process.

@@ -15,6 +15,7 @@ import type { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import type { DeletePreview } from './delete-preview'
 import type { CloudMachineService } from './machines'
 import type { CloudSettings } from './settings'
+import type { projectLog, projectNames } from './project-environment'
 
 export class CloudService {
   constructor(
@@ -23,6 +24,10 @@ export class CloudService {
     readonly settings: () => Promise<CloudSettings>,
     /** Null for a machine this caller may not manage, or that is no sandbox any more. */
     readonly deletePreview: (machineId: MachineId) => Promise<DeletePreview | null>,
+    readonly projectEnvironment: (
+      repoId: string,
+    ) => Promise<Awaited<ReturnType<typeof projectNames>> | null>,
+    readonly projectLog: (sessionId: string) => ReturnType<typeof projectLog>,
   ) {}
 
   /** Whether this workspace may have cloud machines, and their sizes (POD-8516). */

@@ -133,6 +133,9 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ...reads('workspace', ['limits']), // plan usage and limits (POD-8443): counts, no secrets
   // Queries that read a credential or a secret, or act beyond reading the workspace's records.
   ['assistantConnections.list', 'deny'], // connected assistants; a support member has none
+  ['cloud.agentSetup', 'deny'],
+  ['cloud.projectEnvironment', 'deny'],
+  ['cloud.projectLog', 'deny'],
   ['connect.check', 'deny'], // reaches out from the server
   ['credentials.chatgptSignInStatus', 'deny'], // a credential sign-in
   ['credentials.list', 'deny'], // credentials
@@ -158,6 +161,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
     'disallowMachine',
     'login',
     'placementRemoval',
+    'projectEnvironment',
     'remove',
     'rename',
     'renew',
@@ -470,6 +474,8 @@ export const SUPPORT_MACHINE_COMMAND_RULES: Readonly<Record<MachineCommandKind, 
   'session.interrupt': 'deny',
   'cloud.prepareSleep': 'deny',
   'sandbox.restore': 'deny',
+  'cloud.projectSetup': 'deny',
+  'cloud.projectResume': 'deny',
   'session.park': 'deny',
   'session.run': 'deny',
   'worktree.free': 'deny',
