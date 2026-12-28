@@ -57,7 +57,8 @@ const rows = cases.map(([label, observed, online, wait], n) => {
       purpose: 'sandbox',
       powerDesired: observed === 'asleep' ? 'asleep' : 'awake',
       powerObserved: observed,
-      failureReason: observed === 'failed' ? 'There’s no capacity available.' : null,
+      failureCode: observed === 'failed' ? 'limit' : null,
+      failureReason: null,
       createdAt,
       observedAt: createdAt,
     },
@@ -71,6 +72,7 @@ const rows = cases.map(([label, observed, online, wait], n) => {
     createdAt,
     agentKind: 'codex',
     status: n === 0 ? 'live' : 'starting',
+    agentState: n === 0 ? { phase: 'working', since: createdAt } : undefined,
     startWait: wait,
   }
   pool.apply({
@@ -97,6 +99,7 @@ const rows = cases.map(([label, observed, online, wait], n) => {
                 ...session,
                 issueId: 'child',
                 name: agents[1],
+                agentState: { phase: 'idle', since: createdAt, idle: { kind: 'done' } },
                 sessionId: 'second',
               } as never,
             },

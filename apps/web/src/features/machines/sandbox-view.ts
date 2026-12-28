@@ -83,6 +83,13 @@ export class Sandbox {
   @lazy({ equals: compareShallow }) get agents() {
     return this.view.agents.filter((agent) => agent.machineId === this.machine.id)
   }
+  @lazy({ equals: compareShallow }) get interruptedBySleep() {
+    return this.agents.filter((agent) =>
+      agent.agentKind === 'shell'
+        ? agent.status === 'live' || agent.status === 'starting'
+        : agent.workingFact,
+    )
+  }
   @lazy get count() {
     return this.tasks.length + this.agents.length
   }
@@ -126,8 +133,15 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
   if (online && wait === 'sign-in') return
   const loginOpen = wait === 'signing-in'
   if (state === 'Running' && !runOpen && !startFailure && !loginOpen) return
+  const capacity =
+    cloud.failureCode === 'limit' ||
+    cloud.failureCode === 'capacity' ||
+    cloud.failureCode === 'no-capacity'
   const progress = sandboxStartProgress({
-    cloud,
+    cloud:
+      capacity && !cloud.failureReason?.trim()
+        ? { ...cloud, failureReason: 'No sandbox is free right now.' }
+        : cloud,
     online,
     runOpen,
     startFailure,

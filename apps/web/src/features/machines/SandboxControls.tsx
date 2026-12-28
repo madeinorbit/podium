@@ -120,7 +120,10 @@ export const SandboxControls = observer(function SandboxControls({
             </p>
             {box.count > 1 && (
               <div className="max-h-44 overflow-y-auto px-2 pb-1 text-xs text-foreground/80">
-                <p>Shared by {box.count}</p>
+                <p className="mb-1 font-medium">
+                  {box.tasks.length} {box.tasks.length === 1 ? 'task' : 'tasks'} ·{' '}
+                  {box.agents.length} {box.agents.length === 1 ? 'agent' : 'agents'}
+                </p>
                 <ul>
                   {box.tasks.map((task) => (
                     <li key={task.id} className="break-words">
@@ -153,7 +156,10 @@ export const SandboxControls = observer(function SandboxControls({
             ) : (
               <DropdownMenuItem
                 disabled={box.state !== 'Running'}
-                onClick={() => setDialog('sleep')}
+                onClick={() => {
+                  if (box.interruptedBySleep.length) setDialog('sleep')
+                  else void power('sleep')
+                }}
               >
                 <Moon aria-hidden="true" />
                 Put to sleep
@@ -222,9 +228,17 @@ export const SandboxControls = observer(function SandboxControls({
             {dialog === 'sleep' && (
               <>
                 <DialogDescription>
-                  All agents in this sandbox will pause. Writing a message or opening a terminal
-                  wakes it.
+                  Sleep pauses work in this sandbox. Writing a message or opening a terminal wakes
+                  it.
                 </DialogDescription>
+                <ul className="max-h-44 space-y-1 overflow-y-auto break-words text-xs text-foreground/80">
+                  {box.interruptedBySleep.map((agent) => (
+                    <li key={agent.id}>
+                      {agent.agentKind === 'shell' ? 'Open terminal' : 'Working'} ·{' '}
+                      {sessionDisplayName(agent)}
+                    </li>
+                  ))}
+                </ul>
                 <DialogFooter>
                   <Button variant="ghost" onClick={() => setDialog(undefined)}>
                     Cancel

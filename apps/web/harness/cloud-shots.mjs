@@ -69,10 +69,15 @@ try {
         await button(name).focus()
         await page.keyboard.press('Enter')
         await item(/^Cloud/).waitFor()
+        if (file === 'size') await expect(item(/^Sandbox,/)).toHaveCount(0)
         if (option) {
           await item(option).focus()
           await page.keyboard.press('ArrowRight')
           await expect(page.getByRole('menu')).toHaveCount(2)
+        }
+        if (file === 'add-agent' || file === 'subtask') {
+          await expect(page.getByText('Another sandbox')).toBeVisible()
+          await expect(item(/Join Invoices.*Running/)).toBeVisible()
         }
         await shot(file)
         await dismissOverlay()
@@ -98,9 +103,16 @@ try {
       ]) {
         await menu('Shared sandbox')
         await item(label).waitFor()
-        if (file === 'sleep') await shot('shared-menu')
+        if (file === 'sleep') {
+          await expect(page.getByText('2 tasks · 2 agents')).toBeVisible()
+          await shot('shared-menu')
+        }
         await item(label).click()
         await page.getByRole('dialog').waitFor()
+        if (file === 'sleep') {
+          await expect(page.getByText('Working · Add the export action')).toBeVisible()
+          await expect(page.getByText('Working · Check page breaks')).toHaveCount(0)
+        }
         if (file === 'delete') await expect(button('Delete sandbox')).toBeEnabled()
         if (file === 'move') await expect(button('Laptop')).toBeEnabled()
         await shot(file)

@@ -24,7 +24,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
     id,
     value: { id, title: id, stage: 'in_progress', machineId: 'primary' } as never,
   })
-  const agent = (sessionId: string, machineId: string, status = 'live') => ({
+  const agent = (sessionId: string, machineId: string, status = 'live', fields: object = {}) => ({
     kind: 'session' as const,
     id: sessionId,
     value: {
@@ -34,6 +34,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
       status,
       agentKind: 'codex',
       name: sessionId,
+      ...fields,
     } as never,
   })
   pool.apply({
@@ -55,6 +56,16 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   expect(primary?.tasks.map((t) => t.id)).toEqual(['task', 'child'])
   expect(primary?.agents.map((a) => a.sessionId)).toEqual(['worker'])
   expect(own?.agents.map((a) => a.sessionId)).toEqual(['reviewer'])
+  expect(primary?.interruptedBySleep).toEqual([])
+  pool.apply({
+    type: 'update',
+    rows: [
+      agent('worker', 'primary', 'live', { agentState: { phase: 'working' } }),
+      agent('reviewer', 'separate', 'live', { agentKind: 'shell' }),
+    ],
+  })
+  expect(primary?.interruptedBySleep.map((agent) => agent.sessionId)).toEqual(['worker'])
+  expect(own?.interruptedBySleep.map((agent) => agent.sessionId)).toEqual(['reviewer'])
   const seen: number[][] = []
   const stop = autorun(() => {
     seen.push([primary?.count ?? 0, own?.count ?? 0])

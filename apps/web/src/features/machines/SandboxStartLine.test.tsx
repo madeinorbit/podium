@@ -51,6 +51,14 @@ it('reports a wake as soon as the composer queues a message, then trusts an onli
   expect(screen.getByRole('status').textContent).toBe('Waking')
   expect(powerLabel(asleep, true)).toBe('Running')
 })
+it('uses the capacity fallback only when the server does not supply a reason', () => {
+  const failed = { ...cloud, powerObserved: 'failed' as const, failureCode: 'limit' }
+  expect(startLine(failed, false, session)?.failure).toBe('No sandbox is free right now.')
+  expect(
+    startLine({ ...failed, failureReason: 'Try again in ten minutes.' }, false, session)?.failure,
+  ).toBe('Try again in ten minutes.')
+})
+
 it('announces the failed step with both recovery actions', () => {
   const retry = vi.fn()
   const line = startLine(
