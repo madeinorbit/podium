@@ -4,7 +4,6 @@
 import { createHash } from 'node:crypto'
 import type { MachineId, UserId } from '@podium/model'
 import { ProjectHookBody, ProjectHookReport } from '@podium/protocol/daemon'
-import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import type { SessionRow } from '../../store/types'
 import {
@@ -18,8 +17,7 @@ import {
   onCommandEnded,
 } from '../machine-commands/kinds'
 import { nudgeMachine } from '../machine-nudges'
-import { failWaitingStart, plannedStartOf, startPlanned } from '../sessions/clone-start'
-import { startsWaitingOn } from '../sessions/login-start'
+import { releaseStartWaits, startsWaitingOn } from '../sessions/login-start'
 import { sandboxProject } from './project-environment'
 
 const SETUP = 'cloud.projectSetup'
@@ -112,33 +110,12 @@ onCommandEnded(RESUME, async (command, { store }) => {
   await nudgeMachine(store, command.machineId, MACHINE_COMMANDS_NUDGE)
 })
 
-onCommandEnded(SETUP, async (command, { store, ledger }) => {
+onCommandEnded(SETUP, async (command, { store }) => {
   const { machineId, id } = command
   const body = ProjectHookBody.parse(command.body)
   await store.settings.saveProjectReceipt(machineId, { ...body, setup: report(command) })
   const rows = await startsWaitingOn(store, machineId, id)
   if (!rows.length) return
   const now = new Date(command.endedAt ?? Date.now()).toISOString()
-  const writer = ledger.writes.system('sessions.lifecycle')
-  await asSystemWrite(
-    async () =>
-      await writer.commit({
-        write: async (scope) => {
-          for (const row of rows) {
-            const plan = plannedStartOf(row)
-            const waiting = { machineId, startWaitsOn: id }
-            if (plan) await startPlanned(store, scope, row, { machineId, plan, waiting }, now)
-            else
-              await failWaitingStart(
-                store,
-                scope,
-                row,
-                'The planned start could not be read.',
-                now,
-                waiting,
-              )
-          }
-        },
-      }),
-  )
+  await releaseStartWaits(store, machineId, rows, now)
 })

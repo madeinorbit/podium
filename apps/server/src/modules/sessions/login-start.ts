@@ -21,6 +21,7 @@ import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
+import { setupHoldOf } from '../cloud/project-hooks'
 import { isReturnWait, returnWaitOf } from '../cloud/return-refs'
 import { machineNameOf } from '../issues/issue-worktree-end'
 import { commandEndedContext, MachineCommandRefusedError } from '../machine-commands'
@@ -104,9 +105,11 @@ export async function holdRunForLogin(
   row: SessionRow,
   run: { readonly id: string; readonly wish: SessionRunWish },
 ): Promise<'held' | { readonly refused: string } | undefined> {
-  if (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)) return 'held'
+  if (loginWaitOf(row.startWaitsOn) || row.startWaitsOn?.startsWith('project-setup:') || isReturnWait(row.startWaitsOn)) return 'held'
   if (row.startWaitsOn || !row.ownerUserId) return undefined
-  const hold = await loginHoldOf(store, row, row.machineId)
+  const moving = run.wish.adoptedBinding?.role === 'target' || row.adoptMoveId
+  const setup = moving ? await setupHoldOf(store, row, row.machineId, row.cwd) : undefined
+  const hold = setup ?? (await loginHoldOf(store, row, row.machineId))
   if (hold === undefined) return undefined
   if ('refused' in hold) return hold
   const plan: PlannedStart = {
@@ -170,8 +173,8 @@ async function sessionWrite(
   await asSystemWrite(async () => await writer.commit({ write }))
 }
 
-/** The login is there: every start that waited on it gets its run. */
-export async function releaseLoginWaits(
+/** A setup or login finished. Continue each waiting start with its existing plan. */
+export async function releaseStartWaits(
   store: SessionStore,
   machineId: MachineId,
   rows: readonly SessionRow[],
@@ -179,7 +182,7 @@ export async function releaseLoginWaits(
 ): Promise<void> {
   if (rows.length === 0) return
   await sessionWrite(store, async (scope) => {
-    for (const row of rows) await releaseOne(store, scope, machineId, row, now, true)
+    for (const row of rows) await releaseOne(store, scope, machineId, row, now, !row.startWaitsOn?.startsWith('project-setup:'))
   })
 }
 
@@ -339,7 +342,7 @@ export async function sandboxSignInReported(
   const signedIn = new Set(
     inventory.agents.filter((agent) => agent.login.state === 'in').map((agent) => agent.kind),
   )
-  await releaseLoginWaits(
+  await releaseStartWaits(
     store,
     machineId,
     rows.filter((row) => (signedIn as ReadonlySet<string>).has(row.agentKind)),

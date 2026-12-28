@@ -23,7 +23,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { NO_ORIGIN_TEXT } from '../repos/ensure-on-machine'
-import { releaseLoginWaits } from '../sessions/login-start'
+import { releaseStartWaits } from '../sessions/login-start'
 import { envelope } from '../sync-write/outbox-test-support'
 import { observeCloudMachine } from './observe'
 import { SANDBOX_NO_PARENT, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
@@ -221,7 +221,7 @@ describe('a start in the cloud', () => {
       setup: report,
       resume: undefined,
     })
-    await releaseLoginWaits(store, machineId, [held])
+    await releaseStartWaits(store, machineId, [held])
     expect(await store.machineCommands.openOfKind(machineId, 'session.run')).toHaveLength(1)
   })
 

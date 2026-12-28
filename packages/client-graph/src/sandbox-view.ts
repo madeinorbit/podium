@@ -219,7 +219,7 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
   const wait = session?.startWait
   const agent = session ? panelLabel(session.agentKind) : 'agent'
   const loginOpen = wait === 'signing-in' || wait === 'sign-in'
-  if (state === 'Running' && !runOpen && !startFailure && !loginOpen) return
+  if (state === 'Running' && !runOpen && !startFailure && !loginOpen && wait !== 'setup') return
   const capacity =
     cloud.failureCode === 'limit' ||
     cloud.failureCode === 'capacity' ||
