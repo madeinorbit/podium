@@ -29,7 +29,7 @@
  * what an assistant reads goes to its vendor.
  */
 
-import { asMachineId } from '@podium/model'
+import { asMachineId, type IssueId, isIssueClosed } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { authorize, checkIssueAccess, type IssueAction } from '../../issue-authz'
@@ -47,8 +47,23 @@ export const CONNECTION_READS: ReadonlySet<string> = new Set([
   'epicStatus',
 ])
 
-/** Writes on one task of the subtree. `create` is decided on its own. */
-export const CONNECTION_WRITES: ReadonlySet<string> = new Set(['start', 'stop', 'close'])
+/** The name of an assistant's reply to a task; no issue command has it. */
+export const CONNECTION_REPLY = 'reply'
+
+/**
+ * Writes on one task of the subtree. `create` is decided on its own. `addComment`: why a task was
+ * stopped, for the person (`stop_task`); it appends, signed as the connection's. `reply` is no
+ * issue command: a reply goes out on the member's own paths (mail, the saved answer), so it is
+ * decided here as the write on the task it is, before the member acts and again at delivery
+ * (POD-9278).
+ */
+export const CONNECTION_WRITES: ReadonlySet<string> = new Set([
+  'start',
+  'stop',
+  'close',
+  'addComment',
+  CONNECTION_REPLY,
+])
 
 /** What the guard reads of a command's definition. */
 export interface ConnectionGuardedDef {
@@ -112,9 +127,29 @@ export async function guardConnectionCommand(
   }
   await requireMember(principal, access, name, def.action, targetId)
   const row = await access.getMeta(targetId)
+  // Starting a closed issue reopens it, which is the person's to do. A start's run asks here
+  // again, so one that waited for its machine cannot bring back a task stopped meanwhile.
+  if (name === 'start' && row && isIssueClosed(row)) {
+    throw refuse('this task is closed; the person can reopen it in Podium')
+  }
   if (principal.repos !== null && !(row?.repoId && principal.repos.includes(row.repoId))) {
     throw notAllowedRepo(row?.repoPath)
   }
+}
+
+/** May this connection steer `task` now? Throws the guard's refusal when not (POD-9278). */
+export async function guardConnectionReply(
+  principal: ConnectionCommandPrincipal,
+  access: IssueCommandAccess,
+  task: IssueId,
+): Promise<void> {
+  await guardConnectionCommand(
+    principal,
+    access,
+    CONNECTION_REPLY,
+    { action: 'write', target: () => task },
+    {},
+  )
 }
 
 const outside = (ref: string): TRPCError =>

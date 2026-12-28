@@ -1,14 +1,27 @@
 import { sessionCommandPlaneInputs } from '@podium/commands'
-import { asIssueId, type EffectTarget, type SessionId } from '@podium/model'
+import {
+  asIssueId,
+  type EffectTarget,
+  type IssueId,
+  IssueIdField,
+  type SessionId,
+} from '@podium/model'
 import type { InteractionAnswer } from '@podium/protocol'
+import { TRPCError } from '@trpc/server'
 import { z } from 'zod'
-import type { CommandPrincipal } from '../../command-principal'
+import {
+  type CommandPrincipal,
+  type ConnectionCommandPrincipal,
+  memberVia,
+} from '../../command-principal'
 import type { UsersRepository } from '../../store/users'
+import { guardConnectionReply } from '../assistant-connections/guard'
+import { taskOfSession } from '../assistant-connections/reply-check'
 import { defineEffectKind } from '../effects/kinds'
 import type { EffectExecutor, EffectOutcome, EffectRunContext } from '../effects/registry'
 import type { EffectRun } from '../effects/run-parts'
 import { WRITER_NO_LONGER_ALLOWED, writerPrincipalNow, writingAgentOf } from '../effects/writer'
-import type { IssueCaller } from '../issues/command-ctx'
+import { commandAccess, type IssueCaller } from '../issues/command-ctx'
 import { issueRegistry } from '../issues/registry'
 import { issueTarget } from '../issues/sync-write'
 import { issueCommandFailure } from '../issues/work-effects'
@@ -19,10 +32,16 @@ import {
   SYSTEM_INBOX_PRINCIPAL,
 } from '../sessions/inbox'
 import { rowSessionTarget, type SessionGateStore } from '../sessions/session-gate-rows'
-import { NO_TARGET, type SyncWriteTarget } from '../sync-write/registry'
+import {
+  isTargetRefused,
+  NO_TARGET,
+  refuseTarget,
+  type SyncWriteTarget,
+} from '../sync-write/registry'
 
 import { type AnswerSettlement, answerOutcomeOf } from './answer-command'
 import { SESSION_ANSWER_KIND } from './answer-submit'
+import type { LiveAnswers } from './live-answers'
 
 export {
   type AnswerSettled,
@@ -63,6 +82,8 @@ const InteractionAnswerInput = z
       .object({ kind: z.string().min(1).max(4096) })
       .passthrough()
       .optional(),
+    /** Answered only while the session that asked sits on this task (POD-6329). */
+    task: IssueIdField.optional(),
   })
   .strict()
 
@@ -74,6 +95,13 @@ const IssueAnswer = z
       .trim()
       .min(1)
       .max(256 * 1024),
+    /**
+     * The question the caller read (POD-6329): the answer goes only to the one this session
+     * asked at this time, and only while that session is still on the task. Absent: whoever
+     * asked last (the Tray).
+     */
+    askedBy: z.string().min(1).max(512).optional(),
+    askedAt: z.string().min(1).max(64).optional(),
   })
   .strict()
 
@@ -121,6 +149,8 @@ export interface SessionAnswerEffectDeps extends EffectRun {
  */
 export const ANSWER_ORDER_WAIT_MS = 45_000
 
+const ASKER_LEFT = 'the session that asked is no longer on this task; nothing was sent'
+
 const failed = (code: string, message: string, result?: unknown): EffectOutcome => ({
   status: 'failed',
   error: { code, message },
@@ -165,12 +195,41 @@ async function sessionAnswerTarget(
   }
 }
 
+/**
+ * An outside assistant's answer (POD-9278): first a WRITE ON THE TASK by its connection, decided
+ * by the guard as every reply is (POD-6328). Then the member it acts for must be allowed to
+ * answer there, since the answer is theirs. A session is reached through the task it sits on.
+ */
+async function connectionAnswerTarget(
+  reads: AnswerTargetReads,
+  target: EffectTarget,
+  principal: ConnectionCommandPrincipal,
+): Promise<SyncWriteTarget> {
+  const task =
+    target.kind === 'issue'
+      ? asIssueId(target.id)
+      : target.kind === 'session'
+        ? await taskOfSession(reads.store, target.id as SessionId)
+        : undefined
+  if (task === undefined) return undefined
+  try {
+    await guardConnectionReply(principal, commandAccess(reads.issues), task)
+  } catch (error) {
+    if (!(error instanceof TRPCError)) throw error
+    return refuseTarget({ kind: 'unauthorized', message: error.message })
+  }
+  return target.kind === 'session'
+    ? await sessionAnswerTarget(reads, target.id, memberVia(principal))
+    : NO_TARGET
+}
+
 /** The record's target, decided for `principal`: the issue family for an issue, the plane otherwise. */
 async function answerTarget(
   reads: AnswerTargetReads,
   target: EffectTarget,
   principal: CommandPrincipal,
 ): Promise<SyncWriteTarget> {
+  if (principal.kind === 'connection') return await connectionAnswerTarget(reads, target, principal)
   if (target.kind === 'issue') {
     const caller = issueCaller(principal)
     if (caller === undefined) return undefined
@@ -185,17 +244,31 @@ async function answerTarget(
   return await sessionAnswerTarget(reads, target.id, principal)
 }
 
+/** An assistant's answer names the question it read: never keys, never "whatever is asked now". */
+const boundToItsQuestion = (input: SessionAnswerInput): boolean =>
+  input.via === 'interaction'
+    ? input.task !== undefined
+    : input.via === 'issue' && input.askedBy !== undefined && input.askedAt !== undefined
+
 /**
  * The `session.answer` kind's request half (POD-8161): who may answer, and what the answer
  * admits, decided from rows in any process. The run half is {@link registerSessionAnswerEffect}.
  */
 export const sessionAnswerKind = defineEffectKind<SessionAnswerInput>({
   kind: SESSION_ANSWER_KIND,
+  // An outside assistant answers its own tasks' questions (POD-9278), checked at create and run.
+  servesConnections: true,
   input: SessionAnswerInput,
   deadlineMs: SESSION_ANSWER_DEADLINE_MS,
   target: async (target, principal, ctx) =>
     await answerTarget({ store: ctx.store, issues: ctx.services.issues }, target, principal),
-  admit: async (input, target, _principal, ctx) => {
+  admit: async (input, target, principal, ctx) => {
+    if (principal.kind === 'connection' && !boundToItsQuestion(input)) {
+      return {
+        kind: 'invalid',
+        message: 'an assistant answers one question it read, by its id and its task',
+      }
+    }
     if ((input.via === 'issue') !== (target.kind === 'issue')) {
       return {
         kind: 'invalid',
@@ -230,6 +303,31 @@ export const sessionAnswerKind = defineEffectKind<SessionAnswerInput>({
 export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void {
   const effects = deps.live().effects
 
+  /**
+   * The Tray answer's delivery, bound to the question its writer read (POD-6329): checked at the
+   * last step before anything is typed, on the asker the command itself is about to answer.
+   */
+  const toTheQuestionRead =
+    (
+      input: Extract<SessionAnswerInput, { via: 'issue' }>,
+      issueId: IssueId,
+    ): LiveAnswers['answerSessionQuestion'] =>
+    async (writer, asker, answer, caller) => {
+      if (input.askedBy !== undefined || input.askedAt !== undefined) {
+        const asked = await deps.services.issues.reports.getMeta(issueId)
+        if (
+          (input.askedBy !== undefined && input.askedBy !== asker) ||
+          (input.askedAt !== undefined && input.askedAt !== asked?.humanQuestionAskedAt)
+        ) {
+          return { ok: false, message: 'the question changed since it was read; nothing was sent' }
+        }
+        if ((await taskOfSession(deps.store, asker)) !== issueId) {
+          return { ok: false, message: ASKER_LEFT }
+        }
+      }
+      return await deps.live().answers.answerSessionQuestion(writer, asker, answer, caller)
+    }
+
   const run = async (ctx: EffectRunContext<SessionAnswerInput>): Promise<EffectOutcome> => {
     const { services } = deps
     const live = deps.live()
@@ -241,6 +339,12 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
     if (writer === undefined || allowed === undefined || writer.kind === 'system') {
       return failed('unauthorized', WRITER_NO_LONGER_ALLOWED)
     }
+    if (isTargetRefused(allowed)) {
+      return failed('unauthorized', allowed.syncWriteRefused.message ?? WRITER_NO_LONGER_ALLOWED)
+    }
+    // An assistant's answer is its member's from here on, marked with the connection it came
+    // through, so what it stores on the way to the agent is checked again (POD-9278).
+    const actor = writer.kind === 'connection' ? memberVia(writer) : writer
     const sessionId = record.target.id as SessionId
     // An answer to the session's process waits for no move (POD-8072): refused while one is open.
     if (
@@ -261,13 +365,19 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           ...(input.interactionId !== undefined ? { interactionId: input.interactionId } : {}),
           ...(input.choices !== undefined ? { choices: input.choices as AnswerChoice[] } : {}),
           ...(input.skip === true ? { skip: true } : {}),
-          principal: inboxPrincipalFromCommand(writer),
+          principal: inboxPrincipalFromCommand(actor),
         })
         return outcome.ok
           ? { status: 'succeeded', result: outcome }
           : failed('not-delivered', outcome.reason ?? 'the answer was not delivered', outcome)
       }
       case 'interaction': {
+        if (
+          input.task !== undefined &&
+          (await taskOfSession(deps.store, sessionId)) !== input.task
+        ) {
+          return failed('asker-left', ASKER_LEFT)
+        }
         const asked = await services.interactions.answer(
           {
             id: input.interactionId,
@@ -278,7 +388,10 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
             answeredBy: 'human',
             // The delivery's own principal, as the route always passed it; WHO
             // answered is the record's writer.
-            principal: SYSTEM_INBOX_PRINCIPAL,
+            principal: {
+              ...SYSTEM_INBOX_PRINCIPAL,
+              ...(actor.kind === 'user' && actor.via ? { viaConnection: actor.via } : {}),
+            },
           },
           // Typed into the resident session where the driver does not apply it (POD-8167).
           live.answers,
@@ -297,12 +410,14 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           : failed(outcome.reason, outcome.detail ?? outcome.reason, outcome)
       }
       case 'issue': {
-        const caller = issueCaller(writer)
+        const caller = issueCaller(actor)
         if (caller === undefined) return failed('unauthorized', WRITER_NO_LONGER_ALLOWED)
         try {
           // The tray's answer is typed into the asking session: this process's (POD-8167).
           const result = await services.issueCommands
-            .forEffectRun({ answerSessionQuestion: live.answers.answerSessionQuestion })
+            .forEffectRun({
+              answerSessionQuestion: toTheQuestionRead(input, asIssueId(record.target.id)),
+            })
             .run(caller, 'answerQuestion', issueRegistry.defs.answerQuestion, {
               id: asIssueId(record.target.id),
               answer: input.text,
@@ -320,7 +435,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
           principal:
             (agent !== undefined
               ? await live.sessions.inboxPrincipalForSession(agent)
-              : undefined) ?? inboxPrincipalFromCommand(writer),
+              : undefined) ?? inboxPrincipalFromCommand(actor),
         })
         return outcome.ok
           ? { status: 'succeeded', result: outcome }

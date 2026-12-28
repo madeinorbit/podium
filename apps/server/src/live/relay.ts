@@ -3341,7 +3341,13 @@ export class SessionRegistry {
           {
             sessionId,
             answer,
-            principal: await sessionsSvc.inboxPrincipalForCapability(caller.capability),
+            principal: {
+              ...(await sessionsSvc.inboxPrincipalForCapability(caller.capability)),
+              // Given through their assistant (POD-9278): what it stores is checked again.
+              ...(caller.principal?.kind === 'user' && caller.principal.via
+                ? { viaConnection: caller.principal.via }
+                : {}),
+            },
             textFallback: true,
           },
         )

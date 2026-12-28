@@ -46,7 +46,7 @@ import type {
   TurnReceipt,
 } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
-import type { CommandPrincipal } from '../../command-principal'
+import { type CommandPrincipal, connectionActor } from '../../command-principal'
 import { selectMailNudgeSession } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import type {
@@ -513,7 +513,9 @@ export function senderFromPrincipal(principal: CommandPrincipal): MessageSender 
     return {
       kind: 'operator',
       attribution: { actor: actorUser(principal.user), onBehalfOf: principal.user },
-      delegationRef: null,
+      // Sent for them by their assistant (POD-9278): the row names the connection, and every
+      // apply checks it again.
+      delegationRef: principal.via ? connectionActor(principal.via) : null,
     }
   }
   if (principal.kind === 'system') {
@@ -546,9 +548,11 @@ export function senderFromPrincipal(principal: CommandPrincipal): MessageSender 
  * is that job.
  */
 export function senderFromInboxPrincipal(principal: InboxPrincipalReference): MessageSender {
+  // An answer an assistant gave (POD-9278): the row names the connection, as its own send does.
+  const via = principal.viaConnection ? connectionActor(principal.viaConnection) : null
   switch (principal.kind) {
     case 'user':
-      return { kind: 'operator', attribution: principal.attribution, delegationRef: null }
+      return { kind: 'operator', attribution: principal.attribution, delegationRef: via }
     case 'agent':
       return {
         kind: 'agent',
@@ -561,7 +565,7 @@ export function senderFromInboxPrincipal(principal: InboxPrincipalReference): Me
         kind: 'system',
         name: principal.principalRef,
         attribution: principal.attribution,
-        delegationRef: null,
+        delegationRef: via,
       }
   }
 }
