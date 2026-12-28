@@ -131,6 +131,19 @@ const earliestExpiry = prepared((db, t) =>
     .prepare(),
 )
 
+/** Every saved code: ten minutes of mints, five a minute and member at most. */
+const savedCodes = prepared((db, t) =>
+  db
+    .select({
+      codeHash: t.machinePairingCodes.codeHash,
+      grantJson: t.machinePairingCodes.grantJson,
+    })
+    .from(t.machinePairingCodes)
+    .where(inWorkspace(t.machinePairingCodes))
+    .orderBy(asc(t.machinePairingCodes.expiresAt))
+    .prepare(),
+)
+
 /** A redeemed row: the grant as saved and when it stopped being valid. */
 export interface RedeemedPairingCode {
   readonly grantJson: string
@@ -240,6 +253,28 @@ export class MachinePairingCodesRepository {
         size,
       )
       return Number((await deleteKeys(this.db, size).run(values)).changes)
+    })
+  }
+
+  /**
+   * Delete the unused codes that enroll the cloud machine `machineId`, so that only the newest one
+   * works. The enroll route calls it in the transaction that saves the new code.
+   */
+  async removeEnrollmentCodes(machineId: string): Promise<number> {
+    return await this.createOrJoinTransaction(async () => {
+      const keys = (await savedCodes(this.db).all())
+        .filter(
+          ({ grantJson }) =>
+            (JSON.parse(grantJson) as { enrollMachineId?: unknown }).enrollMachineId === machineId,
+        )
+        .map(({ codeHash }) => codeHash)
+      let removed = 0
+      for (let at = 0; at < keys.length; at += PAIRING_CODE_EXPIRY_BATCH) {
+        const chunk = keys.slice(at, at + PAIRING_CODE_EXPIRY_BATCH)
+        const size = inListSize(chunk.length)
+        removed += Number((await deleteKeys(this.db, size).run(inListValues(chunk, size))).changes)
+      }
+      return removed
     })
   }
 

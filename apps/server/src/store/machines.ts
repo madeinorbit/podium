@@ -987,6 +987,30 @@ const replaceRevokedEnrollment = prepared((db, t) =>
   ).prepare(),
 )
 
+/** A cloud machine's `pending` row takes its key, once (docs/design/cloud-machines.md 5.1). */
+const enrollPendingOf = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.machines)
+      .set({
+        credentialKind: 'ed25519',
+        publicKey: sql.placeholder('publicKey'),
+        hostname: sql.placeholder('hostname'),
+        lastSeenAt: sql.placeholder('now'),
+      })
+      .where(
+        inWorkspace(
+          t.machines,
+          eq(t.machines.id, param(t.machines.id, 'id')),
+          sql`${t.machines.credentialKind} = 'pending'`,
+          isNull(t.machines.revokedAt),
+          isNull(t.machines.supersededBy),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
 const supersedeMachineOf = prepared((db, t) =>
   captureWrite(
     db
@@ -1760,6 +1784,36 @@ export class MachinesRepository {
         }
         return result.changes === 1
       })
+    })
+  }
+
+  /** Whether this is a live cloud machine row that no daemon enrolled into yet. */
+  async awaitsEnrollment(id: MachineId): Promise<boolean> {
+    const row = await helloFactsOf(this.db).get({ id })
+    return (
+      row !== undefined &&
+      row.credentialKind === 'pending' &&
+      row.revokedAt === null &&
+      row.supersededBy === null
+    )
+  }
+
+  /**
+   * Turn a `pending` row into an enrolled machine with `publicKey`. Its name, custody and
+   * assignment were decided when the row was made and stay. False when the row is no longer
+   * pending: another pair won, or the machine was deleted.
+   */
+  async enrollPendingMachine(m: {
+    id: MachineId
+    publicKey: string
+    hostname: string
+  }): Promise<boolean> {
+    return await this.machineRecordWrites.compare(async () => {
+      const result = await this.committed.write(
+        async () => await enrollPendingOf(this.db).all({ ...m, now: new Date().toISOString() }),
+        'upsert',
+      )
+      return result.changes === 1
     })
   }
 

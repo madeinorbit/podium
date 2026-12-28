@@ -417,6 +417,7 @@ const ISSUE_AGGREGATE_KEYS = [
   'brief',
   'closedAt',
   'closedReason',
+  'cloudPlace',
   'coordinatorSessionId',
   'createdAt',
   'createdBy',

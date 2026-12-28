@@ -13,6 +13,12 @@ export const MachineJoinEnvelope = z.object({
   workspaceId: z.string().min(1).optional(),
   podiumManaged: z.boolean().optional(),
   name: z.string().optional(),
+  /**
+   * The id a cloud machine was given before it first ran (docs/design/cloud-machines.md 5.1): the
+   * joining machine takes it as its own, and the code pairs that id only. Absent for a machine a
+   * person adds, which keeps the id it made.
+   */
+  machineId: z.string().min(1).max(512).optional(),
 })
 export type MachineJoinEnvelope = z.infer<typeof MachineJoinEnvelope>
 

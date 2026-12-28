@@ -238,6 +238,7 @@ export function fromStorage(row: IssueRow): StoredIssue {
     branch: row.branch,
     parentBranch: row.parentBranch,
     ...(row.machineId ? { machineId: row.machineId } : {}),
+    ...(row.cloudPlace ? { cloudPlace: row.cloudPlace } : {}),
 
     // --- IssueAgentDefaults ----------------------------------------------
     defaultAgent: row.defaultAgent,
@@ -364,6 +365,7 @@ export function toStorage(
     branch: issue.branch,
     parentBranch: issue.parentBranch,
     machineId: issue.machineId ?? null,
+    cloudPlace: issue.cloudPlace ?? null,
 
     // --- IssueAgentDefaults ------------------------------------------------
     defaultAgent: issue.defaultAgent,

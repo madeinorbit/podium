@@ -2,8 +2,10 @@
 import type {
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
+  CloudMachinePurpose,
   CloudMachineSize,
   CloudMachineWire,
+  IssueId,
   MachineId,
   UserId,
 } from '@podium/model'
@@ -11,6 +13,9 @@ import type {
 /** One stored cloud machine. */
 export interface CloudMachineRow {
   readonly machineId: MachineId
+  readonly madeForIssueId: IssueId | null
+  readonly purpose: CloudMachinePurpose
+  readonly provider: string | null
   readonly runtimeRef: string | null
   readonly size: CloudMachineSize
   readonly powerDesired: CloudMachinePowerDesired
@@ -30,6 +35,9 @@ export interface CloudMachineRow {
 export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
   return {
     machineId: row.machineId,
+    madeForIssueId: row.madeForIssueId,
+    purpose: row.purpose,
+    provider: row.provider,
     size: row.size,
     powerDesired: row.powerDesired,
     powerObserved: row.powerObserved,

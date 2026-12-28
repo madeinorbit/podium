@@ -51,6 +51,9 @@ async function createCloudMachine(store: PeopleStoreSlice, id: string, owner: Us
   ).toBe(true)
   await store.cloudMachines.insert({
     machineId,
+    madeForIssueId: null,
+    purpose: 'machine',
+    provider: null,
     size: 'small',
     createdByUserId: owner,
     createdAt: AT,
@@ -121,6 +124,9 @@ describe('a cloud machine row', () => {
     await expect(
       store.cloudMachines.insert({
         machineId: asMachineId('no-such-machine'),
+        madeForIssueId: null,
+        purpose: 'machine',
+        provider: null,
         size: 'small',
         createdByUserId: ALICE,
         createdAt: AT,
@@ -222,6 +228,9 @@ describe('a cloud machine row', () => {
       await expect(
         b.cloudMachines.insert({
           machineId: id,
+          madeForIssueId: null,
+          purpose: 'machine',
+          provider: null,
           size: 'small',
           createdByUserId: ALICE,
           createdAt: AT,

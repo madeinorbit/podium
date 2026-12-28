@@ -223,6 +223,7 @@ describe('StoredIssue members ARE the shared field-group instances', () => {
     ['branch', IssueWorkspace.shape.branch],
     ['parentBranch', IssueWorkspace.shape.parentBranch],
     ['machineId', IssueWorkspace.shape.machineId],
+    ['cloudPlace', IssueWorkspace.shape.cloudPlace],
     ['defaultAgent', IssueAgentDefaults.shape.defaultAgent],
     ['defaultModel', IssueAgentDefaults.shape.defaultModel],
     ['defaultEffort', IssueAgentDefaults.shape.defaultEffort],

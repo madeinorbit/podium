@@ -8,6 +8,7 @@ import type {
   AccountId,
   AgentRuntimeState,
   Attribution,
+  CloudPlace,
   CredentialId,
   Geometry,
   HarnessRefEntry,
@@ -417,6 +418,8 @@ export interface IssueRow {
   agentProfileId?: string | null
   /** Machine (daemon) this issue's agents run on; null = pick by repo affinity. */
   machineId?: MachineId | null
+  /** The task's place is the cloud (POD-9344); see `IssueWorkspace.cloudPlace`. */
+  cloudPlace?: CloudPlace | null
   linearId: string | null
   linearIdentifier: string | null
   linearUrl: string | null

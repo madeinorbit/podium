@@ -8,11 +8,50 @@
  * as awake, whatever `powerObserved` says (design 5.5).
  */
 import { z } from 'zod'
-import { MachineIdField, UserIdField } from '../ids'
+import { IssueIdField, MachineIdField, UserIdField } from '../ids'
 
 export const CLOUD_MACHINE_SIZES = ['small', 'medium', 'large'] as const
 export const CloudMachineSize = z.enum(CLOUD_MACHINE_SIZES)
 export type CloudMachineSize = z.infer<typeof CloudMachineSize>
+
+/**
+ * WHO SHARES A SANDBOX (docs/design/cloud-sandboxes.md 3.1): `task`, all agents of the task in one
+ * worktree (the default); `own`, this one agent; `parent`, the sandbox of the parent task; or the
+ * id of a sandbox that already runs. A sandbox never serves two members.
+ */
+export const SANDBOX_CHOICES = ['task', 'own', 'parent'] as const
+export const SandboxChoice = z.union([z.enum(SANDBOX_CHOICES), MachineIdField])
+export type SandboxChoice = z.infer<typeof SandboxChoice>
+
+/**
+ * THE CLOUD AS A PLACE (docs/design/cloud-sandboxes.md 3.2). Wherever a person or an agent picks a
+ * machine, this word picks a sandbox instead; what a start does with it is
+ * `modules/cloud/placement.ts` on the server. It is never a machine id.
+ */
+export const CLOUD_PLACE = 'cloud'
+
+/** What may be said with {@link CLOUD_PLACE}. Absent fields take the defaults. */
+export const CloudPlace = z.object({
+  sandbox: SandboxChoice.optional(),
+  size: CloudMachineSize.optional(),
+  /** A sandbox provider's id; absent: the control plane places it. */
+  provider: z
+    .string()
+    .regex(/^[a-z][a-z0-9-]{0,63}$/, 'not a sandbox provider id')
+    .optional(),
+})
+export type CloudPlace = z.infer<typeof CloudPlace>
+
+/** The size a sandbox gets when nobody chose one. */
+export const DEFAULT_CLOUD_SIZE: CloudMachineSize = 'medium'
+
+/** A machine of the workspace, or the cloud. */
+export const PlacementField = z.union([z.literal(CLOUD_PLACE), MachineIdField])
+export type Placement = z.infer<typeof PlacementField>
+
+/** `sandbox`: made by a start. `machine`: a member's own long-lived cloud machine. */
+export const CloudMachinePurpose = z.enum(['sandbox', 'machine'])
+export type CloudMachinePurpose = z.infer<typeof CloudMachinePurpose>
 
 export const CloudMachinePowerDesired = z.enum(['awake', 'asleep', 'deleted'])
 export type CloudMachinePowerDesired = z.infer<typeof CloudMachinePowerDesired>
@@ -33,6 +72,12 @@ export type CloudMachinePowerObserved = z.infer<typeof CloudMachinePowerObserved
 
 export const CloudMachineWire = z.object({
   machineId: MachineIdField,
+  /** The task whose start made it, for display only; null for a member's own cloud machine. Who
+   *  uses it is read from the tasks and sessions with its machine id. */
+  madeForIssueId: IssueIdField.nullable(),
+  purpose: CloudMachinePurpose,
+  /** The provider that runs it, or the one asked for while it is not made yet; null: automatic. */
+  provider: z.string().nullable(),
   size: CloudMachineSize,
   powerDesired: CloudMachinePowerDesired,
   powerObserved: CloudMachinePowerObserved,

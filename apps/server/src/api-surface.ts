@@ -1008,6 +1008,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:POST /operator/workspaces/:id/take', '/operator/', A),
   // The cloud control plane's end reports (POD-8516): rows of the workspace the report names.
   route('http:POST /internal/cloud-machines/operation-ended', '/internal/', A),
+  // The enrollment of a cloud machine it made (POD-9344): the workspace the request names.
+  route('http:POST /internal/cloud-machines/enroll', '/internal/', A),
   route('http:GET /desktop-stream/*', '/desktop-stream/', spec('e', 'POD-8091')),
   route('http:GET /desktop-stream/view/*', '/desktop-stream/view/', spec('e', 'POD-8091')),
   route('socket:/client', '/client', spec('e', 'POD-8168')),

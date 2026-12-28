@@ -2,10 +2,10 @@ import { describe, expect, it, vi } from 'vitest'
 import { runAgentCli } from './agent-cli'
 import { authCliMain } from './auth-cli'
 import { resolvePlan, unknownLaunchToken } from './cli'
+import { parseExportCrashArgs, parseLogsArgs } from './cli-lifecycle'
 import { runCommandCli } from './command-cli'
 import { runConcertmasterCli } from './concertmaster-cli'
 import { runDesktopCli } from './desktop-cli'
-import { parseExportCrashArgs, parseLogsArgs } from './cli-lifecycle'
 import { parseInstallFinishArgs } from './install-finish'
 import { instanceCliMain } from './instance-cli'
 import { runInteractionsCommand } from './interactions-cli'
@@ -181,6 +181,7 @@ const EVERY_SUBCOMMAND: ReadonlyArray<readonly [string, () => Promise<string>]> 
   ['set-server', async () => JSON.stringify(plan(['set-server', 'wss://h', BOGUS]))],
   ['move-recover', async () => JSON.stringify(plan(['move-recover', BOGUS]))],
   ['join-config', async () => JSON.stringify(plan(['join-config', 'TOKEN', BOGUS]))],
+  ['machine-key', async () => JSON.stringify(plan(['machine-key', BOGUS]))],
   [
     'server-transfer-promote',
     async () => JSON.stringify(plan(['server-transfer-promote', 't1', BOGUS])),

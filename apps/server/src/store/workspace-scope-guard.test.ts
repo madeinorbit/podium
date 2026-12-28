@@ -95,6 +95,10 @@ const WORKSPACE_MINTERS = new Map<string, string>([
     'authenticated installation operator edge: the workspace named by a lifecycle or support route',
   ],
   [
+    'apps/server/src/modules/cloud/enroll-route.ts',
+    'authenticated control-plane enrollment edge: the parsed workspace id is admitted before its store is opened',
+  ],
+  [
     'apps/server/src/modules/cloud/operation-ended-route.ts',
     'authenticated control-plane report edge: the parsed workspace id is admitted before its store is opened',
   ],

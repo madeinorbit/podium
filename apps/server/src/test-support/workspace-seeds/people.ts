@@ -282,6 +282,9 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
   })
   await store.cloudMachines.insert({
     machineId: ids.machine(3),
+    madeForIssueId: null,
+    purpose: 'machine',
+    provider: null,
     size: 'small',
     createdByUserId: alice,
     createdAt: at,

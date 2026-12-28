@@ -166,6 +166,7 @@ import { pluginAssistantConnections } from './modules/assistant-connections/plat
 import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
 import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
 import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
+import { registerCloudEnrollRoute } from './modules/cloud/enroll-route'
 import {
   cloudCallbackTokens,
   registerOperationEndedRoute,
@@ -1953,6 +1954,23 @@ async function bootServer(
       },
     })
     started.add('cloud.operation-ended')
+    // A cloud machine's enrollment (POD-9344, modules/cloud/enroll-route.ts): the same caller.
+    registerCloudEnrollRoute(app, {
+      tokens: cloudCallbackTokenList,
+      admitted: async (id) => (await database.workspaceLifecycle.admission(id)) === true,
+      withPairing: async (id, body) => {
+        const held = await dataHost.acquire(id, 'request')
+        try {
+          const { pairing } = held.workspace.services.machines
+          return pairing === undefined ? undefined : await body(held.workspace.store, pairing)
+        } finally {
+          held.release()
+        }
+      },
+      publicUrl: claimedPublicUrl,
+      namesWorkspace: hosted,
+    })
+    started.add('cloud.enroll')
   }
   // THE INSTALLATION'S OWN ANSWERS (POD-8091): parts of the process, not of a workspace, and
   // only where the process is an installation. A hosted process has none: it does not register

@@ -817,6 +817,9 @@ describe('resolvePlan — utility subcommands', () => {
   })
   it('join-config: token required', () => {
     expect(plan({}, ['join-config', 'TOK'])).toEqual({ kind: 'join-config', token: 'TOK' })
+    expect(plan({}, ['join-config', '-'])).toEqual({ kind: 'join-config', token: '-' })
+    expect(plan({}, ['machine-key'])).toEqual({ kind: 'machine-key' })
+    expect(plan({}, ['machine-key', 'extra'])).toMatchObject({ kind: 'usage-error' })
     expect(plan({}, ['join-config'])).toEqual({
       kind: 'usage-error',
       message: 'usage: podium join-config <TOKEN>',

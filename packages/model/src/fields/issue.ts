@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { CloudPlace } from '../entities/cloud-machine'
 // The shared vocabulary layer (POD-1141). Imported from the LEAF module, never
 // from `../entities/issue`: that import is what made the two files mutually
 // dependent, and because these are zod schema VALUES evaluated at module load it
@@ -178,6 +179,9 @@ export const IssueWorkspace = z.object({
   branch: z.string().nullable(),
   parentBranch: z.string(),
   machineId: MachineIdField.optional(),
+  /** The task's place is the cloud (POD-9344): it starts in a sandbox, and `machineId` names that
+   *  sandbox once it did. Absent: a machine of the workspace. */
+  cloudPlace: CloudPlace.optional(),
 })
 export type IssueWorkspace = z.infer<typeof IssueWorkspace>
 

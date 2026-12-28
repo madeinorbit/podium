@@ -117,6 +117,7 @@ import type {
   AutomationRunId,
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
+  CloudMachinePurpose,
   CloudMachineSize,
   ConversationId,
   CredentialId,
@@ -1209,6 +1210,15 @@ export const cloudMachines = sqliteTable(
   {
     ...workspaceColumn(),
     machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The task whose start made this sandbox (docs/design/cloud-sandboxes.md 3.1), for display
+     *  only; null for a machine a member made by name. Who USES a sandbox is read from the tasks
+     *  and sessions with its `machine_id`, never from here. */
+    madeForIssueId: text('made_for_issue_id').$type<IssueId>(),
+    /** `sandbox`: made by a start, never offered as a machine. `machine`: a member's own. */
+    purpose: text().$type<CloudMachinePurpose>().notNull().default('machine'),
+    /** The sandbox provider: the one the member asked for (null: automatic) until the control
+     *  plane answered the create, then the one that runs it. */
+    provider: text(),
     /** The control plane's runtime id; null until the create job stores it. */
     runtimeRef: text('runtime_ref'),
     size: text().$type<CloudMachineSize>().notNull(),
@@ -2431,6 +2441,11 @@ export const issues = sqliteTable(
     defaultModel: text('default_model').default('auto').notNull(),
     defaultEffort: text('default_effort').default('auto').notNull(),
     machineId: text('machine_id').$type<MachineId>(),
+    /** The task's place is the cloud (`CloudPlace` JSON: which sandbox, its size and provider;
+     *  POD-9344). Set by the member's choice; its start finds or makes the sandbox and writes
+     *  `machine_id`. Null: a machine
+     *  of the workspace, named by `machine_id` or chosen at the start. */
+    cloudPlaceJson: text('cloud_place_json'),
     /** Optional agent profile (POD-6107). The effective launch setup is the
      *  profile with `default_agent`/`default_model`/`default_effort`/`machine_id`
      *  applied on top, where `auto` means "not set here" — see the model's

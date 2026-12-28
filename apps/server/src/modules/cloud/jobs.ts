@@ -29,7 +29,13 @@
  * reached marks nothing failed.
  */
 import { createLogger } from '@podium/logger'
-import { asMachineId, type CloudMachinePowerDesired, type MachineId } from '@podium/model'
+import {
+  asMachineId,
+  type CloudMachinePowerDesired,
+  type IssueId,
+  type MachineId,
+} from '@podium/model'
+import { formatIssueRef } from '@podium/protocol'
 import {
   CloudControlPlaneError,
   type CloudOperation,
@@ -81,7 +87,13 @@ export const CLOUD_REFUSED = 'The cloud refused this request.'
 
 /** What one control plane call answered, or the refusal that ends the generation. */
 type CallOutcome =
-  | { readonly kind: 'operation'; readonly runtimeId: string; readonly operation: CloudOperation }
+  | {
+      readonly kind: 'operation'
+      readonly runtimeId: string
+      /** The provider of a runtime this call made. */
+      readonly provider?: string
+      readonly operation: CloudOperation
+    }
   | { readonly kind: 'no-runtime' }
   | { readonly kind: 'lost' }
   | { readonly kind: 'refused'; readonly code: string; readonly reason: string }
@@ -103,6 +115,14 @@ function current(row: CloudMachineRow, kind: CloudLifecycleKind, generation: num
   return row.powerDesired === WISH[kind] && row.generation === generation
 }
 
+/** The task's ref for the operator's view of the runtime: `POD-12`, or nothing when it is gone. */
+async function issueLabel(store: SessionStore, issueId: IssueId): Promise<{ issue?: string }> {
+  const issue = await store.issues.getIssue(issueId)
+  if (issue === null || issue === undefined) return {}
+  const prefix = await store.repos.prefixForPath(issue.repoPath)
+  return { issue: prefix === null ? `#${issue.seq}` : formatIssueRef(prefix, issue.seq) }
+}
+
 /** The one call of a lifecycle job; refusals that end the generation are answered, not thrown. */
 async function callControlPlane(
   provider: CloudRuntimeProvider,
@@ -122,10 +142,18 @@ async function callControlPlane(
           podiumMachineId: row.machineId,
           size: row.size,
           displayName: machine?.name ?? row.machineId,
+          purpose: row.purpose,
+          ...(row.provider === null ? {} : { provider: row.provider }),
+          labels: row.madeForIssueId === null ? {} : await issueLabel(store, row.madeForIssueId),
         },
         `${row.machineId}:create:${row.generation}`,
       )
-      return { kind: 'operation', runtimeId: created.runtime.id, operation: created.operation }
+      return {
+        kind: 'operation',
+        runtimeId: created.runtime.id,
+        provider: created.runtime.provider,
+        operation: created.operation,
+      }
     }
     const requested = await provider.requestOperation(
       row.runtimeRef,
@@ -172,7 +200,8 @@ async function storeOutcome(
   if (row === undefined) return
   if (outcome.kind === 'operation') {
     const newRuntime = row.runtimeRef === null
-    if (newRuntime) await store.cloudMachines.setRuntimeRef(machineId, outcome.runtimeId)
+    if (newRuntime)
+      await store.cloudMachines.setRuntimeRef(machineId, outcome.runtimeId, outcome.provider)
     if (!current(row, kind, generation)) {
       // A runtime made for a wish that moved on: the current wish's job takes it from here.
       if (newRuntime) {

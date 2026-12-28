@@ -326,6 +326,12 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
       'of the workspace, in index order, and stops; no sort.',
   ],
   [
+    'apps/server/src/store/machine-pairing-codes.ts:savedCodes',
+    "The unused codes of one cloud machine's enrollment (POD-9344): the workspace's saved pairing " +
+      'codes, at most ten minutes of them at five mints a minute and member, read along the ' +
+      'expiry index when the control plane enrolls a machine it made.',
+  ],
+  [
     'apps/server/src/store/machine-pairing-codes.ts:earliestExpiry',
     "The machine pairing code expiry job's next due time (POD-7998): ORDER BY expires_at LIMIT 1 " +
       'along idx_machine_pairing_codes_expiry (workspace_id, expires_at) reads the first entry of ' +

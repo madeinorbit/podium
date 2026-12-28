@@ -21,7 +21,9 @@
 import type {
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
+  CloudMachinePurpose,
   CloudMachineSize,
+  IssueId,
   MachineId,
   UserId,
 } from '@podium/model'
@@ -46,6 +48,11 @@ export type { CloudMachineRow } from './cloud-machine-row'
 /** What a new cloud machine starts with (design 4.2). */
 export interface NewCloudMachine {
   readonly machineId: MachineId
+  /** The task whose start made it; null for a member's own cloud machine. */
+  readonly madeForIssueId: IssueId | null
+  readonly purpose: CloudMachinePurpose
+  /** The provider asked for; null: the control plane places it. */
+  readonly provider: string | null
   readonly size: CloudMachineSize
   readonly createdByUserId: UserId
   readonly createdAt: string
@@ -61,6 +68,9 @@ export interface CloudMachineObservation {
 
 const COLUMNS = (t: StoreTables) => ({
   machineId: t.cloudMachines.machineId,
+  madeForIssueId: t.cloudMachines.madeForIssueId,
+  purpose: t.cloudMachines.purpose,
+  provider: t.cloudMachines.provider,
   runtimeRef: t.cloudMachines.runtimeRef,
   size: t.cloudMachines.size,
   powerDesired: t.cloudMachines.powerDesired,
@@ -127,6 +137,9 @@ const insertRow = prepared((db, t) =>
     db.insert(t.cloudMachines).values({
       workspaceId: WORKSPACE,
       machineId: sql.placeholder('machineId'),
+      madeForIssueId: sql.placeholder('madeForIssueId'),
+      purpose: sql.placeholder('purpose'),
+      provider: sql.placeholder('provider'),
       runtimeRef: null,
       size: sql.placeholder('size'),
       powerDesired: 'awake',
@@ -165,17 +178,40 @@ const setDesired = prepared((db, t) =>
   ).prepare(),
 )
 
-/** The control plane's runtime id, stored once: a runtime never changes its id. */
+/**
+ * The control plane's runtime and the provider that runs it. Stored once for the runtime a create
+ * made; a retry of a create that failed forgets the failed runtime first ({@link clearRuntime}).
+ */
 const setRuntimeRef = prepared((db, t) =>
   captureWrite(
     db
       .update(t.cloudMachines)
-      .set({ runtimeRef: sql.placeholder('runtimeRef') })
+      .set({
+        runtimeRef: sql.placeholder('runtimeRef'),
+        provider: sql`coalesce(${sql.placeholder('provider')}, ${t.cloudMachines.provider})`,
+      })
       .where(
         inWorkspace(
           t.cloudMachines,
           eq(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
           isNull(t.cloudMachines.runtimeRef),
+        ),
+      )
+      .returning({ machineId: t.cloudMachines.machineId }),
+  ).prepare(),
+)
+
+/** Forget a runtime that is gone, so that a create makes a new one. */
+const clearRuntime = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.cloudMachines)
+      .set({ runtimeRef: null })
+      .where(
+        inWorkspace(
+          t.cloudMachines,
+          eq(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
+          eq(t.cloudMachines.runtimeRef, param(t.cloudMachines.runtimeRef, 'runtimeRef')),
         ),
       )
       .returning({ machineId: t.cloudMachines.machineId }),
@@ -291,10 +327,25 @@ export class CloudMachinesRepository {
     return rows[0]?.generation
   }
 
-  /** Store the runtime id once; false when the row has one already. */
-  async setRuntimeRef(machineId: MachineId, runtimeRef: string): Promise<boolean> {
+  /**
+   * Store the runtime id once, with the provider that runs it (null: not said, the asked one
+   * stays); false when the row has a runtime already.
+   */
+  async setRuntimeRef(
+    machineId: MachineId,
+    runtimeRef: string,
+    provider: string | null = null,
+  ): Promise<boolean> {
     const rows = await this.write(
-      async () => await setRuntimeRef(this.db).all({ machineId, runtimeRef }),
+      async () => await setRuntimeRef(this.db).all({ machineId, runtimeRef, provider }),
+    )
+    return rows.length === 1
+  }
+
+  /** Forget `runtimeRef`, which the control plane no longer has; false when it is not the row's. */
+  async clearRuntimeRef(machineId: MachineId, runtimeRef: string): Promise<boolean> {
+    const rows = await this.write(
+      async () => await clearRuntime(this.db).all({ machineId, runtimeRef }),
     )
     return rows.length === 1
   }

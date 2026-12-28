@@ -137,6 +137,9 @@ export class CloudMachineService {
     if (!enrolled) throw new Error(`cloud machine ${machineId}: its id is already registered`)
     await store.cloudMachines.insert({
       machineId,
+      madeForIssueId: null,
+      purpose: 'machine',
+      provider: null,
       size: input.size,
       createdByUserId: caller,
       createdAt,

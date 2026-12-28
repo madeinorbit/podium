@@ -290,6 +290,13 @@ export interface PairingGrant {
   replaceIncarnation?: string
   clientRegistration?: { machineId: MachineId; publicKey?: string }
   /**
+   * THE ENROLLMENT OF A CLOUD MACHINE (docs/design/cloud-machines.md 5.1): the code turns this
+   * `pending` row, and no other, into a machine with the credential `enrollPublicKey`. Set by the
+   * control plane's enroll route alone (`modules/cloud/enroll.ts`), always both.
+   */
+  enrollMachineId?: MachineId
+  enrollPublicKey?: string
+  /**
    * WHO THE MACHINE WILL BELONG TO (POD-1079, ADR 9 D6 M3: "a newly paired
    * machine is private to its pairer").
    *

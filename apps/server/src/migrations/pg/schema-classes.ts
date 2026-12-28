@@ -283,7 +283,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   issues: {
     timestamp:
       'due_at closed_at landed_at human_question_asked_at created_at updated_at deleted_at worktree_pending_since',
-    json: 'blocked_by human_question_options human_question_attribution',
+    json: 'blocked_by cloud_place_json human_question_options human_question_attribution',
     text: 'id owner_user_id visibility created_by_actor created_by_on_behalf_of repo_path repo_id title description brief stage worktree_path branch parent_branch default_agent default_model default_effort machine_id agent_profile_id linear_id linear_identifier linear_url suggested_stage suggested_reason dependency_note pr_url type assignee parent_id acceptance defer_until closed_reason closed_by_user_id landed_sha superseded_by duplicate_of sort_key human_question human_question_asked_by actor on_behalf_of origin audience coordinator_session_id started_by_session workspace_id',
   },
   labels: {
@@ -300,7 +300,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
   },
   cloud_machines: {
     timestamp: 'observed_at created_at',
-    text: 'workspace_id machine_id runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason created_by_user_id',
+    text: 'workspace_id machine_id made_for_issue_id purpose provider runtime_ref size power_desired power_observed operation_ref operation_kind failure_code failure_reason created_by_user_id',
   },
   machines: {
     timestamp: 'revoked_at created_at last_seen_at build_reported_at',

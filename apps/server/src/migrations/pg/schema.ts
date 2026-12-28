@@ -611,6 +611,13 @@ export const cloudMachines = pgTable(
   {
     workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'cloudMachines'>['workspaceId']>(),
     machineId: textC('machine_id').notNull().$type<SqliteRow<'cloudMachines'>['machineId']>(),
+    madeForIssueId:
+      textC('made_for_issue_id').$type<SqliteRow<'cloudMachines'>['madeForIssueId']>(),
+    purpose: textC('purpose')
+      .notNull()
+      .default(sql`'machine'`)
+      .$type<SqliteRow<'cloudMachines'>['purpose']>(),
+    provider: textC('provider').$type<SqliteRow<'cloudMachines'>['provider']>(),
     runtimeRef: textC('runtime_ref').$type<SqliteRow<'cloudMachines'>['runtimeRef']>(),
     size: textC('size').notNull().$type<SqliteRow<'cloudMachines'>['size']>(),
     powerDesired: textC('power_desired')
@@ -1645,6 +1652,7 @@ export const issues = pgTable(
       .default(sql`'auto'`)
       .$type<SqliteRow<'issues'>['defaultEffort']>(),
     machineId: textC('machine_id').$type<SqliteRow<'issues'>['machineId']>(),
+    cloudPlaceJson: jsonText('cloud_place_json').$type<SqliteRow<'issues'>['cloudPlaceJson']>(),
     agentProfileId: textC('agent_profile_id').$type<SqliteRow<'issues'>['agentProfileId']>(),
     linearId: textC('linear_id').$type<SqliteRow<'issues'>['linearId']>(),
     linearIdentifier: textC('linear_identifier').$type<SqliteRow<'issues'>['linearIdentifier']>(),
