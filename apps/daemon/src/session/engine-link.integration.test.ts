@@ -19,9 +19,10 @@ describe.skipIf(resolveHostBin() === undefined)('an engine link over podium-host
   const labels: string[] = []
   const links: EngineAttachment[] = []
   let root = ''
+  let started = 0
 
   beforeAll(() => {
-    root = mkdtempSync(join(tmpdir(), 'podium-engine-link-'))
+    root = mkdtempSync(join(tmpdir(), 'pel-'))
     process.env.PODIUM_STATE_DIR = join(root, 'state')
     process.env.PODIUM_HOST_SOCKET_DIR = join(root, 'sock')
     process.env.PODIUM_NO_SCOPE = '1'
@@ -40,7 +41,7 @@ describe.skipIf(resolveHostBin() === undefined)('an engine link over podium-host
 
   async function start(source: string) {
     const durable = createDurableProcess()
-    const label = `podium-link-itest-${process.pid}-${Date.now()}`
+    const label = `link-${process.pid}-${++started}`
     labels.push(label)
     const sessions: HostDurableAttachment[] = [
       await durable.spawnHeadless({
