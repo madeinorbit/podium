@@ -222,6 +222,7 @@
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/chromium-library-env.ts",
         "$TURBO_ROOT$/packages/client-graph/src/mission-seat.ts",
         "$TURBO_ROOT$/apps/web/harness/header-scan-control.ts",
         "$TURBO_ROOT$/apps/mobile/src/lib/work-sections.ts",
@@ -255,6 +256,7 @@
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/chromium-library-env.ts",
         "$TURBO_ROOT$/scripts/check-loadable-imports.ts",
         "$TURBO_ROOT$/scripts/rust-host-cross.ts",
         "$TURBO_ROOT$/apps/**",
@@ -292,6 +294,7 @@
       "dependsOn": ["^typecheck"],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/scripts/chromium-library-env.ts",
         "$TURBO_ROOT$/packages/client-core/src/accounts/hosted-origins.json",
         "$TURBO_ROOT$/apps/mobile/src/client/HostedMoveNotice.tsx",
         "$TURBO_ROOT$/apps/mobile/vite.conversation-stream.config.ts",
