@@ -89,6 +89,10 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   },
   { name: 'query', reason: 'a tRPC query definition' },
   { name: 'mutation', reason: 'a tRPC mutation definition' },
+  {
+    name: 'keysOnlyCopy',
+    reason: 'a harness declaration: pure functions over the login text they are given',
+  },
   { name: 'RegExp', reason: 'a regular expression' },
   { name: 'Symbol', reason: 'a unique symbol' },
   { name: 'Object', reason: 'Object.freeze, Object.keys and the like over constants' },
@@ -211,6 +215,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'defineMessageDeliveryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineOperationCleanupJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'definePairingCodeExpiryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineSandboxLoginJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQueuedInputJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQuotaHistoryPruneJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineSecretsSealJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
