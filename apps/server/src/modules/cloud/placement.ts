@@ -162,7 +162,7 @@ export class SandboxPlacement {
   /** The sandbox `choice` names, when it runs already; undefined: a new one is made. */
   private async existing(ask: SandboxAsk, choice: SandboxChoice): Promise<MachineId | undefined> {
     if (choice === 'own' || choice === 'parent') {
-      throw new SandboxPlacementRefused(SANDBOX_CHOICE_NOT_YET[choice])
+      throw new SandboxPlacementRefused(SANDBOX_CHOICE_NOT_YET[choice === 'own' ? 'own' : 'parent'])
     }
     const named = choice === 'task' ? undefined : choice
     const machineId = named ?? ask.task?.machineId ?? undefined

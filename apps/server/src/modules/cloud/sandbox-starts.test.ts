@@ -11,7 +11,6 @@ import {
   type CloudPlace,
   type IssueId,
   type MachineId,
-  mintDeviceId,
   type SessionId,
   type UserId,
 } from '@podium/model'
@@ -293,15 +292,14 @@ describe('a sandbox that could not be made', () => {
     const machineId = await w.sandboxOf(issueId)
     await w.fail(machineId)
 
-    const { openMove } = await import('../sessions/handoff/move-open')
+    const { startOnTargetInstead } = await import('../sessions/handoff/move-open')
     expect(
-      await openMove(w.store, {
+      await startOnTargetInstead(w.store, {
         sessionId,
         targetMachineId: w.laptop,
-        effectId: mintDeviceId('eff_'),
         asker: { requestedBy: `user:${w.alice}`, accountableMember: w.alice },
       }),
-    ).toEqual({ kind: 'started-there' })
+    ).toBe(true)
 
     const row = await w.store.sessions.getSession(sessionId)
     const issue = await w.store.issues.getIssue(issueId)

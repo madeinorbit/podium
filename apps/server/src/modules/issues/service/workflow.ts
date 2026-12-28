@@ -1,5 +1,6 @@
 import { createLogger } from '@podium/logger'
 import {
+  asIssueId,
   asMachineId,
   asSessionId,
   type CredentialId,

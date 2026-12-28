@@ -47,7 +47,7 @@ import { commandEndedContext } from '../machine-commands'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET } from '../sync-write/registry'
 import { cancelMove } from './handoff/move'
-import { openMove } from './handoff/move-open'
+import { openMove, startOnTargetInstead } from './handoff/move-open'
 import { HANDOFF_UNKNOWN_SESSION, type HandoffCaller, type HandoffResult } from './handoff/ports'
 import { HandoffRefusalError, handoffRefusalOf } from './handoff/refusal'
 import { NO_LONGER_ALLOWED } from './lifecycle-wish'
@@ -187,19 +187,19 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
       }
       const agent = agentOf(ctx.record)
       try {
-        const opened = await openMove(deps.store, {
+        const move = {
           sessionId: ctx.record.target.id as SessionId,
           targetMachineId: ctx.input.machineId,
-          effectId: ctx.record.id,
           asker: {
             requestedBy: agent ? `session:${agent}` : `user:${ctx.record.createdBy}`,
             accountableMember: onBehalfOfUser(caller.principal),
           },
-        })
-        if (opened.kind === 'started-there') {
-          const row = await deps.store.sessions.getSession(ctx.record.target.id as SessionId)
+        }
+        if (await startOnTargetInstead(deps.store, move)) {
+          const row = await deps.store.sessions.getSession(move.sessionId)
           return { status: 'succeeded', result: { ok: true, newCwd: row?.cwd ?? '' } }
         }
+        await openMove(deps.store, { ...move, effectId: ctx.record.id })
         // The move's legs settle the record from here.
         return { status: 'running' }
       } catch (error) {

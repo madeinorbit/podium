@@ -882,14 +882,26 @@ type Handler = (ctx: SessionCommandCtx, input: any) => unknown
  * so adding a contract without a handler — or a handler for a command no
  * contract declares — is a compile error rather than a 404 at runtime.
  */
+/** A create whose place is a machine: the launch has found or made the sandbox (POD-9344). */
+export type PlacedCreateInput = Omit<CreateInput, 'machineId'> & {
+  readonly machineId?: MachineId | undefined
+}
+
 /**
  * START A SESSION NOW, in the request (the body `sessions.create` always had).
  * Since POD-6398 the route submits `records.session.create` and the lifecycle
  * launcher runs this after the commit, under the writer's principal; the route
  * runs it directly only when nothing could be submitted.
  */
-export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInput) {
-  const { draftIssue, draftArtifacts, attachments, mutationId: _mutationId, ...rest } = input
+export async function createSessionNow(ctx: SessionCommandCtx, input: PlacedCreateInput) {
+  const {
+    draftIssue,
+    draftArtifacts,
+    attachments,
+    mutationId: _mutationId,
+    cloud: _cloud,
+    ...rest
+  } = input
   // A shell has no driver to hand files to, so it refuses them before any
   // claim or spawn, as a send to one does (POD-2148).
   if (attachments?.length && rest.agentKind === 'shell') {

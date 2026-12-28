@@ -279,7 +279,10 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
         sessionId,
         ...(draftArtifacts !== undefined ? { draftArtifacts } : {}),
       })
-      const result: SessionSpawnResult = await createSessionNow(ctx, parsed)
+      const result: SessionSpawnResult = await createSessionNow(ctx, {
+        ...parsed,
+        machineId: input.machineId,
+      })
       // Attached to the draft now: the held copies have done their job.
       for (const held of draftArtifactUploads ?? []) {
         await deps.services.pendingUploads.discard(held.uploadId, asUserId(writer.id))
