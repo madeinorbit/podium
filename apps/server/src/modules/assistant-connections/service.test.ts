@@ -18,6 +18,7 @@ import {
 import { afterEach, describe, expect, it } from 'vitest'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { writerPrincipalNow } from '../effects/writer'
 import type { IssueCaller } from '../issues/command-ctx'
 import { issueRowToProjection } from '../issues/projection'
@@ -288,6 +289,14 @@ describe('its own tasks', () => {
     const connection = await h.connect()
     const principal = await h.principalOf(connection.id)
     const { id } = await h.task(principal)
+    await h.o.store.machines.setMachineInventory(
+      h.o.machineId,
+      JSON.stringify(
+        fixtureInventory({
+          runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
+        }),
+      ),
+    )
     // The fixture's machine makes no worktree, so the task has its own already.
     await h.o.reg.issues.crud.update(h.o.reg.issues.reports.store.serverWriter, id, {
       worktreePath: '/r/.worktrees/dark-mode',

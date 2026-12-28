@@ -35,35 +35,44 @@ afterEach(async () => {
   for (const store of opened.splice(0)) await store.close()
 })
 
-/** One workspace as a process holds it, with the memberships its identity would answer. */
-async function workspace(store: SessionStore, account: string) {
-  const member = MEMBER
-  const setMembership = async (version: number, status: 'active' | 'disabled') =>
-    await store.transact(
-      async () =>
-        await applyMembership(store.users.memberRows, {
-          memberId: member,
-          version,
-          authorizationVersion: 0,
-          status,
-          role: 'admin',
-          accountId: account,
-          profile: { name: 'Robin', email: null, image: null },
-          actor: { system: 'upgrade' },
-        }),
-    )
-  await setMembership(1_000, 'active')
+const setMembership = async (
+  store: SessionStore,
+  account: string,
+  version: number,
+  status: 'active' | 'disabled',
+) =>
+  await store.transact(
+    async () =>
+      await applyMembership(store.users.memberRows, {
+        memberId: MEMBER,
+        version,
+        authorizationVersion: 0,
+        status,
+        role: 'admin',
+        accountId: account,
+        profile: { name: 'Robin', email: null, image: null },
+        actor: { system: 'upgrade' },
+      }),
+  )
+
+/** The workspace's rows, before either store captures changes. */
+async function seed(store: SessionStore, account: string): Promise<void> {
+  await setMembership(store, account, 1, 'active')
   const machineId = asMachineId('machine-assistants')
   await store.machines.upsertMachine({
     id: machineId,
     name: 'Machine',
     hostname: 'machine.invalid',
     tokenHash: 'hash-machine',
-    ownerUserId: member,
+    ownerUserId: MEMBER,
   })
   await store.repos.addRepo('/r', machineId)
+}
+
+/** One workspace as a process holds it, with the memberships its identity would answer. */
+async function workspace(store: SessionStore, account: string) {
   await store.attachChangeLog()
-  const memberships = new Map<string, string>([[member, account]])
+  const memberships = new Map<string, string>([[MEMBER, account]])
   const catchUp = vi.fn(async () => ({ applied: 0 }))
   const services = {
     assistantConnections: new AssistantConnectionService({
@@ -84,12 +93,22 @@ async function workspace(store: SessionStore, account: string) {
       },
     },
   } as unknown as DataComposition
-  return { data, member, memberships, catchUp, setMembership, services }
+  return {
+    data,
+    member: MEMBER,
+    memberships,
+    catchUp,
+    services,
+    setMembership: async (version: number, status: 'active' | 'disabled') =>
+      await setMembership(store, account, version, status),
+  }
 }
 
 async function harness() {
   const [storeA, storeB] = await openWorkspaceStores([A, B])
   opened.push(storeA)
+  await seed(storeA, 'acct_a')
+  await seed(storeB, 'acct_b')
   const a = await workspace(storeA, 'acct_a')
   const b = await workspace(storeB, 'acct_b')
   const refusals = new Map<WorkspaceId, HostRefusalCode>()
@@ -154,9 +173,9 @@ describe('the platform port', () => {
 
   it('applies a membership of a moment ago before it refuses', async () => {
     const h = await harness()
-    await h.a.setMembership(1_001, 'disabled')
+    await h.a.setMembership(2, 'disabled')
     h.a.catchUp.mockImplementationOnce(async () => {
-      await h.a.setMembership(1_002, 'active')
+      await h.a.setMembership(3, 'active')
       return { applied: 1 }
     })
     expect(await h.port.connect({ workspaceId: A, accountId: 'acct_a', ...CLIENT })).toMatchObject({

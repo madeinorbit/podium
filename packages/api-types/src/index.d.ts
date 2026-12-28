@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, CloudMachineSize, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, CloudMachineSize, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent, AssistantConnectionId, RepoId } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as Protocol from '@podium/protocol';
@@ -1385,6 +1385,26 @@ type UpdateStartability = {
     reason: string;
 };
 
+/**
+ * One connection as Settings shows it. The home issue is an id: the page reads the issue from
+ * its own records, so its title and state are not copied here.
+ */
+interface AssistantConnectionView {
+    readonly id: AssistantConnectionId;
+    readonly clientId: string;
+    readonly clientName: string;
+    readonly homeIssueId: IssueId;
+    readonly repos: readonly RepoId[] | null;
+    readonly agentProfileId: string | null;
+    readonly createdAt: string;
+    readonly lastUsedAt: string | null;
+}
+/** A repository the allowlist may name: one entry however many machines have it. */
+interface AssistantRepoChoice {
+    readonly id: RepoId;
+    readonly name: string;
+}
+
 type Input_automations_create = {
     agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
     cron?: null | string | undefined;
@@ -2134,6 +2154,10 @@ type Output_agentProfiles_show = {
     updatedAt: string;
 } & {
     machineName: null | string;
+};
+type Output_assistantConnections_list = {
+    connections: AssistantConnectionView[];
+    repos: AssistantRepoChoice[];
 };
 type Output_auth_status = {
     canManageInstance: boolean;
@@ -6593,6 +6617,34 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ref: string;
             };
             output: Output_agentProfiles_show;
+            meta: unknown;
+        }>;
+    };
+    "assistantConnections": {
+        "list": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Output_assistantConnections_list;
+            meta: unknown;
+        }>;
+        "revoke": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+            };
+            output: {
+                id: _podium_model.AssistantConnectionId;
+                revokedAt: null | string;
+            };
+            meta: unknown;
+        }>;
+        "update": TRPC.TRPCMutationProcedure<{
+            input: {
+                agentProfile?: null | string | undefined;
+                id: string;
+                repos?: null | string[] | undefined;
+            };
+            output: AssistantConnectionView;
             meta: unknown;
         }>;
     };
