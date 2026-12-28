@@ -724,7 +724,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
         it('only the extension routes named in ownTransactions run outside the wrapping transaction', async () => {
           const { libraryRoutes } = runtime.config
           if (!libraryRoutes) throw new Error('Missing cloud library routes')
-          const mounted = (ownTransactions?: string[]) =>
+          const mounted = (ownTransactions?: string[]): ReturnType<typeof buildIdentity> =>
             buildIdentity({
               ...runtime.config,
               libraryRoutes: {

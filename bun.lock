@@ -417,18 +417,27 @@
       "name": "@podium/identity",
       "version": "0.0.0",
       "dependencies": {
-        "@better-auth/cimd": "1.7.16",
         "@better-auth/core": "1.7.16",
         "@better-auth/drizzle-adapter": "1.7.16",
-        "@better-auth/mcp": "1.7.16",
-        "@better-auth/oauth-provider": "1.7.16",
+        "@podium/identity-oauth": "workspace:*",
         "@podium/model": "workspace:*",
         "better-auth": "1.7.16",
         "drizzle-orm": "1.0.0-rc.4",
-        "zod": "4.6.7",
       },
       "devDependencies": {
         "vitest": "5.0.0-beta.6",
+      },
+    },
+    "packages/identity-oauth": {
+      "name": "@podium/identity-oauth",
+      "version": "0.0.0",
+      "dependencies": {
+        "@better-auth/cimd": "1.7.16",
+        "@better-auth/core": "1.7.16",
+        "@better-auth/mcp": "1.7.16",
+        "@better-auth/oauth-provider": "1.7.16",
+        "better-auth": "1.7.16",
+        "zod": "4.6.7",
       },
     },
     "packages/issue-client": {
@@ -1650,6 +1659,8 @@
     "@podium/harness": ["@podium/harness@workspace:packages/harness"],
 
     "@podium/identity": ["@podium/identity@workspace:packages/identity"],
+
+    "@podium/identity-oauth": ["@podium/identity-oauth@workspace:packages/identity-oauth"],
 
     "@podium/issue-client": ["@podium/issue-client@workspace:packages/issue-client"],
 
@@ -3973,7 +3984,7 @@
 
     "@podium/client-graph/@types/node": ["@types/node@24.13.3", "", { "dependencies": { "undici-types": "~7.18.0" } }, "sha512-Dh8vAsV36ig5wa9OX4pXvMc9D3Veibfw2wix0CUwYODLD8nkj9UsLjASr49nPg+2eKzxhBV+v7L8pXvT4e639Q=="],
 
-    "@podium/identity/zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
+    "@podium/identity-oauth/zod": ["zod@4.6.7", "", {}, "sha512-g8W2D2kU6a8untc053fX1uVBKzM7yqAxW/3zwk83+6RyF2+SKOuV+c0wBDhUwzV1PaGapmZH+rmcUzPf+3CGwg=="],
 
     "@podium/mobile/react": ["react@19.2.3", "", {}, "sha512-Ku/hhYbVjOQnXDZFv2+RibmLFGwFdeeKHFcOTlrt7xplBnya5OGn/hIRDsqDiSUcfORsDC7MPxwork8jBwsIWA=="],
 
