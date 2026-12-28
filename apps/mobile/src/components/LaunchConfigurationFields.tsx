@@ -63,9 +63,6 @@ import { PressableScale } from './PressableScale'
 
 const WEB = Platform.OS === 'web'
 
-export interface AgentLaunchPlan extends LaunchPlan {
-  cloud?: CloudPlace
-}
 type Picker = 'agent' | 'model' | 'effort' | 'machine' | 'size' | 'sandbox'
 /** A picker value with the caption its native menu row shows beneath it. */
 type CaptionedOption = NativePickerOption & { caption?: string }
@@ -85,7 +82,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   repoPath: string
   value: LaunchConfiguration
   onChange: (value: LaunchConfiguration) => void
-  onPlan?: (plan: AgentLaunchPlan) => void
+  onPlan?: (plan: LaunchPlan) => void
   issue?: IssueViewModel
   adding?: boolean
   allowInheritedAgent?: boolean
@@ -191,7 +188,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
       : cloud && !sharing.selected && !sharing.joined
         ? 'Choose a sandbox available in Cloud.'
         : undefined)
-  const plan = useMemo<AgentLaunchPlan>(
+  const plan = useMemo<LaunchPlan>(
     () => ({
       configuration: {
         ...(inheritAgent === undefined ? {} : { inheritAgent }),

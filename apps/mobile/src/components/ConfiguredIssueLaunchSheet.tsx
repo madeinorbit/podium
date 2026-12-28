@@ -10,12 +10,16 @@ import { useTrpc } from '../client/hooks'
 import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
 import { IssueLaunchForm } from '../lib/issue-launch-draft'
-import { launchConfigurationPatch, launchPlanCanSubmit } from '../lib/launch-configuration'
+import {
+  type LaunchPlan,
+  launchConfigurationPatch,
+  launchPlanCanSubmit,
+} from '../lib/launch-configuration'
 import { color, gutter } from '../theme/theme'
 import { FormSheetHeader } from './compose/FormSheetHeader'
 import { failureText } from './compose/failure-text'
 import { insetRow } from './InsetGroup'
-import { type AgentLaunchPlan, LaunchConfigurationFields } from './LaunchConfigurationFields'
+import { LaunchConfigurationFields } from './LaunchConfigurationFields'
 
 const WEB = Platform.OS === 'web'
 
@@ -61,7 +65,7 @@ const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSh
         : null,
     [issue, trpc],
   )
-  const [plan, setPlan] = useState<AgentLaunchPlan | null>(null)
+  const [plan, setPlan] = useState<LaunchPlan | null>(null)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 

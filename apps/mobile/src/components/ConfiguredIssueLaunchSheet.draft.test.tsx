@@ -50,7 +50,9 @@ vi.mock('./LaunchConfigurationFields', () => ({
     value,
     onChange,
     onPlan,
+    adding,
   }: {
+    adding?: boolean
     value: LaunchConfiguration
     onChange: (next: LaunchConfiguration) => void
     onPlan: (plan: LaunchPlan) => void
@@ -66,8 +68,8 @@ vi.mock('./LaunchConfigurationFields', () => ({
           onClick: () =>
             onPlan({
               configuration: value,
-              cloud: { size: 'small', sandbox: 'own' },
-            } as LaunchPlan),
+              cloud: adding ? { size: 'small', sandbox: 'own' } : { size: 'small' },
+            }),
         },
         'Choose Cloud',
       ),
@@ -181,6 +183,38 @@ it('keeps untouched launch values live, drops edits on reopen and saves only tou
   expect(api.issues.update.mutate.mock.invocationCallOrder[0]).toBeLessThan(
     startIssueSession.mock.invocationCallOrder[0]!,
   )
+})
+
+it('saves the chosen cloud placement and changed fields before beginning a task', async () => {
+  const issue = observable({
+    id: 'iss_task',
+    title: 'Export invoices',
+    repoPath: '/repo',
+    machineId: 'other',
+    defaultAgent: 'codex',
+    defaultModel: 'auto',
+    defaultEffort: 'auto',
+  })
+  render(<ConfiguredIssueLaunchSheet issue={issue as never} onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Choose high' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Cloud' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Start agent' }))
+  await waitFor(() =>
+    expect(startIssueSession).toHaveBeenCalledExactlyOnceWith({
+      issueId: issue.id,
+      agentKind: 'codex',
+      mode: 'begin',
+    }),
+  )
+  expect(update).toHaveBeenCalledExactlyOnceWith(issue.id, {
+    defaultEffort: 'high',
+    machineId: 'cloud',
+    cloud: { size: 'small' },
+  })
+  expect(update.mock.invocationCallOrder[0]).toBeLessThan(
+    startIssueSession.mock.invocationCallOrder[0]!,
+  )
+  expect(launch).not.toHaveBeenCalled()
 })
 
 it('starts an additional cloud agent without changing the task placement', async () => {

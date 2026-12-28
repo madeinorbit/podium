@@ -1,14 +1,14 @@
-import type { ModelCatalog, ModelCatalogStatus } from '@podium/client-core/react'
-import type { IssueViewModel } from '@podium/client-core/replica'
-import type { MachineId } from '@podium/model'
 import {
   AUTO,
   decodeModelPick,
+  draftForReportedModels,
   encodeModelPick,
   type IssueAgentKind,
-  draftForReportedModels,
   issueDefaultAgentKind,
 } from '@podium/client-core/agent-models'
+import type { ModelCatalog, ModelCatalogStatus } from '@podium/client-core/react'
+import type { IssueViewModel } from '@podium/client-core/replica'
+import type { CloudPlace, MachineId } from '@podium/model'
 
 export interface LaunchConfiguration {
   /** False/absent pins agentKind; true leaves the configured coding role authoritative. */
@@ -29,6 +29,7 @@ export interface LaunchMachineOption {
 
 export interface LaunchPlan {
   configuration: LaunchConfiguration
+  cloud?: CloudPlace
   refusal?: string
 }
 
@@ -105,7 +106,9 @@ export function selectLaunchMachine(
 }
 
 export function launchConfigurationForIssue(
-  issue: Partial<Pick<IssueViewModel, 'defaultAgent' | 'defaultModel' | 'defaultEffort'>> & { machineId?: MachineId | null },
+  issue: Partial<Pick<IssueViewModel, 'defaultAgent' | 'defaultModel' | 'defaultEffort'>> & {
+    machineId?: MachineId | null
+  },
   codingHarness?: string | null,
 ): LaunchConfiguration {
   const agentKind = issueDefaultAgentKind(issue.defaultAgent, codingHarness)
@@ -145,9 +148,13 @@ export function normalizeLaunchConfiguration(
   // Catalog arrival, not a repository/machine selection event, governs the
   // pills. Preserve concrete choices while loading or no list is reported.
   const draft = { model: decoded.model, effort: value.effort }
-  const normalized = decoded.agentKind && decoded.agentKind !== value.agentKind
-    ? { model: AUTO, effort: AUTO }
-    : draftForReportedModels(draft, catalogStatus === 'ready' ? catalog[value.agentKind] : undefined) ?? draft
+  const normalized =
+    decoded.agentKind && decoded.agentKind !== value.agentKind
+      ? { model: AUTO, effort: AUTO }
+      : (draftForReportedModels(
+          draft,
+          catalogStatus === 'ready' ? catalog[value.agentKind] : undefined,
+        ) ?? draft)
   const modelPick = normalized.model === AUTO ? AUTO : value.modelPick
   const effort = normalized.effort
 

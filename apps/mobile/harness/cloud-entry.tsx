@@ -6,12 +6,13 @@ import { createRoot } from 'react-dom/client'
 import { Text, View } from 'react-native'
 import { Composer } from '../src/components/Composer'
 import { FormSheetHeader } from '../src/components/compose/FormSheetHeader'
-import {
-  type AgentLaunchPlan,
-  LaunchConfigurationFields,
-} from '../src/components/LaunchConfigurationFields'
+import { LaunchConfigurationFields } from '../src/components/LaunchConfigurationFields'
 import { SandboxChip } from '../src/components/SandboxChip'
-import { type LaunchConfiguration, launchPlanCanSubmit } from '../src/lib/launch-configuration'
+import {
+  type LaunchConfiguration,
+  type LaunchPlan,
+  launchPlanCanSubmit,
+} from '../src/lib/launch-configuration'
 import { color, font, gutter, sans, space } from '../src/theme/theme'
 import { pool, scene } from './cloud-fixture'
 
@@ -22,7 +23,7 @@ function Start() {
     modelPick: AUTO,
     effort: AUTO,
   })
-  const [plan, setPlan] = useState<AgentLaunchPlan | null>(null)
+  const [plan, setPlan] = useState<LaunchPlan | null>(null)
   return (
     <View style={{ backgroundColor: color.groupedBg, flex: 1, paddingTop: 24 }}>
       <FormSheetHeader
