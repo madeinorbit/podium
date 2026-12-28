@@ -224,12 +224,15 @@ describe('the held list on the store', () => {
 
   it('leaves a start that still waits for its repository to the end of the clone (POD-9344)', async () => {
     const f = await server()
+    await connect(f)
+    f.reg.gateway.detachDaemon(f.machine)
     const other = asMachineId('other-machine')
     await f.store.machines.upsertMachine({
       id: other,
       name: 'Other',
       hostname: 'other',
       tokenHash: 'other',
+      ownerUserId: null,
     })
     await f.store.repos.addRepo('/home/x/shared', other, 'https://git.example.com/team/shared.git')
     const { sessionId } = await f.reg.live.sessions.createSession({
@@ -241,7 +244,7 @@ describe('the held list on the store', () => {
     const waits = (await f.store.sessions.getSession(sessionId))?.startWaitsOn
     expect(waits).toBeTruthy()
 
-    // Its machine connects for the first time, and holds nothing.
+    // Its machine connects and holds nothing.
     const { requestId } = await connect(f, { runSessionRuns: false })
     await answer(f, requestId, [])
 
