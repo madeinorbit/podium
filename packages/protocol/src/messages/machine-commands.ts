@@ -1476,8 +1476,8 @@ export const PrepareSleepBody = z.object({
   idle: z
     .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
     .optional(),
-  /** The sandbox is deleted after this stop. */
-  end: z.literal(true).optional(),
+  /** The sandbox is deleted after this stop: because a person said so, or by itself. */
+  end: z.enum(['asked', 'by-itself']).optional(),
   save: SandboxSaveRequest.optional(),
 })
 export type PrepareSleepBody = z.infer<typeof PrepareSleepBody>

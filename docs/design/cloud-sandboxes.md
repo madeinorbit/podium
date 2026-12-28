@@ -398,7 +398,9 @@ server does not have. A save that fails keeps the sandbox up.
 - `saveProblem`, `savedAt` and `deleteAt` are on the synced `cloudMachine` record;
   `cloud.deletePreview` names tasks, agents and unsaved work before a delete.
 - **A delete** of a sandbox that ran since its last save stops it cleanly first, waking it when it
-  went to sleep without a save. One that does not answer for ten minutes goes with its last save.
+  went to sleep without a save. One that does not answer for ten minutes goes with its last save
+  when a person asked for the delete. Podium's own delete is then given up: the sandbox sleeps on,
+  says why, and is tried again a day later.
   When the save fails, the sandbox is kept and says why; `cloud.delete` with `withoutSaving` skips it.
 - **The return keeps the machine's identity.** While a task or a session could come back to it, a
   deleted sandbox stays its member's machine, without a key, a runtime or a place in the plan's

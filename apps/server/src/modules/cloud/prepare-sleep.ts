@@ -17,7 +17,14 @@ import {
 import { nudgeMachine } from '../machine-nudges'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { type IdleSleepDue, idleStillCurrent } from './power'
-import { recordSaves, SAVE_FILES, saveProblemOf, saveRequestOf, unsavedWork } from './saves'
+import {
+  recordSaves,
+  SAVE_FILES,
+  saveProblemOf,
+  saveRequestOf,
+  UNREACHABLE_TEXT,
+  unsavedWork,
+} from './saves'
 
 const KIND = 'cloud.prepareSleep'
 // The cloudMachine record carries the command's status and failure sentence.
@@ -53,6 +60,7 @@ export async function orderLastSave(
   machineId: MachineId,
   generation: number,
   now: number,
+  byItself?: true,
 ) {
   const row = await store.cloudMachines.get(machineId)
   if (row?.powerDesired !== 'deleted' || row.generation !== generation || row.operationRef) return
@@ -65,11 +73,31 @@ export async function orderLastSave(
       machineId,
       kind: KIND,
       partition: 'cloud',
-      body: { generation, end: true },
+      body: { generation, end: byItself ? 'by-itself' : 'asked' },
       startBy: now + LAST_SAVE_WAIT_MS,
     },
     { now },
   )
+}
+
+/**
+ * Nobody asked for this delete, and nobody could save first: nothing is lost by itself. The sandbox
+ * sleeps on, by its provider alone, since there is no daemon to stop it cleanly; a person reads
+ * why, and the delete is tried again a day later (`judgeSandbox`).
+ */
+async function keepUnreached(store: SessionStore, row: CloudMachineRow, now: number) {
+  const { machineId } = row
+  const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
+  if (generation === undefined) return
+  await store.cloudMachines.setEnd(machineId, {
+    saveProblem: UNREACHABLE_TEXT,
+    deleteAt: new Date(now + 86_400_000).toISOString(),
+  })
+  await store.cloudMachines.setOperation(machineId, generation, {
+    kind: 'prepared-sleep',
+    ref: prepareId(machineId, generation),
+  })
+  await scheduleCloudMachineJob(store, 'sleep', machineId, generation)
 }
 
 /** The stop before a delete ended: delete, or keep the sandbox and say why. */
@@ -86,6 +114,8 @@ async function lastSaveEnded(
   // It never took the stop: the sandbox cannot be reached, and its last save counts. One that took
   // it and cannot say how it ended (its daemon restarted) is there, and may hold unsaved work.
   const unreachable = command.state === 'expired'
+  if (unreachable && PrepareSleepBody.parse(command.body).end === 'by-itself')
+    return await keepUnreached(store, row, now)
   if ((saved && !unsavedWork(kept)) || unreachable) {
     if (unreachable) await store.cloudMachines.setEnd(machineId, { deleteUnsaved: true })
     await scheduleCloudMachineJob(store, 'delete', machineId, generation)

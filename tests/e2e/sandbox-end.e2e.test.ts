@@ -66,7 +66,7 @@ import { observeCloudMachine } from '../../apps/server/src/modules/cloud/observe
 import { SANDBOX_AWAY } from '../../apps/server/src/modules/cloud/placement'
 import { defineReturnToldJob } from '../../apps/server/src/modules/cloud/return-told'
 import { SANDBOX_RETURN_TOLD } from '../../apps/server/src/modules/cloud/return-told-refs'
-import { saveRequestOf } from '../../apps/server/src/modules/cloud/saves'
+import { saveRequestOf, UNREACHABLE_TEXT } from '../../apps/server/src/modules/cloud/saves'
 import { bindFileJobStorage } from '../../apps/server/src/modules/files/job-storage'
 import { createJobKinds } from '../../apps/server/src/modules/jobs/kinds'
 import {
@@ -227,6 +227,8 @@ async function world() {
     runtimeDrivers: [{ harness: AGENT, id: 'opencode-pty', family: 'terminal' }],
   })
   const cloud = controlPlane((id) => rmSync(join(root, id), { recursive: true, force: true }))
+
+  const clock = { now: Date.now() }
 
   // ---- the hand for the sandboxes ----
   const files = storage.forWorkspace(store.workspaceId)
@@ -408,8 +410,16 @@ async function world() {
     await ended(command, outcome)
   }
 
+  /** The daemon never took what waits for it. */
+  const expire = async (machineId: MachineId) =>
+    await store.transact(async () => {
+      const late = clock.now + DAY
+      const expired = await store.machineCommands.expireDueOfMachine(machineId, late)
+      expect(expired).toHaveLength(1)
+      await announceEnded(commandEndedContext(store), expired)
+    })
+
   // ---- the background worker ----
-  const clock = { now: Date.now() }
   const kinds = createJobKinds()
   defineCloudMachineJobs(
     kinds,
@@ -599,6 +609,8 @@ async function world() {
       settle,
       step,
       end,
+      expire,
+      job,
       judge,
       start,
       add,
@@ -823,6 +835,50 @@ it('is not deleted with a branch in it that is too large to save', async () => {
   expect(w.cloud.calls).not.toContain('delete')
   expect(existsSync(worktree)).toBe(true)
   expect((await w.box(machineId)).failureReason).toContain('too large to save')
+}, 60_000)
+
+it('saves a sandbox its provider stopped before it deletes it, and keeps one it cannot reach', async () => {
+  const w = await world()
+  const { issueId, machineId, sessionId, worktree } = await w.task()
+  const tip = commit(worktree, 'written before it stopped')
+  await w.close(issueId)
+  await w.settle()
+  // Nobody wished it asleep, so nothing was saved.
+  await w.store.transact(async () => {
+    await observeCloudMachine(w.store, await w.box(machineId), {
+      powerObserved: 'asleep',
+      observedAt: new Date(w.clock.now).toISOString(),
+      failureCode: null,
+      failureReason: null,
+    })
+  })
+  await w.settle()
+  expect(await w.box(machineId)).toMatchObject({ powerDesired: 'asleep', workSaved: false })
+  await w.judge(machineId)
+  w.clock.now += 3 * DAY
+  await w.judge(machineId)
+  await w.job(CLOUD_MACHINE_JOBS.delete.kind, machineId)
+  expect(w.cloud.calls).toEqual(['create', 'wake'])
+  // Its daemon never came.
+  await w.expire(machineId)
+  await w.settle()
+  expect(w.cloud.calls).toEqual(['create', 'wake', 'sleep'])
+  expect(await w.box(machineId)).toMatchObject({
+    powerDesired: 'asleep',
+    saveProblem: UNREACHABLE_TEXT,
+  })
+  await w.judge(machineId)
+  expect((await w.box(machineId)).powerDesired).toBe('asleep')
+  expect(existsSync(worktree)).toBe(true)
+  // A day later it answers.
+  w.clock.now += 2 * DAY
+  await w.judge(machineId)
+  await w.settle()
+  expect(w.cloud.calls).toEqual(['create', 'wake', 'sleep', 'wake', 'delete'])
+  expect((await w.box(machineId)).saveProblem).toBeNull()
+  await w.say(sessionId, 'Go on.')
+  await w.settle()
+  expect(git(worktree, 'rev-parse', 'HEAD')).toBe(tip)
 }, 60_000)
 
 it('a sandbox its provider lost comes back from its last save, with the conversation', async () => {

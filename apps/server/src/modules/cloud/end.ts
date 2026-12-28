@@ -10,6 +10,7 @@
  * | no task and no session is left in it at all   | delete now (its last agent moved away)        |
  * | it sleeps for 14 days                         | delete, used or not                           |
  * | a branch in it is too large to save           | never deleted by itself                       |
+ * | it cannot be reached for its last save        | not deleted by itself; tried again a day later |
  *
  * `delete_at` is on the synced record, so a person sees the date. {@link judgeSandbox} is the one
  * rule. A job asks it when a task or a session ends (`end-refs.ts`), and the cloud reconcile asks
@@ -32,7 +33,7 @@ import { heldBranchId } from './agent-branches'
 import { SANDBOX_END } from './end-refs'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { stopping } from './power'
-import { letGoOf, unsavedWork } from './saves'
+import { letGoOf, UNREACHABLE_TEXT, unsavedWork } from './saves'
 
 const DAY_MS = 86_400_000
 
@@ -76,11 +77,12 @@ export async function useOf(store: SessionStore, machineId: MachineId): Promise<
 const later = (iso: string, days: number): string =>
   new Date(Date.parse(iso) + days * DAY_MS).toISOString()
 
-/** Ask for the delete, which saves first. In the caller's transaction. */
-export async function deleteSandbox(store: SessionStore, row: CloudMachineRow): Promise<void> {
-  const generation = await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+/** Podium's own delete, which saves first, or does not happen. In the caller's transaction. */
+async function deleteByItself(store: SessionStore, row: CloudMachineRow): Promise<void> {
+  const { machineId } = row
+  const generation = await store.cloudMachines.setDesired(machineId, 'deleted', row.generation)
   if (generation !== undefined)
-    await scheduleCloudMachineJob(store, 'delete', row.machineId, generation)
+    await scheduleCloudMachineJob(store, 'delete', machineId, generation, undefined, true)
 }
 
 /** Nobody can come back to a deleted sandbox: its saves go, and the machine with them. */
@@ -103,7 +105,7 @@ export async function endSandboxesOf(store: SessionStore, member: UserId): Promi
     await letGoOf(store, await store.sandboxSaves.ofMachine(row.machineId))
     if (row.powerDesired === 'deleted' && row.operationKind !== 'preparing-end') continue
     await store.cloudMachines.setEnd(row.machineId, { deleteUnsaved: true })
-    await deleteSandbox(store, row)
+    await deleteByItself(store, row)
   }
 }
 
@@ -142,7 +144,10 @@ export async function judgeSandbox(
     stopping(row) ||
     (row.powerDesired === 'awake' && (await store.machineCommands.hasOpen(machineId)))
   const used = tasks.length > 0 || sessions.length > 0
-  if (!used && empty && !busy) return await deleteSandbox(store, row)
+  // It could not be reached for its last save (`lastSaveEnded`): not before that date.
+  const again = row.saveProblem === UNREACHABLE_TEXT ? row.deleteAt : null
+  const notBefore = again !== null && Date.parse(again) > now ? again : null
+  if (!used && empty && !busy && !notBefore) return await deleteByItself(store, row)
 
   const at = new Date(now).toISOString()
   const unusedSince = used ? null : (row.unusedSince ?? at)
@@ -152,10 +157,11 @@ export async function judgeSandbox(
     ...(asleep ? [later(row.observedAt, SANDBOX_ASLEEP_DAYS)] : []),
   ].sort()
   const kept = unsavedWork(await store.sandboxSaves.ofMachine(machineId))
-  const deleteAt = kept ? null : (dates[0] ?? null)
+  const due = kept ? null : (dates[0] ?? null)
+  const deleteAt = due !== null && notBefore !== null && due < notBefore ? notBefore : due
   await store.cloudMachines.setEnd(machineId, { unusedSince, deleteAt })
   if (busy) return
-  if (deleteAt !== null && Date.parse(deleteAt) <= now) return await deleteSandbox(store, row)
+  if (deleteAt !== null && Date.parse(deleteAt) <= now) return await deleteByItself(store, row)
   if (!used && row.powerDesired === 'awake' && row.powerObserved === 'awake') {
     const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
     if (generation !== undefined)

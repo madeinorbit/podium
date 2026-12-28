@@ -123,6 +123,10 @@ export function saveProblemOf(rows: readonly SandboxSaveRow[]): string | null {
   )
 }
 
+/** What a person reads of a sandbox Podium wanted to delete by itself and could not save first. */
+export const UNREACHABLE_TEXT =
+  'Podium could not reach this sandbox to save its last work, so it was not deleted.'
+
 /** Whether something in the sandbox is in no save. */
 export const unsavedWork = (rows: readonly SandboxSaveRow[]): boolean =>
   rows.some((row) => row.problem !== null && row.kind === 'work')

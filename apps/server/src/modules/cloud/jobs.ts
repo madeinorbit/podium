@@ -367,6 +367,7 @@ export async function runLifecycleJob(
   signal: AbortSignal,
   now: () => number = Date.now,
   idle?: IdleSleepDue,
+  byItself?: true,
 ): Promise<'done' | 'skipped' | 'stopped'> {
   const row = await store.cloudMachines.get(machineId)
   if (row === undefined || !current(row, kind, generation)) return 'skipped'
@@ -387,7 +388,7 @@ export async function runLifecycleJob(
   if (kind === 'delete' && (await needsLastSave(store, row))) {
     const gone = row.powerObserved === 'asleep' && !(await wakeForSave(provider, store, row))
     if (!gone) {
-      await commit(async () => await orderLastSave(store, machineId, generation, now()))
+      await commit(async () => await orderLastSave(store, machineId, generation, now(), byItself))
       return 'done'
     }
   }
@@ -516,6 +517,7 @@ export function defineCloudMachineJobs(
           ctx.signal,
           now,
           ctx.payload.idle,
+          ctx.payload.byItself,
         )
         if (ran === 'stopped') return { again: { delayMs: 0 } }
         return ran === 'done' ? undefined : 'done'

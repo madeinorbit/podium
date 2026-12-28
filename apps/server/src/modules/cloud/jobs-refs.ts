@@ -26,6 +26,8 @@ export const CloudMachineJobPayload = z
     idle: z
       .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
       .optional(),
+    /** A delete nobody asked for (`end.ts`): it never goes without a save (POD-9333). */
+    byItself: z.literal(true).optional(),
   })
   .strict()
 export type CloudMachineJobPayload = z.infer<typeof CloudMachineJobPayload>
@@ -63,11 +65,12 @@ export async function scheduleCloudMachineJob(
   machineId: MachineId,
   generation: number,
   idle?: CloudMachineJobPayload['idle'],
+  byItself?: true,
 ): Promise<void> {
   await scheduleJob(store.database, CLOUD_MACHINE_JOBS[kind], {
     workspaceId: store.workspaceId,
     key: machineId,
-    payload: { generation, idle },
+    payload: { generation, idle, byItself },
   })
 }
 
