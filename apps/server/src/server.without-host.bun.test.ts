@@ -70,6 +70,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const principal = userCommandPrincipal(SELF_HOSTED_WORKSPACE_ID, asUserId(admin.id), 'admin')
       caller = appRouter.createCaller({
         ...requestPartsOf(server.registry),
+        repos: server.registry.services.repos,
         principal,
         capability: principal.capability,
         serverPlacement: { kind: 'external' },
@@ -108,7 +109,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         name: 'Remote daemon',
         hostname: 'remote.example.test',
         tokenHash: sha256(machineToken),
-        ownerUserId: admin!.id,
+        ownerUserId: asUserId(admin!.id),
         assignment: { server: false, agentExecution: true },
       })
       const remoteRoot = join(root, 'remote')

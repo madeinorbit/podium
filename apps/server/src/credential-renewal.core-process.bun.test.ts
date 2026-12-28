@@ -11,6 +11,7 @@
 import { Database } from 'bun:sqlite'
 import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
+import { asSessionId } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -163,13 +164,13 @@ async function connect(cluster: Cluster, daemon: CoreTestDaemon, running: readon
     type: 'machineSessionsHeld',
     requestId: (await link.waitFor(isHeldRequest)).requestId,
     sessions: running.map((sessionId) => ({
-      sessionId,
+      sessionId: asSessionId(sessionId),
       durableLabel: `podium-${sessionId}`,
       state: 'running' as const,
       bind: { cmd: 'codex', cwd: CWD, agentKind: 'codex' as const },
     })),
     otherDurableLabels: [],
-  } as DaemonMessage)
+  })
   return { socket, link, reports, databaseId }
 }
 

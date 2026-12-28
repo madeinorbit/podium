@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url'
 import { launcherShim } from './build-bun'
 import { readPendingGrant } from '@podium/runtime/update-pending'
 import type { UpdateStatusMessage } from '@podium/protocol'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const shell = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
@@ -144,6 +145,7 @@ if (process.env.PODIUM_LEGACY_DAEMON_GUARD === 'guard') {
           cwd: root,
           env: {
             ...env,
+            ...TEST_CONNECT_ENV,
             PODIUM_INSTANCE: name,
             PODIUM_STATE_DIR: state,
             PODIUM_NO_RELAY: '1',

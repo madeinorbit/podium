@@ -42,6 +42,7 @@ import {
   reapStaleTestRunProcesses,
   recoverStaleTestRunRoots,
 } from './scripts/reap-stale-test-runs'
+import { TEST_CONNECT_ENV } from './test-hermetic-connect'
 import { assertHermeticStateDir } from './test-hermetic-state-guard'
 
 // PODIUM_CODEX_HOOK_* (the codex hook ingest locator — PODIUM_CODEX_HOOK_URL today, plus any
@@ -77,6 +78,8 @@ for (const key of Object.keys(process.env)) {
   }
 }
 process.env.PODIUM_NO_RELAY = '1'
+// No test reaches the real Podium Connect; an inherited setting is ambient, so it is replaced.
+Object.assign(process.env, TEST_CONNECT_ENV)
 // ONE CONNECT KEY FOR EVERY SERVER A TEST STARTS (POD-9106): a self-hosted server signs and
 // checks live dials' connect tokens with it, and test-support/live-dial.ts mints a dial's token
 // with the same key, in this process and in every server process a test spawns. A fixed test

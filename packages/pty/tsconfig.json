@@ -6,7 +6,6 @@
     "ignoreDeprecations": "6.0"
   },
   "include": ["src"],
-  // `*.bun.test.ts` files run only under `bun test` (they import `bun:test`, which
-  // the typecheck cannot resolve without @types/bun), as in apps/daemon.
+  // Checked by scripts/tsconfig.json, which knows `bun:test`, as for apps/daemon.
   "exclude": ["src/**/*.bun.test.ts"]
 }

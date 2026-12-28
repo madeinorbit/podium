@@ -28,6 +28,7 @@ import {
 import { createServer } from 'node:net'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { CONNECT_KEY_ENV } from '../../live-directory/connect-token'
 import { OPERATOR_TOKENS_ENV } from '../../operator-routes'
 import { QUERY_TAGS_ENV } from '../../store/executor/query-tags'
 import {
@@ -318,6 +319,10 @@ export class Cluster {
     }
     if (kind === 'self-hosted') {
       env[SELF_HOSTED_ENV] = '1'
+      // The key the driver's live dials mint their tokens with (test-support/live-dial.ts):
+      // without one a self-hosted server makes its own and refuses them.
+      const connectKey = process.env[CONNECT_KEY_ENV]
+      if (connectKey !== undefined) env[CONNECT_KEY_ENV] = connectKey
     } else {
       if (this.databaseUrl === undefined) throw new Error('a hosted pool needs the database')
       env.PODIUM_DATABASE_URL = this.databaseUrl

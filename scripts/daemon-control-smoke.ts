@@ -3,6 +3,7 @@
 // receives peerHelloOk, a control frame sent immediately after must be processed.
 import { mkdtempSync, rmSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -15,9 +16,13 @@ import {
   parseDaemonMessage,
 } from '../packages/protocol/src/daemon.js'
 import {
+  CONNECT_TOKEN_QUERY,
   DAEMON_WIRE_VERSION,
+  LIVE_WHERE_PATH,
+  type LiveWhereAnswer,
   MACHINE_QUERY_KINDS,
   type PeerHelloReply,
+  SELF_HOSTED_SLOT,
 } from '../packages/protocol/src/index.js'
 
 const FIXTURE = fileURLToPath(
@@ -25,6 +30,7 @@ const FIXTURE = fileURLToPath(
 )
 
 const SMOKE_QUERY_ID = '00000000-0000-4000-8000-00000000005e'
+const CONNECT_TOKEN = 'smoke-connect-token'
 const work = mkdtempSync(join(tmpdir(), 'podium-control-smoke-'))
 const root = join(work, 'repo')
 const settingsDir = join(work, 'hooks')
@@ -39,17 +45,38 @@ console.warn = (...args: unknown[]) => {
 }
 
 let daemon: Awaited<ReturnType<typeof startDaemon>> | undefined
-const wss = new WebSocketServer({ port: 0 })
+// Before every dial the daemon asks the live directory where to dial (POD-9105), so this server
+// answers it as a current self-hosted server does, on the port the socket uses.
+const http = createServer((request, response) => {
+  if (new URL(request.url ?? '/', 'http://localhost').pathname !== LIVE_WHERE_PATH) {
+    response.writeHead(404).end()
+    return
+  }
+  const answer: LiveWhereAnswer = {
+    workspaceId: 'compiled-smoke',
+    slot: SELF_HOSTED_SLOT,
+    base: `http://${request.headers.host}`,
+    token: CONNECT_TOKEN,
+    expiresInMs: 60_000,
+  }
+  response.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(answer))
+})
+const wss = new WebSocketServer({ server: http })
 try {
   const { mkdir } = await import('node:fs/promises')
   await mkdir(root, { recursive: true })
   await writeFile(join(root, 'file.txt'), 'ok\n')
-  if (wss.address() === null) {
-    await new Promise<void>((resolve) => wss.once('listening', () => resolve()))
-  }
-  const port = (wss.address() as { port: number }).port
-  const connected = new Promise<void>((resolve) => {
-    wss.once('connection', (ws: WS) => {
+  await new Promise<void>((resolve) => http.listen(0, 'localhost', resolve))
+  const port = (http.address() as { port: number }).port
+  let dialedToken: string | null = null
+  const connected = new Promise<void>((resolve, reject) => {
+    // A daemon that never dials fails here by name, not at the parent test's process timeout.
+    const timer = setTimeout(() => reject(new Error('the daemon never dialed')), 10_000)
+    wss.once('connection', (ws: WS, request) => {
+      clearTimeout(timer)
+      dialedToken = new URL(request.url ?? '/', 'http://localhost').searchParams.get(
+        CONNECT_TOKEN_QUERY,
+      )
       let authed = false
       ws.on('message', (raw) => {
         if (!authed) {
@@ -91,6 +118,7 @@ try {
       shellCommand({ cmd: process.execPath, args: [FIXTURE], cwd: opts.cwd }),
   })
   await connected
+  if (dialedToken !== CONNECT_TOKEN) throw new Error('the dial lacks the directory connect token')
   const started = Date.now()
   const answered = (
     m: DaemonMessage,
@@ -115,6 +143,7 @@ try {
 } finally {
   await daemon?.close().catch(() => {})
   await new Promise<void>((resolve) => wss.close(() => resolve()))
+  await new Promise<void>((resolve) => http.close(() => resolve()))
   console.warn = originalWarn
   rmSync(work, { recursive: true, force: true })
 }

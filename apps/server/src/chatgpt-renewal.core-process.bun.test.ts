@@ -160,7 +160,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         },
         {
           // The askers are machine processes (POD-8102): the keeper is a registry module, which
-          // an api process reaches through tRPC only, answered 503 until POD-8105.
+          // no api process builds.
           roles: { 0: 'machine', 1: 'machine', 2: 'machine,worker' },
           triggerAt: [0, 1],
           machineAt: 2,

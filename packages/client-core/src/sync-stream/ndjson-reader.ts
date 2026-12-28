@@ -29,7 +29,7 @@ export async function* NdjsonLineReader(
   try {
     for (;;) {
       checkAbort()
-      let next: ReadableStreamReadResult<Uint8Array>
+      let next: Awaited<ReturnType<typeof reader.read>>
       meter?.beginRead()
       try { next = await reader.read() }
       catch (cause) {

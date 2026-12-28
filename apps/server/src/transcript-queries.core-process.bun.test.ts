@@ -159,7 +159,7 @@ const READERS: { readonly name: string; readonly check: (world: World) => Promis
     name: "the read toolkit's window",
     check: async ({ cluster, sessionId }) => {
       for (const index of [0, 1]) {
-        const read = (await cluster.client(index).sessions.read.query({ sessionId })) as Page
+        const read = await cluster.client(index).sessions.read.query({ sessionId })
         expect(read.items.map((item) => item.text)).toContain('answered from the store')
       }
     },

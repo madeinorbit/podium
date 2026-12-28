@@ -133,7 +133,7 @@ async function fixture(options: { monitorMs?: number; wedgedMs?: number } = {}) 
  */
 const FIXTURE = 'fixture-'
 const T0 = '2026-01-01T00:00:00.000Z'
-const fixtureRows = (changes: { entity: string; entityId: string }[]) =>
+const fixtureRows = <T extends { entity: string; entityId: string }>(changes: T[]) =>
   changes.filter((r) => r.entity === 'agentProfile' && r.entityId.startsWith(FIXTURE))
 /**
  * Each writer's appends, one at a time: a case may fire many without awaiting them

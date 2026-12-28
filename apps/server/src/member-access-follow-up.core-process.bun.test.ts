@@ -1,6 +1,7 @@
 /** A committed access change leaves a stop for whichever process next holds the machine. */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import type { SessionId } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -123,7 +124,7 @@ test.each(
             agentKind: 'shell',
             ownerUserId: member.memberId,
             credentialId: null,
-          })) as { sessionId: string }
+          })) as { sessionId: SessionId }
         } catch (error) {
           creationError = error
           return undefined

@@ -24,6 +24,7 @@ import type { UpdateGrantMessage, UpdateTarget } from '@podium/protocol'
 import { requestMachineUpdate } from '../packages/runtime/src/machine-update-control'
 import { readMachineUpdateJournal } from '../packages/runtime/src/machine-update'
 import { socketRequest } from './fixtures/machine-update-runtime'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const fixture = new URL('./fixtures/machine-update-runtime.ts', import.meta.url).pathname
 const groups: Group[] = []
@@ -215,7 +216,7 @@ class Group {
         !['NOTIFY_SOCKET', 'WATCHDOG_USEC', 'INVOCATION_ID', 'ABDUCO_SOCKET_DIR'].includes(key)
       )
         env[key] = value
-    Object.assign(env, {
+    Object.assign(env, TEST_CONNECT_ENV, {
       PODIUM_INSTANCE: `fixture-${id}`,
       PODIUM_STATE_DIR: this.state(id),
       PODIUM_HOME: this.install(id),

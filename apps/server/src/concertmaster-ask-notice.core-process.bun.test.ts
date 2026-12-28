@@ -14,7 +14,7 @@ import { mintDeviceId, type NoticeWire } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
-  type FeedDeltaMessage,
+  type FeedDeltaMessageLenient,
   type ServerMessage,
 } from '@podium/protocol'
 import WebSocket from 'ws'
@@ -30,6 +30,9 @@ const SYNC = 2
 const MACHINE = 3
 const roles = { [API]: 'api', [WORKER]: 'worker', [SYNC]: 'sync', [MACHINE]: 'machine' }
 const REACTION = concertmasterAskAttention.jobKind.kind
+
+/** A frame as a client app parses it: a record kind without an arm of its own arrives too. */
+type ReceivedFrame = Exclude<ServerMessage, { type: 'feedDelta' }> | FeedDeltaMessageLenient
 
 async function until(what: string, done: () => boolean | Promise<boolean>, timeoutMs = 20_000) {
   const deadline = Date.now() + timeoutMs
@@ -58,8 +61,8 @@ async function openDevice(serving: CoreTestRoute, feed: CoreTestRoute) {
   await once(request, 'open')
   request.send(HELLO)
   const socket = new WebSocket(liveDial(feed.feedSocketUrl), { headers: feed.clientHeaders })
-  const frames: ServerMessage[] = []
-  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
+  const frames: ReceivedFrame[] = []
+  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ReceivedFrame))
   await once(socket, 'open')
   socket.send(HELLO)
   await until('feedResume', () => frames.some((frame) => frame.type === 'feedResume'))
@@ -67,7 +70,7 @@ async function openDevice(serving: CoreTestRoute, feed: CoreTestRoute) {
     /** The notice rows this client received, in order. */
     notices: () =>
       frames
-        .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
+        .filter((frame): frame is FeedDeltaMessageLenient => frame.type === 'feedDelta')
         .flatMap((frame) => frame.changes.filter((change) => change.entity === 'inboxNotice')),
     async close() {
       await Promise.all(

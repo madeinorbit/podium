@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { readMachineUpdateJournal } from '@podium/runtime/machine-update'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const work = mkdtempSync(join(tmpdir(), 'podium-legacy-cli-'))
@@ -108,7 +109,7 @@ function installation(name: string) {
         !['NOTIFY_SOCKET', 'WATCHDOG_USEC', 'INVOCATION_ID', 'ABDUCO_SOCKET_DIR'].includes(key),
     ),
   )
-  Object.assign(env, {
+  Object.assign(env, TEST_CONNECT_ENV, {
     PODIUM_INSTANCE: 'legacy-recovery',
     PODIUM_STATE_DIR: state,
     PODIUM_HOME: install,

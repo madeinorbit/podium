@@ -15,6 +15,17 @@
   // the experiment fixtures under experiments/ import each other by the path Bun
   // actually resolves at runtime — `./probe.ts`. Allowing the extension typechecks
   // what Bun runs instead of a path that only the compiler would accept.
-  "include": ["."],
-  "exclude": ["node_modules", "fixtures/**/*.ts.txt"]
+  //
+  // Every `*.bun.test.ts` in the repository is checked here too (POD-9251): this is the
+  // project that knows `bun:test`, and its Turbo inputs already cover these trees. The
+  // packages' own projects know only Node, so apps/server, apps/daemon and packages/pty
+  // exclude those files.
+  "include": [
+    ".",
+    "../apps/**/*.bun.test.ts",
+    "../packages/**/*.bun.test.ts",
+    "../services/**/*.bun.test.ts",
+    "../tests/**/*.bun.test.ts"
+  ],
+  "exclude": ["**/node_modules", "**/dist", "fixtures/**/*.ts.txt"]
 }

@@ -114,6 +114,9 @@ function envOf(at: Install, extra: Record<string, string> = {}): NodeJS.ProcessE
     PODIUM_NO_RELAY: '1',
     PODIUM_NO_SCOPE: '1',
     PODIUM_UPDATE_FEED_POLLING: 'off',
+    // `TEST_CONNECT_ENV` of test-hermetic-connect.ts, which the previous release may not have.
+    PODIUM_CONNECT: 'off',
+    PODIUM_CONNECT_URL: 'https://connect.invalid',
     PODIUM_LOG_LEVEL: 'info', // How a link was dialled is logged as information.
     ...extra,
   }

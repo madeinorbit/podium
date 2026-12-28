@@ -127,7 +127,7 @@ describe.skipIf(!windows)('Windows durable host', () => {
     try {
       const durable = createDurableProcess()
       expect(await durable.has(name)).toBe(false)
-      expect(await durable.locate(name)).toBeUndefined()
+      expect(await durable.locate(name, process.env)).toBeUndefined()
       expect(await durable.list()).not.toContain(name)
       expect(sweepStaleDurableBindTemps()).toEqual([])
       expect(existsSync(bind)).toBe(true)

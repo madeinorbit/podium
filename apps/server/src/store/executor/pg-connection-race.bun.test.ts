@@ -16,6 +16,9 @@ const commonJs = require(
   fileURLToPath(new URL('../cjs/src/index.js', import.meta.resolve('postgres'))),
 ) as typeof postgres
 
+/** The driver takes a socket factory, which its types leave out. */
+type DriverOptions = Parameters<typeof postgres>[1] & { socket(): Promise<Socket> }
+
 const ready = Buffer.from([90, 0, 0, 0, 5, 73])
 const transactionReady = Buffer.from([90, 0, 0, 0, 5, 84])
 const complete = Buffer.concat([Buffer.from([67, 0, 0, 0, 13]), Buffer.from('SELECT 1\0'), ready])
@@ -56,7 +59,7 @@ for (const [build, factory] of [
           fetch_types: false,
           connect_timeout: 30,
           max_lifetime: 0,
-          backoff: 0,
+          backoff: () => 0,
           socket: () => {
             const socket = new Socket()
             const writes: Buffer[] = []
@@ -67,9 +70,9 @@ for (const [build, factory] of [
             sockets.push({ socket, writes })
             return Promise.resolve(socket)
           },
-        })
+        } as DriverOptions)
         try {
-          const interrupted = sql.unsafe('SELECT 1', [], { simple: true }).execute()
+          const interrupted = sql.unsafe('SELECT 1').execute()
           // Observe rejection before delivering close, without swallowing the assertion.
           void interrupted.catch(() => {})
           await until(() => flushes.length > 0, 'the first startup flush')
@@ -81,7 +84,7 @@ for (const [build, factory] of [
           await expect(interrupted).rejects.toMatchObject({ code: 'CONNECTION_CLOSED' })
           if (replay === 'closed') expect(cancelled).not.toThrow()
 
-          const resumed = sql.unsafe('SELECT 2', [], { simple: true }).execute()
+          const resumed = sql.unsafe('SELECT 2').execute()
           void resumed.catch(() => {})
           await until(() => sockets.length === 2, 'the new connection')
           await until(() => flushes.length > 0, 'the next startup flush')
@@ -123,7 +126,7 @@ for (const [build, factory] of [
         fetch_types: false,
         connect_timeout: 30,
         max_lifetime: 0,
-        backoff: 0,
+        backoff: () => 0,
         socket: () => {
           const socket = new Socket()
           const writes: Buffer[] = []
@@ -134,7 +137,7 @@ for (const [build, factory] of [
           sockets.push({ socket, writes })
           return Promise.resolve(socket)
         },
-      })
+      } as DriverOptions)
       const connect = async (index: number) => {
         await until(() => (sockets[index]?.writes.length ?? 0) > 0, 'startup')
         const peer = sockets[index] as (typeof sockets)[number]
@@ -146,7 +149,7 @@ for (const [build, factory] of [
         const reserving = sql.reserve()
         const peer = await connect(0)
         const first = await reserving
-        const query = first.unsafe('SELECT 1', [], { simple: true }).execute()
+        const query = first.unsafe('SELECT 1').execute()
         void query.catch(() => {})
         await until(
           () => peer.writes.some((wire) => wire.includes(Buffer.from('SELECT 1'))),
@@ -207,7 +210,7 @@ for (const [build, factory] of [
           fetch_types: false,
           connect_timeout: 30,
           max_lifetime: 0,
-          backoff: 0,
+          backoff: () => 0,
           socket: () => {
             const socket = new Socket()
             const writes: Buffer[] = []
@@ -218,7 +221,7 @@ for (const [build, factory] of [
             sockets.push({ socket, writes })
             return Promise.resolve(socket)
           },
-        })
+        } as DriverOptions)
         let settled = 0
         let batch: Promise<PromiseSettledResult<unknown>[]> | undefined
         const run = async (reserved: Pick<typeof sql, 'unsafe'>) => {

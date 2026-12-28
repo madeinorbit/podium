@@ -14,7 +14,11 @@
  * a phase touches harness adapters.
  */
 
-/** Lanes constituting the oracle. `heavy` ones spawn real processes/PTYs/servers. */
+/**
+ * Lanes constituting the oracle. `heavy` ones spawn real processes/PTYs/servers; CI runs each
+ * heavy lane as a leg of its `oracle` matrix, except one marked `ci: false`, which runs nowhere
+ * but here.
+ */
 export const ORACLE_LANES = [
   { name: 'typecheck', script: 'typecheck', heavy: false },
   {
@@ -26,11 +30,18 @@ export const ORACLE_LANES = [
   { name: 'integration', script: 'test:integration', heavy: true },
   { name: 'e2e', script: 'test:e2e', heavy: true },
   { name: 'multi-instance', script: 'test:multi-instance', heavy: true },
+  // Several server processes per test, on both store engines: 110 minutes on a 16-CPU VM.
+  { name: 'bun', script: 'test:bun', heavy: true, ci: false },
 ] as const
 
 /** Heavy lanes bind fixed ports (relay.e2e 9921, multi-machine 9922), so the
  *  sweep is SEQUENTIAL: two lanes at once on one machine collide on the port. */
 export const HEAVY_LANES = ORACLE_LANES.filter((l) => l.heavy).map((l) => l.name)
+
+/** The heavy lanes the `oracle` matrix in .github/workflows/ci.yml runs. */
+export const CI_MATRIX_LANES = ORACLE_LANES.filter((l) => l.heavy && !('ci' in l)).map(
+  (l) => l.name,
+)
 
 type Result = { name: string; code: number; seconds: number }
 

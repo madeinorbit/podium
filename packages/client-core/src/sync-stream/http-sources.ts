@@ -390,7 +390,7 @@ async function refusal(response: Response, signal?: AbortSignal): Promise<Bootst
   try {
     for (;;) {
       checkAbort(signal)
-      let next: ReadableStreamReadResult<Uint8Array>
+      let next: Awaited<ReturnType<typeof reader.read>>
       try {
         next = await reader.read()
       } catch (cause) {

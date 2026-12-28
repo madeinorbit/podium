@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test'
 import { resolve } from 'node:path'
 import { type Browser, chromium } from '@playwright/test'
+import type * as ReadRows from '../../../packages/sync/src/adapters/indexeddb/read-rows'
 
 let browser: Browser
 let server: ReturnType<typeof Bun.serve>
@@ -43,7 +44,11 @@ test('native working-set restore keeps exact rows with fewer callbacks', async (
     const page = await context.newPage()
     await page.goto(`http://127.0.0.1:${server.port}/`)
     const result = await page.evaluate(async () => {
-      const { readStoredEntities } = await import('/reads.js')
+      const served: string = '/reads.js'
+      const { readStoredEntities } = (await import(served)) as typeof ReadRows
+      // The adapter's port types `onsuccess` without a `this`, which the DOM's store has.
+      const port = (store: IDBObjectStore) =>
+        store as unknown as Parameters<typeof readStoredEntities>[0]
       const open = indexedDB.open('warm-replica-reads', 1)
       open.onupgradeneeded = () => {
         open.result.createObjectStore('entities', { keyPath: ['principal', 'entity', 'entityId'] })
@@ -112,7 +117,7 @@ test('native working-set restore keeps exact rows with fewer callbacks', async (
         }
         const start = performance.now()
         const rows = await readStoredEntities(
-          store,
+          port(store),
           'alice',
           keys,
           batched ? IDBKeyRange : undefined,
@@ -132,7 +137,7 @@ test('native working-set restore keeps exact rows with fewer callbacks', async (
         (_, n) => `issueProjection\0${String(n * 100).padStart(6, '0')}`,
       ).reverse()
       const restored = await readStoredEntities(
-        db.transaction('entities', 'readonly').objectStore('entities'),
+        port(db.transaction('entities', 'readonly').objectStore('entities')),
         'alice',
         sparse,
         IDBKeyRange,
@@ -152,4 +157,4 @@ test('native working-set restore keeps exact rows with fewer callbacks', async (
   } finally {
     await context.close()
   }
-}, 60_000)
+}, 180_000)

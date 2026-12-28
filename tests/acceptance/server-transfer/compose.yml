@@ -9,6 +9,9 @@ x-fixture: &fixture
     PODIUM_HOME: /workspace
     # Our own test instances report as development installs (AGENTS.md).
     PODIUM_DEVELOPMENT: "1"
+    # No fixture server registers with the real Podium Connect.
+    PODIUM_CONNECT: "off"
+    PODIUM_CONNECT_URL: https://connect.invalid
     # The scenario client stands in for a TLS proxy in front of the servers: a sign-in from
     # another machine is accepted over HTTPS only (POD-9081).
     PODIUM_TRUSTED_PROXY_HOPS: "1"

@@ -3,34 +3,46 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, mock, spyOn } fro
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asUserId } from '@podium/model'
+import { asMachineId, asUserId, asWorkspaceId } from '@podium/model'
 import { TRPC_MAX_BATCH_SIZE, TRPC_REQUEST_HEADERS } from '@podium/protocol'
-import { createTRPCClient, httpBatchLink } from '@trpc/client'
-import * as phoneWebCredentials from '../../mobile/src/client/profile-credentials.web'
+import { createTRPCClient, httpBatchLink, type TRPCClient } from '@trpc/client'
 import type { AppRouter } from './router'
 import { startServer } from './server'
 import { DATABASE_URL_ENV, StoreDatabase, storeLocation } from './store'
 import { cookieOf, httpsFacts } from './test-support/test-identity'
+
+/**
+ * A module of the web or phone app, by path: a literal import would put those apps, which have
+ * their own path aliases and platform types, into the typecheck project of this file.
+ */
+const appModule = async (path: string) => await import(path)
+const phoneWebCredentials = await appModule('../../mobile/src/client/profile-credentials.web')
 
 // The phone browser uses cookies; only its platform adapter is supplied by the harness.
 mock.module('../../mobile/node_modules/react-native', () => ({ Platform: { OS: 'web' } }))
 // Bun does not apply Metro's .web suffix resolution; use the actual browser adapter.
 mock.module('../../mobile/src/client/profile-credentials', () => phoneWebCredentials)
 
+/** The clients call `fetch`; Bun's type also has its `preconnect`, which none of them uses. */
+const asFetch = (send: (...ask: Parameters<typeof fetch>) => Promise<Response>) =>
+  send as typeof fetch
+
 async function appClients(origin: string, browserFetch: typeof fetch) {
   const [{ makeTrpc }, { makeMobileTrpc }, { makeIssueClient }] = await Promise.all([
-    import('../../web/src/app/trpc'),
-    import('../../mobile/src/client/trpc'),
+    appModule('../../web/src/app/trpc'),
+    appModule('../../mobile/src/client/trpc'),
     import('../../../packages/issue-client/src/client'),
   ])
   return {
-    web: makeTrpc(origin, { fetch: browserFetch }),
-    phoneWeb: makeMobileTrpc(origin, null, undefined, undefined, { fetch: browserFetch }),
+    web: makeTrpc(origin, { fetch: browserFetch }) as TRPCClient<AppRouter>,
+    phoneWeb: makeMobileTrpc(origin, null, undefined, undefined, {
+      fetch: browserFetch,
+    }) as TRPCClient<AppRouter>,
     cli: makeIssueClient(origin, { fetchImpl: browserFetch }),
   }
 }
 
-const WORKSPACE = 'ws_csrf'
+const WORKSPACE = asWorkspaceId('ws_csrf')
 const ENV_KEYS = [
   'PODIUM_STATE_DIR',
   DATABASE_URL_ENV,
@@ -102,7 +114,7 @@ describe('hosted tRPC CSRF boundary', () => {
       'Podium-Workspace-Id': WORKSPACE,
     }
     await server.registry.sessionStore.machines.upsertMachine({
-      id: 'csrf-machine',
+      id: asMachineId('csrf-machine'),
       name: 'Test machine',
       hostname: 'machine.example.test',
       tokenHash: 'unused',
@@ -311,11 +323,12 @@ describe('hosted tRPC CSRF boundary', () => {
   it('serves the production web, phone-web and CLI clients with a signed-in cookie', async () => {
     // Bun has no browser cookie jar. Supply the cookie and trusted HTTPS hop,
     // leaving the request method and Content-Type entirely to each real client.
-    const browserFetch: typeof fetch = (input, init) =>
+    const browserFetch = asFetch((input, init) =>
       fetch(input, {
         ...init,
         headers: { ...member, ...Object.fromEntries(new Headers(init?.headers)) },
-      })
+      }),
+    )
     const clients = await appClients(origin(), browserFetch)
     await expect(clients.web.settings.viewer.query()).resolves.toBeDefined()
     await expect(clients.phoneWeb.settings.viewer.query()).resolves.toBeDefined()
@@ -324,14 +337,14 @@ describe('hosted tRPC CSRF boundary', () => {
 
   it('splits a large query burst in the production web, phone and CLI clients', async () => {
     const sizes: number[] = []
-    const browserFetch: typeof fetch = (input, init) => {
+    const browserFetch = asFetch((input, init) => {
       const url = new URL(input instanceof Request ? input.url : String(input))
       sizes.push(url.pathname.slice('/trpc/'.length).split(',').length)
       return fetch(input, {
         ...init,
         headers: { ...member, ...Object.fromEntries(new Headers(init?.headers)) },
       })
-    }
+    })
     const clients = await appClients(origin(), browserFetch)
     for (const query of [
       () => clients.web.settings.viewer.query(),

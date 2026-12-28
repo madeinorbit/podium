@@ -37,6 +37,7 @@ import { probeStatements } from './store/executor/statement-probe'
 import { type SyncProcessHandle, SyncWorkspace, startSyncProcess } from './sync-process'
 import { openFeedClient } from './test-support/core-test-cluster'
 import { liveDial } from './test-support/live-dial'
+import { operatorFetch } from './test-support/many-workspaces/operator-fetch'
 import { bunPgTestDatabase } from './test-support/pg-test-host'
 import {
   type TestRecordWritingStores,
@@ -110,7 +111,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       const store = await writer.workspace(workspaceId)
       const identity = await step(
         `identity ${workspaceId}`,
-        async () => await openServerIdentity(store, { workspaceId }),
+        async () => await openServerIdentity(store),
       )
       const email = `owner-${workspaceId}@example.com`
       const adopted = await step(
@@ -123,12 +124,13 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
             account: { kind: 'new', name: `Owner ${workspaceId}`, email },
           }),
       )
-      if (!adopted.account) throw new Error(`${workspaceId}'s administrator has no account`)
+      const { account } = adopted
+      if (!account) throw new Error(`${workspaceId}'s administrator has no account`)
       const issued = await step(
         `sign in ${workspaceId}`,
         async () =>
           await identity.workspace.core.deviceSignIns.create(
-            adopted.account.id,
+            account.id,
             { kind: 'browser' },
             'cookie',
             { scheme: 'https', sameMachine: false, clientAddress: '127.0.0.1' },
@@ -233,7 +235,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         statements.push(observation.key),
       )
       try {
-        const response = await fetch(`http://127.0.0.1:${sync.port}${path}`, {
+        // From outside the front's address: the front itself gets 404 for these paths.
+        const response = await operatorFetch(`http://127.0.0.1:${sync.port}${path}`, {
           headers: token ? { authorization: `Bearer ${token}` } : {},
         })
         expect(response.status).toBe(status)
@@ -288,8 +291,14 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
         ])
           expect(body).not.toHaveProperty(field)
       }
+      // The front's address is refused before the token is read, the right token too.
+      const fromFront = await fetch(diagnosticsUrl, {
+        headers: { authorization: `Bearer ${operatorToken}` },
+      })
+      expect(fromFront.status).toBe(404)
+      await fromFront.text()
       for (const token of [undefined, 'wrong']) {
-        const response = await fetch(diagnosticsUrl, {
+        const response = await operatorFetch(diagnosticsUrl, {
           headers: token ? { authorization: `Bearer ${token}` } : {},
         })
         expect(response.status).toBe(401)
@@ -299,7 +308,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     } finally {
       commandAge.mockRestore()
     }
-    const version = await fetch(diagnosticsUrl, {
+    const version = await operatorFetch(diagnosticsUrl, {
       headers: { authorization: `Bearer ${operatorToken}` },
     })
     expect(version.status).toBe(200)
@@ -379,7 +388,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     'disabled',
     'removed',
   ] as const)('a heartbeat heals lost role signals before deciding the feed sign-in ended (%s)', async (ending) => {
-    const identity = await openServerIdentity(await writer.workspace(ALPHA), { workspaceId: ALPHA })
+    const identity = await openServerIdentity(await writer.workspace(ALPHA))
     const admin = await (await writer.workspace(ALPHA)).users.earliestAdmin()
     if (!admin) throw new Error('fixture administrator missing')
     const { invitation } = await identity.workspace.memberships.invite({
@@ -689,7 +698,6 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       const store = await writer.workspace(id)
       await store.vault.ready()
       const identity = await openServerIdentity(store, {
-        workspaceId: id,
         readOnly: true,
       })
       cores.set(id, identity.workspace.core)
@@ -709,7 +717,8 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
           if (!core) throw new Error(`unexpected workspace ${id}`)
           expect(deps.recoveryOnly).toBe(true)
           const expected = await (await writer.workspace(id)).users.earliestAdmin()
-          expect((await deps.existingMembers()).map((row) => row.memberId)).toContain(expected?.id)
+          if (!expected) throw new Error(`${id} has no administrator`)
+          expect((await deps.existingMembers()).map((row) => row.memberId)).toContain(expected.id)
           const identity = core.workspace(id, {
             sameDatabase: false,
             rows: deps.memberRows,
@@ -779,7 +788,6 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
 
   test('process close releases the loaded stores', async () => {
     const identity = await openServerIdentity(await writer.workspace(ALPHA), {
-      workspaceId: ALPHA,
       readOnly: true,
     })
     const releaseIdentity = spyOn(identity.workspace, 'release')
@@ -819,7 +827,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
     for (const id of realIds.slice(2)) {
       await writer.provisionWorkspace(id)
       const store = await stores.store(id)
-      const identity = await openServerIdentity(store, { workspaceId: id })
+      const identity = await openServerIdentity(store)
       const adopted = await identity.workspace.memberships.adopt({
         by: 'setup',
         role: 'admin',

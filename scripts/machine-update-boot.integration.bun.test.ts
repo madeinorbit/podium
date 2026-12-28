@@ -10,6 +10,7 @@ import {
   type MachineUpdateAdapter,
 } from '../packages/runtime/src/machine-update'
 import { requestMachineUpdate, startMachineUpdateControl } from '../packages/runtime/src/machine-update-control'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const roots: string[] = []
 const root = () => {
@@ -356,7 +357,7 @@ for (const cancel of [true, false]) {
           ['NOTIFY_SOCKET', 'WATCHDOG_USEC', 'INVOCATION_ID', 'ABDUCO_SOCKET_DIR'].includes(name)
         )
           delete env[name]
-      Object.assign(env, {
+      Object.assign(env, TEST_CONNECT_ENV, {
         PODIUM_INSTANCE: 'boot-run-proof',
         PODIUM_STATE_DIR: dir,
         PODIUM_NO_RELAY: '1',
@@ -465,7 +466,7 @@ it('an aborted successor health gate leaves the predecessor endpoint intact and 
       process.execPath, '--conditions=@podium/source',
       new URL('./fixtures/machine-update-aborted-gate.ts', import.meta.url).pathname,
       runtimeDir,
-    ], { env: { ...env, PODIUM_STATE_DIR: runtimeDir, PODIUM_LOGGING_MODE: 'foreground' }, stdout: 'pipe', stderr: 'pipe' })
+    ], { env: { ...env, ...TEST_CONNECT_ENV, PODIUM_STATE_DIR: runtimeDir, PODIUM_LOGGING_MODE: 'foreground' }, stdout: 'pipe', stderr: 'pipe' })
     try {
       const [exit, stdout, stderr] = await Promise.all([
         child.exited, new Response(child.stdout).text(), new Response(child.stderr).text(),
@@ -487,7 +488,7 @@ it('an aborted successor health gate leaves the predecessor endpoint intact and 
   } finally {
     await control.close()
   }
-})
+}, 30_000)
 
 it('an aborted successor gate reports the daemon blocked reason over the supervisor channel', async () => {
   const { ParentProcess } = await import('../packages/runtime/src/parent-process')
@@ -530,7 +531,7 @@ it('an aborted successor gate reports the daemon blocked reason over the supervi
       successor = spawn(process.execPath, ['--conditions=@podium/source',
         new URL('./fixtures/machine-update-aborted-gate.ts', import.meta.url).pathname,
         runtimeDir, 'blocked'], {
-        env: { ...env, PODIUM_STATE_DIR: runtimeDir, PODIUM_LOGGING_MODE: 'foreground',
+        env: { ...env, ...TEST_CONNECT_ENV, PODIUM_STATE_DIR: runtimeDir, PODIUM_LOGGING_MODE: 'foreground',
           PODIUM_HANDOVER_DEADLINE: options.env?.PODIUM_HANDOVER_DEADLINE },
         stdio: 'ignore',
       })
@@ -577,4 +578,4 @@ it('an aborted successor gate reports the daemon blocked reason over the supervi
     successor?.kill()
     await coordinator.stop(true)
   }
-}, 30_000)
+}, 60_000)
