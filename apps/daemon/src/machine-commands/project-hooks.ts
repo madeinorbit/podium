@@ -26,7 +26,26 @@ function capture() {
       let text = data.toString('utf8', 0, used)
       data.fill(0)
       if (truncated) text = text.slice(0, Math.max(0, text.lastIndexOf('\n') + 1))
-      for (const value of values) text = text.replaceAll(value, '[redacted]')
+      // Mask against the original text so even overlapping values are hidden.
+      // Bound the work for pathological multi-line environments.
+      if (values.length > 512) return '[output withheld]'
+      const hidden = new Uint8Array(text.length)
+      for (const value of values) {
+        let end = 0
+        for (let i = text.indexOf(value); i >= 0; i = text.indexOf(value, i + 1)) {
+          hidden.fill(1, Math.max(i, end), i + value.length)
+          end = i + value.length
+        }
+      }
+      const parts: string[] = []
+      let from = 0
+      for (let i = 0; i < hidden.length; i++) {
+        if (!hidden[i]) continue
+        parts.push(text.slice(from, i), '[redacted]')
+        while (hidden[i + 1]) i++
+        from = i + 1
+      }
+      text = parts.join('') + text.slice(from)
       return text + (truncated ? '\n[output truncated]' : '')
     },
   }

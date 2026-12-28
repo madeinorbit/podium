@@ -162,7 +162,11 @@ export const ProjectHookReport = z.object({
   ran: z.boolean(),
   failed: z.boolean(),
   log: z.string().max(8192),
-  logPath: z.string().max(4096).optional(),
+  logPath: z
+    .string()
+    .max(4096)
+    .regex(/^[^\r\n\0]+$/)
+    .optional(),
 })
 export type ProjectHookReport = z.infer<typeof ProjectHookReport>
 
