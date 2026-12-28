@@ -114,6 +114,9 @@ async function rig(opts: { laptop?: Parameters<typeof inventoryOf>[0]; repo?: bo
   await store.cloudMachines.insert({
     machineId: SANDBOX,
     size: 'medium',
+    purpose: 'sandbox',
+    provider: null,
+    madeForIssueId: null,
     createdByUserId: owner,
     createdAt: new Date().toISOString(),
   })
