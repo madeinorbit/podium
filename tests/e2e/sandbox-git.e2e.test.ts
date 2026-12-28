@@ -278,6 +278,9 @@ describe('git in a cloud sandbox', () => {
     expect(gitConfig(sandbox)).toBe('')
     await srv.registry.sessionStore.cloudMachines.insert({
       machineId: sandbox.id,
+      madeForIssueId: null,
+      purpose: 'sandbox',
+      provider: null,
       size: 'medium',
       createdByUserId: owner,
       createdAt: new Date().toISOString(),

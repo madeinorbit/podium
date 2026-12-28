@@ -190,6 +190,9 @@ describe('with the ledger composed and no registry (an api process, the backgrou
     expect(plain.command.body).not.toHaveProperty('sandbox')
     await store.cloudMachines.insert({
       machineId: HOST,
+      madeForIssueId: null,
+      purpose: 'sandbox',
+      provider: null,
       size: 'medium',
       createdByUserId: asUserId('mem_1AAAAAAAAAAAAAAAAAAAAAAAAAA'),
       createdAt: '2026-12-28T10:00:00.000Z',

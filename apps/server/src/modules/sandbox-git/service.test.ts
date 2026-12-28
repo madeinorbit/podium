@@ -70,6 +70,9 @@ const sandboxOf = async (id: MachineId, owner: UserId) => {
   await machine(id, owner)
   await store.cloudMachines.insert({
     machineId: id,
+    madeForIssueId: null,
+    purpose: 'sandbox',
+    provider: null,
     size: 'medium',
     createdByUserId: owner,
     createdAt: AT,
