@@ -95,8 +95,9 @@ export class Sandbox {
   }
   @lazy get shared() {
     // A task and its only agent are the ordinary, private case.
-    if (this.tasks.length === 1 && this.agents.length === 1)
-      return this.agents[0].issueId !== this.tasks[0].id
+    const [task] = this.tasks
+    const [agent] = this.agents
+    if (this.count === 2 && task && agent) return agent.issueId !== task.id
     return this.count > 1
   }
   agentFor(taskId: string | undefined) {
