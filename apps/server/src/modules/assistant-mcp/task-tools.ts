@@ -1175,7 +1175,7 @@ const stopTask: AssistantTool = {
           id: report.id,
           body: `Stopped by ${ctx.connection.clientName}: ${reason}`,
           // Two calls that both found the task open write one comment.
-          mutationId: `assistant:${ctx.connection.id}:stop:${digestOf(report.id, report.revision, reason).slice(0, 40)}`,
+          mutationId: `assistant:${ctx.connection.id}:stop:${digestOf(report.id, report.revision ?? 0, reason).slice(0, 40)}`,
         })
       }
     }
