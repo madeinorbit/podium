@@ -138,7 +138,8 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
       const cloud = api.cloud as typeof api.cloud & {
         deletePreview?: { query: (input: { machineId: MachineId }) => Promise<DeletePreview> }
       }
-      const result = await cloud.deletePreview?.query({ machineId })
+      if (!cloud?.deletePreview?.query) return null
+      const result = await cloud.deletePreview.query({ machineId })
       if (
         !result ||
         ![result.tasks, result.agents, result.work].every(
@@ -146,7 +147,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
         ) ||
         typeof result.saved !== 'boolean'
       )
-        throw new Error('Save details unavailable')
+        return null
       return result
     },
   }

@@ -70,7 +70,7 @@ export interface SandboxActions {
   power: (action: Power) => Promise<void>
   terminal: () => void
   move: (machine: MachineFacts) => void
-  preview: () => Promise<DeletePreview>
+  preview: () => Promise<DeletePreview | null>
   machines: readonly MachineFacts[]
 }
 
@@ -364,7 +364,7 @@ const DeleteDetails = observer(function DeleteDetails({
         </span>
       ) : !preview ? (
         <p id={warningId} role="alert" className="text-sm font-medium text-destructive">
-          Unpushed work in this sandbox will be lost.
+          Work that is not pushed is lost. Push it first if you need it.
         </p>
       ) : (
         <div className="text-xs">
