@@ -6,9 +6,11 @@
 import {
   CLOUD_MACHINE_SIZES,
   CLOUD_PLACE,
+  type CloudMachineSize,
   type CloudMachineWire,
   CloudPlace,
   type Placement,
+  SANDBOX_COMFORTABLE_AGENTS,
   type SandboxChoice,
 } from '../entities/cloud-machine'
 import type { MachineId } from '../ids/brands'
@@ -98,6 +100,15 @@ export function resolveSandboxChoice(from: {
   readonly member?: SandboxChoice | undefined
 }): SandboxChoice {
   return from.start ?? from.task ?? from.parents ?? from.member ?? 'task'
+}
+
+/**
+ * What a person reads when `agents` agents, the new one counted, are more than a sandbox of `size`
+ * runs well; undefined while there is room.
+ */
+export function sandboxCrowdedText(size: CloudMachineSize, agents: number): string | undefined {
+  if (agents <= SANDBOX_COMFORTABLE_AGENTS[size]) return undefined
+  return `${agents} agents now share a ${size} sandbox, which is slow for more than ${SANDBOX_COMFORTABLE_AGENTS[size]}. Give the next one its own sandbox, or start the task in a larger one`
 }
 
 // ---------------------------------------------------------------------------

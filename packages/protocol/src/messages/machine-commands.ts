@@ -1280,7 +1280,8 @@ export const BRANCH_BUNDLE_FILE = 'bundle'
 /**
  * Why a leg failed, as the daemon names it. `repo-busy` and `git-locked` are POD-8176's;
  * `timed-out` is the handler's own limit; `missing-commit` is a `commit` the source cannot
- * resolve, or a `tip` the import did not make exist.
+ * resolve, or a `tip` the import did not make exist; `missing-base`, a commit the pack leans on
+ * that the importing repository lacks.
  */
 export const BRANCH_TRANSFER_REASONS = [
   'no-common-base',
@@ -1290,6 +1291,7 @@ export const BRANCH_TRANSFER_REASONS = [
   'git-locked',
   'missing-repository',
   'missing-commit',
+  'missing-base',
   'tips-failed',
   'export-failed',
   'import-failed',
@@ -1324,8 +1326,31 @@ export const BranchTransferFacts = z.object({
   retryOf: z.string().min(1).max(600).optional(),
   /** Each leg must reach its machine by then (a person's start); absent: it waits. */
   startByMs: z.number().int().positive().optional(),
+  /**
+   * The source is another member's machine (POD-9345: an agent added to a shared task): the
+   * member whose machine it is. The source's legs run for them, every other leg for `member`.
+   */
+  sourceMember: z.string().min(1).max(256).optional(),
+  member: z.string().min(1).max(256).optional(),
 })
 export type BranchTransferFacts = z.infer<typeof BranchTransferFacts>
+
+/**
+ * AN AGENT'S OWN BRANCH, SAVED AND BROUGHT TO ITS TASK (POD-9345; docs/design/cloud-sandboxes.md
+ * 3.1): what a `branch.export` or `branch.import` of that flow is for, instead of `transfer`.
+ * `base` is the commit the branch was cut from: the export counts the commits after it.
+ */
+export const AgentBranchFacts = z.object({
+  sessionId: z.string().min(1).max(512),
+  base: BranchSha.optional(),
+  /** The agent's checkout: the export counts the files not committed there. */
+  worktreePath: BranchPath.optional(),
+  /** The tip the server has: an export that finds it answers `empty`. */
+  knownTip: BranchSha.optional(),
+  /** The pack holds the whole history: the task's repository lacked the base. */
+  whole: z.literal(true).optional(),
+})
+export type AgentBranchFacts = z.infer<typeof AgentBranchFacts>
 
 export const BranchTipsCommandBody = z.union([
   z.object({
@@ -1354,7 +1379,8 @@ export const BranchExportCommandBody = z.object({
   basis: z.array(BranchSha).max(BRANCH_TIPS_MAX),
   /** The ref names whose tips a round-1 `no-common-base` answers. */
   candidates: z.array(BranchRev).min(1).max(8),
-  transfer: BranchTransferFacts,
+  transfer: BranchTransferFacts.optional(),
+  agentBranch: AgentBranchFacts.optional(),
 })
 export type BranchExportCommandBody = z.infer<typeof BranchExportCommandBody>
 /**
@@ -1365,6 +1391,9 @@ export const BranchExportCommandResult = z.object({
   tip: BranchSha,
   empty: z.boolean(),
   sizeBytes: z.number().int().nonnegative().optional(),
+  /** An agent's own branch: its commits after the base, and the files not committed. */
+  commits: z.number().int().nonnegative().optional(),
+  uncommitted: z.number().int().nonnegative().optional(),
 })
 export type BranchExportCommandResult = z.infer<typeof BranchExportCommandResult>
 export const BranchExportFailure = z.object({
@@ -1378,13 +1407,24 @@ export type BranchExportFailure = z.infer<typeof BranchExportFailure>
 export const BranchImportCommandBody = z.object({
   repoPath: BranchPath,
   tip: BranchSha,
-  transfer: BranchTransferFacts,
+  transfer: BranchTransferFacts.optional(),
+  agentBranch: AgentBranchFacts.optional(),
+  /** Commits the pack leans on: a repository without them fails `missing-base`. */
+  basis: z.array(BranchSha).max(BRANCH_TIPS_MAX).optional(),
+  /**
+   * Put the tip on this branch, too. It is made, or moved when it holds `expected` or a commit the
+   * tip follows from; a branch somebody else changed or checked out is left as it is, and the tip
+   * gets the first free name `<branch>-2`, `-3`, … The result names the branch.
+   */
+  branch: z.object({ name: BranchRev, expected: BranchSha.optional() }).optional(),
 })
 export type BranchImportCommandBody = z.infer<typeof BranchImportCommandBody>
 export const BranchImportCommandResult = z.object({
   tip: BranchSha,
   /** The commit was there already: the file was not read. */
   existed: z.boolean().optional(),
+  /** The branch the tip is on now (`branch` of the body). */
+  branch: BranchRev.optional(),
 })
 export type BranchImportCommandResult = z.infer<typeof BranchImportCommandResult>
 

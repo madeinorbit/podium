@@ -302,7 +302,7 @@ export const PodiumSettings = z.object({
   timeZone: PersonTimeZone.default(''),
   /** The person's memory switch and section budget (POD-7746). */
   memory: MemoryPreferences.default({}),
-  /** The person's cloud sandboxes (POD-9341). */
+  /** The person's cloud sandboxes (POD-9341, POD-9345). */
   sandboxes: SandboxPreferences.default({}),
 })
 export type PodiumSettings = z.infer<typeof PodiumSettings>

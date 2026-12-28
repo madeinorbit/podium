@@ -842,6 +842,7 @@ const DECLARED = defineSchema({
       },
       machineId: { type: 'id', optional: true, source: projection() },
       cloudPlace: { type: 'object', optional: true, source: projection() },
+      subtaskSandbox: { type: 'enum', optional: true, source: projection() },
       ...ISSUE_PAGE_FIELDS,
     },
     relations: {

@@ -58,6 +58,7 @@
 
 import { z } from 'zod'
 import { HarnessAgent } from '../entities/agent'
+import { SANDBOX_CHOICES } from '../entities/cloud-machine'
 import { PerUserSingletonKey } from '../fields/per-user-key'
 import { AccountIdField, CredentialIdField } from '../ids'
 import { asAccountId } from '../ids/brands'
@@ -186,16 +187,20 @@ export const ConcertmasterPreferences = z.object({
 export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
 
 /**
- * A person's cloud sandboxes (POD-9341).
+ * A person's cloud sandboxes.
  *
- * `useMachineGitLogins`: git in the person's own sandboxes may use the git logins of the
+ * `useMachineGitLogins` (POD-9341): git in the person's own sandboxes may use the git logins of the
  * person's own machines, asked of the machine for each address and never stored. Off by default:
  * an agent in a sandbox can read the login it is given, so this is the person's own consent.
+ *
+ * `sandbox` (POD-9345; docs/design/cloud-sandboxes.md 3.1): who shares a sandbox when neither the
+ * start nor the task nor a task above it says so.
  */
 export const SandboxPreferences = z.object({
   useMachineGitLogins: z.boolean().default(false),
   /** A member must opt in before any personal setup file is read. */
   bringAgentSetup: z.boolean().default(false),
+  sandbox: z.enum(SANDBOX_CHOICES).default('task'),
 })
 export type SandboxPreferences = z.infer<typeof SandboxPreferences>
 
@@ -267,7 +272,8 @@ export const PersonalPreferences = PerUserSingletonKey.extend({
   timeZone: PersonTimeZone.default(''),
   /** The person's memory: the on/off switch and the section's budget (POD-7746). */
   memory: MemoryPreferences.default({}),
-  /** The person's cloud sandboxes: whether git there may use their machines' logins (POD-9341). */
+  /** The person's cloud sandboxes: their machines' git logins there (POD-9341), and who shares one
+   *  by default (POD-9345). */
   sandboxes: SandboxPreferences.default({}),
 })
 export type PersonalPreferences = z.infer<typeof PersonalPreferences>

@@ -58,6 +58,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'workspace_id id owner_user_id label state_hash redirect_uri sealed_key_id phase listener_end',
     json: 'returning_json outcome_json',
   },
+  agent_branches: {
+    text: 'workspace_id session_id issue_id machine_id branch repo_path worktree_path base_commit export_command saved_tip saved_basis import_command brought_tip brought_branch brought_machine_id problem told_key',
+  },
   machine_moves: {
     text: 'workspace_id id session_id source_machine_id target_machine_id step outcome reason requested_by accountable_member effect_id source_repo_path target_repo_path target_cwd source_abort target_abort',
   },
@@ -284,7 +287,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     timestamp:
       'due_at closed_at landed_at human_question_asked_at created_at updated_at deleted_at worktree_pending_since',
     json: 'blocked_by cloud_place_json human_question_options human_question_attribution',
-    text: 'id owner_user_id visibility created_by_actor created_by_on_behalf_of repo_path repo_id title description brief stage worktree_path branch parent_branch default_agent default_model default_effort machine_id agent_profile_id linear_id linear_identifier linear_url suggested_stage suggested_reason dependency_note pr_url type assignee parent_id acceptance defer_until closed_reason closed_by_user_id landed_sha superseded_by duplicate_of sort_key human_question human_question_asked_by actor on_behalf_of origin audience coordinator_session_id started_by_session workspace_id',
+    text: 'id owner_user_id visibility created_by_actor created_by_on_behalf_of repo_path repo_id title description brief stage worktree_path branch parent_branch default_agent default_model default_effort machine_id subtask_sandbox agent_profile_id linear_id linear_identifier linear_url suggested_stage suggested_reason dependency_note pr_url type assignee parent_id acceptance defer_until closed_reason closed_by_user_id landed_sha superseded_by duplicate_of sort_key human_question human_question_asked_by actor on_behalf_of origin audience coordinator_session_id started_by_session workspace_id',
   },
   labels: {
     timestamp: 'created_at',

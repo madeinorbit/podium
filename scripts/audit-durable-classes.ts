@@ -278,6 +278,13 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'automation_runs', kind: 'drizzle-table', row: 'automations-and-runs' },
   { store: 'effects', kind: 'drizzle-table', row: 'effect-records' },
   {
+    store: 'agent_branches',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A SERVER-OWNED PROCESS RECORD of the branch of one agent that works in its own checkout (POD-9345): where the checkout is, which command holds the save of its commits, and what the repository of its task has. Written only by the start of its session and the end handlers of its machine commands. No client reads it: the person reads the comment on the task, the spawning agent its mail.',
+  },
+  {
     store: 'machine_moves',
     kind: 'drizzle-table',
     row: null,

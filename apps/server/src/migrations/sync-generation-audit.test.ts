@@ -73,6 +73,10 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261228213140_agent-branches':
+    'creates agent_branches, which no record reads, and adds nullable issues.subtask_sandbox without ' +
+    'a backfill (POD-9345): the issue projection shows subtaskSandbox only when it is set ' +
+    '(issue-storage.ts), so no existing record changes',
   '20261228180747_cloud-sandboxes':
     'adds nullable cloud_machines.made_for_issue_id and provider, purpose with its default, and nullable ' +
     'issues.cloud_place_json, all without a backfill (POD-9344): the issue projection shows ' +

@@ -855,6 +855,15 @@ const remainingGroup: Group = {
   ws: remaining.WS,
   seed: async (store, tag) => {
     await remaining.seed(store, tag)
+    await store.agentBranches.insert(
+      {
+        sessionId: MOVE_SESSION,
+        issueId: asIssueId('iss_isolation'),
+        machineId: remaining.COMMAND_MACHINE,
+        branch: `issue/1-x--${tag}`,
+      },
+      remaining.SEEN,
+    )
     await store.machineMoves.insertOrOpen({
       id: MOVE_ID,
       sessionId: MOVE_SESSION,
@@ -872,6 +881,19 @@ const remainingGroup: Group = {
     await store.updateRecovery.write(() => updateCheckpoint(tag === 'a' ? 1 : 2))
   },
   exercises: {
+    agentBranches: {
+      read: async ({ store }) => ({
+        one: await store.agentBranches.get(MOVE_SESSION),
+        issue: await store.agentBranches.ofIssue(asIssueId('iss_isolation')),
+        machine: await store.agentBranches.onMachine(remaining.COMMAND_MACHINE),
+      }),
+      write: async ({ store }) => {
+        const own = await store.agentBranches.get(MOVE_SESSION)
+        if (!own) throw new Error('the isolation branch is missing')
+        await store.agentBranches.write(own, { savedTip: 'isolated' }, remaining.SEEN + 1)
+        await store.agentBranches.delete(MOVE_SESSION)
+      },
+    },
     machineMoves: {
       read: async ({ store }) => ({
         one: await store.machineMoves.get(MOVE_ID),
