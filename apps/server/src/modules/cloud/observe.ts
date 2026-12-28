@@ -217,6 +217,7 @@ export async function revokeDeleted(store: SessionStore, machineId: MachineId): 
   )
   // Nothing more is brought to it, and a start that waited for a login there fails (POD-9336).
   await forgetSandboxLogins(store, machineId)
+  await store.settings.forgetProjects(machineId)
   await failLoginWaits(store, await loginWaitsOn(store, machineId), 'the sandbox is gone')
   if (outcome === 'revoked') log.info('cloud machine deleted and revoked', { machineId })
 }

@@ -2,7 +2,7 @@
  * Progress belongs to the waiting session, results to the project's task log.
  * A command contains no environment. Its open id authorizes a live material request. */
 import { createHash } from 'node:crypto'
-import { asSessionId, type MachineId, type UserId } from '@podium/model'
+import type { MachineId, UserId } from '@podium/model'
 import { ProjectHookBody, ProjectHookReport } from '@podium/protocol/daemon'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
@@ -47,7 +47,7 @@ export async function setupHoldOf(
   const repo = await sandboxProject(store, machineId, cwd)
   if (!repo || (await store.settings.projectReceipt(machineId, repo.repoId))) return
   const id = 'project-setup:' + projectId(machineId, repo.repoId)
-  const sessionId = asSessionId(row.id)
+  const sessionId = row.id
   try {
     const { command } = await createMachineCommand(store, {
       id,
@@ -61,7 +61,8 @@ export async function setupHoldOf(
   } catch (error) {
     if (!(error instanceof MachineCommandRefusedError)) throw error
   }
-  await store.settings.saveProjectReceipt(machineId, repo.repoId, {
+  await store.settings.saveProjectReceipt(machineId, {
+    ...repo,
     sessionId,
     setup: failed('Podium could not schedule the setup script.'),
   })
@@ -74,12 +75,9 @@ export async function orderProjectResumes(
   owner: UserId,
   generation: number,
 ) {
-  const seen = new Set<string>()
-  for (const { repoId, path } of await store.repos.listRepos(machineId)) {
-    if (!repoId || seen.has(repoId)) continue
-    seen.add(repoId)
-    const receipt = await store.settings.projectReceipt(machineId, repoId)
-    if (!receipt) continue
+  const roots = await store.repos.listRepos(machineId)
+  for (const { repoId, path, sessionId } of await store.settings.projectReceipts(machineId)) {
+    if (!roots.some((root) => root.repoId === repoId && root.path === path)) continue
     const id = 'project-resume:' + generation + ':' + projectId(machineId, repoId)
     await createMachineCommand(
       store,
@@ -89,7 +87,7 @@ export async function orderProjectResumes(
         machineId,
         partition: id,
         onBehalfOf: owner,
-        body: { repoId, path, sessionId: receipt.sessionId },
+        body: { repoId, path, sessionId },
       },
       { afterSleep: true },
     )
@@ -106,7 +104,7 @@ onCommandEnded(RESUME, async (command, { store }) => {
     const { repoId } = ProjectHookBody.parse(command.body)
     const receipt = await store.settings.projectReceipt(command.machineId, repoId)
     if (receipt)
-      await store.settings.saveProjectReceipt(command.machineId, repoId, {
+      await store.settings.saveProjectReceipt(command.machineId, {
         ...receipt,
         resume: report(command),
       })
@@ -116,8 +114,8 @@ onCommandEnded(RESUME, async (command, { store }) => {
 
 onCommandEnded(SETUP, async (command, { store, ledger }) => {
   const { machineId, id } = command
-  const { repoId, sessionId } = ProjectHookBody.parse(command.body)
-  await store.settings.saveProjectReceipt(machineId, repoId, { sessionId, setup: report(command) })
+  const body = ProjectHookBody.parse(command.body)
+  await store.settings.saveProjectReceipt(machineId, { ...body, setup: report(command) })
   const rows = await startsWaitingOn(store, machineId, id)
   if (!rows.length) return
   const now = new Date(command.endedAt ?? Date.now()).toISOString()

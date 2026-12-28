@@ -27,8 +27,9 @@ import { releaseLoginWaits } from '../sessions/login-start'
 import { envelope } from '../sync-write/outbox-test-support'
 import { observeCloudMachine } from './observe'
 import { SANDBOX_NO_PARENT, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
+import { orderSleep, prepareId } from './prepare-sleep'
 import { projectEnvironment, projectLog, setupNotice } from './project-environment'
-import { orderProjectResumes, setupHoldOf } from './project-hooks'
+import { setupHoldOf } from './project-hooks'
 
 const AT = '2026-12-28T10:00:00.000Z'
 const ORIGIN = 'https://git.example.com/team/shared.git'
@@ -190,12 +191,19 @@ describe('a start in the cloud', () => {
     expect(await projectLog(store, bob, sessionId)).toBeNull()
     expect(await setupNotice(store, machineId, row.cwd)).toBe('Setup failed. See /logs/setup.log.')
     if (!held) throw new Error('missing login wait')
-    await releaseLoginWaits(store, machineId, [held])
-    expect(await store.machineCommands.openOfKind(machineId, 'session.run')).toHaveLength(1)
-    await store.transact(async () => {
-      await orderProjectResumes(store, machineId, alice, 2)
-      await orderProjectResumes(store, machineId, alice, 2)
+    const generation = await store.transact(async () => {
+      const current = await store.cloudMachines.get(machineId)
+      if (!current) throw new Error('missing sandbox')
+      const generation = await store.cloudMachines.setDesired(
+        machineId,
+        'asleep',
+        current.generation,
+      )
+      if (!generation) throw new Error('sleep refused')
+      await orderSleep(store, machineId, generation, undefined, Date.now())
+      return generation
     })
+    expect((await store.cloudMachines.get(machineId))?.powerDesired).toBe('asleep')
     const [resume, ...others] = await store.machineCommands.openOfKind(
       machineId,
       'cloud.projectResume',
@@ -204,6 +212,17 @@ describe('a start in the cloud', () => {
     if (!resume) throw new Error('missing resume')
     expect(JSON.parse(resume.bodyJson)).toEqual({ path, repoId, sessionId })
     expect(resume.bodyJson).not.toContain('personal')
+    await endCommandAsMachine(store, prepareId(machineId, generation), {
+      state: 'skipped',
+      reason: 'busy',
+    })
+    expect(await store.machineCommands.openOfKind(machineId, 'cloud.projectResume')).toHaveLength(0)
+    expect(await projectLog(store, alice, sessionId)).toMatchObject({
+      setup: report,
+      resume: undefined,
+    })
+    await releaseLoginWaits(store, machineId, [held])
+    expect(await store.machineCommands.openOfKind(machineId, 'session.run')).toHaveLength(1)
   })
 
   it('makes one sandbox for the task, and the next agent on it waits for the same worktree', async () => {

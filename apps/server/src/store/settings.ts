@@ -249,7 +249,11 @@ export type InstancePreferencesFeedCapture = (
   next?: PodiumSettings,
 ) => Promise<void>
 
+const projectPrefix = (machineId: MachineId) => 'project_setup:' + JSON.stringify(machineId)
+
 export type ProjectReceipt = {
+  repoId: string
+  path: string
   sessionId: string
   setup: import('@podium/protocol/daemon').ProjectHookReport
   resume?: import('@podium/protocol/daemon').ProjectHookReport
@@ -439,16 +443,31 @@ export class SettingsRepository {
   /** Receipt outlives command retention, so a later agent never runs setup twice. */
   async projectReceipt(machineId: MachineId, repoId: string): Promise<ProjectReceipt | undefined> {
     const row = await workspaceValue(this.db).get({
-      key: 'project_setup:' + JSON.stringify([machineId, repoId]),
+      key: projectPrefix(machineId) + ':' + repoId,
     })
     return row && JSON.parse(row.value)
   }
 
-  async saveProjectReceipt(machineId: MachineId, repoId: string, receipt: ProjectReceipt) {
-    await this.writeMeta(
-      'project_setup:' + JSON.stringify([machineId, repoId]),
-      JSON.stringify(receipt),
-    )
+  async saveProjectReceipt(machineId: MachineId, receipt: ProjectReceipt) {
+    await this.writeMeta(projectPrefix(machineId) + ':' + receipt.repoId, JSON.stringify(receipt))
+  }
+
+  private projectRows(machineId: MachineId) {
+    const prefix = projectPrefix(machineId)
+    return workspaceValuesBetween(this.db).all({ first: prefix + ':', end: prefix + ';' })
+  }
+
+  async projectReceipts(machineId: MachineId): Promise<ProjectReceipt[]> {
+    return (await this.projectRows(machineId)).map(({ value }) => JSON.parse(value))
+  }
+
+  async forgetProjects(machineId: MachineId) {
+    for (const { key } of await this.projectRows(machineId)) {
+      await this.committedRows.write(
+        async () => await deleteWorkspaceValue(this.db).all({ key }),
+        'delete',
+      )
+    }
   }
 
   async sandboxSetup(user: UserId): Promise<SandboxSetupRef> {
