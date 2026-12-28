@@ -621,8 +621,8 @@ async function fileByInstructions(
  * START THE TASK'S AGENT, ONCE. The start is the `issue.begin` record every start makes; its id
  * and its session's come from the task and the attempt, so any process that retries writes the
  * same record. A task that has its working copy or a session is started. An attempt that ended
- * without either (no machine came back in time) makes room for the next one, and each attempt
- * takes one unit of the task's daily spawn budget, as an agent's own spawn does.
+ * without either (no machine came back in time) makes room for the next one. Starts are not
+ * limited: an assistant is another way to use Podium, and the app's own Start has no limit.
  */
 async function ensureStarted(ctx: AssistantToolContext, taskId: string): Promise<void> {
   const task = await taskNow(ctx, taskId)
@@ -637,12 +637,6 @@ async function ensureStarted(ctx: AssistantToolContext, taskId: string): Promise
     const before = await ctx.services.effects.get(`eff_${record}`)
     if (before?.status === 'pending' || before?.status === 'running') return
     if (before) continue
-    const budget = await ctx.services.messages.takeSpawnBudget(task.id)
-    if (!budget.ok) {
-      throw new ToolRefusal(
-        `${task.displayRef} is filed, but its agent was started ${budget.count} times today and did not stay; try again tomorrow, or let the person start it in Podium: ${issueUrl(ctx, task.displayRef)}`,
-      )
-    }
     try {
       await command(ctx, 'start', {
         id: task.id,
