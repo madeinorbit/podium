@@ -100,12 +100,21 @@ export function parseCodexAuthContents(
 
 /** Decode a JWT's `exp` (seconds) without verifying — only the clock is needed. */
 export function codexAccessTokenExpiryMs(token: string): number | undefined {
+  return tokenClockMs(token, 'exp')
+}
+
+/** When the token was issued (`iat`), read the same way. */
+export function codexAccessTokenIssuedMs(token: string): number | undefined {
+  return tokenClockMs(token, 'iat')
+}
+
+function tokenClockMs(token: string, claim: 'exp' | 'iat'): number | undefined {
   const part = token.split('.')[1]
   if (!part) return undefined
   try {
     const json = Buffer.from(part, 'base64url').toString('utf8')
-    const exp = (JSON.parse(json) as { exp?: number }).exp
-    return typeof exp === 'number' ? exp * 1000 : undefined
+    const at = (JSON.parse(json) as { exp?: number; iat?: number })[claim]
+    return typeof at === 'number' ? at * 1000 : undefined
   } catch {
     return undefined
   }

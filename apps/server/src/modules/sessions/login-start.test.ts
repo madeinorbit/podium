@@ -249,6 +249,18 @@ describe('a start in a sandbox', () => {
     )
   })
 
+  it('a sandbox that still says it is signed out some minutes after a copy gets another one', async () => {
+    const r = await rig()
+    await r.put(LAPTOP, '.codex/auth.json', codexLogin(END))
+    await r.start()
+    await r.bring('codex', () => Date.now() - 10 * 60_000)
+    const id = await r.start()
+    expect((await rowOf(r.store, id)).startWaitsOn).toBe(loginWaitId('copy', SANDBOX, 'codex'))
+    await r.bring()
+    expect(r.asked.filter((ask) => ask.startsWith('login.sandbox-install'))).toHaveLength(2)
+    expect(await runOf(r.store, id)).toBeDefined()
+  })
+
   it('asks for the login when its clone ended, and not before', async () => {
     const r = await rig({ repo: false })
     await r.store.settings.applyPreferencePatch(

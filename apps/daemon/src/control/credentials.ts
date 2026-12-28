@@ -6,6 +6,7 @@
  * here; kinds flow as values. The login file is in the query's answer or request only: never
  * logged, never written anywhere but the harness's own login file.
  */
+import { PROBEABLE_AGENTS, probeAgentModels, withHarnessHome } from '@podium/harness'
 import type { CredentialHandlerPorts } from '@podium/harness/inventory'
 import {
   exportSandboxSetup,
@@ -16,7 +17,12 @@ import {
   installSandboxSetup,
 } from '@podium/harness/inventory'
 import { HomeHarness, MACHINE_QUERY_KINDS } from '@podium/protocol'
-import { resolveManagementAccount, resolveManagementCredentialHome } from '../harness-management.js'
+import {
+  managementContextFor,
+  ownLoginContextFor,
+  resolveManagementAccount,
+  resolveManagementCredentialHome,
+} from '../harness-management.js'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import type { DaemonContext } from './context'
 import { reportInventory } from './inventory'
@@ -51,7 +57,31 @@ export function credentialPorts(ctx: DaemonContext): CredentialHandlerPorts {
       return (await resolveManagementAccount(ctx))?.ownLoginHomes?.[parsed.data]
     },
     homeLoginDir: (homeId) => ctx.homes?.get(homeId)?.dir,
+    renewLogin: async (harness, homeId) => await renewLoginByListing(ctx, harness, homeId),
   }
+}
+
+/**
+ * THE HARNESS RENEWS ITS OWN LOGIN (POD-9360): its model listing refreshes a login that is about
+ * to end, writes it to the person's own file and takes the harness's own lock, exactly as the
+ * daily listing does (`codexModelProbeContainment`, `grokModelProbeContainment`). A harness that
+ * is not listed through its program (Claude Code) does nothing here.
+ */
+async function renewLoginByListing(
+  ctx: DaemonContext,
+  harness: string,
+  homeId: string | undefined,
+): Promise<void> {
+  const kind = PROBEABLE_AGENTS.find((probeable) => probeable === harness)
+  const account = kind && (await resolveManagementAccount(ctx))
+  if (!kind || !account) return
+  let context = ownLoginContextFor(account, kind)
+  if (homeId !== undefined) {
+    const home = ctx.homes?.get(homeId)
+    const podium = managementContextFor(account, kind, 'podium')
+    context = home && podium ? withHarnessHome(podium, { id: homeId, dir: home.dir }) : undefined
+  }
+  if (context) await probeAgentModels(kind, { contexts: { [kind]: context } })
 }
 
 const NO_PORTS = 'This daemon cannot reach its logins.'

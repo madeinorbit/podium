@@ -100,6 +100,10 @@ const GROK_COPY_FIELDS = [
  * A GROK LOGIN FOR A SANDBOX (POD-9336): the newest session's key, without its refresh token.
  * Grok renews by OIDC refresh and writes the answer back; xAI does not say whether the old
  * refresh token still works, so it is treated as one that does not.
+ *
+ * Measured with Grok 1.0.100 against a local server (POD-9360): it is signed in from such a copy
+ * and sends the key. It needs `auth_mode`, `create_time` and `user_id` besides the key and its
+ * end, and calls a copy whose `expires_at` has passed "not authenticated". No id token is involved.
  */
 export const grokSandboxCopy: SandboxCopyDeclaration = {
   kind: 'grok',

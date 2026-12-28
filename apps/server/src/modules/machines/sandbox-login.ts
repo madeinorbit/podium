@@ -123,6 +123,9 @@ export const copyIsGood = (held: SandboxLoginPayload | undefined, now: number): 
   held?.copiedAt !== undefined &&
   (held.expiresAt === undefined || held.expiresAt > now + SANDBOX_LOGIN_MIN_LEFT_MS)
 
+/** How long after a copy the sandbox's own report of its logins may still be the one before. */
+export const COPY_REPORTED_MS = 2 * 60_000
+
 export async function sandboxLoginState(
   store: SessionStore,
   ask: SandboxLoginAsk,
@@ -143,14 +146,20 @@ export async function sandboxLoginState(
   }
 
   // What the sandbox holds now: a copy, or a sign-in somebody made in it.
-  const held = await heldLogin(store, machineId, harness)
-  if (held?.copiedAt !== undefined) {
-    if (wanted !== undefined && held.fingerprint !== wanted) return otherAccount
-    return copyIsGood(held, now) ? READY : { kind: 'copy', payload: held }
-  }
   const login = (await store.machines.getMachine(machineId))?.inventory?.agents.find(
     (agent) => agent.kind === harness,
   )?.login
+  const held = await heldLogin(store, machineId, harness)
+  if (held?.copiedAt !== undefined) {
+    if (wanted !== undefined && held.fingerprint !== wanted) return otherAccount
+    // The sandbox itself says that it is not signed in: somebody signed out there, or the harness
+    // cannot use that copy (POD-9360). A report from before the copy is given time to follow it.
+    const { copiedAt, expiresAt: _ended, ...account } = held
+    if (login?.state === 'out' && copiedAt < now - COPY_REPORTED_MS) {
+      return { kind: 'copy', payload: account }
+    }
+    return copyIsGood(held, now) ? READY : { kind: 'copy', payload: held }
+  }
   if (login?.state === 'in') {
     if (wanted === undefined || login.identity?.fingerprint === wanted) return READY
     return otherAccount

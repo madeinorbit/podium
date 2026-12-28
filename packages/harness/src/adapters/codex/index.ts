@@ -29,7 +29,7 @@ import { codexContext } from './context.js'
 import { codexInvocationPublisher } from './context-invocation.js'
 import { codexConversationFile } from './conversation-file.js'
 import { CodexCredentialAbsenceGrace } from './credential-absence-grace.js'
-import { codexCredentials, codexSandboxCopy } from './credentials.js'
+import { codexCredentials, codexSandboxCopyEnd } from './credentials.js'
 import { codexDescriptor } from './descriptor.js'
 import { createCodexConversationProvider } from './discovery.js'
 import { codexInstall, codexManagedInstall } from './install.js'
@@ -423,10 +423,8 @@ export const codexManifest: AgentManifest = {
       }
       const tokens = file.tokens
       // A sandbox's copy has no refresh token on purpose (POD-9336): it is a login until its
-      // access token ends.
-      const copyEnd = codexSandboxCopy.isCopy(contents)
-        ? codexSandboxCopy.project(contents)?.expiresAt
-        : undefined
+      // access token ends, and only in the shape Codex sends (POD-9360).
+      const copyEnd = codexSandboxCopyEnd(contents)
       const liveCopy = copyEnd !== undefined && copyEnd > Date.now()
       if (!tokens?.access_token || (!tokens.refresh_token && !liveCopy)) {
         return codexCredentialAbsenceGrace.present(path, { state: 'out' })

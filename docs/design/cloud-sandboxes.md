@@ -230,7 +230,7 @@ something that can be spent.
 | Harness | Signed in by | Refresh token | Way in a sandbox | Also, per session from the vault |
 | --- | --- | --- | --- | --- |
 | Claude Code | `~/.claude/.credentials.json` (macOS: Keychain), account in `.claude.json` | works once ("the exchange replaces it", Claude Code environment variables) | `access-token`, about 8 hours | Claude token (one year), API key |
-| Codex | `~/.codex/auth.json` | works once (`refresh_token_reused`; OpenAI: "Do not share the same file across concurrent jobs or multiple machines") | `access-token`, until the token's own end, in the mode `chatgptAuthTokens`, which Codex neither renews nor withdraws at logout | ChatGPT plan (a login of Podium's own), API key |
+| Codex | `~/.codex/auth.json` | works once (`refresh_token_reused`; OpenAI: "Do not share the same file across concurrent jobs or multiple machines") | `access-token`, until the token's own end, in the mode `chatgptAuthTokens`, which Codex neither renews nor withdraws at logout, with `last_refresh`, without which it sends no login | ChatGPT plan (a login of Podium's own), API key |
 | Grok | `~/.grok/auth.json` | renewed by OIDC; xAI does not say whether the old one survives, so it counts as working once | `access-token`, about 6 hours | none today |
 | OpenCode | `~/.local/share/opencode/auth.json`, one entry per provider | API keys and OAuth logins side by side | `keys`; it also runs with no login | API keys |
 | Pi | `~/.pi/agent/auth.json`, one entry per provider | API keys and OAuth logins side by side | `keys`, except a key that is a command | API keys |
@@ -246,8 +246,13 @@ Measured on 2026-12-28 with made-up tokens in empty folders against a local serv
 2.1.358 works from such a copy, asks for no new token even when its token has ended, and after a
 401 reads the newer file in the same process. Codex 0.180.0 calls such a copy signed in, asks for
 no new token, and withdraws nothing at `codex logout`; with the same file in its ordinary mode it
-did. That a running Codex reads the newer file after a 401 is from its source, not measured. Grok
-was not measured.
+did. That a running Codex reads the newer file after a 401 is from its source, not measured.
+
+The first real Codex start failed all the same (POD-9360): "signed in" is not "sends the login".
+Without `last_refresh` in the file Codex sends requests with no token, gets a 401 and quits within
+seconds. With the field it works, also with an `id_token` that ended days ago, which is the usual
+case. Grok 1.0.100 sends its key from a copy; besides the key and its end it needs `auth_mode`,
+`create_time` and `user_id`. Measure a copy by what reaches the server.
 
 **Which login a session uses**, first answer wins: the credential it names; the member's default
 for the harness; a login the sandbox holds already; the member's one subscription in the vault; a
@@ -264,9 +269,16 @@ sentence. The synced session says `startWait: 'signing-in'` or `'sign-in'`.
 brings the newer one, which the harness reads from its file. It parks while the sandbox sleeps or
 nobody uses the harness there, and is looked at again on connect; a session that wakes with an
 ended token waits for the next one. The limit of `access-token`: the person's machine must be
-connected, and its own harness must have renewed the token. Podium never renews it, because that
-would spend the refresh token behind the harness's back. Who needs agents to run for days without
+connected, and its own harness must renew the token. Podium never renews it, because that
+would spend the refresh token behind the harness's back. When the token is about to end, the
+machine lets the installed harness list its models once: Codex and Grok renew their login there,
+in the person's own file and under their own lock. Where that brings nothing newer (Claude Code
+has no such command), the start says to use the harness there once. A sandbox that reports itself
+signed out some minutes after a copy gets another one. Who needs agents to run for days without
 a machine of their own adds a Claude token or a ChatGPT plan to the vault.
+
+**A start that fails.** An agent that ends with an error of its own within 30 seconds of its start
+is a failed start, and the last error its terminal showed is the reason the session gives.
 
 **Consent.** Picking "Cloud" is it (section 9): only to a sandbox of the same member, only by the
 table. A login the member turned off for their machines is not taken unless named. The picker's
