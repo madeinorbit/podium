@@ -35,7 +35,8 @@ try {
   }
   const tap = (name: string | RegExp) =>
     page.getByRole('button', { name, exact: typeof name === 'string' }).click({ timeout: 3000 })
-  for (const scene of ['start', 'helper', 'child']) {
+  const queue = process.argv.includes('--queue')
+  for (const scene of queue ? [] : ['start', 'helper', 'child']) {
     await show(scene)
     if (scene === 'start') {
       await capture('start')
@@ -54,7 +55,7 @@ try {
       }
     }
   }
-  for (const scene of [
+  const steps = [
     'provisioning',
     'connecting',
     'cloning',
@@ -65,8 +66,19 @@ try {
     'asleep',
     'waking',
     'failed',
-  ]) {
+  ]
+  for (const scene of queue ? ['queued'] : steps) {
     await show(scene)
+    if (scene === 'queued') {
+      await page.getByText('Waiting for a free sandbox (2 of 2 awake)').waitFor()
+      await capture('queued')
+      await tap('Put one to sleep')
+      await page.getByRole('button', { name: 'PDF layout · Idle' }).waitFor()
+      await capture('free-place')
+      await tap('Login page · Working')
+      await page.getByText(/Sleep pauses/).waitFor()
+      continue
+    }
     await capture(scene)
     if (['running', 'asleep', 'failed'].includes(scene)) {
       await tap(/^Cloud ·/)
