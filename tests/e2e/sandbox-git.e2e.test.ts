@@ -267,10 +267,9 @@ afterAll(async () => {
 })
 
 const allow = async (on: boolean) =>
-  await srv.registry.sessionStore.settings.userPreferences.set(
+  await srv.registry.sessionStore.settings.applyPreferencePatch(
     owner,
-    'sandboxes.useMachineGitLogins',
-    on,
+    { 'sandboxes.useMachineGitLogins': on },
     new Date().toISOString(),
   )
 
