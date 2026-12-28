@@ -817,6 +817,8 @@ export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
   'members.access-follow-up': "follows a change of a member's access, made on the new home",
   'notify.attention-push': 'a notice at the moment of an event; old events are not notified again',
   'notify.email': 'a notice at the moment of an event; old events are not notified again',
+  'cloud.agent-branch-told':
+    "tells about an agent's own branch (POD-9345); the branch and its save travel, and its next step tells again",
   // Nothing in a package for them to do.
   'secrets.seal': 'the exporter refuses a secret in plain text, so an import has none to seal',
   'vault.rewrap': "the importer wraps the vault key with this server's current key itself",
