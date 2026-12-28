@@ -335,6 +335,13 @@ export type SandboxSetupBundle = z.infer<typeof SetupBundle>
  *   person's own cloud sandbox, under the same rules, with a copy that holds no refresh token.
  */
 export const MACHINE_QUERY_KINDS = {
+  cloudSleepCheck: machineQueryKind({
+    kind: 'cloud.sleepCheck',
+    request: z.object({}),
+    answer: z.object({ working: z.boolean(), terminalOpen: z.boolean() }),
+    timeoutMs: 10_000,
+    askedBy: ['member', 'server'],
+  }),
   loginExport: machineQueryKind({
     kind: 'login.export',
     request: LoginExportRequest,

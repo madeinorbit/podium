@@ -111,7 +111,7 @@ describe('a cloud machine row', () => {
       observedAt: AT,
       failureCode: null,
       failureReason: null,
-      sleepAfterMinutes: 30,
+      sleepAfterMinutes: 10,
       createdByUserId: ALICE,
       createdAt: AT,
     })

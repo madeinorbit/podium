@@ -468,6 +468,7 @@ export const SUPPORT_COMMAND_RULES: ReadonlyMap<string, SupportRule> = new Map<s
 export const SUPPORT_MACHINE_COMMAND_RULES: Readonly<Record<MachineCommandKind, SupportRule>> = {
   'test.probe': 'deny',
   'session.interrupt': 'deny',
+  'cloud.prepareSleep': 'deny',
   'session.park': 'deny',
   'session.run': 'deny',
   'worktree.free': 'deny',

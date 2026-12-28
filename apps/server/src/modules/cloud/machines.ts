@@ -26,9 +26,11 @@ import { randomUUID } from 'node:crypto'
 import {
   asMachineId,
   CLOUD_MACHINE_SIZES,
+  CLOUD_SLEEP_SETTING,
   type CloudMachinePowerDesired,
   type CloudMachinePurpose,
   type CloudMachineSize,
+  CloudSleepAfterMinutes,
   type IssueId,
   type MachineId,
   SANDBOX_IMAGE_HARNESSES,
@@ -37,6 +39,8 @@ import {
 } from '@podium/model'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
 import type { SessionStore } from '../../store'
+import { nudgeMachine } from '../machine-nudges'
+import { defineMachineSetting, MACHINE_SETTINGS_NUDGE } from '../machine-settings'
 import { type MachineLimit, requireMachineRoom } from '../machines/machine-limit'
 import { setupSandboxCreated } from '../machines/sandbox-setup'
 import {
@@ -102,6 +106,21 @@ const JOB_OF: Record<CloudMachinePowerDesired, CloudLifecycleKind> = {
   asleep: 'sleep',
   deleted: 'delete',
 }
+
+export const cloudSleepSetting = defineMachineSetting({
+  key: CLOUD_SLEEP_SETTING,
+  scope: 'machine',
+  schema: CloudSleepAfterMinutes,
+  read: async (store, id) => {
+    const machineId = asMachineId(id)
+    const row = await store.cloudMachines.get(machineId)
+    if (!row || row.powerDesired === 'deleted') return undefined
+    return {
+      value: row.sleepAfterMinutes,
+      revision: await store.settings.cloudSleepRevision(machineId),
+    }
+  },
+})
 
 export class CloudMachineService {
   constructor(private readonly deps: CloudMachineServiceDeps) {}
@@ -219,6 +238,23 @@ export class CloudMachineService {
     })
     await scheduleCloudMachineJob(store, 'create', machineId, 1)
     await scheduleCloudReconcile(store)
+  }
+
+  async setSleepAfter(machineId: MachineId, sleepAfterMinutes: number) {
+    const { store } = this.deps
+    const row = await store.cloudMachines.get(machineId)
+    if (!row) throw new CloudMachineRefusal('target-not-found', CLOUD_MACHINE_UNKNOWN)
+    if (row.powerDesired === 'deleted')
+      throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_DELETED)
+    if (row.sleepAfterMinutes !== sleepAfterMinutes) {
+      await store.cloudMachines.setSleepAfter(
+        machineId,
+        CloudSleepAfterMinutes.parse(sleepAfterMinutes),
+      )
+      await store.settings.advanceCloudSleepRevision(machineId)
+      await nudgeMachine(store, machineId, MACHINE_SETTINGS_NUDGE)
+    }
+    return { machineId, sleepAfterMinutes }
   }
 
   /**

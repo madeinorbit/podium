@@ -623,6 +623,18 @@ export class SettingsRepository {
     return Number.isInteger(stored) && stored >= 1 ? stored : 1
   }
 
+  /** Like hibernationRevision, per machine. Independent of a provider operation's generation. */
+  async cloudSleepRevision(machineId: MachineId): Promise<number> {
+    const row = await workspaceValue(this.db).get({ key: `cloud_sleep_revision:${machineId}` })
+    return Number(row?.value ?? 1)
+  }
+
+  async advanceCloudSleepRevision(machineId: MachineId): Promise<number> {
+    const revision = (await this.cloudSleepRevision(machineId)) + 1
+    await this.writeMeta(`cloud_sleep_revision:${machineId}`, String(revision))
+    return revision
+  }
+
   /**
    * The one workspace key write, shared by {@link setSettings},
    * {@link setModelCatalog} and the receipts.

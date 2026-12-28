@@ -62,6 +62,10 @@ export const SANDBOX_IMAGE_HARNESSES = [
   'antigravity',
 ] as const satisfies readonly HarnessAgent[]
 
+export const DEFAULT_CLOUD_SLEEP_AFTER_MINUTES = 10
+export const CLOUD_SLEEP_SETTING = 'cloud.sleepAfterMinutes'
+export const CloudSleepAfterMinutes = z.union([z.literal(0), z.number().int().min(5).max(240)])
+
 /** A machine of the workspace, or the cloud. */
 export const PlacementField = z.union([z.literal(CLOUD_PLACE), MachineIdField])
 export type Placement = z.infer<typeof PlacementField>
@@ -104,7 +108,7 @@ export const CloudMachineWire = z.object({
   failureCode: z.string().nullable(),
   /** The sentence a person reads. */
   failureReason: z.string().nullable(),
-  /** 0: never. */
+  /** 0 keeps the sandbox awake while in use by an open task. */
   sleepAfterMinutes: z.number().int().nonnegative(),
   createdByUserId: UserIdField,
   createdAt: z.string(),

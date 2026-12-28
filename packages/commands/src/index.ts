@@ -68,6 +68,7 @@ export {
   cloudDeleteContract,
   cloudMachineIdInput,
   cloudRuntimeSizeInput,
+  cloudSetSleepAfterContract,
   cloudSleepContract,
   cloudWakeContract,
 } from './cloud/contracts'

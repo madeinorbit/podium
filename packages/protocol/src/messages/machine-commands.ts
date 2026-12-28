@@ -94,6 +94,7 @@ export const CAP_MACHINE_COMMANDS_V1 = 'machine.commands.v1' as const
 export const MACHINE_COMMAND_KINDS = [
   'test.probe',
   'session.interrupt',
+  'cloud.prepareSleep',
   'session.park',
   'session.run',
   'worktree.free',
@@ -147,6 +148,12 @@ export const MACHINE_COMMAND_KINDS = [
   'issue.pr',
   'issue.merge',
 ] as const
+export const PrepareSleepBody = z.object({
+  generation: z.number().int().positive(),
+  /** Present only for an idle sleep. */
+  settingRevision: z.number().int().positive().optional(),
+})
+
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
 /**

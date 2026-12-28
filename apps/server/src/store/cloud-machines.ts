@@ -27,6 +27,7 @@ import type {
   MachineId,
   UserId,
 } from '@podium/model'
+import { DEFAULT_CLOUD_SLEEP_AFTER_MINUTES } from '@podium/model'
 import { asc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
@@ -166,6 +167,7 @@ const insertRow = prepared((db, t) =>
       powerDesired: 'awake',
       powerObserved: 'provisioning',
       generation: 1,
+      sleepAfterMinutes: DEFAULT_CLOUD_SLEEP_AFTER_MINUTES,
       operationRef: null,
       operationKind: null,
       observedAt: sql.placeholder('createdAt'),
@@ -256,6 +258,20 @@ const setOperation = prepared((db, t) =>
         ),
       )
       .returning({ machineId: t.cloudMachines.machineId }),
+  ).prepare(),
+)
+
+const setSleepAfter = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.cloudMachines)
+      .set({ sleepAfterMinutes: sql.placeholder('sleepAfterMinutes') })
+      .where(
+        inWorkspace(
+          t.cloudMachines,
+          eq(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
+        ),
+      ),
   ).prepare(),
 )
 
@@ -391,6 +407,10 @@ export class CloudMachinesRepository {
         }),
     )
     return rows.length === 1
+  }
+
+  async setSleepAfter(machineId: MachineId, sleepAfterMinutes: number): Promise<void> {
+    await this.write(async () => await setSleepAfter(this.db).run({ machineId, sleepAfterMinutes }))
   }
 
   async observe(machineId: MachineId, observation: CloudMachineObservation): Promise<boolean> {

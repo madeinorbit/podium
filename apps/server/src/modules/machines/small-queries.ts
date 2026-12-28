@@ -23,6 +23,16 @@ async function mayReadGitHub(input: MayAskInput): Promise<void> {
   )
 }
 
+defineQueryKind({
+  kind: K.cloudSleepCheck,
+  mayAsk: async ({ mayManageMachine, member, machineId, store }) => {
+    if (
+      !(await mayManageMachine?.(member, machineId)) ||
+      !(await store.cloudMachines.get(machineId))
+    )
+      throw new MachineQueryRefused('forbidden', 'You cannot manage this sandbox.')
+  },
+})
 defineQueryKind({ kind: K.githubStatus, mayAsk: mayReadGitHub })
 defineQueryKind({ kind: K.githubList, mayAsk: mayReadGitHub })
 defineQueryKind({

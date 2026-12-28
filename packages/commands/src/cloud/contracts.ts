@@ -39,7 +39,7 @@
  * are written (`CloudMachineService`).
  */
 
-import { MachineIdField } from '@podium/model'
+import { CloudSleepAfterMinutes, MachineIdField } from '@podium/model'
 import { z } from 'zod'
 import type {
   AttributionPolicy,
@@ -215,6 +215,15 @@ const powerContract = <N extends string>(
     conflictRule,
   }) as const satisfies CommandContract<typeof cloudMachineIdInput>
 
+export const cloudSetSleepAfterContract = {
+  ...powerContract(
+    'cloud.setSleepAfter',
+    powerPolicy('Changing the idle timeout needs manage on this machine.', 'none'),
+    'The last setting wins. The daemon discards an older revision.',
+  ),
+  input: cloudMachineIdInput.extend({ sleepAfterMinutes: CloudSleepAfterMinutes }),
+}
+
 export const cloudSleepContract = powerContract(
   'cloud.sleep',
   powerPolicy(
@@ -263,6 +272,7 @@ export const CLOUD_MACHINE_SYNC_COMMANDS = [
   'cloud.wake',
   'cloud.delete',
   'cloud.retry',
+  'cloud.setSleepAfter',
 ] as const
 
 /** The cloud machine commands (POD-8516), on `sync.submit`. */
@@ -272,4 +282,5 @@ export const CLOUD_MACHINE_CONTRACTS = {
   wake: cloudWakeContract,
   delete: cloudDeleteContract,
   retry: cloudRetryContract,
+  setSleepAfter: cloudSetSleepAfterContract,
 } as const

@@ -232,6 +232,14 @@ export function machineReportKind<
  * (`apps/daemon/src/db/report-kinds.ts`); a test on each side checks that it misses none.
  */
 export const MACHINE_REPORT_KINDS = {
+  idleSleepDue: machineReportKind({
+    kind: 'idleSleepDue',
+    form: 'event',
+    body: z.object({
+      idleSince: z.string().datetime(),
+      settingRevision: z.number().int().positive(),
+    }),
+  }),
   machineQuota: machineReportKind({
     kind: 'machineQuota',
     form: 'value',
