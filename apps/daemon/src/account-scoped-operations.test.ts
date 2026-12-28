@@ -58,6 +58,7 @@ vi.mock('@podium/harness/store', async (original) => {
 })
 
 import { answerCodexTurn } from './control/codex'
+import { credentialPorts } from './control/credentials'
 import { readUsage } from './control/exec'
 import { probeModelCatalog } from './control/inventory'
 import { sourceForRead } from './control/transcripts'
@@ -625,4 +626,26 @@ describe('model probe ANTHROPIC_API_KEY (pinned, POD-6534 decision: unchanged)',
     expect(headers?.['x-api-key']).toBe('sk-daemon-process')
     expect(headers?.authorization).toBeUndefined()
   }, 30_000)
+})
+
+// POD-9360: a login about to end is renewed by the harness's own command, for a sandbox's copy.
+describe('a harness renews its own login', () => {
+  it('through its listing, into the account’s file; one without a command does nothing', async () => {
+    const w = await world()
+    stubDaemonEnv(w)
+    // As Codex does (measured with 0.180.0): the listing writes the renewed login through the link.
+    await writeFile(
+      join(w.bin, 'codex'),
+      "#!/bin/sh\nprintf renewed > \"$CODEX_HOME/auth.json\"\necho '{\"models\":[]}'\n",
+    )
+    const { ctx } = daemonCtx(w, snapshotFor(w, decoyCommandEnv(w)))
+    const ports = credentialPorts(asAny(ctx))
+    const file = (home: string) => readFile(join(home, '.codex', 'auth.json'), 'utf8')
+    const before = await file(w.machineHome)
+    await ports.renewLogin?.('claude-code')
+    expect(await file(w.accountHome)).not.toBe('renewed')
+    await ports.renewLogin?.('codex')
+    expect(await file(w.accountHome)).toBe('renewed')
+    expect(await file(w.machineHome)).toBe(before)
+  })
 })

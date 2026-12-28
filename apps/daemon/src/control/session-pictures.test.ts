@@ -206,6 +206,7 @@ describe('a program that ends right after its start (POD-9360)', () => {
     const w = world({ accepted: true })
     const failed: (string | undefined)[] = []
     Object.assign(w.ctx, {
+      settingsDir: mkdtempSync(join(tmpdir(), 'pod9360-end-')),
       heldSessions: {
         failsItsStart: () => true,
         startFailed: (_id: unknown, _code: number, words: string | undefined) => {
