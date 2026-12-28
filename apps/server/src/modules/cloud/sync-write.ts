@@ -129,9 +129,7 @@ export function registerCloudMachineCommands(
   })
 
   const power = (
-    contract:
-      | typeof CLOUD_MACHINE_CONTRACTS.sleep
-      | typeof CLOUD_MACHINE_CONTRACTS.wake,
+    contract: typeof CLOUD_MACHINE_CONTRACTS.sleep | typeof CLOUD_MACHINE_CONTRACTS.wake,
     desired: CloudMachinePowerDesired,
   ) =>
     registry.register({

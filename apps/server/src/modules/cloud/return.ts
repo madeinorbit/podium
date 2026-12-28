@@ -30,9 +30,9 @@
  * replaces them, so a sandbox that fails again loses nothing.
  */
 import {
-  type MachineId,
   isMachinePathWithinRoot,
   joinMachinePath,
+  type MachineId,
   machinePathRelativeToRoot,
   machinePathSegments,
   machinePathsEqual,
@@ -265,13 +265,19 @@ async function restore(
     (save) =>
       !save.present &&
       (repo
-        ? save.kind === 'work' && save.repoPath !== null && machinePathsEqual(save.repoPath, repo.was)
+        ? save.kind === 'work' &&
+          save.repoPath !== null &&
+          machinePathsEqual(save.repoPath, repo.was)
         : save.kind === 'conversation' && save.sizeBytes !== null),
   )
   if (wanted.length === 0) return undefined
   const id = `sandbox-restore:${machineId}:${run}`
   const kind = repo ? SANDBOX_WORK_FILE : SANDBOX_CONVERSATION_FILE
-  const named = wanted.map((save, at) => ({ save, name: `${kind}-${at + 1}`, facts: factsOf(save) }))
+  const named = wanted.map((save, at) => ({
+    save,
+    name: `${kind}-${at + 1}`,
+    facts: factsOf(save),
+  }))
   await createMachineCommand(store, {
     id,
     machineId,
@@ -331,7 +337,12 @@ export async function returnCloneEnded(
   if (!state || !was) return
   delete state.open[command.id]
   if ('failed' in outcome)
-    return await failReturn(store, machineId, state, `the code could not be cloned (${outcome.failed})`)
+    return await failReturn(
+      store,
+      machineId,
+      state,
+      `the code could not be cloned (${outcome.failed})`,
+    )
   const path = outcome.repoPath
   if (!machinePathsEqual(path, was)) await moveFolders(store, machineId, was, path)
   try {
@@ -479,7 +490,11 @@ const waitsOn = async (store: SessionStore, machineId: MachineId): Promise<Sessi
     (row) => row.startWaitsOn === returnWaitId(machineId),
   )
 
-const numbered = { maxBytes: MACHINE_COMMAND_FILE_MAX_BYTES, removeAt: 'flow-end', numbered: true } as const
+const numbered = {
+  maxBytes: MACHINE_COMMAND_FILE_MAX_BYTES,
+  removeAt: 'flow-end',
+  numbered: true,
+} as const
 defineCommandKind<SandboxRestoreCommandBody>({
   kind: RESTORE,
   schema: SandboxRestoreCommandBody,

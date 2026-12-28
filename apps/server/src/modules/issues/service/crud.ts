@@ -33,13 +33,13 @@ import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
+import { askSandboxEnd } from '../../cloud/end-refs'
 import {
   chatUploadsAtRest,
   claimChatUploads,
   releaseChatUploads,
   type UploadClaim,
 } from '../../files/upload-move'
-import { askSandboxEnd } from '../../cloud/end-refs'
 import { cancelIssueWorktreeFrees } from '../worktree-free-command'
 import type { IssueStore } from './core'
 import { createIssueRow } from './creation'

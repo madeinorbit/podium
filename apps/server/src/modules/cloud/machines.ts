@@ -327,8 +327,7 @@ export class CloudMachineService {
       // Asked again without a save while it waits for one: a new generation, and no wait.
       if (desired === 'deleted' && !(withoutSaving && row.operationKind === 'preparing-end'))
         return { machineId, generation: row.generation }
-      if (desired !== 'deleted')
-      throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_DELETED)
+      if (desired !== 'deleted') throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_DELETED)
     }
     if (desired === 'awake' && !plan.capabilities.enabled) {
       throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)

@@ -81,11 +81,7 @@ export async function deletePreview(
   if (row.workSaved || (await store.machines.awaitsEnrollment(machineId))) return fromSaves()
   try {
     const { repos } = await saveRequestOf(store, machineId)
-    const { work } = await queries.ask(
-      MACHINE_QUERY_KINDS.cloudUnsavedWork,
-      machineId,
-      { repos },
-    )
+    const { work } = await queries.ask(MACHINE_QUERY_KINDS.cloudUnsavedWork, machineId, { repos })
     return { tasks, agents, work: work.flatMap((entry) => line(entry) ?? []), saved: true }
   } catch {
     // It does not answer: a delete would go with the last save.

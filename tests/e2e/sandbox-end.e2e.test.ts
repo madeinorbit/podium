@@ -408,7 +408,10 @@ async function world() {
         await job(SANDBOX_RETURN_TOLD.kind, machineId)
         const after = await store.cloudMachines.get(machineId)
         did ||= JSON.stringify(before) !== JSON.stringify(after)
-        if (after?.powerObserved === 'awake' && (await store.machines.awaitsEnrollment(machineId))) {
+        if (
+          after?.powerObserved === 'awake' &&
+          (await store.machines.awaitsEnrollment(machineId))
+        ) {
           await store.machines.enrollPendingMachine({
             id: machineId,
             publicKey: `key-${after.runtimeRef}`,
@@ -448,7 +451,9 @@ async function world() {
   const sessions = async (write: (scope: WriteScope) => Promise<unknown>) =>
     await asSystemWrite(
       async () =>
-        await commandEndedContext(store).ledger.writes.system('sessions.lifecycle').commit({ write }),
+        await commandEndedContext(store)
+          .ledger.writes.system('sessions.lifecycle')
+          .commit({ write }),
     )
   /** The agent stopped: its session is parked with its conversation's id. */
   const park = async (sessionId: SessionId, status: 'hibernated' | 'exited' = 'hibernated') =>
@@ -513,7 +518,22 @@ async function world() {
   }
   return {
     ...{ root, store, registry, cloud, clock, chats, ran, alice, laptop, bare },
-    ...{ client, settle, step, end, judge, start, park, moved, close, say, issue, box, task, daemonOf },
+    ...{
+      client,
+      settle,
+      step,
+      end,
+      judge,
+      start,
+      park,
+      moved,
+      close,
+      say,
+      issue,
+      box,
+      task,
+      daemonOf,
+    },
   }
 }
 

@@ -50,7 +50,11 @@ const exists = async (path: string): Promise<boolean> =>
 async function basesOf(repo: string): Promise<RepositoryBases> {
   const refs = lines(await mustGit(repo, ['for-each-ref', '--format=%(refname)', 'refs/remotes']))
   const head = await gitStep(repo, ['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'])
-  for (const ref of [head.stdout.trim(), 'refs/remotes/origin/main', 'refs/remotes/origin/master']) {
+  for (const ref of [
+    head.stdout.trim(),
+    'refs/remotes/origin/main',
+    'refs/remotes/origin/master',
+  ]) {
     const commit = ref.startsWith('refs/remotes/') ? await commitOf(repo, ref) : undefined
     if (commit)
       return { hasRemotes: true, main: { branch: ref.split('/').slice(3).join('/'), commit } }
@@ -164,7 +168,8 @@ export async function snapshotFiles(
       { env },
     )
     for (const { work, path } of (await statusOf(worktree, env)).entries) {
-      if (work !== ' ' && !(path.endsWith('/') && excluded.has(path.slice(0, -1)))) leftOut.add(path)
+      if (work !== ' ' && !(path.endsWith('/') && excluded.has(path.slice(0, -1))))
+        leftOut.add(path)
     }
     const tree = (await mustGit(worktree, ['write-tree'], { env })).trim()
     const headTree = head
@@ -241,9 +246,7 @@ export async function captureRepository(
   opts: { readonly rawMax?: number } = {},
 ): Promise<{ readonly bases: RepositoryBases; readonly work: Captured[] }> {
   const bases = await basesOf(path)
-  const trees = parseGitWorktreeList(
-    await mustGit(path, ['worktree', 'list', '--porcelain', '-z']),
-  )
+  const trees = parseGitWorktreeList(await mustGit(path, ['worktree', 'list', '--porcelain', '-z']))
   const repoPath = trees[0]?.path ?? path
   const work: Captured[] = []
   const seen = new Set<string>()
@@ -289,13 +292,12 @@ export async function captureRepository(
     if (seen.has(branch)) continue
     const commits = await countAhead(repoPath, [tip])
     if (commits === 0) continue
-    work.push(
-      marked({ repoPath, branch, tip, commits, files: 0, leftOut: [], needsPack: true }),
-    )
+    work.push(marked({ repoPath, branch, tip, commits, files: 0, leftOut: [], needsPack: true }))
   }
-  const stash = lines(
-    (await gitStep(repoPath, ['stash', 'list', '--format=%H'])).stdout,
-  ).slice(0, 50)
+  const stash = lines((await gitStep(repoPath, ['stash', 'list', '--format=%H'])).stdout).slice(
+    0,
+    50,
+  )
   if (stash.length > 0) {
     work.push(
       marked({

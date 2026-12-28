@@ -132,7 +132,11 @@ export async function observeCloudMachine(
     }
   }
   // Deleted by its provider, not by Podium: nothing waits for it to wake.
-  if (observation.powerObserved === 'deleted' && row.powerDesired !== 'deleted' && observation === seen)
+  if (
+    observation.powerObserved === 'deleted' &&
+    row.powerDesired !== 'deleted' &&
+    observation === seen
+  )
     await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
   const changed = changes(row, observation)
   if (changed) await store.cloudMachines.observe(row.machineId, observation)

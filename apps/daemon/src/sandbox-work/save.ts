@@ -49,11 +49,7 @@ const keyOf = (work: Pick<SavedWork, 'repoPath' | 'worktreePath' | 'branch' | 's
 async function repositoriesOf(folders: readonly string[]): Promise<string[]> {
   const found = new Map<string, string>()
   for (const folder of folders) {
-    const read = await gitStep(folder, [
-      'rev-parse',
-      '--path-format=absolute',
-      '--git-common-dir',
-    ])
+    const read = await gitStep(folder, ['rev-parse', '--path-format=absolute', '--git-common-dir'])
     const common = read.stdout.trim()
     if (read.ok && common && !found.has(common)) found.set(common, folder)
   }
@@ -120,9 +116,7 @@ export function createSandboxSave(deps: SandboxSaveDeps) {
               work.push({ ...wire, basis: [], problem: 'too-large' })
               continue
             }
-            const file = packed.work.needsPack
-              ? fileName(SANDBOX_WORK_FILE, sent?.file)
-              : undefined
+            const file = packed.work.needsPack ? fileName(SANDBOX_WORK_FILE, sent?.file) : undefined
             if (file) await context.writeFile(file, { path }, { signal })
             work.push({
               ...toWire(packed.work),
@@ -182,7 +176,8 @@ function fitted(result: SandboxSaveResult): SandboxSaveResult {
 export async function lookAtWork(folders: readonly string[]): Promise<Omit<SavedWork, 'basis'>[]> {
   const out: Omit<SavedWork, 'basis'>[] = []
   for (const repo of await repositoriesOf(folders)) {
-    for (const work of (await captureRepository(repo)).work) if (work.needsPack) out.push(toWire(work))
+    for (const work of (await captureRepository(repo)).work)
+      if (work.needsPack) out.push(toWire(work))
   }
   return out
 }

@@ -47,7 +47,10 @@ export const factsOf = (row: Pick<SandboxSaveRow, 'factsJson'>): SaveFacts =>
   JSON.parse(row.factsJson) as SaveFacts
 
 const idOf = (machineId: MachineId, ...key: readonly (string | undefined)[]): string =>
-  createHash('sha256').update(JSON.stringify([machineId, ...key])).digest('hex').slice(0, 40)
+  createHash('sha256')
+    .update(JSON.stringify([machineId, ...key]))
+    .digest('hex')
+    .slice(0, 40)
 
 const workId = (machineId: MachineId, work: SavedWork): string =>
   idOf(
@@ -239,7 +242,11 @@ export async function recordSaves(
 }
 
 /** The files a stop may send; the end above holds them, then lets the command's own rows go. */
-const numbered = { maxBytes: MACHINE_COMMAND_FILE_MAX_BYTES, removeAt: 'flow-end', numbered: true } as const
+const numbered = {
+  maxBytes: MACHINE_COMMAND_FILE_MAX_BYTES,
+  removeAt: 'flow-end',
+  numbered: true,
+} as const
 export const SAVE_FILES = {
   [SANDBOX_WORK_FILE]: numbered,
   [SANDBOX_CONVERSATION_FILE]: numbered,

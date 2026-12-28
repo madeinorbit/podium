@@ -1,7 +1,7 @@
 /** The cloud capabilities query. Machine commands are on `sync.submit` (POD-8516). */
 import { derivedFamilyProcedures, type FamilyProcedures } from '../derived-family'
-import { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import { memberMayManageMachine } from '../machine-queries/stored-access'
+import { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import { deletePreview } from './delete-preview'
 import { CLOUD_QUERIES } from './queries'
 import { CloudService } from './service'

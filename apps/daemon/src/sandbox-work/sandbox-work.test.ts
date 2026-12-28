@@ -99,7 +99,10 @@ function setUp(maxBytes?: number) {
     writeFile: async (name, source) => {
       if (broken) throw new Error('the link broke')
       sent.push(name)
-      files.set(name, source instanceof Uint8Array ? Buffer.from(source) : await readFile(source.path))
+      files.set(
+        name,
+        source instanceof Uint8Array ? Buffer.from(source) : await readFile(source.path),
+      )
       return { generation: 1, parts: 1 } as never
     },
     readFileTo: async (name, path) => {
@@ -215,7 +218,9 @@ it('brings back commits ahead, a dirty tree, untracked and deleted files, the st
   expect(git(back.tree, 'rev-parse', 'HEAD')).toBe(tip)
   expect(git(back.tree, 'branch', '--show-current')).toBe('task')
   expect(git(back.repo, 'rev-parse', 'side')).toBe(tip)
-  expect(status(back.tree)).toEqual(['?? "new dir/untr\\303\\244cked"', ' D removed', ' M kept'].sort())
+  expect(status(back.tree)).toEqual(
+    ['?? "new dir/untr\\303\\244cked"', ' D removed', ' M kept'].sort(),
+  )
   expect(readFileSync(join(back.tree, 'kept'), 'utf8')).toBe('changed\n')
   expect(existsSync(join(back.tree, 'ignored/forced'))).toBe(true)
   expect(existsSync(join(back.tree, 'ignored/build'))).toBe(false)

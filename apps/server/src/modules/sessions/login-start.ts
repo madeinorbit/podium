@@ -213,7 +213,13 @@ async function releaseOne(
   if (!plan) return await failOne(store, scope, row, 'the planned start does not read', now)
   const waiting = { startWaitsOn: row.startWaitsOn ?? null, machineId }
   if (row.status === 'starting') {
-    return await startPlanned(store, scope, row, { plan, machineId, waiting, ...(signedIn ? { signedIn } : {}) }, now)
+    return await startPlanned(
+      store,
+      scope,
+      row,
+      { plan, machineId, waiting, ...(signedIn ? { signedIn } : {}) },
+      now,
+    )
   }
   const placed = await store.sessions.updateColumns(
     scope,
