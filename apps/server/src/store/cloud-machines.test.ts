@@ -148,9 +148,16 @@ describe('a cloud machine row', () => {
       true,
     )
 
+    const wait = { kind: 'create', reason: 'limit', awake: 2, limit: 2 } as const
+    await store.cloudMachines.setCapacity(id, 1, wait)
+    expect(await store.cloudMachines.places()).toMatchObject([
+      { startOrder: 1, capacityWait: wait },
+    ])
     expect(await store.cloudMachines.setDesired(id, 'asleep', 1)).toBe(2)
+    await store.cloudMachines.setCapacity(id, 1, wait)
     expect(await store.cloudMachines.get(id)).toMatchObject({
       powerDesired: 'asleep',
+      capacityWait: null,
       generation: 2,
       operationRef: null,
       operationKind: null,

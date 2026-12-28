@@ -627,6 +627,11 @@ describe('waiting for an awake place', () => {
       )
     expect(await report()).toBe('applied')
     expect(await report()).toBe('stale')
+    cloud.provider.capabilities = async () => {
+      throw new Error('offline')
+    }
+    await w.runJob('create', id)
+    expect((await w.jobOf('create', id))?.attempt).toBe(0)
     let available = false
     cloud.provider.capabilities = async () => ({
       enabled: true,

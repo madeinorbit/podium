@@ -45,6 +45,8 @@ import {
   CloudRuntimeUnavailableError,
   createCloudRuntimeProviderFromEnv,
 } from '../../cloud-runtime'
+import { LimitsUnavailable } from '../../plan-limits'
+import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
@@ -522,7 +524,14 @@ export function defineCloudMachineJobs(
           if (!before || !current(before, kind, generation) || before.operationRef) return 'done'
           if (before.capacityWait) {
             // Both the plan and capabilities may be network calls.
-            const limits = await (await ctx.services?.())?.cloudMachines.wakeLimits()
+            let limits: WorkspaceLimits['cloudMachines'] | null
+            try {
+              limits = await (await ctx.services?.())?.cloudMachines.wakeLimits()
+            } catch (error) {
+              if (error instanceof LimitsUnavailable)
+                return { again: { delayMs: CAPACITY_CHECK_MS } }
+              throw error
+            }
             if (ctx.signal.aborted) return { again: { delayMs: 0 } }
             const full = await providerFull(provider, before)
             const admitted = await ctx.checkpoint(async () => {

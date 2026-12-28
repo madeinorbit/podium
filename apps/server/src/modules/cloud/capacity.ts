@@ -62,7 +62,11 @@ export async function waitForProvider(
 export async function providerFull(provider: CloudRuntimeProvider, row: CloudMachineRow) {
   if (row.capacityWait?.reason !== 'provider') return false
   const requested = row.capacityWait.kind === 'wake' ? row.provider : row.requestedProvider
-  const { providers } = await provider.capabilities()
+  // A transient read failure must not spend the lifecycle job's finite
+  // retry budget. Keep the ticket and try the capability check again.
+  const capabilities = await provider.capabilities().catch(() => undefined)
+  if (!capabilities) return true
+  const { providers } = capabilities
   const matching = providers.filter(
     (p) => (!requested || p.id === requested) && p.sizes.includes(row.size),
   )
