@@ -205,6 +205,7 @@ async function workspace(store: SessionStore, cloud: ControlPlane) {
     await runJobNow(store.database, kinds, {
       kind: kind === 'reconcile' ? CLOUD_MACHINE_RECONCILE.kind : CLOUD_MACHINE_JOBS[kind].kind,
       workspace: store.workspaceId,
+      services: async () => registry.services,
       ...(machineId === undefined ? {} : { key: machineId }),
     })
   const jobOf = async (kind: CloudLifecycleKind, machineId: MachineId) =>
@@ -410,6 +411,18 @@ describe('sleep and wake on use', () => {
     await idle(3)
     expect((await row())?.powerDesired).toBe('awake')
     expect(cloud.calls).toEqual([])
+  })
+
+  it('a slot taken before the wake blocks the boot and keeps the command', async () => {
+    const { w, machineId, cloud, use, idle, row, observe, store } = await guest()
+    await idle()
+    await observe('asleep')
+    await createdBy(w, 'In use')
+    await use('ses_wait')
+    await w.runJob('wake', machineId)
+    expect(await row()).toMatchObject({ powerDesired: 'asleep', failureCode: 'limit' })
+    expect(cloud.calls).toEqual([])
+    expect(await store.machineCommands.hasOpen(machineId)).toBe(true)
   })
 
   it.each([
