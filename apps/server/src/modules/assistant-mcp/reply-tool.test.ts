@@ -39,6 +39,7 @@ import { ensureDeliverCommands } from '../sessions/deliver-command'
 import { disposeOracles, makeOracle, stateMachineCommandMark } from '../sessions/oracle-support'
 import { assistantReads } from './reads'
 import { REPLY_TOOL, replyMessageId } from './reply-tool'
+import { assistantRunReads } from './run-control'
 import { assistantSteering } from './steering'
 import { askIdOf } from './task-tools'
 import type { AssistantToolContext } from './tools'
@@ -108,6 +109,9 @@ async function setup(opts: { offline?: boolean } = {}) {
       },
       origin: 'https://podium.test',
       reads: assistantReads({ store: o.store, services }, principal),
+      runs: assistantRunReads(o.store),
+      signal: new AbortController().signal,
+      patienceMs: 50,
       services,
       now: Date.now,
     }

@@ -37,7 +37,12 @@ export async function interruptThroughEffect(
   /** The api services: the record is created and read on rows, in any process (POD-8161). */
   modules: RecordServices,
   principal: CommandPrincipal,
-  input: { sessionId: SessionId; messageId?: string },
+  input: {
+    sessionId: SessionId
+    messageId?: string
+    /** The turn the caller saw (`agentState.turnStartedAt`): a newer one runs on. */
+    turn?: string
+  },
 ): Promise<InterruptOutcome> {
   const effects = modules.effects
   if (principal.kind === 'system') return { ok: false, reason: 'unknown session' }
@@ -51,7 +56,10 @@ export async function interruptThroughEffect(
         id,
         kind: SESSION_INTERRUPT_KIND,
         target: { kind: 'session', id: input.sessionId },
-        input: input.messageId ? { messageId: input.messageId } : {},
+        input: {
+          ...(input.messageId ? { messageId: input.messageId } : {}),
+          ...(input.turn ? { turn: input.turn } : {}),
+        },
       },
     },
     principal,

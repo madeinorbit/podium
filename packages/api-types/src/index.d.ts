@@ -1632,6 +1632,7 @@ type Input_issues_addSession = {
     credential?: string | undefined;
     forceUnknownModel?: boolean | undefined;
     id: string;
+    prompt?: string | undefined;
     sessionId?: string | undefined;
 };
 type Input_issues_attachSession = {

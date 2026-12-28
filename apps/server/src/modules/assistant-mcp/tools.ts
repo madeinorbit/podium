@@ -35,6 +35,7 @@ import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
 import { LIST_OPTIONS_TOOL } from './list-options'
 import { REPLY_TOOL } from './reply-tool'
+import type { AssistantRunReads } from './run-control'
 import { TASK_TOOLS } from './task-tools'
 
 export interface AssistantRepo {
@@ -135,6 +136,12 @@ export interface AssistantToolContext {
    */
   readonly origin: string
   readonly reads: AssistantReads
+  /** The task's agent as its rows hold it, and the change notices a wait hangs on (POD-9317). */
+  readonly runs: AssistantRunReads
+  /** Aborted when the caller is gone: a tool that waits ends then. */
+  readonly signal: AbortSignal
+  /** The longest a tool watches what came of its own act; tests shorten it. */
+  readonly patienceMs?: number
   /**
    * The workspace's database services, for the paths `reply` takes as the member. They know
    * nothing of the connection: decide the write on the task with the connection's guard first.

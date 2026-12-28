@@ -86,6 +86,8 @@ export interface AddSessionOptions {
   credential?: string
   /** That reference resolved; set by `addSession` itself before it spawns. */
   credentialId?: CredentialId | null
+  /** The new agent's first turn; without one it waits for a message. */
+  prompt?: string
 }
 
 /** The started issue, plus what was spawned when this start spawned a session. */
@@ -1118,6 +1120,7 @@ export class IssueGitWorkflowModule {
         model: selection.model,
         effort: selection.effort,
         ...(selection.forced ? { forceUnknownModel: true } : {}),
+        ...(opts?.prompt && kind !== 'shell' ? { initialPrompt: opts.prompt } : {}),
         spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: at.id }),
         ...sessionOwnerFor(at, opts),
         machineId: sessionMachineId,

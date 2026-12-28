@@ -606,7 +606,7 @@ async function fileByInstructions(
  * without either (no machine came back in time) makes room for the next one. Starts are not
  * limited: an assistant is another way to use Podium, and the app's own Start has no limit.
  */
-async function ensureStarted(
+export async function ensureStarted(
   ctx: AssistantToolContext,
   taskId: string,
   picks?: StartPicks,
@@ -1453,7 +1453,7 @@ const stopTask: AssistantTool = {
   name: 'stop_task',
   title: 'Stop a task',
   description:
-    'Stop a task: its agent sessions stop and the task closes as cancelled in Podium. Its branch is kept. Use it when the work is no longer wanted; it cannot be undone from here (the person can reopen it in Podium).',
+    'End a task for good: its agents stop and the task closes as cancelled in Podium. Its branch is kept. Use it only when the work is no longer wanted; it cannot be undone from here (the person can reopen it in Podium). To stop only what the agent does right now and keep the task, use interrupt_task.',
   inputSchema: {
     type: 'object',
     properties: {

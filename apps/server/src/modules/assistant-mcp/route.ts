@@ -73,6 +73,7 @@ import {
   PROTECTED_RESOURCE_METADATA_ROOT_PATH,
   protectedResourceMetadata,
 } from './resource'
+import { assistantRunReads } from './run-control'
 import { oneLine } from './text'
 import {
   bearerToken,
@@ -315,7 +316,7 @@ async function errorText(
 function mcpServer(
   tools: readonly AssistantTool[],
   version: string,
-  context: AssistantToolContext,
+  context: Omit<AssistantToolContext, 'signal'>,
   store: DataComposition['store'],
 ): McpServer {
   const server = new McpServer(
@@ -334,9 +335,10 @@ function mcpServer(
         ...(tool.outputSchema ? { outputSchema: fromJsonSchema(tool.outputSchema) } : {}),
         ...(tool.annotations ? { annotations: tool.annotations } : {}),
       },
-      async (args: Record<string, unknown>) => {
+      async (args: Record<string, unknown>, call) => {
         try {
-          return await tool.run(args ?? {}, context)
+          // The SDK aborts it when the HTTP request goes away or its answer is no longer read.
+          return await tool.run(args ?? {}, { ...context, signal: call.mcpReq.signal })
         } catch (error) {
           const text = await errorText(error, tool.name, store)
           return { isError: true, content: [{ type: 'text', text }] }
@@ -558,7 +560,7 @@ export class AssistantEndpoint {
       log.warn('the use of an assistant connection was not noted', { err: error })
     })
 
-    const context: AssistantToolContext = {
+    const context: Omit<AssistantToolContext, 'signal'> = {
       principal,
       connection,
       issueCommand: async (proc, input) => {
@@ -579,6 +581,7 @@ export class AssistantEndpoint {
       // Only a tool links into Podium; the platform is asked for the workspace's page once.
       origin: tool ? await this.deps.config.workspaceAppUrl(token.workspaceId) : '',
       reads: assistantReads(workspace, principal),
+      runs: assistantRunReads(workspace.store),
       services: workspace.services,
       now: this.now,
     }

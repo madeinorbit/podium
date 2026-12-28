@@ -14,7 +14,12 @@
  *    answer, while the session that asked is on the task, bound to that question.
  *  - `text` with no choice: the person's message to the task, labelled with the assistant it came
  *    through ("via ChatGPT"). Podium delivers it to whoever works the task and wakes or starts a
- *    session when none is live.
+ *    session when none is live. `session` names one agent instead, and `urgency: now` stops the
+ *    turn that runs so it is read at once (POD-9317).
+ *
+ * SEEN OR QUEUED (POD-9317). A message is stored at once and read later. The answer says which:
+ * it waits a moment for the agent's conversation to show it, and a repeat with the same requestId
+ * says it again later.
  *
  * A task in `review` is steered like any other (POD-6342).
  *
@@ -29,6 +34,7 @@ import { createHash } from 'node:crypto'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import { asIssueId, isIssueClosed } from '@podium/model'
 import { connectionName } from '../assistant-connections/service'
+import { agentNameOf, namedSeat, SESSION_ARG, seatOf } from './seats'
 import { type AnswerOutcome, assistantSteering } from './steering'
 import {
   askRefusalOf,
@@ -44,12 +50,15 @@ import {
   textResult,
 } from './task-tools'
 import type { AssistantTool, AssistantToolContext } from './tools'
+import { patience, until } from './until'
 
 const TEXT_MAX = 32_000
 const OPTION_MAX = 2_000
 const INPUT_MAX = 16_000
 const REQUEST_ID_MAX = 200
 const ASK_ID_MAX = 400
+/** How long a sent message is watched for before the answer says it is queued. */
+const SEEN_WITHIN_MS = 6_000
 
 /**
  * The message id a `requestId` names: the ledger's own `msg_<uuid>` form, derived
@@ -111,14 +120,48 @@ interface Delivered {
   disposition: string | null
 }
 
+type Seen = 'seen' | 'queued' | 'not-delivered'
+
+const NOT_DELIVERED: ReadonlySet<string> = new Set(['failed', 'expired', 'cancelled'])
+
+/** Whether the agent's conversation shows the message yet. */
+async function seenOf(
+  ctx: AssistantToolContext,
+  messageId: string,
+  watchMs: number,
+): Promise<Seen> {
+  const status = await until({
+    runs: ctx.runs,
+    kinds: ['message'],
+    matters: (change) => 'all' in change || change.ids.includes(messageId),
+    read: async () => (await ctx.services.messages.message(messageId))?.deliveryStatus,
+    reached: (now) => now === 'confirmed' || (now !== undefined && NOT_DELIVERED.has(now)),
+    timeoutMs: patience(ctx, watchMs),
+    signal: ctx.signal,
+  })
+  if (status === 'confirmed') return 'seen'
+  return status !== undefined && NOT_DELIVERED.has(status) ? 'not-delivered' : 'queued'
+}
+
+const SEEN_TEXT: Readonly<Record<Seen, string>> = {
+  seen: 'The agent has it.',
+  queued:
+    'Queued: the agent has not seen it yet. It gets it when its current step ends, or when its machine is back.',
+  'not-delivered': 'It was not delivered: get_task shows the task as it is now.',
+}
+
 async function answer(
   ctx: AssistantToolContext,
   report: TaskReport,
   outcome: Outcome,
   delivered: Delivered,
   note: string,
+  /** How long to watch whether the agent sees the message: not while it works on. */
+  watchMs = SEEN_WITHIN_MS,
 ): Promise<CallToolResult> {
   ctx.noteSteering({ result: outcome })
+  const { messageId } = delivered
+  const seen = messageId === null ? null : await seenOf(ctx, messageId, watchMs)
   const state = await taskState(ctx, report.id)
   const ref = report.displayRef
   const structured = {
@@ -128,10 +171,10 @@ async function answer(
     wordLabel: state.wordLabel,
     stage: state.stage,
     outcome,
-    delivered,
+    delivered: { ...delivered, seen },
   }
   return textResult(
-    `${ref}: ${note}\nNow: ${state.wordLabel} · ${state.stage}\n${structured.url}`,
+    `${ref}: ${note}${seen ? ` ${SEEN_TEXT[seen]}` : ''}\nNow: ${state.wordLabel} · ${state.stage}\n${structured.url}`,
     structured,
   )
 }
@@ -349,11 +392,18 @@ async function sendText(
   report: TaskReport,
   text: string,
   messageId: string | undefined,
+  options: { session: string | undefined; now: boolean },
 ): Promise<CallToolResult> {
+  const { node } = await taskState(ctx, report.id)
+  const seat = options.session === undefined ? undefined : namedSeat(report, node, options.session)
+  const busy = (seat ?? seatOf(node))?.phase === 'working' && !options.now
   const sent = await steeringOf(ctx).sendAsPerson({
     task: asIssueId(report.id),
-    to: { kind: 'issue', issueId: asIssueId(report.id) },
+    to: seat
+      ? { kind: 'session', sessionId: seat.sessionId }
+      : { kind: 'issue', issueId: asIssueId(report.id) },
     body: labelledText(text, connectionName(ctx.connection)),
+    ...(options.now ? { now: true } : {}),
     ...(messageId ? { messageId } : {}),
   })
   if (sent.disposition === 'dead_letter') {
@@ -366,7 +416,8 @@ async function sendText(
     report,
     'delivered',
     { kind: 'text', askId: null, messageId: sent.id, disposition: sent.disposition },
-    "message sent to the task's agent as the person's.",
+    `message sent to ${seat ? agentNameOf(seat) : "the task's agent"} as the person's.`,
+    busy ? 0 : SEEN_WITHIN_MS,
   )
 }
 
@@ -374,7 +425,7 @@ const replyTool: AssistantTool = {
   name: 'reply',
   title: 'Reply to a task',
   description:
-    "Steer a task the way the person would in Podium. Pass `choice` to answer one of get_task's asks: an offer's action (by label or number; add `input` when the action takes words), a pending question's option, or the task's own question. Or pass `text` to send the agent new instructions; it reaches whoever works the task and starts one if none is running. Pass a requestId so a retry never sends twice.",
+    "Steer a task the way the person would in Podium. Pass `choice` to answer one of get_task's asks: an offer's action (by label or number; add `input` when the action takes words), a pending question's option, or the task's own question. Or pass `text` to send the agent new instructions; it reaches whoever works the task and starts one if none is running. The answer says whether the agent has seen a message or it is queued. Pass a requestId so a retry never sends twice; the same call again then says whether it was seen meanwhile.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -384,6 +435,14 @@ const replyTool: AssistantTool = {
         minLength: 1,
         maxLength: TEXT_MAX,
         description: 'New instructions or feedback for the agent, from the person.',
+      },
+      session: SESSION_ARG,
+      urgency: {
+        type: 'string',
+        enum: ['next', 'now'],
+        default: 'next',
+        description:
+          'For text. next: the agent reads it when its current step ends. now: its current step is stopped and it reads the text at once; use it when the person says to stop or change course.',
       },
       choice: {
         type: 'object',
@@ -440,8 +499,14 @@ const replyTool: AssistantTool = {
             description: "Podium's message id, when a message was sent.",
           },
           disposition: { type: ['string', 'null'] },
+          seen: {
+            type: ['string', 'null'],
+            enum: ['seen', 'queued', 'not-delivered', null],
+            description:
+              'seen: the agent has the message. queued: it has not seen it yet. null: no message was sent.',
+          },
         },
-        required: ['kind', 'askId', 'messageId', 'disposition'],
+        required: ['kind', 'askId', 'messageId', 'disposition', 'seen'],
       },
     },
     required: ['task', 'url', 'word', 'wordLabel', 'stage', 'outcome', 'delivered'],
@@ -494,11 +559,19 @@ async function steer(
       `${report.displayRef} is closed; there is nothing to steer. Start a new task instead.`,
     )
   }
+  if (choice !== undefined && (args.session !== undefined || args.urgency !== undefined)) {
+    throw new ToolRefusal(
+      'session and urgency go with text; an ask names its own agent. Nothing was sent.',
+    )
+  }
   const requestId = typeof args.requestId === 'string' ? args.requestId : undefined
   const messageId = requestId ? replyMessageId(ctx.connection.id, requestId) : undefined
   if (text !== undefined) {
     if (!text.trim()) throw new ToolRefusal('The text is empty.')
-    return await sendText(ctx, report, text, messageId)
+    return await sendText(ctx, report, text, messageId, {
+      session: typeof args.session === 'string' ? args.session.trim() : undefined,
+      now: args.urgency === 'now',
+    })
   }
   const picked = choice as { askId: string; option: string; input?: string }
   const ask = parseAskId(picked.askId)
