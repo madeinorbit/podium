@@ -348,7 +348,8 @@ const DeleteDetails = observer(function DeleteDetails({
   return (
     <>
       <DialogDescription>
-        The sandbox and its disk will be removed. These tasks and agents will lose access.
+        The sandbox and its disk will be removed. The next message to a task or agent in it makes a
+        new sandbox with the saved work.
       </DialogDescription>
       <ul className="max-h-44 space-y-1 overflow-y-auto break-words text-xs text-foreground/80">
         {rosterEntries('Task', preview?.tasks ?? box.tasks.map((task) => task.title))}

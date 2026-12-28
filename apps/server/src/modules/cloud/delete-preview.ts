@@ -2,7 +2,7 @@
  * WHAT A PERSON WOULD LOSE, before they delete a sandbox (POD-9333; docs/design/
  * cloud-sandboxes.md 3.10): who uses it, and what in it is on no origin. A sandbox that runs is
  * asked; one that sleeps, or does not answer, is answered from its last save, which says from when
- * it is. `saved: false` names what a delete would lose.
+ * it is.
  */
 import type { MachineId } from '@podium/model'
 import { formatIssueRef, MACHINE_QUERY_KINDS } from '@podium/protocol'
@@ -18,7 +18,7 @@ export interface DeletePreview {
   readonly agents: string[]
   /** One line per branch, worktree or stash with something no origin has. Empty: clean. */
   readonly work: string[]
-  /** Everything in `work` is saved in Podium, or is saved before the delete. */
+  /** Podium holds everything in `work` now. False: the delete saves it first, or does not happen. */
   readonly saved: boolean
 }
 
@@ -82,7 +82,8 @@ export async function deletePreview(
   try {
     const { repos } = await saveRequestOf(store, machineId)
     const { work } = await queries.ask(MACHINE_QUERY_KINDS.cloudUnsavedWork, machineId, { repos })
-    return { tasks, agents, work: work.flatMap((entry) => line(entry) ?? []), saved: true }
+    const lines = work.flatMap((entry) => line(entry) ?? [])
+    return { tasks, agents, work: lines, saved: lines.length === 0 }
   } catch {
     // It does not answer: a delete would go with the last save.
     return fromSaves()

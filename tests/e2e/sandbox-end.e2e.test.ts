@@ -620,6 +620,11 @@ it('ends with its task, saved first, and a message brings the work back', async 
   writeFileSync(join(worktree, 'new.txt'), 'untracked\n')
   await w.judge(machineId)
   expect(await w.box(machineId)).toMatchObject({ powerDesired: 'awake', deleteAt: null })
+  // No daemon answers here, and nothing is saved yet: the preview does not claim otherwise.
+  expect(await w.client.cloud.deletePreview({ machineId })).toMatchObject({
+    tasks: [expect.stringContaining('Fix the page')],
+    saved: false,
+  })
 
   // Done: it sleeps at once, and the date of its end is there to read.
   await w.close(issueId)
