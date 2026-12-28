@@ -92,6 +92,7 @@ export type ModelSchemaName =
   | 'Geometry'
   | 'MachineProjection'
   | 'MachineAccessWire'
+  | 'CloudMachineWire'
   | 'CheckoutWire'
   | 'AutomationWire'
   | 'AutomationRunWire'
@@ -824,6 +825,7 @@ const DECLARED = defineSchema({
         note: 'POD-6107. Read by the profile UI (POD-6098); nothing renders it yet.',
       },
       machineId: { type: 'id', optional: true, source: projection() },
+      cloudPlace: { type: 'object', optional: true, source: projection() },
       ...ISSUE_PAGE_FIELDS,
     },
     relations: {

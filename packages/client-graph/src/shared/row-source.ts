@@ -214,6 +214,7 @@ const SLICE_KINDS: ReadonlySet<ReplicaKind> = new Set([
   'instancePreferences',
   // POD-6644: my machine access rows (joined onto the machine), and checkouts.
   'machineAccess',
+  'cloudMachines',
   'checkouts',
   // POD-6881: my open notices.
   'inboxNotices',
@@ -828,9 +829,10 @@ export function createRowSource(
       principal === undefined
         ? undefined
         : authority('machineAccess', machineAccessRowId(asUserId(principal), asMachineId(id)))
-    if (!access) return record
+    const cloud = authority('cloudMachines', id)
+    if (!access) return cloud ? { ...record, cloud } : record
     const { userId: _user, machineId: _machine, ...mine } = access as Record<string, unknown>
-    return { ...mine, ...record }
+    return { ...mine, ...record, ...(cloud ? { cloud } : {}) }
   }
 
   /** The repo roots (standalone duplicates of linked worktrees dropped) and
@@ -1344,7 +1346,7 @@ export function createRowSource(
         if (id) addressed.set(`session:${id}`, { kind: 'session', id })
         continue
       }
-      if (address.kind === 'machines') {
+      if (address.kind === 'machines' || address.kind === 'cloudMachines') {
         stats.rowsVisited += 1
         byKey.set(`machine:${address.id}`, {
           kind: 'machine',

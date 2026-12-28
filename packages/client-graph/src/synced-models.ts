@@ -1,6 +1,7 @@
 import { lazy } from '@podium/mobx-helpers'
 import {
   type AutomationRunWire,
+  type CloudMachineWire,
   type AutomationWire,
   BUILTIN_HARNESS_KINDS,
   effectiveServiceReport,
@@ -62,6 +63,11 @@ export class MachineModel extends EntityModel {
   declare readonly id: MachineProjection['id']
   constructor(id: string, host: ModelHost) {
     super('machine', id, host)
+  }
+
+  /** The server marks sandboxes on access and publishes their power in a separate row. */
+  @lazy get isSandbox(): boolean {
+    return this.sandbox === true || this.cloud?.purpose === 'sandbox'
   }
 
   /** One live reader per nested inventory entry; facts stay on this machine record. */
@@ -172,7 +178,9 @@ type MachineLiveFields =
 export interface MachineModel
   extends Readonly<MachineProjection>,
     Readonly<Partial<Omit<MachineAccessWire, 'userId' | 'machineId' | MachineLiveFields>>>,
-    RelationGetters<'machine'> {}
+    RelationGetters<'machine'> {
+  readonly cloud?: CloudMachineWire
+}
 
 /** Stored target, schedule and agent instruction fields are schema-installed. */
 // biome-ignore lint/suspicious/noUnsafeDeclarationMerging: The registered schema installs these readonly record fields.
@@ -206,6 +214,13 @@ const schema = {
         precedence: 0,
         why: 'The machine record every member reads: name, custody, logged-out harnesses, build and update (POD-6644).',
       },
+      cloud: {
+        schema: 'CloudMachineWire',
+        arrivesOn: 'replica:cloudMachines',
+        joinKey: 'machineId',
+        precedence: 2,
+        why: 'The power and placement record for this machine, when it runs in Cloud.',
+      },
       access: {
         schema: 'MachineAccessWire',
         arrivesOn: 'replica:machineAccess',
@@ -236,6 +251,7 @@ const schema = {
       supersededBy: { type: 'id', optional: true, nullable: true, source: machineAccess() },
       podiumManaged: { type: 'boolean', optional: true, source: machineAccess() },
       sandbox: { type: 'boolean', optional: true, source: machineAccess() },
+      cloud: { type: 'object', optional: true, source: {schema:'CloudMachineWire', arrivesOn:'replica:cloudMachines'} },
       hostsServer: { type: 'boolean', optional: true, source: machineAccess() },
       serverMoveSupported: { type: 'boolean', optional: true, source: machineAccess() },
       // Services and transport. `services`, presence and availability are the

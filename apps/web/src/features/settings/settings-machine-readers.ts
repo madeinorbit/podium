@@ -20,7 +20,7 @@ export class SettingsMachines {
     if (!loaded(catalog)) return EMPTY_MACHINES
     return catalog.machines.flatMap((id) => {
       const model = omitGone(this.pool.model('machine', id))
-      return loaded(model) ? [model] : []
+      return loaded(model) && !model.isSandbox ? [model] : []
     })
   }
 }
@@ -29,7 +29,7 @@ export function createSettingsMachineReaders(pool: MobxPool) {
   const models = new SettingsMachines(pool)
   const ids = keyedComputed('settings.machineIds', (_key: null) => {
     const catalog = omitGone(pool.row('settingsCatalog', 'catalog'))
-    return loaded(catalog) ? catalog.machines : EMPTY_MACHINE_IDS
+    return loaded(catalog) ? models.values.map((model) => model.id) : EMPTY_MACHINE_IDS
   })
   return {
     models,

@@ -1,5 +1,6 @@
 import type {
   AgentKind,
+  CloudPlace,
   CredentialId,
   IssueBoardStage,
   IssueId,
@@ -20,6 +21,8 @@ export interface SpawnTarget {
    * group as their reconciled server row. */
   repoId?: RepoId
   machineId?: MachineId
+  /** A request for Cloud has no machine id until the server assigns its sandbox. */
+  cloud?: CloudPlace
   placement?: 'allowed' | 'unauthorized' | 'unreachable'
 }
 
@@ -120,8 +123,14 @@ export function agentAcceptsArgvPrompt(
  * for direct callers.
  */
 export function assertSpawnPlacement(target: SpawnTarget): void {
+  if (target.cloud && target.machineId) throw new Error('Choose Cloud or a machine.')
   if (target.placement === 'unauthorized') throw new SpawnPlacementError('unauthorized')
   if (target.placement === 'unreachable') throw new SpawnPlacementError('unreachable')
+}
+
+function launchPlacement(target: SpawnTarget) {
+  if (target.cloud) return { machineId: 'cloud', cloud: target.cloud }
+  return target.machineId ? { machineId: target.machineId } : {}
 }
 
 /** The effect kind a session start is (POD-6398): the server's executor. */
@@ -167,7 +176,7 @@ export function draftLaunchEffect(args: {
       cwd: args.target.path,
       draftIssue: { repoPath: args.target.repoPath, issueId: args.issueId },
       ...(args.attachments?.length ? { attachments: args.attachments } : {}),
-      ...(args.target.machineId ? { machineId: args.target.machineId } : {}),
+      ...launchPlacement(args.target),
       ...(text ? { initialPrompt: text } : {}),
       ...(args.model ? { model: args.model } : {}),
       ...(args.effort ? { effort: args.effort } : {}),
@@ -218,7 +227,7 @@ export function sessionLaunchEffect(args: {
     input: {
       agentKind: args.agentKind,
       cwd: args.target.path,
-      ...(args.target.machineId ? { machineId: args.target.machineId } : {}),
+      ...launchPlacement(args.target),
       ...(args.issueId ? { issueId: args.issueId } : {}),
       ...(args.requestedDriverId !== undefined
         ? { requestedDriverId: args.requestedDriverId }
@@ -334,7 +343,7 @@ export function issueStartEffect(
     input: {
       sessionId: args.sessionId,
       repoPath: args.target.repoPath,
-      ...(args.target.machineId ? { machineId: args.target.machineId } : {}),
+      ...launchPlacement(args.target),
       title: args.title,
       description: args.description,
       ...(args.brief ? { brief: args.brief } : {}),

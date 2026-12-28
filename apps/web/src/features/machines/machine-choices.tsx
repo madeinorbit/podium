@@ -70,7 +70,7 @@ export function useMachineChoices<M extends ChoosableMachine>(
   preferredId?: string,
 ): MachineChoiceView<M> {
   return useMemo(() => {
-    const options = machineChoices(machines, requirement)
+    const options = machineChoices(machines.filter(machine => !machine.sandbox), requirement)
     const summary = machineChoiceSummary(options)
     const selectable = summary.eligible
     const preferred = preferredId
