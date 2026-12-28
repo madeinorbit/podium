@@ -132,7 +132,7 @@ describe('what a person sees while a sandbox starts', () => {
       ),
     ).toEqual({
       step: 'agent',
-      done: ['sandbox', 'connecting', 'code', 'signing-in'],
+      done: ['sandbox', 'connecting', 'code', 'setup', 'signing-in'],
       failure: 'Not signed in.',
     })
   })

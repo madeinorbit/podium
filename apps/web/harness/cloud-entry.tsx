@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { CloudChoices } from '@/features/machines/CloudChoices'
 import type { CloudPicker } from '@/features/machines/cloud-place'
+import { ProjectLog } from '@/features/machines/ProjectLog'
 import { type SandboxActions, SandboxControls } from '@/features/machines/SandboxControls'
 import { type SubtaskPlace, SubtaskSandboxField } from '@/features/machines/SubtaskSandboxField'
 import '@/index.css'
@@ -36,6 +37,7 @@ const cases: [string, CloudMachinePowerObserved, boolean, string?][] = [
   ['Starting sandbox', 'provisioning', false],
   ['Connecting', 'awake', false],
   ['Getting the code', 'awake', true, 'cloning'],
+  ['Setting up', 'awake', true, 'setup'],
   ['Signing in', 'awake', true, 'signing-in'],
   ['Starting an agent', 'awake', true],
   ['Sleeping', 'asleep', false],
@@ -224,6 +226,15 @@ function Fixture() {
         {rows.map(({ label, box, session }) => (
           <div key={label} data-state={label} className="min-w-0 py-3">
             <SandboxControls box={box} session={session} line actions={actions} />
+            {label === 'Shared sandbox' && params.has('setup') && (
+              <ProjectLog
+                setup={{
+                  ran: true,
+                  failed: true,
+                  log: 'Installing dependencies…\nMissing package lockfile\nExit code 1',
+                }}
+              />
+            )}
           </div>
         ))}
       </section>

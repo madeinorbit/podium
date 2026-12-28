@@ -24,6 +24,7 @@ import { REF_PREFIXES_CHANGED_EVENT } from '@/lib/ref-activation'
 import { cn } from '@/lib/utils'
 import { SettingsPageActions, useSettingsFrame } from '../settings-frame'
 import { settingsReceipt } from '../settings-receipt'
+import { ProjectEnvironment } from './project-environment'
 import { ConfirmInline, EntityRow, Row, Section, useSettingsPermitted, ValueRow } from './shared'
 
 const RepoScanFlow = lazy(() =>
@@ -148,6 +149,7 @@ const ProjectDetail = observer(function ProjectDetail({ row }: { row: SettingsRe
           value={<span className="settings-value break-all">{row.origin ?? 'Local only'}</span>}
         />
       </Section>
+      <ProjectEnvironment repoId={row.repoId} canManage={canManage} />
       <Section title="Checkouts" hint="Where this repository lives on each machine." list>
         {row.checkouts.map((checkout) => (
           <CheckoutRow key={checkout.scan.id} checkout={checkout} />

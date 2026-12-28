@@ -1,5 +1,4 @@
 import { asSessionId, isMachinePathWithinRoot, type MachineId, type UserId } from '@podium/model'
-import type { ProjectHookReport } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 
 /** Use registered roots on the linked machine. A daemon's requested cwd never selects secrets. */
@@ -50,11 +49,13 @@ export async function projectEnvironment(
   return { ...workspace, ...personal }
 }
 
+type ProjectLogEntry = { ran: boolean; failed: boolean; log: string; logPath?: string | undefined }
+
 export async function projectLog(
   store: SessionStore,
   owner: UserId,
   id: string,
-): Promise<{ setup: ProjectHookReport; resume: ProjectHookReport | undefined } | null> {
+): Promise<{ setup: ProjectLogEntry; resume: ProjectLogEntry | undefined } | null> {
   const session = await store.sessions.getSession(asSessionId(id))
   if (!session || session.deletedAt || session.ownerUserId !== owner) return null
   const { machineId, cwd } = session
