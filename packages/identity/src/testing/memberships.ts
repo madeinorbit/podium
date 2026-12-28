@@ -46,7 +46,7 @@ export const MEMBERSHIP_SUITE_CASES = [
   'the same-machine rule admits the sole active member and nobody else',
   'disable then enable between two catch-ups still moves the member generation',
   'imports legacy links by hash, redeems each once and refuses expired links',
-  'accountOfActiveMember names the account of an active member and of nobody else',
+  'accountOfActiveMember and activeMemberOfAccount pair an active member with its account and nobody else',
   'a support grant admits its staff account until it expires or is ended, holds no seat on the roster, and only the grant operations change it',
   'a removed member id cannot be invited to another address or an unbound invitation',
   'an invitation issued before the identity reuse guard cannot restore or retarget a used identity',
@@ -390,9 +390,11 @@ export function membershipCases(context: MembershipCasesContext): void {
 
     // The one read of the sign-in carry-over (POD-6751).
     test(12, async () => {
-      const { accountOfActiveMember } = workspace.memberships
+      const { accountOfActiveMember, activeMemberOfAccount } = workspace.memberships
       expect(await accountOfActiveMember(alice.memberId)).toBe(alice.accountId)
       expect(await accountOfActiveMember('mem_nobody')).toBe(undefined)
+      expect(await activeMemberOfAccount(alice.accountId)).toBe(alice.memberId)
+      expect(await activeMemberOfAccount('acct_nobody')).toBe(undefined)
       // An invited membership names no account yet.
       const { membership: invited } = await invite({ email: 'carol@example.test' })
       expect(await accountOfActiveMember(invited.memberId)).toBe(undefined)
@@ -400,12 +402,16 @@ export function membershipCases(context: MembershipCasesContext): void {
       expect(await accountOfActiveMember(bob.memberId)).toBe(bob.accountId)
       // Bob's id never answers Alice's account, nor hers his.
       expect(bob.accountId === alice.accountId).toBe(false)
+      expect(await activeMemberOfAccount(bob.accountId)).toBe(bob.memberId)
       await workspace.memberships.disable({ actor: asAlice(), memberId: bob.memberId })
       expect(await accountOfActiveMember(bob.memberId)).toBe(undefined)
+      expect(await activeMemberOfAccount(bob.accountId)).toBe(undefined)
       await workspace.memberships.enable({ actor: asAlice(), memberId: bob.memberId })
       expect(await accountOfActiveMember(bob.memberId)).toBe(bob.accountId)
+      expect(await activeMemberOfAccount(bob.accountId)).toBe(bob.memberId)
       await workspace.memberships.remove({ actor: asAlice(), memberId: bob.memberId })
       expect(await accountOfActiveMember(bob.memberId)).toBe(undefined)
+      expect(await activeMemberOfAccount(bob.accountId)).toBe(undefined)
       expect(await accountOfActiveMember(alice.memberId)).toBe(alice.accountId)
       await aliceUnchanged()
     })

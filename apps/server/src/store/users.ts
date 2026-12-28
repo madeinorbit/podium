@@ -322,7 +322,7 @@ const clearMemberAccount = prepared((db, t) =>
 /** What the member rows ask of the memberships themselves. */
 export type BoundMemberships = Pick<
   MembershipOperations,
-  'firstTwoActiveMembers' | 'accountOfActiveMember'
+  'firstTwoActiveMembers' | 'accountOfActiveMember' | 'activeMemberOfAccount'
 >
 
 /** The memberships could not be read now: neither a yes nor a no. Try again later. */
@@ -335,7 +335,7 @@ export class MembershipUnavailable extends Error {
 
 /** For a store no identity was opened on (tests, scripts): its member rows are the memberships. */
 export function memberRowsAsMemberships(
-  users: Pick<UsersRepository, 'recordMembers' | 'get'>,
+  users: Pick<UsersRepository, 'recordMembers' | 'get' | 'findMemberByAccount'>,
 ): BoundMemberships {
   return {
     async firstTwoActiveMembers() {
@@ -346,6 +346,9 @@ export function memberRowsAsMemberships(
     async accountOfActiveMember(memberId) {
       const row = await users.get(asUserId(memberId))
       return row && (row.accountId ?? `account-of:${row.id}`)
+    },
+    async activeMemberOfAccount(accountId) {
+      return (await users.findMemberByAccount(accountId))?.id
     },
   }
 }
@@ -772,6 +775,23 @@ export class UsersRepository {
     } catch (error) {
       throw new MembershipUnavailable({ cause: error })
     }
+  }
+
+  /**
+   * The member an account is in this workspace NOW, as its row says: found where memberships are
+   * kept, since a row can miss its account (a workspace moved from another server, POD-9311) or
+   * still name one whose membership ended. `undefined`: no active membership, or its member row
+   * is not written yet. A source that cannot be read throws {@link MembershipUnavailable}.
+   */
+  async activeMemberOfAccount(accountId: string): Promise<UserAccountRow | undefined> {
+    const memberships = this.boundMemberships()
+    let memberId: string | undefined
+    try {
+      memberId = await memberships.activeMemberOfAccount(accountId)
+    } catch (error) {
+      throw new MembershipUnavailable({ cause: error })
+    }
+    return memberId === undefined ? undefined : await this.get(asUserId(memberId))
   }
 
   /** The sole active member of the directory, or undefined for zero or several. */

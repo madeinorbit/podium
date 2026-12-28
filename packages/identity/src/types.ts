@@ -506,6 +506,12 @@ export interface MembershipOperations {
    */
   accountOfActiveMember(memberId: string): Promise<string | undefined>
   /**
+   * The member an account is here, while its membership is active: one statement. A member row
+   * can miss its account (a workspace moved from another server), so a member is never looked
+   * for there. A support grant is an active membership too; the caller decides about it.
+   */
+  activeMemberOfAccount(accountId: string): Promise<string | undefined>
+  /**
    * SUPPORT GRANTS (POD-8549): a membership with role `support` for a Podium staff account,
    * active until `expiresAt` or until it is ended. A grant is made by a workspace admin
    * (consent, at most {@link SUPPORT_CONSENT_MAX_HOURS}) or by the platform's operator

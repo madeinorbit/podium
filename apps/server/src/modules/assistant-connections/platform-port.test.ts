@@ -38,7 +38,7 @@ afterEach(async () => {
 
 const setMembership = async (
   store: SessionStore,
-  account: string,
+  account: string | null,
   version: number,
   status: 'active' | 'disabled',
 ) =>
@@ -57,7 +57,7 @@ const setMembership = async (
   )
 
 /** The workspace's rows, before either store captures changes. */
-async function seed(store: SessionStore, account: string): Promise<void> {
+async function seed(store: SessionStore, account: string | null): Promise<void> {
   await setMembership(store, account, 1, 'active')
   const machineId = asMachineId('machine-assistants')
   await store.machines.upsertMachine({
@@ -80,6 +80,10 @@ async function workspace(store: SessionStore, account: string) {
     accountOfActiveMember: async (id) => {
       if (source.unavailable) throw new Error('the platform database is busy')
       return memberships.get(id)
+    },
+    activeMemberOfAccount: async (accountId) => {
+      if (source.unavailable) throw new Error('the platform database is busy')
+      return [...memberships].find(([, account]) => account === accountId)?.[0]
     },
   })
   const catchUp = vi.fn(async () => ({ applied: 0 }))
@@ -111,10 +115,10 @@ async function workspace(store: SessionStore, account: string) {
   }
 }
 
-async function harness() {
+async function harness(rowAccountA: string | null = 'acct_a') {
   const [storeA, storeB] = await openWorkspaceStores([A, B])
   opened.push(storeA)
-  await seed(storeA, 'acct_a')
+  await seed(storeA, rowAccountA)
   await seed(storeB, 'acct_b')
   const a = await workspace(storeA, 'acct_a')
   const b = await workspace(storeB, 'acct_b')
@@ -188,6 +192,51 @@ describe('the platform port', () => {
     expect(await h.port.connect({ workspaceId: A, accountId: 'acct_a', ...CLIENT })).toMatchObject({
       ok: true,
     })
+  })
+
+  it('serves a member of a moved workspace, whose member row names no account', async () => {
+    const h = await harness(null)
+    expect((await h.a.data.store.users.get(MEMBER))?.accountId).toBeNull()
+    const id = await h.connect(A, 'acct_a')
+    expect(await h.live(A, id, 'acct_a')).toBe(true)
+    const claims = { connectionId: id, accountId: 'acct_a', clientId: CLIENT.clientId }
+    expect(await principalOfToken(h.a.data, claims)).toMatchObject({
+      ok: true,
+      principal: { onBehalfOf: MEMBER },
+    })
+    // Only the member's own account.
+    expect(
+      await h.port.connect({ workspaceId: A, accountId: 'acct_stranger', ...CLIENT }),
+    ).toMatchObject({ ok: false, reason: 'not-a-member' })
+    expect(await h.live(A, id, 'acct_stranger')).toBe(false)
+    expect(await principalOfToken(h.a.data, { ...claims, accountId: 'acct_stranger' })).toMatchObject(
+      { ok: false },
+    )
+    h.a.source.unavailable = true
+    await expect(
+      h.port.connect({ workspaceId: A, accountId: 'acct_a', ...CLIENT }),
+    ).rejects.toBeInstanceOf(MembershipUnavailable)
+  })
+
+  it('refuses a support grant', async () => {
+    const h = await harness()
+    await h.a.data.store.transact(
+      async () =>
+        await applyMembership(h.a.data.store.users.memberRows, {
+          memberId: 'mem_support',
+          version: 2,
+          authorizationVersion: 0,
+          status: 'active',
+          role: 'support',
+          accountId: 'acct_support',
+          profile: { name: 'Support', email: null, image: null },
+          actor: { system: 'operator' },
+        }),
+    )
+    h.a.memberships.set('mem_support', 'acct_support')
+    expect(
+      await h.port.connect({ workspaceId: A, accountId: 'acct_support', ...CLIENT }),
+    ).toMatchObject({ ok: false, reason: 'not-a-member' })
   })
 
   it('a membership that ended stops it before the member row follows', async () => {

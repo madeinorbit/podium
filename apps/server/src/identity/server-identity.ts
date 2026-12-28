@@ -151,6 +151,8 @@ export function workerMemberships(store: SessionStore, seam?: IdentitySeam): Bou
     firstTwoActiveMembers: () => read((memberships) => memberships.firstTwoActiveMembers()),
     accountOfActiveMember: (memberId) =>
       read((memberships) => memberships.accountOfActiveMember(memberId)),
+    activeMemberOfAccount: (accountId) =>
+      read((memberships) => memberships.activeMemberOfAccount(accountId)),
   }
 }
 
