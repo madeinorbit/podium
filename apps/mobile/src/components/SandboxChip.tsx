@@ -18,6 +18,14 @@ import { Icon } from './Icon'
 import { ChevronDown, Cloud, Moon, Play, RefreshCw } from './icons'
 import { PressableScale } from './PressableScale'
 
+export function sandboxComposerPlaceholder(
+  state: SessionModel['cloudSleepState'],
+  fallback: string,
+) {
+  if (state === 'waking') return 'Waking the agent. Your message will queue…'
+  return state ? 'Message to wake it' : fallback
+}
+
 type Power = 'wake' | 'sleep' | 'retry'
 export type PowerHandle = (machine: string, action: Power) => void
 

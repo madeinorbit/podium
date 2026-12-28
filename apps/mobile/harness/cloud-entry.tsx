@@ -7,7 +7,7 @@ import { Text, View } from 'react-native'
 import { Composer } from '../src/components/Composer'
 import { FormSheetHeader } from '../src/components/compose/FormSheetHeader'
 import { LaunchConfigurationFields } from '../src/components/LaunchConfigurationFields'
-import { SandboxChip } from '../src/components/SandboxChip'
+import { SandboxChip, sandboxComposerPlaceholder } from '../src/components/SandboxChip'
 import {
   type LaunchConfiguration,
   type LaunchPlan,
@@ -97,7 +97,7 @@ function Conversation({ scene }: { scene: string }) {
         )}
       </View>
       <Composer
-        placeholder={scene === 'asleep' ? 'Message to wake it' : 'Message the agent…'}
+        placeholder={sandboxComposerPlaceholder(session.cloudSleepState, 'Message the agent…')}
         onSend={async () => {}}
       />
     </View>

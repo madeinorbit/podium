@@ -241,18 +241,26 @@ describe('phone offline machine label from session homes', () => {
 it('keeps sending available while the sandbox sleeps and clears the machine warning', async () => {
   const app = await renderLive(OFFLINE_SUPERVISOR)
   await screen.findByTestId('machine-offline-banner')
-  act(() =>
-    app.replica.applySnapshot('cloudMachines', [
-      {
-        machineId: session.machineId,
-        purpose: 'sandbox',
-        size: 'medium',
-        powerDesired: 'asleep',
-        powerObserved: 'asleep',
-      } as never,
-    ]),
-  )
+  const update = (powerDesired: 'asleep' | 'awake') =>
+    act(() =>
+      app.replica.applySnapshot('cloudMachines', [
+        {
+          machineId: session.machineId,
+          purpose: 'sandbox',
+          size: 'medium',
+          powerDesired,
+          powerObserved: 'asleep',
+        } as never,
+      ]),
+    )
+  update('asleep')
   const composer = await screen.findByPlaceholderText<HTMLInputElement>('Message to wake it')
   expect(composer.disabled).toBe(false)
   expect(screen.queryByTestId('machine-offline-banner')).toBeNull()
+  update('awake')
+  const waking = await screen.findByPlaceholderText<HTMLInputElement>(
+    'Waking the agent. Your message will queue…',
+  )
+  expect(waking).toBe(composer)
+  expect(waking.disabled).toBe(false)
 })

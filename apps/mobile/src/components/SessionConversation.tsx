@@ -72,6 +72,7 @@ import { lifecycleBarStyles, MobileLifecycleTransition } from './MobileLifecycle
 import { PendingInteractionBand } from './PendingInteractionBand'
 import { PullToRefreshBoundary } from './PullToRefreshBoundary'
 import { type LocalPendingTurn, pendingTurnOf } from './pending-delivery'
+import { sandboxComposerPlaceholder } from './SandboxChip'
 import { SessionActionCard } from './SessionActionCard'
 import { MobileSessionLifecycle } from './SessionLifecycle'
 import { TaskSheet } from './TaskSheet'
@@ -1033,11 +1034,10 @@ const SessionConversationBody = observer(function SessionConversationBody({
             placeholder={
               resumeTimedOut
                 ? 'Message the agent…'
-                : sleep === 'waking'
-                  ? 'Waking the agent. Your message will queue…'
-                  : wakingByMessage || session.status === 'hibernated'
-                    ? 'Message to wake it'
-                    : composer.placeholder
+                : sandboxComposerPlaceholder(
+                    composer.deliverable ? sleep : undefined,
+                    session.status === 'hibernated' ? 'Message to wake it' : composer.placeholder,
+                  )
             }
             onSend={send}
             caption={composerCaption}
