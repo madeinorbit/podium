@@ -124,7 +124,22 @@ async function rig(opts: { laptop?: Parameters<typeof inventoryOf>[0]; repo?: bo
     createdAt: new Date().toISOString(),
   })
   await store.repos.addRepo(REPO, LAPTOP, ORIGIN)
-  if (opts.repo !== false) await store.repos.addRepo('/home/t/sandboxed', SANDBOX, ORIGIN)
+  const noScript = { ran: false, failed: false, log: '' }
+  if (opts.repo !== false) {
+    // An existing checkout has already reported that it carries no setup script.
+    const path = '/home/t/sandboxed'
+    await store.repos.addRepo(path, SANDBOX, ORIGIN)
+    const repoId = await store.repos.resolveRepoIdForPath(path, SANDBOX)
+    await store.transact(
+      async () =>
+        await store.settings.saveProjectReceipt(SANDBOX, {
+          repoId,
+          path,
+          sessionId: 'earlier-session',
+          setup: noScript,
+        }),
+    )
+  }
   const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
   cleanups.push(async () => await reg.dispose())
 
@@ -188,7 +203,7 @@ async function rig(opts: { laptop?: Parameters<typeof inventoryOf>[0]; repo?: bo
     })
     return asSessionId(started.sessionId)
   }
-  return { store, reg, owner, root, put, asked, bring, start }
+  return { store, reg, owner, root, put, asked, bring, start, noScript }
 }
 
 type Rig = Awaited<ReturnType<typeof rig>>
@@ -261,7 +276,7 @@ describe('a start in a sandbox', () => {
     expect(await runOf(r.store, id)).toBeDefined()
   })
 
-  it('asks for the login when its clone ended, and not before', async () => {
+  it('asks for the login after its clone and project setup have ended', async () => {
     const r = await rig({ repo: false })
     await r.store.settings.applyPreferencePatch(
       r.owner,
@@ -283,6 +298,11 @@ describe('a start in a sandbox', () => {
         existed: false,
       },
     })
+    const [setup] = await r.store.machineCommands.openOfKind(SANDBOX, 'cloud.projectSetup')
+    if (!setup) throw new Error('the clone did not order project setup')
+    expect((await rowOf(r.store, id)).startWaitsOn).toBe(setup.id)
+    expect(await jobOf(r)).toBeUndefined()
+    await endCommandAsMachine(r.store, setup.id, { state: 'succeeded', result: r.noScript })
     expect(await rowOf(r.store, id)).toMatchObject({
       cwd: '/home/t/podium-repos/sandboxed',
       startWaitsOn: loginWaitId('copy', SANDBOX, 'codex'),
