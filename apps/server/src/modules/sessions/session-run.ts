@@ -78,6 +78,7 @@ import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import { WishMovedError } from './lifecycle-wish'
 import type { SessionObserverIdentity } from './observer-identity'
+import { restartablePlan } from './planned-restart'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { createRunCommand } from './run-request'
@@ -300,6 +301,11 @@ export class SessionRun {
     if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
     if (row.archived) return { ok: false, reason: sessionRunStatus.reasons['session-archived'] }
     const status = row.status as Session['status']
+    // Its first start never ran and can be asked for again (POD-9344): with its sandbox
+    // (`cloud.retry`) or on another machine (a move), never as a resume of what never was.
+    if (parked(status) && restartablePlan(row) !== undefined) {
+      return { ok: false, reason: row.spawnFailure ?? 'its first start never ran' }
+    }
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
     const restart = input.replace === true

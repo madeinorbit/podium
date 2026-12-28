@@ -35,10 +35,7 @@ export const CloudPlace = z.object({
   sandbox: SandboxChoice.optional(),
   size: CloudMachineSize.optional(),
   /** A sandbox provider's id; absent: the control plane places it. */
-  provider: z
-    .string()
-    .regex(/^[a-z][a-z0-9-]{0,63}$/, 'not a sandbox provider id')
-    .optional(),
+  provider: z.string().min(1).max(64).optional(),
 })
 export type CloudPlace = z.infer<typeof CloudPlace>
 
