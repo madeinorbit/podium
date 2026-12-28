@@ -76,6 +76,14 @@ async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
       const sealed = await store.vault.seal(binding(owner, version), bytes)
       const id = randomUUID()
       const key = setupKey(id)
+      // A crash between storage and publication must not strand an encrypted
+      // blob (or its byte reservation). Cancel this deletion only in the same
+      // transaction that makes the new object visible.
+      const requestedAt = Date.now()
+      const dueAt = requestedAt + 86_400_000
+      await ctx.checkpoint(() =>
+        deleteBlobsLater(store, store.workspaceId, [key], { delayDays: 1, now: () => requestedAt }),
+      )
       ctx.signal.throwIfAborted()
       await putUpload(
         files,
@@ -87,15 +95,15 @@ async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
       return await ctx.commit(async () => {
         const current = await store.settings.sandboxSetup(owner)
         if (
+          Date.now() >= dueAt ||
           current.version !== before.version ||
           !(await setupEnabled(store, owner)) ||
           !(await ownMachine(store, source, owner)) ||
           (await store.cloudMachines.get(source))
-        ) {
-          await deleteBlobsLater(store, store.workspaceId, [key])
+        )
           return
-        }
         await store.vault.assertCurrentKey(sealed.keyId)
+        await store.blobDeletions.remove([{ key, isPrefix: false, requestedAt, dueAt }])
         await store.settings.saveSandboxSetup(owner, {
           version,
           saved: { source, id, digest, keyId: sealed.keyId },

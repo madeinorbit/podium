@@ -110,6 +110,7 @@ it('requires opt-in, keeps an encrypted snapshot while offline and installs a ne
     const ref = await store.settings.sandboxSetup(owner)
     expect(ref.version).toBe(1)
     if (!ref.saved) throw new Error('missing setup')
+    expect((await store.blobDeletions.pending([setupKey(ref.saved.id)])).size).toBe(0)
     const blob = await files.get(setupKey(ref.saved.id))
     const sealed = await new Response(blob?.body).text()
     expect(sealed).toMatch(/^vault:v1:/)
