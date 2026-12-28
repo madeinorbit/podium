@@ -47,14 +47,17 @@ async function collect(
     const known = previous && store.vault.canOpen(previous.keyId) ? previous.digest : undefined
     try {
       const { bundle } = await queries.ask(K.sandboxSetupExport, source, known ? { known } : {})
-      if (!bundle) return
-      if (bundle.files.length || source === previous?.source) return { source, bundle }
-      empty ??= { source, bundle }
+      if (!bundle) {
+        if (previous?.hasFiles) return
+        continue
+      }
+      if (bundle.files.length) return { source, bundle }
+      if (!previous?.hasFiles || source === previous.source) empty ??= { source, bundle }
     } catch {
       /* Older or disconnected daemon. Try the next machine. */
     }
   }
-  if (!previous) return empty
+  return empty
 }
 
 async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
@@ -106,7 +109,7 @@ async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
         await store.blobDeletions.remove([{ key, isPrefix: false, requestedAt, dueAt }])
         await store.settings.saveSandboxSetup(owner, {
           version,
-          saved: { source, id, digest, keyId: sealed.keyId },
+          saved: { source, id, digest, keyId: sealed.keyId, hasFiles: bundle.files.length > 0 },
         })
         if (before.saved)
           await deleteBlobsLater(store, store.workspaceId, [setupKey(before.saved.id)])

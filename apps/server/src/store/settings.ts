@@ -252,7 +252,7 @@ export type InstancePreferencesFeedCapture = (
 /** A pointer only. File names, omissions and contents stay in the sealed object. */
 export type SandboxSetupRef = {
   version: number
-  saved?: { id: string; digest: string; source: MachineId; keyId: string }
+  saved?: { id: string; digest: string; source: MachineId; keyId: string; hasFiles: boolean }
 }
 
 export class SettingsRepository {
