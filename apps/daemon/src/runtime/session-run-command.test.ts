@@ -310,6 +310,19 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.starts).toEqual([])
   })
 
+  it('starts fresh when a wake raced recovery of a missing terminal before the first turn', async () => {
+    const f = fake()
+    f.held.set(SID, { state: 'recovering', cwd: '/p' })
+    const wake = body()
+    delete wake.setup!.spawn.resume
+    const running = runSessionRun(f.deps, wake, context())
+    f.held.delete(SID)
+    f.emit({ kind: 'ended', end: { kind: 'recovery-failed', reason: 'session not found' } })
+    expect((await running).state).toBe('succeeded')
+    expect(f.starts).toHaveLength(1)
+    expect(f.starts[0]?.resume).toBeUndefined()
+  })
+
   it('waits for a held start it did not make, and reports its outcome', async () => {
     const f = fake()
     f.held.set(SID, { state: 'starting', cwd: '/p' })

@@ -91,6 +91,27 @@ describe('daemon restart before typing (POD-5556)', () => {
     await after.handle.stop()
   })
 
+  it('retries only a freshly reserved first prompt on a new process after sleep', async () => {
+    vi.useFakeTimers()
+    const after = owner({
+      read: () => ({
+        typingStarted: true,
+        outcome: { t: 'delivery', rowId: input.rowId, outcome: 'failed', cause: 'unconfirmed' },
+      }),
+      store: vi.fn(),
+      start: vi.fn(),
+      clear: vi.fn(),
+      record: vi.fn(),
+    })
+    after.idle()
+    for (let i = 0; i < 2; i++) {
+      await after.handle.send({ ...input, initialPrompt: true }, options)
+      await vi.advanceTimersByTimeAsync(200)
+    }
+    expect(after.send).toHaveBeenCalledTimes(1)
+    await after.handle.stop()
+  })
+
   it('keeps a started write on the confirm-or-unconfirmed path after restart', async () => {
     vi.useFakeTimers()
     const after = owner({

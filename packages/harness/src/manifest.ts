@@ -1689,6 +1689,8 @@ export interface ServerRuntimeSpec {
   openapiPath?: string
   /** Minimum harness version required for admission (preview channels may pin builds). */
   versionRange: Declared<string>
+  /** A CLI can remain usable in a terminal after a breaking change to its server API. */
+  supportsServerApi?(version: string): boolean
   /** Newest fixture-verified version; never limits admission. */
   verifiedThrough?: string
   /**

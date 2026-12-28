@@ -173,6 +173,79 @@ describe('opencode state provider', () => {
     expect(agentStateProviderFor('opencode')).toBe(opencodeStateProvider)
   })
 
+  it('waits for the model row of the 2.6.7 composer before typing', () => {
+    const blocked = (caption: string) =>
+      opencodeStateProvider.screen?.([
+        '    ┃  Ask anything…',
+        '    ┃',
+        '    ┃  ' + caption,
+        '    ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀',
+      ]).dialogOpen
+    expect(blocked('')).toBe(true)
+    expect(blocked('Build auto · No provider selected Connect a provider')).toBe(true)
+    expect(blocked('Build auto · Big Pickle OpenCode')).toBe(false)
+    expect(blocked('auto Big Pickle')).toBe(false)
+  })
+
+  it('selects the private 2.x TUI and supplies its model alongside existing config', () => {
+    const launch = opencodeManifest.launch({
+      cwd: '/repo',
+      podiumSessionId: asSessionId('pod-test'),
+      harnessContext: testHarnessContext({ kind: 'opencode', version: '2.6.7' }),
+      env: { OPENCODE_CONFIG_CONTENT: '{"permission":{"edit":"ask"}}' },
+      model: 'opencode/big-pickle',
+      initialPrompt: 'Hello',
+    })
+    expect(launch.args).toEqual(['--standalone', '--prompt=Hello'])
+    expect(JSON.parse(launch.env?.OPENCODE_CONFIG_CONTENT ?? '{}')).toEqual({
+      model: 'opencode/big-pickle',
+      permission: { edit: 'ask' },
+    })
+    expect(opencodeManifest.capabilities.submitVerification).toBe(true)
+  })
+
+  it('finds the 2.6.7 session, its first prompt and the reply followed by idle', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'podium-opencode-v2-'))
+    const databasePath = join(root, 'session.db')
+    const db = openDatabase(databasePath)
+    const events: AgentStateEvent[] = []
+    const texts: string[] = []
+    let observer: ReturnType<typeof observeOpencodeState> | undefined
+    try {
+      // 2.6.7 keeps user text on session_message. Only assistant content has parts.
+      db.exec(`CREATE TABLE session_v2 (id TEXT, directory TEXT, title TEXT, model TEXT,
+        time_created INTEGER, time_updated INTEGER, time_compacting INTEGER, time_archived INTEGER);
+        CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT,
+          time_created INTEGER, time_updated INTEGER, data TEXT);
+        CREATE TABLE session_part (message_id TEXT, session_id TEXT, ordinal INTEGER, type TEXT,
+          time_created INTEGER, time_updated INTEGER, data TEXT);
+        INSERT INTO session_v2 VALUES ('ses_test','/repo',null,'{"providerID":"opencode","id":"big-pickle"}',1,5,null,null);
+        INSERT INTO session_message VALUES ('msg_1','ses_test','user',2,2,'{"text":"Respond only with CLOUD_OK. No tools."}');`)
+      observer = observeOpencodeState({
+        cwd: '/repo',
+        homeDir: root,
+        databasePath,
+        loadSource,
+        pollMs: 10,
+        startedAtMs: 1,
+        onEvents: (batch) => events.push(...batch),
+        onTranscriptItems: (items) => texts.push(...items.map((item) => item.text)),
+      })
+      await waitFor(() => events.some((event) => event.kind === 'prompt_submitted'))
+      expect(observer.sessionId).toBe('ses_test')
+      db.exec(`INSERT INTO session_message VALUES ('msg_2','ses_test','assistant',3,4,'{"finish":"stop"}');
+        INSERT INTO session_part VALUES ('msg_2','ses_test',0,'text',3,4,'{"type":"text","text":"CLOUD_OK"}');
+        INSERT INTO session_message VALUES ('msg_3','ses_test','idle',5,5,'{"outcome":"succeeded"}');`)
+      await waitFor(() => events.some((event) => event.kind === 'turn_completed'))
+      expect(texts).toEqual(['Respond only with CLOUD_OK. No tools.', 'CLOUD_OK'])
+      expect(events.at(-1)).toMatchObject({ kind: 'turn_completed', verdict: { kind: 'done' } })
+    } finally {
+      observer?.stop()
+      db.close()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
   it('forwards existing Store reads with native time/cursor and the actual host causal identity', async () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-opencode-context-'))
     const root = join(home, '.local', 'share', 'opencode')

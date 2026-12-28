@@ -345,7 +345,24 @@ export async function runSessionRun(
   const result: Result = {}
   if (!restart) {
     const held = deps.holding(sessionId)
-    if (held) return await alreadyHeld(deps, sessionId, held)
+    if (
+      held?.state === 'recovering' &&
+      !setup.attachOnly &&
+      !setup.spawn.resume &&
+      !body.wish.firstStart
+    ) {
+      // A wake can meet the daemon still looking for a terminal lost in
+      // sleep. Continue only on a full, fresh launch and proven process loss.
+      const outcome = await nextOutcome(deps, sessionId, true)
+      if (
+        outcome?.kind !== 'ended' ||
+        outcome.end.kind !== 'recovery-failed' ||
+        outcome.end.reason !== 'session not found' ||
+        (await deps.alive(sessionId).catch(() => true))
+      ) {
+        return outcomeOf(outcome ?? { kind: 'released' }, { already: true })
+      }
+    } else if (held) return await alreadyHeld(deps, sessionId, held)
   }
   const { agentKind, resume } = setup.spawn
   if (resume && !setup.attachOnly) {

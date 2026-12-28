@@ -40,7 +40,6 @@ describe('opencode version gate', () => {
   })
 
   it.each([
-    '2.0.0',
     '1.25.0',
     'command not found: opencode',
     '   ',
@@ -48,7 +47,7 @@ describe('opencode version gate', () => {
     expect(gateOpencodeVersion(output)).toBeNull()
   })
 
-  it('refuses only below the floor with an actionable message', () => {
+  it('refuses below the floor with an actionable message', () => {
     expect(gateOpencodeVersion('1.17.99')?.body).toContain('Install opencode 1.18 or newer')
   })
 })
