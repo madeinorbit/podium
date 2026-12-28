@@ -774,6 +774,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads time for the reconcile deadlines and the observed time of a cloud machine row; no external publication.',
   },
+  'apps/server/src/modules/cloud/placement.ts#PreparedSandbox.create': {
+    kind: 'contained',
+    why: "Writes a new sandbox's machine, custody and cloud rows and its create job with the start that asked for it (POD-9344): database rows only, which a rollback takes back. The background worker calls the cloud after the commit.",
+  },
   'apps/server/src/modules/cloud/operation-ended-route.ts#<module>.now': {
     kind: 'contained',
     why: 'Reads time for the observed time of a cloud machine row the control plane reported on; no external publication.',

@@ -35,6 +35,7 @@
  * executor is registered only by the machine process (`live/effect-executors.ts`).
  */
 
+import { createHash } from 'node:crypto'
 import { type DraftIssueArtifactInput, sessionCommandPlaneInputs } from '@podium/commands'
 import {
   asMachineId,
@@ -136,9 +137,9 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
   }
 
   /**
-   * THE CLOUD IS A PLACE LIKE A MACHINE (POD-9344): the sandbox is found or made here, with its
-   * rows and the session's in one transaction, and the start is then an ordinary one pinned to it.
-   * A start that fails takes a sandbox it made with it.
+   * THE CLOUD IS A PLACE LIKE A MACHINE (POD-9344): the sandbox is found or made here, and the
+   * start is then an ordinary one pinned to it. A sandbox made here has an id made from the
+   * record's, so a start that fails, or that a stopped server never finished, takes it away.
    */
   const runPlaced = async (
     record: EffectRow,
@@ -170,6 +171,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
         place: cloud ?? {},
         ...(input.agentKind === undefined ? {} : { agent: input.agentKind }),
         repo: repo ?? { originUrl: null, repoId: null },
+        newId: sandboxIdOf(record),
         ...(issue
           ? {
               task: {
@@ -185,29 +187,30 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     } catch (error) {
       return launchFailed(error)
     }
+    let outcome: EffectOutcome
     try {
-      return await store.transact(async () => {
-        await sandbox.create()
-        const outcome = await run(record, { ...rest, machineId: sandbox.machineId })
-        if (outcome.status !== 'succeeded') throw new SandboxStartFailed(outcome)
-        // The task is in this sandbox from now on: the next agent on it finds it there.
-        const row = await store.sessions.getSession(sessionId)
-        const task = row?.issueId ? await store.issues.getIssue(row.issueId) : undefined
-        if (task && !task.worktreePath && task.machineId !== sandbox.machineId) {
-          await asSystemWrite(
-            async () =>
-              await services.issues.crud.update(deps.live().sessions.serverWriter, task.id, {
-                machineId: sandbox.machineId,
-                cloudPlace: cloud ?? {},
-              }),
-          )
-        }
-        return outcome
-      })
+      if (sandbox.isNew) await store.transact(async () => await sandbox.create())
+      outcome = await run(record, { ...rest, machineId: sandbox.machineId })
     } catch (error) {
-      if (error instanceof SandboxStartFailed) return error.outcome
-      return launchFailed(error)
+      outcome = launchFailed(error)
     }
+    if (outcome.status !== 'succeeded') {
+      if (sandbox.isNew) await services.sandboxes.discard(sandbox.machineId)
+      return outcome
+    }
+    // The task is in this sandbox from now on: the next agent on it finds it there.
+    const row = await store.sessions.getSession(sessionId)
+    const task = row?.issueId ? await store.issues.getIssue(row.issueId) : undefined
+    if (task && !task.worktreePath && task.machineId !== sandbox.machineId) {
+      await asSystemWrite(
+        async () =>
+          await services.issues.crud.update(deps.live().sessions.serverWriter, task.id, {
+            machineId: sandbox.machineId,
+            cloudPlace: cloud ?? {},
+          }),
+      )
+    }
+    return outcome
   }
 
   const run = async (
@@ -358,8 +361,12 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       (await deps.services.sandboxes.isSandbox(input.machineId)),
     run: async (ctx) =>
       await settleSpawn(ctx.record, ctx.input, await runPlaced(ctx.record, ctx.input)),
-    recover: async (ctx) =>
-      await settleSpawn(ctx.record, ctx.input, await recoverLaunch(ctx.record, ctx.input)),
+    recover: async (ctx) => {
+      const outcome = await recoverLaunch(ctx.record, ctx.input)
+      if (outcome.status === 'failed' && ctx.input.machineId === CLOUD_PLACE)
+        await deps.services.sandboxes.discard(sandboxIdOf(ctx.record))
+      return await settleSpawn(ctx.record, ctx.input, outcome)
+    },
   }
   effects.executors.register(executor)
 
@@ -469,11 +476,18 @@ async function spawnAgentNow(
   })
 }
 
-/** A start in a sandbox that did not start: it rolls back the sandbox's rows with its own. */
-class SandboxStartFailed extends Error {
-  constructor(readonly outcome: EffectOutcome) {
-    super('the start in the sandbox failed')
-  }
+/** The machine id of the sandbox a launch makes: the same for the same record. */
+function sandboxIdOf(record: Pick<EffectRow, 'id'>): MachineId {
+  const hex = createHash('sha256').update(`sandbox:${record.id}`).digest('hex')
+  return asMachineId(
+    [
+      hex.slice(0, 8),
+      hex.slice(8, 12),
+      hex.slice(12, 16),
+      hex.slice(16, 20),
+      hex.slice(20, 32),
+    ].join('-'),
+  )
 }
 
 const refused = (message: string): EffectOutcome => ({

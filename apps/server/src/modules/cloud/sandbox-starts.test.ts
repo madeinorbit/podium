@@ -11,6 +11,7 @@ import {
   type CloudPlace,
   type IssueId,
   type MachineId,
+  mintDeviceId,
   type SessionId,
   type UserId,
 } from '@podium/model'
@@ -164,6 +165,46 @@ describe('a start in the cloud', () => {
       startWaitsOn: `session-run:${first}:first-start`,
     })
     expect(await w.store.cloudMachines.all()).toHaveLength(1)
+  })
+
+  it('starts a session with no task yet: a draft in a sandbox of its own; a failed one leaves none', async () => {
+    const w = await world()
+    const launch = async (input: Record<string, unknown>) => {
+      const sessionId = crypto.randomUUID() as SessionId
+      const id = mintDeviceId('eff_')
+      expect(
+        await w.submit(w.alice, 'effects.create', {
+          id,
+          kind: 'session.launch',
+          target: { kind: 'session', id: sessionId },
+          input: { cwd: REPO, machineId: 'cloud', ...input },
+        }),
+      ).toMatchObject({ outcome: 'applied' })
+      return { sessionId, id }
+    }
+    const { sessionId } = await launch({ agentKind: 'codex', initialPrompt: 'Look around.' })
+    const row = await w.waiting(sessionId)
+    const task = await w.store.issues.getIssue(row?.issueId as IssueId)
+    expect(task).toMatchObject({ draft: true, cloudPlace: {} })
+    expect(task?.machineId).toBe(row?.machineId)
+    expect(await w.store.cloudMachines.get(asMachineId(row?.machineId ?? ''))).toMatchObject({
+      purpose: 'sandbox',
+      powerDesired: 'awake',
+    })
+
+    // A file that is no longer held: refused after its sandbox was made, which goes again.
+    const failed = await launch({
+      agentKind: 'codex',
+      initialPrompt: 'With a file.',
+      draftIssue: { repoPath: REPO },
+      draftArtifactUploads: [{ id: `art_${crypto.randomUUID()}`, uploadId: crypto.randomUUID() }],
+    })
+    await vi.waitFor(
+      async () => expect((await w.store.effects.get(failed.id))?.status).toBe('failed'),
+      { timeout: 10_000 },
+    )
+    const wished = (await w.store.cloudMachines.all()).map((each) => each.powerDesired)
+    expect(wished.sort()).toEqual(['awake', 'deleted'])
   })
 
   it('stores the wish of a task that has not started, and a machine chosen later replaces it', async () => {

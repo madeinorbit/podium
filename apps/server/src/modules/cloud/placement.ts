@@ -7,8 +7,10 @@
  *
  * `place` runs before the start's transaction: it reads the plan (another database on a hosted
  * server), checks what a person must hear at once, and reserves the machine id of a new sandbox.
- * `create` writes the sandbox's rows and its create job, inside the start's transaction, so the
- * task, its sandbox and its session exist together or not at all.
+ * `create` writes the sandbox's rows and its create job. A task's start calls it inside its own
+ * transaction, so the task, its sandbox and its session exist together or not at all. A session
+ * launched with no task yet (`session-launch-effect.ts`) writes the sandbox first, under an id made
+ * from its launch record, and discards it when the start fails.
  *
  * WHO USES A SANDBOX is read from the tasks and sessions with its machine id. Nothing here says
  * one task has one sandbox: `task` (the default) finds the sandbox the task is in, if there is one.
@@ -74,6 +76,8 @@ export interface SandboxAsk {
   readonly agent?: string
   /** The repository the sandbox gets its code from. */
   readonly repo?: Pick<SourceRepo, 'originUrl' | 'repoId'>
+  /** The machine id a new sandbox gets, when the asker must find it again; absent: a fresh one. */
+  readonly newId?: MachineId
 }
 
 export interface PreparedSandbox {
@@ -88,7 +92,7 @@ export class SandboxPlacement {
   constructor(
     private readonly deps: {
       readonly store: SessionStore
-      readonly cloudMachines: Pick<CloudMachineService, 'plan' | 'createSandbox'>
+      readonly cloudMachines: Pick<CloudMachineService, 'plan' | 'createSandbox' | 'setPower'>
     },
   ) {}
 
@@ -140,7 +144,7 @@ export class SandboxPlacement {
     }
     const refusal = ask.repo === undefined ? undefined : cloneRefusalOf(ask.repo)
     if (refusal !== undefined) throw new SandboxPlacementRefused(refusal.message)
-    const machineId = asMachineId(randomUUID())
+    const machineId = ask.newId ?? asMachineId(randomUUID())
     return {
       machineId,
       isNew: true,
@@ -157,6 +161,19 @@ export class SandboxPlacement {
           plan,
         ),
     }
+  }
+
+  /**
+   * Delete a sandbox whose start did not become one, in a transaction of its own. Nothing when
+   * there is none, or it is being deleted.
+   */
+  async discard(machineId: MachineId): Promise<void> {
+    const { store, cloudMachines } = this.deps
+    const plan = await cloudMachines.plan()
+    await store.transact(async () => {
+      if ((await store.cloudMachines.get(machineId)) === undefined) return
+      await cloudMachines.setPower(machineId, 'deleted', plan)
+    })
   }
 
   /** The sandbox `choice` names, when it runs already; undefined: a new one is made. */
