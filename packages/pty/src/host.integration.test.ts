@@ -7,7 +7,9 @@
  * Integration lane (the Rust host, built from the vendored crate on first use;
  * real processes, real ptys); never the unit lane.
  */
+
 import { spawnSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
@@ -850,6 +852,34 @@ describe.skipIf(!hostAvailable)(
       await s.connection.write(Buffer.from('ping\n'))
       await waitFor(() => out === 'ping\n', 'pipe echo through the merged ring')
     }, 30_000)
+
+    it('12b. a line longer than one frame reaches the engine whole (POD-9253)', async () => {
+      const durable = createDurableProcess()
+      const s = await durable.spawnHeadless({
+        label: label('longline'),
+        cmd: process.execPath,
+        args: [
+          '-e',
+          `require('node:readline').createInterface({ input: process.stdin }).on('line', (l) =>
+             console.log(l.length + ' ' + require('node:crypto').createHash('sha256').update(l).digest('hex')))`,
+        ],
+        cwd: root,
+      })
+      sessions.push(s)
+      await s.ready
+      let out = ''
+      s.connection.onData((_seq, d) => {
+        out += d.toString()
+      })
+      // The screenshot that hung a chat, as base64; then past the host's whole queue.
+      const lines = [1_296_884, 20 << 20].map((size, i) => String(i).repeat(size))
+      for (const l of [...lines, 'short']) void s.connection.write(Buffer.from(`${l}\n`))
+      const want = [...lines, 'short'].map(
+        (l) => `${l.length} ${createHash('sha256').update(l).digest('hex')}\n`,
+      )
+      await waitFor(() => out === want.join(''), 'three whole lines')
+      expect(s.connection.isOpen).toBe(true)
+    }, 60_000)
 
     it('13. size operations on a headless engine are refused with ERR NO_PTY', async () => {
       const durable = createDurableProcess()

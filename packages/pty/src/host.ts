@@ -104,6 +104,20 @@ export const HostErr = {
 /** `fromSeq` meaning "from the tail: replay nothing". */
 export const HOST_TAIL = 0xffff_ffff_ffff_ffffn
 
+/**
+ * The most input one WRITE frame carries. The host closes the connection on any
+ * client frame over 1 MiB (proto.rs MAX_FRAME), so a longer write goes out in
+ * pieces (POD-9253: a message with a large screenshot is one line over that).
+ */
+export const HOST_WRITE_CHUNK = 512 * 1024
+
+/**
+ * How much of a write that needs pieces may be on its way to the program at
+ * once. Below the host's input queue (proto.rs MAX_INPUT_QUEUE, 16 MiB), so
+ * the host never refuses a piece in the middle and leaves half a line behind.
+ */
+export const HOST_WRITE_WINDOW = 4 * 1024 * 1024
+
 export function encodeHostFrame(type: number, payload: Uint8Array = new Uint8Array(0)): Buffer {
   const out = Buffer.alloc(5 + payload.byteLength)
   out.writeUInt32BE(payload.byteLength + 1, 0)
@@ -227,7 +241,12 @@ type Pending = {
   resolve: (v: unknown) => void
   reject: (e: Error) => void
 }
-type PendingWrite = { id: number; resolve: (bytes: number) => void; reject: (e: Error) => void }
+type PendingWrite = {
+  id: number
+  size: number
+  resolve: (bytes: number) => void
+  reject: (e: Error) => void
+}
 type PendingReplay = {
   resolve: (r: { from: bigint; bytes: number }) => void
   reject: (e: Error) => void
@@ -244,6 +263,10 @@ export class HostConnection {
   private readonly decode = createHostFrameDecoder()
   private readonly pending: Pending[] = []
   private readonly pendingWrites: PendingWrite[] = []
+  /** Pieces of a long write, and what was written after it, not yet sent. */
+  private readonly outbox: { frame: Buffer; size: number }[] = []
+  /** Input bytes sent that the host has not reported written to the program. */
+  private inFlight = 0
   private readonly pendingReplays: PendingReplay[] = []
   private replaying: { from: bigint; bytes: number } | undefined
   private nextWriteId = 1
@@ -303,6 +326,7 @@ export class HostConnection {
     const e = err ?? new Error('podium-host connection closed')
     if (!this.welcomed) this.rejectWelcome(e)
     for (const p of this.pending.splice(0)) p.reject(e)
+    this.outbox.length = 0
     for (const w of this.pendingWrites.splice(0)) w.reject(e)
     for (const r of this.pendingReplays.splice(0)) r.reject(e)
     for (const cb of [...this.closeCbs]) cb(err)
@@ -396,8 +420,7 @@ export class HostConnection {
       case HostFrame.WRITTEN: {
         const id = p.readUInt32BE(0)
         const bytes = p.readUInt32BE(4)
-        const i = this.pendingWrites.findIndex((w) => w.id === id)
-        if (i >= 0) (this.pendingWrites.splice(i, 1)[0] as PendingWrite).resolve(bytes)
+        this.takeWrite(this.pendingWrites.findIndex((w) => w.id === id))?.resolve(bytes)
         return
       }
       case HostFrame.EXITED: {
@@ -431,15 +454,15 @@ export class HostConnection {
         // yet sent) or a resize is outstanding.
         if (p.length >= 6 + n + 4) {
           const id = p.readUInt32BE(6 + n)
-          const i = this.pendingWrites.findIndex((w) => w.id === id)
-          if (i >= 0) {
-            ;(this.pendingWrites.splice(i, 1)[0] as PendingWrite).reject(err)
+          const refused = this.takeWrite(this.pendingWrites.findIndex((w) => w.id === id))
+          if (refused) {
+            refused.reject(err)
             return
           }
         }
         const req = this.pending.shift()
         if (req) req.reject(err)
-        else if (this.pendingWrites.length) (this.pendingWrites.shift() as PendingWrite).reject(err)
+        else if (this.pendingWrites.length) this.takeWrite(0)?.reject(err)
         else for (const cb of [...this.errCbs]) cb(err)
         return
       }
@@ -477,16 +500,66 @@ export class HostConnection {
     this.sock.write(encodeHostFrame(type, payload))
   }
 
+  /**
+   * Input for the program, in order. Resolves with the bytes written once the
+   * program's input took them all. Input longer than one frame may carry goes
+   * out in pieces, paced by the host's answers; what is written meanwhile
+   * waits behind it.
+   */
   write(data: Uint8Array): Promise<number> {
     if (this.closed) return Promise.reject(new Error('podium-host connection closed'))
+    if (data.byteLength <= HOST_WRITE_CHUNK) return this.writePiece(data, this.outbox.length > 0)
+    const pieces: Promise<number>[] = []
+    for (let at = 0; at < data.byteLength; at += HOST_WRITE_CHUNK) {
+      pieces.push(this.writePiece(data.subarray(at, at + HOST_WRITE_CHUNK), true))
+    }
+    return Promise.all(pieces).then(
+      (written) => written.reduce((sum, bytes) => sum + bytes, 0),
+      (err: unknown) => {
+        // Only part of it reached the program, and nothing can take that back:
+        // the next input would run into the torn piece. End the connection, so
+        // its owner learns the channel is broken.
+        if (err instanceof HostError && err.code === HostErr.INPUT_FULL) this.sock.destroy(err)
+        throw err
+      },
+    )
+  }
+
+  private writePiece(data: Uint8Array, paced: boolean): Promise<number> {
     const id = this.nextWriteId++
     const p = Buffer.alloc(4 + data.byteLength)
     p.writeUInt32BE(id, 0)
     p.set(data, 4)
+    const frame = encodeHostFrame(HostFrame.WRITE, p)
     return new Promise<number>((resolve, reject) => {
-      this.pendingWrites.push({ id, resolve, reject })
-      this.sock.write(encodeHostFrame(HostFrame.WRITE, p))
+      this.pendingWrites.push({ id, size: data.byteLength, resolve, reject })
+      if (paced) {
+        this.outbox.push({ frame, size: data.byteLength })
+        this.sendPaced()
+        return
+      }
+      this.inFlight += data.byteLength
+      this.sock.write(frame)
     })
+  }
+
+  private sendPaced(): void {
+    for (let next = this.outbox[0]; next; next = this.outbox[0]) {
+      if (this.inFlight > 0 && this.inFlight + next.size > HOST_WRITE_WINDOW) return
+      this.outbox.shift()
+      this.inFlight += next.size
+      this.sock.write(next.frame)
+    }
+  }
+
+  /** The answered write at `index`, off the books; room for the next pieces. */
+  private takeWrite(index: number): PendingWrite | undefined {
+    const write = index >= 0 ? this.pendingWrites.splice(index, 1)[0] : undefined
+    if (write) {
+      this.inFlight -= write.size
+      this.sendPaced()
+    }
+    return write
   }
 
   resize(cols: number, rows: number): Promise<HostResized> {
@@ -582,6 +655,8 @@ export class HostConnection {
   /** Orderly close: DETACH, then end the socket. */
   detach(): void {
     if (this.closed) return
+    // A line half sent would spoil the next one: hand over the rest first.
+    for (const next of this.outbox.splice(0)) this.sock.write(next.frame)
     this.send(HostFrame.DETACH)
     this.sock.end()
     // The host closes its end after the DETACH; do not wait for it.

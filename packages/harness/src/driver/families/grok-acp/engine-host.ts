@@ -234,6 +234,8 @@ interface HeldEngine {
   session: EngineAttachment
   childPid: number | undefined
   exit: { code: number; signal: number } | undefined
+  /** The channel is gone though the engine never said it ended (POD-9253). */
+  lost?: boolean
   banner: string
 }
 
@@ -354,7 +356,7 @@ export function createGrokEngineHost(
         } catch {
           // Already gone; the sweep below is still owed its scope.
         }
-        await engineExited(held, deps.gracefulExitMs)
+        if (!held.lost) await engineExited(held, deps.gracefulExitMs)
       }
       held.session.dispose()
     }
@@ -459,7 +461,9 @@ export function createGrokEngineHost(
 
       const scopeUnit = scopeFor(input.sessionId).scopeUnitFor(label)
       const endpoint: GrokAcpEndpoint = {
-        transport: hostTransport(input.sessionId, held),
+        transport: hostTransport(input.sessionId, held, () =>
+          owner.destroyEngine(label, input.sessionId),
+        ),
         process: {
           key: label,
           ...(held.childPid !== undefined ? { pid: held.childPid } : {}),
@@ -477,7 +481,7 @@ export function createGrokEngineHost(
             ...(held.childPid !== undefined ? { pid: held.childPid } : {}),
             ...(scopeUnit ? { scopeUnit } : {}),
           }),
-        alive: () => held.exit === undefined,
+        alive: () => held.exit === undefined && !held.lost,
         /** The host's EXITED frame, when the engine has reported its own exit. */
         engineExit: () => held.exit ?? engines.get(input.sessionId)?.exit,
         // `grok agent stdio` takes no mode flag: the runtime sets the
@@ -591,15 +595,19 @@ export function createGrokEngineHost(
  * died with the old driver, so replaying stale responses into new ones would
  * be fabrication, and `session/load` re-establishes the conversation instead.
  */
-function hostTransport(sessionId: SessionId, held: HeldEngine): GrokAcpTransport {
+function hostTransport(
+  sessionId: SessionId,
+  held: HeldEngine,
+  endEngine: () => Promise<void>,
+): GrokAcpTransport {
   let buffer = ''
   let closed = false
   return {
     write(line) {
       if (closed) return
       held.session.connection.write?.(Buffer.from(line))?.catch(() => {
-        // A write to a dead channel is the engine being gone; the close path
-        // below reports it, and throwing here would surface the fact twice.
+        // A refused write is the engine or its channel being gone; the close
+        // path below reports it, and throwing here would surface the fact twice.
       })
     },
     onLine(handler) {
@@ -623,6 +631,19 @@ function hostTransport(sessionId: SessionId, held: HeldEngine): GrokAcpTransport
         handler.closed()
       }
       held.session.connection.onExit(ended)
+      held.session.connection.onLost?.((loss) => {
+        held.lost = true
+        log.warn('lost the channel to the Grok ACP engine', { sessionId, ...loss })
+        // An engine that may hold half a line would read the next one as its
+        // rest (POD-9253): end it, so the session resumes in a fresh one.
+        if (!loss.inputUncertain) ended()
+        else
+          void endEngine()
+            .catch((err: unknown) => {
+              log.warn('could not end the engine behind a lost channel', { sessionId, err })
+            })
+            .finally(ended)
+      })
     },
     close() {
       if (closed) return

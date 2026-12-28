@@ -2,11 +2,16 @@
 import { type ChildProcess, spawn } from 'node:child_process'
 import { constants } from 'node:os'
 import { flattenEngineSpawn, type TestEngineSpawn } from '../../../testing/binding-records.js'
-import type { EngineAttachment, EngineProcessOwner } from '../../engine-supervision.js'
+import type {
+  EngineAttachment,
+  EngineChannelLoss,
+  EngineProcessOwner,
+} from '../../engine-supervision.js'
 
 interface Conn {
   data: Set<(seq: bigint, data: Buffer) => void>
   exit: Set<(code: number, signal: number) => void>
+  lost: Set<(loss: EngineChannelLoss) => void>
   live: boolean
 }
 
@@ -31,7 +36,7 @@ export function createFakeHosts() {
     fromSeq: bigint | 'tail',
     lateJoin: boolean,
   ): EngineAttachment => {
-    const conn: Conn = { data: new Set(), exit: new Set(), live: true }
+    const conn: Conn = { data: new Set(), exit: new Set(), lost: new Set(), live: true }
     const lease = !host.writer
     if (lease) host.writer = conn
     // Frames arrive on a later tick, as they do over a socket.
@@ -58,6 +63,10 @@ export function createFakeHosts() {
         onExit(cb) {
           conn.exit.add(cb)
           return () => conn.exit.delete(cb)
+        },
+        onLost(cb) {
+          conn.lost.add(cb)
+          return () => conn.lost.delete(cb)
         },
         signal(signum) {
           // The real host answers ERR NOT_WRITER; the signal never lands.
@@ -165,6 +174,13 @@ export function createFakeHosts() {
     hosts,
     starts,
     destroyed,
+    /** Every connection to the label is lost for good; the child runs on. */
+    lose(label: string, detail: string) {
+      for (const conn of hosts.get(label)?.conns ?? []) {
+        conn.live = false
+        for (const cb of [...conn.lost]) cb({ detail, inputUncertain: false })
+      }
+    },
     async killAll() {
       for (const label of [...hosts.keys()]) await owner.destroyEngine(label)
     },

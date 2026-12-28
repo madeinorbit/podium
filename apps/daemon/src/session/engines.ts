@@ -63,6 +63,7 @@ import type { SessionRecordStore } from '../db'
 import { noDurableBackendRefusal } from '../durable-backend'
 import type { SessionInstallRecords } from '../session-installs'
 import { nodePrepareLaunchPorts, type PrepareLaunchPorts, prepareLaunch } from '../session-posture'
+import { linkEngine } from './engine-link.js'
 import { createEngineJournal, inMemorySessionRecords } from './journal.js'
 import type { SessionRegistry } from './registry.js'
 
@@ -159,20 +160,19 @@ function engineAdapter(durable: DurableProcess | undefined, what: string): Durab
   return durable.primary
 }
 
-function toEngineAttachment(session: HostDurableAttachment): EngineAttachment {
-  return {
-    ready: session.ready.then((welcome) => ({
-      lease: welcome.lease,
-      ...(welcome.childPid !== undefined ? { childPid: welcome.childPid } : {}),
-    })),
-    connection: {
-      onData: (cb) => session.connection.onData(cb),
-      onExit: (cb) => session.connection.onExit(cb),
-      signal: (signum) => session.connection.signal(signum),
-      write: (data) => session.connection.write(data),
-    },
-    dispose: () => session.dispose(),
-  }
+/** The attachment a family holds: `session`, dialled again when it drops. */
+function toEngineAttachment(
+  adapter: DurableAdapter,
+  label: string,
+  session: HostDurableAttachment,
+  fromSeq: bigint | 'tail',
+): EngineAttachment {
+  return linkEngine({
+    label,
+    session,
+    fromSeq,
+    reattach: (seq) => adapter.attachHeadless({ label, fromSeq: seq }),
+  })
 }
 
 /**
@@ -271,22 +271,26 @@ export class SessionEngineScope implements EngineProcessOwner {
     const hidden = delivered ? withLeadingArgs(command, delivered.args) : command
     const bound =
       listen && address !== undefined ? withTrailingArgs(hidden, listen.argv(address)) : hidden
+    const session = await adapter.spawnHeadless({
+      ...spawn,
+      ...(delivered
+        ? {
+            env: { ...spawn.env, ...delivered.env },
+            stripEnv: [...new Set([...spawn.stripEnv, ...delivered.strip])].filter(
+              (key) => !delivered.keep.includes(key),
+            ),
+            ...(delivered.pipe ? { pipe: delivered.pipe } : {}),
+          }
+        : {}),
+      cmd: bound.cmd,
+      args: [...bound.args],
+      ...retention,
+    })
     const attachment = toEngineAttachment(
-      await adapter.spawnHeadless({
-        ...spawn,
-        ...(delivered
-          ? {
-              env: { ...spawn.env, ...delivered.env },
-              stripEnv: [...new Set([...spawn.stripEnv, ...delivered.strip])].filter(
-                (key) => !delivered.keep.includes(key),
-              ),
-              ...(delivered.pipe ? { pipe: delivered.pipe } : {}),
-            }
-          : {}),
-        cmd: bound.cmd,
-        args: [...bound.args],
-        ...retention,
-      }),
+      adapter,
+      req.label,
+      session,
+      session.attachedAtTail ? 'tail' : 0n,
     )
     return { attachment, ...(address !== undefined ? { address } : {}) }
   }
@@ -300,7 +304,10 @@ export class SessionEngineScope implements EngineProcessOwner {
   }): Promise<EngineHold> {
     const adapter = engineAdapter(this.durable, input.label)
     const attachment = toEngineAttachment(
+      adapter,
+      input.label,
       await adapter.attachHeadless({ label: input.label, fromSeq: input.fromSeq }),
+      input.fromSeq,
     )
     const address =
       input.sessionId !== undefined ? this.liveAddress(input.sessionId, input.label) : undefined

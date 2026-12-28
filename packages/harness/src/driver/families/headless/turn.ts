@@ -122,6 +122,9 @@ interface ObservedRun {
   /** The first line — the marker when the ring still starts at seq 0. */
   readonly marker: Promise<{ marker: TurnMarker | undefined } | undefined>
   readonly exited: Promise<{ code: number; signal: number }>
+  /** Settles when the ring can no longer be read although nothing exited
+   *  (POD-9253): the turn's result will never arrive here. */
+  readonly lost: Promise<string>
   readonly stdout: () => string
   readonly stderrTail: () => string
   onStdoutLine(cb: (line: string) => void): void
@@ -140,6 +143,10 @@ function observeRun(attachment: EngineAttachment): ObservedRun {
   let resolveExit!: (value: { code: number; signal: number }) => void
   const exited = new Promise<{ code: number; signal: number }>((resolve) => {
     resolveExit = resolve
+  })
+  let resolveLost!: (detail: string) => void
+  const lost = new Promise<string>((resolve) => {
+    resolveLost = resolve
   })
   const splitter = createTurnLineSplitter((line) => {
     if (line.kind === 'marker') {
@@ -160,12 +167,17 @@ function observeRun(attachment: EngineAttachment): ObservedRun {
     resolveMarker(undefined)
     resolveExit({ code, signal })
   })
+  const offLost = attachment.connection.onLost?.((loss) => {
+    resolveMarker(undefined)
+    resolveLost(loss.detail)
+  })
   // A ring the daemon could not read (no host after all) resolves nothing on
   // its own; the caller times the marker out.
   void attachment.ready.catch(() => resolveMarker(undefined))
   return {
     marker,
     exited,
+    lost,
     stdout: () => stdout,
     stderrTail: () => stderrTail,
     onStdoutLine(cb) {
@@ -178,6 +190,7 @@ function observeRun(attachment: EngineAttachment): ObservedRun {
     dispose() {
       offData()
       offExit()
+      offLost?.()
       attachment.dispose()
     },
   }
@@ -238,6 +251,10 @@ async function releaseLabel(owner: EngineProcessOwner, label: string): Promise<v
     await new Promise((resolve) => setTimeout(resolve, 50))
   }
   throw new Error(`podium-host label '${label}' did not free within ${LABEL_FREE_WAIT_MS}ms`)
+}
+
+function lostMessage(detail: string): string {
+  return `Podium lost its connection to the turn before it finished: ${detail}`
 }
 
 function exitCodeOf(exit: { code: number; signal: number }): number {
@@ -607,14 +624,47 @@ export function runHostedHeadlessTurn(
       const write = writer.connection.write
       if (!write)
         throw new Error(`podium-host for '${label}' has no write channel for the turn's stdin`)
-      await write.call(writer.connection, Buffer.from(invocation.stdin.data, 'utf8'))
+      let writerLost = false
+      const offLost = writer.connection.onLost?.(() => {
+        writerLost = true
+      })
+      try {
+        await write.call(writer.connection, Buffer.from(invocation.stdin.data, 'utf8'))
+      } catch (err) {
+        // Half a prompt: the child would wait for the rest for good.
+        if (writerLost && !settled && !disposed) endUnreachable()
+        throw err
+      } finally {
+        offLost?.()
+      }
     }
     return replay.run
   }
 
+  /**
+   * The run's exit, or a failure once its output can no longer be read. The
+   * program may still run, and nobody would collect it: end it with its host.
+   */
+  const exitOf = async (run: ObservedRun): Promise<{ code: number; signal: number }> => {
+    const end = await Promise.race([
+      run.exited.then((exit) => ({ exit })),
+      run.lost.then((detail) => ({ detail })),
+    ])
+    if ('exit' in end) return end.exit
+    if (!settled && !disposed) endUnreachable()
+    throw new HeadlessTurnError(lostMessage(end.detail), pinned)
+  }
+
+  const endUnreachable = (): void => {
+    void deps.owner
+      .destroyEngine(label)
+      .catch(() => {})
+      .finally(() => void cleanup())
+  }
+
   /** Wait out an allocation run and read the conversation id it printed. */
   const allocate = async (run: ObservedRun): Promise<string> => {
-    const exit = await run.exited
+    const exit = await exitOf(run)
     const code = exitCodeOf(exit)
     if (code !== 0) {
       const tail = run.stderrTail().trim()
@@ -645,7 +695,7 @@ export function runHostedHeadlessTurn(
     }
     for (const line of run.stdout().split('\n')) if (line) consume(line)
     run.onStdoutLine(consume)
-    const exit = await run.exited
+    const exit = await exitOf(run)
     await cleanup()
     if (settled || disposed) return
     try {
@@ -674,6 +724,15 @@ export function runHostedHeadlessTurn(
     if (!conn || !write) throw new Error(`podium-host for '${label}' has no write channel`)
     const lineCbs = new Set<(line: string) => void>()
     const exitCbs = new Set<(code: number | null, signal: string | null) => void>()
+    const lostCbs = new Set<(detail: string) => void>()
+    // Output and input ride two connections; the conversation needs both.
+    const onLost = (detail: string): void => {
+      if (settled || disposed) return
+      for (const cb of [...lostCbs]) cb(detail)
+      endUnreachable()
+    }
+    void run.lost.then(onLost)
+    conn.connection.onLost?.((loss) => onLost(loss.detail))
     run.onStdoutLine((line) => {
       if (!line.trim()) return
       nativePayload(line)
@@ -685,8 +744,8 @@ export function runHostedHeadlessTurn(
     const transport: ClaudeStreamTransport = {
       writeLine(line) {
         write.call(conn.connection, Buffer.from(`${line}\n`, 'utf8')).catch(() => {
-          // A write to a dead channel is the child being gone; the exit
-          // handler reports the death, once, with the real reason.
+          // A refused write is the child or its channel being gone; `onExit`
+          // or `onLost` reports it, once, with the real reason.
         })
       },
       onLine(cb) {
@@ -696,6 +755,10 @@ export function runHostedHeadlessTurn(
       onExit(cb) {
         exitCbs.add(cb)
         return () => exitCbs.delete(cb)
+      },
+      onLost(cb) {
+        lostCbs.add(cb)
+        return () => lostCbs.delete(cb)
       },
       close() {
         stopChild(0)

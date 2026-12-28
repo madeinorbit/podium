@@ -12,12 +12,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { createServer, type Server, type Socket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   attachHostAgent,
   connectHost,
   createHostFrameDecoder,
   encodeHostFrame,
+  HOST_WRITE_CHUNK,
+  HOST_WRITE_WINDOW,
   HostErr,
   HostError,
   HostFrame,
@@ -433,5 +435,84 @@ describe('the host attachment: pictures on the item path (POD-4912)', () => {
     expect(attachment.attachedAtTail).toBe(false)
     expect(attachment.requestPicture?.()).toBe(false)
     expect(seen).not.toContain(HostFrame.PICTURE)
+  })
+})
+
+describe('input longer than one frame may carry (POD-9253)', () => {
+  /** proto.rs MAX_FRAME: a longer frame closes the connection. */
+  const MAX_FRAME = 1 << 20
+  const line = (bytes: number): Buffer => {
+    const out = Buffer.alloc(bytes)
+    for (let i = 0; i < bytes; i += 4)
+      out.writeUInt32LE((i * 2654435761) >>> 0, Math.min(i, bytes - 4))
+    return out
+  }
+
+  it('goes out in frames the host accepts, whole and in order, ahead of what follows', async () => {
+    const got: Buffer[] = []
+    const queued: { id: number; size: number }[] = []
+    let held = 0
+    let mostHeld = 0
+    const host = await fakeHost((frames, sock) => {
+      const { payload } = frames.at(-1) as Frame
+      expect(payload.length + 1).toBeLessThanOrEqual(MAX_FRAME)
+      const size = payload.length - 4
+      got.push(payload.subarray(4))
+      queued.push({ id: payload.readUInt32BE(0), size })
+      held += size
+      mostHeld = Math.max(mostHeld, held)
+      // A program that reads slowly: each write is answered a moment later.
+      setTimeout(() => {
+        const next = queued.shift()
+        if (!next) return
+        held -= next.size
+        sock.write(written(next.id, next.size))
+      }, 2)
+    })
+    cleanups.push(host.close)
+    const conn = connectHost(host.path)
+    cleanups.push(() => conn.detach())
+    await conn.welcome
+
+    const long = line(HOST_WRITE_WINDOW * 2 + 12345)
+    const tail = Buffer.from('next line\n')
+    const [first, second] = await Promise.all([conn.write(long), conn.write(tail)])
+    expect(first).toBe(long.length)
+    expect(second).toBe(tail.length)
+    expect(Buffer.concat(got).equals(Buffer.concat([long, tail]))).toBe(true)
+    expect(mostHeld).toBeLessThanOrEqual(HOST_WRITE_WINDOW)
+  })
+
+  it('a release hands over the rest of a long write before it leaves', async () => {
+    let bytes = 0
+    const host = await fakeHost((frames) => {
+      const last = frames.at(-1) as Frame
+      if (last.type === C_WRITE) bytes += last.payload.length - 4
+    })
+    cleanups.push(host.close)
+    const conn = connectHost(host.path)
+    await conn.welcome
+    const size = HOST_WRITE_WINDOW + HOST_WRITE_CHUNK * 3
+    conn.write(line(size)).catch(() => {})
+    conn.detach()
+    await vi.waitFor(() => expect(bytes).toBe(size))
+  })
+
+  it('a piece the host refuses ends the connection: the program holds a torn line', async () => {
+    const host = await fakeHost((frames, sock) => {
+      const ids = frames.map((f) => f.payload.readUInt32BE(0))
+      if (frames.length === 2) {
+        sock.write(err(HostErr.INPUT_FULL, 'input queue full', ids[1]))
+      }
+    })
+    cleanups.push(host.close)
+    const conn = connectHost(host.path)
+    await conn.welcome
+    const closed = new Promise<void>((resolve) => conn.onClose(() => resolve()))
+    await expect(conn.write(line(HOST_WRITE_CHUNK * 3))).rejects.toMatchObject({
+      code: HostErr.INPUT_FULL,
+    })
+    await closed
+    expect(conn.isOpen).toBe(false)
   })
 })

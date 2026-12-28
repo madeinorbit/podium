@@ -59,6 +59,8 @@ export {
   encodeHostFrame,
   HOST_PROTO_VERSION,
   HOST_TAIL,
+  HOST_WRITE_CHUNK,
+  HOST_WRITE_WINDOW,
   type HostAttachOptions,
   HostConnection,
   type HostCreateCommand,

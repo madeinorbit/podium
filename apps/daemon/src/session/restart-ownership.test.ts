@@ -52,7 +52,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { manifestFor } from '@podium/harness'
-import type { AgentSessionHandle, EngineAttachment } from '@podium/harness/driver/host'
+import type { AgentSessionHandle } from '@podium/harness/driver/host'
 import { codexEngineFacts, codexScopeLabel } from '@podium/harness/driver/host'
 import { testBoundCommand } from '@podium/harness/driver/testing'
 import { asSessionId, type SessionId } from '@podium/model'
@@ -68,12 +68,13 @@ const SESSION = asSessionId('66666666-6666-4666-8666-666666666666')
 const CODEX = codexEngineFacts(manifestFor('codex')!)
 const NAMESPACE = CODEX.journalNamespace
 
-function heldEngineAttachment(): EngineAttachment {
+function heldEngineAttachment() {
   return {
     ready: Promise.resolve({ lease: true, childPid: 4242 }),
     connection: {
       onData: () => () => {},
       onExit: () => () => {},
+      onClose: () => () => {},
       signal: () => {},
       write: async () => 0,
     },

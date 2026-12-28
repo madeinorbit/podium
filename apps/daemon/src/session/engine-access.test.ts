@@ -9,7 +9,6 @@
  * an engine before the server's refresh brings the credential back.
  */
 
-import type { EngineAttachment } from '@podium/harness/driver/host'
 import { testBoundCommand } from '@podium/harness/driver/testing'
 import { asSessionId } from '@podium/model'
 import type { DurableProcess, PipeSecret } from '@podium/process/durable'
@@ -34,10 +33,15 @@ const codexAccess: AccessField = {
   delivery: { kind: 'env', variable: 'OPENAI_API_KEY', secret: PLANTED },
 }
 
-function heldEngine(): EngineAttachment {
+function heldEngine() {
   return {
     ready: Promise.resolve({ lease: true, childPid: 4242 }),
-    connection: { onData: () => () => {}, onExit: () => () => {}, signal: () => {} },
+    connection: {
+      onData: () => () => {},
+      onExit: () => () => {},
+      onClose: () => () => {},
+      signal: () => {},
+    },
     dispose: () => {},
   }
 }
