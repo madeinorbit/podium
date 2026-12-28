@@ -172,6 +172,16 @@ export function registerCloudMachineCommands(
   })
 
   registry.register({
+    contract: CLOUD_MACHINE_CONTRACTS.cancelStart,
+    target: async (input, { principal }) => await powerTarget(input, principal),
+    handle: async (ctx, input) =>
+      await refusing(
+        async () =>
+          await deps.cloudMachines().cancelStart(input.machineId, input.sessionId, ctx.ledger),
+      ),
+  })
+
+  registry.register({
     contract: CLOUD_MACHINE_CONTRACTS.retry,
     target: async (input, { principal }) => await powerTarget(input, principal),
     handle: async (ctx, input) =>

@@ -39,7 +39,7 @@
  * are written (`CloudMachineService`).
  */
 
-import { CloudSleepAfterMinutes, MachineIdField } from '@podium/model'
+import { CloudSleepAfterMinutes, MachineIdField, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import type {
   AttributionPolicy,
@@ -258,6 +258,18 @@ export const cloudDeleteContract = {
   input: cloudMachineIdInput.extend({ withoutSaving: z.boolean().optional() }),
 }
 
+export const cloudCancelStartContract = {
+  ...powerContract(
+    'cloud.cancelStart',
+    powerPolicy(
+      'Withdraw a queued start with manage on this sandbox. A wake keeps the sleeping disk.',
+      'none',
+    ),
+    'Only while still queued. Admission or another power request makes this cancellation stale.',
+  ),
+  input: cloudMachineIdInput.extend({ sessionId: SessionIdField.optional() }),
+}
+
 export const cloudRetryContract = powerContract(
   'cloud.retry',
   powerPolicy(
@@ -276,6 +288,7 @@ export const CLOUD_MACHINE_SYNC_COMMANDS = [
   'cloud.wake',
   'cloud.delete',
   'cloud.retry',
+  'cloud.cancelStart',
   'cloud.setSleepAfter',
 ] as const
 
@@ -286,5 +299,6 @@ export const CLOUD_MACHINE_CONTRACTS = {
   wake: cloudWakeContract,
   delete: cloudDeleteContract,
   retry: cloudRetryContract,
+  cancelStart: cloudCancelStartContract,
   setSleepAfter: cloudSetSleepAfterContract,
 } as const

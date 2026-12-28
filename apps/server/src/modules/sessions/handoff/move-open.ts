@@ -33,6 +33,7 @@ import { asSystemWrite } from '../../../plain-command-scope'
 import type { SessionStore } from '../../../store'
 import type { MachineMoveRow } from '../../../store/machine-moves'
 import { returnWaitOf } from '../../cloud/return-refs'
+import { withdrawStart } from '../../cloud/sandbox-starts'
 import { cancelWorktreeFrees } from '../../issues/worktree-free-command'
 import {
   cancelMachineCommand,
@@ -267,7 +268,15 @@ export async function startOnTargetInstead(
   if (member === null) return refuse('no-accountable-member')
   return await store.transact(async () => {
     const row = await store.sessions.getSession(input.sessionId)
-    if (!row || restartablePlan(row) === undefined) return false
+    if (!row || row.deletedAt) return false
+    const queued =
+      row.status === 'starting' && row.startWaitsOn
+        ? await store.cloudMachines.get(row.machineId)
+        : undefined
+    if (queued?.capacityWait) {
+      if (queued.createdByUserId !== member || input.targetMachineId === row.machineId)
+        return refuse('Choose another machine for your own sandbox start.')
+    } else if (restartablePlan(row) === undefined) return false
     const failure = await memberMachineUseFailure(store, member, input.targetMachineId)
     if (failure !== undefined) throw machineUseRefusal(failure, input.targetMachineId)
     await asSystemWrite(
@@ -276,6 +285,18 @@ export async function startOnTargetInstead(
           .ledger.writes.system('sessions.lifecycle')
           .commit({
             write: async (scope: WriteScope) => {
+              if (queued?.capacityWait) {
+                const why = await withdrawStart(
+                  store,
+                  scope,
+                  queued,
+                  row.id,
+                  input.now ?? Date.now(),
+                  input.targetMachineId,
+                )
+                if (why) refuse(why)
+                return
+              }
               const refused = await restartPlannedStart(
                 store,
                 scope,

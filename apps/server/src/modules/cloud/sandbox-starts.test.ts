@@ -25,6 +25,7 @@ import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { NO_ORIGIN_TEXT } from '../repos/ensure-on-machine'
 import { releaseStartWaits } from '../sessions/login-start'
 import { envelope } from '../sync-write/outbox-test-support'
+import { reconcileCloudMachines } from './jobs'
 import { observeCloudMachine } from './observe'
 import { SANDBOX_NO_PARENT, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
 import { orderSleep, prepareId } from './prepare-sleep'
@@ -34,7 +35,7 @@ import { setupHoldOf } from './project-hooks'
 const AT = '2026-12-28T10:00:00.000Z'
 const ORIGIN = 'https://git.example.com/team/shared.git'
 const REPO = '/home/person/shared'
-const NO_ROOM = 'There is no room for another sandbox now.'
+const REFUSED = 'This sandbox could not start.'
 
 const open: { close(): Promise<void> }[] = []
 afterEach(async () => {
@@ -124,8 +125,8 @@ async function world(options: { limits?: WorkspaceLimits | null; origin?: string
       await observeCloudMachine(store, row, {
         powerObserved: 'failed',
         observedAt: AT,
-        failureCode: 'no-capacity',
-        failureReason: NO_ROOM,
+        failureCode: 'provider-refused',
+        failureReason: REFUSED,
       })
     })
   return {
@@ -420,7 +421,7 @@ describe('a sandbox that could not be made', () => {
     for (const id of [first, second]) {
       expect(await w.store.sessions.getSession(id)).toMatchObject({
         status: 'exited',
-        spawnFailure: `Couldn't start: ${NO_ROOM}`,
+        spawnFailure: `Couldn't start: ${REFUSED}`,
       })
     }
     // The task is as before its start, and nothing waits for a machine that will never come.
@@ -457,12 +458,54 @@ describe('a sandbox that could not be made', () => {
     expect((await retry()).outcome).not.toBe('applied')
   })
 
-  it('lets the start run on a machine instead, as the same session', async () => {
+  it('cancels the queued start and its clone, restores the task and rejects stale cancellation', async () => {
     const w = await world()
     const issueId = await w.file({})
     const sessionId = await w.start(issueId)
     const machineId = await w.sandboxOf(issueId)
-    await w.fail(machineId)
+    const cancel = async () =>
+      await w.submit(w.alice, 'cloud.cancelStart', { machineId, sessionId })
+    expect(await cancel()).toMatchObject({ outcome: 'applied' })
+    expect(await w.store.cloudMachines.get(machineId)).toMatchObject({
+      powerDesired: 'deleted',
+      capacityWait: null,
+    })
+    expect(await w.store.issues.getIssue(issueId)).toMatchObject({ machineId: null, branch: null })
+    expect(await w.store.sessions.getSession(sessionId)).toMatchObject({
+      status: 'exited',
+      stopReason: 'self',
+    })
+    expect(await w.store.machineCommands.openOfKind(machineId, 'repo.clone')).toEqual([])
+    expect(await cancel()).toMatchObject({ outcome: 'rejected' })
+  })
+
+  it('deletes only a failure still present after the retry day', async () => {
+    const w = await world()
+    const issueId = await w.file({})
+    await w.start(issueId)
+    const id = await w.sandboxOf(issueId)
+    await w.fail(id)
+    const deadline = Date.parse(AT) + 86_400_000
+    const sweep = async (now: number) =>
+      await w.store.transact(
+        async () =>
+          await reconcileCloudMachines(w.store, await w.store.cloudMachines.all(), [], () => now),
+      )
+    await sweep(deadline - 1)
+    expect((await w.store.cloudMachines.get(id))?.powerDesired).toBe('awake')
+    await sweep(deadline)
+    expect((await w.store.cloudMachines.get(id))?.powerDesired).toBe('deleted')
+  })
+
+  it.each([
+    'queued',
+    'failed',
+  ])('lets the %s start run on a machine instead, as the same session', async (state) => {
+    const w = await world()
+    const issueId = await w.file({})
+    const sessionId = await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+    if (state === 'failed') await w.fail(machineId)
 
     const { startOnTargetInstead } = await import('../sessions/handoff/move-open')
     expect(
@@ -473,6 +516,8 @@ describe('a sandbox that could not be made', () => {
       }),
     ).toBe(true)
 
+    if (state === 'queued')
+      expect((await w.store.cloudMachines.get(machineId))?.powerDesired).toBe('deleted')
     const row = await w.store.sessions.getSession(sessionId)
     const issue = await w.store.issues.getIssue(issueId)
     expect(row).toMatchObject({ status: 'starting', machineId: w.laptop })

@@ -10,13 +10,17 @@
  * Rows only, in the caller's transaction, in whichever process learned of the failure: the control
  * plane's report (an api process) or a cloud job (the background worker).
  */
-import type { MachineId } from '@podium/model'
+import type { MachineId, SessionId } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
+import type { CloudMachineRow } from '../../store/cloud-machines'
 import type { SessionRow } from '../../store/types'
 import type { SyncCommandWriter } from '../../write-contexts'
+import { applyIssueWorktreeEnd } from '../issues/issue-worktree-end'
 import { announceEnded, commandEndedContext } from '../machine-commands/commands'
+import { advanceQueue } from './capacity'
+import { scheduleCloudMachineJob } from './jobs-refs'
 
 /** What a session shows for a start whose sandbox could not be made. */
 export const sandboxFailureSentence = (reason: string): string => `Couldn't start: ${reason}`
@@ -104,4 +108,73 @@ export async function restartSandboxStarts(
       }
     },
   })
+}
+
+/**
+ * Withdraw a queued start and any helpers waiting for its worktree. Independent
+ * starts sharing this sandbox keep their ticket. A move repeats the same plans
+ * on the target inside this transaction. A refusal must roll it all back.
+ */
+export async function withdrawStart(
+  store: SessionStore,
+  scope: WriteScope,
+  box: CloudMachineRow,
+  sessionId: SessionId | undefined,
+  now: number,
+  target?: MachineId,
+): Promise<string | undefined> {
+  const { machineId, capacityWait } = box
+  const stale = 'This start is no longer waiting.'
+  if (!capacityWait || box.powerDesired !== 'awake') return stale
+  const sessions = (await store.sessions.sessionsOnMachine(machineId)).filter(
+    (row) => !row.deletedAt,
+  )
+  const session = sessions.find((row) => row.id === sessionId)
+  if (sessionId && !session) return stale
+  const { endStartWait, plannedStartOf } = await import('../sessions/clone-start')
+  const { restartPlannedStart } = await import('../sessions/planned-restart')
+  const at = new Date(now).toISOString()
+  const waiting = sessions.filter(waitsForMachine)
+  const plan = session && plannedStartOf(session)
+  // Moving a helper also moves the start whose worktree it needs.
+  const leader =
+    target && plan?.afterRun
+      ? waiting.find((row) => plannedStartOf(row)?.runId === plan.afterRun)
+      : session
+  if (target && !leader) return stale
+  if (leader && waitsForMachine(leader)) {
+    const start = plannedStartOf(leader)
+    if (!start) return stale
+    const group = [leader, ...waiting.filter((row) => row.startWaitsOn === start.runId)]
+    for (const row of group) {
+      if (!(await endStartWait(store, scope, row.id, at, !!target))) return stale
+      const write = plannedStartOf(row)?.run.wish.issueWorktree
+      if (write)
+        await applyIssueWorktreeEnd(store, {
+          command: { id: start.runId, machineId },
+          write,
+          end: { kind: 'not-reached' },
+          otherOpenSessions: false,
+          now: at,
+        })
+      if (target) {
+        const stopped = await store.sessions.getSession(row.id)
+        if (!stopped) return stale
+        const failure = await restartPlannedStart(store, scope, stopped, target, at)
+        if (failure) return failure.refused
+      }
+    }
+    if (waiting.length > group.length) return
+  } else if (target || waiting.length) {
+    return stale
+  } else if (session?.status === 'starting') {
+    const { cancelWaitingSessionCommands } = await import('../sessions/session-remove-command')
+    await cancelWaitingSessionCommands(store, session.id)
+  }
+  // An unmade sandbox has no disk. A wake always retains the existing one.
+  const desired = capacityWait.kind === 'create' ? 'deleted' : 'asleep'
+  const generation = await store.cloudMachines.setDesired(machineId, desired, box.generation)
+  if (!generation) return stale
+  if (desired === 'deleted') await scheduleCloudMachineJob(store, 'delete', machineId, generation)
+  await advanceQueue(store)
 }
