@@ -76,6 +76,10 @@ export function AuthGate({ children }: { children: ReactNode }) {
         // recordUser can learn the member after this gate mounted. Capture
         // that current owner before awaiting, never a later profile's credential.
         const owner = cleanupOwner.current
+        // Clearing the native credential remounts this gate. A deleted
+        // workspace can now answer 404 anonymously. Its signed-out profile
+        // still identifies the former member, but has already been cleaned.
+        if (Platform.OS !== 'web' && !bearer && owner.profile.signedOut) return false
         const accounts =
           Platform.OS === 'web'
             ? (await import('./browser-accounts')).mobileBrowserAccounts(

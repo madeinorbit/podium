@@ -48,7 +48,10 @@ export function workMenuItem(
 
 /** W3: "3 need you · 6 working"; a zero part drops, and nothing at all is no subtitle. */
 export function workSubtitle(needYou: number, working: number): string | undefined {
-  const parts = [needYou > 0 ? `${needYou} need you` : '', working > 0 ? `${working} working` : '']
+  const parts = [
+    needYou > 0 ? `${needYou} ${needYou === 1 ? 'needs' : 'need'} you` : '',
+    working > 0 ? `${working} working` : '',
+  ]
   return parts.filter(Boolean).join(' · ') || undefined
 }
 

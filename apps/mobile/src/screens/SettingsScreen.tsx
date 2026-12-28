@@ -357,7 +357,7 @@ const SettingsHome = observer(function SettingsHome() {
                 numberOfLines={serverLines}
                 accessibilityLabel="Data on this phone"
               >
-                {`${formatCount(sessionCount)} sessions · ${formatCount(issueCount)} tasks`}
+                {`${formatCount(sessionCount)} ${sessionCount === 1 ? 'session' : 'sessions'} · ${formatCount(issueCount)} ${issueCount === 1 ? 'task' : 'tasks'}`}
               </Text>
             </View>
           </Card>

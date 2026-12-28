@@ -8,7 +8,7 @@ import { color, font, monoLabel, radius, sans, space } from '../theme/theme'
 import { hostedBrowserSignInUrl, mobileInvitationTarget } from './hosted-browser-sign-in'
 import { LaunchReadyView } from './launch-ready'
 
-type Workspace = {
+export type Workspace = {
   id: string
   slug: string
   status?: string
@@ -25,9 +25,44 @@ function isWorkspace(value: unknown): value is Workspace {
   const row = value as Workspace
   return (
     typeof row.id === 'string' &&
-    row.id.startsWith('ws_') &&
+    /^ws_[\w-]{1,253}$/.test(row.id) &&
     typeof row.slug === 'string' &&
     row.slug.length > 0
+  )
+}
+
+export function availableWorkspaces(result: unknown): Workspace[] {
+  if (!Array.isArray(result) || !result.every(isWorkspace))
+    throw new Error('Invalid workspace list')
+  return result.filter((row) => row.status !== 'deleted' && row.state?.level !== 'deleting')
+}
+
+export function WorkspaceChoices({
+  rows,
+  onChoose,
+}: {
+  rows: Workspace[]
+  onChoose(id: string): void
+}) {
+  return (
+    <>
+      {rows.map((row) => (
+        <PressableScale
+          key={row.id}
+          accessibilityRole="button"
+          style={styles.button}
+          accessibilityState={{ disabled: row.status === 'pending' }}
+          disabled={row.status === 'pending'}
+          onPress={() => onChoose(row.id)}
+        >
+          <Text style={styles.buttonText}>
+            {row.slug}
+            {row.status === 'pending' ? ' · Awaiting provisioning' : ''}
+          </Text>
+        </PressableScale>
+      ))}
+      {rows.length === 0 && <Text style={styles.body}>No workspaces yet.</Text>}
+    </>
   )
 }
 
@@ -80,12 +115,7 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
         return
       }
       if (!directory.ok) throw new Error('Workspace list unavailable')
-      const result: unknown = await directory.json()
-      if (!Array.isArray(result) || !result.every(isWorkspace))
-        throw new Error('Invalid workspace list')
-      const rows = result.filter(
-        (row) => row.status !== 'deleted' && row.state?.level !== 'deleting',
-      )
+      const rows = availableWorkspaces(await directory.json())
       if (controller.signal.aborted) return
       const selected = rows.find((row) => row.slug === config.workspaceSlug)
       if (selected && selected.status !== 'pending') {
@@ -139,23 +169,12 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
                   ? 'Choose an available workspace for this account.'
                   : 'Choose a workspace to open on this phone.'}
               </Text>
-              {entry.rows.map((row) => (
-                <PressableScale
-                  key={row.id}
-                  accessibilityRole="button"
-                  style={styles.button}
-                  disabled={row.status === 'pending'}
-                  onPress={() =>
-                    window.location.assign(mobileWorkspaceUrl(window.location.href, row.id))
-                  }
-                >
-                  <Text style={styles.buttonText}>
-                    {row.slug}
-                    {row.status === 'pending' ? ' · Awaiting provisioning' : ''}
-                  </Text>
-                </PressableScale>
-              ))}
-              {entry.rows.length === 0 && <Text style={styles.body}>No workspaces yet.</Text>}
+              <WorkspaceChoices
+                rows={entry.rows}
+                onChoose={(id) =>
+                  window.location.assign(mobileWorkspaceUrl(window.location.href, id))
+                }
+              />
               <PressableScale
                 accessibilityRole="link"
                 onPress={() => {

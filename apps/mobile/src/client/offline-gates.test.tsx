@@ -24,6 +24,7 @@ import {
 import { AuthGate } from './AuthGate'
 import { ReadinessGate } from './ReadinessGate'
 import { ServerProfileContext, type ServerProfileContextValue } from './server-profile-context'
+import { useWorkspaceRefreshSubtitle } from './workspace-refresh'
 
 afterEach(() => {
   cleanup()
@@ -68,6 +69,25 @@ function offlineProfile(): ServerProfileContextValue {
 }
 
 describe('profile-bound offline gate chain', () => {
+  it('labels saved content offline until profile verification enables the network', () => {
+    const profile = offlineProfile()
+    function Subtitle() {
+      return <div>{useWorkspaceRefreshSubtitle() ?? 'Ready'}</div>
+    }
+    const view = render(
+      <ServerProfileContext value={profile}>
+        <Subtitle />
+      </ServerProfileContext>,
+    )
+    expect(screen.getByText('Offline · Showing saved data')).toBeTruthy()
+    view.rerender(
+      <ServerProfileContext value={{ ...profile, activation: 'verified' }}>
+        <Subtitle />
+      </ServerProfileContext>,
+    )
+    expect(screen.queryByText('Offline · Showing saved data')).toBeNull()
+  })
+
   it('mounts the saved workspace without asking the network to name another principal', async () => {
     const fetch = vi.fn(async () => {
       throw new TypeError('Network request failed')

@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+
 const begin = vi.hoisted(() => vi.fn())
 vi.mock('../client/hosted-sign-in-runtime', () => ({ hostedSignIn: { begin } }))
 vi.mock('react-native', async (original) => ({
@@ -11,12 +12,14 @@ vi.mock('react-native', async (original) => ({
 }))
 vi.mock('./PressableScale', () => ({
   PressableScale: ({ onPress, children, disabled }: any) => (
-    <button disabled={disabled} onClick={onPress}>
+    <button type="button" disabled={disabled} onClick={onPress}>
       {children}
     </button>
   ),
 }))
+
 import { HostedSignInButton } from './HostedSignInButton'
+
 afterEach(() => {
   cleanup()
   begin.mockReset()
@@ -39,7 +42,7 @@ it('opens one browser attempt on repeated presses and offers a retry', async () 
     undefined,
   )
   finish()
-  await screen.findByText('Finish signing in in your browser, then return to Podium.')
+  await screen.findByText('Sign in through your browser, then return to Podium.')
   await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false))
 })
 it('shows a recoverable error without exposing a server response', async () => {

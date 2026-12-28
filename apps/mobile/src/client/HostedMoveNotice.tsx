@@ -8,7 +8,7 @@ import { asClientPrincipal } from '@podium/client-core/principal'
 import { asUserId } from '@podium/model'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
-import { color, sans } from '../theme/theme'
+import { color, font, radius, sans, space } from '../theme/theme'
 import { textKey } from './hosted-move'
 import { mobileMetadataStorage } from './mobile-metadata-storage'
 
@@ -23,13 +23,14 @@ export function HostedMoveNotice({
 }) {
   const busy = useRef(false)
   const [status, setStatus] = useState('')
+  const opening = status === 'Opening sign-in…'
   const confirm = async () => {
     if (busy.current) return
     busy.current = true
     setStatus('Opening sign-in…')
     try {
       await onConfirm()
-      setStatus('Finish signing in in your browser, then return to Podium.')
+      setStatus('Sign in through your browser, then return to Podium.')
     } catch {
       setStatus('Could not finish the move. Try again.')
     } finally {
@@ -38,35 +39,72 @@ export function HostedMoveNotice({
   }
   return (
     <ScrollView
+      contentInsetAdjustmentBehavior="automatic"
       style={{ flex: 1, backgroundColor: color.bg }}
-      contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', padding: 28, gap: 20 }}
+      contentContainerStyle={{
+        flexGrow: 1,
+        justifyContent: 'center',
+        padding: space.xl,
+        gap: space.xl,
+      }}
     >
-      <Text style={{ ...sans(700), color: color.accent, letterSpacing: 2 }}>PODIUM</Text>
+      <Text
+        style={{ ...sans(700), color: color.accentTint, letterSpacing: 2, fontSize: font.micro }}
+      >
+        PODIUM
+      </Text>
       <Text
         accessibilityRole="header"
-        style={{ ...sans(700), color: color.text, fontSize: 32, lineHeight: 37 }}
+        style={{ ...sans(700), color: color.text, fontSize: font.largeTitle }}
       >
         {MOVE_COPY.title}
       </Text>
-      <View style={{ gap: 8 }}>
-        <Text style={{ ...sans(400), color: color.textDim, fontSize: 16 }}>{notice.source}</Text>
-        <Text selectable style={{ ...sans(600), color: color.text, fontSize: 18 }}>
-          {notice.movedTo}
-        </Text>
+      <View
+        style={{
+          gap: space.md,
+          padding: space.lg,
+          backgroundColor: color.surface,
+          borderRadius: radius.lg,
+        }}
+      >
+        <View style={{ gap: space.xs }}>
+          <Text style={{ ...sans(600), fontSize: font.small, color: color.textDim }}>
+            Previous server
+          </Text>
+          <Text selectable style={{ ...sans(400), fontSize: font.body, color: color.text }}>
+            {notice.source}
+          </Text>
+        </View>
+        <View style={{ height: 1, backgroundColor: color.border }} />
+        <View style={{ gap: space.xs }}>
+          <Text style={{ ...sans(600), fontSize: font.small, color: color.textDim }}>
+            New server
+          </Text>
+          <Text selectable style={{ ...sans(400), fontSize: font.body, color: color.text }}>
+            {notice.movedTo}
+          </Text>
+        </View>
       </View>
       <Text style={{ ...sans(400), color: color.textDim, fontSize: 16, lineHeight: 23 }}>
         {MOVE_COPY.text}
       </Text>
       <Pressable
         accessibilityRole="button"
+        disabled={opening}
+        accessibilityState={{ busy: opening, disabled: opening }}
         onPress={() => void confirm()}
-        style={{ backgroundColor: color.accent, padding: 16, borderRadius: 12 }}
+        style={({ pressed }) => ({
+          backgroundColor: color.accent,
+          padding: 16,
+          borderRadius: 12,
+          opacity: pressed || opening ? 0.7 : 1,
+        })}
       >
         <Text style={{ ...sans(700), textAlign: 'center', color: color.onAccent, fontSize: 17 }}>
-          {switched ? 'Open browser again' : MOVE_COPY.confirm}
+          {opening ? status : switched ? 'Open browser again' : MOVE_COPY.confirm}
         </Text>
       </Pressable>
-      {status ? (
+      {status && !opening ? (
         <Text accessibilityLiveRegion="polite" style={{ color: color.text }}>
           {status}
         </Text>
