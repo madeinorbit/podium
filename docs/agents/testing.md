@@ -525,6 +525,28 @@ a three-sentence prose contract despite successful start, turn, and resume; that
 is stochastic instruction compliance, not evidence that the CLI transport works.
 The lexical response-contract behavior remains protected by deterministic tests.
 
+### What the integration lane needs from its machine
+
+The lane starts real programs, so a bare machine fails it in ways that look like product faults
+(POD-9259). Each need below names itself when it is missing:
+
+- **Chromium.** Three files start it: `apps/web/test/app-sheet-layers.integration.test.ts`,
+  `tests/e2e/live-connection.integration.test.ts` and
+  `tests/worklist/harness/browser/runtime-pool.integration.test.ts`. Playwright's Chromium must be
+  installed with its system libraries. Without root, unpack them below
+  `~/.cache/podium-chromium-deps/root` (`apt-get download`, then `dpkg -x`); the files find them
+  there through `scripts/chromium-library-env.ts`.
+- **The v0.1.0 commit.** `scripts/docker-update-e2e-real-release.test.ts` reads files of the
+  published release, whose commit is on no branch. In a clone without tags run
+  `git fetch https://github.com/madeinorbit/podium.git tag v0.1.0`.
+- **A delegated cgroup.** `scripts/topology-migration-live.integration.test.ts` starts private
+  systemd user managers, and a manager can start only in a cgroup its user may write. A Podium
+  session or a user service has one. An ssh login does not, and there the file's eight cases skip
+  and say so: such a run does not cover the unit migration.
+- **Short socket paths.** A machine without `/run/user/<uid>` keeps host sockets under the state
+  directory, and a socket path may have 107 bytes. A test that nests its state directory gives its
+  daemon a short `PODIUM_HOST_SOCKET_DIR`.
+
 ### The many-workspace harness
 
 `apps/server/src/test-support/many-workspaces/` (POD-8183) is a script, not a test file. It
