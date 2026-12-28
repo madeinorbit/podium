@@ -353,7 +353,7 @@ const styles = StyleSheet.create({
   },
   label: { ...sans(500), fontSize: font.tiny, color: color.body, flexShrink: 1 },
   time: { ...mono(400), fontSize: font.tiny, color: color.textDim },
-  progress: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 },
+  progress: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 },
   detail: {
     ...sans(400),
     fontSize: font.tiny,
@@ -362,8 +362,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   error: { color: color.danger },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
-  link: { minHeight: 44, justifyContent: 'center' },
+  actions: { maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
+  link: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },
   action: { ...sans(600), fontSize: font.small, color: color.accentTint },
   disabled: { color: color.textFaint },
   head: {

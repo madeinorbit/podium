@@ -1,7 +1,7 @@
 /** Run against vite.cloud-harness.config.ts. No backend or account needed. */
 import { mkdir } from 'node:fs/promises'
 import { join } from 'node:path'
-import { chromium } from '@playwright/test'
+import { chromium, expect } from '@playwright/test'
 import { chromiumLibraryEnv } from '../../../scripts/chromium-library-env'
 
 const out = process.argv[2]
@@ -71,6 +71,8 @@ try {
     await show(scene)
     if (scene === 'queued') {
       await page.getByText('Waiting for a free sandbox (2 of 2 awake)').waitFor()
+      for (const name of ['Put one to sleep', 'Run on a machine instead', 'Cancel'])
+        await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
       await capture('queued')
       await tap('Put one to sleep')
       await page.getByRole('button', { name: 'PDF layout · Idle' }).waitFor()
