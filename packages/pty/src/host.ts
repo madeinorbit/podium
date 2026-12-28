@@ -1,19 +1,21 @@
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { createConnection } from 'node:net'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { promisify } from 'node:util'
 import { createLogger } from '@podium/logger'
 import type { Geometry } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
 import {
-  assertLinuxUnixSocketPath,
+  assertUnixSocketPath,
   durableInstanceComponent,
+  instanceSocketRuntimeDir,
   resolveInstanceId,
 } from '@podium/runtime/instance'
 import { resolveScopeBudget } from '@podium/runtime/scope'
+import { unixSocketPathFits } from '@podium/runtime/unix-socket'
 import type { PtyProcess } from './backends/types.js'
 import { HOST_UNAVAILABLE, resolveHostBin } from './host-bin.js'
 import { connectWindowsHost } from './host-windows-transport.js'
@@ -709,7 +711,8 @@ export function connectHost(
 /**
  * Where a label's host socket lives: `<root>/hosts/<instance>/<label>.sock`, root
  * being the user runtime dir when there is one (tmpfs, per-login) else the state
- * dir. `PODIUM_HOST_SOCKET_DIR` overrides the root for tests and odd hosts.
+ * dir. `PODIUM_HOST_SOCKET_DIR` overrides the root for tests and odd hosts. A path
+ * that is too long for the platform moves alone ({@link shortHostSocketDir}).
  *
  * `<instance>` is the instance's BOUNDED component (`durableInstanceComponent`,
  * at most 17 bytes), not the raw id (POD-4986). A 32-character id with the
@@ -729,10 +732,44 @@ function hostSocketDirFor(segment: string, env: NodeJS.ProcessEnv): string {
 }
 
 /**
+ * Where a socket goes whose path would be too long below {@link hostSocketDir} (POD-9269): a
+ * named instance's state directory is that deep on every Mac, and on a Linux machine without
+ * /run/user/<uid>. `/tmp/pd-<key>/hosts`, the key naming the user, the instance and its state
+ * directory.
+ *
+ * ONE SOCKET AT A TIME, not the instance: a socket that fits stays where every daemon before
+ * this put it, so a running session is found where it was.
+ */
+function shortHostSocketDir(env: NodeJS.ProcessEnv): string {
+  return join(instanceSocketRuntimeDir(resolveInstanceId(env), stateDir()), 'hosts')
+}
+
+/**
+ * Whether `dir`, below /tmp, is this user's alone. Its name can be worked out by any user of the
+ * machine, who could make it first and answer as a session's host.
+ */
+function isPrivateShortDir(dir: string): boolean {
+  const uid = process.getuid?.()
+  return [dirname(dir), dir].every((path) => {
+    const st = lstatSync(path, { throwIfNoEntry: false })
+    return st?.isDirectory() === true && st.uid === uid && (st.mode & 0o077) === 0
+  })
+}
+
+/** Make the directory a new socket is bound in. */
+function prepareHostSocketDir(dir: string, env: NodeJS.ProcessEnv): void {
+  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  if (process.platform === 'win32' || dir !== shortHostSocketDir(env)) return
+  if (!isPrivateShortDir(dir))
+    throw new Error(`podium-host's socket directory ${dir} is not a private directory of this user`)
+}
+
+/**
  * Every directory a label's socket may be found in: the current root and the
  * alternate one, each also under the raw instance id where that differs from
  * the bounded component — a host an older daemon started for an 18- or
- * 19-character id bound there, and is adopted from there until it exits.
+ * 19-character id bound there, and is adopted from there until it exits. Then
+ * the short directory, when it is this user's alone.
  */
 function hostSocketDirs(env: NodeJS.ProcessEnv = process.env): string[] {
   const instance = resolveInstanceId(env)
@@ -740,6 +777,10 @@ function hostSocketDirs(env: NodeJS.ProcessEnv = process.env): string[] {
   const dirs = segments.map((segment) => hostSocketDirFor(segment, env))
   if (!env.PODIUM_HOST_SOCKET_DIR && userRuntimeDir()) {
     for (const segment of segments) dirs.push(join(stateDir(), 'hosts', segment))
+  }
+  if (!env.PODIUM_HOST_SOCKET_DIR && process.platform !== 'win32') {
+    const short = shortHostSocketDir(env)
+    if (isPrivateShortDir(short)) dirs.push(short)
   }
   return dirs.filter((d, i) => dirs.indexOf(d) === i)
 }
@@ -754,8 +795,32 @@ export function hostEndpointForMarker(
   return `\\\\.\\pipe\\podium-host-${digest}`
 }
 
-export function hostSocketPath(label: string, env: NodeJS.ProcessEnv = process.env): string {
-  return hostEndpointForMarker(join(hostSocketDir(env), `${label}.sock`))
+/** The marker a new host for `label` binds at; on Windows it names a pipe. */
+function hostSocketMarker(
+  label: string,
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  const marker = join(hostSocketDir(env), `${label}.sock`)
+  if (env.PODIUM_HOST_SOCKET_DIR || platform === 'win32' || unixSocketPathFits(marker, platform))
+    return marker
+  return join(shortHostSocketDir(env), `${label}.sock`)
+}
+
+/** Where a new host for `label` is bound. One that runs may be elsewhere: {@link liveHostSocket}. */
+export function hostSocketPath(
+  label: string,
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+): string {
+  return hostEndpointForMarker(hostSocketMarker(label, env, platform), platform)
+}
+
+/** Whether a host's socket file for `label` exists in any of its directories, live or not. */
+export function hostSocketExists(label: string, env: NodeJS.ProcessEnv = process.env): boolean {
+  return hostSocketDirs(env).some((dir) =>
+    existsSync(hostEndpointForMarker(join(dir, `${label}.sock`))),
+  )
 }
 
 /** Windows authenticates the exact pipe handle in its native bridge. */
@@ -1331,11 +1396,10 @@ export async function spawnHostAgent(
     ...opts.env,
   }
   for (const key of opts.stripEnv ?? []) delete childEnv[key]
-  const dir = hostSocketDir(childEnv)
-  const marker = join(dir, `${opts.label}.sock`)
+  const marker = hostSocketMarker(opts.label, childEnv)
   const socketPath = hostEndpointForMarker(marker)
-  assertLinuxUnixSocketPath(socketPath, resolveInstanceId(childEnv), 'a podium-host session socket')
-  mkdirSync(dir, { recursive: true, mode: 0o700 })
+  assertUnixSocketPath(socketPath, resolveInstanceId(childEnv), 'a podium-host session socket')
+  prepareHostSocketDir(dirname(marker), childEnv)
 
   const adopt = async (path: string): Promise<HostDurableAttachment> => {
     log.info('durable label already owned by a live host — adopting it', {

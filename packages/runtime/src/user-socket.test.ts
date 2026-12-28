@@ -76,4 +76,12 @@ describe('serverControlSocketPath', () => {
       path,
     )
   })
+  it('moves at the lower limit of macOS, and never on Windows', () => {
+    const root = `/Users/u/${'x'.repeat(104 - '/Users/u//run/control.sock'.length)}`
+    const at = (platform: NodeJS.Platform) =>
+      serverControlSocketPath({ root, instanceId: 'default', platform })
+    expect(at('linux')).toBe(`${root}/run/control.sock`)
+    expect(at('darwin')).toMatch(/^\/tmp\/pd-.*\/control\.sock$/)
+    expect(at('win32')).toBe(`${root}/run/control.sock`)
+  })
 })

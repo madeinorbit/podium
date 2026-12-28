@@ -23,6 +23,7 @@ import { homedir, hostname, userInfo } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { SessionId } from '@podium/model'
 import { refuseLiveStateDir } from './live-state-guard'
+import { sunPathMax, unixSocketPathBytes, unixSocketPathFits } from './unix-socket'
 
 export const DEFAULT_INSTANCE_ID = 'default'
 export const INSTANCE_ID_PATTERN = /^[a-z][a-z0-9-]{0,31}$/
@@ -280,27 +281,23 @@ export function abducoSocketPathname(
   return join(socketDir, 'abduco', username, `${label}@${host}`)
 }
 
-export function linuxUnixSocketPathFits(path: string): boolean {
-  return Buffer.byteLength(path) <= LINUX_UNIX_SOCKET_PATH_BYTES
-}
-
 /** Fail before a native tool can reduce the diagnosis to `Filename too long`. */
-export function assertLinuxUnixSocketPath(
+export function assertUnixSocketPath(
   path: string,
   instanceId: string,
   purpose: string,
   platform: NodeJS.Platform = process.platform,
 ): void {
-  if (platform !== 'linux' || linuxUnixSocketPathFits(path)) return
-  const bytes = Buffer.byteLength(path)
+  if (platform === 'win32' || unixSocketPathFits(path, platform)) return
+  const limit = sunPathMax(platform)
   throw new Error(
-    `Podium instance '${instanceId}' cannot create ${purpose}: the ${bytes}-byte socket path exceeds Linux sun_path (${LINUX_SUN_PATH_BYTES} bytes including the terminator; ${LINUX_UNIX_SOCKET_PATH_BYTES} pathname bytes usable): ${path}`,
+    `Podium instance '${instanceId}' cannot create ${purpose}: the ${unixSocketPathBytes(path)}-byte socket path exceeds ${platform === 'darwin' ? 'macOS' : 'Linux'} sun_path (${limit} bytes including the terminator; ${limit - 1} pathname bytes usable): ${path}`,
   )
 }
 
 /**
- * Short deterministic root for named-instance Unix sockets whose legacy
- * state-owned path cannot fit. The state root participates in the key so two
+ * Short deterministic root for an instance's Unix sockets whose state-owned
+ * path cannot fit. The state root participates in the key so two
  * intentionally separate deployments using the same id do not share sockets.
  */
 export function instanceSocketRuntimeDir(
@@ -823,7 +820,7 @@ export function applyInstanceRuntimeEnv(
   if (!env.ABDUCO_SOCKET_DIR) {
     const legacyDir = join(dir, 'runtime', 'abduco')
     const projected = abducoSocketPathname(legacyDir, label, currentUsername(), hostname())
-    env.ABDUCO_SOCKET_DIR = linuxUnixSocketPathFits(projected) ? legacyDir : shortDir
+    env.ABDUCO_SOCKET_DIR = unixSocketPathFits(projected) ? legacyDir : shortDir
     mkdirSync(env.ABDUCO_SOCKET_DIR, { recursive: true, mode: 0o700 })
   }
   return env
