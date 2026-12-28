@@ -101,7 +101,12 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
         if (!result.ok) throw new Error(result.reason ?? 'The agent could not restart.')
         return
       }
-      await submitNow(api, `cloud.${action}`, { machineId })
+      await submitNow(
+        api,
+        `cloud.${action}`,
+        { machineId },
+        { confirmed: action === 'sleep' || action === 'delete' },
+      )
     },
     terminal() {
       const id = session?.issueId ?? issueId
