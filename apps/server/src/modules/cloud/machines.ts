@@ -42,7 +42,7 @@ import {
   scheduleCloudMachineJob,
   scheduleCloudReconcile,
 } from './jobs-refs'
-import { restartSandboxStarts } from './sandbox-starts'
+import { restartSandboxStarts, type StartsWriter } from './sandbox-starts'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
 export const CLOUD_MACHINE_UNKNOWN = 'unknown cloud machine'
@@ -216,6 +216,7 @@ export class CloudMachineService {
   async retry(
     machineId: MachineId,
     plan: CloudMachinePlan,
+    writer: StartsWriter,
   ): Promise<{ machineId: MachineId; generation: number }> {
     const { store } = this.deps
     const row = await store.cloudMachines.get(machineId)
@@ -238,7 +239,7 @@ export class CloudMachineService {
       failureReason: null,
     })
     await scheduleCloudMachineJob(store, 'create', machineId, generation)
-    await restartSandboxStarts(store, machineId, now)
+    await restartSandboxStarts(store, machineId, writer, now)
     return { machineId, generation }
   }
 

@@ -15,10 +15,14 @@ import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import type { SessionRow } from '../../store/types'
+import type { SyncCommandWriter } from '../../write-contexts'
 import { announceEnded, commandEndedContext } from '../machine-commands/commands'
 
 /** What a session shows for a start whose sandbox could not be made. */
 export const sandboxFailureSentence = (reason: string): string => `Couldn't start: ${reason}`
+
+/** Whose write a restart is: the member's command that asked for it. */
+export type StartsWriter = SyncCommandWriter
 
 /** One commit of the sessions' system writer, in the caller's transaction. */
 async function commitStarts(
@@ -70,6 +74,7 @@ export async function failSandboxStarts(
 export async function restartSandboxStarts(
   store: SessionStore,
   machineId: MachineId,
+  writer: StartsWriter,
   now: number,
 ): Promise<void> {
   const { restartablePlan, restartPlannedStart } = await import('../sessions/planned-restart')
@@ -83,18 +88,20 @@ export async function restartSandboxStarts(
       Number(restartablePlan(a)?.afterRun !== undefined) -
       Number(restartablePlan(b)?.afterRun !== undefined),
   )
-  await commitStarts(store, async (scope) => {
-    for (const row of failed) {
-      const refused = await restartPlannedStart(
-        store,
-        scope,
-        row,
-        machineId,
-        new Date(now).toISOString(),
-      )
-      // Nothing else wrote these rows under this lock: a refusal is the machine's own (a full
-      // backlog), and undoes the whole retry.
-      if (refused !== undefined) throw new Error(`sandbox retry: ${refused.refused}`)
-    }
+  await writer.commit({
+    write: async (scope) => {
+      for (const row of failed) {
+        const refused = await restartPlannedStart(
+          store,
+          scope,
+          row,
+          machineId,
+          new Date(now).toISOString(),
+        )
+        // Nothing else wrote these rows under this lock: a refusal is the machine's own (a full
+        // backlog), and undoes the whole retry.
+        if (refused !== undefined) throw new Error(`sandbox retry: ${refused.refused}`)
+      }
+    },
   })
 }
