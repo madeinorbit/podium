@@ -121,6 +121,33 @@ function hold(
   return store
 }
 
+/** `store`, whose accepted position is another one at every read and holds every transition. */
+function movingUnder(store: ReturnType<typeof daemonStore>): ReturnType<typeof daemonStore> {
+  let reads = 0
+  return new Proxy(store, {
+    get(target, key) {
+      if (key !== 'read') {
+        const value = Reflect.get(target, key) as unknown
+        return typeof value === 'function' ? value.bind(target) : value
+      }
+      return (sessionId: SessionId) => {
+        const stored = target.read(sessionId)
+        if (!stored?.checkpoint?.providerCursor) return stored
+        const { providerCursor } = stored.checkpoint
+        const components = { ...providerCursor.components, hook: 1_000 + ++reads }
+        return {
+          ...stored,
+          checkpoint: {
+            ...stored.checkpoint,
+            providerCursor: { ...providerCursor, components },
+            acceptedTransitionIds: { includes: () => true } as unknown as string[],
+          },
+        }
+      }
+    },
+  })
+}
+
 /** A daemon store holding `checkpoint` (see {@link hold}). */
 const storeHolding = (checkpoint: SessionObservationCheckpointV1) => hold(daemonStore(), checkpoint)
 
@@ -1413,6 +1440,123 @@ describe('Claude causal daemon emission', () => {
       })
     } finally {
       observers.clearSession(sessionId)
+      await rm(home, { recursive: true, force: true })
+      await rm(cwd, { recursive: true, force: true })
+    }
+  })
+
+  it.each([
+    ['idle', 'gone'],
+    ['working', 'gone'],
+    ['errored', 'gone'],
+    ['idle', 'replaced'],
+    ['working', 'replaced'],
+    // A refusal nothing here can resolve: the stored position moves under every verdict.
+    ['idle', 'refused'],
+  ] as const)('settles after every restart: phase %s, transcript %s [POD-9290]', async (phase, file) => {
+    // Claude Code deletes a transcript 30 days after its last write, and its session lives on.
+    const home = await mkdtemp(join(tmpdir(), 'podium-claude-gone-home-'))
+    const cwd = await mkdtemp(join(tmpdir(), 'podium-claude-gone-cwd-'))
+    await mkdir(join(home, '.claude', 'projects', 'another-project'), { recursive: true })
+    const gone = join(home, '.claude', 'projects', claudeProjectSlug(cwd), 'claude-1.jsonl')
+    const sessionId = asSessionId(`podium-gone-${phase}`)
+    const checkpoints = daemonStore()
+    const segmentId = claudeTranscriptSegmentId('claude-1', {
+      path: gone,
+      device: '2049',
+      inode: '1',
+    })
+    const cursor = { segmentId, components: { transcript: 5_000, hook: 40 } }
+    const at = '2026-11-20T00:00:00.000Z'
+    hold(checkpoints, {
+      schemaVersion: 1,
+      podiumSessionId: sessionId,
+      provider: 'claude-code',
+      providerSessionId: 'claude-1',
+      bindingVersion: 2,
+      lifecycleObservationGeneration: 7,
+      providerCursor: cursor,
+      bootstrapCursor: null,
+      lastAcceptedLiveCursor: cursor,
+      turnEpoch: 3,
+      providerTurnId: null,
+      providerPromptId: 'prompt-3',
+      turnState: {
+        phase,
+        since: at,
+        workingMsTotal: 0,
+        nativeSubagentCount: 0,
+        // How the turn ended, as every ended turn stores it.
+        ...(phase === 'idle' ? { idle: { kind: 'done' } } : {}),
+        ...(phase === 'errored' ? { error: { class: 'overloaded', retryable: true } } : {}),
+      },
+      terminalFence:
+        phase === 'working'
+          ? null
+          : {
+              turnEpoch: 3,
+              transitionId: 'transition-9',
+              verdict: phase === 'idle' ? 'done' : 'errored',
+              providerCursor: cursor,
+            },
+      providerAt: null,
+      acceptedAt: at,
+      lastLiveReceiptAt: at,
+      lastTransitionId: 'transition-9',
+      acceptedTransitionIds: ['transition-9'],
+    } as unknown as SessionObservationCheckpointV1)
+    if (file === 'replaced') {
+      await mkdir(join(home, '.claude', 'projects', claudeProjectSlug(cwd)), { recursive: true })
+      const reply = { role: 'assistant', content: 'done', stop_reason: 'end_turn' }
+      await writeFile(gone, `${JSON.stringify({ type: 'assistant', message: reply })}\n`.repeat(90))
+    }
+    const counts: number[] = []
+    try {
+      // Each round is a daemon restart over the same stored checkpoint.
+      for (let restart = 0; restart < 5; restart++) {
+        const captureTranscript = vi.fn(async (...args: Parameters<typeof captureClaudeTranscript>) => {
+          if (file !== 'replaced') throw new Error('ENOENT')
+          return await captureClaudeTranscript(...args)
+        })
+        const observers = createSessionObservers({
+          ...recordInto([]),
+          checkpoints: file === 'refused' ? movingUnder(checkpoints) : checkpoints,
+          captureClaudeTranscript: captureTranscript,
+          onTranscriptDirty: vi.fn(),
+          cwdTracker: { onHookCwd: vi.fn(async () => {}) },
+          homeDir: home,
+        } as unknown as Parameters<typeof createSessionObservers>[0])
+        observers.initSessionObservers(
+          {
+            type: 'reattach',
+            sessionId,
+            durableLabel: `podium-${sessionId}`,
+            agentKind: 'claude-code',
+            cwd,
+            lastKnownGeometry: G,
+            resume: { kind: 'claude-session', value: 'claude-1' },
+            pathHint: gone,
+            observationGeneration: 8 + restart,
+            observationBindingVersion: 2,
+          },
+          { onFrame: () => () => {} } as never,
+          claudeProvider(),
+          { seedOnFrame: false },
+        )
+        // What the first hook after the restart brings (Claude's own path for its transcript).
+        observers.onHookPayload(sessionId, {
+          hook_event_name: 'SessionStart',
+          session_id: 'claude-1',
+          transcript_path: gone,
+          cwd,
+        })
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        counts.push(captureTranscript.mock.calls.length)
+        observers.clearSession(sessionId)
+      }
+      // The recorded identity, the first hook, and at most one start over.
+      expect(Math.max(...counts), String(counts)).toBeLessThanOrEqual(4)
+    } finally {
       await rm(home, { recursive: true, force: true })
       await rm(cwd, { recursive: true, force: true })
     }
