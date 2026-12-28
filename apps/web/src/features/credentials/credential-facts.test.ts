@@ -145,6 +145,8 @@ describe('choices', () => {
       'openai.api-key',
       'openrouter.api-key',
       'google.api-key',
+      // For git and gh in the person's cloud sandboxes (POD-9341).
+      'git.token',
     ])
   })
 
