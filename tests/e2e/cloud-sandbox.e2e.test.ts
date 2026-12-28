@@ -3,12 +3,13 @@
  * 3.5): a real server with its background worker, a fake control plane over HTTP, and in place of
  * a virtual machine an empty home directory in which the real CLI enrolls and a real daemon runs.
  *
- * The person's own machine is offline the whole time. The task, its sandbox and its session exist
- * at once and wait; the sandbox enrolls through the control plane's exec; its daemon connects,
- * clones the repository from its origin, makes the task's worktree, and the agent gets its prompt.
- * A second agent on the task runs in the same sandbox and the same worktree.
+ * The person's laptop is connected and signed in to the agent; no code comes from it. The task, its
+ * sandbox and its session exist at once and wait; the sandbox enrolls through the control plane's
+ * exec; its daemon connects, clones the repository from its origin; the laptop's login is brought
+ * without its refresh token (POD-9336); only then the task's worktree is made and the agent gets its
+ * prompt. A second agent on the task runs in the same sandbox and the same worktree.
  */
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
@@ -30,6 +31,8 @@ import {
 } from '@podium/runtime/machine-supervisor'
 import { afterAll, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
+import { heldLogin } from '../../apps/server/src/modules/machines/sandbox-login'
+import { loginWaitOf } from '../../apps/server/src/modules/machines/sandbox-login-refs'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
 import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
@@ -44,6 +47,37 @@ afterAll(() => reapHarnessSessions(ISOLATION_PORT))
 const ROOT = join(import.meta.dirname, '..', '..')
 const ORIGIN = 'https://git.example.com/team/shared.git'
 const CALLBACK_TOKEN = 'callback-token'
+
+/** What must never be in the sandbox, and what must. Both obviously fake. */
+const REFRESH = 'FAKE-e2e-refresh-token'
+const ACCESS = 'FAKE-e2e-access-token'
+
+/** The fake agent, which also answers `auth status` from the login file, as Claude Code does. */
+const CLAUDE_WITH_LOGIN = `
+if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
+  const fs = require('node:fs'), path = require('node:path')
+  const dir = process.env.CLAUDE_CONFIG_DIR
+  const read = (file) => { try { return JSON.parse(fs.readFileSync(file, 'utf8')) } catch { return {} } }
+  const login = read(path.join(dir || path.join(process.env.HOME, '.claude'), '.credentials.json'))
+  const state = read(path.join(dir || process.env.HOME, '.claude.json'))
+  const loggedIn = Boolean(login.claudeAiOauth && login.claudeAiOauth.accessToken)
+  const email = state.oauthAccount && state.oauthAccount.emailAddress
+  process.stdout.write(JSON.stringify({ loggedIn, ...(loggedIn && email ? { email } : {}) }))
+  process.exit(loggedIn ? 0 : 1)
+}
+`
+
+/** A machine's home with the fake agent on its PATH. */
+function installAgent(home: string): void {
+  for (const folder of ['records', 'bin']) mkdirSync(join(home, folder), { recursive: true })
+  const script = join(home, 'fake-claude.cjs')
+  writeFileSync(script, `${CLAUDE_WITH_LOGIN}\n${FAKE_CLAUDE_SOURCE}`)
+  writeFileSync(
+    join(home, 'bin', 'claude'),
+    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
+    { mode: 0o755 },
+  )
+}
 
 const git = (cwd: string, ...args: string[]): string =>
   execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
@@ -154,6 +188,73 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
     await store.machines.setMachineOwner(laptop, admin)
     await store.repos.addRepo('/home/person/shared', laptop, ORIGIN)
 
+    // ---- the laptop: a real daemon, signed in to the agent ----
+    const home = join(runRoot, 'laptop')
+    installAgent(home)
+    mkdirSync(join(home, '.claude'), { recursive: true })
+    const login = JSON.stringify({
+      claudeAiOauth: {
+        accessToken: ACCESS,
+        refreshToken: REFRESH,
+        expiresAt: Date.now() + 6 * 60 * 60_000,
+        scopes: ['user:inference'],
+      },
+    })
+    writeFileSync(join(home, '.claude', '.credentials.json'), login)
+    writeFileSync(
+      join(home, '.claude.json'),
+      JSON.stringify({ oauthAccount: { emailAddress: 'person@example.com' } }),
+    )
+    const laptopHooks = await freePort()
+    processes.push(
+      await startDaemonProcess({
+        dir: join(home, 'process'),
+        inheritEnv: false,
+        env: {
+          ...harness.env,
+          HOME: home,
+          PATH: `${join(home, 'bin')}:${harness.env.PATH ?? ''}`,
+          PODIUM_DEVELOPMENT: '1',
+          PODIUM_STATE_DIR: join(home, 'state'),
+          PODIUM_NO_SCOPE: '1',
+          ABDUCO_SOCKET_DIR: join(home, 'sockets'),
+          PODIUM_HOST_SOCKET_DIR: join(runRoot, 'l'),
+        },
+        options: {
+          serverUrl: `ws://127.0.0.1:${port}`,
+          machineId: laptop,
+          machineToken: server.machineToken,
+          identityDir: join(home, 'state'),
+          backend: 'host',
+          discovery: {
+            background: false,
+            homeDir: home,
+            cachePath: join(home, 'state', 'discovery.db'),
+          },
+          metrics: { background: false },
+          harnessUpdates: false,
+          hooks: { port: laptopHooks, settingsDir: join(home, 'hooks') },
+          agentRelay: { port: 0 },
+        },
+        readyTimeoutMs: 60_000,
+      }),
+    )
+    const claudeOn = async (id: MachineId) =>
+      (await store.machines.getMachine(id))?.inventory?.agents.find(
+        (agent) => agent.kind === 'claude-code',
+      )?.login
+    let laptopLogin = ''
+    await waitFor(
+      async () => {
+        const reported = await claudeOn(laptop)
+        laptopLogin = JSON.stringify(reported)
+        return reported?.state === 'in' && reported.identity !== undefined
+      },
+      60_000,
+      'the laptop reports its login',
+      () => `${laptopLogin}\n${processes[0]?.output(4000) ?? ''}`,
+    )
+
     // ---- the person asks for it, as the new-task dialog does ----
     const issueId = mintDeviceId('iss_') as IssueId
     const sessionId = crypto.randomUUID() as SessionId
@@ -220,8 +321,8 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
       return sandboxStartProgress({
         cloud: cloudRow,
         online,
-        codeOpen: Boolean(session.startWaitsOn),
-        loginOpen: false,
+        codeOpen: Boolean(session.startWaitsOn) && loginWaitOf(session.startWaitsOn) === undefined,
+        loginOpen: loginWaitOf(session.startWaitsOn) !== undefined,
         runOpen: session.status === 'starting',
         ...(session.spawnFailure ? { startFailure: session.spawnFailure } : {}),
       })
@@ -246,13 +347,7 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
       10_000,
       'the runtime is stored',
     )
-    for (const folder of ['records', 'bin']) mkdirSync(join(box, folder), { recursive: true })
-    writeFileSync(join(box, 'fake-claude.cjs'), FAKE_CLAUDE_SOURCE)
-    writeFileSync(
-      join(box, 'bin', 'claude'),
-      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(box, 'fake-claude.cjs'))} "$@"\n`,
-      { mode: 0o755 },
-    )
+    installAgent(box)
     // The origin's address leads to the local bare repository.
     writeFileSync(
       join(box, '.gitconfig'),
@@ -367,8 +462,8 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
     })
     expect(ended.status).toBe(204)
 
-    // ---- the code, the worktree, the agent with its prompt ----
-    const output = () => `${seen}\n${processes[0]?.output(8000) ?? ''}`
+    // ---- the code, the login, the worktree, the agent with its prompt ----
+    const output = () => `${seen}\n${processes.at(-1)?.output(8000) ?? ''}`
     await waitFor(
       async () => {
         const { status, startWaitsOn, spawnFailure, cwd } =
@@ -380,6 +475,25 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
       'the agent got its first prompt',
       output,
     )
+    // The sandbox is signed in as the person, with nothing it could renew; the laptop is as it was.
+    const filesWith = (token: string): string[] =>
+      spawnSync('grep', ['-rl', '-D', 'skip', token, box], { encoding: 'utf8' })
+        .stdout.split('\n')
+        .filter(Boolean)
+    expect(filesWith(ACCESS).filter((path) => path.endsWith('.credentials.json'))).toHaveLength(1)
+    expect(filesWith(REFRESH)).toEqual([])
+    expect(readFileSync(join(home, '.claude', '.credentials.json'), 'utf8')).toBe(login)
+    expect(await heldLogin(store, machineId, 'claude-code')).toMatchObject({
+      copiedAt: expect.any(Number),
+      expiresAt: expect.any(Number),
+    })
+    // The copy came before the run: its job row is older than the agent's first start.
+    const copied = (await heldLogin(store, machineId, 'claude-code'))?.copiedAt ?? 0
+    const firstRun = await store.machineCommands.newestOfKindInPartition(
+      `session:${sessionId}`,
+      'session.run',
+    )
+    expect(firstRun?.createdAt).toBeGreaterThanOrEqual(copied)
     const running = await store.sessions.getSession(sessionId)
     const task = await store.issues.getIssue(issueId)
     expect(running).toMatchObject({ status: 'live', machineId })
