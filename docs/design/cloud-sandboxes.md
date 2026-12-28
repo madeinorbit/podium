@@ -272,8 +272,32 @@ server answers from the first source that works for the member and that reposito
    The machine is asked per request over the encrypted link.
 
 An SSH address (`git@host:owner/name`) is fetched over HTTPS in a sandbox. The commit author is the
-member. Without any source, a public repository still works; a private one says which connection is
-missing.
+member: the git identity of one of their own machines when one is online, else the name and address
+of their account. Without any source, a public repository still works; a private one says which
+connection is missing, and where to add it.
+
+**As built** (POD-9341). The daemon asks with the server call `gitCredentialRequest`, the shape of a
+session's start material, because a machine query only goes from the server to a machine. The machine
+setting `sandbox-git` makes a daemon write a git config of Podium's own (included from the user's)
+and put a `gh` in front of the real one that gets a token for that one run. The third source is off
+until the member turns on "Use the git logins of my machines in my sandboxes" in Settings,
+Credentials. Code: `apps/server/src/modules/sandbox-git/`, `apps/daemon/src/sandbox-git/`,
+`apps/cli/src/git-credential-cli.ts`.
+
+**Threats, and what answers them.** The agent in a sandbox runs code and reads text from anywhere,
+so it is treated as someone who may try to collect logins.
+
+| Threat | Answer |
+| --- | --- |
+| A machine that is no sandbox, or another member's, asks | The machine is the link's, never a field. It needs a `cloud_machines` row that is not being deleted, and an active custodian; only that member's sources are read. Checked again after a source answered. |
+| The agent asks a member's laptop for a login that is not git's (a browser keychain answers any https host) | A machine is asked only for a well-known git host, or the host of a repository Podium knows on one of the member's own machines. A repository a sandbox registered does not count. |
+| The member never meant to lend their laptop's login | Their own switch, off by default, read before and after each question. An agent cannot set it: settings are not on the agent relay. |
+| The agent reads the login it was given | It can, as on the member's own machine (section 6). The App's token is for one repository and about an hour; for the others, the token's own rights are the limit, and the form says to keep them small. |
+| A line break in an address adds an attribute of its own to git's protocol | Host, path, user name and password are refused with control characters at every step, and only `https` is answered. |
+| A token reaches the wrong host | A login is asked for one host. The `gh` wrapper gives the token for that host only, and never uses a host that is not GitHub. |
+| A login on the way | Asked and answered only over links that may carry a login file; the frames are logged by type. The socket in the sandbox opens for the daemon's own user only and is no port. |
+| A login left behind | No cache, row, command file or log holds one. Helpers that store are switched off in the sandbox. Each grant and refusal is a credential event that names the source and the repository. |
+| Git waits for a user name nobody types | A refusal tells git to stop, with the sentence on stderr. |
 
 ### 3.9 Sleep and wake
 

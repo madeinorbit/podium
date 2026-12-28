@@ -58,6 +58,8 @@ const askDaemon = (socket: string, question: GitCredentialQuestion): Promise<Git
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         timeout: ANSWER_LIMIT_MS,
+        // One question: no connection kept open for a next one, which would hold this process.
+        agent: false,
       },
       (response) => {
         const chunks: Buffer[] = []
