@@ -67,7 +67,7 @@ import {
   observedOf,
 } from './observe'
 
-import { type IdleSleepDue, stopping } from './power'
+import { type IdleSleepDue, stopping, wakeRefusal } from './power'
 import { orderSleep, prepareId } from './prepare-sleep'
 
 const log = createLogger('server:cloud')
@@ -441,6 +441,29 @@ export function defineCloudMachineJobs(
       run: async (ctx) => {
         const store = ctx.store
         if (store === undefined) throw new Error(`${ctx.kind} is a workspace's job`)
+        // A command may be created by any writer, including a report transaction
+        // without an API principal. It reserves a wake there. Admit that reservation
+        // here, before any provider call, with the current plan outside the write.
+        if (kind === 'wake' && ctx.services) {
+          const limits = await (await ctx.services()).cloudMachines.wakeLimits()
+          if (limits !== undefined) {
+            const id = asMachineId(ctx.key)
+            const refused = await store.transact(async () => {
+              const row = await store.cloudMachines.get(id)
+              if (!row || !current(row, kind, ctx.payload.generation) || row.operationRef)
+                return false
+              const reason = await wakeRefusal(store, row, limits)
+              if (!reason) return false
+              await store.cloudMachines.setDesired(id, 'asleep', row.generation)
+              await store.cloudMachines.observe(
+                id,
+                failureObservation('limit', reason, new Date(now()).toISOString()),
+              )
+              return true
+            })
+            if (refused) return 'done'
+          }
+        }
         const ran = await runLifecycleJob(
           providerOf(),
           store,

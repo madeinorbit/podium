@@ -6,6 +6,7 @@
  */
 import type { MachineId } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
+import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { scheduleCloudMachineJob } from './jobs-refs'
@@ -16,6 +17,22 @@ export function stopping(row: CloudMachineRow): boolean {
     row.operationKind === 'prepared-sleep' ||
     (row.operationKind === 'sleep' && row.powerObserved === 'sleeping')
   )
+}
+
+export async function wakeRefusal(
+  store: SessionStore,
+  row: CloudMachineRow,
+  limits: WorkspaceLimits['cloudMachines'] | null,
+) {
+  if (limits === undefined) return
+  if (!limits || !limits.sizes.includes(row.size))
+    return 'This plan does not allow this sandbox size.'
+  const awake = await store.cloudMachines.otherAwake(row.machineId, row.createdByUserId)
+  if (
+    awake &&
+    (awake.workspace >= limits.awakePerWorkspace || awake.member >= limits.awakePerMember)
+  )
+    return 'All sandbox places are in use. Put another sandbox to sleep and try again.'
 }
 
 export async function wantAwake(store: SessionStore, row: CloudMachineRow): Promise<number> {
@@ -35,7 +52,13 @@ export async function wantAwake(store: SessionStore, row: CloudMachineRow): Prom
 /** Caller has authorized the command or read. Repeated uses join the same wake. */
 export async function wakeOnUse(store: SessionStore, machineId: MachineId): Promise<void> {
   const row = await store.cloudMachines.get(machineId)
-  if (row?.powerDesired === 'asleep') await wantAwake(store, row)
+  if (row?.powerDesired !== 'asleep') return
+  if (row.powerObserved === 'awake' && !stopping(row)) {
+    // The sleep job has not ordered a stop. The daemon is still usable.
+    await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
+    return
+  }
+  await wantAwake(store, row)
 }
 
 /** A terminal or file read has no enclosing command transaction. */

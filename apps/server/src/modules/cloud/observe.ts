@@ -126,6 +126,8 @@ export async function observeCloudMachine(
     await store.cloudMachines.setOperation(row.machineId, row.generation, null)
     await scheduleCloudMachineJob(store, 'wake', row.machineId, row.generation)
   }
+  if (observation.powerObserved === 'failed' && row.operationKind === 'prepared-sleep')
+    await store.cloudMachines.setOperation(row.machineId, row.generation, null)
   if (changed && observation.powerObserved === 'awake')
     await nudgeMachine(store, row.machineId, MACHINE_COMMANDS_NUDGE)
   if (

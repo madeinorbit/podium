@@ -38,6 +38,7 @@ import {
   type UserId,
 } from '@podium/model'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
+import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import { nudgeMachine } from '../machine-nudges'
 import { defineMachineSetting, MACHINE_SETTINGS_NUDGE } from '../machine-settings'
@@ -48,7 +49,7 @@ import {
   scheduleCloudMachineJob,
   scheduleCloudReconcile,
 } from './jobs-refs'
-import { stopping, wantAwake } from './power'
+import { stopping, wakeRefusal, wantAwake } from './power'
 import { restartSandboxStarts, type StartsWriter } from './sandbox-starts'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
@@ -87,6 +88,7 @@ export const SANDBOX_CHOICES_NOW: readonly SandboxChoiceOffer[] = ['task', 'name
 /** The plan's answers, read before the transaction. */
 export interface CloudMachinePlan {
   readonly capabilities: CloudMachineCapabilities
+  readonly cloudLimits?: WorkspaceLimits['cloudMachines']
   readonly machineLimit: MachineLimit | undefined
 }
 
@@ -154,6 +156,7 @@ export class CloudMachineService {
               harnesses: SANDBOX_IMAGE_HARNESSES,
               sandboxChoices: SANDBOX_CHOICES_NOW,
             },
+      cloudLimits: limits?.cloudMachines,
       machineLimit:
         limits?.machines === undefined
           ? undefined
@@ -162,6 +165,13 @@ export class CloudMachineService {
               ...(limits.upgradeUrl === undefined ? {} : { upgradeUrl: limits.upgradeUrl }),
             },
     }
+  }
+
+  /** The worker has the provider separately. Read the plan before taking the write lock. */
+  async wakeLimits() {
+    const limits = await this.deps.workspaceLimits?.()
+    if (limits == null && !this.deps.hosted) return undefined
+    return limits?.cloudMachines ?? null
   }
 
   /** A new cloud machine of `caller`'s, in the caller's transaction. Answers its machine id. */
@@ -316,7 +326,11 @@ export class CloudMachineService {
     if (desired === 'awake' && !plan.capabilities.enabled) {
       throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)
     }
-    if (desired === 'awake') return { machineId, generation: await wantAwake(store, row) }
+    if (desired === 'awake') {
+      const refusal = await wakeRefusal(store, row, plan.cloudLimits)
+      if (refusal) throw new CloudMachineRefusal('conflict', refusal)
+      return { machineId, generation: await wantAwake(store, row) }
+    }
     if (desired === 'asleep' && (stopping(row) || row.powerObserved === 'asleep'))
       return { machineId, generation: row.generation }
     const generation = await store.cloudMachines.setDesired(machineId, desired, row.generation)

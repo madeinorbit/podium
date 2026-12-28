@@ -26,6 +26,7 @@ import { DataEvents } from './data-events'
 import { workerMemberships } from './identity/server-identity'
 import { composedLedgerOf } from './ledger-composition'
 import type { LogIngestService } from './modules/logs/service'
+import { workspaceLimitsOf } from './plan-limits'
 import { openPluginHooks } from './plugin-workspace-hooks'
 import type { PodiumPlugin } from './plugins'
 import type { ServerCapabilities } from './server-mode'
@@ -130,6 +131,7 @@ export function composeWorkerServices(parts: {
       events,
       files: parts.files.forWorkspace(workspaceId),
       capabilities: parts.capabilities,
+      workspaceLimits: workspaceLimitsOf(parts.plugins, workspaceId),
       logIngest: parts.logIngest(),
       ...(parts.machineQueryPipe ? { machineQueryPipe: parts.machineQueryPipe } : {}),
       hostMachine: store.hostMachine,

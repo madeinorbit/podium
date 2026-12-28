@@ -102,6 +102,30 @@ const byMachine = prepared((db, t) =>
     .prepare(),
 )
 
+// Count reservations as well as running guests. Two simultaneous wakes cannot
+// both take the last place. The machine asking for one never counts itself.
+const otherAwake = prepared((db, t) =>
+  db
+    .select({
+      workspace: sql<number>`count(*)`.mapWith(Number),
+      member:
+        sql<number>`count(case when ${t.cloudMachines.createdByUserId} = ${sql.placeholder('owner')} then 1 end)`.mapWith(
+          Number,
+        ),
+    })
+    .from(t.cloudMachines)
+    .where(
+      inWorkspace(
+        t.cloudMachines,
+        ne(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
+        eq(t.cloudMachines.powerDesired, 'awake'),
+        ne(t.cloudMachines.powerObserved, 'failed'),
+        ne(t.cloudMachines.powerObserved, 'deleted'),
+      ),
+    )
+    .prepare(),
+)
+
 const byRuntimeRef = prepared((db, t) =>
   db
     .select(COLUMNS(t))
@@ -319,6 +343,10 @@ export class CloudMachinesRepository {
 
   async get(machineId: MachineId): Promise<CloudMachineRow | undefined> {
     return (await byMachine(this.db).get({ machineId })) as CloudMachineRow | undefined
+  }
+
+  async otherAwake(machineId: MachineId, owner: UserId) {
+    return await otherAwake(this.db).get({ machineId, owner })
   }
 
   /** The row whose runtime the control plane names. */
