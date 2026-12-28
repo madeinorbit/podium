@@ -368,9 +368,15 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
     expect(ended.status).toBe(204)
 
     // ---- the code, the worktree, the agent with its prompt ----
-    const output = () => processes[0]?.output(8000) ?? ''
+    const output = () => `${seen}\n${processes[0]?.output(8000) ?? ''}`
     await waitFor(
-      () => records(sessionId).some((entry) => entry.t === 'submit'),
+      async () => {
+        const { status, startWaitsOn, spawnFailure, cwd } =
+          (await store.sessions.getSession(sessionId)) ?? {}
+        seen = JSON.stringify({ status, startWaitsOn, spawnFailure, cwd })
+        if (spawnFailure) throw new Error(output())
+        return records(sessionId).some((entry) => entry.t === 'submit')
+      },
       90_000,
       'the agent got its first prompt',
       output,
