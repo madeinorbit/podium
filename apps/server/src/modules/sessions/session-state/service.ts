@@ -156,7 +156,6 @@ export interface SessionStatePorts {
   readonly deliverToClient: (clientId: string, message: LiveServerMessage) => void
   readonly toMachine: (machineId: MachineId, message: ControlMessage) => void
   /** Re-arm durable inbox delivery after native terminal control is released. */
-  readonly onNativeViewOpened?: (sessionId: SessionId, machineId: MachineId) => void
   readonly onNativeViewReleased?: (sessionId: SessionId) => Promise<void>
   /**
    * The first device took the session or the last one let it go (POD-7681): its parking fact
@@ -411,8 +410,6 @@ export class SessionStateService {
     // answers to — a message that could only ever be dropped, pretending to be sent.
     const machineId = this.ports.getSession(sessionId)?.machineId
     if (machineId === undefined) return
-    if (!again && nativeView && !previous?.endsWith(':1'))
-      this.ports.onNativeViewOpened?.(sessionId, machineId)
     this.ports.toMachine(machineId, {
       type: 'sessionPriority',
       sessionId,

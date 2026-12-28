@@ -23,7 +23,7 @@ import {
   type SessionId,
   sandboxStartProgress,
 } from '@podium/model'
-import { wireSchemaDigest } from '@podium/protocol'
+import { MACHINE_QUERY_KINDS, wireSchemaDigest } from '@podium/protocol'
 import { type loadConfig, saveConfig } from '@podium/runtime/config'
 import {
   createMachineSupervisorConnection,
@@ -552,8 +552,8 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
     await waitFor(
       async () =>
         Boolean(
-          (await store.sessions.getSession(sessionId))?.resume &&
-            (await store.sessions.getSession(second))?.resume &&
+          (await store.sessions.getSession(sessionId))?.resumeValue &&
+            (await store.sessions.getSession(second))?.resumeValue &&
             !(await store.machineCommands.hasOpen(machineId)),
         ),
       45_000,
@@ -561,6 +561,20 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
       output,
     )
 
+    await waitFor(
+      async () => {
+        const check = await live.machineQueries.ask(
+          MACHINE_QUERY_KINDS.cloudSleepCheck,
+          machineId,
+          {},
+        )
+        seen = JSON.stringify(check)
+        return !check.working && !check.terminalOpen
+      },
+      30_000,
+      'the daemon sees an idle guest',
+      output,
+    )
     const sleep = await services.syncWrite.submit(
       {
         mutationId: `mut_${crypto.randomUUID()}` as never,

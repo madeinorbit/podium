@@ -54,6 +54,8 @@ export interface SessionClientControlPorts {
   outputSeen?(sessionId: SessionId): Promise<boolean>
   broadcastSessions(): void
   pushPriorities(): void
+  /** Only a visible, authorized terminal can power on a sandbox. */
+  onNativeViewOpened?(session: Session): Promise<void>
   /** `client` is the sending connection: its id and the workspace whose gateway
    *  admitted it, which the draft's principal names (POD-7483). */
   setDraft(
@@ -278,6 +280,11 @@ export class SessionClientControl {
           })
           break
         }
+        if (
+          client.viewVisible.has(message.sessionId) &&
+          (client.viewModes[message.sessionId] ?? 'native') === 'native'
+        )
+          await this.ports.onNativeViewOpened?.(session)
         client.attached.add(message.sessionId)
         // WATCHED FIRST (POD-7760): the daemon learns that a device has the
         // terminal attached before the attach below can ask it for a picture,
@@ -408,6 +415,7 @@ export class SessionClientControl {
       case 'viewState': {
         const affected = new Set([...client.viewVisible, ...message.visible])
         const previouslyVisible = client.viewVisible
+        const previousModes = client.viewModes
         let controllerChanged = false
         client.viewVisible = new Set(message.visible)
         client.focused = message.focused
@@ -421,7 +429,19 @@ export class SessionClientControl {
           }
         }
         for (const sessionId of affected) {
-          if (!this.ports.sessions.has(sessionId)) continue
+          const session = this.ports.sessions.get(sessionId)
+          if (!session) continue
+          // The view can follow the attach or switch from chat to native.
+          // An untrusted viewState alone never gives permission to wake.
+          if (
+            client.attached.has(sessionId) &&
+            client.viewVisible.has(sessionId) &&
+            (client.viewModes[sessionId] ?? 'native') === 'native' &&
+            (!previouslyVisible.has(sessionId) ||
+              (previousModes[sessionId] ?? 'native') !== 'native') &&
+            (await this.authorizeAttach(principal, sessionId))
+          )
+            await this.ports.onNativeViewOpened?.(session)
           controllerChanged =
             (await this.ports.inbox.reconcileActiveRenderer(sessionId)) || controllerChanged
           this.ports.mutate(sessionId, () => {

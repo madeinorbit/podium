@@ -16,6 +16,7 @@ import {
 } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import type { SessionStore } from '../../store'
+import { wakeOnUse } from '../cloud/power'
 import { cancelIssueWorktreeFrees, cancelWorktreeFrees } from '../issues/worktree-free-command'
 import { createMachineCommand, type MachineCommandView, viewOfRow } from '../machine-commands'
 import { WishMovedError, wishStillPending } from './lifecycle-wish'
@@ -99,6 +100,11 @@ export async function createRunCommand(
     // A restart joins only an open restart: another open run (one only reporting the live
     // process) runs first in the session's partition, and the restart after it.
     if (open && open.id !== input.id && (!restart || isRestartBody(viewOfRow(open).body))) {
+      // A prepared cloud resume is already first in line. Joining it is
+      // itself a use, including a request without a queued message.
+      if (open.id.startsWith(`session-run:${input.sessionId}:sleep:`)) {
+        await wakeOnUse(store, input.machineId)
+      }
       return { command: viewOfRow(open), created: false }
     }
     // A SESSION KEPT ON A MOVE'S TARGET (POD-8072, END `target-kept`) resumes with that move's

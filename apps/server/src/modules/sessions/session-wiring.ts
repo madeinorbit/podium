@@ -336,11 +336,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       if (client) bag.clients.deliver(client, message)
     },
     toMachine: (machineId, message) => bag.toMachine(machineId, message),
-    onNativeViewOpened: (sessionId, machineId) => {
-      void wakeForRead(store, machineId).catch(() =>
-        log.warn('Could not wake sandbox for terminal', { sessionId }),
-      )
-    },
     onNativeViewReleased: (sessionId) => bag.inbox?.drain(sessionId),
     onHeldChanged: (sessionId) => bag.bus.emit('session.heldChanged', { sessionId }),
   })
@@ -886,6 +881,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         message,
       ),
     sessionOwner: (sessionId) => ownership.sessionOwner(sessionId),
+    onNativeViewOpened: async ({ sessionId, machineId }) => {
+      await wakeForRead(store, machineId).catch(() =>
+        log.warn('Could not wake sandbox for terminal', { sessionId }),
+      )
+    },
     machineUseFor: (principal, sessionId) => ownership.machineUseForClient(principal, sessionId),
     sessionRoomJoin: bag.deps.sessionRoomJoin
       ? async (client, sessionId) => (await bag.deps.sessionRoomJoin?.(client, sessionId)) === true
