@@ -118,7 +118,12 @@ const rows = cases.map(([label, observed, online, wait], n) => {
   return { label, box, session: requireHere(pool.model('session', sessionId)) }
 })
 const actions: SandboxActions = {
-  power: async () => {},
+  power: async (action) => {
+    if (action === 'delete') {
+      const root = document.documentElement
+      root.dataset.deletes = String(Number(root.dataset.deletes ?? 0) + 1)
+    }
+  },
   terminal: () => {},
   move: () => {},
   machines: [
@@ -132,12 +137,15 @@ const actions: SandboxActions = {
       inventory: { agents: [{ kind: 'codex', installed: true }] },
     } as unknown as MachineFacts,
   ],
-  preview: async () => ({
-    tasks,
-    agents,
-    work: ['2 commits on invoice-export', '1 changed file in the PDF layout'],
-    saved: true,
-  }),
+  preview: async () => {
+    if (params.get('preview') === 'missing') throw new Error('No preview available')
+    return {
+      tasks,
+      agents,
+      work: ['2 commits on invoice-export', '1 changed file in the PDF layout'],
+      saved: true,
+    }
+  },
 }
 function Picker({
   name,

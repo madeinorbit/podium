@@ -139,10 +139,40 @@ try {
             await expect(page.getByText('Working · Add the export action')).toBeVisible()
             await expect(page.getByText('Working · Check page breaks')).toHaveCount(0)
           }
-          if (file === 'delete') await expect(button('Delete sandbox')).toBeEnabled()
+          if (file === 'delete') {
+            await expect(button('Delete sandbox')).toBeEnabled()
+            await expect(page.getByText('Podium has saved this work.')).toBeVisible()
+          }
           if (file === 'move') await expect(button('Laptop')).toBeEnabled()
           await shot(file)
           await dismissOverlay()
+        }
+        await page.goto(url + '?theme=' + theme + '&preview=missing')
+        const confirm = button('Delete sandbox')
+        const root = page.locator('html')
+        for (const cancel of [true, false]) {
+          await menu('Shared sandbox')
+          await item('Delete sandbox').click()
+          await expect(confirm).toHaveAccessibleDescription(
+            'Unpushed work in this sandbox will be lost.',
+          )
+          await expect(confirm).toBeEnabled()
+          await expect(page.getByRole('dialog').getByRole('listitem')).toHaveText([
+            'Task · Export invoices',
+            'Task · Test the PDF layout',
+            'Agent · Add the export action',
+            'Agent · Check page breaks',
+          ])
+          await expect(root).not.toHaveAttribute('data-deletes')
+          if (cancel) {
+            await shot('delete-warning')
+            await button('Cancel').click()
+          } else {
+            await confirm.focus()
+            await page.keyboard.press('Enter')
+            await expect(root).toHaveAttribute('data-deletes', '1')
+          }
+          await expect(page.getByRole('dialog')).toHaveCount(0)
         }
         await page.close()
         console.log('Captured', width, theme)
