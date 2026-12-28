@@ -1129,15 +1129,68 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           })
         }, 30_000)
 
-        it(`${route}: without a client address the library limits nobody`, async () => {
-          const emails = await strangers(route)
+        it(`${route}: the addresses of one IPv6 /64 are one source, and a mapped IPv4 address is its IPv4`, async () => {
           const guess = await guesser(route, true)
-          for (const email of [KNOWN, ...emails]) {
+          const outcomeFrom = async (clientAddress: string) =>
+            (await guess(KNOWN, 'wrong', clientAddress)).outcome
+          // The library's own short limit.
+          await atOneInstant(async () => {
+            for (const same of [
+              ['2001:db8:1:2::1', '2001:db8:1:2::2', '2001:db8:1:2:a::3', '2001:db8:1:2:b::4'],
+              ['198.51.100.31', '::ffff:198.51.100.31', '::ffff:c633:641f', '198.51.100.31'],
+            ]) {
+              const outcomes = []
+              for (const address of same) outcomes.push(await outcomeFrom(address))
+              expect(outcomes).toEqual(['invalid', 'invalid', 'invalid', 'locked for 10 s'])
+            }
+            expect(await outcomeFrom('2001:db8:1:3::1')).toBe('invalid')
+            expect(await outcomeFrom('198.51.100.32')).toBe('invalid')
+          })
+          // Our budget: three failures each so far, the lock comes after eight.
+          for (const [stored, addressOf] of [
+            [
+              '2001:0db8:0001:0002:0000:0000:0000:0000',
+              (n: number) => `2001:db8:1:2:${(n + 1).toString(16)}::1`,
+            ],
+            [
+              '198.51.100.31',
+              (n: number) => (n % 2 === 0 ? '::ffff:198.51.100.31' : '198.51.100.31'),
+            ],
+          ] as const) {
             const outcomes = []
-            for (let n = 0; n < 10; n++) outcomes.push((await guess(email, 'wrong', null)).outcome)
-            expect([email, ...outcomes]).toEqual([email, ...Array<string>(10).fill('invalid')])
+            for (let n = 0; n < 6; n++) {
+              await restLibraryLimit(stored)
+              outcomes.push(await outcomeFrom(addressOf(n)))
+            }
+            expect(outcomes).toEqual([...Array<string>(5).fill('invalid'), LOCKED])
           }
+          expect(await outcomeFrom('2001:db8:1:3::1')).toBe('invalid')
+          expect(await outcomeFrom('198.51.100.32')).toBe('invalid')
         }, 20_000)
+
+        if (edition === 'cloud') {
+          it(`${route}: callers without a client address share one budget`, async () => {
+            const guess = await guesser(route, true)
+            const outcomes = []
+            for (let n = 0; n < 31; n++)
+              outcomes.push((await guess(`guess-${n}@example.test`, 'wrong', null)).outcome)
+            expect(outcomes).toEqual([...Array<string>(30).fill('invalid'), LOCKED])
+            // A caller with an address is not refused for them.
+            const known = await guess(KNOWN, 'wrong', https().clientAddress as string)
+            expect(known.outcome).toBe('invalid')
+          }, 20_000)
+        } else {
+          it(`${route}: without a client address the library limits nobody`, async () => {
+            const emails = await strangers(route)
+            const guess = await guesser(route, true)
+            for (const email of [KNOWN, ...emails]) {
+              const outcomes = []
+              for (let n = 0; n < 10; n++)
+                outcomes.push((await guess(email, 'wrong', null)).outcome)
+              expect([email, ...outcomes]).toEqual([email, ...Array<string>(10).fill('invalid')])
+            }
+          }, 20_000)
+        }
 
         it(`${route}: a wrong guess costs one password derivation, with an account or without`, async () => {
           const guess = await guesser(route)

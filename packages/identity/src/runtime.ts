@@ -276,7 +276,7 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
     if (path !== '/sign-in/email' || deviceScope.getStore() || typeof email !== 'string') return
     const limits = config.database.countedLimits ?? countedLimitsForHandle(runtime.db())
     return {
-      budget: signInBudget(limits),
+      budget: signInBudget(limits, { hosted: config.hosts.kind === 'fixed' }),
       identifier: normaliseEmail(email),
       source: headers?.get(CLIENT_ADDRESS_HEADER) ?? null,
     }
@@ -407,8 +407,9 @@ export async function createRuntime(config: IdentityConfig): Promise<Runtime> {
           '/verify-email': { window: 10, max: 3 },
           // With no client address the library would put every caller in one
           // shared bucket: three sign-ins per ten seconds for the whole server.
-          // An unknown source is not limited here; the sign-in budget's
-          // per-identifier layer still is (POD-6754 finding F1, review).
+          // An unknown source is not limited here; the sign-in budget still
+          // counts it, per identifier and on fixed hosts as one shared source
+          // (POD-6754 finding F1, review).
           '/sign-in/email': (request, current) =>
             request.headers.get(CLIENT_ADDRESS_HEADER) ? current : false,
         },

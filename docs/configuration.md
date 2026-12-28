@@ -517,7 +517,7 @@ every hosted workspace, including one held permanently.
 | `PODIUM_WORKSPACE_HTTP_REQUESTS` | 8 | In-flight HTTP requests of one hosted workspace in one api process, counted after the workspace edge admits the request and before body parsing or handlers. A slot lasts until the response body ends, fails or is cancelled. One more answers `429 workspace_http_limit` with `Retry-After: 1`; other workspaces retain their own slots. Unbound routes, preflights and socket upgrades use no HTTP slot. |
 
 Unproven `/daemon` and `/machine` sockets share a separate pending budget: eight per workspace
-and sixteen per caller address in each process. The reservation starts before the socket's data
+and sixteen per caller address (IPv4 address or IPv6 /64) in each process. The reservation starts before the socket's data
 hold and ends on authentication or close. Excess upgrades receive `429 daemon_admission_limit`
 with `Retry-After: 1`. Suspended workspaces use the same pending budget. Permanently held
 workspaces are exempt. Rejected or ignored handshakes close immediately and count as admission
@@ -578,7 +578,8 @@ whatever status its handler returns. Credential routes still prove their own pas
 invitations or tokens. Three more limits have no setting:
 
 - **Failed admissions, hosted only.** A process counts the admissions it refused (a wrong
-  credential, an unknown pairing code or machine, a non-member) by the caller's address, and by
+  credential, an unknown pairing code or machine, a non-member) by the caller's address (an IPv6
+  caller by its /64), and by
   workspace and caller's address, never by workspace alone: a workspace id is no secret, and such a
   count would let anybody lock the workspace out. Ten refusals of one key inside a minute, and every
   new request or upgrade with that key is refused `429 admission_refused` (`Retry-After: 60`) for a

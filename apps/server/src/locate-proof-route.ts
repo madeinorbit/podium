@@ -23,6 +23,7 @@
  * Wildcard CORS and a body accepted as `text/plain` make a cross-origin
  * browser call a simple request; no cookie is read or set.
  */
+import { addressLimitKey } from '@podium/model'
 import {
   LOCATE_PROOF_MAX_REQUEST_BYTES,
   LOCATE_PROOF_PATH,
@@ -36,7 +37,7 @@ import {
 } from '@podium/runtime/installation-identity'
 import type { Context, Hono } from 'hono'
 
-/** Per client address, per minute. Signing is cheap, but the route is public. */
+/** Per client address (IPv4 address or IPv6 /64), per minute. Signing is cheap, but the route is public. */
 export const LOCATE_PROOF_RATE_PER_MINUTE = 30
 const WINDOW_MS = 60_000
 const MAX_TRACKED = 10_000
@@ -95,7 +96,7 @@ export function registerLocateProofRoute(app: Hono, deps: LocateProofRouteDeps):
   })
 
   app.post(LOCATE_PROOF_PATH, async (c) => {
-    const key = deps.clientAddress?.(c.req.raw) ?? 'unknown'
+    const key = addressLimitKey(deps.clientAddress?.(c.req.raw))
     if (overLimit(key, now())) {
       c.header('retry-after', '60')
       return answer(c, { error: 'too many requests' }, 429)
