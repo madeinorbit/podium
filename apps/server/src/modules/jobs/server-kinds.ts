@@ -37,6 +37,7 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../machines/login-copy-job')
   // A member's login in their cloud sandbox, and its renewal (POD-9336).
   await import('../machines/sandbox-login-job')
+  await import('../machines/sandbox-setup-job')
   // A machine leaves the workspace once its uninstall succeeded (POD-8116).
   await import('../fleet/revoke-after-uninstall-job')
   // A separate identity database's changes and deadlines, lane `identity` (POD-7947).

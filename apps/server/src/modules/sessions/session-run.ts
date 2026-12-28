@@ -72,6 +72,7 @@ import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
 import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
 import { loginWaitOf } from '../machines/sandbox-login-refs'
+import { sandboxSetupForRun } from '../machines/sandbox-setup'
 import type { MachinesService } from '../machines/service'
 import { parseConversationMove } from './conversation-move'
 import type { PreparedSessionInstructions } from './instructions'
@@ -609,6 +610,7 @@ export class SessionRun {
           : undefined
       const observationLease = await this.ports.observerIdentity.fence(session)
       const setup: SessionRunSetup = {
+        ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
         spawn: {
           sessionId,
           durableLabel: session.durableLabel,
@@ -738,6 +740,7 @@ export class SessionRun {
     // The lease the daemon observes under: allocated now, when the command goes out.
     const observationLease = await this.ports.observerIdentity.fence(session)
     const setup: SessionRunSetup = {
+      ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
       spawn: {
         sessionId,
         durableLabel: session.durableLabel,

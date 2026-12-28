@@ -15,3 +15,5 @@ defineQueryKind({ kind: K.loginInstall, linkCapability: CAP_CREDENTIAL_IDENTITY_
 // does not know them refuses them, so it can never answer with a whole login.
 defineQueryKind({ kind: K.sandboxLoginExport })
 defineQueryKind({ kind: K.sandboxLoginInstall })
+defineQueryKind({ kind: K.sandboxSetupExport })
+defineQueryKind({ kind: K.sandboxSetupInstall })

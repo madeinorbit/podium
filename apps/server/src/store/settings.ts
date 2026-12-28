@@ -249,6 +249,12 @@ export type InstancePreferencesFeedCapture = (
   next?: PodiumSettings,
 ) => Promise<void>
 
+/** A pointer only. File names, omissions and contents stay in the sealed object. */
+export type SandboxSetupRef = {
+  version: number
+  saved?: { id: string; digest: string; source: MachineId; keyId: string }
+}
+
 export class SettingsRepository {
   readonly committedRows: CommittedRows<typeof workspaceMeta.$inferSelect>
   private instanceFeedCapture: InstancePreferencesFeedCapture | undefined
@@ -422,6 +428,15 @@ export class SettingsRepository {
       await this.writeMeta(key, String(now))
       return now
     })
+  }
+
+  async sandboxSetup(user: UserId): Promise<SandboxSetupRef> {
+    const row = await workspaceValue(this.db).get({ key: `sandbox_setup:${user}` })
+    return row ? JSON.parse(row.value) : { version: 0 }
+  }
+
+  async saveSandboxSetup(user: UserId, ref: SandboxSetupRef) {
+    await this.writeMeta(`sandbox_setup:${user}`, JSON.stringify(ref))
   }
 
   async noticeMailState(

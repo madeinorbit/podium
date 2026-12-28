@@ -10,6 +10,7 @@ import {
 import { type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { SessionsRepository } from '../../store/sessions'
 
+import { SANDBOX_SETUP_PREFERENCE } from '../machines/sandbox-setup'
 import { registerRecordKind } from '../records/generic'
 import { USER_PREFERENCES_EDIT } from '../settings/audit'
 import { SettingsPatchRefused, type SettingsService } from '../settings/service'
@@ -17,6 +18,7 @@ import { SyncWriteRefused } from '../sync-write/entry'
 import type { SyncWriteContext, SyncWriteRegistry, SyncWriteTarget } from '../sync-write/registry'
 
 export interface UserRecordDeps {
+  sandboxSetupChanged(user: UserId): Promise<void>
   readonly sessions: () => Pick<
     SessionsRepository,
     'pinnedAt' | 'addPin' | 'removePin' | 'setTabOrder'
@@ -221,7 +223,11 @@ export function registerUserRecords(registry: SyncWriteRegistry, deps: UserRecor
       for (const path of unset) values[path] = undefined
       if (Object.keys(values).length === 0) return { ok: true }
       try {
+        const setup = Object.hasOwn(values, SANDBOX_SETUP_PREFERENCE)
+        if (setup && ctx.principal.kind !== 'user')
+          throw new SettingsPatchRefused('Only a member can choose to share personal setup.')
         await deps.settings().updatePreferences(userId, values, ctx.ledger)
+        if (setup) await deps.sandboxSetupChanged(userId)
       } catch (error) {
         if (error instanceof SettingsPatchRefused) {
           throw new SyncWriteRefused({ kind: 'invalid', message: error.message }, { cause: error })

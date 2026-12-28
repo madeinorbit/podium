@@ -215,6 +215,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'defineMessageDeliveryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineOperationCleanupJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'definePairingCodeExpiryJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
+  { name: 'defineSandboxSetupJobs', reason: 'job kinds registered in jobKinds' },
   { name: 'defineSandboxLoginJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQueuedInputJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineQuotaHistoryPruneJob', reason: 'a job kind, registered in `jobKinds` (listed)' },

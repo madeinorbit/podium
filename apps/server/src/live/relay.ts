@@ -223,6 +223,7 @@ import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { LoginPropagationService } from '../modules/machines/login-propagation'
 import { type MachineRecordsDeps, storeCheckoutReach } from '../modules/machines/records'
 import { sandboxConnected } from '../modules/machines/sandbox-login'
+import { setupMachineConnected } from '../modules/machines/sandbox-setup'
 import { MachinesService, type PairingCodes } from '../modules/machines/service'
 import { MACHINE_ASSIGNMENT_NUDGE } from '../modules/machines/writes'
 import type { TranscriptLake, TranscriptLakeStorage } from '../modules/memory/lake'
@@ -2866,6 +2867,11 @@ export class SessionRegistry {
     registerSessionRunFollowUps(this.store, {
       ended: async (ended) => await sessionsSvc.sessionRun.followUp(ended),
     })
+    this.bus.on('machine.connected', ({ machineId }) =>
+      setupMachineConnected(this.store, machineId).catch(() => {
+        log.warn('could not schedule sandbox setup', { machineId })
+      }),
+    )
     // A sandbox's logins are looked at when it connects: first time, or after a wake (POD-9336).
     this.bus.on('machine.connected', ({ machineId }) =>
       sandboxConnected(this.store, machineId).catch((err: unknown) => {
