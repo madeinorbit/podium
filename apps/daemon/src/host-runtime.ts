@@ -149,6 +149,7 @@ import { ChatBodySpool } from './chat-bodies/spool'
 import { ChatBodyUploader } from './chat-bodies/uploader'
 import { ChatHistoryBackfill } from './chat-history/backfill'
 import { ChatHistoryCalls } from './chat-history/calls'
+import { createCloudSleep } from './cloud-sleep'
 import { type AccessMarker, SessionAccessStore } from './control/access'
 import type { DaemonContext, DurableBackend } from './control/context'
 import { credentialPorts } from './control/credentials'
@@ -256,6 +257,7 @@ import {
   engineEnvBuilder,
   engineSocketRoot,
 } from './runtime/host'
+import { sessionChildrenRunning } from './runtime/instance-process-reaper'
 import { createDaemonMachineRuntime, type DaemonMachineRuntime } from './runtime/machine-runtime'
 import type { ClientTerminalKind } from './runtime/opencode-attach'
 import { createClientTerminalsFor } from './runtime/opencode-attach'
@@ -595,6 +597,8 @@ export async function createDaemonHostRuntime(args: {
   let heldSessions: HeldSessions | undefined
   /** The daemon's hibernation decider (POD-7681), built with the held sessions. */
   let hibernation: Hibernation | undefined
+  let cloudSleep: ReturnType<typeof createCloudSleep> | undefined
+  let forgetSleepListener: (() => void) | undefined
   /**
    * THE KEEPER OF EACH SESSION'S TERMINAL ACTIVITY (POD-7679, POD-8054): the input, output,
    * activity and submit times, active and busy; a flag or a submit set at once, moved times once a
@@ -1592,6 +1596,7 @@ export async function createDaemonHostRuntime(args: {
       send,
       context: () => ({
         homeDir: ctx.homeDir,
+        ...(cloudSleep ? { cloudSleepCheck: cloudSleep.check } : {}),
         refreshInventory: (request, signal) => refreshInventory(ctx, request, signal),
         ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
         sessions: ctx.sessions,
@@ -2538,6 +2543,35 @@ export async function createDaemonHostRuntime(args: {
         ...(clientTerminals ? { clientTerminals } : {}),
       })
       ctx.hibernation = hibernation
+      const { machineCommands, machineCommandKinds, discoveryReports, heldSessionStore } = args
+      if (machineCommands && machineCommandKinds && discoveryReports) {
+        cloudSleep = createCloudSleep({
+          machineId,
+          settings: args.machineSettings,
+          commands: machineCommandKinds,
+          rows: () => heldSessionStore.list(),
+          state: (id) => args.agentState?.current(id),
+          terminalOpen: () =>
+            [...ctx.sessions.entries()].some(([, session]) => session.nativeRequested),
+          viewer: () => desktops.hasViewer() || ctx.agentRuntime?.hasPreviewViewer?.() === true,
+          commandRunning: () => machineCommands.hasWork(),
+          commandRevision: () => machineCommands.activityRevision,
+          backgroundWork: () => sessionChildrenRunning(ctx.instanceUuid),
+          workBeyondTurn: async (id) => {
+            const handle = ctx.agentRuntime?.handleFor(id)
+            const deliveries = handle?.heldDeliveries?.()
+            return Boolean(
+              activity.current(id)?.busy ||
+                (deliveries ? deliveries.length : args.deliveriesInFlight?.().has(id)) ||
+                (await handle?.workBeyondTurn?.()) ||
+                (await terminalRuntime?.holdsUnsentSend(id)),
+            )
+          },
+          report: (idle) => discoveryReports.kinds.idleSleepDue.report(idle),
+          stop: () => held.stopForSleep((id, label) => endSessionProcess(ctx, id, label)),
+        })
+        forgetSleepListener = args.agentState?.onChange(() => cloudSleep?.reset())
+      }
     }
     // Making a parked session run again is one machine command this daemon runs (POD-7680).
     const startMaterial = new SessionStartMaterialClient({ send })
@@ -2976,6 +3010,8 @@ export async function createDaemonHostRuntime(args: {
     scopeMonitor.dispose()
     metricsSampling.close()
     hibernation?.close()
+    cloudSleep?.close()
+    forgetSleepListener?.()
     chatHistory?.close()
     unregisterSandboxGit?.()
     sandboxGitCalls.close()

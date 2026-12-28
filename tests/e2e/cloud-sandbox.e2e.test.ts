@@ -90,6 +90,7 @@ const bodyOf = async (request: IncomingMessage): Promise<Record<string, unknown>
 
 /** The control plane's surface Podium uses, with one runtime. */
 async function fakeControlPlane() {
+  const operations: string[] = []
   const creates: Record<string, unknown>[] = []
   const at = new Date().toISOString()
   const operation = { id: 'op-1', runtimeId: 'rt-1', kind: 'create', error: null, createdAt: at }
@@ -119,6 +120,13 @@ async function fakeControlPlane() {
       creates.push(body)
       return answer(202, { runtime: runtime(), operation: runtime().operation })
     }
+    if (request.method === 'POST' && request.url === '/v1/runtimes/rt-1/operations') {
+      operation.kind = String(body.kind)
+      operations.push(operation.kind)
+      operation.id = `op-${operations.length + 1}`
+      state.value = operation.kind === 'sleep' ? 'sleeping' : 'waking'
+      return answer(202, { runtime: runtime(), operation: runtime().operation })
+    }
     if (request.method === 'GET' && request.url?.startsWith('/v1/runtimes?'))
       return answer(200, { runtimes: creates.length > 0 ? [runtime()] : [] })
     return answer(404, { error: 'not_found' })
@@ -129,6 +137,8 @@ async function fakeControlPlane() {
   return {
     url: `http://127.0.0.1:${address.port}`,
     creates,
+    operations,
+    state,
     awake: () => {
       state.value = 'awake'
     },
@@ -139,7 +149,7 @@ async function fakeControlPlane() {
 // The server reads its control plane once per process: a second try would find the first one's.
 it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
   retry: 0,
-  timeout: 240_000,
+  timeout: 360_000,
 }, async () => {
   const cloud = await fakeControlPlane()
   const port = await freePort()
@@ -159,7 +169,9 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
   const runRoot = mkdtempSync(join(harness.base, 'cloud-'))
   const box = join(runRoot, 'box')
   const state = join(box, 'state')
-  const records = (sessionId: string): Array<{ t: string; prompt?: string; cwd?: string }> => {
+  const records = (
+    sessionId: string,
+  ): Array<{ t: string; nativeId: string; prompt?: string; cwd?: string }> => {
     const path = join(box, 'records', `${sessionId}.jsonl`)
     return existsSync(path)
       ? readFileSync(path, 'utf8')
@@ -527,6 +539,92 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
     )
     expect(await store.sessions.getSession(second)).toMatchObject({ machineId, cwd: worktree })
     expect((await store.cloudMachines.all()).map((each) => each.machineId)).toEqual([machineId])
+
+    // A provider shutdown destroys every PTY. Stop only after both agents
+    // have a conversation to resume, and wait for their normal park reports.
+    const send = async (id: SessionId, body: string) =>
+      await services.messages.send(
+        live.sessions.serverWriter,
+        { kind: 'operator' },
+        { to: { kind: 'session', id }, body },
+      )
+    await send(second, 'Check the tests.')
+    await waitFor(
+      async () =>
+        Boolean(
+          (await store.sessions.getSession(sessionId))?.resume &&
+            (await store.sessions.getSession(second))?.resume &&
+            !(await store.machineCommands.hasOpen(machineId)),
+        ),
+      45_000,
+      'both conversations can resume',
+      output,
+    )
+
+    const sleep = await services.syncWrite.submit(
+      {
+        mutationId: `mut_${crypto.randomUUID()}` as never,
+        command: 'cloud.sleep',
+        version: 1,
+        input: { machineId },
+      },
+      userCommandPrincipal(store.workspaceId, admin, 'admin'),
+      'trpc',
+    )
+    expect(sleep.outcome, JSON.stringify(sleep)).toBe('applied')
+    const operation = async (kind: 'sleep' | 'wake', state: 'asleep' | 'awake') => {
+      const row = await store.cloudMachines.get(machineId)
+      cloud.state.value = state
+      const response = await fetch(`${serverHttp}/internal/cloud-machines/operation-ended`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
+        body: JSON.stringify({
+          workspaceId: store.workspaceId,
+          runtimeRef: 'rt-1',
+          operationId: row?.operationRef,
+          kind,
+          status: 'succeeded',
+          state,
+          failure: null,
+        }),
+      })
+      expect(response.status).toBe(204)
+    }
+    const requested = async (kind: string) => {
+      const row = await store.cloudMachines.get(machineId)
+      seen = JSON.stringify([row?.operationKind, row?.powerObserved, row?.failureCode])
+      return row?.operationKind === kind
+    }
+    await waitFor(() => requested('sleep'), 45_000, 'clean stop before sleep', output)
+    for (const id of [sessionId, second]) {
+      expect((await store.sessions.getSession(id))?.status).toBe('hibernated')
+    }
+    // Both sends race the stop while the old daemon is still connected.
+    await Promise.all([send(sessionId, 'After sleep one.'), send(second, 'After sleep two.')])
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({
+      generation: 3,
+      powerDesired: 'awake',
+    })
+    expect(cloud.operations).toEqual(['sleep'])
+    const daemon = processes[0]!
+    await daemon.stop()
+    await operation('sleep', 'asleep')
+    await waitFor(() => requested('wake'), 45_000, 'one wake after shutdown', output)
+    await operation('wake', 'awake')
+    await daemon.restart()
+    for (const id of [sessionId, second]) {
+      const delivered = () =>
+        records(id).filter((e) => e.t === 'submit' && e.prompt?.includes('After sleep'))
+      await waitFor(
+        async () => delivered().length > 0 && !(await store.machineCommands.hasOpen(machineId)),
+        90_000,
+        'both messages reach the resumed agents',
+        output,
+      )
+      expect(delivered().map((e) => e.nativeId)).toEqual([records(id)[0]?.nativeId])
+      expect((await store.sessions.getSession(id))?.status).toBe('live')
+    }
+    expect(cloud.operations).toEqual(['sleep', 'wake'])
   } finally {
     supervisor?.close()
     for (const process of processes) await process.stop()

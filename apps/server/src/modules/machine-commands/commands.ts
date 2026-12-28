@@ -292,6 +292,8 @@ export async function createMachineCommand(
   opts: {
     readonly kinds?: MachineCommandKinds
     readonly now?: number
+    /** Internal resume ordered behind a clean stop, delivered on the next boot. */
+    readonly afterSleep?: true
     /** For tests: smaller caps than {@link BACKLOG_LIMITS}. */
     readonly backlog?: BacklogLimits
     /**
@@ -402,7 +404,8 @@ export async function createMachineCommand(
       runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
       now,
     })
-    if (input.kind !== 'cloud.prepareSleep') await wakeOnUse(store, input.machineId)
+    if (input.kind !== 'cloud.prepareSleep' && !(input.kind === 'session.run' && opts.afterSleep))
+      await wakeOnUse(store, input.machineId)
     await insertCommandFiles(store, id, input.files, now)
     // A command that must start by a time expires at that time if it was not handed over: the
     // expiry job is due by then (POD-7291).

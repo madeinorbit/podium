@@ -16,7 +16,7 @@
  * not proof of ownership, and a skipped process is safer than a wrongful kill.
  */
 
-import { readFileSync, readdirSync, readlinkSync } from 'node:fs'
+import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
@@ -122,6 +122,35 @@ const defaultIo: InstanceProcessReapIo = {
   sleep: (ms) => sleepFor(ms),
 }
 
+/**
+ * A command still running in a shell may have printed nothing for minutes.
+ * Inspect only this instance's session processes. A shell's own prompt and
+ * the harness itself are long lived. Their child processes are work, even
+ * after the caller returned to the prompt (including detached build tools).
+ */
+export function sessionChildrenRunning(instanceUuid: string): boolean {
+  if (process.platform !== 'linux') return false
+  const owners = new Map<number, string>()
+  const parents = new Map<number, number>()
+  for (const pid of defaultIo.listPids()) {
+    const owner = defaultIo.readEnvironment(pid)
+    if (!owner?.sessionId || owner.instanceUuid !== instanceUuid) continue
+    try {
+      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
+      const [state, parent] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
+      if (state === 'Z') continue
+      owners.set(pid, owner.sessionId)
+      parents.set(pid, Number(parent))
+    } catch {
+      /* The process exited during the census. */
+    }
+  }
+  for (const [pid, parent] of parents) {
+    if (parent === 1 || owners.get(pid) === owners.get(parent)) return true
+  }
+  return false
+}
+
 export interface InstanceProcessReapResult {
   /** Processes whose environment/cwd was inspected in the first census. */
   examined: number
@@ -133,10 +162,7 @@ export interface InstanceProcessReapResult {
   remaining: number
 }
 
-function identityAt(
-  io: InstanceProcessReapIo,
-  pid: number,
-): ProcessIdentity | undefined {
+function identityAt(io: InstanceProcessReapIo, pid: number): ProcessIdentity | undefined {
   const bootId = io.bootId()
   const environment = io.readEnvironment(pid)
   const cwd = io.readCwd(pid)
@@ -234,7 +260,8 @@ export async function reapInstanceSessionProcesses(input: {
       termSignalled += 1
     } catch (error) {
       log.warn('instance process TERM failed', { err: error, pid: candidate.pid })
-      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid))) remaining += 1
+      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid)))
+        remaining += 1
       continue
     }
 
@@ -253,7 +280,8 @@ export async function reapInstanceSessionProcesses(input: {
       killSignalled += 1
     } catch (error) {
       log.warn('instance process KILL failed', { err: error, pid: candidate.pid })
-      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid))) remaining += 1
+      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid)))
+        remaining += 1
       continue
     }
 
@@ -269,7 +297,11 @@ export async function reapInstanceSessionProcesses(input: {
   for (const pid of io.listPids()) {
     if (pid === process.pid || initialPids.has(pid)) continue
     const identity = identityAt(io, pid)
-    if (identity?.instanceUuid === input.instanceUuid && identity.sessionId === String(input.sessionId) && io.pidAlive(pid))
+    if (
+      identity?.instanceUuid === input.instanceUuid &&
+      identity.sessionId === String(input.sessionId) &&
+      io.pidAlive(pid)
+    )
       remaining += 1
   }
   return {

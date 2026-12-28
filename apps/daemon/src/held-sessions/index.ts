@@ -239,6 +239,25 @@ export class HeldSessions {
     this.guard('mark a session typed into', sessionId, () => this.deps.store.markTyped(sessionId))
   }
 
+  /** The VM loses even durable terminal masters. Use the normal two-phase
+   * park so the process exit cannot turn a resumable session into an error. */
+  async stopForSleep(
+    endProcess: (id: SessionId, label: string) => Promise<boolean>,
+  ): Promise<boolean> {
+    const rows = this.deps.store.list()
+    if (rows.some((row) => row.state !== 'running')) return false
+    const ends = await Promise.allSettled(
+      rows.map(async (row) => {
+        const sessionId = asSessionId(row.sessionId)
+        if (!this.beginParking(sessionId, { kind: 'parked', because: 'cloud-sleep' })) return false
+        if (!(await endProcess(sessionId, row.durableLabel))) return false
+        // An exit frame may already have finished this park.
+        return this.finishParking(sessionId) || !this.holds(sessionId)
+      }),
+    )
+    return ends.every((end) => end.status === 'fulfilled' && end.value)
+  }
+
   /** The daemon's hibernation chose a running session: mark it `parking` with its end. */
   beginParking(sessionId: SessionId, end: ParkingEnd): boolean {
     try {

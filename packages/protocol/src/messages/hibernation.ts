@@ -59,6 +59,7 @@ export type HibernationSessionFacts = z.infer<typeof HibernationSessionFacts>
  * - `shell-backstop`: the shell table's last-resort row.
  */
 export const PARK_REASONS = [
+  'cloud-sleep',
   'memory',
   'load',
   'count',

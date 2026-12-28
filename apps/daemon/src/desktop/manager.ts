@@ -425,6 +425,13 @@ export class DesktopManager {
     }
   }
 
+  hasViewer(): boolean {
+    for (const entry of this.entries.values()) {
+      if (entry.watchers > 0 || entry.stream?.connected || entry.streamStarting) return true
+    }
+    return false
+  }
+
   /** A daemon control-link gap never leaves an independent media link alive. */
   disconnectStreams(): void {
     for (const entry of this.entries.values()) entry.stream?.disconnectAll()

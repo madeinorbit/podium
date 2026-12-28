@@ -83,6 +83,17 @@ interface ActiveRun {
 export class MachineCommandRunner {
   private readonly active = new Map<string, ActiveRun>()
   private readonly work = new Set<Promise<void>>()
+  // The idle clock must also see a command that began and ended between samples.
+  private activity = 0
+
+  get activityRevision(): number {
+    return this.activity
+  }
+
+  hasWork(): boolean {
+    return this.deps.store.open().some((command) => command.kind !== 'cloud.prepareSleep')
+  }
+
   private markQueued = false
   private pumpQueued = false
   private closed = false
@@ -128,7 +139,10 @@ export class MachineCommandRunner {
     })
     if (outcome === 'repeat') return
     this.queueMark()
-    if (outcome === 'stored') this.queuePump()
+    if (outcome === 'stored') {
+      if (message.kind !== 'cloud.prepareSleep') this.activity++
+      this.queuePump()
+    }
   }
 
   onCancel(message: MachineCommandCancelMessage): void {
@@ -266,6 +280,7 @@ export class MachineCommandRunner {
       log.error('a machine command failed outside its kind', { id: command.id, err: error })
       this.finish(command.id, { state: 'failed', reason: describe(error) })
     } finally {
+      if (command.kind !== 'cloud.prepareSleep') this.activity++
       this.active.delete(command.id)
       this.queuePump()
     }

@@ -296,6 +296,11 @@ registerQueryKind(MACHINE_QUERY_KINDS.hostMemoryBreakdown, (request, ctx) =>
   readMemoryBreakdown(ctx, request.roots),
 )
 
+registerQueryKind(MACHINE_QUERY_KINDS.cloudSleepCheck, async (_, ctx) => {
+  if (!ctx.cloudSleepCheck) throw new QueryFailure('This machine does not support sleep.')
+  return await ctx.cloudSleepCheck()
+})
+
 registerQueryKind(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, async (request, ctx) => {
   try {
     return (await ctx.workerClient.runJob(

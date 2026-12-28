@@ -51,6 +51,24 @@ export async function orderSleep(
     },
     { now },
   )
+  // Resume goes ahead of every send that can now arrive, in its session's
+  // ordinary FIFO. The run uses the normal credential, folder and resume
+  // checks at hand-over. If the daemon vetoes sleep, a live run only rebinds.
+  for (const session of await store.sessions.sessionsOnMachine(machineId)) {
+    if (session.status !== 'live' || session.archived || session.deletedAt) continue
+    await createMachineCommand(
+      store,
+      {
+        id: `session-run:${session.id}:sleep:${generation}`,
+        machineId,
+        kind: 'session.run',
+        partition: `session:${session.id}`,
+        body: { sessionId: session.id, wish: { origin: 'request' } },
+        ...(session.ownerUserId ? { onBehalfOf: session.ownerUserId } : {}),
+      },
+      { now, afterSleep: true },
+    )
+  }
 }
 
 onCommandEnded(KIND, async (command, { store }) => {
