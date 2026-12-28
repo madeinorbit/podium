@@ -176,8 +176,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     label: 'Connections',
     group: PERSONAL_SURFACE,
     icon: Plug,
-    description:
-      'Assistants such as ChatGPT or Claude that may start and follow tasks in this workspace for you.',
+    description: 'Assistants such as ChatGPT or Claude that work in this workspace for you.',
     keywords: 'assistant chatgpt claude grok connector mcp oauth integration revoke',
     rows: [
       row(

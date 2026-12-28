@@ -17,7 +17,7 @@ import type { MobxPool } from '@podium/client-graph/pool'
 import { observer, useOpeningView } from '@podium/client-graph/react'
 import type { AssistantConnectionId, IssueId } from '@podium/model/browser'
 import { Bot, Copy, ExternalLink, RefreshCw } from 'lucide-react'
-import { type JSX, useCallback, useEffect, useMemo, useState } from 'react'
+import { type JSX, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { Badge } from '@/components/ui/badge'
@@ -75,6 +75,7 @@ export const ConnectionsSection = observer(function ConnectionsSection({
 })
 
 function AddressSection({ address }: { address: string }): JSX.Element {
+  const id = useId()
   const [notice, setNotice] = useState('')
   const copy = async (): Promise<void> => {
     try {
@@ -86,29 +87,29 @@ function AddressSection({ address }: { address: string }): JSX.Element {
   }
   return (
     <Section title="Connect an assistant">
-      <Row
-        label="Address"
-        description={
-          <>
-            Add a custom connector in ChatGPT, Claude or another assistant and paste this address.
-            Then sign in to Podium and choose this workspace.{' '}
-            <a
-              className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
-              href={ASSISTANT_DOCS_URL}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Step by step
-              <ExternalLink className="size-3" aria-hidden="true" />
-            </a>
-          </>
-        }
-      >
-        <div className="flex w-full items-center gap-2">
+      {/* Its own line: the address must be readable whole, so it cannot sit in the control column. */}
+      <div className="settings-list-row">
+        <label className="settings-label" htmlFor={id}>
+          Address
+        </label>
+        <p className="settings-prose mt-1">
+          Add a custom connector in ChatGPT, Claude or another assistant and paste this address.
+          Then sign in to Podium and choose this workspace.{' '}
+          <a
+            className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+            href={ASSISTANT_DOCS_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Step by step
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
+        </p>
+        <div className="mt-3 flex items-center gap-2">
           <Input
+            id={id}
             readOnly
-            className="min-w-0 flex-1 font-mono"
-            aria-label="Address"
+            className="min-w-0 max-w-md flex-1"
             value={address}
             onFocus={(event) => event.target.select()}
           />
@@ -117,10 +118,10 @@ function AddressSection({ address }: { address: string }): JSX.Element {
             Copy
           </Button>
         </div>
-        <span className="settings-micro" role="status">
+        <p className="settings-micro mt-1.5 empty:hidden" role="status">
           {notice}
-        </span>
-      </Row>
+        </p>
+      </div>
     </Section>
   )
 }
@@ -195,15 +196,14 @@ const ConnectionRow = observer(function ConnectionRow({
           )
         }
         subtitle={
-          <>
-            <span>
-              <LastUsed at={connection.lastUsedAt} />
-            </span>
-            {!signedOut && connection.signIn.state === 'active' && (
-              <span>· reconnect after {day(connection.signIn.until)} if unused</span>
-            )}
-            <span>· {view.projectsLine(connection)}</span>
-          </>
+          // One run of text, so a narrow row wraps it as a sentence.
+          <span>
+            <LastUsed at={connection.lastUsedAt} />
+            {!signedOut &&
+              connection.signIn.state === 'active' &&
+              ` · reconnect after ${day(connection.signIn.until)} if unused`}
+            {` · ${view.projectsLine(connection)}`}
+          </span>
         }
         onClick={onOpen}
       />
