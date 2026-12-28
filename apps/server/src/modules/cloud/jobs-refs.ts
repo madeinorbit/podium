@@ -20,7 +20,14 @@ import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 
 /** The generation of `cloud_machines` the job acts for. */
-export const CloudMachineJobPayload = z.object({ generation: z.number().int().positive() }).strict()
+export const CloudMachineJobPayload = z
+  .object({
+    generation: z.number().int().positive(),
+    idle: z
+      .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
+      .optional(),
+  })
+  .strict()
 export type CloudMachineJobPayload = z.infer<typeof CloudMachineJobPayload>
 
 /** What a lifecycle job asks of the control plane. */
@@ -55,11 +62,12 @@ export async function scheduleCloudMachineJob(
   kind: CloudLifecycleKind,
   machineId: MachineId,
   generation: number,
+  idle?: CloudMachineJobPayload['idle'],
 ): Promise<void> {
   await scheduleJob(store.database, CLOUD_MACHINE_JOBS[kind], {
     workspaceId: store.workspaceId,
     key: machineId,
-    payload: { generation },
+    payload: { generation, idle },
   })
 }
 

@@ -182,6 +182,7 @@ import type { GithubInstallationIssue } from '../modules/sandbox-git/github-app'
 import { sandboxGitLinkHandlers } from '../modules/sandbox-git/link-handlers'
 import { SandboxGitService } from '../modules/sandbox-git/service'
 import '../modules/hibernation/settings'
+import { idleSleepDue } from '../modules/cloud/power'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
 import type { LiveAnswers } from '../modules/interactions/live-answers'
 import { GitRefWatch } from '../modules/issues/git-ref-watch'
@@ -3892,6 +3893,7 @@ export class SessionRegistry {
       ports: {
         sessions: sessionsSvc.machineReports,
         machineCommands: this.machineCommands,
+        idleSleepDue: (machineId, body) => idleSleepDue(this.store, machineId, body),
         gitRefs: this.gitRefWatch,
         memory: {
           removeFoundConversation: async (machineId, id) =>

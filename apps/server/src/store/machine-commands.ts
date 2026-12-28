@@ -481,6 +481,15 @@ const requestCancel = prepared((db, t) =>
 )
 
 /** A machine's commands of one kind that have not ended: each one's id, partition and body. */
+const anyOpen = prepared((db, t) =>
+  db
+    .select({ id: mc(t).id })
+    .from(mc(t))
+    .where(inWorkspace(mc(t), machineIs(t), open(t)))
+    .limit(1)
+    .prepare(),
+)
+
 const openOfKind = prepared((db, t) =>
   db
     .select({
@@ -817,6 +826,10 @@ export class MachineCommandsRepository {
    * their body's JSON text (POD-7880: an access stop says what it is for) and whether their cancel
    * was asked for.
    */
+  async hasOpen(machineId: MachineId): Promise<boolean> {
+    return (await anyOpen(this.db).get({ machineId })) !== undefined
+  }
+
   async openOfKind(
     machineId: MachineId,
     kind: string,

@@ -20,6 +20,7 @@ import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { workspaceRates } from '../../workspace-rates'
 import { currentWriteProvenance, outsideWriteProvenance } from '../../write-provenance'
+import { wakeOnUse } from '../cloud/power'
 import { nudgeMachine } from '../machine-nudges'
 import {
   commandFilesEnded,
@@ -401,6 +402,7 @@ export async function createMachineCommand(
       runIfJson: input.runIf === undefined ? null : JSON.stringify(input.runIf),
       now,
     })
+    if (input.kind !== 'cloud.prepareSleep') await wakeOnUse(store, input.machineId)
     await insertCommandFiles(store, id, input.files, now)
     // A command that must start by a time expires at that time if it was not handed over: the
     // expiry job is due by then (POD-7291).

@@ -67,6 +67,9 @@ import {
   observedOf,
 } from './observe'
 
+import { type IdleSleepDue, stopping } from './power'
+import { orderSleep, prepareId } from './prepare-sleep'
+
 const log = createLogger('server:cloud')
 
 /** The wish each lifecycle kind carries out. */
@@ -115,6 +118,8 @@ function providerFromEnv(): CloudProviderOf {
 
 /** Whether the row is still the one `kind` at `generation` was scheduled for. */
 function current(row: CloudMachineRow, kind: CloudLifecycleKind, generation: number): boolean {
+  if (kind === 'sleep' && row.operationKind === 'prepared-sleep')
+    return row.operationRef === prepareId(row.machineId, generation)
   return row.powerDesired === WISH[kind] && row.generation === generation
 }
 
@@ -250,11 +255,16 @@ async function storeOutcome(
       return
     }
     const { operation } = outcome
-    await store.cloudMachines.setOperation(machineId, generation, {
+    await store.cloudMachines.setOperation(machineId, row.generation, {
       ref: operation.id,
       kind: operation.kind,
     })
-    const stored = { ...row, runtimeRef: outcome.runtimeId, operationRef: operation.id }
+    const stored = {
+      ...row,
+      runtimeRef: outcome.runtimeId,
+      operationRef: operation.id,
+      operationKind: operation.kind,
+    }
     if (operation.status === 'succeeded' || operation.status === 'failed') {
       // Ended already (a no-op request answers a settled operation): its report may have come
       // before the operation was stored, and been ignored, so apply the end here.
@@ -321,14 +331,27 @@ export async function runLifecycleJob(
   commit: (write: () => Promise<void>) => Promise<void>,
   signal: AbortSignal,
   now: () => number = Date.now,
+  idle?: IdleSleepDue,
 ): Promise<'done' | 'skipped' | 'stopped'> {
   const row = await store.cloudMachines.get(machineId)
-  if (row === undefined || !current(row, kind, generation) || row.operationRef !== null) {
-    return 'skipped'
+  if (row === undefined || !current(row, kind, generation)) return 'skipped'
+  const prepared = kind === 'sleep' && row.operationKind === 'prepared-sleep'
+  if (row.operationRef !== null && !prepared) return 'skipped'
+  // Only an enrolled machine can have a daemon to stop. A sleep ordered while
+  // creating a machine with no daemon keeps the original provider-only path.
+  if (
+    kind === 'sleep' &&
+    !prepared &&
+    row.runtimeRef &&
+    !(await store.machines.awaitsEnrollment(machineId))
+  ) {
+    await commit(async () => await orderSleep(store, machineId, generation, idle, now()))
+    return 'done'
   }
   // Stopping: the call is not made, and the row runs again.
   if (signal.aborted) return 'stopped'
-  const outcome = await callControlPlane(provider, store, row, kind)
+  // The idempotency key belongs to the stop even if a use has advanced the wish.
+  const outcome = await callControlPlane(provider, store, { ...row, generation }, kind)
   await commit(async () => await storeOutcome(store, machineId, kind, generation, outcome, now))
   return 'done'
 }
@@ -350,6 +373,13 @@ export async function reconcileCloudMachines(
     // The row as it is now: a command or a report may have written it since the list was read.
     const row = await store.cloudMachines.get(listed.machineId)
     if (row === undefined || row.powerObserved === 'deleted') continue
+    if (
+      stopping(row) &&
+      row.operationKind !== 'sleep' &&
+      row.runtimeRef &&
+      byId.has(row.runtimeRef)
+    )
+      continue
     const runtime = row.runtimeRef === null ? undefined : byId.get(row.runtimeRef)
     let observation = row.runtimeRef === null ? undefined : lostOrDeleted(row, runtime, at)
     if (runtime !== undefined && listedAfter(row, runtime)) {
@@ -420,6 +450,7 @@ export function defineCloudMachineJobs(
           async (write) => await ctx.commit(write, 'done'),
           ctx.signal,
           now,
+          ctx.payload.idle,
         )
         if (ran === 'stopped') return { again: { delayMs: 0 } }
         return ran === 'done' ? undefined : 'done'

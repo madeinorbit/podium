@@ -40,6 +40,7 @@ import './modules/sessions/workspace-peek'
 // removal is created by an api process or the background worker, and ended by whichever role
 // ended its command; the sign-ins summary is a machine query any api process passes on.
 import './modules/credentials/removal-commands'
+import './modules/cloud/prepare-sleep'
 import './modules/desktop/sign-ins'
 // A desktop action (POD-8123): the live control kind `desktop.act`, acted from any role's process
 // and sent by the one that holds the machine's link.

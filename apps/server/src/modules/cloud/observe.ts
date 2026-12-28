@@ -17,9 +17,12 @@ import type { CloudFailure, CloudOperationKind, CloudRuntimeWireState } from '..
 import type { SessionStore } from '../../store'
 import type { CloudMachineObservation, CloudMachineRow } from '../../store/cloud-machines'
 import { endCommandsOfDeletedMachine } from '../machine-commands'
+import { MACHINE_COMMANDS_NUDGE } from '../machine-commands/commands'
+import { nudgeMachine } from '../machine-nudges'
 import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
+import { scheduleCloudMachineJob } from './jobs-refs'
 import { failSandboxStarts } from './sandbox-starts'
 
 const log = createLogger('server:cloud')
@@ -113,6 +116,18 @@ export async function observeCloudMachine(
 ): Promise<boolean> {
   const changed = changes(row, observation)
   if (changed) await store.cloudMachines.observe(row.machineId, observation)
+  if (
+    row.operationKind === 'sleep' &&
+    row.powerDesired === 'awake' &&
+    observation.powerObserved === 'asleep'
+  ) {
+    // A write arrived past the point of no return. Release its wake now,
+    // including when reconcile found the end after a lost callback.
+    await store.cloudMachines.setOperation(row.machineId, row.generation, null)
+    await scheduleCloudMachineJob(store, 'wake', row.machineId, row.generation)
+  }
+  if (changed && observation.powerObserved === 'awake')
+    await nudgeMachine(store, row.machineId, MACHINE_COMMANDS_NUDGE)
   if (
     changed &&
     observation.powerObserved === 'failed' &&

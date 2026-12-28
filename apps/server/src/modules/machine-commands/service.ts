@@ -38,6 +38,7 @@
  * order, and a short timer while a command could not be prepared yet (`PrepareLater`; a connect
  * to another process hands the command over there). None is a copy of a table.
  */
+
 import { createLogger, describeError } from '@podium/logger'
 import type { MachineId, UserId } from '@podium/model'
 import {
@@ -52,6 +53,7 @@ import {
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { MachineCommandHeads, MachineCommandRow } from '../../store/machine-commands'
+import { stopping } from '../cloud/power'
 import type { MachineNudges } from '../machine-nudges'
 import { commandProgressed, commandStarted, effectIdOfCommand } from './command-status'
 import {
@@ -417,10 +419,18 @@ export class MachineCommandService {
           heads.received,
           MACHINE_COMMAND_SEND_WINDOW,
         )
+        const cloud = rows.length > 0 ? await this.store.cloudMachines.get(machineId) : undefined
+        const heldForWake =
+          cloud &&
+          (stopping(cloud) ||
+            cloud.powerObserved === 'asleep' ||
+            cloud.powerObserved === 'sleeping')
         const out: MachineCommandRow[] = []
         const access = new Map<string, boolean>()
         let offered = heads.offered
         for (const row of rows) {
+          // Keep the command sequence intact. A new send belongs to the next boot.
+          if (heldForWake && row.id !== cloud?.operationRef) break
           if (row.afterSeq !== null) {
             if (mode === 'resend') out.push(row)
             continue

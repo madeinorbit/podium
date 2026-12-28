@@ -48,6 +48,7 @@ import {
   scheduleCloudMachineJob,
   scheduleCloudReconcile,
 } from './jobs-refs'
+import { stopping, wantAwake } from './power'
 import { restartSandboxStarts, type StartsWriter } from './sandbox-starts'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
@@ -315,6 +316,9 @@ export class CloudMachineService {
     if (desired === 'awake' && !plan.capabilities.enabled) {
       throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)
     }
+    if (desired === 'awake') return { machineId, generation: await wantAwake(store, row) }
+    if (desired === 'asleep' && (stopping(row) || row.powerObserved === 'asleep'))
+      return { machineId, generation: row.generation }
     const generation = await store.cloudMachines.setDesired(machineId, desired, row.generation)
     // The row was read in this transaction, under the workspace write lock: nothing moved it.
     if (generation === undefined) throw new Error(`cloud machine ${machineId}: generation moved`)

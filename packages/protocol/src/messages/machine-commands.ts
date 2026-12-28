@@ -151,7 +151,9 @@ export const MACHINE_COMMAND_KINDS = [
 export const PrepareSleepBody = z.object({
   generation: z.number().int().positive(),
   /** Present only for an idle sleep. */
-  settingRevision: z.number().int().positive().optional(),
+  idle: z
+    .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
+    .optional(),
 })
 
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]

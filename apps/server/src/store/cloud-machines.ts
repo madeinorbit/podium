@@ -187,8 +187,8 @@ const setDesired = prepared((db, t) =>
       .set({
         powerDesired: sql.placeholder('powerDesired'),
         generation: sql`${t.cloudMachines.generation} + 1`,
-        operationRef: null,
-        operationKind: null,
+        operationRef: sql.placeholder('operationRef'),
+        operationKind: sql.placeholder('operationKind'),
       })
       .where(
         inWorkspace(
@@ -361,9 +361,17 @@ export class CloudMachinesRepository {
     machineId: MachineId,
     powerDesired: CloudMachinePowerDesired,
     generation: number,
+    preserve?: Pick<CloudMachineRow, 'operationRef' | 'operationKind'>,
   ): Promise<number | undefined> {
     const rows = await this.write(
-      async () => await setDesired(this.db).all({ machineId, powerDesired, generation }),
+      async () =>
+        await setDesired(this.db).all({
+          machineId,
+          powerDesired,
+          generation,
+          operationRef: preserve?.operationRef ?? null,
+          operationKind: preserve?.operationKind ?? null,
+        }),
     )
     return rows[0]?.generation
   }
@@ -395,15 +403,15 @@ export class CloudMachinesRepository {
   async setOperation(
     machineId: MachineId,
     generation: number,
-    operation: { readonly ref: string; readonly kind: string },
+    operation: { readonly ref: string; readonly kind: string } | null,
   ): Promise<boolean> {
     const rows = await this.write(
       async () =>
         await setOperation(this.db).all({
           machineId,
           generation,
-          operationRef: operation.ref,
-          operationKind: operation.kind,
+          operationRef: operation?.ref ?? null,
+          operationKind: operation?.kind ?? null,
         }),
     )
     return rows.length === 1
