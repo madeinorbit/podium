@@ -362,6 +362,8 @@ export interface SandboxSetupRule {
   readonly markdown?: readonly string[]
   /** Only skills, commands and agents inside a plugin, never its entry point. */
   readonly plugins?: readonly string[]
+  /** Custom agents with a standalone, filtered TOML definition. */
+  readonly agentToml?: { directory: string; keys: readonly string[] }
   /** Files shared between harnesses, relative to HOME even with a managed install. */
   readonly shared?: readonly string[]
   readonly settings?: Readonly<

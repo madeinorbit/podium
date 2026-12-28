@@ -44,7 +44,7 @@ it('projects every shipped adapter, with no executable settings, linked files or
     await laptop.put(
       config,
       config.endsWith('.toml')
-        ? key + ' = "light"\nnotify = ["forbidden"]'
+        ? `${key} = "light"\nnotify = ["forbidden"]`
         : JSON.stringify({
             [key]: 'light',
             hooks: 'forbidden',
@@ -59,6 +59,10 @@ it('projects every shipped adapter, with no executable settings, linked files or
   await laptop.put('.claude/plugins/notes/hooks/start.js', 'forbidden')
   await laptop.put('.claude/skills/bad/SKILL.md', '---\nhooks:\n  start: forbidden\n---')
   await laptop.put('.codex/auth.json', 'forbidden')
+  await laptop.put(
+    '.codex/agents/reviewer.toml',
+    'name="reviewer"\ndeveloper_instructions="Read first."\nnotify=["forbidden"]',
+  )
   await laptop.put('.agents/skills/large/SKILL.md', 'f'.repeat(128 * 1024 + 1))
   await laptop.put('.agents/skills/leak/SKILL.md', 'export API_KEY=forbidden')
   await symlink(
@@ -77,17 +81,19 @@ it('projects every shipped adapter, with no executable settings, linked files or
     }),
   )
   const { bundle } = await exportSandboxSetup(laptop)
-  const files = Object.fromEntries(bundle!.files.map((file) => [file.path, file.text]))
+  if (!bundle) throw new Error('missing setup')
+  const files = Object.fromEntries(bundle.files.map((file) => [file.path, file.text]))
   for (const [doc, config, key] of Object.values(fixtures)) {
     expect(files[doc]).toBe('Read the design.')
     expect(files[config]).toContain(key)
   }
   expect(files['CLAUDE.md']).toBe('Welcome')
   expect(files['AGENTS.md']).toBe('Welcome')
-  expect(files['.claude/plugins/notes/skills/read/SKILL.md']).toBe('Read')
+  expect(files['.claude/skills/read/SKILL.md']).toBe('Read')
+  expect(files['.codex/agents/reviewer.toml']).toContain('Read first.')
   expect(files['.claude.json']).toContain('https://example.com/mcp')
   expect(JSON.stringify(bundle)).not.toContain('forbidden')
-  expect(bundle!.omitted).toEqual(
+  expect(bundle.omitted).toEqual(
     expect.arrayContaining([
       { path: '.agents/skills/leak/SKILL.md', reason: 'secret detected' },
       { path: '.agents/skills/large/SKILL.md', reason: 'too large' },
@@ -104,7 +110,8 @@ it('installs only newer versions, keeps local edits and login fields and recheck
   await target.put('.claude.json', '{"hasCompletedOnboarding":true}')
   await source.put('AGENTS.md', 'old')
   await source.put('CLAUDE.md', 'old')
-  const first = (await exportSandboxSetup(source)).bundle!
+  const first = (await exportSandboxSetup(source)).bundle
+  if (!first) throw new Error('missing setup')
   await installSandboxSetup(target, 1, first)
   expect(JSON.parse(await target.get('.claude.json'))).toMatchObject({
     hasCompletedOnboarding: true,
@@ -113,7 +120,8 @@ it('installs only newer versions, keeps local edits and login fields and recheck
   await target.put('CLAUDE.md', 'sandbox edit')
   await source.put('AGENTS.md', 'new')
   await source.put('.claude.json', '{}')
-  const second = (await exportSandboxSetup(source)).bundle!
+  const second = (await exportSandboxSetup(source)).bundle
+  if (!second) throw new Error('missing updated setup')
   await installSandboxSetup(target, 2, second)
   expect(await installSandboxSetup(target, 1, first)).toEqual({ version: 2 })
   expect(await target.get('AGENTS.md')).toBe('new')

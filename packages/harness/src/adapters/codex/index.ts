@@ -334,6 +334,10 @@ export const codexManifest: AgentManifest = {
       instructions: ['AGENTS.md', 'AGENTS.override.md'],
       markdown: ['skills', 'prompts'],
       plugins: ['plugins'],
+      agentToml: {
+        directory: 'agents',
+        keys: ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'],
+      },
       settings: {
         'config.toml': {
           keys: [

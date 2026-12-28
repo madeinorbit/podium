@@ -88,7 +88,7 @@ export const cursorManifest: AgentManifest = {
       root: '.cursor',
       markdown: ['skills', 'agents', 'commands', 'rules'],
       settings: {
-        'cli-config.json': { keys: ['model', 'editor', 'vimMode'] },
+        'cli-config.json': { keys: ['model', 'vimMode'] },
         'mcp.json': { mcp: 'mcpServers' },
       },
     },

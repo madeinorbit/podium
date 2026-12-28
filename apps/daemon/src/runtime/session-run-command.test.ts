@@ -189,9 +189,13 @@ function fake(): Fake {
 describe('the session.run kind, on the daemon', () => {
   it('runs the steps in order and starts one process with the material, reporting the folder', async () => {
     const f = fake()
+    f.deps.waitForSandboxSetup = async (version) => {
+      f.calls.push(`setup:${version}`)
+    }
     const outcome = await runSessionRun(
       f.deps,
       body({
+        sandboxSetupVersion: 4,
         workFolder: PLAN,
         conversation: {
           sessionId: SID,
@@ -206,6 +210,7 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.calls).toEqual([
       `folder:${PLAN.path}:${PLAN.branch}!branch`,
       `conversation:default:${PLAN.path}`,
+      'setup:4',
       `material:${PLAN.path}`,
       'start',
     ])

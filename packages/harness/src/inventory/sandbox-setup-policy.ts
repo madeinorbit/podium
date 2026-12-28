@@ -1,4 +1,5 @@
 /** The sending machine and the sandbox both apply the adapter's allowlist. */
+import { scrubLogText } from '@podium/logger'
 import type { SandboxSetupBundle } from '@podium/protocol'
 import { parse, stringify } from 'smol-toml'
 import type { SandboxSetupRule } from '../manifest.js'
@@ -11,7 +12,7 @@ export type Entry = {
   harness?: string
   managedPath?: string
   config?: Config
-  directory?: 'markdown' | 'plugin'
+  directory?: 'markdown' | 'plugin' | 'agent'
 }
 
 export function setupEntries(): Entry[] {
@@ -20,15 +21,17 @@ export function setupEntries(): Entry[] {
     const rule = AGENT_MANIFESTS[kind].inventory.sandboxSetup
     function add(name: string, more: Partial<Entry> = {}) {
       const shared = name.startsWith('~/')
-      const path = shared ? name.slice(2) : rule.root + '/' + name
-      const managedPath = rule.managedRoot ? rule.managedRoot + '/' + name : name
+      const path = shared ? name.slice(2) : `${rule.root}/${name}`
+      const managedPath = rule.managedRoot ? `${rule.managedRoot}/${name}` : name
       entries.set(path, { path, ...(!shared ? { harness: kind, managedPath } : {}), ...more })
     }
     for (const name of rule.instructions ?? []) add(name)
     for (const name of rule.shared ?? [])
-      add('~/' + name, name.endsWith('.md') ? {} : { directory: 'markdown' })
+      add(`~/${name}`, name.endsWith('.md') ? {} : { directory: 'markdown' })
     for (const name of rule.markdown ?? []) add(name, { directory: 'markdown' })
     for (const name of rule.plugins ?? []) add(name, { directory: 'plugin' })
+    if (rule.agentToml)
+      add(rule.agentToml.directory, { directory: 'agent', config: { keys: rule.agentToml.keys } })
     for (const [name, config] of Object.entries(rule.settings ?? {})) add(name, { config })
   }
   return [...entries.values()]
@@ -36,7 +39,7 @@ export function setupEntries(): Entry[] {
 
 export function allowedDocument(root: Entry, path: string): boolean {
   if (!root.directory) return root.path === path
-  if (!path.startsWith(root.path + '/')) return false
+  if (!path.startsWith(`${root.path}/`)) return false
   const rest = path.slice(root.path.length + 1)
   const parts = rest.split('/')
   if (
@@ -44,16 +47,37 @@ export function allowedDocument(root: Entry, path: string): boolean {
     !parts.every((s) => /^[\w@][\w .@+-]{0,119}$/.test(s) && !s.endsWith('.') && !s.endsWith(' '))
   )
     return false
+  if (root.directory === 'agent') return parts.length === 1 && rest.endsWith('.toml')
   if (!/\.mdc?$/i.test(rest) || parts.some((s) => /^(node_modules|hooks|scripts)$/i.test(s)))
     return false
   return root.directory === 'markdown' || /\/(?:skills|commands|agents)\//.test(rest)
 }
 
-// Scan the bytes that would actually travel, including names. Fail closed on common
-// token families, authorization headers, private keys, URLs and named assignments.
+// A plugin without a manifest would be inert. Place only its passive documents
+// where the same adapter discovers standalone skills, agents and commands.
+export function setupDestination(entry: Entry, path: string, roots: Entry[]) {
+  if (entry.directory !== 'plugin') return path
+  const match = /\/(skills|commands|agents)\/(.+)$/.exec(path.slice(entry.path.length + 1))
+  if (!match) return
+  const root = roots.find(
+    (other) =>
+      other.harness === entry.harness &&
+      other.directory === 'markdown' &&
+      other.path.endsWith(`/${match[1]}`),
+  )
+  if (!root) return
+  const dest = `${root.path}/${match[2]}`
+  if (allowedDocument(root, dest)) return dest
+}
+
+// Scan exactly the text and names that would travel. In addition to Podium's
+// shared token, PEM, header and URL checks, reject even short named assignments.
 export function secret(text: string): boolean {
-  return /-----BEGIN [^-\n]*PRIVATE KEY-----|\b(?:sk-[a-z\d_-]{10,}|gh[pousr]_[a-z\d_]{10,}|github_pat_[\w]+|xox[baprs]-[\w-]+|AKIA[A-Z\d]{16}|AIza[\w-]{25,}|eyJ[\w-]{8,}\.[\w-]+\.[\w-]+)|\b(?:bearer|basic)\s+[\w+/=-]{5,}|:\/\/[^/\s]+@|(?:api[_-]?key|token|password|passwd|secret|authorization|access[_-]?key|private[_-]?key|cookie)["']?\s*[:=]\s*["']?[^\s"',}]+/i.test(
-    text,
+  return (
+    scrubLogText(text) !== text ||
+    /\b(?:basic\s+[\w+/=-]{5,}|xox[ars]-[\w-]+)|:\/\/[^/\s]+@|(?:api[_-]?key|token|password|passwd|secret|authorization|access[_-]?key|private[_-]?key|cookie)["']?\s*[:=]\s*["']?[^\s"',}]+/i.test(
+      text,
+    )
   )
 }
 
@@ -92,7 +116,7 @@ export function readConfig(path: string, config: Config, text: string): Dict {
 }
 
 export function printConfig(path: string, value: Dict): string {
-  return path.endsWith('.toml') ? stringify(value) : JSON.stringify(value, null, 2) + '\n'
+  return path.endsWith('.toml') ? stringify(value) : `${JSON.stringify(value, null, 2)}\n`
 }
 
 /** Only simple HTTPS MCP endpoints. No executable, environment, headers, OAuth
@@ -127,11 +151,17 @@ export function project(
   const out: Dict = {}
   for (const key of config.keys ?? []) {
     const value = raw[key]
-    if (
+    if (key === 'developer_instructions' || key === 'description') {
+      if (typeof value === 'string' && !unsafeDocument(value)) out[key] = value
+    } else if (
       typeof value === 'boolean' ||
       (typeof value === 'string' && /^[\w ./+:~-]{1,160}$/.test(value))
     )
       out[key] = value
+  }
+  if (config.keys?.includes('developer_instructions') && !out.developer_instructions) {
+    report.omitted.push({ path, reason: 'unsafe content' })
+    return
   }
   const mcp = config.mcp
   const servers = mcp && raw[mcp]
@@ -140,7 +170,7 @@ export function project(
     for (const [name, value] of Object.entries(servers)) {
       const safe =
         /^[\w.-]{1,96}$/.test(name) && !secret(name) && !Object.hasOwn(Object.prototype, name)
-      const label = path + ' · ' + (safe ? name : 'MCP server')
+      const label = `${path} · ${safe ? name : 'MCP server'}`
       const result = safe ? remoteServer(value) : 'unsafe content'
       if (typeof result === 'string') {
         if (report.omitted.length < 256) report.omitted.push({ path: label, reason: result })

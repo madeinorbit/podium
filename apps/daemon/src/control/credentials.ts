@@ -84,7 +84,11 @@ registerQueryKind(MACHINE_QUERY_KINDS.sandboxLoginInstall, async (request, ctx) 
 registerQueryKind(MACHINE_QUERY_KINDS.sandboxSetupExport, async ({ known }, ctx) => {
   const ports = ctx.credentials?.()
   if (!ports) throw new QueryFailure(NO_PORTS)
-  return await exportSandboxSetup(ports, known)
+  try {
+    return await exportSandboxSetup(ports, known)
+  } catch {
+    throw new QueryFailure('Could not read personal setup.')
+  }
 })
 registerQueryKind(MACHINE_QUERY_KINDS.sandboxSetupInstall, async ({ version, bundle }, ctx) => {
   const ports = ctx.credentials?.()

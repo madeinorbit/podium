@@ -12,6 +12,7 @@ import {
   type Omission,
   project,
   secret,
+  setupDestination,
   setupEntries,
   unsafeDocument,
 } from './sandbox-setup-policy.js'
@@ -80,7 +81,11 @@ export async function exportSandboxSetup(
   let bytes = 0,
     visited = 0
   const omit = (path: string, reason: Omission['reason']) => {
-    if (bundle.omitted.length < 256) bundle.omitted.push({ path, reason })
+    if (
+      bundle.omitted.length < 256 &&
+      !bundle.omitted.some((row) => row.path === path && row.reason === reason)
+    )
+      bundle.omitted.push({ path, reason })
   }
   async function add(entry: Entry, path: string) {
     if (secret(path)) return omit(entry.path, 'secret detected')
@@ -97,7 +102,9 @@ export async function exportSandboxSetup(
       if (secret(text)) return omit(path, 'secret detected')
       if (!entry.config && unsafeDocument(text)) return omit(path, 'unsafe content')
       if (Buffer.byteLength(text) > MAX_FILE) return omit(path, 'too large')
-      const file = { path, text }
+      const destination = setupDestination(entry, path, roots)
+      if (!destination || bundle.files.some((file) => file.path === destination)) return
+      const file = { path: destination, text }
       bytes += Buffer.byteLength(JSON.stringify(file))
       if (bytes > MAX_BUNDLE) return omit(path, 'bundle limit')
       bundle.files.push(file)
@@ -113,8 +120,13 @@ export async function exportSandboxSetup(
       const items = await readdir(dir, { withFileTypes: true })
       for (const item of items.sort((a, b) => (a.name < b.name ? -1 : 1))) {
         if (++visited > 8192) return omit(entry.path, 'bundle limit')
-        if (item.name.startsWith('.') || /^(node_modules|hooks|scripts)$/i.test(item.name)) continue
-        const child = path + '/' + item.name
+        if (
+          (entry.directory === 'plugin' && item.name === 'marketplaces') ||
+          item.name.startsWith('.') ||
+          /^(node_modules|hooks|scripts)$/i.test(item.name)
+        )
+          continue
+        const child = `${path}/${item.name}`
         if (item.isDirectory()) await walk(entry, child, depth + 1)
         else if (allowedDocument(entry, child)) await add(entry, child)
       }
@@ -124,7 +136,10 @@ export async function exportSandboxSetup(
   }
   const roots = setupEntries()
   for (const entry of roots) if (!entry.directory) await add(entry, entry.path)
-  for (const entry of roots) if (entry.directory) await walk(entry, entry.path, 0)
+  // Standalone files take precedence over a plugin with the same name.
+  for (const entry of roots)
+    if (entry.directory && entry.directory !== 'plugin') await walk(entry, entry.path, 0)
+  for (const entry of roots) if (entry.directory === 'plugin') await walk(entry, entry.path, 0)
   return hash(JSON.stringify(bundle)) === known ? {} : { bundle }
 }
 
@@ -140,7 +155,7 @@ async function receipt(home: string): Promise<Receipt> {
 
 async function replace(home: string, path: string, text: string) {
   const file = join(home, path)
-  const temp = join(dirname(file), '.podium-' + randomUUID())
+  const temp = join(dirname(file), `.podium-${randomUUID()}`)
   await writeFile(temp, text, { mode: 0o600, flag: 'wx' })
   try {
     await rename(temp, file)
@@ -172,15 +187,19 @@ export async function installSandboxSetup(
   if (!bundle || prior.version >= version) return { version: prior.version }
   if (Buffer.byteLength(JSON.stringify(bundle.files)) > MAX_BUNDLE + 1024)
     throw new Error('Setup too large')
-  const entries = setupEntries()
+  const entries = setupEntries().filter((entry) => entry.directory !== 'plugin')
   const files = new Map(bundle.files.map((file) => [file.path, file.text]))
   const owned: Record<string, string> = Object.create(null)
   const homes = new Map<string, string | undefined>()
-  for (const path of new Set([...Object.keys(prior.owned), ...files.keys()])) {
+  // Validate a complete delivery before changing anything on disk.
+  const plan = Array.from(new Set([...Object.keys(prior.owned), ...files.keys()]), (path) => {
     const entry = entries.find((root) => allowedDocument(root, path))
     const incoming = files.get(path)
     if (!entry || (incoming !== undefined && !valid(entry, path, incoming)))
       throw new Error('Invalid setup file')
+    return { entry, path, incoming }
+  })
+  for (const { entry, path, incoming } of plan) {
     let base = home,
       name = path
     if (entry.harness && entry.managedPath && ports.ownLoginDir) {
@@ -197,7 +216,7 @@ export async function installSandboxSetup(
       if (incoming !== undefined) await directory(base, dirname(name), true)
       const current = await read(base, name)
       if (current === null) continue
-      if (entry.config) {
+      if (entry.config && entry.directory !== 'agent') {
         if (previous !== undefined && !valid(entry, path, previous)) continue
         const next = mergeConfig(path, entry.config, current, previous, incoming)
         if (Buffer.byteLength(next.text) > MAX_FILE) continue
@@ -224,7 +243,8 @@ export async function installSandboxSetup(
 /** The worker may arrive late or be unavailable. Never hold a session past
  * its budget or depend on a worker to release a durable start wait. */
 export async function waitForSandboxSetup(ports: Ports, version: number, signal: AbortSignal) {
-  const deadline = performance.now() + 2000
+  const budgetMs = 1950
+  const deadline = performance.now() + budgetMs
   const home = ports.homeDir ?? homedir()
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -236,7 +256,7 @@ export async function waitForSandboxSetup(ports: Ports, version: number, signal:
         }
       })(),
       new Promise((resolve) => {
-        timer = setTimeout(resolve, 2000)
+        timer = setTimeout(resolve, budgetMs)
       }),
     ])
   } catch {
