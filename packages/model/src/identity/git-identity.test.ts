@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { normalizeOriginUrl, repoNameFromOrigin } from './git-identity'
+import { httpsOriginUrl, normalizeOriginUrl, repoNameFromOrigin } from './git-identity'
 
 // Folded in from packages/runtime/src/git.test.ts when POD-299 deleted that
 // re-export shim: these cases only ever exercised the model's implementation
@@ -62,5 +62,39 @@ describe('repoNameFromOrigin', () => {
     expect(repoNameFromOrigin('https://github.com')).toBeNull()
     expect(repoNameFromOrigin('https://github.com/')).toBeNull()
     expect(repoNameFromOrigin('nonsense')).toBeNull()
+  })
+})
+
+describe('httpsOriginUrl', () => {
+  it('turns every ssh form into the https address, without the ssh port or a user part', () => {
+    for (const raw of [
+      'git@github.com:me/proj.git',
+      'ssh://git@github.com/me/proj.git',
+      'ssh://git@github.com:22/me/proj.git',
+      'ssh://git@ssh.github.com:443/me/proj.git',
+      'git://github.com/me/proj.git',
+      'http://github.com/me/proj.git',
+      'https://someone@GitHub.com/me/proj.git',
+    ])
+      expect(httpsOriginUrl(raw), raw).toBe('https://github.com/me/proj.git')
+    expect(httpsOriginUrl('git@git.example.com:group/sub/proj.git')).toBe(
+      'https://git.example.com/group/sub/proj.git',
+    )
+  })
+  it('keeps the port of an https address', () => {
+    expect(httpsOriginUrl('https://git.example.com:8443/o/r.git')).toBe(
+      'https://git.example.com:8443/o/r.git',
+    )
+  })
+  it('has none for a path, a file address or a Windows folder', () => {
+    for (const raw of [
+      '/srv/repo.git',
+      '../repo',
+      'file:///srv/repo.git',
+      'C:\\src\\repo',
+      'C:/src/repo',
+      '',
+    ])
+      expect(httpsOriginUrl(raw), raw).toBeUndefined()
   })
 })
