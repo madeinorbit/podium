@@ -689,7 +689,7 @@ async function startFailure(
     begun?.status === 'succeeded'
       ? await effects.commandRecords.list(memberVia(ctx.principal), { sessionId: start.sessionId })
       : []
-  const last = launch?.record ?? begun
+  const last = launch?.record.effect ?? begun
   if (!last || ['pending', 'running', 'succeeded'].includes(last.status)) return null
   const paths = (await ctx.reads.repos()).map((repo) => repo.path)
   // A fault's text is not written for a caller (`failedOf`, issues/work-effects.ts).
