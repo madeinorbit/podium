@@ -2,6 +2,7 @@ import type { MountSessionOptions } from '@podium/terminal-client/session-mount'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import TerminalDom from './TerminalDom'
+import { initialBridgeState } from './terminal-dom-bridge'
 
 const terminal = vi.hoisted(() => ({
   sendInput: vi.fn(),
@@ -18,6 +19,12 @@ vi.mock('@podium/terminal-client/session-mount', () => ({
     textarea.className = 'xterm-helper-textarea'
     textarea.setAttribute('aria-label', 'Terminal input')
     container.append(textarea)
+    options.onState?.({
+      ...initialBridgeState(options.sessionId),
+      connected: true,
+      cols: 80,
+      rows: 24,
+    })
     options.onReady?.()
     return {
       sendInput: terminal.sendInput,

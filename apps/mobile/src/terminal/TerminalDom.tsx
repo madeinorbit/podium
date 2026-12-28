@@ -71,7 +71,21 @@ const PAGE_CSS = `
   * { box-sizing: border-box; }
 `
 
-export default function TerminalDom({
+export default function TerminalDom(props: TerminalDomProps) {
+  const [attempt, setAttempt] = useState(0)
+  // Recreate the page's mount and bridge together. Disposing the previous
+  // mount detaches it. A hard PTY redraw could send Ctrl-L to the program.
+  return (
+    <TerminalPage
+      key={`${props.sessionId}:${props.connected}:${attempt}`}
+      {...props}
+      retry={() => setAttempt((value) => value + 1)}
+    />
+  )
+}
+
+function TerminalPage({
+  retry,
   sessionId,
   active,
   offlineMachine,
@@ -87,7 +101,7 @@ export default function TerminalDom({
   onViewportRequest,
   onControlState,
   ref,
-}: TerminalDomProps) {
+}: TerminalDomProps & { retry: () => void }) {
   // Latest native actions through one ref, so the bridge (built once per
   // session) never calls a stale proxy after a props re-marshal.
   const actionsRef = useRef<TerminalDomActions>({
@@ -114,6 +128,8 @@ export default function TerminalDom({
     [sessionId],
   )
 
+  const [receivedOutput, setReceivedOutput] = useState(false)
+  const firstFrameParsed = useRef(false)
   const [outcome, setOutcome] = useState<TerminalRefusal | null>(null)
   const [controlView, setControlView] = useState<TerminalControlView>({
     role: 'spectator',
@@ -156,10 +172,21 @@ export default function TerminalDom({
     ref as Ref<never>,
     () => ({
       output(batch: JSONValue) {
-        bridge.push.batch(batch as unknown as TerminalDomBatch, (parsed) => {
+        const delivery = batch as unknown as TerminalDomBatch
+        bridge.push.batch(delivery, (parsed) => {
           const view = mountedRef.current?.view
           // An empty write is a parser fence; it emits no terminal bytes.
-          if (view) view.write('', parsed)
+          if (view)
+            view.write('', () => {
+              if (
+                !firstFrameParsed.current &&
+                delivery.events.some((event) => event.type === 'frame' && event.data.length > 0)
+              ) {
+                firstFrameParsed.current = true
+                setReceivedOutput(true)
+              }
+              parsed()
+            })
           else parsed()
         })
       },
@@ -170,9 +197,11 @@ export default function TerminalDom({
     [bridge, mountedRef],
   )
 
+  // The renderer's ready timeout alone cannot confirm a server attachment.
+  const attached = ready && controlView.cols !== undefined && controlView.rows !== undefined
   useEffect(() => {
-    void onControlStateRef.current({ ...controlView, ready })
-  }, [controlView, ready])
+    void onControlStateRef.current({ ...controlView, ready: attached })
+  }, [controlView, attached])
 
   const refusal: TerminalRefusal | null = noTerminal ? 'unsupported' : outcome
   const status = terminalStatusLine({
@@ -180,9 +209,27 @@ export default function TerminalDom({
     offlineMachine,
     connected,
     spawnPending,
-    ready,
+    ready: attached,
     outputSeen,
   })
+
+  // A previously active PTY can acknowledge attachment before its picture
+  // arrives. Give the user a way back even if no bytes follow that reply.
+  const waiting =
+    connected &&
+    !spawnPending &&
+    !offlineMachine &&
+    !refusal &&
+    (!attached || (outputSeen && !receivedOutput))
+  const [stalled, setStalled] = useState(false)
+  useEffect(() => {
+    if (!waiting) {
+      setStalled(false)
+      return
+    }
+    const timer = setTimeout(() => setStalled(true), 5000)
+    return () => clearTimeout(timer)
+  }, [waiting])
 
   return (
     <div
@@ -196,7 +243,16 @@ export default function TerminalDom({
       }}
     >
       <style>{PAGE_CSS}</style>
-      {status !== null ? <div style={statusStyle}>{status}</div> : null}
+      {status !== null || (waiting && stalled) ? (
+        <div style={status === null ? pictureWaitStyle : statusStyle}>
+          <span role="status">{status ?? 'Waiting for terminal output…'}</span>
+          {waiting && stalled ? (
+            <button type="button" onClick={retry} style={retryStyle}>
+              Reconnect
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div
         ref={viewportRef}
         data-terminal-crop-viewport
@@ -222,7 +278,7 @@ export default function TerminalDom({
         <MobileTerminalKeyboard
           mountedRef={mountedRef}
           toolbarRef={toolbarRef}
-          ready={ready}
+          ready={attached}
           theme={LEGACY_MOBILE_KEYBOARD_THEME}
           trailingAction={<TerminalKeyboardDismiss containerRef={containerRef} />}
         />
@@ -231,10 +287,34 @@ export default function TerminalDom({
   )
 }
 
+const retryStyle = {
+  color: LEGACY_MOBILE_KEYBOARD_THEME.accent,
+  background: LEGACY_MOBILE_KEYBOARD_THEME.card,
+  border: 0,
+  borderRadius: 8,
+  minHeight: 44,
+  padding: '0 12px',
+  fontSize: 15,
+  fontWeight: 600,
+} as const
+
 const statusStyle = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 8,
   fontFamily: MOBILE_APPEARANCE.fontFamily,
   fontWeight: 400,
   color: STATUS_FG,
   fontSize: 15, // theme.ts font.small
   padding: 12,
+} as const
+
+// A delayed notice must not resize a controlled PTY just to offer a retry.
+const pictureWaitStyle = {
+  ...statusStyle,
+  position: 'absolute',
+  inset: '0 0 auto',
+  zIndex: 1,
+  background: PAGE_BG,
 } as const
