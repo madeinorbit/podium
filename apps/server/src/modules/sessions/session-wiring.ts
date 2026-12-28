@@ -160,11 +160,13 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   const machineReconciler: SessionMachineReconciler = new SessionMachineReconciler({
     sessions: () => bag.sessions.values(),
     queuedMessageCounts: (sessionIds) => store.sync.queuedMessageCounts(sessionIds),
+    // A start that waits for its repository or its branch has its run still to come (POD-9344):
+    // the end of what it waits on decides the row, as a run's end does.
     runOpen: async (sessionId) =>
       (await store.machineCommands.openOfKindInPartition(
         sessionPartition(sessionId),
         SESSION_RUN_KIND,
-      )) !== undefined,
+      )) !== undefined || Boolean((await store.sessions.getSession(sessionId))?.startWaitsOn),
     drainInbox: (sessionId) => bag.inbox.drain(sessionId),
     triggerLakeSweep: (machineId) => bag.deps.transcriptLake.triggerSweep(machineId),
     resetPriorities: () => bag.state.resetPriorities(),

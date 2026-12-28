@@ -5,7 +5,7 @@
  * applied from the database; and a held session's end arrives as a durable report that ends the
  * row once. Runs on the engine of the lane (SQLite by default, Postgres in `server-store-pg`).
  */
-import type { SessionId } from '@podium/model'
+import { asMachineId, type SessionId } from '@podium/model'
 import { CAP_REPO_ROOT_CHECK, CAP_SESSION_ACCESS } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
@@ -220,6 +220,35 @@ describe('the held list on the store', () => {
       { sessionId, durableLabel: s.durableLabel, state: 'starting' },
     ])
     expect(s.status).toBe('starting')
+  })
+
+  it('leaves a start that still waits for its repository to the end of the clone (POD-9344)', async () => {
+    const f = await server()
+    const other = asMachineId('other-machine')
+    await f.store.machines.upsertMachine({
+      id: other,
+      name: 'Other',
+      hostname: 'other',
+      tokenHash: 'other',
+    })
+    await f.store.repos.addRepo('/home/x/shared', other, 'https://git.example.com/team/shared.git')
+    const { sessionId } = await f.reg.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/home/x/shared',
+      machineId: f.machine,
+      planTarget: true,
+    })
+    const waits = (await f.store.sessions.getSession(sessionId))?.startWaitsOn
+    expect(waits).toBeTruthy()
+
+    // Its machine connects for the first time, and holds nothing.
+    const { requestId } = await connect(f, { runSessionRuns: false })
+    await answer(f, requestId, [])
+
+    expect(await f.store.sessions.getSession(sessionId)).toMatchObject({
+      status: 'starting',
+      startWaitsOn: waits,
+    })
   })
 
   it('ignores an answer after its connection is gone', async () => {
@@ -470,9 +499,7 @@ describe('an end after the daemon restarted', () => {
     const events = (await f.store.events.listEventsSince(0, { kinds: ['session.exited'] })).filter(
       (event) => event.subject === sessionId,
     )
-    expect(events.map((event) => event.payload)).toEqual([
-      { code: 7, terminalFenceReported: true },
-    ])
+    expect(events.map((event) => event.payload)).toEqual([{ code: 7, terminalFenceReported: true }])
   })
 
   it.each([

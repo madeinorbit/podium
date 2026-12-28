@@ -169,10 +169,7 @@ export interface MachineReconcilerPorts {
    * it, live sets that grow while the pass runs. Undefined: no such request is open (another
    * connection's, or an answer sent twice).
    */
-  sessionsHeldRequest?(
-    machineId: MachineId,
-    requestId: string,
-  ): HeldRequestSince | undefined
+  sessionsHeldRequest?(machineId: MachineId, requestId: string): HeldRequestSince | undefined
   /** The pass for this request is over: the connection forgets it. */
   endSessionsHeldRequest?(machineId: MachineId, requestId: string): void
   /**
@@ -183,8 +180,9 @@ export interface MachineReconcilerPorts {
   /** End a row nothing on the machine runs, with `reason` as its diagnosis (POD-7684). */
   endUnheld(sessionId: Session['sessionId'], reason: string): Promise<void>
   /**
-   * Whether a `session.run` command of the session is open (POD-7680): its row may read
-   * `starting` before the daemon holds it, and the command's end decides the row.
+   * Whether a `session.run` command of the session is open (POD-7680), or the start waits for
+   * what comes before its run (POD-9344): its row may read `starting` before the daemon holds
+   * it, and the command's end decides the row.
    */
   runOpen?(sessionId: Session['sessionId']): Promise<boolean>
   /** Raise the lease generations below the daemon's, in one read (POD-7684). */
