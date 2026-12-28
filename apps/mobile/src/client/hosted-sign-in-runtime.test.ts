@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+
 const seams = vi.hoisted(() => ({
   deps: null as unknown,
   create: vi.fn((deps: unknown) => {
@@ -32,14 +33,14 @@ describe('native hosted sign-in adapters', () => {
     await deps.write('proof')
     await deps.read()
     await deps.remove()
-    await deps.open('https://ade.podium.do')
+    await deps.open('https://app.podium.do')
     await deps.digest('proof')
     expect(seams.set).toHaveBeenCalledWith('podium.mobile.hosted-sign-in.v1', 'proof', {
       keychainAccessible: 'device-only',
     })
     expect(seams.get).toHaveBeenCalledWith('podium.mobile.hosted-sign-in.v1')
     expect(seams.remove).toHaveBeenCalledWith('podium.mobile.hosted-sign-in.v1')
-    expect(seams.open).toHaveBeenCalledWith('https://ade.podium.do')
+    expect(seams.open).toHaveBeenCalledWith('https://app.podium.do')
     expect(deps.fetch).toBe(seams.fetch)
     expect(seams.digest).toHaveBeenCalledWith('SHA-256', 'proof')
   })

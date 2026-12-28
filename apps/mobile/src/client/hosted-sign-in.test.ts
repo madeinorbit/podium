@@ -3,10 +3,11 @@ import { createHash } from 'node:crypto'
 import { describe, expect, it, vi } from 'vitest'
 import {
   createHostedSignIn,
+  type HostedSignInDependencies,
   isHostedReturn,
   parseHostedReturn,
-  type HostedSignInDependencies,
 } from './hosted-sign-in'
+
 const verifier = 'a'.repeat(64)
 const challenge = createHash('sha256').update(verifier).digest('hex')
 const code = 'hoff_' + 'B'.repeat(27)
@@ -59,7 +60,7 @@ describe('hosted phone sign-in', () => {
     r.deps.open = vi.fn(async (url) => {
       expect(r.stored()).toContain(verifier)
       expect(url).toBe(
-        `https://ade.podium.do/account/sign-in?handoff=desktop&challenge=${challenge}&switchAccount=1`,
+        `https://app.podium.do/account/sign-in?handoff=desktop&challenge=${challenge}&switchAccount=1`,
       )
       expect(url).not.toContain(verifier)
     })
@@ -69,7 +70,7 @@ describe('hosted phone sign-in', () => {
       expect.objectContaining({
         credentials: 'omit',
         redirect: 'error',
-        headers: { 'Content-Type': 'application/json', Origin: 'https://ade.podium.do' },
+        headers: { 'Content-Type': 'application/json', Origin: 'https://app.podium.do' },
       }),
     )
     expect(r.deps.open).toHaveBeenCalledOnce()
@@ -78,7 +79,7 @@ describe('hosted phone sign-in', () => {
     const r = rig()
     await r.client.begin(
       'https://api.podium.do',
-      'https://ade.podium.do/account/sign-in',
+      'https://app.podium.do/account/sign-in',
       'ws_blue',
     )
     expect(JSON.parse(r.stored() ?? 'null').workspaceId).toBe('ws_blue')

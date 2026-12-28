@@ -22,6 +22,9 @@ export const workspaceSettingsUrl: ReturnType<typeof createAuthClient>['workspac
 export const accountWorkspaces: ReturnType<typeof createAuthClient>['accountWorkspaces'] = (
   ...args
 ) => client().accountWorkspaces(...args)
+export const fetchSignInOptions: ReturnType<typeof createAuthClient>['fetchSignInOptions'] = (
+  ...args
+) => client().fetchSignInOptions(...args)
 export const fetchAuthStatus: ReturnType<typeof createAuthClient>['fetchAuthStatus'] = (...args) =>
   client().fetchAuthStatus(...args)
 export const probeAuth: ReturnType<typeof createAuthClient>['probeAuth'] = (...args) =>

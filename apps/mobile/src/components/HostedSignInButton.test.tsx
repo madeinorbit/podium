@@ -38,7 +38,7 @@ it('opens one browser attempt on repeated presses and offers a retry', async () 
   await waitFor(() => expect(begin).toHaveBeenCalledTimes(1))
   expect(begin).toHaveBeenCalledWith(
     'https://api.podium.do',
-    'https://ade.podium.do/account/sign-in',
+    'https://app.podium.do/account/sign-in',
     undefined,
   )
   finish()

@@ -60,6 +60,18 @@ function origin(raw: string): string {
     throw new Error('Sign-in requires HTTPS.')
   return url.origin
 }
+/** Validate the account page before a move can retire the previous profile. */
+export function hostedSignInPage(server: string, advertised?: string): URL {
+  // A workspace cannot override the account page embedded for this build.
+  const target = server === hostedOrigins.api ? hostedOrigins.signIn : advertised
+  if (!target) throw new Error('No account sign-in page available.')
+  const page = new URL(target)
+  origin(page.href)
+  if (page.pathname !== '/account/sign-in' || page.search || page.hash)
+    throw new Error('Invalid account sign-in page.')
+  return page
+}
+
 export interface HostedSignInDependencies {
   fetch: typeof fetch
   read(): Promise<string | null>
@@ -106,10 +118,8 @@ export function createHostedSignIn(deps: HostedSignInDependencies) {
       return queue.run(async () => {
         await deps.remove()
         if (origin(server) !== server) throw new Error('Invalid server origin.')
-        // A hosted workspace's capabilities cannot choose the Cloud account page.
-        const page = new URL(server === hostedOrigins.api ? hostedOrigins.signIn : signInUrl)
-        const appOrigin = origin(page.href)
-        if (page.pathname !== '/account/sign-in') throw new Error('Invalid account sign-in page.')
+        const page = hostedSignInPage(server, signInUrl)
+        const appOrigin = page.origin
         const started = deps.now()
         const response = await post(
           server,

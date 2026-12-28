@@ -28,6 +28,7 @@ const seams = vi.hoisted(() => ({
   hostedCancel: vi.fn(),
   authStatus: vi.fn(),
   accountWorkspaces: vi.fn(),
+  signInOptions: vi.fn(),
   parsePairing: vi.fn(),
   pollPairing: vi.fn(),
   preflight: vi.fn(),
@@ -163,6 +164,7 @@ vi.mock('./trpc', async (importOriginal) => {
 vi.mock('./auth', () => ({
   logout: seams.logout,
   fetchAuthStatus: seams.authStatus,
+  fetchSignInOptions: seams.signInOptions,
   probeAuth: seams.probeAuth,
   workspaceSettingsUrl: async () => undefined,
   accountWorkspaces: seams.accountWorkspaces,
@@ -321,6 +323,7 @@ beforeEach(() => {
   seams.hostedRedeem
     .mockReset()
     .mockResolvedValue({ server: 'https://cloud.example', token: 'cloud-token' })
+  seams.signInOptions.mockReset().mockResolvedValue({ capabilities: accountCapabilities })
   seams.hostedCancel.mockReset().mockResolvedValue(undefined)
   seams.accountWorkspaces.mockReset().mockResolvedValue([{ id: 'ws_cloud', slug: 'cloud' }])
   seams.authStatus.mockReset().mockResolvedValue({
@@ -2241,6 +2244,27 @@ describe('profile credential completion races', () => {
 
 describe('hosted sign-in profile activation', () => {
   const link = `podium://signed-in?code=hoff_${'B'.repeat(27)}&challenge=${'a'.repeat(64)}`
+  it('keeps the previous account intact when the destination cannot advertise a sign-in page', async () => {
+    await mountActiveProfileA()
+    seams.signInOptions.mockResolvedValue({})
+    await act(async () =>
+      seams.activeContext?.offerHostedMove?.({
+        profileId: 'profile-a',
+        notice: {
+          source: 'https://a.example',
+          movedTo: 'https://api.example',
+          workspaceId: 'ws_cloud',
+        },
+        text: { memberId: 'user:a', workspaceId: 'ws_cloud', drafts: [], queued: [] },
+      }),
+    )
+    fireEvent.click(await screen.findByText('Switch and sign in'))
+    await screen.findByText('Could not finish the move. Try again.')
+    expect(seams.signInOptions).toHaveBeenCalledExactlyOnceWith('https://api.example')
+    expect(seams.credentials.get('profile-a')).toBe('token-a')
+    expect(seams.erasePrincipal).not.toHaveBeenCalled()
+    expect(seams.hostedBegin).not.toHaveBeenCalled()
+  })
   it('confirms a move once and opens the hosted feed with only the new sign-in', async () => {
     await mountActiveProfileA()
     const source = 'https://a.example'
@@ -2266,7 +2290,7 @@ describe('hosted sign-in profile activation', () => {
     await waitFor(() =>
       expect(seams.hostedBegin).toHaveBeenCalledExactlyOnceWith(
         movedTo,
-        movedTo + '/account/sign-in',
+        'https://accounts.example/account/sign-in',
         workspaceId,
       ),
     )

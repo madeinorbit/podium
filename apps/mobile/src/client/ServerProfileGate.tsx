@@ -1,5 +1,6 @@
 import type { AuthCapabilities } from '@podium/client-core/accounts'
 import {
+  accountPageUrl,
   activateServerProfile,
   adoptServerProfileMove,
   clearProfileIdentity,
@@ -53,7 +54,7 @@ import { mobileAccountCredentials } from './account-credentials'
 import { mobileAccountEraser } from './account-data'
 import { nativeMissionHref } from './app-link-intent'
 import { clearInitialAppUrl, readInitialAppUrl, subscribeAppUrls } from './app-links'
-import { accountWorkspaces, fetchAuthStatus, logout } from './auth'
+import { accountWorkspaces, fetchAuthStatus, fetchSignInOptions, logout } from './auth'
 import { mobileBrowserAccounts } from './browser-accounts'
 import {
   CredentialWriteQueue,
@@ -68,6 +69,7 @@ import {
   type HostedReturn,
   type HostedSession,
   HostedSignInCanceledError,
+  hostedSignInPage,
   isHostedReturn,
   parseHostedReturn,
 } from './hosted-sign-in'
@@ -1675,6 +1677,17 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
           switched={switched}
           onConfirm={async () => {
             const operation = ++switchOperation.current
+            // Custom deployments can serve accounts separately from the API.
+            // Discover the page without the old credential, before erasing anything.
+            const capabilities =
+              notice.movedTo === hostedBuild.hostedOrigins.api
+                ? undefined
+                : (await fetchSignInOptions(notice.movedTo)).capabilities
+            if (operation !== switchOperation.current) return
+            const page = hostedSignInPage(
+              notice.movedTo,
+              capabilities && accountPageUrl(capabilities, 'sign-in'),
+            )
             if (!switched) {
               clearUntrustedNativeCredentials()
               setCredentialReleased(false)
@@ -1693,11 +1706,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
               setProfileState(next)
               setSwitched(true)
             }
-            const signIn =
-              notice.movedTo === hostedBuild.hostedOrigins.api
-                ? hostedBuild.hostedOrigins.signIn
-                : notice.movedTo + '/account/sign-in'
-            await hostedSignIn.begin(notice.movedTo, signIn, notice.workspaceId)
+            await hostedSignIn.begin(notice.movedTo, page.href, notice.workspaceId)
           }}
         />
       </LaunchReadyView>
