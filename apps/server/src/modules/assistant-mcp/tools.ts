@@ -1,0 +1,102 @@
+/**
+ * THE ASSISTANT MCP'S OWN TOOL REGISTRY, and what a tool sees of the call it serves (POD-9276).
+ *
+ * The public endpoint lists exactly the tools in {@link ASSISTANT_TOOLS} and nothing else. It
+ * shares no registry with the internal `/mcp` (mcp-route.ts) or the issue tools (issue-mcp.ts),
+ * so a tool added there can never appear here. A call naming any other tool is refused by the
+ * MCP server ("Tool X not found").
+ *
+ * THE SEAM. The endpoint (route.ts) makes one {@link AssistantToolContext} per call, after it
+ * checked the token, and runs the tool with it. Each tool family is a file of its own and
+ * exports its tools; this file only names them.
+ *
+ * NOTHING OUTLIVES THE CALL. The context is made from the workspace the token names, held for
+ * this request, in whichever `api` process serves it. A tool keeps no state of its own and
+ * asks for no session object: `services` are the database services every process builds.
+ *
+ * Schemas are plain JSON Schema (wrapped with the SDK's `fromJsonSchema`), so this server never
+ * imports the SDK's zod 4.
+ */
+
+import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
+import type { RepoId, SessionId } from '@podium/model'
+import type { PendingInteractionWire } from '@podium/protocol'
+import type { ApiServices } from '../../api-services'
+import type { ConnectionCommandPrincipal } from '../../command-principal'
+import type { AssistantConnectionRecord } from '../assistant-connections/service'
+
+/**
+ * The few reads a tool needs that the issue commands do not carry. NONE OF THEM CHECKS ACCESS:
+ * each is called only with ids a tool already reached through
+ * {@link AssistantToolContext.issueCommand}, so the connection guard has decided them first.
+ */
+export interface AssistantReads {
+  /** The registered repositories the member may work in, each with its id and path. */
+  repos(): Promise<readonly { readonly repoId: RepoId | null; readonly path: string }[]>
+  /** The open pending interactions of these sessions, as Podium holds them. */
+  openInteractions(sessionIds: readonly SessionId[]): Promise<PendingInteractionWire[]>
+  /**
+   * Who created this issue (`createdByActor`, e.g. `connection:<id>`). The issue reports leave
+   * provenance out; start_task's retry check needs it.
+   */
+  createdBy(issueId: string): Promise<string | null>
+  /**
+   * One pending interaction by id, open or not: `reply` checks that the ask belongs to a
+   * session seated on the task before it answers.
+   */
+  interaction(id: string): Promise<PendingInteractionWire | null>
+}
+
+/** What a tool sees of the call it serves. */
+export interface AssistantToolContext {
+  /** The connection's principal, resolved for this request. Never keep it. */
+  readonly principal: ConnectionCommandPrincipal
+  readonly connection: AssistantConnectionRecord
+  /**
+   * Run one issue command (router `issues`) as this connection, through the dispatcher every
+   * transport uses. Throws what the dispatcher throws (a guard refusal, a validation error);
+   * the endpoint turns it into an `isError` tool result (see {@link AssistantTool.run}).
+   */
+  issueCommand(proc: string, input: unknown): Promise<unknown>
+  /** Name the task this call acted on, for the audit line. */
+  noteTask(taskId: string): void
+  /** Record a steering call's ask and result on the audit line (`reply`). */
+  noteSteering(note: { ask?: string; result?: 'delivered' | 'already-answered' | 'refused' }): void
+  /**
+   * Where the web app shows this workspace (`https://app.example/w/<slug>`), for links: pass
+   * it to `formatPodiumLink`.
+   */
+  readonly origin: string
+  readonly reads: AssistantReads
+  /**
+   * The workspace's database services, for the paths `reply` takes as the member. They know
+   * nothing of the connection: decide the write on the task with the connection's guard first.
+   */
+  readonly services: ApiServices
+  /** Milliseconds since the epoch (tests move it). */
+  now(): number
+}
+
+export interface AssistantTool {
+  readonly name: string
+  readonly title?: string
+  readonly description: string
+  /** JSON Schema of the arguments (an object schema). */
+  readonly inputSchema: JsonSchemaType
+  readonly outputSchema?: JsonSchemaType
+  readonly annotations?: ToolAnnotations
+  /**
+   * A THROWN ERROR'S WORDS REACH THE ASSISTANT ONLY WHEN THEY WERE WRITTEN FOR A CALLER: a
+   * `TRPCError` below 500, or an error branded with `CLIENT_REFUSAL` (client-refusal.ts), as the
+   * issue refusals are. Brand a tool's own refusal the same way. Anything else is a fault: it is
+   * logged, and the assistant reads one plain sentence. Repository paths in the words become
+   * names, and the words stay on one line.
+   */
+  run(args: Record<string, unknown>, ctx: AssistantToolContext): Promise<CallToolResult>
+}
+
+/**
+ * The served registry. `TASK_TOOLS` (task-tools.ts, POD-9277) and `REPLY_TOOL` (reply-tool.ts,
+ * POD-9278) are named here when they land.
+ */
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = []

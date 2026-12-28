@@ -10,6 +10,7 @@ import type {
   PluginAssistantConnections,
 } from './modules/assistant-connections/platform-port'
 import type { AssistantSignIns } from './modules/assistant-connections/sign-ins'
+import type { PluginAssistantEndpoint } from './modules/assistant-mcp/resource'
 import type { EventBus } from './modules/bus'
 import type { JobKind, JobKindDefinition, JobKindRef } from './modules/jobs/kinds'
 import type { WorkspaceImportGrants } from './modules/workspace-import/grants'
@@ -276,6 +277,13 @@ export interface PodiumPlugin {
    * Settings; never stored here. See {@link AssistantSignIns} for the answer.
    */
   readonly assistantSignIns?: AssistantSignIns
+  /**
+   * THE ASSISTANT ENDPOINT (POD-9276, modules/assistant-mcp): its public address, and the
+   * sign-in server whose tokens it takes. With it, a hosted `api` process serves
+   * `/assistant/mcp`; without it (every self-hosted server) the path answers 404. The first
+   * plugin that has it answers.
+   */
+  readonly assistantEndpoint?: PluginAssistantEndpoint
   /**
    * THE IMPORT GRANTS of moved workspaces (POD-9040, modules/workspace-import/grants.ts): the
    * hosted edition issues them on its account page and answers for them here. With it, a hosted
