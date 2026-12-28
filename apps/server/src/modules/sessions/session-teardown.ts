@@ -49,6 +49,7 @@ import type { SessionStore } from '../../store'
 import type { EventBus } from '../bus'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
 import type { MachinesService } from '../machines/service'
+import { dropQueuedInput } from './custody-command'
 import type { SessionFacts } from './facts'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import { WISH_MOVED, WishMovedError, wishStillPending } from './lifecycle-wish'
@@ -128,9 +129,11 @@ export class SessionTeardown {
         write: async (scope) => await fail(scope, [sessionId], opts),
       })
     }
-    await this.ports.store.sync.deleteQueuedMessagesForSession(sessionId)
-    // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-    await this.ports.store.messages.clearTurnHop(sessionId)
+    await dropQueuedInput(
+      this.ports.store,
+      { id: sessionId, machineId: parked.machineId },
+      { now: this.ports.now() },
+    )
   }
 
   /**

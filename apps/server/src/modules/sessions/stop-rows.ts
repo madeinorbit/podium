@@ -9,6 +9,7 @@ import { deepestOwner } from '../issues/folder-owner'
 import { shellHeldFromRows } from '../issues/worktree-command-end'
 import { freeOptionsOf, freeWorktreeIfUnused } from '../issues/worktree-free-command'
 import { cancelMachineCommand } from '../machine-commands'
+import { dropQueuedInput } from './custody-command'
 import { WISH_MOVED, wishStillPending } from './lifecycle-wish'
 import { orderPark } from './park-command'
 import { lastActiveAtStop, type SessionActivity } from './session-activity'
@@ -183,9 +184,7 @@ export async function stopSessionRows(
               [row.id],
               input.notifyOwner ? { notifyOwnersPrompt: true } : {},
             )
-            await store.sync.deleteQueuedMessagesForSession(row.id)
-            // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-            await store.messages.clearTurnHop(row.id)
+            await dropQueuedInput(store, row, { now: ports.now() })
           }
         }
         if (!input.selfStop && !input.processEnded) {
@@ -341,9 +340,7 @@ export async function parkArchivedRows(
   })
   if (!resumable) {
     await ports.failMessagesToRemovedSessions?.(scope, [row.id])
-    await store.sync.deleteQueuedMessagesForSession(row.id)
-    // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
-    await store.messages.clearTurnHop(row.id)
+    await dropQueuedInput(store, row, { now: ports.now() })
   }
   return true
 }
