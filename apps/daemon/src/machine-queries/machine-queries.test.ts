@@ -32,6 +32,7 @@ import '../control/transcripts'
 import '../installs/control'
 import '../runtime/context-reads'
 import '../runtime/handlers'
+import '../sandbox-git/donor'
 import { createQueryKinds, machineQueryKinds, QueryFailure } from './kinds'
 import { MachineQueryRunner } from './runner'
 
