@@ -31,6 +31,11 @@
  * ({@link ReadOnGate}); they follow the read-on's items, without an item the read-on already
  * emitted with the same key and content. So the event stream carries the source's order even
  * though the live items arrived first.
+ *
+ * THE FIRST WINDOW OF A SESSION THAT CAME BACK is a second read of the same source, by the
+ * session's transcript tail. What the read-on saw of it is history, already sent or not to be
+ * sent. What the harness wrote between the two reads is in the window alone, so it is sent
+ * ({@link ReadOnGate.firstWindow}, POD-9259).
  */
 import type { TranscriptItem } from '@podium/model'
 import type { RuntimeHistoryPage, RuntimeHistoryRange } from '@podium/protocol/daemon'
@@ -229,6 +234,8 @@ export function fingerprintSettled(
  */
 export class ReadOnGate {
   private held: TranscriptItem[] | undefined
+  private window: readonly TranscriptItem[] = []
+  private outcome: ReadOnOutcome | undefined
   private passing = false
 
   /** Whether a read-on is running. */
@@ -248,6 +255,23 @@ export class ReadOnGate {
     return true
   }
 
+  /**
+   * The first re-read window of a session that came back: answers its items that the read-on did
+   * not see, which the caller emits; the rest is history. While a read-on runs the window waits
+   * and nothing is answered: the read-on emits those items when it is done.
+   */
+  firstWindow(items: readonly TranscriptItem[]): readonly TranscriptItem[] {
+    if (!this.held) return unseenInWindow(items, this.outcome)
+    this.window = items
+    return []
+  }
+
+  /** The read-on is done: the items of a waiting window it did not see. */
+  settle(outcome: ReadOnOutcome): readonly TranscriptItem[] {
+    this.outcome = outcome
+    return unseenInWindow(this.window, outcome)
+  }
+
   /** Run the read-on's own emit: what it emits passes the open gate. */
   through(emit: () => void): void {
     this.passing = true
@@ -262,8 +286,27 @@ export class ReadOnGate {
   release(): TranscriptItem[] {
     const held = this.held ?? []
     this.held = undefined
+    this.window = []
     return held
   }
+}
+
+/**
+ * The items of a window that were written after the read-on read the source: those behind the
+ * newest item it saw. A source that was read from the start held nothing else, so there the whole
+ * window is unseen when that item is not in it (an empty source has none). In any other case the
+ * window's place is not known, and none of it is taken for new.
+ */
+function unseenInWindow(
+  window: readonly TranscriptItem[],
+  outcome: ReadOnOutcome | undefined,
+): readonly TranscriptItem[] {
+  if (!outcome || outcome.kind === 'stale') return []
+  const newest = outcome.newest ? itemKey(outcome.newest) : undefined
+  const at =
+    newest === undefined ? -1 : window.findLastIndex((candidate) => itemKey(candidate) === newest)
+  if (at >= 0) return window.slice(at + 1)
+  return outcome.kind === 'read' && outcome.from === 'start' ? window : []
 }
 
 export interface ReadOnInput {
@@ -305,15 +348,20 @@ export async function runReadOn(input: ReadOnInput): Promise<ReadOnOutcome> {
     ...input,
     emit: (item) => gate.through(() => input.emit(item)),
   }
+  let unseen: readonly TranscriptItem[] = []
   try {
-    return await readAndEmit(through, emitted, yieldTurn)
+    const outcome = await readAndEmit(through, emitted, yieldTurn)
+    unseen = gate.settle(outcome)
+    return outcome
   } finally {
     // The held live items follow, without one the read-on emitted with the same content. A
     // read that failed still lets them go: only a replaced or ended session drops them.
     const held = gate.release()
     if (input.current()) {
-      for (const item of held) {
-        if (emitted.has(versionOf(item))) continue
+      for (const item of [...unseen, ...held]) {
+        const version = versionOf(item)
+        if (emitted.has(version)) continue
+        emitted.add(version)
         input.emit(item)
       }
     }

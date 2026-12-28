@@ -7546,11 +7546,7 @@ describe('the driver-local prefix hands over to the provider segment (POD-9169, 
       'human',
     )
     if (!opened) throw new Error('expected a Claude turn-opened observation')
-    expect(opened).toMatchObject({
-      transitionKind: 'turn_opened',
-      provenance: 'live',
-      turnEpoch: 1,
-    })
+    expect(opened).toMatchObject({ transitionKind: 'turn_opened', provenance: 'live', turnEpoch: 1 })
     world.observe(sessionId, opened)
 
     const events = world.frames.flatMap((frame) =>

@@ -377,8 +377,8 @@ interface HeadlessDriverSession {
   readOnGate: ReadOnGate
   readingOn?: Promise<ReadOnOutcome>
   /**
-   * The session came back (a resume or an adopt): its tail's first re-read window is history the
-   * read-on covers, taken as seen and not sent (POD-9055).
+   * The session came back (a resume or an adopt): what the read-on saw of its tail's first
+   * re-read window is history, taken as seen and not sent (POD-9055).
    */
   seedsSeen: boolean
   /** The tail's re-read windows so far. */
@@ -2008,17 +2008,17 @@ export function createHeadlessRuntime(
       const session = sessions.get(sessionId)
       if (!session) return false
       if (session.disposed) return true
-      // The first re-read window of a session that came back holds what the read-on covers: it
-      // is taken as seen, not sent again (POD-9055).
+      // The conversation only: proof-only queue records are not chat items (POD-4905).
+      const shown = items.filter((item) => !isProofOnlyItem(item))
+      // What the read-on saw of the first re-read window of a session that came back is taken as
+      // seen, not sent again (POD-9055). What was written since is sent (POD-9259).
       const seed = reread && session.seedsSeen && session.rereads === 0
       if (reread) session.rereads += 1
-      for (const item of items) {
-        // The conversation only: proof-only queue records are not chat items (POD-4905).
-        if (isProofOnlyItem(item)) continue
-        if (seed) {
-          session.transcriptVersions.set(itemKey(item), JSON.stringify(item))
-          continue
-        }
+      const unseen = seed ? session.readOnGate.firstWindow(shown) : shown
+      for (const item of shown.slice(0, shown.length - unseen.length)) {
+        session.transcriptVersions.set(itemKey(item), JSON.stringify(item))
+      }
+      for (const item of unseen) {
         if (session.readOnGate.hold(item)) continue
         emitTranscriptItem(session, item)
       }
