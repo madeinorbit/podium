@@ -9,6 +9,7 @@ import {
   agentLoginCondition,
   asMachineId,
   CLOUD_PLACE,
+  DEFAULT_CLOUD_SIZE,
   DEFAULT_HARNESS_AGENT,
   ISSUE_STAGES,
   type IssueStage,
@@ -52,7 +53,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { CloudChoices } from '@/features/machines/CloudChoices'
+import { CloudChoices, sizeLabel } from '@/features/machines/CloudChoices'
 import { useCloudPicker } from '@/features/machines/cloud-place'
 import { CapabilityAgentMenu } from '@/features/setup-agents/CapabilityAgentMenu'
 import {
@@ -502,6 +503,10 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
     }
   }
 
+  const cloudLabel =
+    picker.place.size && picker.place.size !== DEFAULT_CLOUD_SIZE
+      ? `Cloud · ${sizeLabel[picker.place.size]}`
+      : 'Cloud'
   const machinePill = (
     <PillButton
       aria-label="Machine"
@@ -516,7 +521,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
           />
         )
       }
-      label={cloud ? 'Cloud' : (pinnedMachine?.name ?? 'Auto')}
+      label={cloud ? cloudLabel : (pinnedMachine?.name ?? 'Auto')}
       className={cn(
         'font-normal',
         pinnedUnavailable && 'border-warning/40 text-warning hover:text-warning',

@@ -430,6 +430,7 @@ it('offers Cloud first and starts there with the chosen size and an image harnes
   fireEvent.click(await screen.findByRole('menuitem', { name: /Size, Medium/ }))
   fireEvent.click(await screen.findByRole('menuitem', { name: /Large.*8 vCPU.*16 GB/ }))
   expect(remember).toHaveBeenCalledWith({ machineId: 'cloud', size: 'large' })
+  expect(screen.getByRole('button', { name: 'Machine' }).textContent).toContain('Cloud · Large')
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
   fireEvent.click(screen.getByRole('button', { name: 'Agent' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Codex' }))

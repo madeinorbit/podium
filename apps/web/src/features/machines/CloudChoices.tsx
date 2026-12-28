@@ -9,7 +9,9 @@ import { Check, Cloud } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { ReactNode } from 'react'
 import {
+  DropdownMenuGroup,
   DropdownMenuItem,
+  DropdownMenuLabel,
   DropdownMenuSeparator,
   DropdownMenuSub,
   DropdownMenuSubContent,
@@ -81,7 +83,7 @@ export const CloudChoices = observer(function CloudChoices({
     <>
       <Cloud aria-hidden="true" />
       <span className="flex-1">Cloud</span>
-      <span className={MENU_HINT}>{adding ? 'Sandbox' : 'Own sandbox'}</span>
+      {!adding && !parentId && <span className={MENU_HINT}>Own sandbox</span>}
       {value && !agents && <Check aria-hidden="true" />}
     </>
   )
@@ -115,19 +117,20 @@ const SandboxOptions = observer(function SandboxOptions({
   adding,
 }: Choices & { place: CloudPlace; onSelect: (place: CloudPlace) => void }) {
   const pool = picker.pool
-  const choices = pool && sandboxes(pool)
+  const choices = (adding || parentId) && pool ? sandboxes(pool) : undefined
   const parent = parentId && pool ? here(pool.model('issue', parentId)) : undefined
   const options: { value: SandboxChoice; label: string }[] = [
     { value: 'task', label: adding ? 'This task’s sandbox' : 'Its own' },
     ...(adding ? [{ value: 'own' as const, label: 'Its own' }] : []),
     ...(parent ? [{ value: 'parent' as const, label: `Shared with ${parent.title}` }] : []),
-    ...(choices?.named ?? []).map((machine) => ({ value: machine.id, label: machine.name })),
   ]
+  const named = choices?.named ?? []
   const selected = options.find((option) => option.value === (place.sandbox ?? 'task'))
+  const joined = named.find((machine) => machine.id === place.sandbox)
+  const selectedLabel = joined ? `Join ${joined.name}` : (selected?.label ?? 'Choose sandbox')
   const size = place.size ?? picker.place.size
   const existing =
-    (adding && selected?.value === 'task') ||
-    (selected && !['task', 'own'].includes(selected.value))
+    (adding && selected?.value === 'task') || selected?.value === 'parent' || !!joined
   return (
     <>
       {size && !existing && (
@@ -155,13 +158,10 @@ const SandboxOptions = observer(function SandboxOptions({
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       )}
-      {options.length > 1 && (
+      {(options.length > 1 || named.length > 0) && (
         <DropdownMenuSub>
-          <DropdownMenuSubTrigger
-            className="pl-7"
-            aria-label={`Sandbox, ${selected?.label ?? 'Choose sandbox'}`}
-          >
-            <span className="min-w-0 flex-1 truncate">{selected?.label ?? 'Choose sandbox'}</span>
+          <DropdownMenuSubTrigger className="pl-7" aria-label={`Sandbox, ${selectedLabel}`}>
+            <span className="min-w-0 flex-1 truncate">{selectedLabel}</span>
           </DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-60">
             {options.map((option) => (
@@ -174,6 +174,23 @@ const SandboxOptions = observer(function SandboxOptions({
                 {option === selected && <Check aria-hidden="true" />}
               </DropdownMenuItem>
             ))}
+            {named.length > 0 && (
+              <DropdownMenuGroup>
+                <DropdownMenuSeparator />
+                <DropdownMenuLabel>Another sandbox</DropdownMenuLabel>
+                {named.map((machine) => (
+                  <DropdownMenuItem
+                    key={machine.id}
+                    closeOnClick={false}
+                    onClick={() => onSelect({ ...place, sandbox: machine.id })}
+                  >
+                    <span className="min-w-0 flex-1 truncate">Join {machine.name}</span>
+                    <span className={MENU_HINT}>{choices?.at(machine.id)?.state}</span>
+                    {joined === machine && <Check aria-hidden="true" />}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuGroup>
+            )}
           </DropdownMenuSubContent>
         </DropdownMenuSub>
       )}
