@@ -92,7 +92,7 @@ export type ModelSchemaName =
   | 'Geometry'
   | 'MachineProjection'
   | 'MachineAccessWire'
-  | 'CloudMachineWire'
+  | 'CloudMachineComponent'
   | 'CheckoutWire'
   | 'AutomationWire'
   | 'AutomationRunWire'

@@ -53,6 +53,11 @@ vi.mock('@/app/store', () => {
     issues: [],
     machines,
     spawnIssueAgent,
+    setSelectedIssueId: vi.fn(),
+    setSelectedWorktree: vi.fn(),
+    setPanelMode: vi.fn(),
+    setPane: vi.fn(),
+    setView: vi.fn(),
     trpc: {
       settings: {
         get: {

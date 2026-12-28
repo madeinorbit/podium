@@ -76,7 +76,9 @@ export function normalizeTitle(title: string): string {
 /** The display name for a session anywhere in the UI: user-set name beats the
  *  live title; a still-unstarted session reads "New session" (its kind already
  *  rides on the adjacent icon) rather than echoing the harness's boot title. */
-export function sessionDisplayName(session: SessionView): string {
+export function sessionDisplayName(
+  session: Pick<SessionView, 'name' | 'title' | 'agentKind' | 'cwd'>,
+): string {
   if (isUnstartedSession(session)) return 'New session'
   return session.name?.trim() || normalizeTitle(session.title) || 'untitled'
 }

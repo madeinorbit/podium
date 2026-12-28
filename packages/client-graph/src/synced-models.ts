@@ -215,7 +215,7 @@ const schema = {
         why: 'The machine record every member reads: name, custody, logged-out harnesses, build and update (POD-6644).',
       },
       cloud: {
-        schema: 'CloudMachineWire',
+        schema: 'CloudMachineComponent',
         arrivesOn: 'replica:cloudMachines',
         joinKey: 'machineId',
         precedence: 2,
@@ -254,7 +254,7 @@ const schema = {
       cloud: {
         type: 'object',
         optional: true,
-        source: { schema: 'CloudMachineWire', arrivesOn: 'replica:cloudMachines' },
+        source: { schema: 'CloudMachineComponent', arrivesOn: 'replica:cloudMachines' },
       },
       hostsServer: { type: 'boolean', optional: true, source: machineAccess() },
       serverMoveSupported: { type: 'boolean', optional: true, source: machineAccess() },

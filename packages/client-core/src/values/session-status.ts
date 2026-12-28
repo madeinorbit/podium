@@ -647,7 +647,9 @@ export function formatCompactDuration(ms: number): string {
  *  Code", "codex"), or the cwd basename (codex seeds the title with the
  *  directory). Nothing has been asked of it yet, so surfaces label it as a new
  *  session instead of parroting the harness name. */
-export function isUnstartedSession(s: SessionView): boolean {
+export function isUnstartedSession(
+  s: Pick<SessionView, 'name' | 'title' | 'agentKind' | 'cwd'>,
+): boolean {
   if (s.name?.trim()) return false
   const title = s.title
     .replace(/^[\p{So}\p{Sk}·•\s]+/u, '')
