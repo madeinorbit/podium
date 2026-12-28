@@ -58,6 +58,7 @@ import {
   CAP_CHAT_HISTORY_PROBLEM_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
+  CAP_GIT_CREDENTIAL_V1,
 } from '@podium/protocol/daemon'
 import type { ServerMode } from '../server-mode'
 import { daemonWireSupportForMode } from './client-upgrade'
@@ -174,6 +175,9 @@ const createResolvedDaemonAcceptor = (deps: ResolvedDaemonAcceptorDeps): Handsha
       CAP_MACHINE_QUERIES_V1,
       // POD-9195: this server stores why a session's history keeps failing to come up.
       CAP_CHAT_HISTORY_PROBLEM_V1,
+      // POD-9341: this server answers a cloud sandbox's git calls, and asks a member's machine for
+      // its git login and identity.
+      CAP_GIT_CREDENTIAL_V1,
     ],
     transport: {
       endpoint: '/daemon',

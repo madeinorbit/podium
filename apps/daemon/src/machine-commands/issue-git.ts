@@ -38,6 +38,7 @@ import { cutGitOutput } from '../git/output'
 import { RepoBusyError, type RepoLockOptions, withRepoLock } from '../git/repo-lock'
 import { GIT_MAX_BUFFER_BYTES, type GitResult, type GitRunner, runGit } from '../git/run-git'
 import { githubCliStatus } from '../github-cli'
+import { sandboxGitActive } from '../sandbox-git/sandbox-git'
 import type {
   CommandCheckOutcome,
   CommandKindDefinition,
@@ -279,8 +280,9 @@ export function issueGitKinds(deps: IssueGitCommandDeps = {}): {
         return failed('git-failed', { output: 'not a branch name' })
       }
       context.progress('checking')
-      const status = await signedIn()
-      if (status.state !== 'ready') {
+      // In a cloud sandbox `gh` gets its login per call (POD-9341); a missing one is `gh`'s own word.
+      const status = sandboxGitActive() ? undefined : await signedIn()
+      if (status !== undefined && status.state !== 'ready') {
         return failed('not-signed-in', {
           output:
             status.state === 'missing'

@@ -85,7 +85,10 @@ function Page({
           views={views}
           deps={deps}
           descriptors={DESCRIPTORS}
-          settings={{ credentialDefaults: defaults as never }}
+          settings={{
+            credentialDefaults: defaults as never,
+            sandboxes: { useMachineGitLogins: false },
+          }}
           patch={patch as never}
         />
       </div>
@@ -201,7 +204,12 @@ describe('acceptance 2: adding by paste', () => {
     expect(screen.getByDisplayValue(secret)).toBeTruthy()
     fireEvent.click(flow().getByRole('button', { name: 'Add' }))
     await waitFor(() =>
-      expect(c.add.mutate).toHaveBeenCalledWith({ type, label: 'Planted', secret }),
+      expect(c.add.mutate).toHaveBeenCalledWith({
+        type,
+        label: 'Planted',
+        secret,
+        ...(type === 'git.token' ? { git: { host: 'github.com' } } : {}),
+      }),
     )
     await waitFor(() => expect(frame.closeTakeover).toHaveBeenCalled())
     expect(deps.reload).toHaveBeenCalled()
@@ -214,6 +222,31 @@ describe('acceptance 2: adding by paste', () => {
     expect(screen.getByText('FAKE…6903')).toBeTruthy()
     expect(screen.queryByDisplayValue(secret)).toBeNull()
     expect(document.body.innerHTML).not.toContain(secret)
+  })
+
+  it('a git token is added with its host, and the switch for machines’ logins is off', async () => {
+    const { deps, c } = makeDeps()
+    const patch = vi.fn()
+    render(<Page views={[]} deps={deps} patch={patch} />)
+    fireEvent.click(
+      screen.getByRole('switch', { name: 'Use the git logins of my machines in my sandboxes' }),
+    )
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith({ sandboxes: { useMachineGitLogins: true } }),
+    )
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }))
+    fireEvent.click(flow().getByRole('button', { name: 'Git token' }))
+    fireEvent.change(flow().getByLabelText('Git host'), { target: { value: 'git.example.com' } })
+    fireEvent.change(flow().getByLabelText('Git token'), { target: { value: 'FAKE-git-9341' } })
+    fireEvent.click(flow().getByRole('button', { name: 'Add' }))
+    await waitFor(() =>
+      expect(c.add.mutate).toHaveBeenCalledWith({
+        type: 'git.token',
+        label: 'Git token',
+        secret: 'FAKE-git-9341',
+        git: { host: 'git.example.com' },
+      }),
+    )
   })
 
   it('keeps the form and shows the reason when the server refuses', async () => {

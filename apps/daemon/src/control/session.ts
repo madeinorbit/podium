@@ -82,6 +82,7 @@ import {
   opencode2VersionProbe,
   opencodeVersionProbe,
 } from '../runtime/version-probe'
+import { currentSandboxGit } from '../sandbox-git/sandbox-git'
 import type { DaemonSession } from '../session/daemon-session.js'
 import { spawnSessionProcess } from '../session/harness-spawn.js'
 import {
@@ -412,8 +413,9 @@ export function sessionProcessEnv(
     // PATH here is the shim folder ALONE: a prefix the child-env recipe puts
     // ahead of the composed PATH (POD-6535). Spelling the daemon's own PATH
     // after it would replace the recovered command env's PATH with a
-    // GUI-launched daemon's bare one.
-    ...browserOpenEnv(ctx.settingsDir, ''),
+    // GUI-launched daemon's bare one. In a cloud sandbox the folder of its `gh` follows
+    // (POD-9341).
+    ...browserOpenEnv(ctx.settingsDir, currentSandboxGit()?.binFolder ?? ''),
   }
 }
 

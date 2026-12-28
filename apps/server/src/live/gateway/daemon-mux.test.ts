@@ -74,6 +74,7 @@ function fakePorts() {
     machineQueries: proxyFor('machineQueries'),
     serverMove: proxyFor('serverMove'),
     chatHistory: proxyFor('chatHistory'),
+    sandboxGit: proxyFor('sandboxGit'),
   } as unknown as DaemonFeaturePorts
   return { ports, calls }
 }

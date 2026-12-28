@@ -25,6 +25,7 @@ const PROVIDER_NAMES: Readonly<Record<string, string>> = {
   anthropic: 'Anthropic',
   openai: 'OpenAI',
   openrouter: 'OpenRouter',
+  git: 'your git host',
 }
 
 export function typeSpecOf(type: string): CredentialTypeSpec | undefined {
@@ -179,13 +180,16 @@ export function pasteHint(type: CredentialTypeId): string {
   if (type === 'anthropic.claude-token') {
     return 'Run claude setup-token in a terminal of your own and paste the token it prints. It lasts a year.'
   }
+  if (type === 'git.token') {
+    return 'Create an access token at your git host and paste it here. Give it only the repositories and rights your agents need. Git and gh in your cloud sandboxes use it; nothing else does.'
+  }
   return `Create a key in your ${providerName(type)} console and paste it here.`
 }
 
 /** "Name": masked identity, email or plan, whichever the record has. */
 export function identityText(view: CredentialView): string | undefined {
-  const { email, plan, organisation, masked } = view.identity
-  return [email, plan, organisation, masked].filter(Boolean).join(' · ') || undefined
+  const { host, email, plan, organisation, masked } = view.identity
+  return [host, email, plan, organisation, masked].filter(Boolean).join(' · ') || undefined
 }
 
 /**

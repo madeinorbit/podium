@@ -1707,6 +1707,14 @@ export async function main(
     return
   }
 
+  // GIT'S CREDENTIAL HELPER IN A CLOUD SANDBOX (POD-9341): git runs it for every login and reads its
+  // stdout, so it answers before anything here claims state, migrates a config or logs.
+  if (argv[0] === 'git-credential') {
+    const { gitCredentialMain } = await import('./git-credential-cli')
+    process.exitCode = await gitCredentialMain(argv.slice(1))
+    return
+  }
+
   // The immutable shell calls its bundled CLI once, before launching an installed
   // supervisor. This must precede state claiming, config migrations and all identity
   // initialization: payload delivery has no authority to change those records.

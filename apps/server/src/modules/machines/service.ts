@@ -149,6 +149,11 @@ function carriesVaultKey(message: ControlMessage): boolean {
   )
 }
 
+/** A git login for a cloud sandbox (POD-9341). */
+function carriesGitLogin(message: ControlMessage): boolean {
+  return message.type === 'gitCredential' && message.password !== undefined
+}
+
 /** How often a send judges again a link whose socket was replaced while it was judged. */
 const LINK_JUDGE_ATTEMPTS = 3
 const LINK_KEPT_CHANGING = 'its daemon connection kept changing while the server judged it'
@@ -169,7 +174,7 @@ function carriesRepoRoot(message: ControlMessage): boolean {
  * machine query, which the query service judges (POD-8027).
  */
 function judgedAtSend(message: ControlMessage): boolean {
-  return carriesAccessSecret(message) || carriesVaultKey(message)
+  return carriesAccessSecret(message) || carriesVaultKey(message) || carriesGitLogin(message)
 }
 
 const sendControl = (transport: DaemonControlPeer, message: ControlMessage): void => {
@@ -1440,6 +1445,14 @@ export class MachinesService extends MachineReads {
       const unsafe = this.linkUnsafe(machineId, kind)
       if (unsafe) {
         throw new RefusedSendError(`refusing to send the vault keys to ${machineId}: ${unsafe}`)
+      }
+    }
+    // A GIT LOGIN GOES ONLY WHERE A LOGIN FILE MAY (POD-9341): never queued, never on a plain or
+    // unclassified link.
+    if (carriesGitLogin(msg)) {
+      const unsafe = this.loginKindUnsafe(machineId, kind)
+      if (unsafe) {
+        throw new RefusedSendError(`refusing to send a git login to ${machineId}: ${unsafe}`)
       }
     }
     // Keep target and origin together: aggregate task timings cannot distinguish

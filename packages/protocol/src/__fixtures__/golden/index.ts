@@ -18,6 +18,7 @@ import featureState from './feature-state.json' with { type: 'json' }
 import feed from './feed.json' with { type: 'json' }
 import files from './files.json' with { type: 'json' }
 import fleetLogs from './fleet-logs.json' with { type: 'json' }
+import gitCredential from './git-credential.json' with { type: 'json' }
 import gitWatch from './git-watch.json' with { type: 'json' }
 import github from './github.json' with { type: 'json' }
 import handoff from './handoff.json' with { type: 'json' }
@@ -82,6 +83,7 @@ export const GOLDEN: Record<string, unknown> = {
   feed: feed,
   files: files,
   'fleet-logs': fleetLogs,
+  'git-credential': gitCredential,
   'git-watch': gitWatch,
   github: github,
   handoff: handoff,

@@ -84,6 +84,9 @@ export const OFFLINE_FRAME_RULES: Readonly<Record<ControlMessage['type'], Offlin
   machineUploadToken: 'refuse',
   chatHistoryList: 'refuse',
   chatHistoryResultSaved: 'refuse',
+  // Git's answers for a cloud sandbox (POD-9341): the daemon asks again after its reconnect.
+  gitCredential: 'refuse',
+  gitIdentity: 'refuse',
   // Machine commands live in the database; the daemon's next mark sends what is missing.
   machineCommand: 'refuse',
   machineCommandCancel: 'refuse',

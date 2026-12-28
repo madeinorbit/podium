@@ -56,3 +56,40 @@ export function repoNameFromOrigin(originUrl: string | undefined): string | null
       .pop() ?? null
   )
 }
+
+/** Hosts that answer ssh under a name of their own; https lives at the plain one. */
+const SSH_ONLY_HOSTS: Readonly<Record<string, string>> = {
+  'ssh.github.com': 'github.com',
+  'altssh.gitlab.com': 'gitlab.com',
+  'altssh.bitbucket.org': 'bitbucket.org',
+}
+
+/**
+ * The https address of a git remote (POD-9341): what a machine without an ssh key clones from.
+ * `git@host:owner/name.git`, `ssh://git@host[:port]/owner/name.git` and `git://host/…` become
+ * `https://host/owner/name.git`; an ssh port is not an https port, so it goes. An http(s) address
+ * keeps its host and port, loses any user part and becomes https. `undefined` for an address with
+ * no network host (a path, a `file:` address): there is no https form.
+ */
+export function httpsOriginUrl(raw: string): string | undefined {
+  const text = raw.trim()
+  const address = (host: string, path: string): string | undefined => {
+    const clean = path.replace(/^\/+/, '')
+    if (host === '' || clean === '') return undefined
+    const lower = host.toLowerCase()
+    return `https://${SSH_ONLY_HOSTS[lower] ?? lower}/${clean}`
+  }
+  const full = text.match(/^([a-z][a-z0-9+.-]*):\/\/(?:[^/@]*@)?([^/:?#]+)(:\d+)?(\/[^?#]*)?$/i)
+  if (full) {
+    const scheme = (full[1] ?? '').toLowerCase()
+    const host = full[2] ?? ''
+    const path = full[4] ?? ''
+    if (scheme === 'https') return address(`${host}${full[3] ?? ''}`, path)
+    if (['http', 'ssh', 'git', 'git+ssh', 'ssh+git'].includes(scheme)) return address(host, path)
+    return undefined
+  }
+  if (text.includes('://')) return undefined
+  // scp-like `[user@]host:path`. A one-letter host is a Windows drive.
+  const scp = text.match(/^(?:[^@/:\s]+@)?([A-Za-z0-9][A-Za-z0-9.-]+):(?!\\)(.+)$/)
+  return scp ? address(scp[1] ?? '', scp[2] ?? '') : undefined
+}

@@ -68,6 +68,7 @@ import {
 } from './desktop'
 import { GitReadOp } from './discovery'
 import { canonicalAssetType, DirListAnswer, FileReadAnswer } from './files'
+import { GitCredentialAsk, GitCredentialExportAnswer, GitIdentityAnswer } from './git-credential'
 import { GitProbeTargetWire } from './git-probe'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
@@ -346,6 +347,25 @@ export const MACHINE_QUERY_KINDS = {
     timeoutMs: 15_000,
     askedBy: ['server'],
     secret: true,
+  }),
+  /** A member's own git login on this machine, for their cloud sandbox (POD-9341). Asked only by
+   *  the server, only of a machine in the member's custody, only when they allowed it. */
+  gitCredentialExport: machineQueryKind({
+    kind: 'git.credential.export',
+    request: GitCredentialAsk,
+    answer: GitCredentialExportAnswer,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  /** This machine's global git identity, for the commits of its member's cloud sandboxes. */
+  gitIdentity: machineQueryKind({
+    kind: 'git.identity',
+    request: z.object({}),
+    answer: GitIdentityAnswer,
+    maxAnswerBytes: 4 * 1024,
+    timeoutMs: 5_000,
+    askedBy: ['server'],
   }),
   codexComplete: machineQueryKind({
     kind: 'codex.complete',

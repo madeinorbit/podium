@@ -19,6 +19,8 @@ import './files'
 import { machineSettingsHandlers } from './machine-settings'
 import { serverEndpointHandlers } from './server-endpoint'
 import { sessionHandlers } from './session'
+// A member's own git login and identity, for their cloud sandboxes (POD-9341).
+import '../sandbox-git/donor'
 import { topicHandlers } from './topics'
 
 /**
@@ -53,6 +55,9 @@ export const CONTROL_HANDLERS: ControlHandlers = {
   machineUploadToken: (ctx, msg) => ctx.chatHistoryCalls?.answer(msg),
   chatHistoryList: (ctx, msg) => ctx.chatHistoryCalls?.answer(msg),
   chatHistoryResultSaved: (ctx, msg) => ctx.chatHistoryCalls?.answer(msg),
+  // Git in a cloud sandbox (POD-9341): a login goes to the one git that asked.
+  gitCredential: (ctx, msg) => ctx.sandboxGitCalls?.answer(msg),
+  gitIdentity: (ctx, msg) => ctx.sandboxGitCalls?.answer(msg),
   updateGrant: (ctx, msg) => {
     void ctx.applyUpdateGrant(msg)
   },

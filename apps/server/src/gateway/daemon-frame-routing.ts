@@ -36,6 +36,7 @@ export const DAEMON_PORT_IDS = [
   'machineQueries',
   'serverMove',
   'chatHistory',
+  'sandboxGit',
 ] as const
 export type DaemonPortId = (typeof DAEMON_PORT_IDS)[number]
 
@@ -122,6 +123,9 @@ export const DAEMON_FRAME_PORTS = {
   machineUploadTokenRequest: ['chatHistory'],
   chatHistoryListRequest: ['chatHistory'],
   chatHistoryResult: ['chatHistory'],
+  // ---- git in a cloud sandbox (POD-9341): server calls, by the transport's machine ----
+  gitCredentialRequest: ['sandboxGit'],
+  gitIdentityRequest: ['sandboxGit'],
 } as const satisfies Record<DaemonMessage['type'], readonly [DaemonPortId, ...DaemonPortId[]]>
 
 /** The session-owned subset, as a type — the sessions port's frame argument. */
@@ -195,6 +199,10 @@ export const MACHINE_SCOPE_CARRIER = {
   machineUploadTokenRequest: 'principal',
   chatHistoryListRequest: 'principal',
   chatHistoryResult: 'principal',
+  // A git login for the member of the AUTHENTICATED machine, and their identity (POD-9341): the
+  // frame has no field that names a machine or a person.
+  gitCredentialRequest: 'principal',
+  gitIdentityRequest: 'principal',
 } as const satisfies Partial<Record<DaemonMessage['type'], 'principal' | 'request-correlated'>>
 
 export type MachineAdjacentFrameType = keyof typeof MACHINE_SCOPE_CARRIER

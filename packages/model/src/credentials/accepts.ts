@@ -81,6 +81,12 @@ export const INFERENCE_ROUTES: Readonly<Partial<Record<CredentialTypeId, Inferen
   'openai.chatgpt-plan': { kind: 'http', api: 'openai-responses' },
 }
 
+/** What git in a cloud sandbox takes from the vault (POD-9341), as the matching check reads it. */
+export const SANDBOX_GIT_CONSUMER: AcceptsConsumer = {
+  kind: 'sandbox-git',
+  accepts: [{ type: 'git.token' }],
+}
+
 /** One consumer's declarations as the matching check reads them. `type` is a
  *  plain string so a declaration of an id outside the registry can be found. */
 export interface AcceptsConsumer {
