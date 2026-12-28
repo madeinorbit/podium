@@ -590,13 +590,19 @@ export class MachinesService extends MachineReads {
   private readonly linkStartedListeners = new Set<(machineId: MachineId) => void>()
   /**
    * THE SESSIONS-HELD REQUEST OPEN ON EACH MACHINE'S CONNECTION (POD-7684): its id, the
-   * connection it went out on, and the sessions a start or a reattach was sent to after it (the
-   * daemon could not have listed those). State of the connection, not of the list: it ends with
-   * the pass that applies the answer, or with the connection.
+   * connection it went out on, the sessions a start or a reattach was sent to after it (the
+   * daemon could not have listed those), and the sessions whose end was reported since (the
+   * daemon may have listed those before they ended, POD-9287). State of the connection, not of
+   * the list: it ends with the pass that applies the answer, or with the connection.
    */
   private readonly heldRequests = new Map<
     string,
-    { requestId: string; transport: DaemonControlPeer; sentAfter: Set<SessionId> }
+    {
+      requestId: string
+      transport: DaemonControlPeer
+      sentAfter: Set<SessionId>
+      endedAfter: Set<SessionId>
+    }
   >()
   /** The negotiated capability set of each live daemon socket — see
    *  {@link MachineService.daemonSupports}. Keyed and cleared exactly like
@@ -1092,7 +1098,12 @@ export class MachinesService extends MachineReads {
     const transport = this.daemons.get(machineId)
     if (!transport || !this.daemonSupports(machineId, CAP_MACHINE_SESSIONS_HELD_V1)) return
     const requestId = randomUUID()
-    this.heldRequests.set(machineId, { requestId, transport, sentAfter: new Set() })
+    this.heldRequests.set(machineId, {
+      requestId,
+      transport,
+      sentAfter: new Set(),
+      endedAfter: new Set(),
+    })
     void this.toMachine(machineId, { type: 'machineSessionsHeldRequest', requestId }).catch(
       (err: unknown) => {
         log.warn('the request for the sessions a machine holds was not sent', { machineId, err })
@@ -1104,14 +1115,22 @@ export class MachinesService extends MachineReads {
 
   /**
    * The request this answer names, if it is the one open on the machine's current connection:
-   * the sessions a start or a reattach was sent to since, a set that keeps growing until
-   * {@link endSessionsHeldRequest}.
+   * the sessions a start or a reattach was sent to since, and those that ended since, sets that
+   * keep growing until {@link endSessionsHeldRequest}.
    */
-  sessionsHeldRequest(machineId: MachineId, requestId: string): ReadonlySet<SessionId> | undefined {
+  sessionsHeldRequest(
+    machineId: MachineId,
+    requestId: string,
+  ): { sentAfter: ReadonlySet<SessionId>; endedAfter: ReadonlySet<SessionId> } | undefined {
     const open = this.heldRequests.get(machineId)
     if (!open || open.requestId !== requestId) return undefined
     if (this.daemons.get(machineId) !== open.transport) return undefined
-    return open.sentAfter
+    return open
+  }
+
+  /** The machine reported this session's end: a list it sent before says nothing about it. */
+  sessionEndReported(machineId: MachineId, sessionId: SessionId): void {
+    this.heldRequests.get(machineId)?.endedAfter.add(sessionId)
   }
 
   /** The answer to this request has been applied. */

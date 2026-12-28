@@ -124,6 +124,10 @@ export interface SessionDaemonLifecyclePorts {
    * nothing to the machine (`SessionKill.retiredByMachine`).
    */
   retiredByMachine?(sessionId: SessionId): Promise<void>
+  /** A `session.run` of the session is open and its machine has not reported it started. */
+  runNotStarted?(sessionId: SessionId): Promise<boolean>
+  /** An end the machine reported is applied: a list of held sessions it sent before is older. */
+  endReported?(machineId: MachineId, sessionId: SessionId): void
   /**
    * A session's end was applied (POD-7674): after the commit, a closed issue whose worktree holds
    * `cwd` gets its free command when nothing uses the worktree any more.
@@ -275,22 +279,23 @@ export class SessionDaemonLifecycle {
     turnHadEnded?: boolean,
   ): Promise<ReportAfterCommit | undefined> {
     const before = this.sessions.get(msg.sessionId)
-    const lease = await this.store.observationCheckpoints.get(msg.sessionId)
+    // A LEASE FENCES ONLY WHERE THE SERVER MINTS ONE (POD-9287): for a harness whose turns it
+    // orders (`SessionObserverIdentity.fence`). A shell, or an agent without an observation
+    // provider, never has a lease, yet a restarted daemon runs it under a generation too and
+    // names it here. Only this side knows that the number answers to nothing, so it is dropped.
+    const fenced = !before || harnessObservationProvider(before.agentKind) !== undefined
+    const lease = fenced ? await this.store.observationCheckpoints.get(msg.sessionId) : null
     // A replacement reuses the Podium session id but owns a newer runtime
     // generation. Reject any exit not authored by the currently fenced
     // process, including one repeated after the replacement has bound live.
     // A stated generation with no lease fails closed: the runtime cannot
     // legitimately spawn until terminal proof has minted that lease.
+    const generation = fenced ? msg.observerGeneration : undefined
+    if (generation !== undefined && generation !== lease?.observationGeneration) return undefined
+    // Without a fence: preserve the pre-bind duplicate guard; an already-exited row is inert
+    // either way.
     if (
-      msg.observerGeneration !== undefined &&
-      (!lease || msg.observerGeneration !== lease.observationGeneration)
-    ) {
-      return undefined
-    }
-    // Older terminal/daemon frames have no generation. Preserve their
-    // pre-bind duplicate guard; an already-exited row is inert either way.
-    if (
-      (msg.observerGeneration === undefined && this.unfencedExitsAwaitingBind.has(msg.sessionId)) ||
+      (generation === undefined && this.unfencedExitsAwaitingBind.has(msg.sessionId)) ||
       before?.status === 'exited'
     ) {
       return undefined
@@ -305,13 +310,17 @@ export class SessionDaemonLifecycle {
     // LIVE effects — stopping output, the `agentExit` frame, the unread re-arm —
     // still happen where the durable write happens, which is the point at which
     // the death is a fact.
-    if (s) await this.write(s, (draft) => s.onExit(msg.code, draft))
-    return async () => await this.afterAgentExit(msg, s, turnHadEnded)
+    if (s) {
+      this.ports.endReported?.(s.machineId, s.sessionId)
+      await this.write(s, (draft) => s.onExit(msg.code, draft))
+    }
+    return async () => await this.afterAgentExit(msg, s, generation !== undefined, turnHadEnded)
   }
 
   private async afterAgentExit(
     msg: Extract<SessionsDaemonFrame, { type: 'agentExit' }>,
     s: Session | undefined,
+    fenced: boolean,
     turnHadEnded: boolean | undefined,
   ): Promise<void> {
     this.broadcastSessions()
@@ -328,9 +337,7 @@ export class SessionDaemonLifecycle {
       // wake reaction is synchronous through workspace ensure and mutates
       // this same Session to `starting`; doing it first suppresses this
       // event and loses lock release and parent wake.
-      if (msg.observerGeneration === undefined) {
-        this.unfencedExitsAwaitingBind.add(msg.sessionId)
-      }
+      if (!fenced) this.unfencedExitsAwaitingBind.add(msg.sessionId)
       await this.emitSessionExited(msg.sessionId, msg.code, s.spawnedBy, turnHadEnded)
       // A send can be durably admitted in the narrow interval between the
       // child dying and this exit reaching the server. It was accepted while
@@ -346,11 +353,13 @@ export class SessionDaemonLifecycle {
    * or from an entry of the list a daemon sends after a connect that says the session runs
    * (POD-7684), through this one function. `fromList`: the entry restates a bind, so a session
    * already live with the same facts writes nothing, and a parked row the daemon runs becomes live.
+   * `ended`: the session's end was reported after the list was sent. It is read in the row's write,
+   * which the end's own write cannot cross, so an entry never makes an ended row live (POD-9287).
    */
   async applyBind(
     machineId: MachineId,
     msg: Extract<SessionsDaemonFrame, { type: 'bind' }>,
-    opts: { fromList?: boolean } = {},
+    opts: { fromList?: boolean; ended?: () => boolean } = {},
   ): Promise<void> {
     // FIRST, BEFORE ANY AWAIT (H1, POD-4912): whether this session's output
     // carries pictures. The host's reset picture follows the bind on the
@@ -435,6 +444,7 @@ export class SessionDaemonLifecycle {
         // above remain transient; their measured report survives residency
         // changes for publication, and durable fields install from the draft.
         await this.write(s, (draft) => {
+          if (opts.ended?.()) return
           if (msg.driverId) draft.selectedDriverId = msg.driverId
           // The measured binding, durably (POD-6160 D2g): what the revive of
           // a parked-but-alive row decides on once `driverId` is gone. Like
@@ -454,6 +464,7 @@ export class SessionDaemonLifecycle {
           s.markLive(msg.cmd, msg.geometry, draft)
         })
       }
+      if (opts.ended?.()) return
       // A list entry for a session that was live already is no news to auto-continue.
       if (!opts.fromList || statusBeforeBind !== 'live') {
         await this.autoContinue.onSessionLive(s.sessionId)
@@ -567,6 +578,24 @@ export class SessionDaemonLifecycle {
     const s = this.sessions.get(sessionId)
     // Another machine's report says nothing about this row.
     if (!s || s.machineId !== machineId) return undefined
+    // THE END OF THE PROCESS BEFORE A NEW START (POD-9287). The row is `starting` from the
+    // hand-over of its run, and a machine reports in order: an end that arrives before the run's
+    // own "started" was stored before it, so it is about the process that run replaces. A failed
+    // start is the end of a start, never of a process before it.
+    if (
+      s.status === 'starting' &&
+      report.end.kind !== 'start-failed' &&
+      (await this.ports.runNotStarted?.(sessionId))
+    ) {
+      log.info('the end of an earlier process of a session that starts again is not applied', {
+        sessionId,
+        machineId,
+        end: report.end.kind,
+      })
+      return undefined
+    }
+    // An exit says so once its fence let it through (`writeAgentExit`).
+    if (report.end.kind !== 'exited') this.ports.endReported?.(machineId, sessionId)
     const after = await this.writeSessionEnd(sessionId, report)
     // A session in a closed issue's worktree ended (POD-7674): after the commit, the worktree's
     // free command is stored when nothing uses it any more. Every end kind counts.
