@@ -461,6 +461,11 @@ async function world() {
           {},
         ),
     )
+  const moved = async (sessionId: SessionId) =>
+    await sessions(
+      async (scope) =>
+        await store.sessions.updateColumns(scope, sessionId, { machineId: laptop }, {}),
+    )
   const close = async (issueId: IssueId) =>
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, issueId, {
       stage: 'done',
@@ -508,7 +513,7 @@ async function world() {
   }
   return {
     ...{ root, store, registry, cloud, clock, chats, ran, alice, laptop, bare },
-    ...{ client, settle, step, end, judge, start, park, close, say, issue, box, task, daemonOf },
+    ...{ client, settle, step, end, judge, start, park, moved, close, say, issue, box, task, daemonOf },
   }
 }
 
@@ -689,6 +694,23 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(saved)
   expect(readFileSync(join(w.daemonOf(machineId).stateDir, talk), 'utf8')).toContain('hello')
   expect(await continuedChat(w.store, sessionId)).toBeNull()
+}, 60_000)
+
+it('is deleted at once when its last task and agent moved away', async () => {
+  const w = await world()
+  const { issueId, sessionId, machineId } = await w.task()
+  // Where a move leaves the rows.
+  const row = await w.issue(issueId)
+  await w.registry.issues.crud.update(w.registry.issues.reports.store.serverWriter, issueId, {
+    machineId: w.laptop,
+  })
+  await w.moved(sessionId)
+  expect((await w.issue(issueId)).machineId).toBe(w.laptop)
+  expect(row.machineId).toBe(machineId)
+  await w.judge(machineId)
+  await w.settle()
+  expect((await w.box(machineId)).powerObserved).toBe('deleted')
+  expect(w.ran).toContain('cloud.prepareSleep')
 }, 60_000)
 
 it("a member's sandboxes and saves go with the member", async () => {

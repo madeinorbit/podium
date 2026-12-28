@@ -64,7 +64,10 @@ export async function useOf(store: SessionStore, machineId: MachineId): Promise<
   return {
     tasks: placed.filter((issue) => !issue.archived && !isIssueClosed(issue)),
     sessions: sessions.filter((session) => keeps(session, closed)),
-    empty: placed.length === 0 && sessions.length === 0,
+    // A terminal that ended has nothing to come back to.
+    empty:
+      placed.length === 0 &&
+      sessions.every((session) => session.agentKind === 'shell' && session.status === 'exited'),
   }
 }
 
