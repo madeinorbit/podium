@@ -555,7 +555,7 @@ describe('dir.browse access', () => {
     const capabilityRejection = vi.fn(async () => rejection)
     const link = {}
     const service = new MachineQueryService({
-      store: {} as never,
+      store: { cloudMachines: { get: async () => undefined } } as never,
       link: () => link,
       linkSupports: () => true,
       send: (_machineId, message) => {

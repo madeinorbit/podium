@@ -16,6 +16,7 @@
 import { CLOUD_MACHINE_CONTRACTS } from '@podium/commands'
 import type { MachineId, UserId } from '@podium/model'
 import { asMachineId, asUserId } from '@podium/model'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   CloudOperation,
@@ -42,7 +43,7 @@ import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
 import { CLOUD_MACHINE_UNKNOWN } from './machines'
 import { MACHINE_LOST } from './observe'
-import { idleSleepDue, wakeForRead } from './power'
+import { idleSleepDue } from './power'
 
 const AT = '2026-12-14T10:00:00.000Z'
 const NOW = Date.parse(AT)
@@ -432,7 +433,13 @@ describe('sleep and wake on use', () => {
     const { store, w, machineId, cloud, use, idle, row, observe } = await guest()
     await idle()
     await observe('asleep')
-    await Promise.all([use('ses_a'), use('ses_b'), wakeForRead(store, machineId)])
+    await Promise.all([
+      use('ses_a'),
+      use('ses_b'),
+      expect(
+        w.registry.live.machineQueries.ask(MACHINE_QUERY_KINDS.dirBrowse, machineId, {}),
+      ).rejects.toMatchObject({ reason: 'busy' }),
+    ])
     expect(await row()).toMatchObject({ generation: 3, powerDesired: 'awake' })
     const request = vi
       .spyOn(cloud.provider, 'requestOperation')

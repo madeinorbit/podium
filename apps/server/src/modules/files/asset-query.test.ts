@@ -29,6 +29,7 @@ function harness(options: { linked?: boolean } = {}) {
   const sent: MachineQueryMessage[] = []
   const link = {}
   const store = {
+    cloudMachines: { get: async () => undefined },
     sessions: { loadSession: vi.fn(async () => facts.row) },
     repos: { listRepoPaths: vi.fn(async () => facts.roots) },
     chatItems: { newest: vi.fn(async () => ({ head: 0, items: [] })) },

@@ -23,6 +23,7 @@ function harness() {
   }
   const sent: MachineQueryMessage[] = []
   const link = {}
+  const cloudMachine = vi.fn(async () => undefined)
   const loadSession = vi.fn(async () => facts.row)
   const listRepoPaths = vi.fn(async () => facts.roots)
   const newest = vi.fn(async (_sessionId: unknown, limit: number) => ({
@@ -33,6 +34,7 @@ function harness() {
   }))
   const service = new MachineQueryService({
     store: {
+      cloudMachines: { get: cloudMachine },
       sessions: { loadSession },
       repos: { listRepoPaths },
       chatItems: { newest },
@@ -77,6 +79,7 @@ function harness() {
     ask,
     answer,
     loadSession,
+    cloudMachine,
     listRepoPaths,
     newest,
   }
@@ -158,6 +161,7 @@ describe('file query access and server fields', () => {
       message: 'checkout not found',
     })
     expect(f.listRepoPaths).not.toHaveBeenCalled()
+    expect(f.cloudMachine).not.toHaveBeenCalled()
     f.facts.use = true
     await expect(
       f.ask({ root: '/unknown', path: '/unknown/a', repoRoot: '/' }),
