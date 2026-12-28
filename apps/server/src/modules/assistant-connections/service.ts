@@ -9,7 +9,7 @@
  * Connecting files no issue and needs no repository.
  *
  * `allTasks` IS WHAT THE PERSON WAS ASKED. True only when the consent said that the assistant
- * sees and steers their tasks, or when they said so in Settings. Otherwise the connection
+ * sees and steers their tasks and they allowed it, or when they said so in Settings. Otherwise the connection
  * reaches the tasks it started.
  *
  * A PAUSE is the member's switch in Settings (`pausedAt`). Paused,
@@ -152,9 +152,9 @@ export class AssistantConnectionService {
    * The member allowed this client: their live connection of it, made when there is none.
    *
    * The read that decides and the row are ONE write transaction of the workspace, so two
-   * consents at once, in any two processes, end with one connection. A paused connection stays
-   * paused and keeps its reach: signing in again changes neither. Its name changes only when the
-   * consent gives one.
+   * consents at once, in any two processes, end with one connection. A connection that is live
+   * already keeps its reach and its name, unless this consent gives them; a paused one stays
+   * paused.
    */
   async connect(
     member: UserId,
@@ -163,7 +163,10 @@ export class AssistantConnectionService {
       readonly clientName: string
       /** What the person called it on the consent page. Absent: they changed nothing there. */
       readonly name?: string
-      /** The consent said it sees and steers the member's tasks. Absent: only those it starts. */
+      /**
+       * What the person chose on the consent page: all their tasks, or only those it starts.
+       * Absent, nobody was asked: a new connection gets only those, a live one keeps what it has.
+       */
       readonly allTasks?: boolean
     },
   ): Promise<ConnectOutcome> {
@@ -179,10 +182,14 @@ export class AssistantConnectionService {
       }
       const live = await this.rows.liveOfClient(member, client.clientId)
       if (live) {
+        const { name, allTasks } = client
         const connection =
-          client.name === undefined
+          name === undefined && allTasks === undefined
             ? live
-            : await this.updatePolicy(member, live.id, { name: client.name })
+            : await this.updatePolicy(member, live.id, {
+                ...(name === undefined ? {} : { name }),
+                ...(allTasks === undefined ? {} : { allTasks }),
+              })
         return { ok: true, connection, created: false }
       }
       const clientName = displayName(client.clientName, client.clientId)
@@ -219,6 +226,11 @@ export class AssistantConnectionService {
       row.memberId === input.member &&
       row.clientId === input.clientId
     )
+  }
+
+  /** The member's live connection of this client. Read now; it writes nothing. */
+  async liveOf(member: UserId, clientId: string): Promise<AssistantConnectionRecord | undefined> {
+    return await this.rows.liveOfClient(member, clientId)
   }
 
   /** The member's live connections, newest first. */

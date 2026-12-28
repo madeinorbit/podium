@@ -483,8 +483,14 @@ describe('nothing else', () => {
     await h.o.call.issues.reparent({ id: own.id, parentId: outside[0]?.id ?? null })
     expect((await h.run(h.as(principal), 'get', { id: own.id })).id).toBe(own.id)
 
-    // Signing in again, also under the wider question, is not the switch; Settings is.
-    expect((await h.connect(h.admin, { ...NARROW, allTasks: true })).allTasks).toBe(false)
+    // Signing in again widens nothing; the person's choice does, in Settings or at the consent.
+    expect((await h.connect(h.admin, NARROW)).allTasks).toBe(false)
+    expect((await h.connect(h.admin, { ...NARROW, allTasks: true })).allTasks).toBe(true)
+    expect((await h.connect(h.admin, NARROW)).allTasks).toBe(true)
+    expect(await h.connect(h.admin, { ...NARROW, allTasks: false })).toMatchObject({
+      id: narrow.id,
+      allTasks: false,
+    })
     await h.connections.updatePolicy(h.admin, narrow.id, { allTasks: true })
     const wide = await h.principalOf(narrow.id)
     for (const { id } of outside) expect((await h.run(h.as(wide), 'get', { id })).id).toBe(id)
