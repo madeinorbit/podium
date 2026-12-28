@@ -2,7 +2,7 @@ import { relativeTime } from '@podium/client-core/focus'
 import { here } from '@podium/client-graph/lookup'
 import { asIssueId, type IssueId } from '@podium/model/browser'
 import { submitNow } from '@podium/protocol'
-import { Plus } from 'lucide-react'
+import { Pencil, Plus } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { useContext, useState } from 'react'
 import { Button } from '@/components/ui/button'
@@ -100,30 +100,35 @@ const SandboxRow = observer(function SandboxRow({
         <span className="settings-micro block @min-[690px]:hidden">Size</span>
         {sizeLabel[cloud.size]}
       </td>
-      <td className="[overflow-wrap:anywhere]">
+      <td className="[overflow-wrap:anywhere] @min-[690px]:min-w-20">
         <span className="settings-micro block @min-[690px]:hidden">Provider</span>
         {provider ?? cloud.provider ?? 'Automatic'}
       </td>
       <td>
         <span className="settings-micro block @min-[690px]:hidden">Last used</span>
         {used ? (
-          <time dateTime={used} title={new Date(used).toLocaleString()}>
+          <time
+            className="whitespace-nowrap"
+            dateTime={used}
+            title={new Date(used).toLocaleString()}
+          >
             {relativeTime(used, now)}
           </time>
         ) : (
           '—'
         )}
       </td>
-      <td className="@min-[690px]:pr-4">
+      <td className="whitespace-nowrap @min-[690px]:pr-4">
         <span className="settings-micro block @min-[690px]:hidden">Sleep after</span>
         {canSetSleepAfter ? (
           <button
             type="button"
-            className="text-left text-text-strong hover:underline"
+            className="inline-flex items-center gap-1 text-left text-text-strong hover:underline"
             aria-label={`Sleep time for ${name}, ${sleepLabel(cloud.sleepAfterMinutes)}`}
             onClick={() => openTakeover({ title: name, content: <SleepTime box={box} /> })}
           >
             {sleepLabel(cloud.sleepAfterMinutes)}
+            <Pencil size={11} className="text-text-faint" aria-hidden="true" />
           </button>
         ) : (
           sleepLabel(cloud.sleepAfterMinutes)
@@ -171,9 +176,7 @@ export const CloudSandboxes = observer(function CloudSandboxes({
           >
             <thead className="settings-micro hidden @min-[690px]:table-header-group [&_th]:py-2 [&_th]:pl-3 [&_th]:font-medium">
               <tr>
-                <th scope="col" className="w-full">
-                  Task
-                </th>
+                <th scope="col">Task</th>
                 <th scope="col">State</th>
                 <th scope="col">Size</th>
                 <th scope="col">Provider</th>
