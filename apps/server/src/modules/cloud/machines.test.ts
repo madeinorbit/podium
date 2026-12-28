@@ -16,7 +16,7 @@
 import { CLOUD_MACHINE_CONTRACTS } from '@podium/commands'
 import type { MachineId, UserId } from '@podium/model'
 import { asMachineId, asUserId } from '@podium/model'
-import { MACHINE_QUERY_KINDS } from '@podium/protocol/daemon'
+import { MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type {
   CloudOperation,
