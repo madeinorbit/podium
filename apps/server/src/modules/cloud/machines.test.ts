@@ -89,7 +89,12 @@ function fakeControlPlane() {
   }
   const provider: CloudRuntimeProvider = {
     configured: true,
-    capabilities: async () => ({ enabled: true, sizes: ['small', 'medium'] }),
+    capabilities: async () => ({
+      enabled: true,
+      sizes: ['small', 'medium'],
+      providers: [],
+      image: { harnesses: [] },
+    }),
     createMachine: async (request, key) => {
       calls.push(`create ${request.tenantId} ${key}`)
       const runtime: CloudRuntime = {
@@ -98,6 +103,8 @@ function fakeControlPlane() {
         ownerId: request.ownerId,
         podiumMachineId: request.podiumMachineId,
         size: request.size,
+        provider: request.provider ?? 'cloudkin',
+        imageVersion: null,
         state: 'provisioning',
         failure: null,
         operation: null,

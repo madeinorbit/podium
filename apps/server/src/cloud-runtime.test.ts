@@ -21,6 +21,9 @@ const machineRequest = {
   podiumMachineId: 'machine_1',
   size: 'small',
   displayName: 'Demo',
+  purpose: 'sandbox',
+  provider: 'cloudkin',
+  labels: { issue: 'POD-12' },
 } as const
 
 const operation = {
@@ -171,7 +174,12 @@ describe('cloud runtime provider env wiring', () => {
     const provider = createCloudRuntimeProviderFromEnv({})
 
     expect(provider.configured).toBe(false)
-    await expect(provider.capabilities()).resolves.toEqual({ enabled: false, sizes: [] })
+    await expect(provider.capabilities()).resolves.toEqual({
+      enabled: false,
+      sizes: [],
+      providers: [],
+      image: { harnesses: [] },
+    })
   })
 
   it('builds a hosted provider from PODIUM_CLOUD_PROVIDER=hosted', async () => {
