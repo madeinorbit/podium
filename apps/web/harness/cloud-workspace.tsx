@@ -3,7 +3,8 @@
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { buildDemoEntityRecords, DEMO_PRINCIPAL, DEMO_TRANSCRIPTS } from '@podium/client-core/demo'
-import { useUi } from '@podium/client-core/react'
+import { useRequestClient, useUi } from '@podium/client-core/react'
+import { liveFixture } from '@podium/client-graph/live-fixture'
 import { asMachineId, asSessionId, machineAccessRowId } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -12,6 +13,7 @@ import { DensityProvider } from '@/app/density'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import { ToolbarSlotProvider } from '@/app/ToolbarSlot'
 import { ThemeProvider } from '@/app/theme'
+import type { Trpc } from '@/app/trpc'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import { NewIssueDialog } from '@/features/issues/NewIssueDialog'
 import { PoolIssuePage } from '@/features/issues/pool-issue-page'
@@ -34,6 +36,7 @@ const sessionId = asSessionId('demo-perf')
 const boxId = asMachineId('cloud-invoices')
 const asleep = scene === 'sleeping' || scene === 'composer'
 const failed = scene === 'failed'
+const login = scene === 'sign-in'
 const noop = () => {}
 
 // Same offline fixture transport as demo-mode.test.tsx. Do not start a socket.
@@ -75,7 +78,7 @@ function seed() {
     purpose: 'sandbox',
     madeForIssueId: taskId,
     powerDesired: asleep ? 'asleep' : 'awake',
-    powerObserved: asleep ? 'asleep' : failed ? 'failed' : 'provisioning',
+    powerObserved: asleep ? 'asleep' : failed ? 'failed' : login ? 'awake' : 'provisioning',
     failureCode: failed ? 'limit' : null,
     failureReason: null,
     createdAt,
@@ -105,6 +108,7 @@ function seed() {
     status: asleep ? 'hibernated' : failed ? 'exited' : 'starting',
     desired: asleep ? 'hibernated' : 'running',
     spawnFailure: failed ? 'No sandbox is free right now.' : undefined,
+    startWait: login ? 'sign-in' : undefined,
     resumable: asleep,
     transcriptAvailable: true,
     createdAt,
@@ -132,12 +136,26 @@ function seed() {
 function Workspace() {
   const pool = useWorklistPool()
   const ui = useUi()
+  const api = useRequestClient<Trpc>()
   const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!pool) return
+    if (login) {
+      liveFixture(pool).online(boxId, true)
+      Object.assign(api, {
+        credentials: {
+          login: {
+            mutate: async ({ machineId, harness }: { machineId: string; harness: string }) => {
+              document.documentElement.dataset.login = [harness, machineId].join('/')
+              return { sessionId }
+            },
+          },
+        },
+      })
+    }
     ui.setPanelMode(sessionId, 'chat')
     setReady(true)
-  }, [pool, ui])
+  }, [pool, ui, api])
   if (!pool || !ready) return null
   const showList = scene === 'list' || scene === 'dialog' || (!phone && scene !== 'composer')
   const showTask = (!phone || !showList) && scene !== 'composer'

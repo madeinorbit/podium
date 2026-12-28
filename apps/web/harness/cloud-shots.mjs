@@ -34,6 +34,7 @@ const server = Bun.serve({
   port: 0,
   fetch(request) {
     const file = assets.get(new URL(request.url).pathname)
+    if (new URL(request.url).pathname === '/favicon.ico') return new Response(null, { status: 204 })
     if (!file) return new Response(null, { status: 404 })
     return new Response(file.type === 'chunk' ? file.code : file.source, {
       headers: { 'Content-Type': Bun.file(file.fileName).type },
@@ -177,7 +178,15 @@ async function workspaceShots(url) {
         })
         console.log('Captured', width, theme, file)
       }
-      for (const scene of ['starting', 'failed', 'sleeping', 'composer', 'list', 'dialog']) {
+      for (const scene of [
+        'starting',
+        'failed',
+        'sleeping',
+        'composer',
+        'list',
+        'dialog',
+        'sign-in',
+      ]) {
         try {
           await page.goto(url + '?demo=1&scene=' + scene + '&theme=' + theme)
           await page
@@ -194,7 +203,15 @@ async function workspaceShots(url) {
             await machine.click()
             await page.getByRole('menuitem', { name: /^Cloud/ }).click()
             await expect(machine).toHaveText('Cloud')
+            await expect(
+              dialog.getByRole('button', { name: 'Create', exact: true }),
+            ).toBeInViewport({ ratio: 1 })
             await capture('new-task')
+            await dialog.getByRole('button', { name: 'Agent', exact: true }).click()
+            const codex = page.getByRole('menuitem', { name: 'Codex', exact: true })
+            await expect(codex).toHaveAccessibleDescription(/Uses your Codex login/)
+            await capture('agent-login')
+            await codex.click()
             await machine.click()
             await expect(page.getByRole('menuitem', { name: /Sandbox,/ })).toHaveCount(0)
             await page.getByRole('menuitem', { name: /Size, Medium/ }).click()
@@ -205,12 +222,22 @@ async function workspaceShots(url) {
             await page.waitForTimeout(180)
             if (await page.getByRole('menu').count()) await page.keyboard.press('Escape')
             await capture('new-task-large')
+          } else if (scene === 'sign-in') {
+            const signIn = page.getByRole('button', { name: 'Sign in to Codex' })
+            await expect(signIn).toBeVisible()
+            await capture(scene)
+            await signIn.focus()
+            await page.keyboard.press('Enter')
+            await expect(page.locator('html')).toHaveAttribute('data-login', 'codex/cloud-invoices')
           } else if (scene === 'composer') {
             await page.getByText('Asleep · wakes when you write').first().waitFor()
             const composer = page.locator('textarea:visible').last()
             await expect(composer).toBeEnabled()
             await composer.fill('Can you check the mobile layout too?')
             await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeEnabled()
+            await expect(
+              page.getByRole('button', { name: /Cloud · Asleep/ }).first(),
+            ).toBeInViewport({ ratio: 1 })
             await capture('sleeping-composer')
           } else if (scene === 'list') {
             const list = page.getByTestId('work-scroll')
@@ -219,10 +246,7 @@ async function workspaceShots(url) {
               .getByText(/OAuth refresh loop/)
               .first()
               .waitFor()
-            await list
-              .getByText(/Cloud · Starting/)
-              .first()
-              .waitFor()
+            await expect(list.getByText(/Cloud · Starting/).first()).toBeInViewport({ ratio: 1 })
             await capture('mixed-tasks')
           } else {
             const task = page.getByTestId('issue-page')
