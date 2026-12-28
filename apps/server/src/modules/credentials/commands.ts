@@ -241,28 +241,27 @@ export const CREDENTIAL_COMMANDS_TRPC = {
   projectEnvironment: {
     contract: CREDENTIAL_CONTRACTS.projectEnvironment,
     targetPermitted: personOnly,
-    handler: (async ({ store, projects, callerUserId }, { repoId, scope, name, secret }) =>
-      await store.transact(async () => {
-        const caller = await store.users.get(callerUserId)
-        if (
-          !caller ||
-          caller.role === 'support' ||
-          (scope === 'workspace' && caller.role !== 'admin')
-        )
+    handler: (async ({ store, projects, callerUserId }, { repoId, scope, name, secret }) => {
+      const authorize = async () => {
+        // Recheck live authority after sealing, even if the request has already read the caller.
+        const role = (await store.users.accessOf([callerUserId])).get(callerUserId)?.role
+        if (!role || role === 'support' || (scope === 'workspace' && role !== 'admin'))
           throw new TRPCError({
             code: 'FORBIDDEN',
             message: 'Only admins can change workspace values.',
           })
         if (!(await projects?.listRepos())?.some((repo) => repo.repoId === repoId))
           throw new TRPCError({ code: 'NOT_FOUND', message: 'Project not found.' })
-        await store.secrets.setProjectValue(
-          repoId,
-          scope === 'personal' ? callerUserId : null,
-          name,
-          secret,
-        )
-        return { ok: true }
-      })) satisfies CredentialHandler<In<'projectEnvironment'>, unknown>,
+      }
+      await store.secrets.setProjectValue(
+        repoId,
+        scope === 'personal' ? callerUserId : null,
+        name,
+        secret,
+        authorize,
+      )
+      return { ok: true }
+    }) satisfies CredentialHandler<In<'projectEnvironment'>, unknown>,
   },
   login: {
     contract: CREDENTIAL_CONTRACTS.login,

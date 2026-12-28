@@ -21,11 +21,12 @@ import {
   CREDENTIAL_TYPES,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { openSpanFrame } from '../../store/executor/executor'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
@@ -323,6 +324,36 @@ describe('acceptance 1: who may run which command', () => {
       workspace: [],
       personal: [],
     })
+  })
+
+  it('seals outside the writer and merges another project edit made during sealing', async () => {
+    const { store, as } = await harness()
+    const path = '/workspace/demo'
+    await store.repos.addRepo(path, MACHINE, 'https://git.example.com/team/demo')
+    const repoId = await store.repos.resolveRepoIdForPath(path, MACHINE)
+    const owner = as(member(OWNER))
+    const set = (name: string) =>
+      owner.credentials.projectEnvironment({ repoId, scope: 'personal', name, secret: 'fixture' })
+    const seal = store.vault.seal.bind(store.vault)
+    const spy = vi.spyOn(store.vault, 'seal').mockImplementationOnce(async (...args) => {
+      expect(Boolean(openSpanFrame())).toBe(false)
+      await set('SECOND')
+      return seal(...args)
+    })
+    await set('FIRST')
+    await expect(owner.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: ['FIRST', 'SECOND'],
+    })
+    spy.mockImplementationOnce(async (...args) => {
+      await store.repos.removeRepo(path, MACHINE)
+      return seal(...args)
+    })
+    await expect(set('THIRD')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(Object.keys(await store.secrets.projectEnvironment(repoId, OWNER)).sort()).toEqual([
+      'FIRST',
+      'SECOND',
+    ])
   })
 
   it('credentials.list shows each person what they may see, with their access', async () => {
