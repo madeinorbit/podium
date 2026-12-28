@@ -954,6 +954,26 @@ describe('idle-session cap', () => {
       expect(shellKilled).toEqual([])
     })
 
+    it('never parks a shell of a closed issue under the person typing in it (POD-9355)', async () => {
+      const used = shell(asSessionId('in-use'), {
+        lastActiveAt: new Date(NOW - 5_000).toISOString(),
+        lastInputAtMs: NOW - 2_000,
+        lastOutputAtMs: NOW - 2_000,
+        issueClosed: true,
+      })
+      for (const heldByTab of [true, false]) {
+        const { service, shellParked, shellKilled } = harness({
+          sessions: [{ ...used, heldByTab, lastHeldAtMs: undefined }],
+          maxIdleSessions: null,
+          idleShellMinutes: 1,
+          backstopMinutes: 2880,
+        })
+        await service.onHostMetrics(asMachineId('local'), sample(10))
+        expect(shellParked).toEqual([])
+        expect(shellKilled).toEqual([])
+      }
+    })
+
     it('parks a touched shell with a closed issue when idleShellMinutes is off', async () => {
       // THE HEADER IS RIGHT (this issue): a null grace disables only row 6,
       // so the reaper still evaluates rows 3 and 7 for shells. A touched
