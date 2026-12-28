@@ -2,11 +2,9 @@
  * store. Only the data and the arrangement of the open panes are fixtures. */
 import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
-import { DEMO_TRANSCRIPTS } from '@podium/client-core/demo'
+import { buildDemoEntityRecords, DEMO_PRINCIPAL, DEMO_TRANSCRIPTS } from '@podium/client-core/demo'
 import { useUi } from '@podium/client-core/react'
-import type { MobxPool } from '@podium/client-graph'
-import { requireHere } from '@podium/client-graph/lookup'
-import { asSessionId } from '@podium/model/browser'
+import { asMachineId, asSessionId, machineAccessRowId } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { WebDemoProvider } from '@/app/demo-mode'
@@ -33,7 +31,7 @@ document.documentElement.dataset.theme = 'podium'
 document.documentElement.classList.toggle('dark', theme === 'dark')
 const taskId = 'demo-issue-header'
 const sessionId = asSessionId('demo-perf')
-const boxId = 'cloud-invoices'
+const boxId = asMachineId('cloud-invoices')
 const asleep = scene === 'sleeping' || scene === 'composer'
 const failed = scene === 'failed'
 const noop = () => {}
@@ -47,11 +45,31 @@ class SilentSocket {
   removeEventListener() {}
 }
 window.WebSocket = SilentSocket as unknown as typeof WebSocket
-function seed(pool: MobxPool) {
+function seed() {
+  const records = buildDemoEntityRecords()
+  function put(entity: string, entityId: string, fields: object) {
+    const index = records.findIndex((row) => row.entity === entity && row.entityId === entityId)
+    if (index < 0) {
+      records.push({ entity, entityId, value: fields, provenance: { seq: 1 } })
+      return
+    }
+    const previous = records[index]
+    records[index] = { ...previous, value: { ...(previous.value as object), ...fields } }
+  }
   const createdAt = new Date(Date.now() - (asleep ? 20 * 60 : 12) * 1000).toISOString()
-  const issue = requireHere(pool.row('issue', taskId, 'mark'))
-  const session = requireHere(pool.row('session', sessionId, 'mark'))
-  const cloud = {
+  put('machine', boxId, { id: boxId, name: 'Invoices', loggedOutHarnesses: [] })
+  put('machineAccess', machineAccessRowId(DEMO_PRINCIPAL, boxId), {
+    userId: DEMO_PRINCIPAL,
+    machineId: boxId,
+    use: 'granted',
+    sandbox: true,
+    owned: true,
+    serviceAssignment: { server: false, agentExecution: true },
+  })
+  put('cloudMachine', boxId, {
+    createdByUserId: DEMO_PRINCIPAL,
+    sleepAfterMinutes: 10,
+    provider: null,
     machineId: boxId,
     size: 'medium',
     purpose: 'sandbox',
@@ -62,86 +80,38 @@ function seed(pool: MobxPool) {
     failureReason: null,
     createdAt,
     observedAt: createdAt,
-  }
-  pool.apply({
-    type: 'update',
-    rows: [
-      {
-        kind: 'machine',
-        id: boxId,
-        value: {
-          id: boxId,
-          name: 'Invoices',
-          use: 'granted',
-          owned: true,
-          sandbox: true,
-          loggedOutHarnesses: [],
-          cloud,
-        } as never,
-      },
-      {
-        kind: 'issue',
-        id: taskId,
-        value: {
-          ...issue,
-          title: 'Export invoices',
-          stage: 'in_progress',
-          branch: 'invoice-export',
-          cloudPlace: { size: 'medium' },
-          machineId: boxId,
-          memberSessionIds: [sessionId],
-          updatedAt: createdAt,
-          createdAt,
-        } as never,
-      },
-      {
-        kind: 'issueDescription',
-        id: taskId,
-        value: {
-          id: taskId,
-          text: 'Add a PDF download to the billing page. Include the invoice number, line items and total.',
-        } as never,
-      },
-      {
-        kind: 'session',
-        id: sessionId,
-        value: {
-          ...session,
-          name: 'Invoice export',
-          title: 'Invoice export',
-          agentKind: 'codex',
-          machineId: boxId,
-          agentState: asleep
-            ? { phase: 'idle', since: createdAt, idle: { kind: 'done' } }
-            : undefined,
-          offer: undefined,
-          status: asleep ? 'hibernated' : failed ? 'exited' : 'starting',
-          desired: asleep ? 'hibernated' : 'running',
-          spawnFailure: failed ? 'No sandbox is free right now.' : undefined,
-          resumable: asleep,
-          transcriptAvailable: true,
-          createdAt,
-          lastActiveAt: createdAt,
-        } as never,
-      },
-      {
-        kind: 'session',
-        id: 'demo-auth',
-        value: {
-          ...requireHere(pool.row('session', 'demo-auth', 'mark')),
-          machineId: 'demo-machine',
-        } as never,
-      },
-      {
-        kind: 'issue',
-        id: 'demo-issue-auth',
-        value: {
-          ...requireHere(pool.row('issue', 'demo-issue-auth', 'mark')),
-          machineId: 'demo-machine',
-        } as never,
-      },
-    ],
   })
+  put('issueProjection', taskId, {
+    title: 'Export invoices',
+    stage: 'in_progress',
+    branch: 'invoice-export',
+    cloudPlace: { size: 'medium' },
+    machineId: boxId,
+    memberSessionIds: [sessionId],
+    updatedAt: createdAt,
+    createdAt,
+  })
+  put('issueDescription', taskId, {
+    id: taskId,
+    text: 'Add a PDF download to the billing page. Include the invoice number, line items and total.',
+  })
+  put('session', sessionId, {
+    name: 'Invoice export',
+    title: 'Invoice export',
+    agentKind: 'codex',
+    machineId: boxId,
+    agentState: asleep ? { phase: 'idle', since: createdAt, idle: { kind: 'done' } } : undefined,
+    offer: undefined,
+    status: asleep ? 'hibernated' : failed ? 'exited' : 'starting',
+    desired: asleep ? 'hibernated' : 'running',
+    spawnFailure: failed ? 'No sandbox is free right now.' : undefined,
+    resumable: asleep,
+    transcriptAvailable: true,
+    createdAt,
+    lastActiveAt: createdAt,
+  })
+  put('session', 'demo-auth', { machineId: 'demo-machine' })
+  put('issueProjection', 'demo-issue-auth', { machineId: 'demo-machine' })
   DEMO_TRANSCRIPTS[sessionId] = [
     {
       id: 'request',
@@ -156,6 +126,7 @@ function seed(pool: MobxPool) {
       ts: createdAt,
     },
   ]
+  return records
 }
 
 function Workspace() {
@@ -164,7 +135,6 @@ function Workspace() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!pool) return
-    seed(pool)
     ui.setPanelMode(sessionId, 'chat')
     setReady(true)
   }, [pool, ui])
@@ -222,7 +192,7 @@ if (root)
   createRoot(root).render(
     <ThemeProvider>
       <TooltipProvider>
-        <WebDemoProvider>
+        <WebDemoProvider records={seed()}>
           <DensityProvider>
             <ToolbarSlotProvider>
               <Workspace />
