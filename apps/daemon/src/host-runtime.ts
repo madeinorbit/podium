@@ -228,6 +228,7 @@ import { dumpLoopTotals, reportLongTick, startLoopAttribution } from './loop-att
 import { ChatgptCallbackRelay, chatgptListenCommand } from './machine-commands/chatgpt-listen'
 import { registerHomeEnsureCommandKind } from './machine-commands/home-ensure'
 import type { CommandKinds } from './machine-commands/kinds'
+import { projectHookCommand } from './machine-commands/project-hooks'
 import { registerRemovalCommandKinds } from './machine-commands/removals'
 import type { MachineCommandRunner } from './machine-commands/runner'
 import { podiumCommand } from './machine-commands/uninstall'
@@ -2610,6 +2611,14 @@ export async function createDaemonHostRuntime(args: {
     // Making a parked session run again is one machine command this daemon runs (POD-7680).
     const startMaterial = new SessionStartMaterialClient({ send })
     ctx.sessionStartMaterial = startMaterial
+    args.machineCommandKinds?.register(
+      'cloud.projectSetup',
+      projectHookCommand('setup', startMaterial, stateDir()),
+    )
+    args.machineCommandKinds?.register(
+      'cloud.projectResume',
+      projectHookCommand('resume', startMaterial, stateDir()),
+    )
     // Listening for a ChatGPT sign-in's return (POD-8189): its relay waits for the server's
     // acknowledgement and sends again on every new link.
     const chatgptCallbacks = new ChatgptCallbackRelay({ send })

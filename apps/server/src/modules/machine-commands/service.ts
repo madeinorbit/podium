@@ -431,6 +431,12 @@ export class MachineCommandService {
           (stopping(cloud) ||
             cloud.powerObserved === 'asleep' ||
             cloud.powerObserved === 'sleeping')
+        // A FIFO orders receipt only. Hold every session partition until the last
+        // resume script actually ends, including across reconnects and resends.
+        const resuming =
+          cloud?.purpose === 'sandbox' &&
+          !heldForWake &&
+          (await this.store.machineCommands.openOfKind(machineId, 'cloud.projectResume')).length > 0
         const out: MachineCommandRow[] = []
         const access = new Map<string, boolean>()
         let offered = heads.offered
@@ -438,6 +444,8 @@ export class MachineCommandService {
           // Keep the command sequence intact. A new send belongs to the next boot.
           if (heldForWake && row.id !== cloud?.operationRef) break
           if (last && row.seq > last.seq) break
+          if (resuming && row.kind !== 'cloud.projectResume' && row.kind !== 'cloud.prepareSleep')
+            break
           if (row.afterSeq !== null) {
             if (mode === 'resend') out.push(row)
             continue

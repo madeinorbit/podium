@@ -492,7 +492,10 @@ export async function runSessionRun(
     ...setup.spawn,
     cwd,
     ...(first?.loginHarness ? { loginHarness: first.loginHarness } : {}),
-    ...(first?.initialPrompt ? { initialPrompt: first.initialPrompt } : {}),
+    ...(first?.initialPrompt
+      ? { initialPrompt: [material.setupNotice, first.initialPrompt].filter(Boolean).join('\n') }
+      : {}),
+    ...(material.projectEnv ? { env: material.projectEnv } : {}),
     ...(material.access ? { access: material.access } : {}),
     ...(material.instructions?.length ? { instructions: material.instructions } : {}),
     // Built by the server for this start (POD-7776); never stored here, never replayed.
