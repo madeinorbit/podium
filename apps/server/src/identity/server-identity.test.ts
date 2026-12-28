@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createIdentityCore, type MemberWrite } from '@podium/identity'
-import { firstAdminMemberId, newMemberId } from '@podium/model'
+import { asUserId, firstAdminMemberId, newMemberId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
@@ -149,7 +149,13 @@ describe('the identity seam', () => {
         const sole = { id: owner.memberId, role: 'admin' }
         expect(await store.users.soleActiveMember()).toEqual(sole)
         expect(await store.users.hasSeveralActiveMembers()).toBe(false)
-        expect(await workerMemberships(store, seam).firstTwoActiveMembers()).toEqual([sole])
+        const worker = workerMemberships(store, seam)
+        expect(await worker.firstTwoActiveMembers()).toEqual([sole])
+        // The invited member has a row here and no active membership there (POD-9295).
+        expect(await worker.accountOfActiveMember(pending)).toBeUndefined()
+        const account = await worker.accountOfActiveMember(owner.memberId)
+        expect(account).toBeDefined()
+        expect(await store.users.accountOfActiveMember(asUserId(owner.memberId))).toBe(account)
       } finally {
         workspace.release()
       }

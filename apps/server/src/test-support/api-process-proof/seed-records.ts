@@ -9,6 +9,7 @@ import type { AgentCall } from '../core-test-api-alone'
 
 export interface StoredSurfaceRecords {
   readonly profileId: string
+  readonly assistantConnectionId: string
   readonly conversationId: string
   readonly interactionId: string
   readonly approval: { readonly id: string; readonly revision: number }
@@ -205,8 +206,14 @@ export async function seedStoredSurfaceRecords(
     })
     gitIssueIds[kind] = created.id
   }
+  const assistant = await services.assistantConnections.connect(user, {
+    clientId: 'api-proof-assistant-client',
+    clientName: 'Surface assistant',
+  })
+  if (!assistant.ok) throw new Error(`the surface assistant: ${assistant.message}`)
   return {
     profileId: profile.id,
+    assistantConnectionId: assistant.connection.id,
     conversationId,
     interactionId: ask.row.id,
     approval: { id: approval.id, revision: approval.revision },

@@ -43,6 +43,12 @@ export interface FrontDoorCommand {
   readonly action: CommandAction
   readonly roleFloor: RoleFloor
   exposedOn(transport: FrontDoorTransport): boolean
+  /**
+   * An outside assistant's connection may use this command (POD-9275). Absent on almost every
+   * command, and then a connection is refused here, before the input is read: a check behind
+   * this one that treats "not a system job" as a person or their agent never meets one.
+   */
+  readonly servesConnections?: true
 }
 
 /** The front-door view of an ADR 3 `CommandContract`. */
@@ -80,6 +86,7 @@ export function coarselyPermitted(
 ): boolean {
   if (!actsInOrReport(principal, workspace, `front-door:${transport}`)) return false
   if (principal.kind === 'system') return false
+  if (principal.kind === 'connection' && command.servesConnections !== true) return false
   if (!command.exposedOn(transport)) return false
   const capability = principal.capability
   // A support member (POD-8549) reads and nothing else, whatever its capability says.

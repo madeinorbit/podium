@@ -29,7 +29,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asCredentialId, asMachineId, asUserId } from '@podium/model'
+import { asAssistantConnectionId, asCredentialId, asMachineId, asUserId } from '@podium/model'
 import {
   createMachineCredential,
   machinePublicKeyWire,
@@ -50,6 +50,7 @@ import {
   checkout,
   grant,
   idsFor,
+  insertIssue,
   insertOldSignIn,
   keyLeadsWithWorkspace,
   LATER,
@@ -412,6 +413,64 @@ describe('reads answer only their own workspace', () => {
     }
   })
 
+  it('assistant connections (POD-9275)', async () => {
+    const [a, b] = await twoSeeded()
+    for (const [store, tag] of pairs(a, b)) {
+      const connections = store.assistantConnections
+      // The home issue's own row, which the walk up from a task reads.
+      await insertIssue(store, tag, SHARED.profile, { ...SHARED, issue: SHARED.home })
+      const own = { id: SHARED.connection, clientName: `${tag} assistant` }
+      expect(await connections.get(SHARED.connection)).toMatchObject(own)
+      expect(await connections.liveOfClient(user(), SHARED.client)).toMatchObject(own)
+      expect(await connections.liveOfMember(user())).toMatchObject([own])
+      expect(await connections.liveHomesAmong([SHARED.home])).toEqual(new Set([SHARED.home]))
+      expect(await connections.liveOfHome(SHARED.home)).toEqual([SHARED.connection])
+      expect(await connections.liveAboveIssue(SHARED.home)).toEqual([SHARED.connection])
+      expect(await connections.namesAmong([SHARED.connection])).toEqual(
+        new Map([[SHARED.connection, own.clientName]]),
+      )
+      onlyOwn(await connections.liveOfMember(user()), tag)
+    }
+    // The same id, member, client and home issue in both: A's writes change A's row alone.
+    const before = await rowsOf(a, 'b')
+    const policy = { id: SHARED.connection, memberId: user(), repos: [], agentProfileId: 'p' }
+    expect(await a.assistantConnections.setPolicy(policy)).toBe(true)
+    await a.assistantConnections.noteUse(SHARED.connection, LATER, AT)
+    expect(await a.assistantConnections.end(SHARED.connection, LATER)).toBe(true)
+    expect(await a.assistantConnections.end(SHARED.connection, AT)).toBe(false)
+    expect(await a.assistantConnections.get(SHARED.connection)).toMatchObject({
+      repos: [],
+      agentProfileId: 'p',
+      lastUsedAt: LATER,
+      revokedAt: LATER,
+    })
+    expect(await a.assistantConnections.setPolicy(policy)).toBe(false)
+    expect(await a.assistantConnections.liveOfClient(user(), SHARED.client)).toBeUndefined()
+    expect(await a.assistantConnections.liveHomesAmong([SHARED.home])).toEqual(new Set())
+    expect(await a.assistantConnections.liveOfHome(SHARED.home)).toEqual([])
+    expect(await a.assistantConnections.liveAboveIssue(SHARED.home)).toEqual([])
+    // A task keeps naming the assistant that created it after the connection ended.
+    expect((await a.assistantConnections.namesAmong([SHARED.connection])).size).toBe(1)
+    expect(await rowsOf(a, 'b')).toEqual(before)
+    // An ended row frees its client's place; a second live one is refused.
+    const next = {
+      id: asAssistantConnectionId('connection-2'),
+      memberId: user(),
+      clientId: SHARED.client,
+      clientName: 'a assistant again',
+      homeIssueId: SHARED.home,
+      repos: null,
+      agentProfileId: null,
+      createdAt: LATER,
+      lastUsedAt: null,
+      revokedAt: null,
+    }
+    await a.assistantConnections.insert(next)
+    await expect(
+      a.assistantConnections.insert({ ...next, id: asAssistantConnectionId('connection-3') }),
+    ).rejects.toThrow()
+  })
+
   it('the audit trail, agent profiles and the fleet channel', async () => {
     const [a, b] = await twoSeeded()
     // A profile only each workspace holds.
@@ -606,6 +665,12 @@ describe('writes in one workspace leave the other unchanged', () => {
       }),
     ).toBe(false)
     expect(await a.agentProfiles.delete(O.profile)).toBe(false)
+
+    // Assistant connections.
+    const policy = { id: O.connection, memberId: O.user(), repos: [], agentProfileId: null }
+    expect(await a.assistantConnections.setPolicy(policy)).toBe(false)
+    expect(await a.assistantConnections.end(O.connection, LATER)).toBe(false)
+    await a.assistantConnections.noteUse(O.connection, LATER, AT)
 
     expect(await rowsOf(a, 'b')).toEqual(before)
     expect(await b.signInCarryOver.periodEnd()).toBe('b-period-end')

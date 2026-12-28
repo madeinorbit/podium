@@ -113,7 +113,9 @@ export function settingsAuditAttribution(principal: CommandPrincipal): {
 } {
   const { actor, onBehalfOf } = attributionOf(principal)
   return {
-    actorKind: principal.kind,
+    // The column has four kinds (ADR 9 D1); an assistant connection is an agent whose id is
+    // `connection:<id>`.
+    actorKind: principal.kind === 'connection' ? 'agent' : principal.kind,
     actorId: actor,
     // Read off `attributionOf`, which returns `null` for the system arm. NOT
     // re-derived here with a `?? something`: a second expression for "who is the

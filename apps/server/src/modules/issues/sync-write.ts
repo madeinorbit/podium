@@ -33,6 +33,7 @@ import {
 } from '@podium/commands'
 import { asSessionId, isPersonCapability } from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
+import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
 import { clientRefusalCode } from '../../client-refusal'
 import type { CommandPrincipal } from '../../command-principal'
@@ -48,7 +49,7 @@ import {
 import { mutationIdOf } from '../sync-write/route-adapter'
 import { commandAccess, type IssueCaller, type MailHandOn } from './command-ctx'
 import type { IssueCommandDispatcher } from './dispatcher'
-import { type AnyIssueCommandDef, issueRegistry } from './registry'
+import { type AnyIssueCommandDef, guardIssueCommand, issueRegistry } from './registry'
 import type { IssueTrackerCapabilities } from './service'
 import { isIssueNotFound } from './service/not-found'
 import { isIssueForbidden, isIssueRefusal } from './service/refusal'
@@ -68,10 +69,23 @@ export async function issueTarget(
   def: AnyIssueCommandDef,
   input: unknown,
   caller: IssueCaller,
+  /** The command's name, for a caller that serves an assistant connection (POD-9275). */
+  name?: string,
 ): Promise<SyncWriteTarget> {
   const scope = caller.capability.scope
-  if (def.target === undefined) return NO_TARGET
   const access = commandAccess(modules.issues)
+  if (caller.principal?.kind === 'connection') {
+    // The connection's guard decides first, and refuses in its own words. Nothing the caller
+    // confirmed widens it.
+    if (name === undefined) return undefined
+    try {
+      await guardIssueCommand(caller, access, name, def, input)
+    } catch (error) {
+      if (!(error instanceof TRPCError)) throw error
+      return refuseTarget({ kind: 'unauthorized', message: error.message })
+    }
+  }
+  if (def.target === undefined) return NO_TARGET
   const raw = def.target((input ?? {}) as Record<string, unknown>)
   // Display refs (#seq) resolve to the internal id before the scope check, scoped
   // to the bound issue's repo (#140), exactly as the guard does.
@@ -132,10 +146,14 @@ export function registerIssueCommands(registry: SyncWriteRegistry, deps: IssueSy
       target: async (input, { principal }) =>
         principal.kind === 'system'
           ? undefined
-          : await issueTarget(deps.services(), def, input, {
-              capability: principal.capability,
-              principal,
-            }),
+          : await issueTarget(
+              deps.services(),
+              def,
+              input,
+              { capability: principal.capability, principal },
+              key,
+            ),
+      servesConnections: true,
       handle: async (ctx, input) => {
         const caller = callerOf(ctx)
         const refused = unwritable(key, input)

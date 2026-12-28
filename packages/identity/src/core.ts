@@ -30,6 +30,22 @@ const FORWARDING_HEADERS = [
   CLIENT_ADDRESS_HEADER,
 ]
 
+/** The configured `ownTransactions`; refuses a path that no extension declares. */
+function ownTransactionPaths(
+  routes: NonNullable<IdentityConfig['libraryRoutes']>,
+): ReadonlySet<string> {
+  const declared = new Set(
+    (routes.extensions ?? []).flatMap((extension) =>
+      Object.values(extension.endpoints ?? {}).map((endpoint) => endpoint.path),
+    ),
+  )
+  for (const path of routes.ownTransactions ?? []) {
+    if (!declared.has(path))
+      throw new Error(`identity: ownTransactions names ${path}, which no extension declares`)
+  }
+  return new Set(routes.ownTransactions)
+}
+
 export async function createIdentityCore(config: IdentityConfig): Promise<IdentityCore> {
   return (await buildIdentity(config)).core
 }
@@ -75,6 +91,7 @@ export async function buildIdentity(
   }
 
   if (config.libraryRoutes) {
+    const ownTransactions = ownTransactionPaths(config.libraryRoutes)
     core.libraryHandler = async (request, facts) => {
       const configuration = runtime.configurationFor(facts)
       if (!configuration) {
@@ -183,6 +200,11 @@ export async function buildIdentity(
         headers,
         ...(hasBody ? { body: await request.arrayBuffer() } : {}),
       })
+      if (ownTransactions.has(path)) {
+        const response = await configuration.auth.handler(forwarded)
+        retireSessionCookie(config.hosts, response.headers)
+        return response
+      }
       const response = await runtime.transaction(async () => {
         if (path === '/reset-password' && request.method === 'POST') {
           const body: unknown = await forwarded

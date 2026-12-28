@@ -115,6 +115,12 @@ export interface EffectsRunnerDeps {
    */
   readonly holdRun?: () => Promise<(() => void) | undefined>
   /**
+   * Asked before each claim, after the executor's `ready` (POD-9295): it throws while something
+   * the run must know cannot be read. Nothing was done yet, so the record stays `pending` and
+   * the next sweep asks again. What it reads decides nothing: the run reads it anew.
+   */
+  readonly beforeClaim?: (record: EffectRow) => Promise<void>
+  /**
    * RECOVERY IS NOT PART OF A SWEEP (POD-8102, design 3.3): a sweep that reads a `running`
    * record with no live run in this process calls this instead of recovering it, and the
    * owner runs its recovery pass, which calls {@link EffectsRunner.recoverLeftRunning}.
@@ -417,6 +423,7 @@ export class EffectsRunner {
       }
       // Not ready (POD-6398): stays pending, untouched, for the sweep or a poke.
       if (executor.ready !== undefined && !(await executor.ready(row, parsed.data))) return
+      await this.deps.beforeClaim?.(row)
       const claimed = await this.write(id, async (scope) => await repo.claim(scope, id, now()))
       if (claimed === undefined) return
       const outcome = await this.runExecutor(executor, claimed, parsed.data, live, 'run')

@@ -728,8 +728,10 @@ export class IssueAttentionModule {
     const members = await this.store.deps.readSessionFactsByIssues(
       due.map(({ row }) => ({ worktreePath: row.worktreePath, issueId: row.id })),
     )
+    const homes = await this.liveAssistantHomes(due.map(({ row }) => row.id))
     for (const { row, viewerReadAt } of due) {
       if (this.store.computeUnread(row, members.get(row.id) ?? [], viewerReadAt)) continue
+      if (homes.has(row.id)) continue
       out.push(await this.autoArchive(row, principal))
     }
     return out
@@ -783,8 +785,19 @@ export class IssueAttentionModule {
     if (readMs > nowMs - AUTO_ARCHIVE_READ_WINDOW_MS) return 'not-due'
     const sessions = await this.store.sessionsFor(row)
     if (this.store.computeUnread(row, sessions, viewerReadAt)) return 'precondition'
+    if ((await this.liveAssistantHomes([row.id])).has(row.id)) return 'precondition'
     await this.autoArchive(row, principal)
     return 'applied'
+  }
+
+  /**
+   * THE HOME ISSUE OF A LIVE ASSISTANT CONNECTION IS NEVER AUTO-ARCHIVED (POD-9275). Closed, it
+   * means the assistant is PAUSED, not finished: reopening it resumes the work. Archiving it
+   * would turn the pause into a refusal the person never chose. Once the connection ends, its
+   * end schedules the check again.
+   */
+  private async liveAssistantHomes(ids: readonly IssueId[]): Promise<ReadonlySet<IssueId>> {
+    return await this.store.deps.store.assistantConnections.liveHomesAmong(ids)
   }
 
   /** Archive `row` as the passive auto-archive sweep (issue #127). Reuses the same

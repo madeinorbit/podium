@@ -46,7 +46,7 @@ import {
 } from '@podium/model'
 import type { ApiServices } from '../../api-services'
 import { isClientRefusal } from '../../client-error-diagnostics'
-import { userCommandPrincipal } from '../../command-principal'
+import { connectionOfActor, userCommandPrincipal } from '../../command-principal'
 import type { LiveServices, MachineServices } from '../../live/live-services'
 import { sessionCommandCtx } from '../../live/session-command-ctx'
 import { checkMachineUse, ownershipSnapshotFromMachines } from '../../machine-access'
@@ -94,6 +94,13 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     if (record.createdBy === null) return undefined
     const user = await deps.users.get(record.createdBy)
     if (!user || user.disabledAt) return undefined
+    // Started by an outside assistant (POD-9275): it must still be connected.
+    const connection = connectionOfActor(record.actor)
+    if (
+      connection !== undefined &&
+      !(await deps.services.assistantConnections.resolvePrincipal(connection)).ok
+    )
+      return undefined
     return user
   }
 

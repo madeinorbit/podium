@@ -16,6 +16,7 @@ import type {
   ActorRef,
   AgentKind,
   AgentRuntimeState,
+  AssistantConnectionId,
   Attribution,
   Geometry,
   HarnessRef,
@@ -100,6 +101,11 @@ export interface InboxPrincipalReference {
   readonly attribution: Attribution
   readonly principalRef: string
   readonly delegation: DelegationRef | null
+  /**
+   * The assistant connection this act was made through (POD-9278). It adds no authority: what
+   * the act stores names it, and the delivery checks the connection again.
+   */
+  readonly viaConnection?: AssistantConnectionId
 }
 
 export const inboxPrincipalFromCommand = (principal: CommandPrincipal): InboxPrincipalReference => {
@@ -110,6 +116,7 @@ export const inboxPrincipalFromCommand = (principal: CommandPrincipal): InboxPri
         attribution: { actor: actorUser(principal.user), onBehalfOf: principal.user },
         principalRef: principal.user,
         delegation: null,
+        ...(principal.via ? { viaConnection: principal.via } : {}),
       }
     case 'agent':
       return {
@@ -123,6 +130,10 @@ export const inboxPrincipalFromCommand = (principal: CommandPrincipal): InboxPri
         // a reference only; no role/scope/effective-rights snapshot is stored.
         delegation: asDelegationRef(principal.agentSessionId),
       }
+    case 'connection':
+      // Queued input is checked again when it is typed, for a person, an agent session or a
+      // job. An assistant's words are its member's message, sent through that path.
+      throw new Error('an assistant connection cannot queue session input directly')
     case 'system':
       return {
         kind: 'system',

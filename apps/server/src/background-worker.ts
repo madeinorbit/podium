@@ -54,6 +54,7 @@ import { captureServerBuildVersion } from './build-version'
 import type { HostMachine } from './host-machine'
 import type { IdentitySeam } from './identity/server-identity'
 import { recordWritingStores } from './ledger-composition'
+import { bindAssistantConnectionEnded } from './modules/assistant-connections/ended-job'
 import { effectPublication } from './modules/effects/published-input'
 import {
   ABORTED_RUN_SETTLE_MS,
@@ -240,6 +241,8 @@ async function bootBackgroundWorker(
   }
   // The purge's platform hook (POD-8495): the hosted root's plugins, none when self-hosted.
   bindWorkspacePurge(database, { plugins: options.plugins ?? [] })
+  // An ended assistant connection's platform hook (POD-9275): none when self-hosted.
+  bindAssistantConnectionEnded(database, { plugins: options.plugins ?? [] })
   // A hosted import's job (POD-9040): only when a plugin answers for import grants.
   bindWorkspaceImportOf(database, options.plugins, blobStorage)
   await database.localWakeUps?.start()

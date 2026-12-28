@@ -5902,19 +5902,19 @@
       "file": "apps/web/src/features/settings/SettingsView.tsx",
       "holder": "SettingsViewBody/SettingsViewBody/offeredGroups",
       "rule": "reader-summary",
-      "tokens": "38a321204ec5880aff4113d3b88a16bbfb40f008f6963f226a155da240f751de",
+      "tokens": "42307a03f9daf28a62a6be8b1e336ae25755d81f6fc0cb86c3e66599de3f2fa6",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "53170a41147edebfba9a35886f61e60e30b9248b782eda34625c99b2b6275349",
+      "fingerprint": "f4199668c2d9f622c406955c3ac37d4890d783530b2c9ee5be33e4195e540fa6",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6652",
       "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 13 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 13 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
+      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
+      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
     },
     {
       "file": "apps/web/src/features/settings/SettingsView.tsx",
@@ -6159,37 +6159,37 @@
       "file": "apps/web/src/features/settings/surfaces.ts",
       "holder": "visibleSettingsGroups",
       "rule": "consume:filter",
-      "tokens": "15f58a3cdd87fc82d1c3d507214e8f0b51db67a95b9baf28d26871314e4a2372",
+      "tokens": "9038c1e34b55c1fff35e66cefa20376bfeaef71beb9b72149ca8d5d0b12a2599",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "b72c8bb3c8a22c393d438cf2976db940d4665894ebc7820f2f1e024ffe28dbec",
+      "fingerprint": "e31230c0f9b126ec7d117fe507f3351e59f7135271b5d00258db8caa4751b771",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6652",
       "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 13 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 13 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
+      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
+      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
     },
     {
       "file": "apps/web/src/features/settings/surfaces.ts",
       "holder": "visibleSettingsGroups/map:callback/tabs",
       "rule": "consume:filter",
-      "tokens": "f7a365b122f594d4a8ed96150cb0685cdbea7b2a1ac84e217c49da22aa6327b0",
+      "tokens": "0eb798236a6870ed5b5a10c46c2aac1cfb254befe3773cef4b3a7a744a387698",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "b592ca44c4c770dd5335ce4f440c924adc0ce1c9e3702f983d53ad0825507295",
+      "fingerprint": "ecb3d8c0cad9c1643e68fb7b0518bae445e22a8b983906620d470cecd47a6c49",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6652",
       "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 13 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 13 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
+      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
+      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
     },
     {
       "file": "apps/web/src/features/settings/MachinesPanel.tsx",
@@ -21082,19 +21082,19 @@
       "file": "apps/web/src/features/settings/settings-frame.tsx",
       "holder": "SettingsFrame/groups",
       "rule": "reader-summary",
-      "tokens": "daba864eda12b90b8614db5b05951404f285142ab5810b970cc2c4422502fe01",
+      "tokens": "e0ee94b8bbeea4556dde0ea35d4ecb2b8d275122e6c830cc633200a0474bb52f",
       "gate": [],
       "origin": [
         "d49f274c5b2705c6ab314db7db852ee2c21f193774334621c352ee9e5979f60d"
       ],
-      "fingerprint": "54c916df296e4516e916f3383826d9a23e959c490d0464f5070ef5b01786ee20",
+      "fingerprint": "e3a6226b3912917027c5fdcedbcfa5db70afbaf88c634a14b902e6a6602f5ba8",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6652",
       "trigger": "Settings opens, its page changes, or the admin viewer settles or retries.",
-      "bound": "Two static groups and 13 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
-      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer. This is navigation metadata, not an entity collection.",
-      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 13 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
+      "bound": "Two static groups and 15 source-defined settings pages, with 110 source-defined search rows (including the fixed FEATURES registry). Search renders at most 14 results. No issue, session, machine or member records are traversed.",
+      "reason": "Filters or renders the fixed settings page catalogue against at most five section names from /auth/admin/viewer and whether the server names an assistant address. This is navigation metadata, not an entity collection.",
+      "guard": "apps/web/src/features/settings/surfaces.test.ts pins the 15 pages and viewer visibility. settings-frame.test.ts covers catalog row coverage, cross-page row search and lazy target navigation; searchSettings caps results with slice(0, 14)."
     },
     {
       "file": "apps/web/src/features/settings/settings-frame.tsx",

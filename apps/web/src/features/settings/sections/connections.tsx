@@ -1,0 +1,409 @@
+/**
+ * SETTINGS → CONNECTIONS (POD-9279): the outside assistants this person connected to the
+ * workspace (ChatGPT, Claude, …).
+ *
+ * The page gives the address to paste into an assistant, lists the connected ones, and opens one
+ * to limit its projects, choose the agent profile its tasks start with, or revoke it. It exists
+ * only where the server names an address (`assistantAddress`, surfaces.ts).
+ *
+ * A CONNECTION IS SHOWN AS WORKING ONLY WHEN IT WORKS. Its sign-in ends when it is not used for
+ * a month, and the platform can withdraw it; the server asks the platform each time, and the row
+ * then says "Reconnect needed". A closed home task pauses the assistant, which the row says too.
+ */
+import { relativeTime } from '@podium/client-core/focus'
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
+import { focusRefresh } from '@podium/client-graph/answer-refresh'
+import type { MobxPool } from '@podium/client-graph/pool'
+import { observer, useOpeningView } from '@podium/client-graph/react'
+import type { AssistantConnectionId, IssueId } from '@podium/model/browser'
+import { Bot, Copy, ExternalLink, RefreshCw } from 'lucide-react'
+import { type JSX, useCallback, useEffect, useId, useMemo, useState } from 'react'
+import { useWorklistPool } from '@/app/store-worklist-pool'
+import type { Trpc } from '@/app/trpc'
+import { Badge } from '@/components/ui/badge'
+import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { useAgeNow, useDeadlineNow } from '@/lib/clock-hooks'
+import { useSettingsFrame } from '../settings-frame'
+import { settingsReceipt } from '../settings-receipt'
+import {
+  type Connection,
+  type ConnectionsApi,
+  ConnectionsView,
+  connectionsApi,
+  type HomeTaskState,
+} from './connections-view'
+import {
+  ConfirmInline,
+  EntityRow,
+  Row,
+  Section,
+  SegmentedRow,
+  SelectRow,
+  SwitchRow,
+} from './shared'
+
+/** Where a person reads how to connect an assistant (POD-6321 writes the page). */
+export const ASSISTANT_DOCS_URL = 'https://podium.do/docs/guides/assistants'
+
+export const ConnectionsSection = observer(function ConnectionsSection({
+  trpc,
+  api: injected,
+  onOpenIssue,
+}: {
+  trpc?: Trpc
+  api?: ConnectionsApi
+  onOpenIssue: (id: IssueId) => void
+}): JSX.Element {
+  const { assistantAddress } = useServerCapabilities()
+  const api = useMemo(() => injected ?? connectionsApi(trpc as Trpc), [injected, trpc])
+  const create = useCallback((pool: MobxPool) => new ConnectionsView(pool, api), [api])
+  const view = useOpeningView(useWorklistPool(), create)
+  useEffect(() => {
+    if (!view) return
+    void view.reload()
+    // Connecting happens in the assistant's own window: read again on the way back.
+    return focusRefresh(() => void view.reload())
+  }, [view])
+
+  return (
+    <>
+      {assistantAddress && <AddressSection address={assistantAddress} />}
+      {view && <ConnectionList view={view} onOpenIssue={onOpenIssue} />}
+    </>
+  )
+})
+
+function AddressSection({ address }: { address: string }): JSX.Element {
+  const id = useId()
+  const [notice, setNotice] = useState('')
+  const copy = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(address)
+      setNotice('Address copied.')
+    } catch {
+      setNotice('Select the address and copy it.')
+    }
+  }
+  return (
+    <Section title="Connect an assistant">
+      {/* Its own line: the address must be readable whole, so it cannot sit in the control column. */}
+      <div className="settings-list-row">
+        <label className="settings-label" htmlFor={id}>
+          Address
+        </label>
+        <p className="settings-prose mt-1">
+          Add a custom connector in ChatGPT, Claude or another assistant and paste this address.
+          Then sign in to Podium and choose this workspace.{' '}
+          <a
+            className="inline-flex items-center gap-1 text-primary underline-offset-4 hover:underline"
+            href={ASSISTANT_DOCS_URL}
+            target="_blank"
+            rel="noreferrer"
+          >
+            Step by step
+            <ExternalLink className="size-3" aria-hidden="true" />
+          </a>
+        </p>
+        <div className="mt-3 flex items-center gap-2">
+          <Input
+            id={id}
+            readOnly
+            className="min-w-0 max-w-md flex-1"
+            value={address}
+            onFocus={(event) => event.target.select()}
+          />
+          <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+            <Copy size={13} aria-hidden="true" />
+            Copy
+          </Button>
+        </div>
+        <p className="settings-micro mt-1.5 empty:hidden" role="status">
+          {notice}
+        </p>
+      </div>
+    </Section>
+  )
+}
+
+const ConnectionList = observer(function ConnectionList({
+  view,
+  onOpenIssue,
+}: {
+  view: ConnectionsView
+  onOpenIssue: (id: IssueId) => void
+}): JSX.Element {
+  const { openTakeover } = useSettingsFrame()
+  const open = (connection: Connection): void =>
+    openTakeover({
+      title: connection.clientName,
+      content: <ConnectionDetail view={view} id={connection.id} onOpenIssue={onOpenIssue} />,
+    })
+  return (
+    <Section title="Connected assistants">
+      {view.error && (
+        <div className="settings-list-note flex flex-wrap items-center gap-2">
+          <p role="alert" className="settings-prose text-destructive">
+            {view.answer
+              ? 'Couldn’t check your connections. This list may be out of date.'
+              : 'Couldn’t load your connections.'}
+          </p>
+          <Button type="button" size="xs" variant="outline" onClick={() => void view.reload()}>
+            <RefreshCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      )}
+      {!view.answer && !view.error && <p className="settings-prose">Loading connections…</p>}
+      {view.answer && view.connections.length === 0 && (
+        <p className="settings-prose" data-testid="assistant-connections-empty">
+          No assistants connected yet. One appears here after you sign in to Podium from it.
+        </p>
+      )}
+      {view.connections.map((connection) => (
+        <ConnectionRow
+          key={connection.id}
+          view={view}
+          connection={connection}
+          onOpen={() => open(connection)}
+        />
+      ))}
+    </Section>
+  )
+})
+
+const ConnectionRow = observer(function ConnectionRow({
+  view,
+  connection,
+  onOpen,
+}: {
+  view: ConnectionsView
+  connection: Connection
+  onOpen: () => void
+}): JSX.Element {
+  const signedOut = useSignedOut(connection)
+  const paused = isPaused(view.homeTask(connection)?.state)
+  return (
+    <div data-testid="assistant-connection">
+      <EntityRow
+        leading={<Bot size={16} />}
+        title={connection.clientName}
+        pills={
+          signedOut ? (
+            <Badge variant="warning">Reconnect needed</Badge>
+          ) : (
+            paused && <Badge variant="outline">Paused</Badge>
+          )
+        }
+        subtitle={
+          // One run of text, so a narrow row wraps it as a sentence.
+          <span>
+            <LastUsed at={connection.lastUsedAt} />
+            {!signedOut &&
+              connection.signIn.state === 'active' &&
+              ` · reconnect after ${day(connection.signIn.until)} if unused`}
+            {` · ${view.projectsLine(connection)}`}
+          </span>
+        }
+        onClick={onOpen}
+      />
+    </div>
+  )
+})
+
+/** Whether the assistant's sign-in is over, also when that happens while the page is open. */
+function useSignedOut({ signIn }: Connection): boolean {
+  const until = signIn.state === 'active' ? Date.parse(signIn.until) : undefined
+  const now = useDeadlineNow(until)
+  return signIn.state === 'ended' || (until !== undefined && now >= until)
+}
+
+const isPaused = (state: HomeTaskState | undefined): boolean =>
+  state !== undefined && state !== 'open'
+
+const day = (iso: string): string =>
+  new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
+
+function LastUsed({ at }: { at: string | null }): JSX.Element {
+  const now = useAgeNow(at ?? 0, 0, at !== null)
+  return <>{at === null ? 'Not used yet' : `Last used ${relativeTime(at, now)}`}</>
+}
+
+const PAUSED: Record<Exclude<HomeTaskState, 'open'>, string> = {
+  closed: 'is paused because its task is closed. Reopen the task to resume.',
+  archived: 'is paused because its task is archived. Unarchive and reopen the task to resume.',
+  deleted: 'is paused because its task was deleted. Restore the task to resume.',
+}
+
+const DEFAULT_PROFILE = '__default__'
+
+/** One connection, opened in the pane. It reads the list's answer, so it shows every change. */
+export const ConnectionDetail = observer(function ConnectionDetail({
+  view,
+  id,
+  onOpenIssue,
+}: {
+  view: ConnectionsView
+  id: AssistantConnectionId
+  onOpenIssue: (id: IssueId) => void
+}): JSX.Element {
+  const connection = view.connection(id)
+  return connection ? (
+    <OpenConnection view={view} connection={connection} onOpenIssue={onOpenIssue} />
+  ) : (
+    <p className="settings-prose">This assistant is no longer connected.</p>
+  )
+})
+
+const OpenConnection = observer(function OpenConnection({
+  view,
+  connection,
+  onOpenIssue,
+}: {
+  view: ConnectionsView
+  connection: Connection
+  onOpenIssue: (id: IssueId) => void
+}): JSX.Element {
+  const { closeTakeover } = useSettingsFrame()
+  const [revoking, setRevoking] = useState(false)
+  const signedOut = useSignedOut(connection)
+  const home = view.homeTask(connection)
+  const { id, clientName: name, signIn } = connection
+  const limited = connection.repos !== null
+  const allowed = new Set(view.allowedProjects(connection).map((project) => project.id))
+
+  const revoke = async (): Promise<void> => {
+    await view.revoke(id)
+    closeTakeover()
+    settingsReceipt(`${name} revoked`)
+  }
+
+  return (
+    <>
+      <Section>
+        <Row
+          label="Connected"
+          description={
+            signedOut
+              ? connection.lastUsedAt === null
+                ? `Its sign-in was not finished or has ended. Connect it again from ${name}.`
+                : `Its sign-in has ended, so it can’t reach Podium. Connect it again from ${name}; its tasks and settings here stay.`
+              : signIn.state === 'active'
+                ? `Stays connected while you use it. If unused, it must be connected again after ${day(signIn.until)}.`
+                : undefined
+          }
+          readOnly
+          readOnlyValue={
+            signedOut ? (
+              <Badge variant="warning">Reconnect needed</Badge>
+            ) : (
+              day(connection.createdAt)
+            )
+          }
+        />
+        <Row
+          label="Last used"
+          readOnly
+          readOnlyValue={
+            connection.lastUsedAt === null ? 'Not yet' : <Ago at={connection.lastUsedAt} />
+          }
+        />
+        <Row
+          label="Its task"
+          description={
+            home && home.state !== 'open'
+              ? `${name} ${PAUSED[home.state]}`
+              : `Tasks from ${name} are filed under this one. Close it to pause ${name}.`
+          }
+        >
+          {home && !home.title ? (
+            <span className="settings-label text-muted-foreground">Not available</span>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="max-w-full"
+              data-testid="connection-home-issue"
+              onClick={() => onOpenIssue(connection.homeIssueId)}
+            >
+              <span className="truncate">{home ? `${home.ref} ${home.title}` : 'Open task'}</span>
+            </Button>
+          )}
+        </Row>
+      </Section>
+      <Section title="What it may do">
+        <SelectRow
+          label="Agent profile"
+          description="The profile its tasks start with."
+          value={connection.agentProfileId ?? DEFAULT_PROFILE}
+          options={[
+            { value: DEFAULT_PROFILE, label: view.profileName(null) },
+            ...view.profiles.map((profile) => ({ value: profile.id, label: profile.name })),
+            // A profile deleted since: named as such, and kept until another is chosen.
+            ...(connection.agentProfileId !== null &&
+            !view.profiles.some((profile) => profile.id === connection.agentProfileId)
+              ? [
+                  {
+                    value: connection.agentProfileId,
+                    label: view.profileName(connection.agentProfileId),
+                    disabled: true,
+                  },
+                ]
+              : []),
+          ]}
+          onChange={(value) => view.chooseProfile(id, value === DEFAULT_PROFILE ? null : value)}
+        />
+        <SegmentedRow
+          label="Projects"
+          description={
+            limited && allowed.size === 0
+              ? `${name} can’t start tasks until you allow a project.`
+              : `Where ${name} may start tasks.`
+          }
+          value={limited ? 'some' : 'all'}
+          options={[
+            { value: 'all', label: 'All' },
+            { value: 'some', label: 'Only some' },
+          ]}
+          onChange={(value) => view.limitProjects(id, value === 'some')}
+        />
+        {limited &&
+          view.projects.map((project) => (
+            <SwitchRow
+              key={project.id}
+              label={project.name}
+              value={allowed.has(project.id)}
+              onChange={(on) => view.allowProject(id, project.id, on)}
+            />
+          ))}
+      </Section>
+      <Section title="Revoke access">
+        <div>
+          <Row
+            label={`Revoke ${name}`}
+            description="It is refused from its next request on. Its tasks stay where they are."
+          >
+            <Button type="button" variant="destructive" size="sm" onClick={() => setRevoking(true)}>
+              Revoke…
+            </Button>
+          </Row>
+          {revoking && (
+            <ConfirmInline
+              sentence={`Revoke ${name}? This can’t be undone. Connecting it again makes a new connection with a new task and without these settings. To pause it instead, close its task.`}
+              actionLabel={`Revoke ${name}`}
+              destructive
+              onConfirm={revoke}
+              onCancel={() => setRevoking(false)}
+            />
+          )}
+        </div>
+      </Section>
+    </>
+  )
+})
+
+function Ago({ at }: { at: string }): JSX.Element {
+  const now = useAgeNow(at)
+  return <>{relativeTime(at, now)}</>
+}

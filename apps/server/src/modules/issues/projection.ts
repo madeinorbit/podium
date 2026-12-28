@@ -20,12 +20,13 @@ import {
   Repo,
   type RepoId,
   type RepoProjection,
-  type SlimIssueProjection,
   repoNameFromOrigin,
   repoToWire,
+  type SlimIssueProjection,
   toWire,
   withoutIssueBodies,
 } from '@podium/model'
+import { connectionAgentIdentity, connectionOfActor } from '../../command-principal'
 import { fromStorage } from '../../store/issue-storage'
 import type { IssueRow } from '../../store/types'
 
@@ -48,11 +49,14 @@ export function issueRowToProjection(row: IssueRow, labels: string[]): IssueProj
   if (!row.ownerUserId || !row.createdByActor || row.createdByOnBehalfOf === undefined) {
     throw new Error('issue ' + row.id + ' has incomplete ownership attribution')
   }
+  const connection = connectionOfActor(row.createdByActor)
   const actor = row.createdByActor.startsWith('session:')
     ? actorAgent(asAgentIdentityId(row.createdByActor.slice('session:'.length)))
     : row.createdByActor.startsWith('system:')
       ? actorSystem(row.createdByActor.slice('system:'.length))
-      : actorUser(asUserId(row.createdByActor))
+      : connection !== undefined
+        ? actorAgent(connectionAgentIdentity(connection))
+        : actorUser(asUserId(row.createdByActor))
   const ownership = {
     owner: row.ownerUserId,
     visibility: row.visibility ?? 'personal',

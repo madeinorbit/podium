@@ -810,6 +810,10 @@ export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
   'machines.diagnostic': 'asked for by a person, for a connected machine',
   'credentials.chatgpt-renew':
     'asked for by the login keeper when a session needs a fresh ChatGPT login',
+  'assistant-connections.ended':
+    "tells the SOURCE's platform to delete an ended assistant connection's tokens; no token comes along, and every moved connection is made again by a new sign-in",
+  'assistant-connections.recheck-replies':
+    "takes back an assistant's replies a machine of the SOURCE holds; every moved connection is made again by a new sign-in, and a reply still queued is checked again before it is handed over",
   'members.access-follow-up': "follows a change of a member's access, made on the new home",
   'notify.attention-push': 'a notice at the moment of an event; old events are not notified again',
   'notify.email': 'a notice at the moment of an event; old events are not notified again',

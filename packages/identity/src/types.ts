@@ -69,6 +69,16 @@ export interface IdentityConfig {
      * the library, so the edition that owns those tables hands them over here.
      */
     tables?: Record<string, object>
+    /**
+     * Routes of the extensions, below `basePath` and spelled as the extension declares
+     * them, that run outside the one transaction around every other library route. For a
+     * route that waits on another host: that transaction would hold a pooled connection
+     * for as long as the other host takes. Such a route commits each write by itself,
+     * except where the library opens a transaction of its own, which still goes through
+     * the database port. A route of the library itself is refused: its writes and account
+     * locks depend on the one transaction.
+     */
+    ownTransactions?: readonly string[]
   }
   /** Absent: the library's ids. */
   generateId?: (model: string) => string
@@ -492,7 +502,7 @@ export interface MembershipOperations {
   }): Promise<void>
   /**
    * The account of a member whose membership here is active. One statement by
-   * primary key. For the sign-in carry-over (POD-6751), which builds it.
+   * primary key. For the sign-in carry-over (POD-6751) and assistants (POD-9295).
    */
   accountOfActiveMember(memberId: string): Promise<string | undefined>
   /**

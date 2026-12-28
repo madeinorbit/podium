@@ -20,6 +20,7 @@ import {
   isLabelColorSlot,
   isReadyIssueStage,
   issueOverlayOf,
+  type MachineId,
   machinePathKey,
   type OrphanIssue,
   type RepoId,
@@ -1407,6 +1408,20 @@ export class IssueReportsModule {
    */
   async getMeta(id: string): Promise<IssueRow | null> {
     return (await this.store.row(await this.store.resolveRef(id))) ?? null
+  }
+
+  /**
+   * The repository a new issue at `repoPath` would be filed in, when it is one registered in
+   * this workspace now; `undefined` for a path no registered repository contains (POD-9275).
+   */
+  async registeredRepoIdOf(
+    repoPath: string,
+    machineId?: MachineId | null,
+  ): Promise<RepoId | undefined> {
+    const repos = this.store.deps.store.repos
+    const id = (await repos.issueRepoIdResolver())(repoPath, machineId)
+    if (id === null) return undefined
+    return (await repos.listRepos()).some((repo) => repo.repoId === id) ? id : undefined
   }
 
   /** Session-free existence check for server-side issue references. */

@@ -5,6 +5,12 @@ import type { Hono } from 'hono'
 import type { ApiServices } from './api-services'
 import type { DataEvents } from './data-events'
 import type { LivePartServices } from './live-part'
+import type {
+  AssistantConnectionEnded,
+  PluginAssistantConnections,
+} from './modules/assistant-connections/platform-port'
+import type { AssistantSignIns } from './modules/assistant-connections/sign-ins'
+import type { PluginAssistantEndpoint } from './modules/assistant-mcp/resource'
 import type { EventBus } from './modules/bus'
 import type { JobKind, JobKindDefinition, JobKindRef } from './modules/jobs/kinds'
 import type { WorkspaceImportGrants } from './modules/workspace-import/grants'
@@ -41,6 +47,9 @@ export interface ProcessComponentHealth {
  *  - `jobs` — schedule a declared background job on lane `worker`.
  *  - `memberships` — HOSTED ONLY (POD-8449): the platform says a workspace's memberships
  *    changed, after its own commit, and the workspace's identity catch-up comes due now.
+ *  - `assistantConnections`: HOSTED ONLY (POD-9275): the outside assistants members connected,
+ *    for the platform's sign-in server: make a connection at consent, and ask whether one is
+ *    live. In every process that serves requests; see also `onAssistantConnectionEnded`.
  *
  * A process serves many workspaces and has no one registry: a plugin acts per workspace through
  * `onWorkspace` and `onMachineWorkspace` (POD-8184), and per request through `workspaceOf`.
@@ -69,6 +78,8 @@ export interface PodiumPluginHooks {
   memberships?: PluginMemberships
   /** Hosted only: the import job of a moved workspace (POD-9040). Absent when self-hosted. */
   workspaceImports?: PluginWorkspaceImports
+  /** Hosted only: the connected assistants (see above, POD-9275). Absent when self-hosted. */
+  assistantConnections?: PluginAssistantConnections
 }
 
 /**
@@ -108,13 +119,27 @@ export function pluginHooksFor(input: {
   readonly jobs: PluginJobs
   readonly memberships: PluginMemberships
   readonly workspaceImports?: PluginWorkspaceImports
+  readonly assistantConnections?: PluginAssistantConnections
   readonly componentHealth?: () => ProcessComponentHealth
 }): PodiumPluginHooks {
   const { hono, config, role, jobs, memberships } = input
   const health = input.componentHealth ? { componentHealth: input.componentHealth } : {}
   const imports = input.workspaceImports ? { workspaceImports: input.workspaceImports } : {}
+  const assistants = input.assistantConnections
+    ? { assistantConnections: input.assistantConnections }
+    : {}
   return input.mode === 'hosted'
-    ? { hono, config, role, jobs, lifecycle: input.lifecycle(), memberships, ...imports, ...health }
+    ? {
+        hono,
+        config,
+        role,
+        jobs,
+        lifecycle: input.lifecycle(),
+        memberships,
+        ...imports,
+        ...assistants,
+        ...health,
+      }
     : { hono, config, role, jobs, ...health }
 }
 
@@ -237,6 +262,28 @@ export interface PodiumPlugin {
    * without it.
    */
   onWorkspacePurged?(workspaceId: WorkspaceId): Promise<void>
+  /**
+   * AN ASSISTANT'S CONNECTION ENDED (POD-9275): its person revoked it, or left the workspace.
+   * `isLive` answers no from the commit on; here the platform deletes the connection's refresh
+   * tokens and grants, the second step of a revoke. Called in the background worker by a job
+   * the revoke scheduled in its own transaction, and awaited. It must be safe to call again: a
+   * hook that throws is called again with backoff. The connection id never comes back.
+   */
+  onAssistantConnectionEnded?(ended: AssistantConnectionEnded): Promise<void>
+  /**
+   * UNTIL WHEN CONNECTED ASSISTANTS CAN WORK WITHOUT THEIR PERSON (POD-9279). The platform keeps
+   * the refresh tokens, and one can end while the connection stays live: nobody used it for a
+   * month, or the platform withdrew it. Answered from the platform's own rows when a person opens
+   * Settings; never stored here. See {@link AssistantSignIns} for the answer.
+   */
+  readonly assistantSignIns?: AssistantSignIns
+  /**
+   * THE ASSISTANT ENDPOINT (POD-9276, modules/assistant-mcp): its public address, and the
+   * sign-in server whose tokens it takes. With it, a hosted `api` process serves
+   * `/assistant/mcp`; without it (every self-hosted server) the path answers 404. The first
+   * plugin that has it answers.
+   */
+  readonly assistantEndpoint?: PluginAssistantEndpoint
   /**
    * THE IMPORT GRANTS of moved workspaces (POD-9040, modules/workspace-import/grants.ts): the
    * hosted edition issues them on its account page and answers for them here. With it, a hosted

@@ -175,6 +175,14 @@ export interface PrincipalMailPolicy {
    *  asks nothing of machines: without it that check builds the machine half
    *  too, a fleet ownership read per queued row (POD-6229). */
   ceilingFor?(principal: CommandPrincipal): HumanCeiling | Promise<HumanCeiling>
+  /**
+   * THE CONNECTION A ROW WAS SENT THROUGH, CHECKED AT EVERY APPLY (POD-9278), whatever the row
+   * addresses and before its person's ceiling: an assistant's reply waits for the agent's next
+   * turn, and its person may revoke the assistant meanwhile. `undefined`: the row names none.
+   */
+  connectionAtApply?(
+    message: MessageRow,
+  ): Promise<{ ok: true } | { ok: false; reason: string } | undefined>
 }
 
 /** What {@link principalMailPolicy} gives the message gate and the delivery. */
@@ -194,6 +202,8 @@ export interface PrincipalMailPolicyPorts {
 export function principalMailPolicy(opts: PrincipalMailPolicy): PrincipalMailPolicyPorts {
   const authorizeAtApply = Object.assign(
     async (message: MessageRow) => {
+      const connection = await opts.connectionAtApply?.(message)
+      if (connection?.ok === false) return connection
       if (message.toKind !== 'issue' || !message.toId) return { ok: true } as const
       const principal = await opts.principalForMessage(message)
       if (!principal)

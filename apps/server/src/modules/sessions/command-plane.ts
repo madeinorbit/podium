@@ -490,6 +490,8 @@ function spawnedByRefFor(principal: CommandPrincipal): SpawnedByRef {
       return { kind: 'user' }
     case 'agent':
       return { kind: 'session', id: principal.agentSessionId }
+    case 'connection':
+      return { kind: 'connection', id: principal.connectionId }
     case 'system':
       return { kind: 'system', job: principal.job }
   }
@@ -502,6 +504,10 @@ export function bindingPrincipalFor(principal: CommandPrincipal): SessionBinding
       return { kind: 'user', userId: principal.user }
     case 'agent':
       return { kind: 'agent', parentBindingId: principal.agentSessionId }
+    case 'connection':
+      // An outside assistant starts a session only through its task's start, which binds the
+      // session to its member; never through the session commands.
+      throw new Error('an assistant connection cannot start a session directly')
     case 'system':
       return { kind: 'system', job: principal.job }
   }

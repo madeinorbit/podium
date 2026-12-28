@@ -101,7 +101,9 @@ function bootFixture(
         ? {
             holdForTests: [HOSTED_WORKSPACE],
             identityWithoutSeamForTests: true as const,
-            plugins: [{ name: 'imports', register() {}, workspaceImports: new MemoryImportGrants() }],
+            plugins: [
+              { name: 'imports', register() {}, workspaceImports: new MemoryImportGrants() },
+            ],
           }
         : {}),
       skipSyncWorkerForTests: true,
@@ -195,8 +197,9 @@ const samplePath = (entry: EntryPoint, query: Record<string, string> = {}) => {
   return search ? `${path}?${search}` : path
 }
 // /feed belongs to the separate Sync process; its edge is covered by sync-process.core-process.
+// A `token` row takes no selector (assistant-endpoint.core-process).
 const BOUND = WORKSPACE_ENTRY_POINTS.filter(
-  (entry) => entry.binding !== 'unbound' && entry.path !== '/feed',
+  (entry) => entry.binding !== 'unbound' && entry.binding !== 'token' && entry.path !== '/feed',
 )
 
 for (const engine of ['sqlite', 'pg'] as const) {

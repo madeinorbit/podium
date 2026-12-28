@@ -20,7 +20,9 @@
  *   was given, only that machine's journal says whether typing started: the release asks it,
  *   the daemon forgets those journal records, and the answer ends each message, `unknown` when
  *   typing started and failed when it never did. No answer (the machine never came back before
- *   the release's deadline) ends them as "may have arrived".
+ *   the release's deadline) ends them as "may have arrived". A session that stopped with no
+ *   conversation to resume fails its messages at once, and its release only empties the
+ *   machine's queue ({@link dropQueuedInput}).
  *
  * Rows only, in any process; the message moves go through the serving process's message service
  * ({@link registerSessionCustodyHandlers}), as a delivery's sender check does.
@@ -34,7 +36,7 @@ import {
   SessionCustodyCommandResult,
 } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
-import type { SessionStore } from '../../store'
+import type { SessionRow, SessionStore } from '../../store'
 import {
   createMachineCommand,
   defineCommandKind,
@@ -359,6 +361,55 @@ export async function releaseQueuedInput(
     for (const id of released.mayHaveArrived) mayHaveArrived.add(id)
   }
   await ends.stoppedSessions(scope, sessionIds, end, leftToMachine, mayHaveArrived)
+}
+
+/**
+ * THE QUEUE OF A SESSION THAT STOPS WITH NO CONVERSATION TO RESUME (POD-5284) goes, in the
+ * caller's transaction or its own; its messages failed already. THE MACHINE IS TOLD (POD-9301):
+ * a row it was given waits in the agent's live delivery queue, and the park that ends that
+ * process can still be taken back. An agent that never told its conversation can be started
+ * again (`Session.neverBound`), and a wake cancels a park its machine has not run (POD-7756):
+ * the agent would then type a message whose sender was told it failed. The release is numbered
+ * before that wake's run, and no wake cancels it. It has no latest start, as the park has none.
+ */
+export async function dropQueuedInput(
+  store: SessionStore,
+  session: Pick<SessionRow, 'id' | 'machineId'>,
+  opts: { readonly now?: number } = {},
+): Promise<void> {
+  await store.transact(async () => {
+    const handed = (await store.sync.listQueuedMessages(session.id))
+      .filter(wasHandedOver)
+      .map((raw) => raw.id)
+    await store.sync.deleteQueuedMessagesForSession(session.id)
+    // The session's turn hop goes with its queue (POD-7911, design POD-7834 D6).
+    await store.messages.clearTurnHop(session.id)
+    for (let i = 0; i < handed.length; i += SESSION_CUSTODY_ROWS_MAX) {
+      try {
+        await createMachineCommand(
+          store,
+          {
+            id: `custody:${session.id}:${randomUUID()}`,
+            machineId: session.machineId,
+            kind: SESSION_CUSTODY_KIND,
+            partition: sessionPartition(session.id),
+            body: {
+              sessionId: session.id,
+              release: true,
+              rowIds: handed.slice(i, i + SESSION_CUSTODY_ROWS_MAX),
+            } satisfies SessionCustodyCommandBody,
+          },
+          opts.now !== undefined ? { now: opts.now } : {},
+        )
+      } catch (error) {
+        if (!(error instanceof MachineCommandRefusedError)) throw error
+        log.warn('a stopped session’s machine could not be told to drop the rows it holds', {
+          sessionId: session.id,
+          reason: error.refusal,
+        })
+      }
+    }
+  })
 }
 
 /**

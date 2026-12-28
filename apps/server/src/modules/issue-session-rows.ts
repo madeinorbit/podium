@@ -177,11 +177,14 @@ export class IssueSessionRows {
         deletedSessionIds: [],
       }
     const sessionIds = await this.membersToDelete(current.id, current.worktreePath, by)
-    const issuePlan = await this.deps.issues.crud.prepareSoftDelete(current.id)
-    await this.deps.arbitrate(writer).commit({
+    const { result: issuePlan } = await this.deps.arbitrate(writer).commit({
       write: async (scope) => {
         await this.writeSessionDeletes(scope, current.id, sessionIds)
-        await issuePlan.write(scope)
+        // Drafted after the sessions' deletes: the end of a run they cancel puts the issue's
+        // planned worktree back, which moves the issue's revision (POD-9289).
+        const plan = await this.deps.issues.crud.prepareSoftDelete(current.id)
+        await plan.write(scope)
+        return plan
       },
     })
     afterCommit(async () => await issuePlan.publish(), 'issue-session-delete-broadcast')

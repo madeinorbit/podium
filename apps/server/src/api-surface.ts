@@ -640,6 +640,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   // the rows (POD-8480), so any process answers.
   ...procedures('vault', [[['status', 'reset'], A]]),
   ...procedures('agentProfiles', [[['list', 'show', 'export'], A]]),
+  // The caller's connected assistants (POD-9275): rows, and a job row for a revoke.
+  ...procedures('assistantConnections', [[['list', 'names', 'update', 'revoke'], A]]),
   ...procedures('memory', [[['preview', 'search', 'export'], A]]),
   ...procedures('notices', [[['list', 'unreadCount'], A]]),
   ...procedures('layout', [[['get', 'set', 'clear'], A]]),
@@ -979,6 +981,11 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   // A session's tool token, a row of the request's workspace (`workspaceOf`); no tool is mounted.
   route('http:POST /mcp', '/mcp', A),
   route('http:GET /mcp', '/mcp', A),
+  // Outside assistants (POD-9276): the token names the workspace; rows of it, in any process.
+  route('http:ALL /assistant/mcp', '/assistant/mcp', A),
+  // Its public metadata: the plugin's configuration, no workspace.
+  route('http:GET /.well-known/oauth-protected-resource/assistant/mcp', '/.well-known/', A),
+  route('http:GET /.well-known/oauth-protected-resource', '/.well-known/', A),
   // A daemon's upload of a session's history (POD-9060): a machine upload token of the request's
   // workspace; rows and files of that workspace.
   route('http:PUT /machine-upload/history/:sessionId/:first/:last', '/machine-upload/', A),

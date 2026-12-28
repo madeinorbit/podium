@@ -46,6 +46,8 @@ export type BootRelevantConfigField = (typeof BOOT_RELEVANT_CONFIG_FIELDS)[numbe
 export interface ClientServerCapabilities {
   readonly hosted: boolean
   readonly noticeEmail?: true
+  /** Where an outside assistant connects. Absent: this server has no sign-in for assistants. */
+  readonly assistantAddress?: string
   readonly serverUpdates: boolean
   readonly serverTransfer: boolean
   readonly setupRoutes: boolean
@@ -59,6 +61,7 @@ function isClientServerCapabilities(value: unknown): value is ClientServerCapabi
   return (
     typeof flags.hosted === 'boolean' &&
     (flags.noticeEmail === undefined || (flags.hosted && flags.noticeEmail === true)) &&
+    (flags.assistantAddress === undefined || typeof flags.assistantAddress === 'string') &&
     typeof flags.serverUpdates === 'boolean' &&
     typeof flags.serverTransfer === 'boolean' &&
     typeof flags.setupRoutes === 'boolean' &&

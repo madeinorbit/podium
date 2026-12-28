@@ -83,6 +83,10 @@ export const controlSubjectFromCommand = (principal: CommandPrincipal): ControlS
         role: null,
         agentSessionId: principal.agentSessionId,
       }
+    case 'connection':
+      // An outside assistant neither watches nor drives a terminal: no human to act as, so
+      // every control question about it answers no.
+      return { kind: 'system', human: null, role: null }
     case 'system':
       return { kind: 'system', human: null, role: null }
   }

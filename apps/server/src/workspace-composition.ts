@@ -27,6 +27,7 @@ import { type MemberCredentials, memberCredentials } from './identity/member-cre
 import { createMemberOfRequest, type MemberOfRequest } from './identity/member-of-request'
 import { openServerIdentity, type ServerIdentity } from './identity/server-identity'
 import { composeWorkspaceLedger, type LedgerComposition } from './ledger-composition'
+import { assistantSignInsOf } from './modules/assistant-connections/sign-ins'
 import type { EffectExecutorRegistry } from './modules/effects/registry'
 import { issueCreator } from './modules/issues/service/creation'
 import type { TranscriptLakeStorage } from './modules/memory/lake'
@@ -168,6 +169,8 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
     const hosted = process.capabilities.mode === 'hosted'
     // THE PLAN'S LIMITS (POD-8439): asked of the plugins at each check, never copied.
     const limits = workspaceLimitsOf(process.options.plugins, id)
+    // The sign-ins of connected assistants (POD-9279), asked of the platform when they are shown.
+    const assistantSignIns = assistantSignInsOf(process.options.plugins, id)
     const identity = await openServerIdentity(store, {
       // A hosted workspace's seam, asked per workspace; a self-hosted server builds its own core.
       ...(hosted ? { seam: process.options.workspaces?.identity(id) } : {}),
@@ -221,6 +224,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
       ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
       workspaceLimits: limits,
+      ...(assistantSignIns ? { assistantSignIns } : {}),
       ...(process.cloud ? { cloud: process.cloud } : {}),
       hostMachine: store.hostMachine,
       servesHub: process.role.hub,
