@@ -25,7 +25,7 @@ import {
 } from '@podium/protocol/daemon'
 import { afterEach, expect, it } from 'vitest'
 import { type CommandRunContext, NO_COMMAND_LINK } from '../machine-commands/kinds'
-import { WIP_MESSAGE } from './capture'
+import { WIP_MESSAGE, withoutLogin } from './capture'
 import type { ConversationHomes } from './conversations'
 import { sandboxRestoreKind } from './restore'
 import { createSandboxSave } from './save'
@@ -139,12 +139,17 @@ function setUp(maxBytes?: number) {
         before,
       ),
     )
-  const restore = async (saved: SandboxSaveResult, into = clone('two')) => {
+  const restore = async (
+    saved: SandboxSaveResult,
+    into = clone('two'),
+    make?: { origin?: string | undefined },
+  ) => {
     const outcome = await sandboxRestoreKind({ conversations: homes('two') }).run(
       {
         repo: {
           path: into,
           was: repo,
+          ...(make ? { make } : {}),
           work: saved.work.map((work: SavedWork, n) => ({ ...work, id: `w${n}` })),
         },
         conversations: saved.conversations.flatMap(({ file, sessionId }) =>
@@ -275,11 +280,25 @@ it('saves a detached head, a branch with no upstream and a repository with no or
   git(repo, 'remote', 'remove', 'origin')
   const alone = await save()
   expect(alone.work.find((work) => work.branch === 'main')?.basis).toEqual([])
-  const empty = join(root, 'empty')
-  execFileSync('git', ['init', '-q', '-b', 'main', empty])
-  const whole = await restore(alone, empty)
+  // Podium never cloned this one: it is made where it was.
+  const whole = await restore(alone, join(root, 'made'), {})
   expect(whole.outcome.state).toBe('succeeded')
   expect(git(whole.tree, 'rev-parse', 'HEAD')).toBe(tip)
+  expect(status(whole.repo)).toEqual(['?? .worktrees/task/'])
+  expect(existsSync(join(whole.repo, 'kept'))).toBe(true)
+
+  git(repo, 'remote', 'add', 'origin', `file://${join(root, 'origin.git')}`)
+  git(repo, 'fetch', '-q')
+  const cloned = await save()
+  const origin = cloned.work[0]?.origin
+  expect(origin).toBe(`file://${join(root, 'origin.git')}`)
+  const made = await restore(cloned, join(root, 'cloned'), { origin })
+  expect(made.outcome.state).toBe('succeeded')
+  expect(git(made.tree, 'rev-parse', 'HEAD')).toBe(tip)
+  expect(withoutLogin('https://me:secret@git.example.com/a.git')).toBe(
+    'https://git.example.com/a.git',
+  )
+  expect(withoutLogin('git@git.example.com:a/b.git')).toBe('git@git.example.com:a/b.git')
 })
 
 it('an interrupted save is no save, and the one before still opens', async () => {

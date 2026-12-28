@@ -33,7 +33,7 @@ export const saveFileId = (id: string): string => `sandbox-save:${id}`
 /** The part of a save only its restore and its sentence read. */
 export interface SaveFacts
   extends Partial<
-    Pick<SavedWork, 'tip' | 'wip' | 'stash' | 'basis' | 'commits' | 'files' | 'leftOut'>
+    Pick<SavedWork, 'origin' | 'tip' | 'wip' | 'stash' | 'basis' | 'commits' | 'files' | 'leftOut'>
   > {
   readonly leftOutCount?: number | undefined
   /** The name of the held file. */
@@ -193,9 +193,9 @@ export async function recordSaves(
   // The unchanged first: one may take the bytes of a save another entry replaces.
   const first = [...saved.work].sort((x, y) => Number(!!y.unchanged) - Number(!!x.unchanged))
   for (const work of first) {
-    const { tip, wip, stash, basis, commits, files, leftOut, leftOutCount, file } = work
+    const { origin, tip, wip, stash, basis, commits, files, leftOut, leftOutCount, file } = work
     const facts: SaveFacts = {
-      ...{ tip, wip, stash, basis, commits, files, leftOut, leftOutCount, file },
+      ...{ origin, tip, wip, stash, basis, commits, files, leftOut, leftOutCount, file },
     }
     await keep(work, {
       id: workId(machineId, work),

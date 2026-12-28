@@ -14,7 +14,7 @@
  * RUNS AGAIN after a failure or a daemon restart: what is there already is left as it is. Nothing
  * of the save is let go here; the server keeps it until a newer one is whole.
  */
-import { mkdtemp, readdir, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -135,6 +135,8 @@ async function putBranch(repo: string, name: string, tip: string): Promise<strin
   }
   const placed = await placeBranch(repo, { name, tip })
   if (!placed) throw new Error(`no branch could be made for ${name}`)
+  // Checked out before it had a commit: a repository made here.
+  if (tree && placed === name) await mustGit(tree.path, ['reset', '--quiet', '--hard'])
   return placed
 }
 
@@ -164,6 +166,14 @@ async function putWorktree(
     '--quiet',
     ...(branch ? ['--', path, branch] : ['--detach', '--', path, tip]),
   ])
+}
+
+/** A repository Podium did not clone, made again: empty, or with what its origin has. */
+async function makeRepository(path: string, origin: string | undefined): Promise<void> {
+  await mkdir(path, { recursive: true })
+  if (!origin) return void (await mustGit(path, ['init', '--quiet', '--initial-branch=main']))
+  // The path is made by `mkdir`: the clone goes into the empty folder.
+  await mustGit(path, ['clone', '--quiet', '--', origin, '.'])
 }
 
 async function restoreWork(
@@ -230,7 +240,9 @@ export function sandboxRestoreKind(
           try {
             const { repo } = body
             if (repo) {
-              if (!(await gitStep(repo.path, ['rev-parse', '--git-dir'])).ok)
+              const isThere = async () => (await gitStep(repo.path, ['rev-parse', '--git-dir'])).ok
+              if (!(await isThere()) && repo.make) await makeRepository(repo.path, repo.make.origin)
+              if (!(await isThere()))
                 return failed('missing-repository', `${repo.path} is no repository`)
               await withRepoLock(
                 repo.path,

@@ -1497,6 +1497,8 @@ const SaveFile = {
 export const SavedWork = z.object({
   ...SaveFile,
   repoPath: BranchPath,
+  /** The address of its origin, never with a user or password in it. */
+  origin: z.string().max(2048).optional(),
   /** Absent: the branch is checked out nowhere. */
   worktreePath: BranchPath.optional(),
   /** Absent: a detached HEAD, or a stash. */
@@ -1547,6 +1549,8 @@ export const SandboxRestoreCommandBody = z.object({
       /** The clone here, and where it was in the sandbox before. */
       path: BranchPath,
       was: BranchPath,
+      /** Podium did not clone it: make it here first, from its origin if it had one. */
+      make: z.object({ origin: z.string().max(2048).optional() }).optional(),
       work: z.array(RestoreWork).max(SANDBOX_SAVE_MAX.entries),
     })
     .optional(),

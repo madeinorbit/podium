@@ -27,7 +27,16 @@ import { commitOf, gitStep, lines, mustGit } from './git'
 export interface Captured
   extends Pick<
     SavedWork,
-    'repoPath' | 'worktreePath' | 'branch' | 'tip' | 'wip' | 'stash' | 'commits' | 'files' | 'mark'
+    | 'repoPath'
+    | 'origin'
+    | 'worktreePath'
+    | 'branch'
+    | 'tip'
+    | 'wip'
+    | 'stash'
+    | 'commits'
+    | 'files'
+    | 'mark'
   > {
   readonly leftOut: readonly string[]
   /** Something here is on no origin: it needs a pack. */
@@ -240,6 +249,15 @@ export function marked(work: Omit<Captured, 'mark'>): Captured {
   }
 }
 
+/** An address without the user and password somebody put into it; a path or `git@host:` stays. */
+export function withoutLogin(url: string): string {
+  return url
+    .trim()
+    .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/@]*@/i, (whole, scheme: string) =>
+      /^https?:/i.test(scheme) ? scheme : whole.replace(/:[^/:@]*@$/, '@'),
+    )
+}
+
 /** Everything in the repository at `path` that a fresh clone would not have. */
 export async function captureRepository(
   path: string,
@@ -248,6 +266,8 @@ export async function captureRepository(
   const bases = await basesOf(path)
   const trees = parseGitWorktreeList(await mustGit(path, ['worktree', 'list', '--porcelain', '-z']))
   const repoPath = trees[0]?.path ?? path
+  const origin = withoutLogin((await gitStep(repoPath, ['remote', 'get-url', 'origin'])).stdout)
+  const from = { repoPath, ...(origin ? { origin } : {}) }
   const work: Captured[] = []
   const seen = new Set<string>()
   for (const tree of trees) {
@@ -267,7 +287,7 @@ export async function captureRepository(
     if (nothing && (isMain || tip === null)) continue
     work.push(
       marked({
-        repoPath,
+        ...from,
         worktreePath: tree.path,
         ...(tree.branch ? { branch: tree.branch } : {}),
         tip,
@@ -292,7 +312,7 @@ export async function captureRepository(
     if (seen.has(branch)) continue
     const commits = await countAhead(repoPath, [tip])
     if (commits === 0) continue
-    work.push(marked({ repoPath, branch, tip, commits, files: 0, leftOut: [], needsPack: true }))
+    work.push(marked({ ...from, branch, tip, commits, files: 0, leftOut: [], needsPack: true }))
   }
   const stash = lines((await gitStep(repoPath, ['stash', 'list', '--format=%H'])).stdout).slice(
     0,
@@ -301,7 +321,7 @@ export async function captureRepository(
   if (stash.length > 0) {
     work.push(
       marked({
-        repoPath,
+        ...from,
         tip: stash[0] as string,
         stash,
         commits: 0,

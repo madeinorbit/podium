@@ -221,7 +221,15 @@ export async function beginReturn(store: SessionStore, machineId: MachineId): Pr
   const saves = await store.sandboxSaves.ofMachine(machineId)
   const state: ReturnState = { open: {} }
   try {
-    for (const [at, repo] of (await store.repos.listRepos(machineId)).entries()) {
+    const repos = await store.repos.listRepos(machineId)
+    // Work in a repository Podium never registered: the agent made it, or cloned it itself.
+    const others = new Set(
+      saves.flatMap(({ repoPath }) =>
+        repoPath && !repos.some((repo) => machinePathsEqual(repo.path, repoPath)) ? repoPath : [],
+      ),
+    )
+    const own = [...others].map((path) => ({ path, originUrl: null, repoId: null, prefix: null }))
+    for (const [at, repo] of [...repos, ...own].entries()) {
       const { originUrl, repoId } = repo
       if (originUrl && repoId && cloneRefusalOf(repo) === undefined) {
         const { command } = await createRepoCloneCommand(store, {
@@ -235,10 +243,15 @@ export async function beginReturn(store: SessionStore, machineId: MachineId): Pr
         })
         state.open[command.id] = repo.path
       } else {
-        // It had no origin: its save holds the whole history.
+        // Podium cannot clone it; the sandbox makes it. With no origin its save is all of it.
+        const known = saves.find(
+          (save) => save.repoPath && machinePathsEqual(save.repoPath, repo.path),
+        )
+        const origin = known && factsOf(known).origin
         const id = await restore(store, machineId, `${run}:${at}`, saves, {
           path: repo.path,
           was: repo.path,
+          make: origin ? { origin } : {},
         })
         if (id) state.open[id] = null
       }
@@ -259,7 +272,7 @@ async function restore(
   machineId: MachineId,
   run: string,
   saves: readonly SandboxSaveRow[],
-  repo?: { readonly path: string; readonly was: string },
+  repo?: Omit<NonNullable<SandboxRestoreCommandBody['repo']>, 'work'>,
 ): Promise<string | undefined> {
   const wanted = saves.filter(
     (save) =>
