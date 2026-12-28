@@ -100,6 +100,9 @@ export const LEAN_GATE_FILES: readonly string[] = [
   // A screen whose rows each ask their own instance opens with a fixed number of fetches
   // and wire instances [POD-7602]: the deck and the issue page of a small workspace.
   'packages/client-graph/src/screen-budgets.lean.test.ts',
+  // Every message on the wire against its committed example [POD-9264]: a schema change that
+  // did not update the examples was found six days later, by chance.
+  'packages/protocol/src/wire-golden.test.ts',
 ]
 
 /** The lane the gate takes its files from, and whose size it reports against. */
