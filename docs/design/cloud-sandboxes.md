@@ -254,11 +254,26 @@ copy between a person's machines (`login.export`) refuses a sandbox as target an
 access token ends by itself within its table row's time. Podium does not run the vendor's sign-out:
 nobody has shown that it ends only that one login, and it must never end the person's own.
 
-**Settings in a sandbox.** What Podium hands to a session itself applies as on any machine: its MCP
-tool mounts, the instructions of the task and the agent profile, hooks, permission mode, model and
-theme. What lives only in the person's own folders does not: `CLAUDE.md` and `AGENTS.md`
-in the home folder, personal skills, agents, commands and plugins, `settings.json`, `config.toml`,
-MCP servers added in the harness itself, and their OAuth logins.
+**Settings in a sandbox.** Podium supplies the session's tool mounts, task instructions, agent
+profile, hooks, permission mode, model and theme as on any machine. In Settings → Agents, a member
+can also turn on **Bring my agent setup to my sandboxes**. It starts off. The list there shows
+the saved files and MCP servers and why anything was skipped.
+
+Each adapter names the files and settings it accepts. These include home instructions such as
+`CLAUDE.md` and `AGENTS.md`, skills, agents, commands and rules. Passive documents from plugins go
+into the corresponding standalone folders. Executable plugins, hooks, automatic shell commands,
+linked files and credentials stay behind. Only selected settings and simple HTTPS MCP endpoints
+travel. A server with an embedded secret is listed as **needs its secret**. The source checks
+the outgoing text for secrets and leaves out a file on a match. The sandbox checks again.
+Limits are 128 KiB per file, 512 files and 2 MiB per bundle.
+
+The worker checks on connection and every five minutes. It prefers the previous source while
+online, among the member's own non-cloud machines. One encrypted, versioned copy per member lives
+in the workspace's file storage. The workspace vault holds its key. A sandbox can therefore wake
+while that computer is off. On connection and before launch the worker checks the sandbox's
+receipt and sends a newer version. A start waits at most two seconds for setup. A late copy is
+available to the next session. Updates preserve local edits. Turning the switch off removes the
+saved copy and stops delivery. Files already installed remain until the sandbox is deleted.
 
 ### 3.8 Git: any repository
 
