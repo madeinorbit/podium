@@ -9,7 +9,7 @@ import { ThemeProvider } from '@/app/theme'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Toaster } from '@/components/ui/sonner'
-import { CloudContext } from '@/features/machines/cloud-place'
+import { CloudPlaces } from '@/features/machines/cloud-place'
 import { SettingsView } from '@/features/settings/SettingsView'
 import { Row } from '@/features/settings/sections/shared'
 import {
@@ -93,14 +93,12 @@ function Harness() {
 }
 createRoot(document.getElementById('root')!).render(
   <ServerCapabilitiesContext.Provider value={hosted ? cloudServer : legacyServerCapabilities}>
-    <CloudContext.Provider
-      value={{
-        capabilities: { enabled: params.has('sandbox'), sizes: ['medium'] },
-        last: {},
-        remember: () => {},
-      }}
-    >
+    {params.get('page') === 'cloud' ? (
+      <CloudPlaces>
+        <Harness />
+      </CloudPlaces>
+    ) : (
       <Harness />
-    </CloudContext.Provider>
+    )}
   </ServerCapabilitiesContext.Provider>,
 )
