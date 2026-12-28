@@ -619,7 +619,7 @@ describe('a real daemon restart re-adopts headless engines (POD-4433)', () => {
       expect(incarnations('grok')).toEqual([String(grokPid)])
 
       // CLAUDE: the stream engine re-attaches to the survivor by journal; the
-      // turn sent after adopt completes on the same child — same pid, one
+      // open turn and the one sent after adopt complete on the same child — same pid, one
       // incarnation line, no fresh `claude`.
       const claudeHost = createClaudeEngineHost({
         facts: claudeFacts,
@@ -662,12 +662,17 @@ describe('a real daemon restart re-adopts headless engines (POD-4433)', () => {
           // the stream ends with the session
         }
       })()
+      const claudeCompleted = (turnEpoch: number): boolean =>
+        claudeCollected.some(
+          (event) =>
+            event.t === 'turn' && event.ev.ev === 'completed' && event.turnEpoch === turnEpoch,
+        )
+      // The turn generation 1 left open ended while nobody was attached: the
+      // adopted handle closes it, under its own number (POD-9262).
+      await waitFor(() => claudeCompleted(1), 'the in-flight claude turn to complete', 30_000)
       await adoptedClaude.send({ id: 'claude-second', text: 'second turn' }, { origin: 'human', delivery: 'when-ready' })
       await waitFor(
-        () =>
-          claudeCollected.some(
-            (event) => event.t === 'turn' && event.ev.ev === 'completed',
-          ),
+        () => claudeCompleted(2),
         'the claude turn to complete on the adopted engine',
         30_000,
       )

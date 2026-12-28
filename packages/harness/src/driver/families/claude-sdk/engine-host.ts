@@ -63,7 +63,9 @@ import {
   claudeStreamEnvOverlay,
   createClaudeStreamClient,
 } from './protocol.js'
+import { type RingReplay, replayRing, turnInPast } from './ring-replay.js'
 import type {
+  ClaudeSdkRejoinedTurn,
   ClaudeSdkRuntimeHost,
   ClaudeSdkStreamPosition,
   ClaudeSdkTurnHandle,
@@ -251,6 +253,8 @@ interface HeldEngine {
   attachment: EngineAttachment
   client: ClaudeStreamClient
   childPid: number | undefined
+  /** Where the engine's output stood when this attachment connected. */
+  seqHigh?: bigint
   exit: { code: number; signal: number } | undefined
   /** The channel is gone though the engine never said it ended (POD-9253). */
   lost?: EngineChannelLoss
@@ -265,6 +269,40 @@ interface HeldEngine {
 }
 
 type StartTurnInput = Parameters<ClaudeSdkRuntimeHost['startTurn']>[0]
+type RejoinTurnInput = Parameters<NonNullable<ClaudeSdkRuntimeHost['rejoinTurn']>>[0]
+type StreamTurn = ReturnType<ClaudeStreamClient['turn']>
+
+/** The stream turn behind a handle, once there is one. */
+interface LiveTurn {
+  turn: StreamTurn | undefined
+  tornDown: boolean
+}
+
+/** How long a rejoin reads the ring before it gives the turn up. */
+const RING_READ_MS = 5_000
+
+function streamCallbacks(input: RejoinTurnInput): Parameters<ClaudeStreamClient['turn']>[1] {
+  return {
+    onPartialText: input.onPartialText,
+    ...(input.onThinking ? { onThinking: input.onThinking } : {}),
+    onPermission: input.onPermission,
+    ...(input.onToolSummary ? { onToolSummary: input.onToolSummary } : {}),
+    ...(input.onMode ? { onMode: input.onMode } : {}),
+    // Status badges (`starting`/`running`/`tool`) are dropped at the session
+    // layer: only partial text travels up through `onPartialText`.
+    emit: () => {},
+  }
+}
+
+function turnResult(outcome: Awaited<StreamTurn['done']>): Awaited<ClaudeSdkTurnHandle['done']> {
+  return {
+    resumeValue: outcome.harnessSessionId,
+    output: outcome.output,
+    ...(outcome.textRecordUuid ? { itemId: outcome.textRecordUuid } : {}),
+    ...(outcome.observedModel ? { observedModel: outcome.observedModel } : {}),
+    ...(outcome.observedEffort ? { observedEffort: outcome.observedEffort } : {}),
+  }
+}
 
 /**
  * The session layer's ownership of this session's engine. Engines are never
@@ -315,6 +353,7 @@ function hostLineTransport(
   attachment: EngineAttachment,
   banner: { text: string },
   endedCbs: Set<() => void>,
+  replay?: RingReplay,
 ): ClaudeStreamTransport {
   const write = attachment.connection.write
   if (!write) {
@@ -334,6 +373,7 @@ function hostLineTransport(
       })
     },
     onLine(handler) {
+      if (replay) return replay.onLine((line) => void (closed || handler(line)))
       return attachment.connection.onData((_seq, chunk) => {
         if (closed) return
         banner.text = `${banner.text}${chunk.toString('utf8')}`.slice(-2000)
@@ -373,6 +413,9 @@ export interface ClaudeEngineHost {
    *  read back, never a store this family holds. */
   bindings: EngineBindingRecords<ClaudeEngineJournalEntry>
   startTurn(input: StartTurnInput): ClaudeSdkTurnHandle
+  /** Take up the turn that outlived its daemon; see the runtime host's port.
+   *  Optional so a test host without engines can omit it. */
+  rejoinTurn?(input: RejoinTurnInput): Promise<ClaudeSdkRejoinedTurn | undefined>
   /** Native operations/readers never create or adopt an engine. */
   requestNative?(
     sessionId: SessionId,
@@ -506,6 +549,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     }
     const held = tapEngine(sessionId, attachment)
     held.childPid = welcome.childPid
+    if (welcome.seqHigh !== undefined) held.seqHigh = welcome.seqHigh
     return held
   }
 
@@ -592,6 +636,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     sessionId: SessionId,
     held: HeldEngine,
     spec: ClaudeStreamTurnSpec,
+    replay?: RingReplay,
   ): Promise<string> {
     const banner = { text: held.banner }
     const transport = hostLineTransport(
@@ -607,6 +652,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
         },
       },
       held.endedCbs,
+      replay,
     )
     // The id this invocation named (`--session-id` fresh, `--resume` after):
     // the CLI keeps it, and reports it only once a user line arrives.
@@ -632,6 +678,70 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       },
     })
     return held.client.ready
+  }
+
+  /** The model and effort the surviving engine was started with. */
+  function recordedConfiguration(sessionId: SessionId): { model?: string; effort?: string } {
+    const entry = records.recorded(sessionId)
+    return (
+      entry?.engineConfiguration ?? {
+        ...(entry?.model && entry.model !== 'auto' ? { model: entry.model } : {}),
+        ...(entry?.effort && entry.effort !== 'auto' ? { effort: entry.effort } : {}),
+      }
+    )
+  }
+
+  /**
+   * THE TURN THAT OUTLIVED ITS DAEMON (POD-9262). Attach to the surviving
+   * engine from the start of its ring, see there whether the turn has ended
+   * meanwhile, and take it up. `undefined`: no engine survived, or its output
+   * could not be read; the next turn adopts or resumes as it always did.
+   */
+  async function rejoinTurn(input: RejoinTurnInput): Promise<ClaudeSdkRejoinedTurn | undefined> {
+    const { sessionId } = input
+    const label = claudeEngineProcessKey(deps.facts, sessionId)
+    const owner = adapterFor(sessionId)
+    if (engines.has(sessionId) || (await owner.engineAlive(label)) !== true) return undefined
+    const { attachment } = await owner.reattachEngine({ label, fromSeq: 0n, sessionId })
+    const replay = replayRing(attachment)
+    const held = await claimEngine(sessionId, label, attachment)
+    if (!held) return undefined
+    held.configuration = recordedConfiguration(sessionId)
+    const past = await Promise.race([
+      replay.past(held.seqHigh ?? 0n),
+      new Promise<undefined>((resolve) => {
+        attachment.connection.onLost?.(() => resolve(undefined))
+        attachment.connection.onExit(() => resolve(undefined))
+        setTimeout(() => resolve(undefined), RING_READ_MS).unref?.()
+      }),
+    ])
+    if (!past) {
+      log.warn('could not read what the surviving claude engine said', { sessionId, label })
+      if (engines.get(sessionId) === held) engines.delete(sessionId)
+      attachment.dispose()
+      return undefined
+    }
+    const { result, queued, unanswered } = turnInPast(past, input.userMessageUuid)
+    const spec = spawnSpec({ ...input, turn: { text: '' }, newConversation: false })
+    // The turn does not wait for the handshake: its own `result` ends it.
+    bindClient(sessionId, held, spec, replay).catch(() => {})
+    const turn = held.client.rejoin(streamCallbacks(input), {
+      userMessageUuid: input.userMessageUuid,
+      queued,
+    })
+    log.info('took up the turn that outlived its daemon', {
+      sessionId,
+      ended: result !== undefined,
+      queued: queued.length,
+      unanswered: unanswered.length,
+    })
+    return {
+      done: turn.done.then(turnResult),
+      accepted: Promise.resolve(),
+      exited: turn.exited,
+      ...turnControls(sessionId, { turn, tornDown: false }),
+      begin: () => replay.start(result !== undefined ? [result] : unanswered),
+    }
   }
 
   /**
@@ -689,11 +799,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
           (await owner.reattachEngine({ label, fromSeq: 'tail', sessionId })).attachment,
         )
         if (attached) {
-          const entry = records.recorded(sessionId)
-          attached.configuration = entry?.engineConfiguration ?? {
-            ...(entry?.model && entry.model !== 'auto' ? { model: entry.model } : {}),
-            ...(entry?.effort && entry.effort !== 'auto' ? { effort: entry.effort } : {}),
-          }
+          attached.configuration = recordedConfiguration(sessionId)
           try {
             await bindClient(sessionId, attached, spec)
           } catch (err) {
@@ -855,6 +961,8 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       return startTurnAsync(sessionId, input, spec, envFor, sessionEnv)
     },
 
+    rejoinTurn,
+
     async stopEngine(sessionId, retire) {
       await terminate(sessionId, retire)
     },
@@ -921,8 +1029,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       rejectDone(error)
     }
 
-    let streamTurn: ReturnType<ClaudeStreamClient['turn']> | undefined
-    let tornDown = false
+    const live: LiveTurn = { turn: undefined, tornDown: false }
     // The engine the line rode, once there is one: its own exit (POD-4887).
     let markExited!: () => void
     const exited = new Promise<void>((resolve) => {
@@ -947,28 +1054,19 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
         failBeforeLine(error instanceof Error ? error : new Error(String(error)))
         return
       }
-      if (tornDown) {
+      if (live.tornDown) {
         // Torn down while the engine was binding: the turn never started.
         // Fail it; the engine stays owned by the session.
         failBeforeLine(new HeadlessTurnFailure('turn torn down while the engine was binding'))
         return
       }
+      let streamTurn: ReturnType<ClaudeStreamClient['turn']>
       try {
-        streamTurn = held.client.turn(
-          content,
-          {
-            onPartialText: input.onPartialText,
-            ...(input.onThinking ? { onThinking: input.onThinking } : {}),
-            onPermission: input.onPermission,
-            ...(input.onToolSummary ? { onToolSummary: input.onToolSummary } : {}),
-            ...(input.onMode ? { onMode: input.onMode } : {}),
-            // Status badges (`starting`/`running`/`tool`) were already dropped
-            // at the session layer before this change — only partial text
-            // travels up through `onPartialText`.
-            emit: () => {},
-          },
-          { userMessageUuid: input.userMessageUuid, onTypingStarted: input.onTypingStarted },
-        )
+        streamTurn = held.client.turn(content, streamCallbacks(input), {
+          userMessageUuid: input.userMessageUuid,
+          onTypingStarted: input.onTypingStarted,
+        })
+        live.turn = streamTurn
       } catch (error) {
         failBeforeLine(error instanceof Error ? error : new Error(String(error)))
         return
@@ -1024,28 +1122,25 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
           // live turn is unaffected.
         })
       void streamTurn.done.then(
-        (outcome) => {
-          resolveDone({
-            resumeValue: outcome.harnessSessionId,
-            output: outcome.output,
-            ...(outcome.textRecordUuid ? { itemId: outcome.textRecordUuid } : {}),
-            ...(outcome.observedModel ? { observedModel: outcome.observedModel } : {}),
-            ...(outcome.observedEffort ? { observedEffort: outcome.observedEffort } : {}),
-          })
-        },
+        (outcome) => resolveDone(turnResult(outcome)),
         (error) => {
           rejectDone(error instanceof Error ? error : new Error(String(error)))
         },
       )
     })()
 
+    return { done, accepted, exited, ...turnControls(sessionId, live) }
+  }
+
+  /** What a turn's owner does to it, over whichever stream turn runs it. */
+  function turnControls(
+    sessionId: SessionId,
+    live: LiveTurn,
+  ): Omit<ClaudeSdkTurnHandle, 'done' | 'accepted' | 'exited'> {
     return {
-      done,
-      accepted,
-      exited,
       steer: async ({ turn, userMessageUuid, onTypingStarted }) => {
-        const open = streamTurn
-        if (!open || tornDown) {
+        const open = live.turn
+        if (!open || live.tornDown) {
           throw markNeverSent(new HeadlessTurnFailure('no open Claude turn to steer'))
         }
         // An attachment that cannot be read fails a line never written.
@@ -1067,15 +1162,15 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
         }
       },
       interrupt: () => {
-        tornDown = true
+        live.tornDown = true
         try {
-          streamTurn?.interrupt()
+          live.turn?.interrupt()
         } catch {
           // Teardown's poke is fire-and-forget by contract.
         }
       },
       requestInterrupt: async () => {
-        const turn = streamTurn
+        const { turn } = live
         if (!turn) {
           return {
             outcome: 'unconfirmed' as const,
