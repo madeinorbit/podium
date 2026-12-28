@@ -102,7 +102,11 @@ async function fakeControlPlane() {
   }
 }
 
-it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', async () => {
+// The server reads its control plane once per process: a second try would find the first one's.
+it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
+  retry: 0,
+  timeout: 240_000,
+}, async () => {
   const cloud = await fakeControlPlane()
   const port = await freePort()
   const serverHttp = `http://127.0.0.1:${port}`
@@ -265,7 +269,7 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', async
     const podium = (args: string[], input?: string): string =>
       execFileSync(
         process.execPath,
-        ['--conditions=@podium/source', join(ROOT, 'apps/cli/src/cli.ts'), ...args],
+        ['--conditions=@podium/source', join(ROOT, 'scripts/cli.ts'), ...args],
         { cwd: box, env: boxEnv, encoding: 'utf8', ...(input === undefined ? {} : { input }) },
       )
     const key = podium(['machine-key']).trim()
@@ -406,4 +410,4 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', async
     await server.close()
     cloud.close()
   }
-}, 240_000)
+})
