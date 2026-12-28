@@ -123,6 +123,7 @@ export type IssueGitWorkflowCapability = Pick<
   | 'addSession'
   | 'addShell'
   | 'workMachine'
+  | 'plannedLaunch'
   | 'linearSearch'
   | 'onSessionAttention'
   | 'onSessionActivity'

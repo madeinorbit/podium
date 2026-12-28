@@ -226,8 +226,12 @@ const liveIssuesStartedBy = preparedFamily((db, t, size: number) =>
 /** What one actor asked for in one repository, newest first (POD-9313): a retry's lookup. */
 const briefsFiledBy = prepared((db, t) => {
   const { id, brief, stage, closedReason, createdAt } = bareColumns(t.issues)
+  const { defaultAgent, defaultModel, defaultEffort, agentProfileId, machineId } = bareColumns(
+    t.issues,
+  )
+  const choice = { defaultAgent, defaultModel, defaultEffort, agentProfileId, machineId }
   return db
-    .select({ id, brief, stage, closedReason, createdAt })
+    .select({ id, brief, stage, closedReason, createdAt, ...choice })
     .from(throughIndex(db, t.issues, 'idx_issues_created_by'))
     .where(
       inWorkspace(
@@ -1654,6 +1658,11 @@ export interface FiledIssue {
   readonly stage: string
   readonly closedReason: string | null
   readonly createdAt: string
+  readonly defaultAgent: string | null
+  readonly defaultModel: string | null
+  readonly defaultEffort: string | null
+  readonly agentProfileId: string | null
+  readonly machineId: MachineId | null
 }
 
 export class IssuesRepository {

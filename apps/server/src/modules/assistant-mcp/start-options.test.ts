@@ -1,0 +1,505 @@
+/**
+ * AGENT, MODEL AND MACHINE FOR AN ASSISTANT'S TASK (POD-9316), over the composed server: the real
+ * connection, guard, grants, model lists, dispatcher and start records. What was started is read
+ * from the task's row, its launch and its session, as the app reads them.
+ */
+
+import {
+  type AgentCandidate,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  firstAdminMemberId,
+  type ModelChoiceWire,
+  newMemberId,
+} from '@podium/model'
+import { normalizeSettings } from '@podium/runtime'
+import { afterEach, describe, expect, it } from 'vitest'
+import { MODEL_CATALOG_VERSION } from '../../model-catalog'
+import { memberFacts } from '../../store/fixtures/test-support'
+import { fixtureInventory } from '../../test-support/daemon-inventory'
+import { seedRows } from '../../test-support/seed-rows'
+import { followIssueStart, runStarted } from '../../test-support/session-run'
+import { disposeOracles, makeOracle } from '../sessions/oracle-support'
+import { LIST_OPTIONS_TOOL } from './list-options'
+import { assistantReads } from './reads'
+import { modelsNamed } from './start-options'
+import { derivedUuid, TASK_TOOLS } from './task-tools'
+import type { AssistantToolContext } from './tools'
+
+afterEach(async () => await disposeOracles())
+
+const model = (value: string, label: string, efforts?: string[]): ModelChoiceWire => ({
+  value,
+  label,
+  ...(efforts ? { efforts } : {}),
+})
+const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max']
+const CLAUDE = [
+  model('claude-opus-5-6', 'Claude Opus 5.6', LEVELS),
+  model('claude-fable-5-2', 'Claude Fable 5.2', LEVELS),
+  model('claude-opus-5-5', 'Claude Opus 5.5', LEVELS),
+  model('claude-haiku-5-5-20260901', 'Claude Haiku 5.5', []),
+]
+const CODEX = [
+  model('gpt-6.1-sol', 'GPT-6.1-Sol', LEVELS),
+  model('gpt-6-astra', 'GPT-6-Astra', LEVELS),
+  model('gpt-6-sol', 'GPT-6-Sol', LEVELS),
+]
+
+const AT = '2026-12-01T00:00:00.000Z'
+const MAC = asMachineId('m-mac')
+const THEIRS = asMachineId('m-theirs')
+
+// biome-ignore lint/suspicious/noExplicitAny: each tool answers its own shape, checked by the test
+type Structured = any
+
+async function setup() {
+  const o = await makeOracle({
+    offlineMachines: [
+      {
+        id: MAC,
+        name: 'Robins MacBook',
+        agents: [
+          { kind: 'claude-code', installed: true, login: { state: 'in' } },
+          { kind: 'codex', installed: true, login: { state: 'out' } },
+        ],
+      },
+    ],
+  })
+  const { store } = o
+  const services = o.reg.services
+  const admin = firstAdminMemberId()
+  const other = asUserId(newMemberId())
+  await memberFacts(store).create({
+    id: other,
+    displayName: 'Other',
+    role: 'member',
+    createdAt: AT,
+    disabledAt: null,
+  })
+  await store.machines.upsertMachine({
+    id: THEIRS,
+    name: 'Secret box',
+    hostname: 'secret-box',
+    tokenHash: 'hash-theirs',
+    ownerUserId: other,
+    assignment: { server: false, agentExecution: true },
+  })
+  await store.machines.setMachineInventory(
+    MAC,
+    JSON.stringify(
+      fixtureInventory({
+        os: 'darwin',
+        agents: [
+          { kind: 'claude-code', installed: true, login: { state: 'in' } },
+          { kind: 'codex', installed: true, login: { state: 'out' } },
+        ],
+      }),
+    ),
+  )
+  await store.machines.setMachineInventory(
+    o.machineId,
+    JSON.stringify(
+      fixtureInventory({
+        runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
+      }),
+    ),
+  )
+  await seedRows(store, async () => {
+    for (const [machineId, byAgent] of [
+      [o.machineId, { 'claude-code': CLAUDE }],
+      [MAC, { 'claude-code': CLAUDE, codex: CODEX }],
+    ] as const) {
+      await store.settings.setModelCatalog({
+        machineId,
+        version: MODEL_CATALOG_VERSION,
+        fetchedAt: 1,
+        byAgent: byAgent as Record<string, ModelChoiceWire[]>,
+      })
+    }
+  })
+  await store.repos.addRepo('/home/robin/app', o.machineId, 'git@example.com:acme/app.git')
+  await store.repos.addRepo('/Users/robin/app', MAC, 'git@example.com:acme/app.git')
+  await store.repos.addRepo('/home/robin/tool', o.machineId, 'git@example.com:acme/tool.git')
+
+  const connected = await services.assistantConnections.connect(admin, {
+    clientId: 'https://grok.example/client.json',
+    clientName: 'Grok',
+    allTasks: true,
+  })
+  if (!connected.ok) throw new Error(connected.reason)
+  const connectionId = connected.connection.id
+  const noted: string[] = []
+  const context = async (): Promise<AssistantToolContext> => {
+    const resolved = await services.assistantConnections.resolvePrincipal(connectionId)
+    if (!resolved.ok) throw new Error(resolved.reason)
+    const { principal, connection } = resolved
+    return {
+      principal,
+      connection,
+      issueCommand: async (proc, input) =>
+        await services.issueCommands.dispatch(
+          { capability: principal.capability, principal },
+          'issues',
+          proc,
+          input,
+          'mcp',
+        ),
+      noteTask: (id) => noted.push(id),
+      noteSteering: () => undefined,
+      origin: 'https://app.podium.test/w/acme',
+      reads: assistantReads({ store, services }, principal),
+      services,
+      now: Date.now,
+    }
+  }
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const tool = [...TASK_TOOLS, LIST_OPTIONS_TOOL].find((t) => t.name === name)
+    if (!tool) throw new Error(`no tool ${name}`)
+    const result = await tool.run(args, await context())
+    const first = result.content?.[0]
+    return {
+      text: first?.type === 'text' ? first.text : '',
+      data: result.structuredContent as Structured,
+    }
+  }
+  const start = async (args: Record<string, unknown> = {}) => {
+    const answer = await call('start_task', {
+      repo: 'app',
+      instructions: 'Add a dark mode.',
+      ...args,
+    })
+    const row = await store.issues.getIssue(noted.at(-1) ?? '')
+    if (!row) throw new Error('no task')
+    return { ...answer, row }
+  }
+  const refused = async (args: Record<string, unknown>): Promise<string> => {
+    const before = (await store.issues.listIssueRows()).length
+    let words: string | undefined
+    try {
+      await start(args)
+    } catch (error) {
+      words = (error as Error).message
+    }
+    if (words === undefined) throw new Error('start_task was not refused')
+    expect(await store.issues.listIssueRows()).toHaveLength(before)
+    return words
+  }
+  /** Follow a task's start until its agent runs. */
+  const running = async (taskId: string) => {
+    const sessionId = asSessionId(derivedUuid('assistant-session', connectionId, taskId, 1))
+    const effectId = `eff_${derivedUuid('assistant-start', connectionId, taskId, 1)}`
+    await followIssueStart(o.reg, { effectId }, 20_000)
+    await runStarted(o.reg, sessionId, 20_000)
+    return sessionId
+  }
+  const profile = async (name: string, candidate: AgentCandidate) =>
+    await seedRows(
+      store,
+      async () =>
+        await store.agentProfiles.insert({
+          id: `agp_${name}`,
+          name,
+          description: `For ${name}.`,
+          candidates: [candidate],
+          machineId: null,
+          instructions: 'secret instructions',
+          actor: admin,
+          now: AT,
+        }),
+    )
+  return { o, store, services, admin, connectionId, call, start, refused, running, profile }
+}
+
+describe('a model as people say it', () => {
+  const all = [...CLAUDE, ...CODEX]
+  it.each([
+    ['Opus', ['claude-opus-5-6']],
+    ['opus 5.5', ['claude-opus-5-5']],
+    ['Claude Opus', ['claude-opus-5-6']],
+    ['claude-opus-5-5', ['claude-opus-5-5']],
+    ['GPT Astra', ['gpt-6-astra']],
+    ['ast', ['gpt-6-astra']],
+    ['Sol', ['gpt-6.1-sol']],
+    ['GPT 6 Sol', ['gpt-6-sol']],
+    ['Haiku', ['claude-haiku-5-5-20260901']],
+    ['Claude', ['claude-opus-5-6', 'claude-fable-5-2', 'claude-haiku-5-5-20260901']],
+    ['GPT', ['gpt-6.1-sol', 'gpt-6-astra']],
+    ['Gemini', []],
+    ['Opus 4', []],
+    ['?!', []],
+  ])('%s', (asked, expected) => {
+    expect(modelsNamed(all, asked).map((entry) => entry.value)).toEqual(expected)
+  })
+})
+
+describe('list_options', () => {
+  it('shows what the member can use now, and nothing private', async () => {
+    const h = await setup()
+    await h.profile('my-review', { harness: 'codex', model: 'gpt-6-astra', effort: 'high' })
+    const { data, text } = await h.call('list_options', { repo: 'app' })
+    expect(data.default).toEqual({
+      agent: 'Claude Code',
+      model: null,
+      effort: null,
+      machine: 'Fixture machine',
+      profile: null,
+    })
+    expect(data.machines).toMatchObject([
+      { name: 'Fixture machine', os: 'Linux', online: true, isDefault: true, hasRepo: true },
+      { name: 'Robins MacBook', os: 'macOS', online: false, isDefault: false, hasRepo: true },
+    ])
+    expect(data.machines[1].agents).toEqual([
+      {
+        agent: 'claude-code',
+        name: 'Claude Code',
+        signedIn: true,
+        models: [
+          { name: 'Opus 5.6', id: 'claude-opus-5-6', efforts: LEVELS },
+          { name: 'Fable 5.2', id: 'claude-fable-5-2', efforts: LEVELS },
+          { name: 'Haiku 5.5', id: 'claude-haiku-5-5-20260901', efforts: [] },
+        ],
+        moreModels: 1,
+      },
+      expect.objectContaining({ agent: 'codex', signedIn: false, moreModels: 1 }),
+    ])
+    expect(data.profiles).toContainEqual({
+      name: 'my-review',
+      description: 'For my-review.',
+      agent: 'Codex',
+      model: 'gpt-6-astra',
+      effort: 'high',
+    })
+    const said = `${text}\n${JSON.stringify(data)}`
+    for (const hidden of ['Secret box', '/home/', '/Users/', 'secret instructions', 'm-mac']) {
+      expect(said).not.toContain(hidden)
+    }
+    const { data: tool } = await h.call('list_options', { repo: 'tool' })
+    expect(tool.machines).toMatchObject([{ hasRepo: true }, { hasRepo: false }])
+    expect((await h.call('list_options')).data.machines).toHaveLength(2)
+  })
+})
+
+describe('start_task runs with what the person named', () => {
+  it('"Opus on my Mac": the newest Opus, in the Mac’s own checkout, waiting while it is offline', async () => {
+    const h = await setup()
+    const { data, text, row } = await h.start({ model: 'Opus', machine: 'my Mac' })
+    expect(row).toMatchObject({
+      defaultAgent: 'claude-code',
+      defaultModel: 'claude-opus-5-6',
+      defaultEffort: 'auto',
+      machineId: MAC,
+      repoPath: '/Users/robin/app',
+    })
+    expect(data.runsWith).toEqual({
+      agent: 'claude-code',
+      agentName: 'Claude Code',
+      model: 'claude-opus-5-6',
+      modelName: 'Opus 5.6',
+      effort: null,
+      machine: 'Robins MacBook',
+      machineOnline: false,
+    })
+    expect(data).toMatchObject({ failure: null, agentState: 'queued' })
+    expect(text).toContain('Runs with Claude Code, "Opus 5.6", on "Robins MacBook".')
+    expect(text).toContain('"Robins MacBook" is offline; the task waits')
+  })
+
+  it('a model finds its agent, and the agent runs with it; get_task says so', async () => {
+    const h = await setup()
+    const { row, data } = await h.start({ model: 'fable', effort: 'extra high' })
+    const sessionId = await h.running(row.id)
+    expect(await h.store.sessions.getSession(sessionId)).toMatchObject({
+      agentKind: 'claude-code',
+      model: 'claude-fable-5-2',
+      effort: 'xhigh',
+      machineId: h.o.machineId,
+    })
+    const got = await h.call('get_task', { task: data.task })
+    expect(got.data.sessions).toMatchObject([
+      {
+        sessionId,
+        agentName: 'Claude Code',
+        model: 'claude-fable-5-2',
+        modelName: 'Fable 5.2',
+        effort: 'xhigh',
+        machine: 'Fixture machine',
+        machineOnline: true,
+      },
+    ])
+    expect(got.text).toContain('Claude Code, "Fable 5.2", effort "xhigh", on "Fixture machine"')
+  })
+
+  it('nothing named: the task holds no pick, and runs the member’s own default', async () => {
+    const h = await setup()
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.settings.setSettings(
+          normalizeSettings({ roles: { coding: { model: 'claude-opus-5-5', effort: 'high' } } }),
+        ),
+    )
+    const { row, data } = await h.start()
+    expect(row).toMatchObject({ defaultAgent: 'auto', defaultModel: 'auto', defaultEffort: 'auto' })
+    expect(data.runsWith).toMatchObject({
+      agent: 'claude-code',
+      model: 'claude-opus-5-5',
+      effort: 'high',
+      machine: 'Fixture machine',
+    })
+    const session = await h.store.sessions.getSession(await h.running(row.id))
+    expect(session).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' })
+  })
+
+  it('a named profile beats the connection’s, and a named model goes on top', async () => {
+    const h = await setup()
+    for (const [name, value] of [
+      ['my-build', 'claude-opus-5-5'],
+      ['my-quick', 'claude-haiku-5-5-20260901'],
+    ] as const) {
+      await h.profile(name, { harness: 'claude-code', model: value, effort: 'auto' })
+    }
+    await h.services.assistantConnections.updatePolicy(h.admin, h.connectionId, {
+      agentProfileId: 'agp_my-build',
+    })
+    expect((await h.start({ instructions: 'One.' })).data.runsWith.model).toBe('claude-opus-5-5')
+    const quick = await h.start({ instructions: 'Two.', profile: 'My quick' })
+    expect(quick.row.agentProfileId).toBe('agp_my-quick')
+    expect(quick.data.runsWith.model).toBe('claude-haiku-5-5-20260901')
+    const fable = await h.start({ instructions: 'Three.', profile: 'my-q', model: 'Fable' })
+    expect(fable.data.runsWith.model).toBe('claude-fable-5-2')
+  })
+
+  it('base branch, priority, labels and parent are the ordinary task’s', async () => {
+    const h = await setup()
+    const parent = await h.start({ instructions: 'The whole thing.' })
+    await h.o.call.issues.setLabels({ id: parent.row.id, labels: ['ui'] })
+    const { row } = await h.start({
+      instructions: 'One part.',
+      baseBranch: 'release/2',
+      priority: 0,
+      labels: ['ui'],
+      parent: parent.data.task,
+    })
+    expect(row).toMatchObject({ parentId: parent.row.id, parentBranch: 'release/2', priority: 0 })
+    expect(await h.store.issues.getIssueLabels(row.id)).toEqual(['ui'])
+    expect(await h.refused({ instructions: 'x', labels: ['nope'] })).toMatch(/nope/)
+    expect(await h.refused({ instructions: 'x', parent: 'APP-999' })).toMatch(/APP-999/)
+  })
+})
+
+describe('a name that does not fit is refused before anything is filed', () => {
+  it('says what fits', async () => {
+    const h = await setup()
+    expect(await h.refused({ machine: 'toaster' })).toBe(
+      'no machine "toaster" is available to this Podium member; there is "Fixture machine", "Robins MacBook"',
+    )
+    // Another member's machine is not one, and its existence is not told apart.
+    expect(await h.refused({ machine: 'Secret box' })).toMatch(/^no machine "Secret box"/)
+    expect(await h.refused({ machine: THEIRS })).toMatch(/^no machine/)
+    expect(await h.refused({ model: 'Claude', agent: 'claude' })).toMatch(
+      /^more than one Claude Code model fits "Claude": "Opus 5.6", "Fable 5.2", "Haiku 5.5"$/,
+    )
+    expect(await h.refused({ model: 'GPT Astra' })).toBe(
+      'no model "GPT Astra" on "Fixture machine"; it is on "Robins MacBook": pass that as machine',
+    )
+    expect(await h.refused({ model: 'Llama' })).toMatch(/^no model "Llama".*"Opus 5.6"/)
+    expect(await h.refused({ model: 'Opus', effort: 'banana' })).toMatch(
+      /^no effort level "banana".*"low", "medium", "high", "xhigh", "max"$/,
+    )
+    expect(await h.refused({ model: 'Haiku', effort: 'high' })).toMatch(/no effort levels/)
+    expect(await h.refused({ agent: 'Skynet' })).toMatch(/^no agent "Skynet"/)
+    expect(await h.refused({ profile: 'none-such' })).toMatch(/^no agent profile "none-such"/)
+  })
+})
+
+describe('the choices are part of the request', () => {
+  it('the same words are one task; another model is another task', async () => {
+    const h = await setup()
+    const first = await h.start({ model: 'Opus' })
+    const again = await h.start({ model: 'opus 5.6' })
+    expect(again.row.id).toBe(first.row.id)
+    const [a, b] = await Promise.all([h.start({ model: 'Fable' }), h.start({ model: 'Fable' })])
+    expect(a.data.task).toBe(b.data.task)
+    expect(a.data.task).not.toBe(first.data.task)
+    const plain = await h.start()
+    const mac = await h.start({ machine: 'Robins MacBook' })
+    expect(new Set([first, a, plain, mac].map((t) => t.data.task)).size).toBe(4)
+  })
+
+  it('a requestId with other arguments is refused; the same ones answer the first task', async () => {
+    const h = await setup()
+    const args = { requestId: 'r-1', model: 'Opus' }
+    const first = await h.start(args)
+    expect(first.data.asked).toEqual({ model: 'Opus' })
+    expect((await h.start(args)).data.task).toBe(first.data.task)
+    // The task the first call filed stays the only one.
+    for (const other of [{ model: 'Fable' }, { machine: 'Mac' }, { instructions: 'Else.' }]) {
+      expect(await h.refused({ ...args, ...other })).toBe(
+        `requestId "r-1" already started ${first.data.task} with other arguments; use a new requestId for another task`,
+      )
+    }
+  })
+})
+
+describe('starting a task that is already filed', () => {
+  const file = async (h: Awaited<ReturnType<typeof setup>>, defaultModel?: string) => {
+    const filed = await h.o.call.issues.create({
+      repoPath: '/home/robin/app',
+      title: 'Filed by the person',
+      brief: 'Do it.',
+      startNow: false,
+      ...(defaultModel ? { defaultAgent: 'claude-code', defaultModel } : {}),
+    })
+    return filed.id
+  }
+  const startFiled = async (h: Awaited<ReturnType<typeof setup>>, args: object) =>
+    (await h.call('start_task', { ...args })).data
+
+  it('runs what the task holds, or what was named; a repeat is harmless', async () => {
+    const h = await setup()
+    const id = await file(h, 'claude-opus-5-5')
+    const held = await startFiled(h, { task: id })
+    expect(held.runsWith).toMatchObject({ model: 'claude-opus-5-5', machine: 'Fixture machine' })
+    const session = await h.store.sessions.getSession(await h.running(id))
+    expect(session).toMatchObject({ model: 'claude-opus-5-5', issueId: id })
+    expect(['starting', 'running']).toContain((await startFiled(h, { task: id })).agentState)
+    expect(
+      await h.refused({ task: id, repo: undefined, instructions: undefined, model: 'Fable' }),
+    ).toMatch(/already has an agent.*continue_task/)
+    expect(await h.refused({ task: id })).toBe(
+      'task starts one that is filed; leave out repo, instructions',
+    )
+
+    const other = await file(h, 'claude-opus-5-5')
+    const mac = await startFiled(h, { task: other, model: 'Fable', machine: 'Mac' })
+    expect(mac).toMatchObject({
+      agentState: 'queued',
+      runsWith: { model: 'claude-fable-5-2', machine: 'Robins MacBook', machineOnline: false },
+    })
+    expect(await h.store.issues.getIssue(other)).toMatchObject({ machineId: MAC })
+  })
+})
+
+describe('a start that fails', () => {
+  it('says why instead of "starting", and without a path', async () => {
+    const h = await setup()
+    const filed = await h.o.call.issues.create({
+      repoPath: '/Users/robin/app',
+      machineId: MAC,
+      title: 'Filed for the Mac',
+      startNow: false,
+    })
+    await seedRows(
+      h.store,
+      async () =>
+        await h.store.machines.setServiceAssignment(MAC, { server: false, agentExecution: false }),
+    )
+    const { data, text } = await h.call('start_task', { task: filed.id })
+    expect(data.agentState).toBe('failed')
+    expect(data.failure).toContain('Robins MacBook')
+    expect(text).toContain('its agent did not start')
+    expect(`${text}${JSON.stringify(data)}`).not.toContain('/Users/')
+  })
+})

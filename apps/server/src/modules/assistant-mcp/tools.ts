@@ -25,6 +25,7 @@ import type { ApiServices } from '../../api-services'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+import { LIST_OPTIONS_TOOL } from './list-options'
 import { REPLY_TOOL } from './reply-tool'
 import { TASK_TOOLS } from './task-tools'
 
@@ -131,4 +132,8 @@ export interface AssistantTool {
 }
 
 /** The served registry, in the order `tools/list` shows it. */
-export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...TASK_TOOLS, REPLY_TOOL]
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
+  ...TASK_TOOLS,
+  LIST_OPTIONS_TOOL,
+  REPLY_TOOL,
+]
