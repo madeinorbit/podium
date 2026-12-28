@@ -108,3 +108,33 @@ it('announces the failed step with both recovery actions', () => {
   expect(retry).toHaveBeenCalledOnce()
   expect(screen.getByRole('button', { name: 'Run on a machine instead' })).toBeTruthy()
 })
+
+it('offers sleep, move and cancellation while the sandbox waits without failing', () => {
+  const putToSleep = vi.fn()
+  const cancel = vi.fn()
+  const waiting = {
+    ...cloud,
+    capacityWait: { kind: 'create', reason: 'limit', awake: 2, limit: 2 },
+  } as const
+  render(
+    <SandboxStartLine
+      line={startLine(waiting, false, session)}
+      putToSleep={putToSleep}
+      cancel={cancel}
+      instead={<button type="button">Run on a machine instead</button>}
+    />,
+  )
+  expect(screen.getByRole('status').textContent).toBe('Waiting for a free sandbox (2 of 2 awake)')
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Run on a machine instead' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Put one to sleep' }))
+  expect(putToSleep).toHaveBeenCalledOnce()
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(cancel).toHaveBeenCalledOnce()
+  expect(
+    startLine(
+      { ...cloud, powerObserved: 'asleep', capacityWait: { kind: 'wake', reason: 'provider' } },
+      false,
+    )?.label,
+  ).toBe('Waiting for a free sandbox')
+})

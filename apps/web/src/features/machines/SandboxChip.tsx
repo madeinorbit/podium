@@ -92,7 +92,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
   const machineId = box.machine.id
   const actions: SandboxActions = {
     machines,
-    power: (action) => box.power(api, action, session, sessions.resume),
+    power: (action, sleepTarget) => box.power(api, action, session, sessions.resume, sleepTarget),
     terminal() {
       const id = session?.issueId ?? issueId
       const task = id && pool ? here(pool.model('issue', id)) : undefined

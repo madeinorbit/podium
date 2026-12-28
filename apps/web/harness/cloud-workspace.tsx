@@ -36,6 +36,8 @@ const sessionId = asSessionId('demo-perf')
 const boxId = asMachineId('cloud-invoices')
 const asleep = scene === 'sleeping' || scene === 'composer'
 const failed = scene === 'failed'
+const queued = scene === 'queued'
+const awakeBoxes = [asMachineId('cloud-auth'), asMachineId('cloud-layout')]
 const login = scene === 'sign-in'
 const noop = () => {}
 
@@ -79,6 +81,7 @@ function seed() {
     madeForIssueId: taskId,
     powerDesired: asleep ? 'asleep' : 'awake',
     powerObserved: asleep ? 'asleep' : failed ? 'failed' : login ? 'awake' : 'provisioning',
+    ...(queued ? { capacityWait: { kind: 'create', reason: 'limit', awake: 2, limit: 2 } } : {}),
     failureCode: failed ? 'limit' : null,
     failureReason: null,
     createdAt,
@@ -116,6 +119,44 @@ function seed() {
   })
   put('session', 'demo-auth', { machineId: 'demo-machine' })
   put('issueProjection', 'demo-issue-auth', { machineId: 'demo-machine' })
+  if (queued) {
+    for (const id of awakeBoxes) {
+      put('machine', id, {
+        id,
+        name: id === 'cloud-auth' ? 'Authentication' : 'Test PDF layout',
+        loggedOutHarnesses: [],
+      })
+      put('machineAccess', machineAccessRowId(DEMO_PRINCIPAL, id), {
+        userId: DEMO_PRINCIPAL,
+        machineId: id,
+        owned: true,
+        sandbox: true,
+        use: 'granted',
+        serviceAssignment: { server: false, agentExecution: true },
+      })
+      put('cloudMachine', id, {
+        machineId: id,
+        createdByUserId: DEMO_PRINCIPAL,
+        purpose: 'sandbox',
+        provider: null,
+        madeForIssueId: null,
+        size: 'medium',
+        sleepAfterMinutes: 10,
+        powerDesired: 'awake',
+        powerObserved: 'awake',
+        failureCode: null,
+        failureReason: null,
+        createdAt,
+        observedAt: createdAt,
+      })
+    }
+    put('session', 'demo-auth', {
+      machineId: 'cloud-auth',
+      status: 'live',
+      agentState: { phase: 'working', since: createdAt },
+    })
+    put('issueProjection', 'demo-issue-auth', { machineId: 'cloud-auth' })
+  }
   DEMO_TRANSCRIPTS[sessionId] = [
     {
       id: 'request',
@@ -140,6 +181,7 @@ function Workspace() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!pool) return
+    if (queued) for (const id of awakeBoxes) liveFixture(pool).online(id, true)
     if (login) {
       liveFixture(pool).online(boxId, true)
       Object.assign(api, {
