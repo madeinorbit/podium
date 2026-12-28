@@ -43127,7 +43127,7 @@
     },
     {
       "file": "apps/mobile/src/screens/LaunchAgentScreen.tsx",
-      "holder": "LaunchAgentScreen/reading",
+      "holder": "LaunchAgentScreen/LaunchAgentScreen/reading",
       "rule": "reader-summary",
       "tokens": "a98252f73eb405db308b1aeabad42581a6b63fcf70597a38666d4af314f5dbb9",
       "gate": [],
@@ -43135,7 +43135,7 @@
         "66271b0d5fb98ae83bae1aee920a657a33724fa472f6e3a87aaa8183761b0b84",
         "c3683be70ffb7e2175631fa4e0e5ff8c1046935cbfee86e98954b313b136eb37"
       ],
-      "fingerprint": "89c8b0859a26c72fb9c78a70ccfb54a0152be2a2aa74fd7d3f22858a09275c20",
+      "fingerprint": "a7f5b9646cab7d4e43b60bd8aac03421411176a9c189c5ef3d3a1de655dc3bfb",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9241",
@@ -43440,6 +43440,70 @@
       "bound": "One SpawnTarget with a single machine ID or a Cloud placement.",
       "reason": "launchPlacement reads only the two placement fields and returns at most those two keys. It never enumerates sessions or tasks.",
       "guard": "spawn-agent.test.ts checks the exact placement payload for a draft. The census fingerprints the helper body."
+    },
+    {
+      "file": "apps/mobile/src/components/ConfiguredIssueLaunchSheet.tsx",
+      "holder": "ConfiguredIssueLaunchSheetBody/ConfiguredIssueLaunchSheetBody/start/callback",
+      "rule": "spread",
+      "tokens": "4be0d92347cac6ebe9e0d3c2d886731fb498162d4e95592512d7f4d7f338810d",
+      "gate": [
+        "exit:then:77100ba1355adae7c85e8ee022ed0798713c117f1347926d0422d15a21b5cf01",
+        "else:3b4fd329752393107dcbd7a75967b7efd9f193ffae0d7a51188196348e282a47",
+        "then:1c978d6fe8f7cffa40c95490fd702e52e4b0be69a5ca98aea969c4ada2bb9d6d"
+      ],
+      "origin": [
+        "cb4980d1911539a6065fb2738ee55e05fcb9ef46f0fbb34d5abfd27c2eabefa3"
+      ],
+      "fingerprint": "569262c42b874f30c4fbf3259ba3086f04440b0675ecac55c353c9a1fddd9608",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "A person submits a task launch with a new or previously saved cloud placement.",
+      "bound": "One placement with the Cloud selection and its size or sharing choice, or the replacement machine id.",
+      "reason": "Send the edited defaults and placement in one update before the first start.",
+      "guard": "ConfiguredIssueLaunchSheet.draft.test.tsx checks the fields sent before the first start and a separate helper launch."
+    },
+    {
+      "file": "apps/mobile/src/components/ConfiguredIssueLaunchSheet.tsx",
+      "holder": "ConfiguredIssueLaunchSheetBody/ConfiguredIssueLaunchSheetBody/start/callback",
+      "rule": "spread",
+      "tokens": "062ccb7361e22d3f2c3aaf313d741b2df932dac00b32ae446cf0af5430a229e3",
+      "gate": [
+        "exit:then:77100ba1355adae7c85e8ee022ed0798713c117f1347926d0422d15a21b5cf01",
+        "else:3b4fd329752393107dcbd7a75967b7efd9f193ffae0d7a51188196348e282a47",
+        "then:1c978d6fe8f7cffa40c95490fd702e52e4b0be69a5ca98aea969c4ada2bb9d6d"
+      ],
+      "origin": [
+        "cb4980d1911539a6065fb2738ee55e05fcb9ef46f0fbb34d5abfd27c2eabefa3"
+      ],
+      "fingerprint": "97d429ff28ea762adb57351d9a963de04df6920a70a15a46e5ef54a74126fcf2",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "A person submits a task launch with a new or previously saved cloud placement.",
+      "bound": "The changed subset of agent, model, effort and machine in the current sheet.",
+      "reason": "Send the edited defaults and placement in one update before the first start.",
+      "guard": "ConfiguredIssueLaunchSheet.draft.test.tsx checks the fields sent before the first start and a separate helper launch."
+    },
+    {
+      "file": "apps/mobile/src/screens/MissionScreen.tsx",
+      "holder": "MissionScreen/MissionScreen/menuBarActions/useMemo:callback/items",
+      "rule": "spread",
+      "tokens": "709334d225391487966ba37f4592f4f6de97b4d08aa307d3fc9a40c62628cef3",
+      "gate": [
+        "then:94f1c1fc38a091373c74f24607f771231e0bf3dbc3f3d609f17338a2b5096f92"
+      ],
+      "origin": [
+        "85b53e3766a3b7df25fa6b9f07d5d01ac7d310fdcbe71c4a470f7338845dd001"
+      ],
+      "fingerprint": "02046658ab63ae70b534b95a9590e2f026cfb4192e20264a1118fb21f1291bd3",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "The phone builds the mission action menu or the selected sandbox changes state.",
+      "bound": "One written mission menu, about a dozen actions, and at most one sandbox action.",
+      "reason": "The sandbox action precedes the existing menu entries for the selected agent.",
+      "guard": "MissionScreen.navigation.test.tsx checks menu routing and SessionScreen.menu.test.tsx checks Wake on the selected agent."
     }
   ]
 }
