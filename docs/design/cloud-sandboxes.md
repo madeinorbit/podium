@@ -298,7 +298,7 @@ session's start material, because a machine query only goes from the server to a
 setting `sandbox-git` makes a daemon write a git config of Podium's own (included from the user's)
 and put a `gh` in front of the real one that gets a token for that one run. The third source is off
 until the member turns on "Use the git logins of my machines in my sandboxes" in Settings,
-Credentials. Code: `apps/server/src/modules/sandbox-git/`, `apps/daemon/src/sandbox-git/`,
+Cloud. Code: `apps/server/src/modules/sandbox-git/`, `apps/daemon/src/sandbox-git/`,
 `apps/cli/src/git-credential-cli.ts`.
 
 **Threats, and what answers them.** The agent in a sandbox runs code and reads text from anywhere,

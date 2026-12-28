@@ -1,3 +1,4 @@
+import { SETTINGS_PAGE_IDS } from '@podium/client-core/ui-state'
 import { SETTINGS_CLASSIFICATION } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { SETTINGS_PAGES } from './page-definitions'
@@ -16,10 +17,10 @@ import {
 const pages = SETTINGS_PAGES.map((page) => page.key)
 
 describe('settings page classification', () => {
-  it('declares all fifteen pages in the Personal and Workspace groups', () => {
+  it('declares all pages in the Personal and Workspace groups', () => {
     expect(SETTINGS_CLASSIFICATION.length).toBeGreaterThanOrEqual(39)
     expect(SETTINGS_SURFACES).toEqual(['personal', 'workspace'])
-    expect(pages).toHaveLength(15)
+    expect(pages).toEqual(SETTINGS_PAGE_IDS)
     expect(Object.keys(TAB_SURFACE)).toEqual(pages)
     for (const page of SETTINGS_PAGES) expect(TAB_SURFACE[page.key]).toBe(page.group)
   })
@@ -97,7 +98,15 @@ describe('page visibility comes from the admin viewer', () => {
     )
   it('offers all pages to an admin', () => {
     expect(rail(['people', 'access', 'machines', 'instance', 'audit'])).toEqual({
-      personal: ['agents', 'credentials', 'memory', 'notifications', 'appearance', 'account'],
+      personal: [
+        'agents',
+        'credentials',
+        'cloud',
+        'memory',
+        'notifications',
+        'appearance',
+        'account',
+      ],
       workspace: [
         'machines',
         'projects',
@@ -115,6 +124,7 @@ describe('page visibility comes from the admin viewer', () => {
     expect(rail([], server).personal).toEqual([
       'agents',
       'credentials',
+      'cloud',
       'connections',
       'memory',
       'notifications',
@@ -125,7 +135,15 @@ describe('page visibility comes from the admin viewer', () => {
   })
   it('keeps the four shared workspace pages for members', () => {
     expect(rail([])).toEqual({
-      personal: ['agents', 'credentials', 'memory', 'notifications', 'appearance', 'account'],
+      personal: [
+        'agents',
+        'credentials',
+        'cloud',
+        'memory',
+        'notifications',
+        'appearance',
+        'account',
+      ],
       workspace: ['machines', 'projects', 'members', 'updates'],
     })
     expect(pages.filter((page) => adminSectionOf(page) !== undefined)).toEqual([

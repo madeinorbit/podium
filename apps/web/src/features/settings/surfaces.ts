@@ -9,12 +9,12 @@ export type SettingsSurface = (typeof SETTINGS_SURFACES)[number]
 export const TAB_PATHS = {
   agents: [
     'roles.coding',
-    'sandboxes.bringAgentSetup',
     'autoContinue.enabled',
     'roles.background',
     'concertmaster.activityLabels',
   ],
-  credentials: ['credentialDefaults', 'sandboxes.useMachineGitLogins'],
+  credentials: ['credentialDefaults'],
+  cloud: ['sandboxes'],
   // Connected assistants (POD-9279) are rows of their own, one per member and assistant.
   connections: [],
   // The memory switch and the section's budget (POD-7748), beside the facts and the preview.
@@ -54,6 +54,7 @@ export const TAB_PATHS = {
 export const TAB_SURFACE = {
   agents: PERSONAL_SURFACE,
   credentials: PERSONAL_SURFACE,
+  cloud: PERSONAL_SURFACE,
   connections: PERSONAL_SURFACE,
   memory: PERSONAL_SURFACE,
   notifications: PERSONAL_SURFACE,
@@ -74,6 +75,7 @@ export const TAB_SURFACE = {
 export const PAGE_SETTINGS_TIER = {
   agents: 'personal-preference',
   credentials: 'personal-preference',
+  cloud: 'personal-preference',
   connections: 'personal-preference',
   memory: 'personal-preference',
   notifications: 'personal-preference',

@@ -23,7 +23,7 @@ export function PasteForm({
   onDone,
 }: {
   mode: PasteMode
-  deps: CredentialDeps
+  deps: Pick<CredentialDeps, 'commands' | 'reload'>
   onDone: () => void
 }) {
   const id = useId()

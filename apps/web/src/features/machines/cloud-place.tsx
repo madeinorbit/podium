@@ -29,13 +29,16 @@ export interface CloudCapabilities {
 interface LastPlace {
   machineId?: string
   size?: CloudMachineSize
+  defaultSize?: CloudMachineSize
 }
 function lastPlace(raw: string | null): LastPlace {
   try {
     const value = JSON.parse(raw ?? '{}')
-    return typeof value?.machineId === 'string'
-      ? { machineId: value.machineId, size: value.size }
-      : {}
+    return {
+      machineId: typeof value?.machineId === 'string' ? value.machineId : undefined,
+      size: value?.size,
+      defaultSize: value?.defaultSize,
+    }
   } catch {
     return {}
   }
@@ -118,7 +121,7 @@ export function cloudSupports(plan: CloudCapabilities, kind: string): boolean {
 export function useCloudPicker() {
   const { capabilities: plan, last, remember, pool, start } = useContext(CloudContext)
   const [choice, setChoice] = useState<CloudPlace>()
-  const size = [choice?.size, last.size, DEFAULT_CLOUD_SIZE, plan?.sizes[0]].find(
+  const size = [choice?.size, last.defaultSize, last.size, DEFAULT_CLOUD_SIZE, plan?.sizes[0]].find(
     (s): s is CloudMachineSize => !!s && !!plan?.sizes.includes(s),
   )
   const enabled = !!plan?.enabled && !!size
@@ -146,10 +149,10 @@ export function useCloudPicker() {
     },
     select: (next: CloudPlace) => {
       setChoice(next)
-      remember({ machineId: CLOUD_PLACE, size: next.size ?? size })
+      remember({ ...last, machineId: CLOUD_PLACE, size: next.size ?? size })
     },
     machine: (machineId: string) => {
-      if (enabled) remember({ machineId, size })
+      if (enabled) remember({ ...last, machineId, size })
     },
   }
 }

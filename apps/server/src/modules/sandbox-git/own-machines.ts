@@ -22,7 +22,7 @@ const DONORS_ASKED = 5
 
 /** Where the switch is, in the words of the screen. */
 export const MACHINE_LOGINS_SWITCH =
-  'turn on "Use the git logins of my machines in my sandboxes" in Settings, Credentials'
+  'turn on "Use the git logins of my machines in my sandboxes" in Settings, Cloud'
 
 export interface OwnMachinesDeps {
   readonly store: Pick<SessionStore, 'machines' | 'cloudMachines' | 'repos' | 'settings'>

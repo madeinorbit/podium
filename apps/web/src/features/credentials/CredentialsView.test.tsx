@@ -87,7 +87,6 @@ function Page({
           descriptors={DESCRIPTORS}
           settings={{
             credentialDefaults: defaults as never,
-            sandboxes: { useMachineGitLogins: false, bringAgentSetup: false },
           }}
           patch={patch as never}
         />
@@ -224,18 +223,10 @@ describe('acceptance 2: adding by paste', () => {
     expect(document.body.innerHTML).not.toContain(secret)
   })
 
-  it('a git token is added with its host, and the switch for machines’ logins is off', async () => {
+  it('adds a git token with its host and leaves machine consent to Cloud', async () => {
     const { deps, c } = makeDeps()
-    const patch = vi.fn()
-    render(<Page views={[]} deps={deps} patch={patch} />)
-    fireEvent.click(
-      screen.getByRole('switch', { name: 'Use the git logins of my machines in my sandboxes' }),
-    )
-    await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith({
-        sandboxes: { useMachineGitLogins: true, bringAgentSetup: false },
-      }),
-    )
+    render(<Page views={[]} deps={deps} />)
+    expect(screen.queryByRole('switch', { name: /Use the git logins/ })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     fireEvent.click(flow().getByRole('button', { name: 'Git token' }))
     fireEvent.change(flow().getByLabelText('Git host'), { target: { value: 'git.example.com' } })

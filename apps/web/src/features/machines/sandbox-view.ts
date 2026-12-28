@@ -67,6 +67,17 @@ export class Sandbox {
         : agent.workingFact,
     )
   }
+  /** A shared sandbox has one row. Prefer an active task, and keep the
+   * original task available for an idle sandbox that has no occupants left. */
+  @lazy get displayTaskId() {
+    return this.tasks[0]?.id ?? this.agents[0]?.issueId ?? this.machine.cloud?.madeForIssueId
+  }
+  @lazy get lastUsed() {
+    return this.machine.sessions.ready.reduce(
+      (last, agent) => (agent.activityAt > last ? agent.activityAt : last),
+      this.machine.cloud?.createdAt ?? '',
+    )
+  }
   @lazy get count() {
     return this.tasks.length + this.agents.length
   }

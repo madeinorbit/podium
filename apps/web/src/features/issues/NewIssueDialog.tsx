@@ -293,6 +293,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
   data,
   onClose,
   initialStage,
+  initialCloud,
 }: {
   data: Exclude<ReturnType<typeof useCommandLaunchCatalog>, typeof LOADING | undefined>
   onClose: () => void
@@ -300,6 +301,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
    *  always Backlog server-side, so a non-backlog stage is applied as a post-create
    *  patch. */
   initialStage?: IssueStage
+  initialCloud?: boolean
 }): JSX.Element {
   const { machines } = data
   const launch = useCommandLaunchActions()
@@ -325,7 +327,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
   const [effort, setEffort] = useState(AUTO)
   // '' = Auto, i.e. let the server resolve a host at spawn time.
   const picker = useCloudPicker()
-  const [picked, setPicked] = useState<string>()
+  const [picked, setPicked] = useState<string | undefined>(initialCloud ? CLOUD_PLACE : undefined)
   const machineChoice = picked ?? picker.preferred ?? ''
   const cloud = machineChoice === CLOUD_PLACE && picker.enabled
   const setMachineChoice = (id: string) => {
@@ -415,6 +417,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
     Boolean(title.trim()) &&
     Boolean(repoPath) &&
     !busy &&
+    (machineChoice !== CLOUD_PLACE || picker.enabled) &&
     (!startNow || !cloud || picker.supports(agentKind))
   const placement = cloud
     ? { cloud: picker.place }
