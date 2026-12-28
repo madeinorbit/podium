@@ -153,13 +153,14 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', async
     // ---- the person asks for it, as the new-task dialog does ----
     const issueId = mintDeviceId('iss_') as IssueId
     const sessionId = crypto.randomUUID() as SessionId
+    const effectId = mintDeviceId('eff_')
     const reply = await services.syncWrite.submit(
       {
         mutationId: `mut_${crypto.randomUUID()}` as never,
         command: 'effects.create',
         version: 1,
         input: {
-          id: mintDeviceId('eff_'),
+          id: effectId,
           kind: 'issue.start',
           target: { kind: 'issue', id: issueId },
           input: {
@@ -179,11 +180,17 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', async
     expect(reply.outcome, JSON.stringify(reply)).toBe('applied')
 
     // ---- everything exists and waits, before any sandbox does ----
+    let seen = ''
     await waitFor(
-      async () => (await store.sessions.getSession(sessionId))?.startWaitsOn != null,
+      async () => {
+        const session = await store.sessions.getSession(sessionId)
+        const started = await store.effects.get(effectId)
+        seen = JSON.stringify({ started, session }, null, 1)
+        return session?.startWaitsOn != null
+      },
       20_000,
       'the session waits for its code',
-      () => server.registry.toString(),
+      () => seen,
     )
     const issue = await store.issues.getIssue(issueId)
     const machineId = asMachineId(issue?.machineId ?? '')
