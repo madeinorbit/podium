@@ -157,6 +157,10 @@ it('opens a cloud task from the empty state and keeps consent with the member’
   expect(await screen.findByText(/My projects · git.example.com/)).toBeTruthy()
   expect(screen.queryByText(/Other projects|Removed token|Provider order and limits/)).toBeNull()
   expect(screen.queryByRole('table')).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: /Bring my agent setup/ }))
+  expect(patch).toHaveBeenCalledWith({
+    sandboxes: expect.objectContaining({ bringAgentSetup: true, useMachineGitLogins: false }),
+  })
   const consent = screen.getByRole('switch', { name: /Use the git logins/ })
   expect(consent.getAttribute('aria-checked')).toBe('false')
   fireEvent.click(consent)

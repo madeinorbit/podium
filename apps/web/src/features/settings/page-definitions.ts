@@ -114,12 +114,6 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
       ),
       row(
         'session-behaviour',
-        'Bring my agent setup to my sandboxes',
-        'Keep an encrypted copy of personal instructions, skills and settings for cloud sessions.',
-        'cloud sandbox mcp commands agents plugins CLAUDE.md AGENTS.md',
-      ),
-      row(
-        'session-behaviour',
         'Keep going after errors',
         'Retry after rate limits and server errors, with a growing pause.',
         'auto continue autocontinue retry rate limit tokens',
@@ -197,6 +191,12 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
         'Sandbox defaults',
         'Choose the default size for new sandboxes.',
         'sharing',
+      ),
+      row(
+        'cloud-defaults',
+        'Bring my agent setup to my sandboxes',
+        'Keep an encrypted copy of personal instructions, skills and settings for cloud sessions.',
+        'cloud sandbox mcp commands agents plugins CLAUDE.md AGENTS.md',
       ),
       section(
         'cloud-git',

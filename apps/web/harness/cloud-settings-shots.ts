@@ -88,6 +88,7 @@ try {
         for (const [state, query] of [
           ['admin', 'populated'],
           ['member', 'populated&as=member'],
+          ['setup', 'populated&as=member&sandbox'],
           ['empty', 'as=member'],
           ['unavailable', 'unavailable'],
           ['retry', 'populated&capacity-error'],
@@ -100,6 +101,13 @@ try {
             await page.getByText('Export invoices', { exact: true }).waitFor()
             if (state === 'admin') await page.getByText('At capacity', { exact: true }).waitFor()
             if (state === 'retry') await page.getByText('Provider status is unavailable.').waitFor()
+          }
+          if (state === 'setup') {
+            await page.getByText('What goes to a sandbox').click()
+            await page.getByText('Saved files and MCP servers').click()
+            await page.locator('.settings-pane-scroll').evaluate((element) => {
+              element.scrollTop = 0
+            })
           }
           if (state === 'empty')
             await page.getByRole('button', { name: 'New task in the cloud' }).waitFor()

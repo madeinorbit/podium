@@ -255,7 +255,7 @@ access token ends by itself within its table row's time. Podium does not run the
 nobody has shown that it ends only that one login, and it must never end the person's own.
 
 **Settings in a sandbox.** Podium supplies the session's tool mounts, task instructions, agent
-profile, hooks, permission mode, model and theme as on any machine. In Settings → Agents, a member
+profile, hooks, permission mode, model and theme as on any machine. In Settings → Cloud, a member
 can also turn on **Bring my agent setup to my sandboxes**. It starts off. The list there shows
 the saved files and MCP servers and why anything was skipped.
 

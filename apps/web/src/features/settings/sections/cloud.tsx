@@ -18,6 +18,7 @@ import { SettingsPageSection } from '../settings-anchors'
 import { useSettingsFrame } from '../settings-frame'
 import { useSettingsClient, useSettingsTrpc } from '../stable-access'
 import { CloudSandboxes } from './cloud-sandboxes'
+import { SandboxSetup } from './sandbox-setup'
 import { Row, Section, SelectRow, SwitchRow } from './shared'
 
 type CloudDetails = Awaited<ReturnType<Trpc['cloud']['settings']['query']>>
@@ -146,16 +147,18 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
         />
       </SettingsPageSection>
       <SettingsPageSection id="cloud-defaults">
-        {picker.enabled && picker.place.size && (
+        {(picker.enabled || preferences.bringAgentSetup) && (
           <Section title="Sandbox defaults">
-            <SelectRow
-              label="Default size"
-              device
-              description="You can choose a different size when you start a task."
-              options={picker.sizes.map((value) => ({ value, label: sizeLabel[value] }))}
-              value={picker.place.size}
-              onChange={(defaultSize) => remember({ ...last, defaultSize })}
-            />
+            {picker.enabled && picker.place.size && (
+              <SelectRow
+                label="Default size"
+                device
+                description="You can choose a different size when you start a task."
+                options={picker.sizes.map((value) => ({ value, label: sizeLabel[value] }))}
+                value={picker.place.size}
+                onChange={(defaultSize) => remember({ ...last, defaultSize })}
+              />
+            )}
             {preferences.sandbox && options.length > 1 && (
               <SelectRow
                 label="Sharing"
@@ -166,6 +169,10 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
                 onChange={(sandbox) => save({ sandbox })}
               />
             )}
+            <SandboxSetup
+              enabled={preferences.bringAgentSetup}
+              onChange={(bringAgentSetup) => save({ bringAgentSetup })}
+            />
           </Section>
         )}
       </SettingsPageSection>

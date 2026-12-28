@@ -86,7 +86,11 @@ export function cloudSettingsFixture(
         id: 'demo',
         value: {
           ...prefs,
-          sandboxes: { useMachineGitLogins: true, sandbox: 'task', bringAgentSetup: false },
+          sandboxes: {
+            useMachineGitLogins: true,
+            sandbox: 'task',
+            bringAgentSetup: params.has('sandbox'),
+          },
         } as never,
       },
     ],
