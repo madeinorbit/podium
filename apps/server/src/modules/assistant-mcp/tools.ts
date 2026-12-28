@@ -24,6 +24,8 @@ import type { PendingInteractionWire } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+import { REPLY_TOOL } from './reply-tool'
+import { TASK_TOOLS } from './task-tools'
 
 export interface AssistantRepo {
   readonly repoId: RepoId | null
@@ -104,8 +106,5 @@ export interface AssistantTool {
   run(args: Record<string, unknown>, ctx: AssistantToolContext): Promise<CallToolResult>
 }
 
-/**
- * The served registry. `TASK_TOOLS` (task-tools.ts, POD-9277) and `REPLY_TOOL` (reply-tool.ts,
- * POD-9278) are named here when they land.
- */
-export const ASSISTANT_TOOLS: readonly AssistantTool[] = []
+/** The served registry, in the order `tools/list` shows it. */
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...TASK_TOOLS, REPLY_TOOL]
