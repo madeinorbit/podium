@@ -539,10 +539,12 @@ The lane starts real programs, so a bare machine fails it in ways that look like
 - **The v0.1.0 commit.** `scripts/docker-update-e2e-real-release.test.ts` reads files of the
   published release, whose commit is on no branch. In a clone without tags run
   `git fetch https://github.com/madeinorbit/podium.git tag v0.1.0`.
-- **A delegated cgroup.** `scripts/topology-migration-live.integration.test.ts` starts private
-  systemd user managers, and a manager can start only in a cgroup its user may write. A Podium
-  session or a user service has one. An ssh login does not, and there the file's eight cases skip
-  and say so: such a run does not cover the unit migration.
+- **A systemd user manager.** `scripts/topology-migration-live.integration.test.ts` starts private
+  systemd managers, and each needs a cgroup its user may write. A Podium session has one. From an
+  ssh login the file asks the user's own manager for a scope (`systemd-run --user --scope`, with
+  `Delegate=yes`), so `/run/user/<uid>` must be there. If it is not, the file's eight cases skip and
+  say so, and the run does not cover the unit migration; root starts the manager with
+  `systemctl start user@<uid>.service`.
 - **Short socket paths.** A machine without `/run/user/<uid>` keeps host sockets under the state
   directory, and a socket path may have 107 bytes. A test that nests its state directory gives its
   daemon a short `PODIUM_HOST_SOCKET_DIR`.
