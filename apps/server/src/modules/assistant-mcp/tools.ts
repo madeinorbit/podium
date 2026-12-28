@@ -19,7 +19,7 @@
  */
 
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
-import type { SessionId } from '@podium/model'
+import type { RepoId, SessionId } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
@@ -31,8 +31,8 @@ import type { AssistantConnectionRecord } from '../assistant-connections/service
  * {@link AssistantToolContext.issueCommand}, so the connection guard has decided them first.
  */
 export interface AssistantReads {
-  /** The paths of the repositories registered in this workspace. */
-  repoPaths(): Promise<readonly string[]>
+  /** The registered repositories the member may work in, each with its id and path. */
+  repos(): Promise<readonly { readonly repoId: RepoId | null; readonly path: string }[]>
   /** The open pending interactions of these sessions, as Podium holds them. */
   openInteractions(sessionIds: readonly SessionId[]): Promise<PendingInteractionWire[]>
   /**
@@ -55,14 +55,17 @@ export interface AssistantToolContext {
   /**
    * Run one issue command (router `issues`) as this connection, through the dispatcher every
    * transport uses. Throws what the dispatcher throws (a guard refusal, a validation error);
-   * the endpoint turns a thrown error into an `isError` tool result.
+   * the endpoint turns it into an `isError` tool result (see {@link AssistantTool.run}).
    */
   issueCommand(proc: string, input: unknown): Promise<unknown>
   /** Name the task this call acted on, for the audit line. */
   noteTask(taskId: string): void
   /** Record a steering call's ask and result on the audit line (`reply`). */
   noteSteering(note: { ask?: string; result?: 'delivered' | 'already-answered' | 'refused' }): void
-  /** The web app's public origin, for links into Podium. */
+  /**
+   * Where the web app shows this workspace (`https://app.example/w/<slug>`), for links: pass
+   * it to `formatPodiumLink`.
+   */
   readonly origin: string
   readonly reads: AssistantReads
   /**
@@ -82,6 +85,13 @@ export interface AssistantTool {
   readonly inputSchema: JsonSchemaType
   readonly outputSchema?: JsonSchemaType
   readonly annotations?: ToolAnnotations
+  /**
+   * A THROWN ERROR'S WORDS REACH THE ASSISTANT ONLY WHEN THEY WERE WRITTEN FOR A CALLER: a
+   * `TRPCError` below 500, or an error branded with `CLIENT_REFUSAL` (client-refusal.ts), as the
+   * issue refusals are. Brand a tool's own refusal the same way. Anything else is a fault: it is
+   * logged, and the assistant reads one plain sentence. Repository paths in the words become
+   * names, and the words stay on one line.
+   */
   run(args: Record<string, unknown>, ctx: AssistantToolContext): Promise<CallToolResult>
 }
 
