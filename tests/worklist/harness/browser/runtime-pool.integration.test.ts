@@ -7,6 +7,7 @@ import { resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { type Browser, chromium, type Page } from '@playwright/test'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { chromiumLibraryEnv } from '../../../../scripts/chromium-library-env'
 import type {} from './runtime-pool-fixture'
 
 let server: Server
@@ -60,6 +61,7 @@ beforeAll(async () => {
   browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    env: chromiumLibraryEnv(),
   })
 }, 150_000)
 

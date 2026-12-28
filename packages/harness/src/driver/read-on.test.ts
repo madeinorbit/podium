@@ -153,6 +153,44 @@ describe('read on from the stored item (POD-9055)', () => {
     expect(gate.hold(item('b', 30))).toBe(false)
   })
 
+  describe('the first window of a session that came back (POD-9259)', () => {
+    const later = [item('b', 20), item('b', 30)]
+    const newIn = (gate: ReadOnGate, window: TranscriptItem[]) =>
+      gate.firstWindow(window).map((next) => next.id)
+
+    it('answers what is behind the newest item the read-on saw, wherever it started', async () => {
+      for (const start of [
+        { kind: 'start' },
+        { kind: 'end' },
+        fromStored(chain[2]!),
+        fromStored(chain.at(-1)!),
+      ] as ReadOnStart[]) {
+        const { gate } = await run(chain, start)
+        expect(newIn(gate, [...chain, ...later]), start.kind).toEqual(['b-20', 'b-30'])
+        expect(newIn(gate, chain), start.kind).toEqual([])
+      }
+    })
+
+    it('takes a whole window for new only when the source was read from the start', async () => {
+      expect(newIn((await run([], { kind: 'start' })).gate, later)).toEqual(['b-20', 'b-30'])
+      expect(newIn((await run([], { kind: 'end' })).gate, later)).toEqual([])
+      expect(newIn((await run([], fromStored(chain[0]!))).gate, later)).toEqual([])
+      // No read-on ran: nothing says where the window stands.
+      expect(newIn(new ReadOnGate(), later)).toEqual([])
+    })
+
+    it('a window that comes during the read-on goes out before the later live items, once', async () => {
+      const { emitted } = await run(chain, fromStored(chain[2]!), {
+        live: (open) => {
+          expect(open.firstWindow([...chain, later[0]!])).toEqual([])
+          open.hold(later[0]!)
+          open.hold(later[1]!)
+        },
+      })
+      expect(emitted).toEqual(['b-0', 'b-10', 'b-20', 'b-30'])
+    })
+  })
+
   it('lets the held items go when the read fails, and drops them for a replaced session', async () => {
     const gate = new ReadOnGate()
     gate.open()

@@ -8,6 +8,7 @@ import { perf } from '../apps/server/src/modules/perf/registry'
 import type { IssueRow } from '../apps/server/src/store'
 import { attachHostDaemon } from '../apps/server/src/test-support/host-daemon'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
+import { relayFeed } from '../apps/server/src/test-support/relay-feed'
 
 const SESSION_COUNT = 588
 const ISSUE_COUNT = 800
@@ -105,7 +106,10 @@ describe('loop split representative load', () => {
       }
       registry.live.sessions.flushBroadcasts()
       expect(await registry.live.sessions.readSessionFacts()).toHaveLength(SESSION_COUNT)
-      expect(await registry.services.issues.reports.list()).toHaveLength(ISSUE_COUNT)
+      // A listing answers the newest 100 unless its caller asks for more (POD-9010).
+      expect(
+        await registry.services.issues.reports.list(undefined, undefined, undefined, ISSUE_COUNT),
+      ).toHaveLength(ISSUE_COUNT)
 
       const clients: Array<{
         id: string
@@ -128,9 +132,6 @@ describe('loop split representative load', () => {
         const id = registry.clientGateway.attachClient({
           send: (message) => {
             if (message.type === 'attached') attached.push(message.sessionId)
-            if (message.type === 'feedResume' || message.type === 'feedDelta') {
-              publications.push(JSON.stringify(message))
-            }
           },
           userId: firstAdminMemberId(),
           userRole: 'admin',
@@ -142,6 +143,12 @@ describe('loop split representative load', () => {
           viewport: { cols: 80, rows: 24, dpr: 1 },
           wireVersion: CLIENT_WIRE_VERSION,
           caps: ['metadataDelta', 'sync.http.v1'],
+        })
+        // Saved data comes on the app's `/feed` socket (POD-7769).
+        relayFeed(registry).attach((message) => {
+          if (message.type === 'feedResume' || message.type === 'feedDelta') {
+            publications.push(JSON.stringify(message))
+          }
         })
       }
       await until(() => clients.every((client) => client.publications.length > 0), 15_000)

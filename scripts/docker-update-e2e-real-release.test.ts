@@ -44,11 +44,17 @@ afterAll(() => {
  *  - the trust-root substitution refuses everything except its one exact site.
  */
 
+const V0_1_0_COMMIT = '241dd542e1494c68080d5fd2ef441d7c2e195b12'
+
 function fromTag(path: string): string {
-  return execFileSync('git', ['show', `241dd542e1494c68080d5fd2ef441d7c2e195b12:${path}`], {
-    cwd: root,
-    encoding: 'utf8',
-  })
+  // The commit is on no branch, so a clone without tags lacks it, and `git show` then says
+  // only that the path is not in the commit.
+  if (spawnSync('git', ['cat-file', '-e', V0_1_0_COMMIT], { cwd: root }).status !== 0) {
+    throw new Error(
+      `this clone lacks the published v0.1.0 commit ${V0_1_0_COMMIT}; run: git fetch https://github.com/madeinorbit/podium.git tag v0.1.0`,
+    )
+  }
+  return execFileSync('git', ['show', `${V0_1_0_COMMIT}:${path}`], { cwd: root, encoding: 'utf8' })
 }
 
 describe('real-release row expectations still match the code they describe', () => {

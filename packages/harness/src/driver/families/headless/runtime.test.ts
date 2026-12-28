@@ -1679,6 +1679,22 @@ describe('an adopted headless child without another send', () => {
     expect(held.alive()).toBe(false)
   })
 
+  it('sends what the harness wrote after the read-on, and no history, from the first window (POD-9259)', async () => {
+    const { runtime, handle, sessionId } = await adopt({ budget: null, fakeTurns: true })
+    const item = (n: number) => ({
+      id: `item-${n}`,
+      role: 'assistant' as const,
+      text: `item ${n}`,
+    })
+    // The session's source was empty when it came back.
+    expect(await handle.readOn?.({ kind: 'start' })).toMatchObject({ kind: 'read', items: 0 })
+    runtime.observeTranscript(sessionId, [item(0), item(1)], true)
+    const sent = (await takeEvents(handle)).flatMap((event) =>
+      event.t === 'item' && event.item.kind === 'complete' ? [event.item.item.id] : [],
+    )
+    expect(sent).toEqual(['item-0', 'item-1'])
+  })
+
   it('allows a new turn after an explicitly unbounded adopted child finishes', async () => {
     const { handle, held, sessionId } = await adopt({ budget: null, fakeTurns: true })
     held.finish()
