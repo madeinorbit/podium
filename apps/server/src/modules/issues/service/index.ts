@@ -143,6 +143,7 @@ export type IssueReportsCapability = Pick<
   | 'children'
   | 'tree'
   | 'deck'
+  | 'taskListing'
   | 'depReport'
   | 'closeEligibleEpics'
   | 'labelList'

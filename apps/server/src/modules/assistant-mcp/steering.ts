@@ -16,7 +16,7 @@
  *
  * EACH ONE IS FIRST A WRITE BY THE CONNECTION (POD-6328). Reaching the task is a read, which the
  * repository list does not bound; steering it is not. So the connection's guard decides the
- * write on the task before the member acts: the subtree, the home issue, the member's rights and
+ * write on the task before the member acts: the assistant's reach, the member's rights and
  * the repository list as they are now, the decision `stop_task` gets.
  *
  * AND AGAIN WHEN IT IS DELIVERED (POD-6337, POD-6339). Everything stored here names the

@@ -4,7 +4,8 @@
  * A connection is one member's link to one outside assistant (ChatGPT, Claude,
  * Grok): ADR 9's delegation record, matrix row `delegation-record`. The member
  * manages it from Settings → Assistants: which repos its tasks may be filed in,
- * which agent profile those tasks start with, and the kill switch.
+ * whether it sees the member's
+ * tasks or only its own, which agent profile its tasks start with, the pause and the kill switch.
  *
  * The rows are the member's OWN. The input names a connection id and never a
  * member: the handler asks the service as the authenticated caller, and the
@@ -45,6 +46,10 @@ export const assistantConnectionUpdateInput = z.object({
   repos: z.array(RepoIdField).max(500).nullable().optional(),
   /** An agent profile id or name; `null` = the member's default. Omit to keep it. */
   agentProfile: z.string().trim().min(1).max(100).nullable().optional(),
+  /** Whether it sees and steers all its person's tasks, or only those it started. Omit to keep it. */
+  allTasks: z.boolean().optional(),
+  /** Paused, the assistant is refused until it is resumed; its sign-in stays. Omit to keep it. */
+  paused: z.boolean().optional(),
 })
 
 export const assistantConnectionRevokeInput = z.object({ id: ConnectionId })
@@ -76,17 +81,17 @@ const REDACTION: RedactionPolicy = {
   inputPaths: [],
   outputPaths: [],
   note:
-    'Nothing redacted. The input is a connection id, repository ids and a profile name; the output is ' +
-    'the connection row (client name, home issue id, dates). No token or credential is stored on ' +
+    'Nothing redacted. The input is a connection id, repository ids, a profile name and two flags; the output is ' +
+    'the connection row (client name, policy, dates). No token or credential is stored on ' +
     'the row, so none can be returned.',
 }
 
 const OWNERSHIP: CreationOwnership = {
   creates: [],
   note:
-    'Mints nothing. The connection and its home issue are created at consent (the ' +
-    'service’s `connect`); these commands change the policy of an existing one or end it. A revoke keeps ' +
-    'the row and the home issue, and the next consent makes a new connection.',
+    'Mints nothing. The connection is created at consent (the service’s `connect`); these commands ' +
+    'change the policy of an existing one or end it. A revoke keeps the row and the tasks, and the ' +
+    'next consent makes a new connection.',
 }
 
 const ATTRIBUTION: AttributionPolicy = {

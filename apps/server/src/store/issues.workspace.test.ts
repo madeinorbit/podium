@@ -176,6 +176,21 @@ describe('the issues repository reads only its own workspace', () => {
       // not open that workspace's tree, including its non-deleted children.
       expect(await s.subtreeIds(only(o))).toEqual([only(o)])
       expect(ids(await s.liveIssuesStartedBy([STARTED_BY]), tag)).toEqual([only(tag)])
+      // An assistant's list and its retry lookup (POD-9313).
+      const [any] = await s.listIssueRows()
+      const listing = {
+        repoIds: [REPO],
+        member: any?.ownerUserId ?? '',
+        closed: false,
+        limit: 200,
+      }
+      const listed = await s.listTasksOf(listing)
+      expect(listed.length).toBeGreaterThan(0)
+      onlyOwn(listed, tag)
+      const createdBy = listed[0]?.createdByActor ?? ''
+      onlyOwn(await s.listTasksOf({ ...listing, createdBy, text: 'a' }), tag)
+      expect(await s.listTasksOf({ ...listing, repoIds: [] })).toEqual([])
+      expect((await s.filedBy(createdBy, REPO)).map((row) => row.id)).toContain(listed[0]?.id)
 
       const onMachines = await s.liveWorktreeIssuesOnMachines([MACHINE])
       expect(ids(onMachines.get(MACHINE) ?? [], tag)).toEqual([iss(2)])

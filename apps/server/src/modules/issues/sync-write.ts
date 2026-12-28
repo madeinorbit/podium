@@ -84,6 +84,8 @@ export async function issueTarget(
       if (!(error instanceof TRPCError)) throw error
       return refuseTarget({ kind: 'unauthorized', message: error.message })
     }
+    // Its capability's scope is `none`: the guard has decided the target, and nothing else may.
+    return NO_TARGET
   }
   if (def.target === undefined) return NO_TARGET
   const raw = def.target((input ?? {}) as Record<string, unknown>)
@@ -293,8 +295,8 @@ type CreatedIssue = { readonly id: string; readonly worktreePath?: string | null
 /**
  * After an adapter's create committed: start the task when the caller asked to
  * and the family's rules let the create start (`registry.ts` `create`): an
- * agent's top-level task is a proposal and an agent's task under a proposal is
- * inert, and neither starts. Answers what the create would have answered had it
+ * agent's top-level task is a proposal (an outside assistant's is not, POD-9313)
+ * and an agent's task under a proposal is inert, and neither starts. Answers what the create would have answered had it
  * started: the started issue with the create's notes, or the create's own
  * answer when nothing starts. A replayed create whose task already started is
  * not started twice.
@@ -311,8 +313,8 @@ export async function startAfterCreate(
   if (request.startNow !== true || typeof issue?.id !== 'string') return created
   const isOperator = isPersonCapability(caller.capability)
   if (!isOperator) {
-    if (!request.parentId) return created
-    const parent = await issues.reports.getMeta(request.parentId)
+    if (!request.parentId && caller.principal?.kind !== 'connection') return created
+    const parent = request.parentId ? await issues.reports.getMeta(request.parentId) : undefined
     if (parent && (await issues.hierarchy.inProposedSubtree(parent.id))) return created
   }
   const notes = {

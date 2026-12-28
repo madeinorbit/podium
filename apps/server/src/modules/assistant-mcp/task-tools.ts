@@ -1,16 +1,18 @@
 /**
  * THE ASSISTANT'S TASK TOOLS (POD-9277): `list_repos`, `start_task`, `list_tasks`, `get_task`,
- * `stop_task`. A task is an issue: a sub-issue of the connection's home issue. Every tool is a
- * thin view over what Podium already holds, and invents nothing:
+ * `stop_task`. A task is an issue: an ordinary top-level one in the project it is for, as if the
+ * person had filed it there (POD-9313). Every tool is a thin view over what Podium already
+ * holds, and invents nothing:
  *
- *  - STATUS is the deck's own verdict. The word and stage come from the home issue's deck
+ *  - STATUS is the deck's own verdict. The word and stage come from the task's deck
  *    (`issues.deck`, service/deck.ts `readDeck`), the report the person's flight deck draws.
  *  - ASKS are what Podium holds: a session's offer, its open pending interactions, and the
  *    task's own needs-human question. Each carries an id `reply` accepts; see {@link askIdOf}.
- *  - ORDER is the deck's order.
- *  - SCOPE is the connection guard's (modules/assistant-connections/guard.ts): every task is
- *    reached through an issue command run as the connection, so a ref outside the home issue's
- *    subtree is refused there, not here.
+ *  - ORDER is what the person has to act on first, then what is being worked on, then the rest.
+ *  - SCOPE is the connection guard's (modules/assistant-connections/guard.ts): the person's tasks
+ *    in the allowed projects. Every task a caller names is reached through an issue command run
+ *    as the connection, so a ref out of reach is refused there, not here. The list asks for the
+ *    allowed repositories by id (reads.ts).
  *
  * STARTING ONCE, IN ANY PROCESS. Two calls of one request may be served by two processes at the
  * same moment, so nothing here remembers a call. Both halves of a start are writes whose ids are
@@ -32,6 +34,7 @@ import {
   awaitingMergeOf,
   type IssueDeck,
   type IssueDeckNode,
+  type IssueId,
   type IssuePanelArtifact,
   type IssueReport,
   isIssueClosed,
@@ -44,11 +47,12 @@ import {
   TASK_WORDS,
   type TaskWord,
   unmergedDeliveryOf,
+  wordWantsAttention,
 } from '@podium/model'
 import { formatPodiumLink, type PendingInteractionWire } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, clientRefusalCode, type RefusalCode } from '../../client-refusal'
-import { connectionActor } from '../../command-principal'
+import type { FiledIssue } from '../../store/issues'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName } from '../assistant-connections/repo-names'
 import { unsupportedAnswerReason } from '../interactions/service'
@@ -65,6 +69,9 @@ export const RETRY_WINDOW_MS = 15 * 60 * 1000
 const RETRY_HOPS_MAX = 10
 const LIST_DEFAULT_LIMIT = 50
 const LIST_MAX_LIMIT = 200
+/** The most tasks one list_tasks call reads; the ones that need the person are among them. */
+const LIST_READ_MAX = 200
+const TEXT_MAX = 200
 const INSTRUCTIONS_MAX = 100_000
 const SUMMARY_MAX = 600
 const TITLE_MAX = 200
@@ -111,62 +118,13 @@ async function command<T>(ctx: AssistantToolContext, proc: string, input: unknow
 export const issueUrl = (ctx: AssistantToolContext, ref: string): string =>
   formatPodiumLink(ctx.origin, { kind: 'issue', issue: ref })
 
-// ---------------------------------------------------------------------------
-// The deck: Podium's word, stage and order
-// ---------------------------------------------------------------------------
-
-interface DeckEntry {
-  node: IssueDeckNode
-  depth: number
-  parent: IssueDeckNode
-  proposal: boolean
-}
-
-/** Every node under the deck's root, in the order the deck draws them:
- *  accepted work depth-first, then the proposals tail. */
-function deckEntries(deck: IssueDeck): DeckEntry[] {
-  const out: DeckEntry[] = []
-  const walk = (parent: IssueDeckNode, depth: number, proposal: boolean): void => {
-    for (const node of parent.children) {
-      out.push({ node, depth, parent, proposal })
-      walk(node, depth + 1, proposal)
-    }
-  }
-  walk(deck.root, 1, false)
-  for (const proposal of deck.proposals) {
-    out.push({ node: proposal, depth: 1, parent: deck.root, proposal: true })
-    walk(proposal, 2, true)
-  }
-  return out
-}
-
-async function homeDeck(ctx: AssistantToolContext): Promise<IssueDeck> {
-  return await command<IssueDeck>(ctx, 'deck', { id: ctx.principal.homeIssueId })
-}
-
-/**
- * The task's node as the person's deck of the home issue draws it. A task the
- * deck leaves out (archived, or a draft) is read from its own deck, whose root
- * is always the issue asked for.
- */
-async function deckNodeOf(ctx: AssistantToolContext, taskId: string): Promise<IssueDeckNode> {
-  const found = deckEntries(await homeDeck(ctx)).find((entry) => entry.node.id === taskId)
-  if (found) return found.node
-  return (await command<IssueDeck>(ctx, 'deck', { id: taskId })).root
-}
-
-/** Read one task through the guard; the home issue itself is not a task. */
+/** Read one task through the guard. */
 export async function readTask(ctx: AssistantToolContext, ref: string): Promise<TaskReport> {
   // No task ref holds whitespace, a quote or a control; refuse one that does
   // here, quoted, before a refusal could echo it bare (POD-6334).
   if (/[\s"\\]/.test(ref) || oneLine(ref) !== ref) throw new ToolRefusal(`no task ${literal(ref)}`)
   const report = await command<TaskReport | null>(ctx, 'get', { id: ref })
   if (!report) throw new ToolRefusal(`no task ${literal(ref)}`)
-  if (report.id === ctx.principal.homeIssueId) {
-    throw new ToolRefusal(
-      `${report.displayRef} is this assistant's home issue in Podium, not a task; list_tasks shows the tasks under it`,
-    )
-  }
   ctx.noteTask(report.id)
   return report
 }
@@ -413,7 +371,7 @@ export const textResult = (text: string, structured: Record<string, unknown>): C
 
 /** The state line every tool answers a task with. */
 export async function taskState(ctx: AssistantToolContext, taskId: string) {
-  const node = await deckNodeOf(ctx, taskId)
+  const { root: node } = await command<IssueDeck>(ctx, 'deck', { id: taskId })
   return {
     node,
     word: node.word,
@@ -548,29 +506,7 @@ function deriveTitle(summary: string): string {
   return `${atWord.length >= 20 ? atWord : cut.trimEnd()}…`
 }
 
-const newestFirst = (a: IssueReport, b: IssueReport): number =>
-  b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)
-
-/** The newest task this connection filed under the home issue with these instructions. */
-async function newestAlike(
-  ctx: AssistantToolContext,
-  repoId: RepoId,
-  instructions: string,
-): Promise<IssueReport | undefined> {
-  const children = await command<IssueReport[]>(ctx, 'children', {
-    id: ctx.principal.homeIssueId,
-  })
-  const alike = children.filter(
-    (child) => child.repoId === repoId && normalized(child.brief ?? '') === instructions,
-  )
-  const actor = connectionActor(ctx.connection.id)
-  for (const child of alike.sort(newestFirst)) {
-    if ((await ctx.reads.createdBy(child.id)) === actor) return child
-  }
-  return undefined
-}
-
-/** The task as it is now; undefined once it is deleted or no longer under the home issue. */
+/** The task as it is now; undefined once it is deleted. */
 async function taskNow(ctx: AssistantToolContext, taskId: string): Promise<TaskReport | undefined> {
   try {
     const task = await command<TaskReport | null>(ctx, 'get', { id: taskId })
@@ -601,9 +537,12 @@ async function fileByInstructions(
 ): Promise<string> {
   const instructions = normalized(text)
   const since = ctx.now() - RETRY_WINDOW_MS
-  const answersRetry = (task: IssueReport | undefined): boolean =>
-    task !== undefined && !isIssueClosed(task) && Date.parse(task.createdAt) >= since
-  const newest = await newestAlike(ctx, repoId, instructions)
+  const answersRetry = (
+    task: Pick<FiledIssue, 'stage' | 'closedReason' | 'createdAt'> | undefined,
+  ): boolean => task !== undefined && !isIssueClosed(task) && Date.parse(task.createdAt) >= since
+  const newest = (await ctx.reads.filedIn(repoId)).find(
+    (task) => normalized(task.brief ?? '') === instructions,
+  )
   if (newest && answersRetry(newest)) return newest.id
   let after = newest?.id ?? ''
   for (let hop = 0; hop < RETRY_HOPS_MAX; hop++) {
@@ -628,7 +567,7 @@ async function ensureStarted(ctx: AssistantToolContext, taskId: string): Promise
   const task = await taskNow(ctx, taskId)
   if (!task) {
     throw new ToolRefusal(
-      'the task of this request was deleted or moved in Podium; a new requestId files another',
+      'the task of this request was deleted in Podium; a new requestId files another',
     )
   }
   if (isIssueClosed(task) || task.worktreePath || (task.sessions ?? []).length > 0) return
@@ -740,7 +679,7 @@ const startTask: AssistantTool = {
   name: 'start_task',
   title: 'Start a coding task',
   description:
-    "Hand a coding task to Podium. It becomes a task under this assistant's issue in Podium and an agent starts on it at once; this returns immediately with the task ref. Use get_task to follow it. Pass a requestId so a retry never starts the task twice. Landing the change stays with the person in Podium.",
+    "Hand a coding task to Podium. It becomes a task in that repository's project in Podium, like one the person starts there, and an agent starts on it at once; this returns immediately with the task ref. Use get_task to follow it. Pass a requestId so a retry never starts the task twice. Landing the change stays with the person in Podium.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -792,7 +731,6 @@ const startTask: AssistantTool = {
       const created = await command<{ id: string }>(ctx, 'create', {
         repoPath: repo.path,
         ...(repo.machineId ? { machineId: repo.machineId } : {}),
-        parentId: ctx.principal.homeIssueId,
         title,
         description: summary,
         brief: instructions,
@@ -829,15 +767,31 @@ const startTask: AssistantTool = {
   },
 }
 
+/** What the person must act on first, then what is being worked on, then the rest. */
+const urgency = (word: TaskWord): number =>
+  wordWantsAttention(word) ? 0 : word === 'working' ? 1 : 2
+
 const listTasks: AssistantTool = {
   name: 'list_tasks',
   title: 'List tasks',
   description:
-    "This assistant's tasks in Podium, in the order Podium shows them, each with Podium's task word (error, needs-you, working, idle, blocked, not-started, done) and stage. Filter by word; use get_task for one task's asks and details.",
+    "The person's tasks in Podium, in the projects this assistant may use: first the ones that need the person, then the ones being worked on, then the rest, newest change first. Each has Podium's task word (error, needs-you, working, idle, blocked, not-started, done), its stage and its project. Open tasks only, unless word is done. Filter by project, word, text, or mine for the tasks this assistant started; use get_task for one task's asks and details.",
   inputSchema: {
     type: 'object',
     properties: {
-      word: { ...WORD, description: 'Only tasks with this word.' },
+      project: {
+        type: 'string',
+        minLength: 1,
+        description: 'Only tasks of this project: a repository name from list_repos.',
+      },
+      word: { ...WORD, description: 'Only tasks with this word; done lists finished tasks.' },
+      mine: { type: 'boolean', description: 'true: only the tasks this assistant started.' },
+      text: {
+        type: 'string',
+        minLength: 1,
+        maxLength: TEXT_MAX,
+        description: 'Only tasks with this text in their title, summary or instructions.',
+      },
       limit: { type: 'integer', minimum: 1, maximum: LIST_MAX_LIMIT, default: LIST_DEFAULT_LIMIT },
     },
     additionalProperties: false,
@@ -846,13 +800,8 @@ const listTasks: AssistantTool = {
     type: 'object',
     properties: {
       home: {
-        type: 'object',
-        properties: {
-          task: { type: 'string' },
-          title: UNTRUSTED_TITLE,
-          url: { type: 'string' },
-        },
-        required: ['task', 'title', 'url'],
+        type: ['object', 'null'],
+        description: 'Always null: each task is in its own project. Kept for older clients.',
       },
       tasks: {
         type: 'array',
@@ -861,9 +810,14 @@ const listTasks: AssistantTool = {
           properties: {
             ...TASK_LINE_PROPERTIES,
             title: UNTRUSTED_TITLE,
+            project: { type: 'string', description: 'The repository name (list_repos).' },
+            mine: { type: 'boolean', description: 'This assistant started it.' },
             closeReason: NULLABLE_STRING,
-            depth: { type: 'integer', description: '1 for a task directly under the home issue.' },
-            parent: { ...NULLABLE_STRING, description: 'The parent task ref; null at depth 1.' },
+            depth: { type: 'integer', description: '1, or one more than its parent in this list.' },
+            parent: {
+              ...NULLABLE_STRING,
+              description: 'The ref of the task it is under, when that one is in this list.',
+            },
             proposal: { type: 'boolean', description: 'A proposal waiting for the person.' },
             hidden: {
               type: 'boolean',
@@ -877,6 +831,8 @@ const listTasks: AssistantTool = {
             'wordLabel',
             'stage',
             'title',
+            'project',
+            'mine',
             'closeReason',
             'depth',
             'parent',
@@ -885,54 +841,72 @@ const listTasks: AssistantTool = {
           ],
         },
       },
-      total: { type: 'integer', description: 'Tasks matching the filter, before the limit.' },
-      truncated: { type: 'boolean' },
+      total: {
+        type: 'integer',
+        description: `Tasks matching the filter among the first ${LIST_READ_MAX} Podium looked at, before the limit.`,
+      },
+      truncated: { type: 'boolean', description: 'More tasks may match than are listed.' },
     },
-    required: ['home', 'tasks', 'total', 'truncated'],
+    required: ['tasks', 'total', 'truncated'],
   },
   annotations: { title: 'List tasks', ...READ_ONLY },
   async run(args, ctx) {
     const word = typeof args.word === 'string' ? (args.word as TaskWord) : undefined
     const limit = typeof args.limit === 'number' ? args.limit : LIST_DEFAULT_LIMIT
-    const home = ctx.principal.homeIssueId
-    const deck = await homeDeck(ctx)
-    // The home issue's subtree is the task list. The deck also
-    // grafts issues by session provenance; only the subtree is reachable.
-    const subtree = await command<IssueReport[]>(ctx, 'children', { id: home, recursive: true })
-    const reports = new Map(subtree.map((r) => [r.id as string, r]))
-    const all = deckEntries(deck).filter((entry) => reports.has(entry.node.id))
-    const matching = word ? all.filter((entry) => entry.node.word === word) : all
-    const tasks = matching.slice(0, limit).map((entry) => ({
-      task: entry.node.displayRef,
-      url: issueUrl(ctx, entry.node.displayRef),
-      word: entry.node.word,
-      wordLabel: TASK_WORD_LABEL[entry.node.word],
-      stage: entry.node.stage,
-      title: entry.node.title,
-      closeReason: reports.get(entry.node.id)?.closedReason ?? null,
-      depth: entry.depth,
-      parent: entry.parent.id === home ? null : entry.parent.displayRef,
-      proposal: entry.proposal,
-      hidden: entry.node.hidden,
+    const text = typeof args.text === 'string' ? args.text.trim() : ''
+    const { named } = await memberRepos(ctx)
+    const nameOf = new Map(named.map((choice) => [choice.id, choice.name]))
+    const repoIds =
+      typeof args.project === 'string'
+        ? [(await resolveRepo(ctx, args.project)).id]
+        : named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.id)
+    // One more than is read says whether there are others.
+    const found = await ctx.reads.tasks({
+      repoIds,
+      closed: word === 'done',
+      mine: args.mine === true,
+      ...(text ? { text } : {}),
+      limit: LIST_READ_MAX + 1,
+    })
+    const matching = found
+      .slice(0, LIST_READ_MAX)
+      .filter(({ node }) => word === undefined || node.word === word)
+      .sort((a, b) => urgency(a.node.word) - urgency(b.node.word))
+    const listed = matching.slice(0, limit)
+    const byId = new Map(listed.map((task) => [task.node.id, task]))
+    const depthOf = (parentId: IssueId | null, seen = 0): number => {
+      const parent = parentId === null ? undefined : byId.get(parentId)
+      return parent && seen < listed.length ? 1 + depthOf(parent.parentId, seen + 1) : 1
+    }
+    const tasks = listed.map(({ node, repoId, parentId, closeReason, mine }) => ({
+      task: node.displayRef,
+      url: issueUrl(ctx, node.displayRef),
+      word: node.word,
+      wordLabel: TASK_WORD_LABEL[node.word],
+      stage: node.stage,
+      title: node.title,
+      project: (repoId && nameOf.get(repoId)) || '',
+      mine,
+      closeReason,
+      depth: depthOf(parentId),
+      parent: (parentId && byId.get(parentId)?.node.displayRef) || null,
+      proposal: node.stage === 'proposed',
+      hidden: node.hidden,
     }))
     const structured = {
-      home: {
-        task: deck.root.displayRef,
-        title: deck.root.title,
-        url: issueUrl(ctx, deck.root.displayRef),
-      },
+      home: null,
       tasks,
       total: matching.length,
-      truncated: matching.length > tasks.length,
+      truncated: matching.length > tasks.length || found.length > LIST_READ_MAX,
     }
     const lines = tasks.map(
       (t) =>
-        `${'  '.repeat(t.depth - 1)}${t.task} ${t.wordLabel} · ${t.stage} · ${quoted(t.title, 80)}`,
+        `${t.task} ${t.wordLabel} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.project)}`,
     )
     const head =
       tasks.length === 0
-        ? `No tasks${word ? ` reading ${TASK_WORD_LABEL[word]}` : ''} under ${deck.root.displayRef}.`
-        : `${matching.length} task${matching.length === 1 ? '' : 's'} under ${deck.root.displayRef}${structured.truncated ? ` (first ${tasks.length})` : ''}:`
+        ? `No tasks${word ? ` reading ${TASK_WORD_LABEL[word]}` : ''}.`
+        : `${matching.length} task${matching.length === 1 ? '' : 's'}${structured.truncated ? ` (first ${tasks.length}, there may be more)` : ''}:`
     return textResult([head, ...lines].join('\n'), structured)
   },
 }

@@ -19,8 +19,8 @@ import { type ConnectRefusalReason, REVOKED_REFUSAL, type ResolvedConnection } f
 /** The hosted plugin's port, `PodiumPluginHooks.assistantConnections`. */
 export interface PluginAssistantConnections {
   /**
-   * The account allowed this client for this workspace: its live connection there, made with a
-   * home issue when there is none. After a revoke it is a new id. Call it once per consent,
+   * The account allowed this client for this workspace: its live connection there, made when
+   * there is none. After a revoke it is a new id. Call it once per consent,
    * from the consent's own answer.
    */
   connect(input: {
@@ -28,6 +28,11 @@ export interface PluginAssistantConnections {
     readonly accountId: string
     readonly clientId: string
     readonly clientName: string
+    /**
+     * True only when the consent page said that the assistant sees and steers the person's tasks
+     * in the workspace. Absent, it reaches only the tasks it starts.
+     */
+    readonly allTasks?: boolean
   }): Promise<PluginConnectOutcome>
   /**
    * Is the connection live, for this account and this client, and is the account an active
@@ -106,7 +111,7 @@ async function liveConnectionOf(
 /**
  * THE ENDPOINT'S CHECK ON EVERY CALL, after it verified the token's signature, audience and
  * expiry: the connection is live, it is this account's and this client's, the account is an
- * active member, and the home issue is open. The answer is the principal to run the call as.
+ * active member, and the connection is not paused. The answer is the principal to run the call as.
  * It is the same question every later act of the connection asks (POD-9295).
  */
 export async function principalOfToken(
@@ -140,7 +145,7 @@ export function pluginAssistantConnections(
     }
   }
   return {
-    connect: async ({ workspaceId, accountId, clientId, clientName }) => {
+    connect: async ({ workspaceId, accountId, clientId, clientName, allTasks }) => {
       try {
         return await within(workspaceId, async (workspace): Promise<PluginConnectOutcome> => {
           let member = await memberOfAccount(workspace, accountId)
@@ -159,6 +164,7 @@ export function pluginAssistantConnections(
           const outcome = await workspace.services.assistantConnections.connect(member, {
             clientId,
             clientName,
+            allTasks: allTasks === true,
           })
           return outcome.ok ? { ok: true, connectionId: outcome.connection.id } : outcome
         })

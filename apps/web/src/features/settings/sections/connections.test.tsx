@@ -3,13 +3,10 @@ import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capa
 import {
   type AssistantConnectionId,
   asAssistantConnectionId,
-  asIssueId,
   asRepoId,
 } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { useWorklistPool } from '@/app/store-worklist-pool'
-import { makeIssue } from '@/lib/test-issue'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import { SettingsFrame } from '../settings-frame'
 import { ConnectionsSection } from './connections'
@@ -27,11 +24,12 @@ const connection = (name: string, over: Partial<Connection> = {}): Connection =>
   id: asAssistantConnectionId(`acn-${name}`),
   clientId: `client-${name}`,
   clientName: name,
-  homeIssueId: asIssueId(`iss-${name}`),
   repos: null,
   agentProfileId: null,
   createdAt: '2026-10-28T09:00:00.000Z',
   lastUsedAt: null,
+  allTasks: false,
+  paused: false,
   signIn: { state: 'active', until: at(30 * 24 * HOUR) },
   ...over,
 })
@@ -47,17 +45,27 @@ function fakeApi(initial: readonly Connection[]) {
       ],
     })),
     profiles: vi.fn(async () => [{ id: 'prof-review', name: 'Reviewer' }]),
-    update: vi.fn(async ({ id, repos, agentProfile }: Parameters<ConnectionsApi['update']>[0]) => {
-      const row = rows.find((each) => each.id === id)
-      if (!row) throw new Error('unknown assistant connection')
-      const next: Connection = {
-        ...row,
-        ...(repos === undefined ? {} : { repos: repos && [...repos] }),
-        ...(agentProfile === undefined ? {} : { agentProfileId: agentProfile }),
-      }
-      rows = rows.map((each) => (each.id === id ? next : each))
-      return next
-    }),
+    update: vi.fn(
+      async ({
+        id,
+        repos,
+        agentProfile,
+        allTasks,
+        paused,
+      }: Parameters<ConnectionsApi['update']>[0]) => {
+        const row = rows.find((each) => each.id === id)
+        if (!row) throw new Error('unknown assistant connection')
+        const next: Connection = {
+          ...row,
+          ...(repos === undefined ? {} : { repos: repos && [...repos] }),
+          ...(agentProfile === undefined ? {} : { agentProfileId: agentProfile }),
+          ...(allTasks === undefined ? {} : { allTasks }),
+          ...(paused === undefined ? {} : { paused }),
+        }
+        rows = rows.map((each) => (each.id === id ? next : each))
+        return next
+      },
+    ),
     revoke: vi.fn(async ({ id }: { id: AssistantConnectionId }) => {
       rows = rows.filter((each) => each.id !== id)
     }),
@@ -65,7 +73,6 @@ function fakeApi(initial: readonly Connection[]) {
 }
 
 function open(api: ConnectionsApi) {
-  const onOpenIssue = vi.fn()
   render(
     <ServerCapabilitiesContext.Provider value={{ ...cloudServer, assistantAddress: ADDRESS }}>
       <SettingsFrame
@@ -74,11 +81,10 @@ function open(api: ConnectionsApi) {
         onPageChange={vi.fn()}
         onClose={vi.fn()}
       >
-        <ConnectionsSection api={api} onOpenIssue={onOpenIssue} />
+        <ConnectionsSection api={api} />
       </SettingsFrame>
     </ServerCapabilitiesContext.Provider>,
   )
-  return { onOpenIssue }
 }
 
 const rowOf = async (name: string) =>
@@ -143,7 +149,9 @@ describe('Settings → Connections', () => {
     fireEvent.click(site)
     fireEvent.click(detail.getByRole('switch', { name: 'podium' }))
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, repos: [] }))
-    expect(await detail.findByText(/can’t start tasks until you allow a project/)).toBeTruthy()
+    expect(
+      await detail.findByText(/can’t see or start tasks until you allow a project/),
+    ).toBeTruthy()
 
     fireEvent.click(await detail.findByRole('switch', { name: 'site' }))
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, repos: [SITE] }))
@@ -169,23 +177,33 @@ describe('Settings → Connections', () => {
     expect(await rowOf('Claude')).toBeTruthy()
   })
 
-  it('opens the task its tasks are filed under, and says when closing it paused the assistant', async () => {
-    const task = (name: string, stage: string) => ({
-      kind: 'issue' as const,
-      id: `iss-${name}`,
-      value: makeIssue({ id: `iss-${name}`, title: `${name} tasks`, stage } as never) as never,
-    })
-    // The mocked module hands out the test's one pool.
-    useWorklistPool()?.apply({
-      type: 'update',
-      rows: [task('ChatGPT', 'backlog'), task('Claude', 'done')],
-    })
-    const { onOpenIssue } = open(fakeApi([connection('ChatGPT'), connection('Claude')]))
+  it('widens an assistant from the tasks it started to all of them, and back', async () => {
+    const api = fakeApi([connection('ChatGPT')])
+    open(api)
+    const detail = await detailOf('ChatGPT')
+    const id = asAssistantConnectionId('acn-ChatGPT')
+    expect(detail.getByText(/only the tasks it started\.$/)).toBeTruthy()
+    fireEvent.click(detail.getByRole('button', { name: 'All my tasks' }))
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, allTasks: true }))
+    expect(await detail.findByText(/see and steer your tasks in this workspace/)).toBeTruthy()
+    fireEvent.click(detail.getByRole('button', { name: 'Only tasks it started' }))
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, allTasks: false }))
+  })
+
+  it('pauses and resumes one assistant, and the list says which is paused', async () => {
+    const api = fakeApi([connection('ChatGPT'), connection('Claude', { paused: true })])
+    open(api)
     expect((await rowOf('Claude')).textContent).toContain('Paused')
     expect((await rowOf('ChatGPT')).textContent).not.toContain('Paused')
     const detail = await detailOf('ChatGPT')
-    fireEvent.click(detail.getByRole('button', { name: /ChatGPT tasks/ }))
-    expect(onOpenIssue).toHaveBeenCalledWith('iss-ChatGPT')
+    const id = asAssistantConnectionId('acn-ChatGPT')
+    const pause = detail.getByRole('switch', { name: 'Pause ChatGPT' })
+    fireEvent.click(pause)
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, paused: true }))
+    expect(await detail.findByText(/is refused until you resume it/)).toBeTruthy()
+    fireEvent.click(pause)
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, paused: false }))
+    expect(await detail.findByText(/is refused while paused/)).toBeTruthy()
   })
 
   it('reads again when the person comes back from the assistant’s window', async () => {

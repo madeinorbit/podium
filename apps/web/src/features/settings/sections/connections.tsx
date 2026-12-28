@@ -3,19 +3,18 @@
  * workspace (ChatGPT, Claude, …).
  *
  * The page gives the address to paste into an assistant, lists the connected ones, and opens one
- * to limit its projects, choose the agent profile its tasks start with, or revoke it. It exists
+ * to limit its projects, choose the agent profile its tasks start with, pause or revoke it. It exists
  * only where the server names an address (`assistantAddress`, surfaces.ts).
  *
  * A CONNECTION IS SHOWN AS WORKING ONLY WHEN IT WORKS. Its sign-in ends when it is not used for
  * a month, and the platform can withdraw it; the server asks the platform each time, and the row
- * then says "Reconnect needed". A closed home task pauses the assistant, which the row says too.
+ * then says "Reconnect needed". One the person paused says so too.
  */
 import { relativeTime } from '@podium/client-core/focus'
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { focusRefresh } from '@podium/client-graph/answer-refresh'
-import type { MobxPool } from '@podium/client-graph/pool'
 import { observer, useOpeningView } from '@podium/client-graph/react'
-import type { AssistantConnectionId, IssueId } from '@podium/model/browser'
+import type { AssistantConnectionId } from '@podium/model/browser'
 import { Bot, Copy, ExternalLink, RefreshCw } from 'lucide-react'
 import { type JSX, useCallback, useEffect, useId, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
@@ -31,7 +30,6 @@ import {
   type ConnectionsApi,
   ConnectionsView,
   connectionsApi,
-  type HomeTaskState,
 } from './connections-view'
 import {
   ConfirmInline,
@@ -49,15 +47,13 @@ export const ASSISTANT_DOCS_URL = 'https://podium.do/docs/guides/assistants'
 export const ConnectionsSection = observer(function ConnectionsSection({
   trpc,
   api: injected,
-  onOpenIssue,
 }: {
   trpc?: Trpc
   api?: ConnectionsApi
-  onOpenIssue: (id: IssueId) => void
 }): JSX.Element {
   const { assistantAddress } = useServerCapabilities()
   const api = useMemo(() => injected ?? connectionsApi(trpc as Trpc), [injected, trpc])
-  const create = useCallback((pool: MobxPool) => new ConnectionsView(pool, api), [api])
+  const create = useCallback(() => new ConnectionsView(api), [api])
   const view = useOpeningView(useWorklistPool(), create)
   useEffect(() => {
     if (!view) return
@@ -69,7 +65,7 @@ export const ConnectionsSection = observer(function ConnectionsSection({
   return (
     <>
       {assistantAddress && <AddressSection address={assistantAddress} />}
-      {view && <ConnectionList view={view} onOpenIssue={onOpenIssue} />}
+      {view && <ConnectionList view={view} />}
     </>
   )
 })
@@ -128,16 +124,14 @@ function AddressSection({ address }: { address: string }): JSX.Element {
 
 const ConnectionList = observer(function ConnectionList({
   view,
-  onOpenIssue,
 }: {
   view: ConnectionsView
-  onOpenIssue: (id: IssueId) => void
 }): JSX.Element {
   const { openTakeover } = useSettingsFrame()
   const open = (connection: Connection): void =>
     openTakeover({
       title: connection.clientName,
-      content: <ConnectionDetail view={view} id={connection.id} onOpenIssue={onOpenIssue} />,
+      content: <ConnectionDetail view={view} id={connection.id} />,
     })
   return (
     <Section title="Connected assistants">
@@ -182,7 +176,6 @@ const ConnectionRow = observer(function ConnectionRow({
   onOpen: () => void
 }): JSX.Element {
   const signedOut = useSignedOut(connection)
-  const paused = isPaused(view.homeTask(connection)?.state)
   return (
     <div data-testid="assistant-connection">
       <EntityRow
@@ -192,7 +185,7 @@ const ConnectionRow = observer(function ConnectionRow({
           signedOut ? (
             <Badge variant="warning">Reconnect needed</Badge>
           ) : (
-            paused && <Badge variant="outline">Paused</Badge>
+            connection.paused && <Badge variant="outline">Paused</Badge>
           )
         }
         subtitle={
@@ -218,9 +211,6 @@ function useSignedOut({ signIn }: Connection): boolean {
   return signIn.state === 'ended' || (until !== undefined && now >= until)
 }
 
-const isPaused = (state: HomeTaskState | undefined): boolean =>
-  state !== undefined && state !== 'open'
-
 const day = (iso: string): string =>
   new Date(iso).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 
@@ -229,27 +219,19 @@ function LastUsed({ at }: { at: string | null }): JSX.Element {
   return <>{at === null ? 'Not used yet' : `Last used ${relativeTime(at, now)}`}</>
 }
 
-const PAUSED: Record<Exclude<HomeTaskState, 'open'>, string> = {
-  closed: 'is paused because its task is closed. Reopen the task to resume.',
-  archived: 'is paused because its task is archived. Unarchive and reopen the task to resume.',
-  deleted: 'is paused because its task was deleted. Restore the task to resume.',
-}
-
 const DEFAULT_PROFILE = '__default__'
 
 /** One connection, opened in the pane. It reads the list's answer, so it shows every change. */
 export const ConnectionDetail = observer(function ConnectionDetail({
   view,
   id,
-  onOpenIssue,
 }: {
   view: ConnectionsView
   id: AssistantConnectionId
-  onOpenIssue: (id: IssueId) => void
 }): JSX.Element {
   const connection = view.connection(id)
   return connection ? (
-    <OpenConnection view={view} connection={connection} onOpenIssue={onOpenIssue} />
+    <OpenConnection view={view} connection={connection} />
   ) : (
     <p className="settings-prose">This assistant is no longer connected.</p>
   )
@@ -258,16 +240,13 @@ export const ConnectionDetail = observer(function ConnectionDetail({
 const OpenConnection = observer(function OpenConnection({
   view,
   connection,
-  onOpenIssue,
 }: {
   view: ConnectionsView
   connection: Connection
-  onOpenIssue: (id: IssueId) => void
 }): JSX.Element {
   const { closeTakeover } = useSettingsFrame()
   const [revoking, setRevoking] = useState(false)
   const signedOut = useSignedOut(connection)
-  const home = view.homeTask(connection)
   const { id, clientName: name, signIn } = connection
   const limited = connection.repos !== null
   const allowed = new Set(view.allowedProjects(connection).map((project) => project.id))
@@ -308,29 +287,6 @@ const OpenConnection = observer(function OpenConnection({
             connection.lastUsedAt === null ? 'Not yet' : <Ago at={connection.lastUsedAt} />
           }
         />
-        <Row
-          label="Its task"
-          description={
-            home && home.state !== 'open'
-              ? `${name} ${PAUSED[home.state]}`
-              : `Tasks from ${name} are filed under this one. Close it to pause ${name}.`
-          }
-        >
-          {home && !home.title ? (
-            <span className="settings-label text-muted-foreground">Not available</span>
-          ) : (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              className="max-w-full"
-              data-testid="connection-home-issue"
-              onClick={() => onOpenIssue(connection.homeIssueId)}
-            >
-              <span className="truncate">{home ? `${home.ref} ${home.title}` : 'Open task'}</span>
-            </Button>
-          )}
-        </Row>
       </Section>
       <Section title="What it may do">
         <SelectRow
@@ -355,11 +311,25 @@ const OpenConnection = observer(function OpenConnection({
           onChange={(value) => view.chooseProfile(id, value === DEFAULT_PROFILE ? null : value)}
         />
         <SegmentedRow
+          label="Tasks"
+          description={
+            connection.allTasks
+              ? `${name} can see and steer your tasks in this workspace, and read their conversations and code changes.`
+              : `${name} can see and steer only the tasks it started.`
+          }
+          value={connection.allTasks ? 'all' : 'own'}
+          options={[
+            { value: 'all', label: 'All my tasks' },
+            { value: 'own', label: 'Only tasks it started' },
+          ]}
+          onChange={(value) => view.reachAll(id, value === 'all')}
+        />
+        <SegmentedRow
           label="Projects"
           description={
             limited && allowed.size === 0
-              ? `${name} can’t start tasks until you allow a project.`
-              : `Where ${name} may start tasks.`
+              ? `${name} can’t see or start tasks until you allow a project.`
+              : `Where ${name} may see, steer and start tasks.`
           }
           value={limited ? 'some' : 'all'}
           options={[
@@ -378,7 +348,17 @@ const OpenConnection = observer(function OpenConnection({
             />
           ))}
       </Section>
-      <Section title="Revoke access">
+      <Section title="Access">
+        <SwitchRow
+          label={`Pause ${name}`}
+          description={
+            connection.paused
+              ? `${name} is refused until you resume it. Its tasks keep running.`
+              : `${name} is refused while paused. Its tasks keep running.`
+          }
+          value={connection.paused}
+          onChange={(on) => view.pause(id, on)}
+        />
         <div>
           <Row
             label={`Revoke ${name}`}
@@ -390,7 +370,7 @@ const OpenConnection = observer(function OpenConnection({
           </Row>
           {revoking && (
             <ConfirmInline
-              sentence={`Revoke ${name}? This can’t be undone. Connecting it again makes a new connection with a new task and without these settings. To pause it instead, close its task.`}
+              sentence={`Revoke ${name}? This can’t be undone. Connecting it again makes a new connection without these settings. To stop it for a while, pause it instead.`}
               actionLabel={`Revoke ${name}`}
               destructive
               onConfirm={revoke}

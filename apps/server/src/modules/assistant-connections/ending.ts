@@ -5,27 +5,19 @@
 import type { UserId } from '@podium/model'
 import type { SessionStore } from '../../store'
 import type { AssistantConnectionRecord } from '../../store/assistant-connections'
-import { scheduleHousekeeping } from '../housekeeping/schedule'
 import { scheduleConnectionEnded } from './ended-refs'
 import { scheduleReplyRecheck } from './recheck-refs'
 
 /** In the caller's transaction: end the row, and schedule what its end owes. */
 export async function endConnection(
   store: SessionStore,
-  connection: Pick<AssistantConnectionRecord, 'id' | 'homeIssueId'>,
+  connection: Pick<AssistantConnectionRecord, 'id'>,
   at: string,
 ): Promise<void> {
   if (!(await store.assistantConnections.end(connection.id, at))) return
   await scheduleConnectionEnded(store, connection.id)
   // What it sent that a machine still holds is taken back (POD-9278).
   await scheduleReplyRecheck(store, connection.id)
-  // A closed home issue was kept out of the auto-archive while the connection lived.
-  await scheduleHousekeeping(
-    store.database,
-    store.workspaceId,
-    'issue-auto-archive',
-    connection.homeIssueId,
-  )
 }
 
 /**

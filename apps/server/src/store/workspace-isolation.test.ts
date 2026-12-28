@@ -680,7 +680,7 @@ const peopleGroup: Group = {
     assistantConnections: {
       read: async ({ store }) => ({
         own: await store.assistantConnections.liveOfMember(people.user()),
-        homes: [...(await store.assistantConnections.liveHomesAmong([people.SHARED.home]))],
+        home: await store.assistantConnections.withLegacyHome(),
         names: [...(await store.assistantConnections.namesAmong([people.SHARED.connection]))],
       }),
       write: async ({ store }) => {

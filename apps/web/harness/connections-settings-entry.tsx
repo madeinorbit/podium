@@ -35,7 +35,7 @@ function Scene(): JSX.Element {
           onClose={() => {}}
         >
           <SettingsPageSection id="connections">
-            <ConnectionsSection api={api} onOpenIssue={(id) => console.info('open', id)} />
+            <ConnectionsSection api={api} />
           </SettingsPageSection>
         </SettingsFrame>
         <Toaster />

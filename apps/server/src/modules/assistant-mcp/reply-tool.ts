@@ -19,7 +19,7 @@
  * A task in `review` is steered like any other (POD-6342).
  *
  * SCOPE is the connection guard's. The task is read as the connection first, so one outside the
- * home issue's subtree is refused before anything is sent, and the steering port then decides
+ * assistant's reach is refused before anything is sent, and the steering port then decides
  * every form as a WRITE on the task (POD-6328). It is decided again at delivery (steering.ts).
  * IDEMPOTENCY: a `requestId` becomes the message's own id, so a repeat is the same message
  * (POD-4763); an answer is given once whatever id it carries, since the question is claimed.

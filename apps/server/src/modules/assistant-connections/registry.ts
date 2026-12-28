@@ -16,7 +16,7 @@ import {
   registryClassificationErrors,
   type TransportTag,
 } from '@podium/commands'
-import type { AssistantConnectionId, IssueId, RepoId, UserId } from '@podium/model'
+import type { AssistantConnectionId, RepoId, UserId } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
 import type { AgentProfileService } from '../agent-profiles/service'
@@ -45,19 +45,18 @@ export interface AssistantConnectionState {
   readonly requirePerson: () => void
 }
 
-/**
- * One connection as Settings shows it. The home issue is an id: the page reads the issue from
- * its own records, so its title and state are not copied here.
- */
+/** One connection as Settings shows it. */
 export interface AssistantConnectionView {
   readonly id: AssistantConnectionId
   readonly clientId: string
   readonly clientName: string
-  readonly homeIssueId: IssueId
   readonly repos: readonly RepoId[] | null
   readonly agentProfileId: string | null
   readonly createdAt: string
   readonly lastUsedAt: string | null
+  /** It sees and steers its person's tasks; else only those it started. */
+  readonly allTasks: boolean
+  readonly paused: boolean
 }
 
 /** A connection in the list: what is stored, and whether its sign-in still works. */
@@ -81,11 +80,12 @@ export const connectionView = (row: AssistantConnectionRecord): AssistantConnect
   id: row.id,
   clientId: row.clientId,
   clientName: row.clientName,
-  homeIssueId: row.homeIssueId,
   repos: row.repos,
   agentProfileId: row.agentProfileId,
   createdAt: row.createdAt,
   lastUsedAt: row.lastUsedAt,
+  allTasks: row.allTasks,
+  paused: row.pausedAt !== null,
 })
 
 /** The caller's live connections, each with the state of its sign-in. */
@@ -152,6 +152,8 @@ export async function updateConnection(
     .updatePolicy(state.member, input.id, {
       ...(input.repos === undefined ? {} : { repos: input.repos }),
       ...(agentProfileId === undefined ? {} : { agentProfileId }),
+      ...(input.allTasks === undefined ? {} : { allTasks: input.allTasks }),
+      ...(input.paused === undefined ? {} : { paused: input.paused }),
     })
     .catch(asTrpcError)
   return connectionView(row)

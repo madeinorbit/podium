@@ -59,7 +59,6 @@ import type {
   AgentIdentityId,
   AssistantConnectionId,
   Capability,
-  IssueId,
   RepoId,
   SessionId,
   UserRole,
@@ -170,7 +169,7 @@ export interface SystemCommandPrincipal extends WorkspaceBound {
  *
  * ADR 9's agent shape, keyed by the connection instead of a session: the actor is
  * `connection:<id>`, `onBehalfOf` is the connection's member, and `capability` is the
- * connection's OWN scope: role `worker`, `subtree` rooted at its home issue.
+ * connection's OWN: role `worker` and scope `none`, so no path but its guard reaches a task.
  * `memberCapability` is the member's, read from their row for this call. A command must pass
  * both (ADR 9 D5 A1). Neither is stored: `AssistantConnectionService.resolvePrincipal` makes
  * this principal for one call, so a revoked connection or a disabled member is refused on the
@@ -178,8 +177,8 @@ export interface SystemCommandPrincipal extends WorkspaceBound {
  *
  * IT IS REFUSED BY DEFAULT. A write admits a connection only when its registration says so
  * (`FrontDoorCommand.servesConnections`), and the issue commands only through
- * `guardConnectionCommand` (`modules/assistant-connections/guard.ts`), which bounds reads to
- * the home issue's subtree too and knows no `--outside-scope`.
+ * `guardConnectionCommand` (`modules/assistant-connections/guard.ts`): the member's own rights,
+ * in the projects allowed on the connection, for reads too, and no `--outside-scope`.
  */
 export interface ConnectionCommandPrincipal extends WorkspaceBound {
   readonly kind: 'connection'
@@ -187,8 +186,9 @@ export interface ConnectionCommandPrincipal extends WorkspaceBound {
   readonly onBehalfOf: UserId
   readonly capability: Capability
   readonly memberCapability: Capability
-  readonly homeIssueId: IssueId
-  /** The repositories it may use, by id; `null`: every registered one. */
+  /** Its person's tasks, or (`false`) only those it started (POD-9313). */
+  readonly allTasks: boolean
+  /** The repositories it may use, by id; `null`: every one. */
   readonly repos: readonly RepoId[] | null
   /** The profile its tasks start with; `null`: the member's default. */
   readonly agentProfileId: string | null

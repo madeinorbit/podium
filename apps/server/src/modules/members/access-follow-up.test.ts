@@ -8,7 +8,6 @@
  */
 import {
   asCredentialId,
-  asIssueId,
   asMachineId,
   asSessionId,
   asUserId,
@@ -320,12 +319,14 @@ describe('current state and recovery', () => {
       memberId: MEMBER,
       clientId: 'https://assistant.example/client.json',
       clientName: 'ChatGPT',
-      homeIssueId: asIssueId('issue-home'),
       repos: null,
       agentProfileId: null,
       createdAt: '2026-12-01T00:00:00.000Z',
       lastUsedAt: null,
       revokedAt: null,
+      allTasks: true,
+      pausedAt: null,
+      legacyHome: null,
     })
     await memberFacts(store).disable(MEMBER)
     await runJobNow(store.database, kinds, target())

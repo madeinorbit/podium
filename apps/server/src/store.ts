@@ -35,7 +35,6 @@ import {
   type StoreLifecycle,
 } from './migrations/store-lifecycle'
 import { syncServerTables } from './migrations/sync-server-tables'
-import { recheckRepliesAfter } from './modules/assistant-connections/recheck-refs'
 import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
 import { SECRETS_SEAL } from './modules/credentials/secrets-seal'
@@ -1761,16 +1760,10 @@ export class SessionStore {
         ]
         if (files.length > 0) await deleteBlobsLater(this, this.workspaceId, files)
       },
-      async (session) => await recheckRepliesAfter(this, { kind: 'session-leaving', session }),
     )
     this.issues = new IssuesRepository(
       this.queries,
       async (repoPath, machineId) => await this.repos.resolveIssueRepoId(repoPath, machineId),
-      {
-        paused: async (issue) => await recheckRepliesAfter(this, { kind: 'paused', issue }),
-        leftParent: async (parent) =>
-          await recheckRepliesAfter(this, { kind: 'left-parent', parent }),
-      },
     )
     this.repos = new ReposRepository(
       this.queries,

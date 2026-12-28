@@ -3,16 +3,11 @@
  *
  * The list of connected assistants is a request answer of this view: no other screen shows a
  * connection. It is read when the page opens and again when the person comes back to the window,
- * because connecting an assistant happens in another tab. The home task is NOT copied into it:
- * the answer holds its id, and the shared issue model says what it is called and whether it is
- * closed.
+ * because connecting an assistant happens in another tab.
  */
-import { LOADING } from '@podium/client-graph/loading'
-import { isGone } from '@podium/client-graph/lookup'
-import type { MobxPool } from '@podium/client-graph/pool'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import { lazy } from '@podium/mobx-helpers'
-import { type AssistantConnectionId, isFinished, type RepoId } from '@podium/model/browser'
+import type { AssistantConnectionId, RepoId } from '@podium/model/browser'
 import { action, observable } from 'mobx'
 import type { Trpc } from '@/app/trpc'
 
@@ -28,6 +23,8 @@ export interface ProfileChoice {
 export interface ConnectionChange {
   readonly repos?: readonly RepoId[] | null
   readonly agentProfile?: string | null
+  readonly allTasks?: boolean
+  readonly paused?: boolean
 }
 
 /** The calls this page makes; tests and the layout harness pass their own. */
@@ -36,7 +33,7 @@ export interface ConnectionsApi {
   profiles(): Promise<readonly ProfileChoice[]>
   update(
     input: { readonly id: AssistantConnectionId } & ConnectionChange,
-  ): Promise<Pick<Connection, 'repos' | 'agentProfileId'>>
+  ): Promise<Pick<Connection, 'repos' | 'agentProfileId' | 'allTasks' | 'paused'>>
   revoke(input: { readonly id: AssistantConnectionId }): Promise<unknown>
 }
 
@@ -45,18 +42,17 @@ export function connectionsApi(trpc: Trpc): ConnectionsApi {
     list: () => trpc.assistantConnections.list.query(),
     profiles: async () =>
       (await trpc.agentProfiles.list.query({})).map(({ id, name }) => ({ id, name })),
-    update: ({ id, repos, agentProfile }) =>
+    update: ({ id, repos, agentProfile, allTasks, paused }) =>
       trpc.assistantConnections.update.mutate({
         id,
         ...(repos === undefined ? {} : { repos: repos && [...repos] }),
         ...(agentProfile === undefined ? {} : { agentProfile }),
+        ...(allTasks === undefined ? {} : { allTasks }),
+        ...(paused === undefined ? {} : { paused }),
       }),
     revoke: ({ id }) => trpc.assistantConnections.revoke.mutate({ id }),
   }
 }
-
-/** Why an assistant that is still connected takes no work. */
-export type HomeTaskState = 'open' | 'closed' | 'archived' | 'deleted'
 
 interface Answer {
   readonly connections: readonly Connection[]
@@ -70,10 +66,7 @@ export class ConnectionsView extends RequestAnswer<Answer> {
   /** Changes run one after another: each is computed from the answer the one before it left. */
   private changes: Promise<unknown> = Promise.resolve()
 
-  constructor(
-    readonly pool: MobxPool,
-    private readonly api: ConnectionsApi,
-  ) {
+  constructor(private readonly api: ConnectionsApi) {
     super()
   }
 
@@ -121,19 +114,6 @@ export class ConnectionsView extends RequestAnswer<Answer> {
     return this.profiles.find((profile) => profile.id === id)?.name ?? 'A deleted profile'
   }
 
-  /** The task its tasks are filed under; `undefined` until this app has it. */
-  homeTask(
-    connection: Connection,
-  ): { readonly ref: string; readonly title: string; readonly state: HomeTaskState } | undefined {
-    const issue = this.pool.model('issue', connection.homeIssueId)
-    if (issue === LOADING) return undefined
-    if (isGone(issue)) return { ref: '', title: '', state: 'deleted' }
-    const { displayRef: ref, title } = issue
-    if (issue.deletedAt) return { ref, title, state: 'deleted' }
-    if (issue.archived) return { ref, title, state: 'archived' }
-    return { ref, title, state: isFinished(issue) ? 'closed' : 'open' }
-  }
-
   /** Every project, or only those picked. */
   limitProjects(id: AssistantConnectionId, limited: boolean): Promise<void> {
     return this.change(id, (current) => {
@@ -157,6 +137,14 @@ export class ConnectionsView extends RequestAnswer<Answer> {
     return this.change(id, () => ({ agentProfile }))
   }
 
+  reachAll(id: AssistantConnectionId, allTasks: boolean): Promise<void> {
+    return this.change(id, () => ({ allTasks }))
+  }
+
+  pause(id: AssistantConnectionId, paused: boolean): Promise<void> {
+    return this.change(id, () => ({ paused }))
+  }
+
   async revoke(id: AssistantConnectionId): Promise<void> {
     await this.api.revoke({ id })
     this.replace((rows) => rows.filter((each) => each.id !== id))
@@ -169,9 +157,14 @@ export class ConnectionsView extends RequestAnswer<Answer> {
     const run = this.changes.then(async () => {
       const current = this.connection(id)
       if (!current) throw new Error('This assistant is no longer connected.')
-      const { repos, agentProfileId } = await this.api.update({ id, ...next(current) })
+      const { repos, agentProfileId, allTasks, paused } = await this.api.update({
+        id,
+        ...next(current),
+      })
       this.replace((rows) =>
-        rows.map((each) => (each.id === id ? { ...each, repos, agentProfileId } : each)),
+        rows.map((each) =>
+          each.id === id ? { ...each, repos, agentProfileId, allTasks, paused } : each,
+        ),
       )
     })
     this.changes = run.catch(() => undefined)

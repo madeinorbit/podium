@@ -10,9 +10,8 @@
  *    `connectionAtApply`): the send's own attempt, the delivery job, and the hand-over of the
  *    queued row to the machine;
  *  - the hand-over of a `session.answer` command that names a connection (`answer-command.ts`);
- *  - the job that withdraws what a machine already holds, after a revoke, a narrowed
- *    repository list, a paused home issue, a move out of its tree or the end of its member's
- *    access (`recheck-job.ts`).
+ *  - the job that withdraws what a machine already holds, after a revoke, a pause, a narrowed
+ *    repository list or reach, or the end of its member's access (`recheck-job.ts`).
  *
  * The decision is the one `reply` got when it was sent: the connection resolved now, then its
  * guard's write on the task as it stands now. For a session, that is the task it sits on. A

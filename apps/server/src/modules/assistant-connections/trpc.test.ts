@@ -28,11 +28,12 @@ describe('assistantConnections', () => {
         id: h.connection.id,
         clientId: 'client-chatgpt',
         clientName: 'ChatGPT',
-        homeIssueId: h.connection.homeIssueId,
         repos: null,
         agentProfileId: null,
         createdAt: h.connection.createdAt,
         lastUsedAt: null,
+        allTasks: false,
+        paused: false,
         // No platform answers for sign-ins here.
         signIn: { state: 'unknown' },
       },
@@ -55,6 +56,17 @@ describe('assistantConnections', () => {
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     // The refused call changed neither field.
     expect((await h.api.list()).connections[0]).toMatchObject({ repos: [repo.id] })
+  })
+
+  it('update widens the reach and pauses, and keeps what it does not name', async () => {
+    const h = await harness()
+    const { id } = h.connection
+    expect(await h.api.update({ id, allTasks: true })).toMatchObject({
+      allTasks: true,
+      paused: false,
+    })
+    expect(await h.api.update({ id, paused: true })).toMatchObject({ allTasks: true, paused: true })
+    expect((await h.api.list()).connections[0]).toMatchObject({ allTasks: true, paused: true })
   })
 
   it('names tells what an assistant is called, also after its connection ended', async () => {

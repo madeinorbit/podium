@@ -416,6 +416,87 @@ export const deferralsOf = preparedFamily((db, t, key: string) => {
     .prepare()
 })
 
+// ---- an assistant's task list (POD-9313) -----------------------------------
+
+export interface TaskListingInput {
+  /** The repositories it may name; the listing reads no other. */
+  readonly repoIds: readonly RepoId[]
+  /** Whose sessions put a task first: the member the list is for. */
+  readonly member: string
+  readonly closed: boolean
+  /** Only what this actor created (`created_by_actor`). */
+  readonly createdBy?: string
+  /** Lowercased text inside `title description brief`. */
+  readonly text?: string
+  readonly limit: number
+}
+
+/** Shape key and values: the padded repository list and the two optional filters. */
+export function taskListingValues(input: TaskListingInput): {
+  key: string
+  values: Record<string, unknown>
+} {
+  const size = inListSize(input.repoIds.length)
+  const values: Record<string, unknown> = { member: input.member, limit: input.limit }
+  inListValues(input.repoIds, size, 'repo', values)
+  if (input.createdBy !== undefined) values.createdBy = input.createdBy
+  if (input.text !== undefined) values.text = input.text
+  return {
+    key: [
+      size,
+      input.closed ? 'closed' : 'open',
+      input.createdBy === undefined ? 'all' : 'created',
+      input.text === undefined ? 'any' : 'text',
+    ].join(','),
+    values,
+  }
+}
+
+/**
+ * The tasks of these repositories the board shows (live, unarchived, no drafts, for people), the
+ * ones that need the member first, then those an agent of theirs is on, then the newest change.
+ * The rank only decides which tasks a bounded list holds; what a task's word is, its deck says.
+ */
+export const taskListing = preparedFamily((db, t, key: string) => {
+  const [size, state, created, text] = key.split(',')
+  const dialect = dialectOf(db)
+  const where = listingWhere(
+    t,
+    {
+      repo: false,
+      live: true,
+      unarchived: true,
+      state: state === 'closed' ? 'closed' : 'open',
+      ...(text === 'text' ? { text: true } : {}),
+      order: 'updated',
+    },
+    dialect,
+  )
+  const sessionOn = (is: SQL) =>
+    sql`EXISTS (SELECT 1 FROM ${t.sessions} WHERE ${t.sessions.workspaceId} = ${t.issues.workspaceId} AND ${t.sessions.issueId} = ${t.issues.id} AND ${t.sessions.deletedAt} IS NULL AND ${t.sessions.ownerUserId} = ${sql.placeholder('member')} AND ${is})`
+  return db
+    .select()
+    .from(t.issues)
+    .where(
+      and(
+        where,
+        inListOf(t.issues.repoId, Number(size), 'repo'),
+        eq(t.issues.draft, false),
+        eq(t.issues.audience, 'human'),
+        ...(created === 'created'
+          ? [eq(t.issues.createdByActor, param(t.issues.createdByActor, 'createdBy'))]
+          : []),
+      ),
+    )
+    .orderBy(
+      sql`CASE WHEN ${t.issues.needsHuman} OR ${sessionOn(sql`${t.sessions.asksUser}`)} THEN 0 WHEN ${sessionOn(sql`${t.sessions.status} IN ('starting', 'live')`)} THEN 1 ELSE 2 END`,
+      desc(t.issues.updatedAt),
+      desc(t.issues.id),
+    )
+    .limit(sql.placeholder('limit'))
+    .prepare()
+})
+
 // ---- the manual-order key space (POD-6192) ---------------------------------
 
 /**

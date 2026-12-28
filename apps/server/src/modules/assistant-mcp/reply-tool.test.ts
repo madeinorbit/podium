@@ -9,18 +9,14 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import {
   type AssistantConnectionId,
   asSessionId,
-  asUserId,
   firstAdminMemberId,
   type IssueId,
-  newMemberId,
   type RepoId,
   type SessionId,
-  type UserId,
 } from '@podium/model'
 import type { MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
-import { memberFacts } from '../../store/fixtures/test-support'
 import { bindMembershipSource } from '../../test-support/fixture-memberships'
 import { runJobNow } from '../../test-support/jobs'
 import { reportToServer } from '../../test-support/machine-reports'
@@ -41,6 +37,7 @@ import type { IssueCaller } from '../issues/command-ctx'
 import { createJobKinds } from '../jobs/kinds'
 import { ensureDeliverCommands } from '../sessions/deliver-command'
 import { disposeOracles, makeOracle, stateMachineCommandMark } from '../sessions/oracle-support'
+import { assistantReads } from './reads'
 import { REPLY_TOOL, replyMessageId } from './reply-tool'
 import { assistantSteering } from './steering'
 import { askIdOf } from './task-tools'
@@ -48,7 +45,11 @@ import type { AssistantToolContext } from './tools'
 
 afterEach(() => disposeOracles())
 
-const CHATGPT = { clientId: 'https://assistant.example/client.json', clientName: 'ChatGPT' }
+const CHATGPT = {
+  clientId: 'https://assistant.example/client.json',
+  clientName: 'ChatGPT',
+  allTasks: true,
+}
 const CLAUDE = { clientId: 'https://other.example/client.json', clientName: 'Claude' }
 
 const OFFER = {
@@ -106,14 +107,7 @@ async function setup(opts: { offline?: boolean } = {}) {
         if (last) Object.assign(last, note)
       },
       origin: 'https://podium.test',
-      reads: {
-        repos: async () => await o.store.repos.listRepos(),
-        openInteractions: async (ids) =>
-          (await Promise.all(ids.map((sid) => services.interactions.listOpen(sid)))).flat(),
-        createdBy: async (issueId) =>
-          (await services.issues.reports.getMeta(issueId))?.createdByActor ?? null,
-        interaction: async (ask) => await services.interactions.get(ask),
-      },
+      reads: assistantReads({ store: o.store, services }, principal),
       services,
       now: Date.now,
     }
@@ -138,16 +132,17 @@ async function setup(opts: { offline?: boolean } = {}) {
       return message
     }
   }
-  const issue = async (title: string, parentId?: IssueId) =>
+  const issue = async (title: string, over: { repoPath?: string; createdByActor?: string } = {}) =>
     await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
       repoPath: '/r',
       title,
       startNow: false,
       ownerUserId: admin,
-      ...(parentId ? { parentId } : {}),
+      ...over,
     })
-  const taskOf = async (home: IssueId, title = 'Add a dark mode') => {
-    const row = await issue(title, home)
+  /** A task that connection started. */
+  const taskOf = async (starter: { id: string }, title = 'Add a dark mode') => {
+    const row = await issue(title, { createdByActor: `connection:${starter.id}` })
     const report = await services.issues.reports.get(row.id)
     if (!report) throw new Error('no task')
     return { id: row.id as IssueId, ref: report.displayRef }
@@ -247,7 +242,7 @@ async function setup(opts: { offline?: boolean } = {}) {
   }
   const kinds = createJobKinds()
   defineReplyRecheckJob(kinds)
-  const task = await taskOf(connection.homeIssueId)
+  const task = await taskOf(connection)
   return {
     o,
     services,
@@ -511,7 +506,7 @@ describe("the task's own question", () => {
     const sid = await h.seat(h.task.id)
     const askId = await h.question(h.task, sid)
     const askedAt = askId.slice(askId.indexOf('@') + 1)
-    // `podium issue attach --spinoff`: a new top-level issue, outside the home issue's subtree.
+    // `podium issue attach --spinoff`: a new top-level issue.
     await h.o.call.issues.attachSession({
       sessionId: sid,
       newSpinoff: { title: 'Side work' },
@@ -562,7 +557,7 @@ describe('free text', () => {
   it('two assistants of one person under the same requestId send two messages', async () => {
     const h = await setup()
     const other = await h.connect(CLAUDE)
-    const otherTask = await h.taskOf(other.homeIssueId, 'Another task')
+    const otherTask = await h.taskOf(other, 'Another task')
     const first = await h.ok({ task: h.task.ref, text: 'One.', requestId: 'same' })
     const second = await h.ok({ task: otherTask.ref, text: 'Two.', requestId: 'same' }, other.id)
     expect(second.delivered.messageId).not.toBe(first.delivered.messageId)
@@ -571,18 +566,31 @@ describe('free text', () => {
 })
 
 describe('what a reply may reach', () => {
-  it("refuses a task outside the subtree, the home issue, and another task's asks", async () => {
+  it("steers its person's task, whoever filed it", async () => {
     const h = await setup()
-    const outside = await h.issue('Not the assistant’s')
+    const { id } = await h.issue('Filed by the person')
+    const sid = await h.seat(id)
+    const ref = (await h.services.issues.reports.get(id))?.displayRef
+    expect((await h.ok({ task: ref, text: 'Go on.' })).outcome).toBe('delivered')
+    await nextDeliverCommand(h.o.daemon, sid)
+    expect(await h.typed(sid)).toEqual(['Go on.\n\n(via ChatGPT)'])
+  })
+
+  it("refuses a task of another project, one it did not start when it may use only those, and another task's asks", async () => {
+    const h = await setup()
+    await h.allow([await h.repoId('/r')])
+    const outside = await h.issue('In another project', { repoPath: '/r2' })
     const outsideRef = (await h.services.issues.reports.get(outside.id))?.displayRef
-    const homeRef = (await h.services.issues.reports.get(h.connection.homeIssueId))?.displayRef
-    const other = await h.taskOf(h.connection.homeIssueId, 'Another task of the same person')
+    const narrow = await h.connect(CLAUDE)
+    const other = await h.taskOf(h.connection, 'Another task of the same person')
     const sid = await h.seat(other.id)
     const asks = [await h.offer(sid), await h.ask(sid, 'ixn-other'), await h.question(other, sid)]
     const submitted = vi.spyOn(h.services.syncWrite, 'submitDetailed')
 
     expect(await h.refused({ task: outsideRef, text: 'Hello.' })).toMatch(/not one of/)
-    expect(await h.refused({ task: homeRef, text: 'Hello.' })).toMatch(/home issue/)
+    await expect(h.call({ task: other.ref, text: 'Hello.' }, narrow.id)).rejects.toThrow(
+      /not one of this assistant's tasks/,
+    )
     for (const askId of asks) {
       expect(await h.refused({ task: h.task.ref, choice: { askId, option: 'Merge' } })).toMatch(
         /is not one of .*'s asks\. Nothing was sent/,
@@ -690,52 +698,13 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
     expect(await h.recheckDue()).toBe(false)
     return { sid, ids }
   }
-  const detach = async (h: Harness, sid: SessionId) =>
-    await h.o.call.issues.attachSession({
-      sessionId: sid,
-      newSpinoff: { title: 'Side work' },
-      confirmRehome: true,
-    })
-
-  const addMember = async (h: Harness): Promise<UserId> => {
-    const id = asUserId(newMemberId())
-    await memberFacts(h.o.store).create({
-      id,
-      displayName: 'Robin',
-      role: 'member',
-      createdAt: '2026-12-01T00:00:00.000Z',
-      disabledAt: null,
-    })
-    return id
-  }
-
-  const TAKES_BACK: ReadonlyArray<
-    readonly [string, (h: Harness, sid: SessionId) => Promise<unknown>]
-  > = [
+  const TAKES_BACK: ReadonlyArray<readonly [string, (h: Harness) => Promise<unknown>]> = [
     ['a revoke', async (h) => await h.connections.revoke(h.admin, h.connection.id)],
     ['a repository taken off the list', async (h) => await h.allow([await h.repoId('/r2')])],
     [
-      'closing the home issue',
-      async (h) => await h.o.call.issues.close({ id: h.connection.homeIssueId }),
+      'a pause',
+      async (h) => await h.connections.updatePolicy(h.admin, h.connection.id, { paused: true }),
     ],
-    [
-      // Archiving parks the archiver's own agents only: this one keeps running.
-      'another member archiving the home issue',
-      async (h) => {
-        const { attention, reports } = h.o.reg.issues
-        const robin = await addMember(h)
-        await attention.archive(reports.store.serverWriter, h.connection.homeIssueId, robin)
-      },
-    ],
-    [
-      'deleting the home issue',
-      async (h) => await h.o.call.issues.delete({ id: h.connection.homeIssueId }),
-    ],
-    [
-      'moving the task out from under the home issue',
-      async (h) => await h.o.call.issues.reparent({ id: h.task.id, parentId: null }),
-    ],
-    ['moving the session to a task outside', detach],
     [
       // What a disabled member's follow-up schedules (`members/access-follow-up-job.ts`).
       'the end of the membership',
@@ -749,7 +718,7 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
     it(`${change} takes back what the machine holds for a busy agent`, async () => {
       const h = await setup()
       const { sid, ids } = await held(h)
-      await make(h, sid)
+      await make(h)
       await h.recheck()
       await vi.waitFor(() => expect(retractCommandsSent(h.o.daemon, sid)).toHaveLength(ids.length))
       for (const retract of retractCommandsSent(h.o.daemon, sid))
@@ -762,11 +731,10 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
   }
 
   /**
-   * ARCHIVING THE HOME ISSUE dismisses every task under it and parks the archiver's agents, so
-   * the archive itself ends the replies a machine holds (POD-5284, POD-9031); the check only
-   * comes after it. What matters is that no reply comes back with the agent.
+   * ARCHIVING THE TASK parks the archiver's agents, so the archive itself ends the replies a
+   * machine holds (POD-5284, POD-9031). What matters is that no reply comes back with the agent.
    */
-  describe('archiving the home issue parks the agent, and its held replies end with it', () => {
+  describe('archiving the task parks the agent, and its held replies end with it', () => {
     /** The commands of `kind` the machine was handed for the session, in order. */
     const sent = (h: Harness, sid: SessionId, kind: string): MachineCommandMessage[] =>
       h.o.daemon.filter(
@@ -789,12 +757,10 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
       await Promise.all(ids.map(async (id) => (await h.message(id))?.deliveryStatus))
     const queued = async (h: Harness, sid: SessionId) =>
       await h.o.store.sync.listQueuedMessages(sid)
-    const archive = async (h: Harness) =>
-      await h.o.call.issues.archive({ id: h.connection.homeIssueId })
-    /** The person takes the issues and the session out of the archive, and wakes the agent. */
+    const archive = async (h: Harness) => await h.o.call.issues.archive({ id: h.task.id })
+    /** The person takes the task and the session out of the archive, and wakes the agent. */
     const bringBack = async (h: Harness, sid: SessionId) => {
-      for (const id of [h.connection.homeIssueId, h.task.id])
-        await h.o.call.issues.update({ id, patch: { archived: false } })
+      await h.o.call.issues.update({ id: h.task.id, patch: { archived: false } })
       await h.o.call.sessions.setArchived({ sessionId: sid, archived: false })
       return await h.o.call.sessions.resurrect({ sessionId: sid })
     }
@@ -837,7 +803,6 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
           expect(rows).toEqual([])
           expect(await statuses(h, ids)).toEqual(['failed', 'failed'])
         }
-        await h.recheck()
 
         const park = await handed(h, sid, 'session.park')
         if (when === 'before') {
@@ -880,31 +845,28 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
     }
   })
 
-  it('a parent task that leaves takes back the replies to the tasks under it', async () => {
+  it('narrowed to the tasks it started, it loses what it sent to the others and keeps its own', async () => {
     const h = await setup()
-    const { sid, ids } = await held(h, await h.taskOf(h.task.id, 'A task two levels down'))
-    await h.o.call.issues.reparent({ id: h.task.id, parentId: null })
+    const row = await h.issue('Filed by the person')
+    const ref = (await h.services.issues.reports.get(row.id))?.displayRef ?? ''
+    const own = await held(h)
+    const other = await held(h, { id: row.id as IssueId, ref })
+    await h.connections.updatePolicy(h.admin, h.connection.id, { allTasks: false })
     await h.recheck()
-    await vi.waitFor(() => expect(retractCommandsSent(h.o.daemon, sid)).toHaveLength(ids.length))
+    await vi.waitFor(() =>
+      expect(retractCommandsSent(h.o.daemon, other.sid)).toHaveLength(other.ids.length),
+    )
+    expect(retractCommandsSent(h.o.daemon, own.sid)).toEqual([])
   })
 
-  it('a move inside the list keeps the replies, and other work asks nothing', async () => {
+  it('other work on the tasks, and a wider reach, ask nothing', async () => {
     const h = await setup()
-    const other = await h.taskOf(h.connection.homeIssueId, 'Another task')
-    const outside = await h.issue('Not the assistant’s')
-    const under = await h.issue('Under it', outside.id as IssueId)
-    const { sid, ids } = await held(h)
-    // A closed task, an edit, and a move elsewhere in the workspace take nothing away.
-    await h.o.call.issues.close({ id: other.id })
-    await h.o.call.issues.update({ id: h.task.id, patch: { title: 'Renamed' } })
-    await h.o.call.issues.reparent({ id: under.id, parentId: null })
-    await h.o.call.issues.close({ id: outside.id })
-    expect(await h.recheckDue()).toBe(false)
-    const parent = await h.taskOf(h.connection.homeIssueId, 'A parent')
+    await held(h)
+    const parent = await h.issue('A parent')
     await h.o.call.issues.reparent({ id: h.task.id, parentId: parent.id })
-    await h.recheck()
-    for (const id of ids) expect((await h.message(id))?.retractRequestedAt ?? null).toBeNull()
-    expect(retractCommandsSent(h.o.daemon, sid)).toEqual([])
+    await h.o.call.issues.close({ id: parent.id })
+    await h.connections.updatePolicy(h.admin, h.connection.id, { allTasks: true, paused: false })
+    expect(await h.recheckDue()).toBe(false)
   })
 
   it('a change that rolls back schedules nothing', async () => {
@@ -912,11 +874,7 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
     await held(h)
     await expect(
       h.o.store.transact(async () => {
-        await h.o.reg.issues.crud.close(
-          h.o.reg.issues.reports.store.serverWriter,
-          h.connection.homeIssueId,
-          'done',
-        )
+        await h.connections.updatePolicy(h.admin, h.connection.id, { paused: true })
         expect(await h.recheckDue()).toBe(true)
         throw new Error('rolled back')
       }),

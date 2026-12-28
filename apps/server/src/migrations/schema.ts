@@ -2566,6 +2566,13 @@ export const issues = sqliteTable(
     index('idx_issues_started_by')
       .on(table.workspaceId, table.startedBySession)
       .where(sql`${table.startedBySession} IS NOT NULL`),
+    // WHAT ONE ACTOR CREATED (POD-9313): an outside assistant's retry lookup, newest first.
+    index('idx_issues_created_by').on(
+      table.workspaceId,
+      table.createdByActor,
+      table.createdAt,
+      table.id,
+    ),
     // A bare `#N` reference names every repository's issue N (POD-6158); with
     // the repository path and id after it, the matches come back in the order
     // they are reported without a sort.
@@ -3387,15 +3394,18 @@ export const agentProfiles = sqliteTable(
 /**
  * AN OUTSIDE ASSISTANT'S CONNECTION (POD-9275): a member connected ChatGPT, Claude or another
  * OAuth client to this workspace. ADR 9's delegation record: it names the actor
- * (`connection:<id>`), the member it acts for, its home issue, whose subtree is its scope, and
- * the policy the member set. It holds NO rights: the member's current ones are read on every
+ * (`connection:<id>`), the member it acts for and the policy the member set. Its scope is not
+ * stored: the member's tasks in the allowed repositories, or with `all_tasks` 0 only the issues
+ * whose `created_by_actor` is that actor. It holds NO rights: the member's current ones are read on every
  * call. No token is stored here; the platform owns those and asks whether the row is live.
  *
  * ONE LIVE ROW per (member, client). A revoke keeps the row and frees the slot, so connecting
  * again makes a new id and the old one never works again.
  *
- * `home_issue_id` has no foreign key on purpose: an issue removed for good must stay removable,
- * and a connection whose home is gone refuses with its own answer (`home-issue-missing`).
+ * NO HOME ISSUE ANY MORE (POD-9313). A connection made before it filed its tasks under a home
+ * issue. `home_issue_id` stays for the build before, which still reads it, and is empty on every
+ * new row. The job `assistant-connections.lift-home-tasks` lifts those tasks to the top level of
+ * their own projects and sets `home_retired_at`; a contract step drops both and the index.
  */
 export const assistantConnections = sqliteTable(
   'assistant_connections',
@@ -3413,6 +3423,15 @@ export const assistantConnections = sqliteTable(
     createdAt: text('created_at').notNull(),
     lastUsedAt: text('last_used_at'),
     revokedAt: text('revoked_at'),
+    /**
+     * 1: it sees and steers its member's tasks. 0: only the tasks it started, which is what the
+     * person was asked before POD-9313; they widen it in Settings.
+     */
+    allTasks: integer('all_tasks', { mode: 'boolean' }).default(sql`0`).notNull(),
+    /** Since when its member has it paused in Settings; NULL: it may act. */
+    pausedAt: text('paused_at'),
+    /** When its home issue stopped mattering; NULL with a `home_issue_id`: not lifted yet. */
+    homeRetiredAt: text('home_retired_at'),
     ...workspaceColumn(),
   },
   (table) => [
@@ -3427,7 +3446,7 @@ export const assistantConnections = sqliteTable(
       table.createdAt,
       table.id,
     ),
-    // "Is this issue the home of a live connection?", which the auto-archive asks.
+    // "Is this issue the home of a live connection?", which only the build before asks.
     index('idx_assistant_connections_home')
       .on(table.workspaceId, table.homeIssueId)
       .where(sql`${table.revokedAt} IS NULL`),

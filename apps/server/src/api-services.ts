@@ -881,7 +881,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   })
   const assistantConnections = new AssistantConnectionService({
     store,
-    writer: writes.system('issues.server'),
     now,
     ...(parts.assistantSignIns ? { signIns: parts.assistantSignIns } : {}),
   })

@@ -15,6 +15,7 @@ import {
   type SessionId,
   type SessionMeta,
   seatWords,
+  type TaskWord,
   tallyTaskWords,
   taskHidden,
   toIssueTreeSession,
@@ -62,12 +63,32 @@ export async function readDeck(
 ): Promise<IssueDeck> {
   const root = await store.rowOrThrow(await store.resolveRef(ref))
   if (root.deletedAt || !(await mayRead(root))) throw new IssueNotFound(ref)
+  const [deck] = await readDecks(store, [root], mayRead, niceRef, forUser, assignees)
+  if (!deck) throw new Error(`issue deck invariant: no deck of ${root.id}`)
+  return deck
+}
+
+/**
+ * {@link readDeck} for several roots with the statements of one (POD-9313): the depth of the
+ * deepest tree bounds their count, never how many roots there are. The caller read the roots
+ * and decided that they may be shown. One deck per root, in the order given; a root under another
+ * root is only in that one's deck.
+ */
+export async function readDecks(
+  store: IssueStore,
+  asked: readonly IssueRow[],
+  mayRead: (row: IssueRow) => boolean | Promise<boolean>,
+  niceRef: (row: IssueRow) => Promise<string>,
+  forUser?: UserId,
+  assignees?: Parameters<typeof readDeck>[5],
+): Promise<IssueDeck[]> {
+  if (asked.length === 0) return []
   const issues = store.deps.store.issues
   // THE MISSION'S ROWS ONLY (POD-7431): the root, its descendants, the issues
   // its sessions started and their descendants, each read by index. A deck
   // row is live, unarchived, not a draft and readable, the filter the full
   // listing applied before; the root stays whatever it is.
-  const rows = new Map<IssueId, IssueRow>([[root.id, root]])
+  const rows = new Map<IssueId, IssueRow>(asked.map((row) => [row.id, row]))
   const formal = new Map<IssueId, IssueId[]>()
   const deckRows = async (found: readonly IssueRow[]): Promise<IssueRow[]> => {
     const shown = await Promise.all(
@@ -106,8 +127,12 @@ export async function readDeck(
     children.set(id, kids)
     for (const child of kids) addTree(child)
   }
-  await readSubtrees([root.id])
-  addTree(root.id)
+  await readSubtrees(asked.map((row) => row.id))
+  const below = new Set([...formal.values()].flat())
+  // One root is its own whatever its rows say: a parent cycle must not lose it.
+  const roots = asked.length === 1 ? asked : asked.filter((row) => !below.has(row.id))
+  const rootIds = new Set(roots.map((row) => row.id))
+  for (const root of roots) addTree(root.id)
 
   // Mission membership uses explicit issueId (including historical senders),
   // not cwd containment. Project only candidates; unreadable sessions can
@@ -239,17 +264,16 @@ export async function readDeck(
         : a.seq - b.seq || left.localeCompare(right)
     })
 
-  const ordered: IssueId[] = []
-  const order = (id: IssueId): void => {
-    ordered.push(id)
-    for (const child of children.get(id) ?? []) order(child)
-  }
-  order(root.id)
+  const inOrder = (id: IssueId): IssueId[] => [id, ...(children.get(id) ?? []).flatMap(inOrder)]
   // All proposed work lives in the tail, including parents. Their subtrees
   // remain inspectable there and never enter accepted-work totals/roll-up.
-  const proposalIds = new Set(
-    ordered.filter((id) => id !== root.id && rows.get(id)?.stage === 'proposed'),
+  const proposalsOf = new Map(
+    roots.map((root) => [
+      root.id,
+      inOrder(root.id).filter((id) => id !== root.id && rows.get(id)?.stage === 'proposed'),
+    ]),
   )
+  const proposalIds = new Set([...proposalsOf.values()].flat())
   const workChildren = (id: IssueId) =>
     (children.get(id) ?? []).filter((child) => !proposalIds.has(child))
   const refs = new Map<IssueId, string>()
@@ -322,7 +346,7 @@ export async function readDeck(
       }),
       seat: !coordinator
         ? 'helper'
-        : row.id === root.id
+        : rootIds.has(row.id)
           ? 'coordinator'
           : row.type === 'phase'
             ? 'phase-lead'
@@ -357,8 +381,8 @@ export async function readDeck(
       return coordinator != null && coordinatorLive(facts.get(coordinator))
     },
   }
-  const words = rollUpTaskWords(root.id, tree)
-  for (const id of proposalIds) {
+  const words = new Map<IssueId, TaskWord>()
+  for (const id of [...rootIds, ...proposalIds]) {
     for (const [child, word] of rollUpTaskWords(id, tree)) words.set(child, word)
   }
   const wordOf = (id: IssueId) => words.get(id) ?? 'not-started'
@@ -392,27 +416,27 @@ export async function readDeck(
         .map(build),
     }
   }
-  const proposals: IssueDeckProposal[] = [...proposalIds]
-    .filter((id) => wanted === undefined || shows(id))
-    .map((id) => {
-      const row = deckEntry(rows, id, 'issue'),
-        author = row.startedBySession ? kept.get(row.startedBySession) : undefined
-      return {
-        ...build(id),
-        proposedBy: author
-          ? {
-              sessionId: author.sessionId,
-              ...(sessionRefs.has(author.sessionId)
-                ? { displayRef: deckEntry(sessionRefs, author.sessionId, 'session reference') }
-                : {}),
-            }
-          : null,
-        placement: row.parentId && admitted.has(row.parentId) ? 'here' : 'own-issue',
-      }
-    })
-  return {
-    root: build(root.id),
-    counts: tallyTaskWords(leafTasks(root.id, tree), wordOf),
-    proposals,
+  const proposal = (id: IssueId): IssueDeckProposal => {
+    const row = deckEntry(rows, id, 'issue'),
+      author = row.startedBySession ? kept.get(row.startedBySession) : undefined
+    return {
+      ...build(id),
+      proposedBy: author
+        ? {
+            sessionId: author.sessionId,
+            ...(sessionRefs.has(author.sessionId)
+              ? { displayRef: deckEntry(sessionRefs, author.sessionId, 'session reference') }
+              : {}),
+          }
+        : null,
+      placement: row.parentId && admitted.has(row.parentId) ? 'here' : 'own-issue',
+    }
   }
+  return roots.map(({ id }) => ({
+    root: build(id),
+    counts: tallyTaskWords(leafTasks(id, tree), wordOf),
+    proposals: (proposalsOf.get(id) ?? [])
+      .filter((each) => wanted === undefined || shows(each))
+      .map(proposal),
+  }))
 }

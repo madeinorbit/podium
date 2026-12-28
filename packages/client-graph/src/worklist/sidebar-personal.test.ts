@@ -111,6 +111,38 @@ function fixture({ records = true }: { records?: boolean } = {}) {
         .sort(),
     roster: (members: ReturnType<typeof member>[]) =>
       memberRoster(handle.pool).read(async () => ({ members, currentMemberId: BOB })),
+    /** A task filed for Bob while his client runs, with the join its creation writes. */
+    add(id: string, value: Row) {
+      put('repos', 'repo-other', {
+        id: 'repo-other',
+        prefix: 'OTH',
+        repoPath: '/code/other',
+        name: 'other',
+      })
+      put('issueProjections', id, {
+        id,
+        repoId,
+        seq: 9,
+        title: id,
+        stage: 'in_progress',
+        audience: 'human',
+        assignee: BOB,
+        createdAt: stamp,
+        updatedAt: stamp,
+        deps: [],
+        ...value,
+      })
+      state(id, { joinedAt: stamp, joinedVia: 'agent' })
+      addressed({
+        type: 'update',
+        rows: [
+          { kind: 'repos', id: 'repo-other' },
+          { kind: 'issueProjections', id },
+          { kind: 'issueUserStates', id: issueUserStateRowId(asUserId(BOB), asIssueId(id)) },
+        ],
+      })
+      source.flush()
+    },
     dismiss(issue: string) {
       state(issue, {})
       addressed({
@@ -227,6 +259,25 @@ it('shows no band at all once members join when no task carries a personal recor
     expect(f.rowIds()).toEqual([])
     expect(f.bandCount()).toBe(0)
     expect(f.pool.issueObject('bob-task').assignee).toBe(BOB)
+  } finally {
+    f.dispose()
+  }
+})
+
+it('a task an assistant started has a row of its own in its project (POD-9313)', async () => {
+  const f = fixture()
+  try {
+    f.add('from-cursor', {
+      repoId: 'repo-other',
+      origin: 'agent',
+      createdBy: { actor: { kind: 'agent', id: 'connection:acn_cursor' }, onBehalfOf: BOB },
+    })
+    await f.roster([member(ALICE, 'Alice'), member(BOB, 'Bob')])
+    expect(f.rowIds()).toContain('from-cursor')
+    const bands = sidebarView(f.pool).sections().bands
+    expect(bands.find((band) => band.rowIds.includes('from-cursor'))?.rowIds).toEqual([
+      'from-cursor',
+    ])
   } finally {
     f.dispose()
   }

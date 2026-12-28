@@ -420,12 +420,14 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
     memberId: alice,
     clientId: ids.client,
     clientName: `${tag} assistant`,
-    homeIssueId: ids.home,
     repos: null,
     agentProfileId: null,
     createdAt: at,
     lastUsedAt: null,
     revokedAt: null,
+    allTasks: false,
+    pausedAt: null,
+    legacyHome: ids.home,
   })
 }
 

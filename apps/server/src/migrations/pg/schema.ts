@@ -247,6 +247,13 @@ export const assistantConnections = pgTable(
     lastUsedAt:
       isoTimestamp('last_used_at').$type<SqliteRow<'assistantConnections'>['lastUsedAt']>(),
     revokedAt: isoTimestamp('revoked_at').$type<SqliteRow<'assistantConnections'>['revokedAt']>(),
+    allTasks: boolean('all_tasks')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'assistantConnections'>['allTasks']>(),
+    pausedAt: isoTimestamp('paused_at').$type<SqliteRow<'assistantConnections'>['pausedAt']>(),
+    homeRetiredAt:
+      isoTimestamp('home_retired_at').$type<SqliteRow<'assistantConnections'>['homeRetiredAt']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'assistantConnections'>['workspaceId']>(),
@@ -1728,6 +1735,12 @@ export const issues = pgTable(
     index('idx_issues_started_by')
       .on(table.workspaceId, table.startedBySession)
       .where(sql`"started_by_session" IS NOT NULL`),
+    index('idx_issues_created_by').on(
+      table.workspaceId,
+      table.createdByActor,
+      table.createdAt,
+      table.id,
+    ),
     index('idx_issues_seq').on(table.workspaceId, table.seq, table.repoPath, table.id),
     index('idx_issues_repo').on(table.workspaceId, table.repoPath),
     index('idx_issues_stage_updated').on(

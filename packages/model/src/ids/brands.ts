@@ -378,7 +378,7 @@ export const newInviteId = (at?: Instant): InviteId =>
 /**
  * An assistant connection (POD-9275): a row of `assistant_connections`. It is ADR 9's
  * delegation record for an outside assistant, which acts as `connection:<id>` on behalf of
- * its member, inside its home issue's subtree. One schema, no permissive field: see the
+ * its member, on that member's tasks. One schema, no permissive field: see the
  * section note above.
  */
 export const ASSISTANT_CONNECTION_ID_PREFIX = ID_PREFIXES.assistantConnection

@@ -8,8 +8,14 @@
  * A row is read from the database at every question and nothing here is held between two of
  * them: an answer kept for a moment would keep a revoked assistant working for that moment.
  */
-import type { AssistantConnectionId, IssueId, RepoId, SessionId, UserId } from '@podium/model'
-import { desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
+import {
+  type AssistantConnectionId,
+  asIssueId,
+  type IssueId,
+  type RepoId,
+  type UserId,
+} from '@podium/model'
+import { asc, desc, eq, isNull, lt, ne, or, sql } from 'drizzle-orm'
 import type { assistantConnections } from '../migrations/schema'
 import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
 import {
@@ -22,9 +28,11 @@ import {
   preparedFamily,
   WORKSPACE,
 } from './executor/sync-drizzle'
-import { throughIndex } from './index-hints'
 
 const P = (name: string) => sql.placeholder(name)
+
+/** `home_issue_id` of a connection that never had a home issue: the column is NOT NULL. */
+const NO_HOME = asIssueId('')
 
 /** A stored assistant connection, decoded. */
 export interface AssistantConnectionRecord {
@@ -33,7 +41,6 @@ export interface AssistantConnectionRecord {
   /** The OAuth client's id, as the authorization server names it. */
   readonly clientId: string
   readonly clientName: string
-  readonly homeIssueId: IssueId
   /** The repositories it may use, by id; `null`: every repository of the workspace. */
   readonly repos: readonly RepoId[] | null
   /** The profile its tasks start with; `null`: the member's default. */
@@ -41,6 +48,15 @@ export interface AssistantConnectionRecord {
   readonly createdAt: string
   readonly lastUsedAt: string | null
   readonly revokedAt: string | null
+  /** It reaches its member's tasks; `false`: only those it started (POD-9313). */
+  readonly allTasks: boolean
+  /** Since when its member has it paused; `null`: it may act. */
+  readonly pausedAt: string | null
+  /**
+   * LEGACY(remove-after: 2027-03): the home issue a connection made before POD-9313 still files
+   * its pause under, until the job lifted its tasks (`legacy-home.ts`). `null`: none.
+   */
+  readonly legacyHome: IssueId | null
 }
 
 const connectionById = prepared((db, t) =>
@@ -86,59 +102,37 @@ const liveConnectionsOfMember = prepared((db, t) =>
     .prepare(),
 )
 
-/** The live connections whose home is one of these issues. */
-const liveHomes = preparedFamily((db, t, size: number) =>
+/** LEGACY(remove-after: 2027-03): one connection whose home issue is not lifted yet, ended ones
+ *  included; removing it needs every home retired (`legacy-home.ts`). */
+const connectionWithHome = prepared((db, t) =>
   db
-    .select({ id: t.assistantConnections.id, homeIssueId: t.assistantConnections.homeIssueId })
+    .select()
     .from(t.assistantConnections)
     .where(
       inWorkspace(
         t.assistantConnections,
-        inListOf(t.assistantConnections.homeIssueId, size),
-        isNull(t.assistantConnections.revokedAt),
+        ne(t.assistantConnections.homeIssueId, NO_HOME),
+        isNull(t.assistantConnections.homeRetiredAt),
+      ),
+    )
+    .orderBy(asc(t.assistantConnections.id))
+    .limit(1)
+    .prepare(),
+)
+
+/** LEGACY(remove-after: 2027-03): its home issue decides nothing from now on. */
+const retireConnectionHome = prepared((db, t) =>
+  db
+    .update(t.assistantConnections)
+    .set({ homeRetiredAt: P('at'), pausedAt: P('pausedAt') })
+    .where(
+      inWorkspace(
+        t.assistantConnections,
+        eq(t.assistantConnections.id, param(t.assistantConnections.id, 'id')),
       ),
     )
     .prepare(),
 )
-
-/**
- * The live connections whose home is a task or one above it (POD-9292). The walk starts at the
- * task itself, or at the one a session sits on now, and passes tombstones, as the walk of the
- * connection's guard does. UNION visits each task once even when parent links hold a cycle.
- */
-const liveAbove = preparedFamily((db, t, from: 'issue' | 'session') => {
-  const issuesByKey = throughIndex(db, t.issues, 'sqlite_autoindex_issues_1')
-  const start =
-    from === 'issue'
-      ? sql`${param(t.issues.id, 'id')}`
-      : sql`(SELECT ${t.sessions.issueId} FROM ${t.sessions} WHERE ${inWorkspace(
-          t.sessions,
-          eq(t.sessions.id, param(t.sessions.id, 'id')),
-        )})`
-  return db
-    .select({ id: t.assistantConnections.id })
-    .from(t.assistantConnections)
-    .where(
-      inWorkspace(
-        t.assistantConnections,
-        sql`${t.assistantConnections.homeIssueId} IN (
-          WITH RECURSIVE task_path(id, parent_id) AS (
-            SELECT ${t.issues.id}, ${t.issues.parentId}
-            FROM ${issuesByKey}
-            WHERE ${inWorkspace(t.issues, sql`${t.issues.id} = ${start}`)}
-            UNION
-            SELECT ${t.issues.id}, ${t.issues.parentId}
-            FROM ${issuesByKey}
-            JOIN task_path ON ${t.issues.id} = task_path.parent_id
-            WHERE ${inWorkspace(t.issues)}
-          )
-          SELECT id FROM task_path
-        )`,
-        isNull(t.assistantConnections.revokedAt),
-      ),
-    )
-    .prepare()
-})
 
 /** The clients' names of these connections, ended ones included. */
 const connectionNames = preparedFamily((db, t, size: number) =>
@@ -164,6 +158,8 @@ const insertConnection = prepared((db, t) =>
       createdAt: P('createdAt'),
       lastUsedAt: P('lastUsedAt'),
       revokedAt: P('revokedAt'),
+      allTasks: P('allTasks'),
+      pausedAt: P('pausedAt'),
     })
     .prepare(),
 )
@@ -172,7 +168,12 @@ const insertConnection = prepared((db, t) =>
 const setConnectionPolicy = prepared((db, t) =>
   db
     .update(t.assistantConnections)
-    .set({ reposJson: P('reposJson'), agentProfileId: P('agentProfileId') })
+    .set({
+      reposJson: P('reposJson'),
+      agentProfileId: P('agentProfileId'),
+      allTasks: P('allTasks'),
+      pausedAt: P('pausedAt'),
+    })
     .where(
       inWorkspace(
         t.assistantConnections,
@@ -241,12 +242,14 @@ function toRecord(row: typeof assistantConnections.$inferSelect): AssistantConne
     memberId: row.memberId,
     clientId: row.clientId,
     clientName: row.clientName,
-    homeIssueId: row.homeIssueId,
     repos: decodeRepos(row.reposJson),
     agentProfileId: row.agentProfileId,
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
     revokedAt: row.revokedAt,
+    allTasks: row.allTasks,
+    pausedAt: row.pausedAt,
+    legacyHome: row.homeRetiredAt === null && row.homeIssueId !== NO_HOME ? row.homeIssueId : null,
   }
 }
 
@@ -277,28 +280,15 @@ export class AssistantConnectionsRepository {
     return (await liveConnectionsOfMember(this.db).all({ memberId })).map(toRecord)
   }
 
-  /** Which of `issueIds` are the home of a live connection. */
-  async liveHomesAmong(issueIds: readonly IssueId[]): Promise<ReadonlySet<IssueId>> {
-    if (issueIds.length === 0) return new Set()
-    const size = inListSize(issueIds.length)
-    const rows = await liveHomes(this.db, size).all(inListValues(issueIds, size))
-    return new Set(rows.map((row) => row.homeIssueId))
+  /** A connection whose home issue is not lifted yet ({@link AssistantConnectionRecord.legacyHome}). */
+  async withLegacyHome(): Promise<AssistantConnectionRecord | undefined> {
+    const row = await connectionWithHome(this.db).get({})
+    return row ? toRecord(row) : undefined
   }
 
-  /** The live connections whose home is this issue. */
-  async liveOfHome(issueId: IssueId): Promise<AssistantConnectionId[]> {
-    const rows = await liveHomes(this.db, 1).all(inListValues([issueId], 1))
-    return rows.map((row) => row.id)
-  }
-
-  /** The live connections that reach this issue: their home is it, or one above it. */
-  async liveAboveIssue(issueId: IssueId): Promise<AssistantConnectionId[]> {
-    return (await liveAbove(this.db, 'issue').all({ id: issueId })).map((row) => row.id)
-  }
-
-  /** The live connections that reach the task this session sits on now. */
-  async liveAboveSession(sessionId: SessionId): Promise<AssistantConnectionId[]> {
-    return (await liveAbove(this.db, 'session').all({ id: sessionId })).map((row) => row.id)
+  /** Its home issue was lifted: `pausedAt` is what the home said of it. */
+  async retireHome(id: AssistantConnectionId, at: string, pausedAt: string | null): Promise<void> {
+    await retireConnectionHome(this.db).run({ id, at, pausedAt })
   }
 
   /** What each of these connections' assistants is called, ended connections included. */
@@ -312,8 +302,12 @@ export class AssistantConnectionsRepository {
   }
 
   async insert(record: AssistantConnectionRecord): Promise<void> {
-    const { repos, ...rest } = record
-    await insertConnection(this.db).run({ ...rest, reposJson: encodeRepos(repos) })
+    const { repos, legacyHome, ...rest } = record
+    await insertConnection(this.db).run({
+      ...rest,
+      homeIssueId: legacyHome ?? NO_HOME,
+      reposJson: encodeRepos(repos),
+    })
   }
 
   /** Replace the policy of the member's own live connection. False: there is none. */
@@ -322,6 +316,8 @@ export class AssistantConnectionsRepository {
     readonly memberId: UserId
     readonly repos: readonly RepoId[] | null
     readonly agentProfileId: string | null
+    readonly allTasks: boolean
+    readonly pausedAt: string | null
   }): Promise<boolean> {
     const { repos, ...rest } = input
     const result = await setConnectionPolicy(this.db).run({

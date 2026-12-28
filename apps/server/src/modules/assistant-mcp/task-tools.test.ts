@@ -4,7 +4,7 @@
  * (token, protocol, error cleaning) has its own tests (route.test.ts); here a tool is called as
  * the endpoint calls it, with a context made for the call.
  *
- * "What Podium shows" is read as the person reads it: their own `issues.deck` of the home issue.
+ * "What Podium shows" is read as the person reads it: their own `issues.deck` of the task.
  */
 
 import { readFileSync } from 'node:fs'
@@ -14,6 +14,7 @@ import {
   type IssueDeck,
   type IssueDeckNode,
   NewSessionId,
+  type RepoId,
   type SessionId,
 } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
@@ -23,8 +24,8 @@ import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { sessionColumns } from '../../test-support/session-columns'
 import { followIssueStart, runStarted } from '../../test-support/session-run'
 import { effectWriterOf } from '../issues/work-effects'
-import { readableRepos } from '../repos/readable'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
+import { assistantReads } from './reads'
 import {
   askRefusalOf,
   derivedUuid,
@@ -69,9 +70,10 @@ async function setup() {
   const connected = await connections.connect(admin, {
     clientId: 'https://chatgpt.example/client.json',
     clientName: 'ChatGPT',
+    allTasks: true,
   })
   if (!connected.ok) throw new Error(connected.reason)
-  const { id: connectionId, homeIssueId: home } = connected.connection
+  const { id: connectionId } = connected.connection
   const noted: string[] = []
 
   /** What the endpoint makes for each call: nothing is kept from the one before. */
@@ -95,13 +97,7 @@ async function setup() {
       noteTask: (id) => noted.push(id),
       noteSteering: () => undefined,
       origin: ORIGIN,
-      reads: {
-        repos: async () => await readableRepos(o.store, principal),
-        openInteractions: async (ids) =>
-          (await Promise.all(ids.map((id) => services.interactions.listOpen(id)))).flat(),
-        createdBy: async (id) => (await o.store.issues.getIssue(id))?.createdByActor ?? null,
-        interaction: async (id) => await services.interactions.get(id),
-      },
+      reads: assistantReads({ store: o.store, services }, principal),
       services,
       now: Date.now,
     }
@@ -143,20 +139,18 @@ async function setup() {
     await runStarted(o.reg, sessionOf(row.id), 20_000)
     return { ...line, id: row.id, sessionId: sessionOf(row.id) }
   }
-  const children = async () => await o.call.issues.children({ id: home })
-  const deckNode = async (id: string): Promise<IssueDeckNode> => {
-    const deck = (await o.call.issues.deck({ id: home })) as IssueDeck
-    const node = [deck.root, ...deck.proposals].flatMap(flatten).find((n) => n.id === id)
-    if (!node) throw new Error(`${id} is not on the deck`)
-    return node
-  }
+  /** Every task there is, as the person's board has them. */
+  const tasks = async () => (await o.reg.issues.reports.list()).filter((task) => !task.deletedAt)
+  const deckNode = async (id: string): Promise<IssueDeckNode> =>
+    ((await o.call.issues.deck({ id })) as IssueDeck).root
+  const byPerson = async (title: string, over: object = {}) =>
+    (await o.call.issues.create({ repoPath: '/r', title, startNow: false, ...over })).id
   return {
     o,
     services,
     connections,
     admin,
     connectionId,
-    home,
     noted,
     context,
     call,
@@ -165,16 +159,15 @@ async function setup() {
     sessionOf,
     startOf,
     started,
-    children,
+    tasks,
     deckNode,
+    byPerson,
     /** Move every clock on; timers keep running. */
     advance: (ms: number) => {
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
     },
   }
 }
-
-const flatten = (node: IssueDeckNode): IssueDeckNode[] => [node, ...node.children.flatMap(flatten)]
 
 describe('start_task starts one task per request', () => {
   it('the same requestId answers with the same task, and one start', async () => {
@@ -183,7 +176,7 @@ describe('start_task starts one task per request', () => {
     const first = await h.started(args)
     const again = await h.ok('start_task', args)
     expect(again.task).toBe(first.task)
-    expect(await h.children()).toHaveLength(1)
+    expect(await h.tasks()).toHaveLength(1)
     expect(await h.startOf(first.id, 2)).toBeUndefined()
     const other = await h.ok('start_task', { ...args, requestId: 'req-2' })
     expect(other.task).not.toBe(first.task)
@@ -195,10 +188,10 @@ describe('start_task starts one task per request', () => {
       { repo: 'r', instructions: 'Fix the login bug.', requestId: 'req-1' },
       { repo: 'r', instructions: 'Rename the CLI flag.' },
     ]) {
-      const before = (await h.children()).length
+      const before = (await h.tasks()).length
       const [a, b] = await Promise.all([h.ok('start_task', args), h.ok('start_task', args)])
       expect(b.task).toBe(a.task)
-      expect(await h.children()).toHaveLength(before + 1)
+      expect(await h.tasks()).toHaveLength(before + 1)
       const id = h.noted.at(-1) ?? ''
       expect(await h.startOf(id, 1)).toBeDefined()
       expect(await h.startOf(id, 2)).toBeUndefined()
@@ -210,7 +203,6 @@ describe('start_task starts one task per request', () => {
     const ctx = await h.context()
     const filed = (await ctx.issueCommand('create', {
       repoPath: '/r',
-      parentId: h.home,
       title: 'Fix the login bug',
       brief: 'Fix the login bug.',
       audience: 'human',
@@ -233,7 +225,7 @@ describe('start_task starts one task per request', () => {
     h.advance(2 * 60_000)
     const later = await h.ok('start_task', { repo: 'r', instructions: 'Rename the CLI flag.' })
     expect(later.task).not.toBe(first.task)
-    expect(await h.children()).toHaveLength(3)
+    expect(await h.tasks()).toHaveLength(3)
   })
 
   it('a stopped, deleted or reworded task does not stand in for a new one', async () => {
@@ -253,15 +245,17 @@ describe('start_task starts one task per request', () => {
 
   it('a task the person filed with the same brief is not taken for a retry', async () => {
     const h = await setup()
-    const mine = await h.o.call.issues.create({
-      repoPath: '/r',
-      parentId: h.home,
-      title: 'Mine',
-      brief: 'Rename the CLI flag.',
-      startNow: false,
-    })
+    const mine = await h.byPerson('Mine', { brief: 'Rename the CLI flag.' })
     const line = await h.started({ instructions: 'Rename the CLI flag.' })
-    expect(line.id).not.toBe(mine.id)
+    expect(line.id).not.toBe(mine)
+  })
+
+  it('a task the person moved is still the answer to its request', async () => {
+    const h = await setup()
+    const asked = { repo: 'r', instructions: 'Rename the CLI flag.' }
+    const first = await h.started(asked)
+    await h.o.call.issues.reparent({ id: first.id, parentId: await h.byPerson('A mission') })
+    expect((await h.ok('start_task', asked)).task).toBe(first.task)
   })
 
   it('a deleted task’s requestId says so', async () => {
@@ -269,7 +263,7 @@ describe('start_task starts one task per request', () => {
     const args = { repo: 'r', instructions: 'Fix it.', requestId: 'req-1' }
     const line = await h.started(args)
     await h.o.call.issues.delete({ id: line.id })
-    expect(await h.refused('start_task', args)).toMatch(/deleted or moved in Podium/)
+    expect(await h.refused('start_task', args)).toMatch(/deleted in Podium/)
   })
 
   it('derives ids every process agrees on, in the shape a new record needs', () => {
@@ -281,7 +275,7 @@ describe('start_task starts one task per request', () => {
 })
 
 describe('a started task', () => {
-  it('is a human-facing sub-issue of the home issue, its brief the instructions', async () => {
+  it('is an ordinary top-level task of the project it names, its brief the instructions', async () => {
     const h = await setup()
     const instructions = 'Add a --json flag to `podium repo list`.\n\nKeep the text output.'
     const line = await h.started({
@@ -292,7 +286,8 @@ describe('a started task', () => {
     })
     expect(line.url).toBe(`${ORIGIN}/issues/${encodeURIComponent(line.task)}`)
     expect(await h.o.store.issues.getIssue(line.id)).toMatchObject({
-      parentId: h.home,
+      parentId: null,
+      ownerUserId: h.admin,
       audience: 'human',
       brief: instructions,
       description: 'Machine-readable repo list.',
@@ -328,7 +323,7 @@ describe('a started task', () => {
     expect(await h.refused('start_task', { repo: 'r', instructions: 'Anything.' })).toMatch(
       /agent profile/i,
     )
-    expect(await h.children()).toHaveLength(0)
+    expect(await h.tasks()).toHaveLength(0)
   })
 })
 
@@ -383,54 +378,79 @@ describe('repos are named, never shown by path (POD-6348)', () => {
     const stop = await h.refused('stop_task', { task: task.task })
     expect(stop).toMatch(/repo "notes" is not one this assistant may use/)
     expect([several, ...others, stop].join('\n').replaceAll(`"${NOTES}"`, '')).not.toContain(HOME)
-    expect(await h.children()).toHaveLength(1)
+    expect(await h.tasks()).toHaveLength(1)
   })
 })
 
-describe('status and order are Podium’s', () => {
-  it('get_task and list_tasks say what the person’s deck says', async () => {
+describe('list_tasks', () => {
+  type Line = { task: string; word: string; stage: string; title: string; project: string }
+  const titles = (listed: Structured): string[] => listed.tasks.map((t: Line) => t.title)
+
+  it('has the person’s tasks of every allowed project: what needs them, what runs, the rest', async () => {
     const h = await setup()
-    const byPerson = async (title: string, parentId: string = h.home) =>
-      (await h.o.call.issues.create({ repoPath: '/r', parentId, title, startNow: false })).id
-    const running = await h.started({ instructions: 'running' })
-    const asking = await h.started({ instructions: 'asking' })
+    const waiting = await h.byPerson('waiting', { repoPath: '/r2' })
+    const asking = await h.started({ instructions: 'asking', title: 'asking' })
+    const running = await h.started({ instructions: 'running', title: 'running' })
+    const under = await h.byPerson('under', { parentId: running.id })
+    const blocked = await h.byPerson('blocked')
+    await h.o.call.issues.depAdd({ fromId: blocked, toId: waiting, type: 'blocked-by' })
     await sessionColumns(h.o.reg).setOffer(h.o.reg.live.sessions.serverWriter, {
       sessionId: asking.sessionId,
       message: 'Ready.',
       actions: [],
     })
-    const blocked = await byPerson('blocked')
-    const outside = await h.o.call.issues.create({ repoPath: '/r', title: 'x', startNow: false })
-    await h.o.call.issues.depAdd({ fromId: blocked, toId: outside.id, type: 'blocked-by' })
-    const waiting = await byPerson('waiting', running.id)
-    const done = await h.started({ instructions: 'done' })
-    await h.o.call.issues.close({ id: done.id, reason: 'done' })
+    const done = await h.byPerson('done')
+    await h.o.call.issues.close({ id: done, reason: 'done' })
 
     const listed = await h.ok('list_tasks')
-    const deck = (await h.o.call.issues.deck({ id: h.home })) as IssueDeck
-    const order = deck.root.children.flatMap(flatten).map((node) => node.displayRef)
-    expect(listed.tasks.map((t: { task: string }) => t.task)).toEqual(order)
-    expect(order).toHaveLength(5)
-    const words: Record<string, string> = {}
-    for (const id of [running.id, asking.id, blocked, waiting, done.id]) {
+    expect(titles(listed)[0]).toBe('asking')
+    expect(titles(listed).sort()).toEqual(['asking', 'blocked', 'running', 'under', 'waiting'])
+    expect(listed).toMatchObject({ home: null, total: 5, truncated: false })
+    // Each word and stage is what the person's own deck of the task says, and get_task too.
+    for (const id of [waiting, asking.id, running.id, under, blocked]) {
       const node = await h.deckNode(id)
+      const line = listed.tasks.find((t: Line) => t.task === node.displayRef)
+      expect([line.word, line.stage]).toEqual([node.word, node.stage])
       const got = await h.ok('get_task', { task: node.displayRef })
       expect([got.word, got.stage]).toEqual([node.word, node.stage])
-      const line = listed.tasks.find((t: { task: string }) => t.task === node.displayRef)
-      expect([line.word, line.stage]).toEqual([node.word, node.stage])
-      words[id] = got.word
     }
-    expect(words[asking.id]).toBe('needs-you')
-    expect(words[blocked]).toBe('blocked')
-    expect(words[waiting]).toBe('not-started')
-    expect(words[done.id]).toBe('done')
-    const nested = (await h.deckNode(waiting)).displayRef
-    expect(listed.tasks.find((t: { task: string }) => t.task === nested)).toMatchObject({
-      depth: 2,
-      parent: running.task,
-    })
-    expect(await h.ok('list_tasks', { word: 'blocked' })).toMatchObject({ total: 1 })
+    const lineOf = (title: string) => listed.tasks.find((t: Line) => t.title === title)
+    expect(lineOf('waiting')).toMatchObject({ project: 'r2', mine: false, depth: 1, parent: null })
+    expect(lineOf('asking')).toMatchObject({ project: 'r', mine: true, word: 'needs-you' })
+    expect(lineOf('under')).toMatchObject({ depth: 2, parent: running.task })
+    expect(lineOf('blocked')).toMatchObject({ word: 'blocked' })
+
+    const only = async (args: object) => titles(await h.ok('list_tasks', { ...args })).sort()
+    expect(await only({ project: 'r2' })).toEqual(['waiting'])
+    expect(await only({ word: 'blocked' })).toEqual(['blocked'])
+    expect(await only({ word: 'done' })).toEqual(['done'])
+    expect(await only({ mine: true })).toEqual(['asking', 'running'])
+    expect(await only({ text: 'WAIT' })).toEqual(['waiting'])
     expect(await h.ok('list_tasks', { limit: 1 })).toMatchObject({ total: 5, truncated: true })
+  })
+
+  it('leaves out a project that is not allowed, also under an allowed one, and refuses its name', async () => {
+    const h = await setup()
+    const mission = await h.byPerson('mission')
+    await h.byPerson('secret', { repoPath: '/r2', parentId: mission })
+    const [r1] = (await h.o.store.repos.listRepos()).filter((repo) => repo.path === '/r')
+    await h.connections.updatePolicy(h.admin, h.connectionId, { repos: [r1?.repoId as RepoId] })
+    const listed = await h.call('list_tasks')
+    expect(titles(listed.data)).toEqual(['mission'])
+    expect(JSON.stringify(listed)).not.toContain('secret')
+    expect(await h.refused('list_tasks', { project: 'r2' })).toMatch(/not one this assistant may/)
+    await h.connections.updatePolicy(h.admin, h.connectionId, { repos: [] })
+    expect((await h.ok('list_tasks')).tasks).toEqual([])
+  })
+
+  it('without its person’s word it lists only the tasks it started', async () => {
+    const h = await setup()
+    await h.byPerson('Theirs')
+    await h.started({ instructions: 'Its own', title: 'Its own' })
+    await h.connections.updatePolicy(h.admin, h.connectionId, { allTasks: false })
+    for (const args of [{}, { mine: false }]) {
+      expect(titles(await h.ok('list_tasks', args))).toEqual(['Its own'])
+    }
   })
 })
 
@@ -597,18 +617,18 @@ describe('stop_task', () => {
   })
 })
 
-describe('only the connection’s own tasks', () => {
-  it('a task outside the home issue, and the home issue itself, are refused', async () => {
+describe('what a task tool may name', () => {
+  it('its person’s task is read and stopped; one out of reach is refused', async () => {
     const h = await setup()
-    const other = await h.o.call.issues.create({ repoPath: '/r', title: 'x', startNow: false })
     const refOf = async (id: string) => (await h.o.reg.issues.reports.get(id))?.displayRef ?? ''
-    for (const tool of ['get_task', 'stop_task']) {
-      expect(await h.refused(tool, { task: await refOf(other.id) })).toMatch(
-        /not one of this assistant's tasks/,
-      )
-      expect(await h.refused(tool, { task: await refOf(h.home) })).toMatch(/home issue/)
-    }
-    expect((await h.o.store.issues.getIssue(h.home))?.stage).not.toBe('done')
+    const theirs = await h.byPerson('Theirs')
+    const ref = await refOf(theirs)
+    expect(await h.ok('get_task', { task: ref })).toMatchObject({ title: 'Theirs', repo: 'r' })
+    await h.connections.updatePolicy(h.admin, h.connectionId, { allTasks: false })
+    for (const tool of ['get_task', 'stop_task'])
+      expect(await h.refused(tool, { task: ref })).toMatch(/not one of this assistant's tasks/)
+    await h.connections.updatePolicy(h.admin, h.connectionId, { allTasks: true })
+    expect(await h.ok('stop_task', { task: ref })).toMatchObject({ closeReason: 'cancelled' })
   })
 })
 

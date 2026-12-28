@@ -18,6 +18,10 @@ const openCursor: Act = async (page) => {
   await page.getByRole('button', { name: 'Cursor' }).click()
   await page.getByText('What it may do').waitFor()
 }
+const openGrok: Act = async (page) => {
+  await page.getByRole('button', { name: 'Grok' }).click()
+  await page.getByText('Pause Grok').scrollIntoViewIfNeeded()
+}
 const askRevoke: Act = async (page) => {
   await openClaude(page)
   await page.getByRole('button', { name: 'Revoke…' }).click()
@@ -44,6 +48,8 @@ const scenes: readonly Scene[] = [
   { name: 'detail', size: WIDE, act: openClaude },
   { name: 'detail-narrow', size: NARROW, act: openClaude },
   { name: 'reconnect', size: WIDE, act: openCursor },
+  { name: 'paused', size: WIDE, act: openGrok },
+  { name: 'paused-narrow', size: NARROW, act: openGrok },
   { name: 'revoke-confirm', size: WIDE, act: askRevoke },
   { name: 'revoked', size: WIDE, act: revoke },
 ]

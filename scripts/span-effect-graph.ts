@@ -1726,18 +1726,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- pure resolvers and predicates a method hands back ------------------ */
-  'apps/server/src/store/issues.ts#IssueReachHooks.paused': {
-    kind: 'contained',
-    why: "an indexed read of the live assistant connections, and for each one found a job row (`recheckRepliesAfter`, bound in store.ts), both on the store's own connection inside the span. A rollback removes the rows; the wake-up of the job runners is registered with `afterCommit`.",
-  },
-  'apps/server/src/store/issues.ts#IssueReachHooks.leftParent': {
-    kind: 'contained',
-    why: 'the same read and job rows as `IssueReachHooks.paused`, for the task an issue leaves (POD-9292).',
-  },
-  'apps/server/src/store/sessions.ts#SessionsRepository.leavingTask': {
-    kind: 'contained',
-    why: 'the same read and job rows as `IssueReachHooks.paused`, for the task a session leaves (POD-9292).',
-  },
   'apps/server/src/store/issues.ts#IssuesRepository.resolveRepoIdForPath': {
     kind: 'contained',
     why: 'a pure repo-id resolver injected at construction',

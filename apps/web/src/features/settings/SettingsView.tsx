@@ -7,11 +7,7 @@ import {
 import { instancePreferences } from '@podium/client-graph/instance-preferences'
 import { here } from '@podium/client-graph/lookup'
 import { myPreferences } from '@podium/client-graph/per-user-records'
-import {
-  INSTANCE_PREFERENCES_ROW_ID,
-  type IssueId,
-  type ServerSecretKey,
-} from '@podium/model/browser'
+import { INSTANCE_PREFERENCES_ROW_ID, type ServerSecretKey } from '@podium/model/browser'
 import type { PodiumSettings } from '@podium/runtime'
 import { observer } from 'mobx-react-lite'
 import type { JSX } from 'react'
@@ -124,8 +120,6 @@ interface SectionContext {
   secretError: string | null
   setSecret: (key: ServerSecretKey, value: string) => Promise<void>
   clearSecret: (key: ServerSecretKey) => Promise<void>
-  /** Leave Settings for one task's page. */
-  openIssue: (id: IssueId) => void
 }
 
 /** The page-to-section lookup. Controls edit their own settings leaves; the
@@ -142,9 +136,9 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
       <CredentialsSection settings={settings} patch={patch} />
     </SettingsPageSection>
   ),
-  connections: ({ trpc, openIssue }) => (
+  connections: ({ trpc }) => (
     <SettingsPageSection id="connections">
-      <ConnectionsSection trpc={trpc} onOpenIssue={openIssue} />
+      <ConnectionsSection trpc={trpc} />
     </SettingsPageSection>
   ),
   memory: () => (
@@ -274,8 +268,7 @@ const SettingsViewBody = observer(function SettingsViewBody({
   onClose: () => void
   settingsTab: ReturnType<typeof useSettingsTab>
 }): JSX.Element {
-  const { trpc, setSettingsTab, setPreferences, setInstancePreferences, setOpenIssueId, setView } =
-    useSettingsClient()
+  const { trpc, setSettingsTab, setPreferences, setInstancePreferences } = useSettingsClient()
   const server = useServerCapabilities()
   // The admin area is drawn only from the server's answer (POD-6299).
   const adminViewer = useAdminSections()
@@ -483,10 +476,6 @@ const SettingsViewBody = observer(function SettingsViewBody({
             setSecret: (key, value) =>
               writeSecret(() => trpc.settings.setSecret.mutate({ key, value })),
             clearSecret: (key) => writeSecret(() => trpc.settings.clearSecret.mutate({ key })),
-            openIssue: (id) => {
-              setOpenIssueId(id)
-              setView('issues')
-            },
           })}
         </Suspense>
       ) : (

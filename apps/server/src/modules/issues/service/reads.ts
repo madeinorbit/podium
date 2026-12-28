@@ -6,6 +6,7 @@ import {
   type EpicStatus,
   type IssueComment,
   type IssueCount,
+  type IssueDeckNode,
   type IssueGitState,
   type IssueGraph,
   type IssueId,
@@ -47,6 +48,7 @@ import type {
   IssueListingInput,
   IssueListingKeyset,
   IssueListingShape,
+  TaskListingInput,
 } from '../../../store/issue-listings'
 import type { SessionFacts } from '../../sessions/facts'
 import { deepestOwner, soleOwner } from '../folder-owner'
@@ -58,7 +60,7 @@ import {
   resolveAssigneeScope,
 } from './assignee-filter'
 import type { IssueStore } from './core'
-import { readDeck } from './deck'
+import { readDeck, readDecks } from './deck'
 import { countContextAwarePendingMail } from './mail-pending'
 import { IssueNotFound } from './not-found'
 import { IssueRefusal } from './refusal'
@@ -672,6 +674,35 @@ export class IssueReportsModule {
         names: async (ids) => await assigneeNames(this.store.deps.store.users, ids),
       },
     )
+  }
+
+  /**
+   * Tasks of the named repositories with the word their decks give them (POD-9313): an outside
+   * assistant's list. One statement finds them; the decks of all of them are one read.
+   */
+  async taskListing(
+    input: Omit<TaskListingInput, 'member'>,
+    member: UserId,
+  ): Promise<{ row: IssueRow; node: IssueDeckNode }[]> {
+    const rows = await this.store.deps.store.issues.listTasksOf({ ...input, member })
+    const decks = await readDecks(
+      this.store,
+      rows,
+      // Tasks are shared with every member (POD-6288); the sessions on them are the member's own.
+      () => true,
+      async (row) => await this.niceRef(row),
+      member,
+    )
+    const nodes = new Map<string, IssueDeckNode>()
+    const learn = (node: IssueDeckNode): void => {
+      nodes.set(node.id, node)
+      node.children.forEach(learn)
+    }
+    for (const deck of decks) for (const node of [deck.root, ...deck.proposals]) learn(node)
+    return rows.flatMap((row) => {
+      const node = nodes.get(row.id)
+      return node ? [{ row, node }] : []
+    })
   }
 
   /** The children of these parents the reader sees, in the boot map's order. */
