@@ -35,6 +35,7 @@ import {
   type StoreLifecycle,
 } from './migrations/store-lifecycle'
 import { syncServerTables } from './migrations/sync-server-tables'
+import { recheckRepliesAfter } from './modules/assistant-connections/recheck-refs'
 import { CREDENTIAL_EXPIRY, credentialExpiryDue } from './modules/credentials/expiry'
 import { importLegacyCredentials, legacyValuesToDestroy } from './modules/credentials/legacy-import'
 import { SECRETS_SEAL } from './modules/credentials/secrets-seal'
@@ -58,6 +59,7 @@ import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
+import { AssistantConnectionsRepository } from './store/assistant-connections'
 import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
 import { ChatBodiesRepository, deleteChatBodiesOfSession } from './store/chat-bodies'
@@ -1669,6 +1671,8 @@ export class SessionStore {
   readonly interactions: InteractionsRepository
   readonly workflows: WorkflowsRepository
   readonly agentProfiles: AgentProfilesRepository
+  /** The outside assistants members connected (POD-9275). */
+  readonly assistantConnections: AssistantConnectionsRepository
   /** Advisory named lease locks — podium lock / merge-lock. */
   readonly locks: LocksRepository
   /** CLI bundle uploads in progress (POD-6963 design 2.4): their state; the bytes are blobs. */
@@ -1757,10 +1761,16 @@ export class SessionStore {
         ]
         if (files.length > 0) await deleteBlobsLater(this, this.workspaceId, files)
       },
+      async (session) => await recheckRepliesAfter(this, { kind: 'session-leaving', session }),
     )
     this.issues = new IssuesRepository(
       this.queries,
       async (repoPath, machineId) => await this.repos.resolveIssueRepoId(repoPath, machineId),
+      {
+        paused: async (issue) => await recheckRepliesAfter(this, { kind: 'paused', issue }),
+        leftParent: async (parent) =>
+          await recheckRepliesAfter(this, { kind: 'left-parent', parent }),
+      },
     )
     this.repos = new ReposRepository(
       this.queries,
@@ -1899,6 +1909,7 @@ export class SessionStore {
     this.queuedInput = new QueuedInputRepository(this.queries)
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
+    this.assistantConnections = new AssistantConnectionsRepository(this.queries)
     this.locks = new LocksRepository(this.queries)
     this.artifactUploads = new ArtifactUploadsRepository(
       this.queries,

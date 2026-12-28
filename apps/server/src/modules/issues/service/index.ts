@@ -157,6 +157,7 @@ export type IssueReportsCapability = Pick<
   | 'stats'
   | 'get'
   | 'getMeta'
+  | 'registeredRepoIdOf'
   | 'getBySeq'
   | 'preloadIssues'
   | 'has'

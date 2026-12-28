@@ -61,8 +61,11 @@ function world() {
     },
     watchTranscript(_target, onItems) {
       feed = onItems
-      return () => {
-        feed = undefined
+      return {
+        stop() {
+          feed = undefined
+        },
+        look() {},
       }
     },
     async readTranscript() {

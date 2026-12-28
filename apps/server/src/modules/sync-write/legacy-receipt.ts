@@ -13,7 +13,9 @@ export function scopedMutationId(principal: CommandPrincipal, id: MutationId): M
       ? ['user', principal.user]
       : principal.kind === 'agent'
         ? ['agent', principal.agentSessionId, principal.onBehalfOf]
-        : ['system', principal.job]
+        : principal.kind === 'connection'
+          ? ['connection', principal.connectionId, principal.onBehalfOf]
+          : ['system', principal.job]
   return asMutationId(SCOPED_MUTATION_PREFIX + JSON.stringify([...actor, id]))
 }
 

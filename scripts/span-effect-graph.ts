@@ -498,13 +498,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 183,
-    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160; later options above it to 166; POD-8439's memberLimit option to 174; later counted-limit imports and sign-in policy options to 181; POD-9044's per-resolution readOnly option to 183.",
+    line: 193,
+    why: "the identity package's database port, SQLite arm (POD-6744): the property that HOLDS the transaction runner an edition hands in. On the server that runner is `createOrJoinTransaction`, which is named as an opener where the server binds it. POD-7766's readOnly option moves this unchanged declaration from 113 to 118; POD-7947's change notices above it move it to 160; later options above it to 166; POD-8439's memberLimit option to 174; later counted-limit imports and sign-in policy options to 181; POD-9044's per-resolution readOnly option to 183. POD-9284's ownTransactions option to 193.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 184,
-    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161; later options above it to 167; POD-8439's memberLimit option to 175; later counted-limit imports and sign-in policy options to 182; POD-9044's per-resolution readOnly option to 184.",
+    line: 194,
+    why: "the identity package's database port, Postgres arm: the same property for the cloud's database. No server span exists there. POD-7766's readOnly option moves it from 114 to 119; POD-7947's change notices move it to 161; later options above it to 167; POD-8439's memberLimit option to 175; later counted-limit imports and sign-in policy options to 182; POD-9044's per-resolution readOnly option to 184. POD-9284's ownTransactions option to 194.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
@@ -513,18 +513,18 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/runtime.ts',
-    line: 250,
-    why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211; the counted-limit wiring and conflict-safe bucket adapter move it to 233.",
+    line: 269,
+    why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211; the counted-limit wiring and conflict-safe bucket adapter move it to 233. POD-9284's driver-code helper is above it too.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 245,
-    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223; counted-limit access and later sign-in policy options to 233. POD-9044's per-resolution readOnly option moves it from 243 to 245.",
+    line: 255,
+    why: "the identity core's `transaction` (PDM-495): forwards to the edition's port above. The server's self-hosted issue and revoke ceremonies run identity and audit statements on that same store connection, then close sockets after commit. POD-7766's readOnly option and membersOfAccount move it from 149 to 160; POD-7295's expiry scheduling port moves it to 164; POD-7947's change notices move it to 206; later options above it to 215; POD-8439's memberLimit option to 223; counted-limit access and later sign-in policy options to 233. POD-9044's per-resolution readOnly option moves it from 243 to 245. POD-9284's ownTransactions option moves it to 255.",
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 628,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610. POD-8710 documents the admin device list above it, moving it from 612 to 613. POD-9037 documents the cli sign-in kind above it, moving it from 621 to 622. The per-resolution readOnly option (POD-9044) moves it from 622 to 624. MembershipOperations.activeMemberIds (POD-9147) moves it from 624 to 626.',
+    line: 644,
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610. POD-8710 documents the admin device list above it, moving it from 612 to 613. POD-9037 documents the cli sign-in kind above it, moving it from 621 to 622. The per-resolution readOnly option (POD-9044) moves it from 622 to 624. MembershipOperations.activeMemberIds (POD-9147) moves it from 624 to 626. The ownTransactions option (POD-9284) moves it to 638. MembershipOperations.activeMemberOfAccount (POD-9311) moves it from 638 to 644.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',
@@ -1287,7 +1287,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
   'packages/identity/src/types.ts#MembershipOperations.accountOfActiveMember': {
     kind: 'contained',
-    why: "One read of a membership by primary key with the identity package's own statement on the store's drizzle handle; it joins the carry's transaction and has no effect outside the database.",
+    why: "One read of a membership by primary key with the identity package's own statement on the store's drizzle handle; it joins the carry's transaction and has no effect outside the database. An assistant's check at a hand-over (POD-9295) reads it the same way; on hosted Podium that is one read of the platform's database, which publishes nothing either.",
   },
   'packages/identity/src/types.ts#DeviceSignInOperations.create': {
     kind: 'contained',
@@ -1726,6 +1726,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- pure resolvers and predicates a method hands back ------------------ */
+  'apps/server/src/store/issues.ts#IssueReachHooks.paused': {
+    kind: 'contained',
+    why: "an indexed read of the live assistant connections, and for each one found a job row (`recheckRepliesAfter`, bound in store.ts), both on the store's own connection inside the span. A rollback removes the rows; the wake-up of the job runners is registered with `afterCommit`.",
+  },
+  'apps/server/src/store/issues.ts#IssueReachHooks.leftParent': {
+    kind: 'contained',
+    why: 'the same read and job rows as `IssueReachHooks.paused`, for the task an issue leaves (POD-9292).',
+  },
+  'apps/server/src/store/sessions.ts#SessionsRepository.leavingTask': {
+    kind: 'contained',
+    why: 'the same read and job rows as `IssueReachHooks.paused`, for the task a session leaves (POD-9292).',
+  },
   'apps/server/src/store/issues.ts#IssuesRepository.resolveRepoIdForPath': {
     kind: 'contained',
     why: 'a pure repo-id resolver injected at construction',
@@ -1926,6 +1938,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/lock/service.ts#LockServiceDeps.sessionRunning': {
     kind: 'contained',
     why: 'the second in-process liveness read, added by POD-3807 so a WAITER is judged by whether it can take a grant rather than merely by existing. Same shape and same answer as `sessionAlive` above: it asks the live session registry a question and returns a boolean. It writes nothing and nothing outside the process can tell it was called.',
+  },
+  'apps/server/src/modules/assistant-connections/service.ts#AssistantConnectionDeps.now': {
+    kind: 'contained',
+    why: 'a clock read',
   },
   'apps/server/src/modules/issues/service/creation.ts#IssueCreationDeps.now': {
     kind: 'contained',

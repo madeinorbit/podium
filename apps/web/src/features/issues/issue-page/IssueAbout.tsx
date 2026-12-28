@@ -48,6 +48,8 @@ import { PropertyRow } from './property-chrome'
 /** What the rows read beside the task: member names and the collaborators. */
 export interface AboutContext {
   readonly nameOf?: MemberNamer
+  /** What the outside assistant that created the task is called, when one did (POD-9279). */
+  readonly assistantName?: string | undefined
   /** The collaborators' member ids, earliest first (POD-6290). */
   readonly collaborators?: readonly string[]
 }
@@ -78,7 +80,7 @@ export const ABOUT_ROWS: readonly AboutRowSpec[] = [
     testId: 'about-created-by',
     value: (issue, about) =>
       issue.createdBy
-        ? createdByPhrase(issue.createdBy, about.nameOf)
+        ? createdByPhrase(issue.createdBy, about.nameOf, about.assistantName)
         : phraseOr(ORIGIN_PHRASE, issue.intentOrigin),
     title: (issue) =>
       issue.createdBy

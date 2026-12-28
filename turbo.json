@@ -45,6 +45,8 @@
         "$TURBO_ROOT$/packages/harness/src/**",
         "$TURBO_ROOT$/packages/identity/package.json",
         "$TURBO_ROOT$/packages/identity/src/**",
+        "$TURBO_ROOT$/packages/identity-oauth/package.json",
+        "$TURBO_ROOT$/packages/identity-oauth/src/**",
         "$TURBO_ROOT$/packages/issue-client/package.json",
         "$TURBO_ROOT$/packages/issue-client/src/**",
         "$TURBO_ROOT$/packages/logger/package.json",
@@ -97,6 +99,8 @@
         "$TURBO_ROOT$/packages/harness/src/**",
         "$TURBO_ROOT$/packages/identity/package.json",
         "$TURBO_ROOT$/packages/identity/src/**",
+        "$TURBO_ROOT$/packages/identity-oauth/package.json",
+        "$TURBO_ROOT$/packages/identity-oauth/src/**",
         "$TURBO_ROOT$/packages/logger/package.json",
         "$TURBO_ROOT$/packages/logger/src/**",
         "$TURBO_ROOT$/packages/model/package.json",
@@ -287,7 +291,10 @@
     },
     "@podium/runtime#typecheck": {
       "dependsOn": ["^typecheck"],
-      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/packages/client-core/src/accounts/hosted-origins.json"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/packages/client-core/src/accounts/hosted-origins.json"
+      ],
       "outputs": []
     },
     "@podium/web#typecheck": {

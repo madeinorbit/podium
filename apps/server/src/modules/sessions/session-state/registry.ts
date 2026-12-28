@@ -95,6 +95,9 @@ export function sessionStatePrincipalFor(
   clientId?: string,
 ): SessionStatePrincipal {
   if (principal.kind === 'system') throw new Error('system principal has no per-user session state')
+  // An outside assistant never writes its member's marks, drafts or snoozes (POD-9275).
+  if (principal.kind === 'connection')
+    throw new Error('an assistant connection has no per-user session state')
   const userId = principal.kind === 'user' ? principal.user : principal.onBehalfOf
   return {
     workspaceId: principal.workspaceId,

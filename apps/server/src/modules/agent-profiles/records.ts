@@ -31,7 +31,7 @@ export interface AgentProfileRecordDeps {
 
 /** Who writes: the human, and the agent session when one is the caller. */
 function callerOf(principal: CommandPrincipal): AgentProfileCaller | undefined {
-  if (principal.kind === 'system') return undefined
+  if (principal.kind === 'system' || principal.kind === 'connection') return undefined
   return principal.kind === 'agent'
     ? { userId: principal.onBehalfOf, actorSessionId: principal.agentSessionId }
     : { userId: principal.user, actorSessionId: null }

@@ -55,8 +55,23 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { Capability, SessionId, UserRole, WorkspaceId } from '@podium/model'
-import { firstAdminMemberId, type UserId } from '@podium/model'
+import type {
+  AgentIdentityId,
+  AssistantConnectionId,
+  Capability,
+  IssueId,
+  RepoId,
+  SessionId,
+  UserRole,
+  WorkspaceId,
+} from '@podium/model'
+import {
+  asAgentIdentityId,
+  firstAdminMemberId,
+  parseSpawnedBy,
+  spawnedByTag,
+  type UserId,
+} from '@podium/model'
 import { TRPCError } from '@trpc/server'
 
 const log = createLogger('server:principal')
@@ -111,6 +126,12 @@ export interface UserCommandPrincipal extends WorkspaceBound {
    * every entry point whose support rule does not allow it (`support-access.ts`).
    */
   readonly support?: true
+  /**
+   * The member's own path, taken for them by this ASSISTANT CONNECTION (POD-9278). Made only by
+   * {@link memberVia}, never from a wire. The authority is the member's; the mark goes on what
+   * the act stores (a message, an ordered answer), so its delivery checks the connection again.
+   */
+  readonly via?: AssistantConnectionId
 }
 
 /**
@@ -144,7 +165,72 @@ export interface SystemCommandPrincipal extends WorkspaceBound {
   readonly job: string
 }
 
-export type CommandPrincipal = UserCommandPrincipal | AgentCommandPrincipal | SystemCommandPrincipal
+/**
+ * AN OUTSIDE ASSISTANT acting through its connection (POD-9275) for exactly one member.
+ *
+ * ADR 9's agent shape, keyed by the connection instead of a session: the actor is
+ * `connection:<id>`, `onBehalfOf` is the connection's member, and `capability` is the
+ * connection's OWN scope: role `worker`, `subtree` rooted at its home issue.
+ * `memberCapability` is the member's, read from their row for this call. A command must pass
+ * both (ADR 9 D5 A1). Neither is stored: `AssistantConnectionService.resolvePrincipal` makes
+ * this principal for one call, so a revoked connection or a disabled member is refused on the
+ * next one, in any process.
+ *
+ * IT IS REFUSED BY DEFAULT. A write admits a connection only when its registration says so
+ * (`FrontDoorCommand.servesConnections`), and the issue commands only through
+ * `guardConnectionCommand` (`modules/assistant-connections/guard.ts`), which bounds reads to
+ * the home issue's subtree too and knows no `--outside-scope`.
+ */
+export interface ConnectionCommandPrincipal extends WorkspaceBound {
+  readonly kind: 'connection'
+  readonly connectionId: AssistantConnectionId
+  readonly onBehalfOf: UserId
+  readonly capability: Capability
+  readonly memberCapability: Capability
+  readonly homeIssueId: IssueId
+  /** The repositories it may use, by id; `null`: every registered one. */
+  readonly repos: readonly RepoId[] | null
+  /** The profile its tasks start with; `null`: the member's default. */
+  readonly agentProfileId: string | null
+}
+
+export type CommandPrincipal =
+  | UserCommandPrincipal
+  | AgentCommandPrincipal
+  | ConnectionCommandPrincipal
+  | SystemCommandPrincipal
+
+/**
+ * The actor string of an assistant connection, `connection:<id>`: the spelling of its
+ * `spawnedBy` tag, so attribution and spawn provenance name it one way.
+ */
+export const connectionActor = (id: AssistantConnectionId): string =>
+  spawnedByTag({ kind: 'connection', id })
+
+/** The connection a stored actor string names; `undefined` for every other actor. */
+export function connectionOfActor(
+  actor: string | null | undefined,
+): AssistantConnectionId | undefined {
+  const ref = parseSpawnedBy(actor)
+  return ref?.kind === 'connection' ? ref.id : undefined
+}
+
+/**
+ * The member an assistant's connection acts for, on the member's own path (POD-9278): a reply is
+ * the person's message or answer. Decide the act with the connection's guard first
+ * (`guardConnectionReply`); this principal carries none of the connection's bounds.
+ */
+export const memberVia = (principal: ConnectionCommandPrincipal): UserCommandPrincipal => ({
+  kind: 'user',
+  workspaceId: principal.workspaceId,
+  user: principal.onBehalfOf,
+  capability: principal.memberCapability,
+  via: principal.connectionId,
+})
+
+/** ADR 9's `agentIdentity` of a connection: what an `ActorRef` of kind `agent` carries. */
+export const connectionAgentIdentity = (id: AssistantConnectionId): AgentIdentityId =>
+  asAgentIdentityId(connectionActor(id))
 
 /** Mint the live human principal from the authenticated account row. */
 export function userCommandPrincipal(
@@ -177,6 +263,7 @@ export function onBehalfOfUser(principal: CommandPrincipal): UserId | null {
     case 'user':
       return principal.user
     case 'agent':
+    case 'connection':
       return principal.onBehalfOf
     case 'system':
       // Representable "none", never defaulted to an operator or to a row's
@@ -192,7 +279,8 @@ export function onBehalfOfUser(principal: CommandPrincipal): UserId | null {
  */
 export interface CommandAttribution {
   /** The actor half. `session:<id>` for an agent, matching today's `spawnedBy`
-   *  vocabulary; `system:<job>` for a system job; the user id for a human. */
+   *  vocabulary; `connection:<id>` for an outside assistant; `system:<job>` for a
+   *  system job; the user id for a human. */
   readonly actor: string
   readonly onBehalfOf: UserId | null
 }
@@ -203,6 +291,8 @@ export function attributionOf(principal: CommandPrincipal): CommandAttribution {
       return { actor: principal.user, onBehalfOf: principal.user }
     case 'agent':
       return { actor: `session:${principal.agentSessionId}`, onBehalfOf: principal.onBehalfOf }
+    case 'connection':
+      return { actor: connectionActor(principal.connectionId), onBehalfOf: principal.onBehalfOf }
     case 'system':
       return { actor: `system:${principal.job}`, onBehalfOf: null }
   }
@@ -389,13 +479,21 @@ export function actsIn(principal: WorkspacePrincipal, workspaceId: WorkspaceId):
   // from, which names the workspace it was issued in (POD-7558). Both must be
   // this one: a principal of this workspace holding another's capability was
   // put together wrongly somewhere, and is refused like a foreign one.
-  return principal.capability === undefined || principal.capability.workspaceId === workspaceId
+  if (principal.capability !== undefined && principal.capability.workspaceId !== workspaceId) {
+    return false
+  }
+  return (
+    principal.memberCapability === undefined ||
+    principal.memberCapability.workspaceId === workspaceId
+  )
 }
 
 /** What {@link actsIn} reads of a principal. */
 export interface WorkspacePrincipal {
   readonly workspaceId: WorkspaceId
   readonly capability?: Pick<Capability, 'workspaceId'>
+  /** An assistant connection's second capability, its member's. */
+  readonly memberCapability?: Pick<Capability, 'workspaceId'>
 }
 
 /**

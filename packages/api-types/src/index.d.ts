@@ -1,6 +1,6 @@
 // Generated from apps/server/src/router.ts. Run bun run api:types. Do not edit.
 import * as _podium_model from '@podium/model';
-import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, CloudMachineSize, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent } from '@podium/model';
+import { MachineId, IssueId, UserId, SessionId, UserRole, ArtifactId, IssueProjection, AgentKind, CredentialId, UpdateChannel, MachinePresenceSource, CloudMachineSize, EffectRecordWire, AgentPhase, TranscriptItem, IssueJoinVia, UsageBucketWire, HarnessAgent, AssistantConnectionId, RepoId } from '@podium/model';
 import { z } from 'zod';
 import * as TRPC from '@trpc/server';
 import * as Protocol from '@podium/protocol';
@@ -718,6 +718,31 @@ type MachineApplyOutcome = {
     platform: string;
 };
 
+/**
+ * UNTIL WHEN AN ASSISTANT STAYS SIGNED IN (POD-9279).
+ *
+ * A connection is live until its person revokes it, but the assistant can only use it while the
+ * platform's sign-in server renews its tokens. Those tokens are the platform's rows. They end
+ * after a month without use, and the platform withdraws them when one is used twice. Settings
+ * must not show such a connection as working, so it asks the platform each time and keeps
+ * nothing: a stored copy would be wrong exactly when it matters.
+ */
+
+type SignInState = 
+/** Works until then; every use moves the time. */
+{
+    readonly state: 'active';
+    readonly until: string;
+}
+/** Its person must connect the assistant again. */
+ | {
+    readonly state: 'ended';
+}
+/** No platform here answers for sign-ins. */
+ | {
+    readonly state: 'unknown';
+};
+
 type OperationActionResult = Record<string, unknown>;
 
 /**
@@ -1384,6 +1409,35 @@ type UpdateStartability = {
     startable: false;
     reason: string;
 };
+
+/**
+ * One connection as Settings shows it. The home issue is an id: the page reads the issue from
+ * its own records, so its title and state are not copied here.
+ */
+interface AssistantConnectionView {
+    readonly id: AssistantConnectionId;
+    readonly clientId: string;
+    readonly clientName: string;
+    readonly homeIssueId: IssueId;
+    readonly repos: readonly RepoId[] | null;
+    readonly agentProfileId: string | null;
+    readonly createdAt: string;
+    readonly lastUsedAt: string | null;
+}
+/** A connection in the list: what is stored, and whether its sign-in still works. */
+interface AssistantConnectionListed extends AssistantConnectionView {
+    readonly signIn: SignInState;
+}
+/** What an assistant is called, for a task it created. */
+interface AssistantName {
+    readonly id: AssistantConnectionId;
+    readonly name: string;
+}
+/** A repository the allowlist may name: one entry however many machines have it. */
+interface AssistantRepoChoice {
+    readonly id: RepoId;
+    readonly name: string;
+}
 
 type Input_automations_create = {
     agentKind: "antigravity" | "claude-code" | "codex" | "cursor" | "grok" | "opencode" | "pi" | "shell";
@@ -2134,6 +2188,10 @@ type Output_agentProfiles_show = {
     updatedAt: string;
 } & {
     machineName: null | string;
+};
+type Output_assistantConnections_list = {
+    connections: AssistantConnectionListed[];
+    repos: AssistantRepoChoice[];
 };
 type Output_auth_status = {
     canManageInstance: boolean;
@@ -6593,6 +6651,41 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ref: string;
             };
             output: Output_agentProfiles_show;
+            meta: unknown;
+        }>;
+    };
+    "assistantConnections": {
+        "list": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Output_assistantConnections_list;
+            meta: unknown;
+        }>;
+        "names": TRPC.TRPCQueryProcedure<{
+            input: {
+                ids: string[];
+            };
+            output: Array<AssistantName>;
+            meta: unknown;
+        }>;
+        "revoke": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+            };
+            output: {
+                id: _podium_model.AssistantConnectionId;
+                revokedAt: null | string;
+            };
+            meta: unknown;
+        }>;
+        "update": TRPC.TRPCMutationProcedure<{
+            input: {
+                agentProfile?: null | string | undefined;
+                id: string;
+                repos?: null | string[] | undefined;
+            };
+            output: AssistantConnectionView;
             meta: unknown;
         }>;
     };

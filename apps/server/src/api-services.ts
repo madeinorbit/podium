@@ -70,6 +70,12 @@ import {
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
+import {
+  connectionReplyCheck,
+  replyMessageDecision,
+} from './modules/assistant-connections/reply-check'
+import { AssistantConnectionService } from './modules/assistant-connections/service'
+import type { SignInStatesOf } from './modules/assistant-connections/sign-ins'
 import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
@@ -114,7 +120,11 @@ import { storedByteUploads } from './modules/files/stored-bytes'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
-import { answerMachineOf, orderAnswerCommand } from './modules/interactions/answer-command'
+import {
+  answerMachineOf,
+  bindReplyCheck,
+  orderAnswerCommand,
+} from './modules/interactions/answer-command'
 import { InteractionService } from './modules/interactions/service'
 import { storedSessionDeps } from './modules/interactions/stored-session'
 import { IssueSessionRows } from './modules/issue-session-rows'
@@ -402,6 +412,8 @@ export interface ApiServiceMembers {
   readonly layout: LayoutService
   readonly notices: NoticeService
   readonly agentProfiles: AgentProfileService
+  /** The outside assistants members connected, and the principal each acts as (POD-9275): rows. */
+  readonly assistantConnections: AssistantConnectionService
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
@@ -560,6 +572,8 @@ export interface ApiServiceParts {
   readonly memberCredentials?: MemberCredentials
   /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
   readonly workspaceLimits?: WorkspaceLimitsOf
+  /** Until when connected assistants stay signed in (POD-9279); absent: nobody can say. */
+  readonly assistantSignIns?: SignInStatesOf
   /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
   readonly cloud?: Pick<CloudRuntimeProvider, 'configured'>
   /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
@@ -864,6 +878,12 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       await machines.resolveMachineForAgent(machineId ?? undefined, cwd, agentKind as AgentKind)
     },
     roleOf: async (userId) => await store.users.roleOf(userId),
+  })
+  const assistantConnections = new AssistantConnectionService({
+    store,
+    writer: writes.system('issues.server'),
+    now,
+    ...(parts.assistantSignIns ? { signIns: parts.assistantSignIns } : {}),
   })
   // The transcript lake's reads, rows and parts, in every process (POD-8163); its mirror is the
   // machine process's.
@@ -1260,7 +1280,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       },
     }
   }
+  // A reply an outside assistant sent, asked again wherever it is delivered (POD-9278).
+  const replyCheck = connectionReplyCheck({ connections: assistantConnections, issues, store })
+  bindReplyCheck(store, replyCheck)
   const mailPolicy = principalMailPolicy({
+    connectionAtApply: async (message) => await replyMessageDecision(replyCheck, message),
     principalForCapability,
     principalForMessage: async (message) => {
       // A system row is re-checked by the delivery job itself (POD-7483 review F8).
@@ -2237,6 +2261,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     layout,
     notices,
     agentProfiles,
+    assistantConnections,
     personMemory,
     cloudMachines,
     memoryPrompt,

@@ -82,17 +82,32 @@ const MAX_INVITATION_DAYS = 30
 export function localMembershipReader(
   database: IdentityDatabase,
   workspaceId: string,
-): Pick<MembershipOperations, 'firstTwoActiveMembers'> {
+): Pick<
+  MembershipOperations,
+  'firstTwoActiveMembers' | 'accountOfActiveMember' | 'activeMemberOfAccount'
+> {
   const tables = database.dialect === 'pg' ? pgIdentityTables : sqliteIdentityTables
   registerHandle(database.db, tables, database.dialect)
   return {
     firstTwoActiveMembers: () => firstTwoActiveMembers(database.db).run({ workspaceId }),
+    accountOfActiveMember: async (memberId) =>
+      activeAccountOf((await membershipOf(database.db).run({ workspaceId, memberId }))[0]),
+    activeMemberOfAccount: async (accountId) =>
+      activeMemberOf(
+        (await liveMembershipOfAccount(database.db).run({ workspaceId, accountId }))[0],
+      ),
   }
 }
 
 const refuse = (code: MembershipRefused['code']): never => {
   throw new MembershipRefused(code)
 }
+
+const activeAccountOf = (row: MembershipRow | undefined): string | undefined =>
+  row?.status === 'active' ? (row.accountId ?? undefined) : undefined
+
+const activeMemberOf = (row: MembershipRow | undefined): string | undefined =>
+  row?.status === 'active' ? row.memberId : undefined
 
 /** An unclaimed invitation or move may bind an account; a used identity keeps its history. */
 const unclaimed = (row: MembershipRow): boolean =>
@@ -813,9 +828,13 @@ export function membershipOperations(
     },
 
     async accountOfActiveMember(memberId) {
-      // One read by primary key. The sign-in carry-over (POD-6751) is its only caller.
-      const row = await membership(memberId)
-      return row?.status === 'active' ? (row.accountId ?? undefined) : undefined
+      return activeAccountOf(await membership(memberId))
+    },
+
+    async activeMemberOfAccount(accountId) {
+      return activeMemberOf(
+        (await liveMembershipOfAccount(db()).run({ workspaceId, accountId }))[0],
+      )
     },
   }
 }

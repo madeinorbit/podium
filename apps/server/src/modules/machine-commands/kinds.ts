@@ -73,8 +73,9 @@ export interface ServerCommandKind<Body = unknown> {
   readonly neverRefusedForBacklog?: boolean
   /**
    * Optional work at hand-over, such as building the body from current data. Returns the body
-   * to send. A {@link PrepareRefusal} ends the command `failed` with its own reason; any other
-   * throw ends it `failed` with `prepare-failed`.
+   * to send. A {@link PrepareRefusal} ends the command `failed` with its own reason, a
+   * {@link PrepareLater} leaves it waiting; any other throw ends it `failed` with
+   * `prepare-failed`.
    */
   readonly prepare?: (command: MachineCommandView, store: SessionStore) => Promise<unknown>
   /**
@@ -111,6 +112,19 @@ export class PrepareRefusal extends Error {
   constructor(readonly reason: string) {
     super(reason)
     this.name = 'PrepareRefusal'
+  }
+}
+
+/**
+ * A `prepare` that cannot tell now whether the command may go (POD-9295: the memberships could
+ * not be read). The command keeps waiting, with everything numbered after it for that machine,
+ * and the hand-over is tried again in a moment. Only for a fault that passes by itself: the
+ * machine gets no new command meanwhile.
+ */
+export class PrepareLater extends Error {
+  constructor(options?: ErrorOptions) {
+    super('the command cannot be handed over now', options)
+    this.name = 'PrepareLater'
   }
 }
 

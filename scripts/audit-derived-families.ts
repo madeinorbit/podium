@@ -84,6 +84,7 @@ export const GOVERNED: readonly { table: string; module: string }[] = [
   { table: 'TELEMETRY_COMMANDS_TRPC', module: 'instance' },
   { table: 'VAULT_COMMANDS_TRPC', module: 'vault' },
   { table: 'CREDENTIAL_COMMANDS_TRPC', module: 'credentials' },
+  { table: 'ASSISTANT_CONNECTION_COMMANDS_TRPC', module: 'assistant-connections' },
 ]
 
 const read = (rel: string): string => readFileSync(join(ROOT, rel), 'utf8')

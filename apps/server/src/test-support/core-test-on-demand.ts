@@ -5,6 +5,7 @@
 
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import type { WorkspaceHostCounts } from '../workspace-host'
+import type { CoreAssistantOp } from './core-test-assistants'
 
 /** The workspaces a Core provisions and loads on demand, from its environment; none: unset. */
 export const ON_DEMAND_WORKSPACES_ENV = 'PODIUM_CORE_TEST_WORKSPACES'
@@ -51,6 +52,7 @@ export function onDemandWorkspaces(env: NodeJS.ProcessEnv): readonly WorkspaceId
 }
 
 export type CoreWorkspaceOp =
+  | CoreAssistantOp
   /** A sign-in due for renewal, through the real identity operations. */
   | { op: 'renewalSignIn'; workspaceId: string; accountId: string }
   /** Data-level login events observed by the test listener in this process. */

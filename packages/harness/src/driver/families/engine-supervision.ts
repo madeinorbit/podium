@@ -43,9 +43,10 @@ export interface EngineAttachment {
   /**
    * The host's WELCOME: resolves when the host accepts the attach. `lease`
    * false means a stale supervisor still drives this engine — the new
-   * generation must refuse loudly, never read along silently.
+   * generation must refuse loudly, never read along silently. `seqHigh` is
+   * where the engine's output stood at the attach.
    */
-  readonly ready: Promise<{ lease: boolean; childPid?: number }>
+  readonly ready: Promise<{ lease: boolean; childPid?: number; seqHigh?: bigint }>
   readonly connection: {
     /** Merged stdout/stderr ring. Returns an unsubscribe. */
     onData(cb: (seq: bigint, data: Buffer) => void): () => void

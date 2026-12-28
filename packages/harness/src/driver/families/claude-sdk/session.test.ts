@@ -9,7 +9,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentRuntimeState, ResumeRef, SessionId, TranscriptItem } from '@podium/model'
@@ -85,6 +85,9 @@ function transcript(reads: Array<{ resumeValue: string; limit: number }>) {
     archiveTranscript: async () => ({
       path: join(tmpdir(), `claude-sdk-test-${randomUUID()}.jsonl`),
     }),
+    expectedPath: (): string => {
+      throw new Error('no expected path in this world')
+    },
     readFileBytes: async () => new Uint8Array(),
   }
 }
@@ -570,6 +573,172 @@ describe('Claude SDK daemon host adapter', () => {
         })
       } finally {
         runtime.dispose()
+      }
+    })
+
+    /** A restarted daemon's session whose file is not there: Claude deletes one after 30 days. */
+    async function adoptedWithoutFile(
+      engine: ClaudeEngineHost = fakeEngine(),
+      stream?: ClaudeEngineJournalEntry['stream'],
+    ) {
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      const sent: DaemonMessage[] = []
+      let file: string | undefined
+      const archiveTranscript = vi.fn(async () => {
+        if (!file) throw new Error('Claude transcript not found')
+        return { path: file }
+      })
+      const runtime = sessionWorld(
+        sent,
+        [],
+        {
+          ...engine,
+          bindings: {
+            recorded: () => ({
+              sessionId: SESSION_ID,
+              claudeSessionId: RESUME.value,
+              workdir: '/project',
+              process: { key: 'podium-cl-claude-adapter-session' },
+              bindingVersion: 1,
+              ...(stream ? { stream } : {}),
+            }),
+            bound: vi.fn(),
+            released: vi.fn(),
+          },
+        },
+        { transcript: { ...transcript([]), archiveTranscript } },
+      )
+      const handle = (await runtime.adoptFromJournal(SESSION_ID))!
+      return {
+        sent,
+        runtime,
+        handle,
+        archiveTranscript,
+        writeFile: (...texts: string[]) => {
+          file = join(mkdtempSync(join(tmpdir(), 'claude-sdk-late-file-')), 'session.jsonl')
+          const records = texts.map((text, at) => ({
+            type: 'assistant',
+            uuid: `late-record-${at}`,
+            sessionId: RESUME.value,
+            timestamp: `2026-08-27T00:01:0${at}.000Z`,
+            message: { id: `m${at}`, role: 'assistant', content: [{ type: 'text', text }] },
+          }))
+          writeFileSync(file, records.map((record) => `${JSON.stringify(record)}\n`).join(''))
+        },
+      }
+    }
+
+    it('stops looking for a missing session file while the session is idle (POD-9290)', async () => {
+      // Every look lists and stats all of Claude's project folders. 25 idle chats that looked
+      // four times a second for ever took half of the daemon's main thread.
+      const w = await adoptedWithoutFile()
+      try {
+        await vi.advanceTimersByTimeAsync(60_000)
+        const looks = w.archiveTranscript.mock.calls.length
+        expect(looks).toBeGreaterThan(0)
+        expect(looks).toBeLessThanOrEqual(5)
+        await vi.advanceTimersByTimeAsync(60 * 60_000)
+        expect(w.archiveTranscript).toHaveBeenCalledTimes(looks)
+      } finally {
+        w.runtime.dispose()
+        vi.useRealTimers()
+      }
+    })
+
+    it('looks again when a turn starts, and as long as it runs', async () => {
+      const engine = fakeEngine(() => ({
+        done: new Promise(() => {}),
+        accepted: Promise.resolve(),
+        interrupt: vi.fn(),
+        requestInterrupt: vi.fn(async () => ({ outcome: 'accepted' as const })),
+        answerPermission: vi.fn(),
+        dispose: vi.fn(),
+      }))
+      const w = await adoptedWithoutFile(engine)
+      try {
+        await vi.advanceTimersByTimeAsync(60_000)
+        const idle = w.archiveTranscript.mock.calls.length
+        await w.handle.send({ id: 't1', text: 'go' }, { origin: 'human', delivery: 'when-ready' })
+        await vi.advanceTimersByTimeAsync(0)
+        expect(w.archiveTranscript.mock.calls.length).toBeGreaterThan(idle)
+        // The delivery receipt reads the file as well, for a few minutes at most.
+        await vi.advanceTimersByTimeAsync(10 * 60_000)
+        const settled = w.archiveTranscript.mock.calls.length
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        const later = w.archiveTranscript.mock.calls.length
+        expect(later).toBeGreaterThan(settled)
+        expect(later - settled).toBeLessThan(15)
+        // Late, and with records already in it when it is found: they were written since the look
+        // that found nothing, so they are this turn's, and none of them is skipped.
+        w.writeFile('the prompt', 'the reply')
+        await vi.advanceTimersByTimeAsync(40_000)
+        await vi.waitFor(
+          () =>
+            expect(finishedItems(w.sent, SESSION_ID).map((item) => item.text)).toEqual([
+              'the prompt',
+              'the reply',
+            ]),
+          { timeout: 5_000 },
+        )
+        const found = w.archiveTranscript.mock.calls.length
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(w.archiveTranscript).toHaveBeenCalledTimes(found)
+      } finally {
+        w.runtime.dispose()
+        vi.useRealTimers()
+      }
+    })
+
+    it('keeps looking during a turn that outlived the previous daemon', async () => {
+      const begin = vi.fn()
+      const engine: ClaudeEngineHost = {
+        ...fakeEngine(),
+        rejoinTurn: async () => ({
+          done: new Promise(() => {}),
+          accepted: Promise.resolve(),
+          interrupt: vi.fn(),
+          requestInterrupt: vi.fn(async () => ({ outcome: 'accepted' as const })),
+          answerPermission: vi.fn(),
+          dispose: vi.fn(),
+          begin,
+        }),
+      }
+      const w = await adoptedWithoutFile(engine, {
+        seq: 5,
+        turnEpoch: 1,
+        observerGeneration: 1,
+        bindingVersion: 1,
+        openTurn: { line: '00000000-0000-4000-8000-0000000000cc' },
+      })
+      try {
+        await vi.waitFor(() => expect(begin).toHaveBeenCalled())
+        // Long after an idle chat has stopped looking.
+        await vi.advanceTimersByTimeAsync(5 * 60_000)
+        w.writeFile('written after the restart')
+        await vi.advanceTimersByTimeAsync(40_000)
+        await vi.waitFor(
+          () =>
+            expect(finishedItems(w.sent, SESSION_ID).map((item) => item.text)).toEqual([
+              'written after the restart',
+            ]),
+          { timeout: 5_000 },
+        )
+      } finally {
+        w.runtime.dispose()
+        vi.useRealTimers()
+      }
+    })
+
+    it('stops looking when the session ends', async () => {
+      const w = await adoptedWithoutFile()
+      try {
+        await w.handle.stop()
+        const looks = w.archiveTranscript.mock.calls.length
+        await vi.advanceTimersByTimeAsync(60_000)
+        expect(w.archiveTranscript).toHaveBeenCalledTimes(looks)
+      } finally {
+        w.runtime.dispose()
+        vi.useRealTimers()
       }
     })
 

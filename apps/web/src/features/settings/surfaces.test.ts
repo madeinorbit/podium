@@ -16,10 +16,10 @@ import {
 const pages = SETTINGS_PAGES.map((page) => page.key)
 
 describe('settings page classification', () => {
-  it('declares all fourteen pages in the Personal and Workspace groups', () => {
+  it('declares all fifteen pages in the Personal and Workspace groups', () => {
     expect(SETTINGS_CLASSIFICATION.length).toBeGreaterThanOrEqual(39)
     expect(SETTINGS_SURFACES).toEqual(['personal', 'workspace'])
-    expect(pages).toHaveLength(14)
+    expect(pages).toHaveLength(15)
     expect(Object.keys(TAB_SURFACE)).toEqual(pages)
     for (const page of SETTINGS_PAGES) expect(TAB_SURFACE[page.key]).toBe(page.group)
   })
@@ -88,9 +88,9 @@ describe('page visibility comes from the admin viewer', () => {
     surface,
     tabs: tabsOnSurface(surface).map((key) => ({ key, label: key })),
   }))
-  const rail = (sections: readonly string[]) =>
+  const rail = (sections: readonly string[], server: { assistantAddress?: string } = {}) =>
     Object.fromEntries(
-      visibleSettingsGroups(groups, sections).map((group) => [
+      visibleSettingsGroups(groups, sections, server).map((group) => [
         group.surface,
         group.tabs.map((page) => page.key),
       ]),
@@ -109,6 +109,19 @@ describe('page visibility comes from the admin viewer', () => {
         'labs',
       ],
     })
+  })
+  it('offers Connections only where the server has an address for assistants', () => {
+    const server = { assistantAddress: 'https://api.example/assistant/mcp' }
+    expect(rail([], server).personal).toEqual([
+      'agents',
+      'credentials',
+      'connections',
+      'memory',
+      'notifications',
+      'appearance',
+      'account',
+    ])
+    expect(rail([]).personal).not.toContain('connections')
   })
   it('keeps the four shared workspace pages for members', () => {
     expect(rail([])).toEqual({

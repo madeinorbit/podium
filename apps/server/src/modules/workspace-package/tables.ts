@@ -46,6 +46,7 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
   applied_mutations: ROWS,
   approval_requests: ROWS,
   artifact_uploads: ROWS,
+  assistant_connections: ROWS,
   automation_runs: ROWS,
   automations: ROWS,
   blob_deletions: ROWS,

@@ -528,13 +528,23 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
   // accounts, password sign-in, device sign-ins, one-time codes and the
   // capability list, one implementation for the self-hosted server (SQLite)
   // and the cloud (Postgres). NODE-ONLY: it hashes and signs with node:crypto
-  // and holds a database handle. It reaches the model leaf and nothing else,
+  // and holds a database handle. It reaches the model leaf and the OAuth plugins,
   // and never an app, so podium-cloud can depend on it.
   'packages/identity': {
     layer: 2,
     platform: 'node-only',
     features: ['identity'],
-    deps: ['packages/model'],
+    deps: ['packages/model', 'packages/identity-oauth'],
+  },
+  // The sign-in library's OAuth provider plugins (POD-9284), apart from packages/identity
+  // only so that zod 4 never sits beside its drizzle-orm. Everyone else takes them from
+  // `@podium/identity/library`.
+  'packages/identity-oauth': {
+    layer: 1,
+    platform: 'node-only',
+    features: ['identity-oauth'],
+    deps: [],
+    consumers: ['packages/identity'],
   },
   // The blob store (POD-6963 design 2.1): one byte interface for user files
   // (artifacts, uploads, the transcript lake) with a local-disk adapter, an

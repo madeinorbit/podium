@@ -53,8 +53,8 @@ import type { ApiServices } from '../../api-services'
 import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
 import type { SessionStore } from '../../store'
 import type { EffectRow, EffectsRepository } from '../../store/effects'
-import type { UploadBytes } from '../files/stored-bytes'
 import { isSupportPrincipal, supportMayRunMachineCommand } from '../../support-access'
+import type { UploadBytes } from '../files/stored-bytes'
 import {
   abandonMachineCommand,
   cancelMachineCommand,
@@ -432,8 +432,12 @@ async function abandonCommandRecord(
 export function registerEffectCommands(registry: SyncWriteRegistry, deps: EffectCommandDeps): void {
   registry.register({
     contract: effectsCreateContract,
+    // An outside assistant asks for work on its own tasks (POD-9275): only the kinds below,
+    // whose target check runs the connection's guard. Every other kind refuses it.
+    servesConnections: true,
     target: async (input: EffectsCreateInput, ctx) => {
       const kind = deps.effectKinds.get(input.kind)
+      if (ctx.principal.kind === 'connection' && kind?.servesConnections !== true) return undefined
       if (kind === undefined) {
         // A machine command a person may ask for (POD-8015); any other kind refuses alike.
         const request = statusOf(deps, input.kind)?.request

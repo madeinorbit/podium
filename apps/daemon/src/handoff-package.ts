@@ -339,6 +339,21 @@ export async function transcriptForExport(input: {
   })
 }
 
+/** Where the harness puts this session's transcript by its folder, whether it is there or not. */
+export function transcriptExpectedAt(input: {
+  agentKind: string
+  cwd: string
+  resumeValue: string
+  home: string
+}): string {
+  return handoffTranscriptFor(input.agentKind).transcriptPlacement({
+    cwd: input.cwd,
+    homeDir: input.home,
+    resumeValue: input.resumeValue,
+    filename: `${input.resumeValue}.jsonl`,
+  })
+}
+
 /** Bundle bases are verified on the TARGET (bundle verify needs its prerequisites
  *  present there), but `git bundle create ^<sha>` also needs each base to exist on
  *  the SOURCE — e.g. the target's freshly-fetched origin/main may be unknown here.

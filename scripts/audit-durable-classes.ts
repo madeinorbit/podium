@@ -251,6 +251,7 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'user_preferences', kind: 'drizzle-table', row: 'preferences-personal-keys' },
   { store: 'accounts', kind: 'drizzle-table', row: 'managed-credentials' },
   { store: 'agent_profiles', kind: 'drizzle-table', row: 'agent-profiles' },
+  { store: 'assistant_connections', kind: 'drizzle-table', row: 'delegation-record' },
   {
     store: '<stateDir>/config.json',
     kind: 'filesystem',
@@ -1063,6 +1064,11 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
       file: 'apps/server/scripts/workspace-package.ts',
       reason:
         'Development-only CLI that exports or imports a workspace package and writes its optional data key file; a local tooling artifact, not a live product store.',
+    },
+    {
+      file: 'apps/web/harness/connections-settings-shots.ts',
+      reason:
+        'Writes screenshots of the Settings page for connected assistants from the stubbed web harness into the folder its caller names. It is review evidence, never product data.',
     },
     {
       file: 'apps/web/harness/dock-shell-shots.ts',

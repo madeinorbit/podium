@@ -11,6 +11,7 @@ import type { MemberWrite } from '@podium/identity'
 import {
   type AccountId,
   asAccountId,
+  asAssistantConnectionId,
   asCredentialId,
   asIssueId,
   asMachineId,
@@ -55,6 +56,10 @@ export function idsFor(p = '') {
     issue: `${p}iss-1`,
     profile: `${p}profile-1`,
     profileName: `${p}profile`,
+    /** An assistant connection, its client and its home issue (POD-9275). */
+    connection: asAssistantConnectionId(`${p}connection-1`),
+    client: `${p}client-1`,
+    home: asIssueId(`${p}home-issue-1`),
     account: (name: string) => `${p}account-${name}`,
     email: (name: string) => `${p}${name}@example.test`,
     signIn: (label: string) => `${p}old-${label}`,
@@ -110,6 +115,7 @@ export const TABLES = [
   'carried_sign_ins',
   'settings_audit_events',
   'agent_profiles',
+  'assistant_connections',
 ] as const
 
 /** Each table's rows of one workspace, in one order on either engine (by their text). */
@@ -409,6 +415,18 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
     now: at,
   })
   await insertIssue(store, tag, ids.profile, ids)
+  await store.assistantConnections.insert({
+    id: ids.connection,
+    memberId: alice,
+    clientId: ids.client,
+    clientName: `${tag} assistant`,
+    homeIssueId: ids.home,
+    repos: null,
+    agentProfileId: null,
+    createdAt: at,
+    lastUsedAt: null,
+    revokedAt: null,
+  })
 }
 
 export const repoIdOf = (ids: Ids = SHARED) =>

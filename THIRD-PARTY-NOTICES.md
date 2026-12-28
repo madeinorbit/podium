@@ -13,8 +13,8 @@ package and are omitted.
 
 | License | Packages |
 | --- | --- |
-| MIT | 464 |
-| Apache-2.0 | 31 |
+| MIT | 470 |
+| Apache-2.0 | 33 |
 | ISC | 26 |
 | BSD-3-Clause | 8 |
 | BSD-2-Clause | 6 |
@@ -354,6 +354,12 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2019 Material-UI SAS
 
+### @better-auth/cimd@1.7.16
+
+- License: MIT
+- Copyright (c) 2024 - present, Bereket Engida
+- https://www.better-auth.com/docs/plugins/cimd
+
 ### @better-auth/core@1.7.16
 
 - License: MIT
@@ -372,6 +378,12 @@ package and are omitted.
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/kysely
 
+### @better-auth/mcp@1.7.16
+
+- License: MIT
+- Copyright (c) 2024 - present, Bereket Engida
+- https://www.better-auth.com/docs/plugins/mcp
+
 ### @better-auth/memory-adapter@1.7.16
 
 - License: MIT
@@ -383,6 +395,12 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2024 - present, Bereket Engida
 - https://www.better-auth.com/docs/adapters/mongodb
+
+### @better-auth/oauth-provider@1.7.16
+
+- License: MIT
+- Copyright (c) 2024 - present, Bereket Engida
+- https://www.better-auth.com/docs/plugins/oauth-provider
 
 ### @better-auth/prisma-adapter@1.7.16
 
@@ -694,10 +712,26 @@ package and are omitted.
 - Copyright (C) 2024 by Marijn Haverbeke <marijn@haverbeke.berlin>
 - https://github.com/marijnh/find-cluster-break#readme
 
+### @modelcontextprotocol/core@2.4.0
+
+- License: Apache-2.0
+- copyright notice that is included in or attached to the work
+- copyright license to reproduce, prepare Derivative Works of,
+- Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
+- https://modelcontextprotocol.io
+
 ### @modelcontextprotocol/sdk@1.32.2
 
 - License: MIT
 - Copyright (c) 2024 Anthropic, PBC
+- https://modelcontextprotocol.io
+
+### @modelcontextprotocol/server@2.4.0
+
+- License: Apache-2.0
+- copyright notice that is included in or attached to the work
+- copyright license to reproduce, prepare Derivative Works of,
+- Copyright (c) 2024-2025 Model Context Protocol a Series of LF Projects, LLC.
 - https://modelcontextprotocol.io
 
 ### @noble/ciphers@1.3.0
@@ -3166,6 +3200,24 @@ package and are omitted.
 - Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (https://sindresorhus.com)
 
 ### zod@3.25.76
+
+- License: MIT
+- Copyright (c) 2025 Colin McDonnell
+- https://zod.dev
+
+### zod@4.6.7
+
+- License: MIT
+- Copyright (c) 2025 Colin McDonnell
+- https://zod.dev
+
+### zod@4.6.7
+
+- License: MIT
+- Copyright (c) 2025 Colin McDonnell
+- https://zod.dev
+
+### zod@4.6.7
 
 - License: MIT
 - Copyright (c) 2025 Colin McDonnell

@@ -19,7 +19,11 @@
  * - NOT A PERSON'S REQUEST: no `status`, no effect record; nothing of the body is published. The
  *   answer can hold a person's text (it is also on the question row, its home), so the body is
  *   emptied when the command ends (`scrubOnEnd`).
- * - `recheck: false`: the claim was authorised when it was made.
+ * - `recheck: false`: the claim was authorised when it was made. The one exception is an answer an
+ *   outside ASSISTANT gave (POD-9278, `connection` in the stored body): it can wait long for an
+ *   offline machine, and its person may revoke the assistant meanwhile, so `prepare` asks its
+ *   connection's check again at the hand-over ({@link bindReplyCheck}). While the memberships
+ *   cannot be read, the answer keeps waiting. The machine never sees the field.
  *
  * WHAT FOLLOWS THE END ({@link settleAnswer}), in the transaction that ended the command, as plain
  * rows of `pending_interactions` (and the session's answer event), whichever process ended it:
@@ -31,6 +35,8 @@
  * | ------------------------------------------------ | ---------------------------------------- |
  * | succeeded                                        | delivered: `structured`, or `menu`       |
  * | failed `delivery-failed`, `not-yet-supported`    | reopened, unless the session is past it  |
+ * | failed at the hand-over: `sender:...` (an        | reopened, unless the session is past it  |
+ * | assistant refused), `prepare-failed`             |                                          |
  * | failed `already-answered`                        | superseded                               |
  * | failed `expired`                                 | expired                                  |
  * | failed `unknown-interaction`, `partial-delivery` | answered, `unverified`                   |
@@ -44,7 +50,7 @@
  * The handler never throws for any of these and never writes a session row.
  */
 import { createLogger } from '@podium/logger'
-import { asSessionId, type MachineId, type SessionId } from '@podium/model'
+import { AssistantConnectionId, asSessionId, type MachineId, type SessionId } from '@podium/model'
 import type {
   InteractionAnswer,
   InteractionAnsweredBy,
@@ -53,6 +59,8 @@ import type {
 import { SessionAnswerCommandBody, SessionAnswerCommandResult } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import type { InteractionRow } from '../../store/interactions'
+import { MembershipUnavailable } from '../../store/users'
+import type { ConnectionReplyCheck } from '../assistant-connections/reply-check'
 import { localRefreshOf } from '../local-refresh'
 import {
   type CommandEndedContext,
@@ -61,6 +69,8 @@ import {
   getMachineCommand,
   type MachineCommandView,
   onCommandEnded,
+  PrepareLater,
+  PrepareRefusal,
 } from '../machine-commands'
 import type { InboxPrincipalReference } from '../sessions/inbox'
 import { sessionPartition } from '../sessions/run-command'
@@ -79,18 +89,54 @@ export const answerCommandId = (rowId: string): string => `answer:${rowId}`
 /** The driver refusals that prove the answer did not land and the ask is still open. */
 const KEEPS_ASK_OPEN: ReadonlySet<string> = new Set(['delivery-failed', 'not-yet-supported'])
 
+/** The reason of an answer its sender may no longer give: this prefix, then the check's words. */
+const SENDER_REFUSED = 'sender:'
+
+/** The hand-over ended the command itself: its machine never had it, so nothing was applied. */
+const neverHandedOver = (command: MachineCommandView, reason: string): boolean =>
+  !command.handedOver && (reason === 'prepare-failed' || reason.startsWith(SENDER_REFUSED))
+
 /** The driver refusals that leave the row answered and its delivery unproven. */
 const UNPROVEN: ReadonlySet<string> = new Set(['unknown-interaction', 'partial-delivery'])
+
+/** The body as the server stores it: the machine's, and who sent it when an assistant did. */
+const StoredAnswerBody = SessionAnswerCommandBody.extend({
+  connection: AssistantConnectionId.optional(),
+})
+type StoredAnswerBody = SessionAnswerCommandBody & { connection?: AssistantConnectionId }
+
+const replyChecks = new WeakMap<SessionStore, ConnectionReplyCheck>()
+
+/** The check of an assistant's ordered answer, for `store`'s hand-overs in this process. */
+export function bindReplyCheck(store: SessionStore, check: ConnectionReplyCheck): void {
+  replyChecks.set(store, check)
+}
 
 // STATUS (docs/agents/command-status.md): the question row is this command's natural status
 // record. The claim writes it `ordered` (pending) and every end rewrites it, so the kind declares
 // no `status` and writes no effect record; a client app shows "Answer sent, waiting for
 // <machine>" from the `ordered` row and the machine's online reading.
-defineCommandKind<SessionAnswerCommandBody>({
+defineCommandKind<StoredAnswerBody>({
   kind: SESSION_ANSWER_COMMAND_KIND,
-  schema: SessionAnswerCommandBody,
+  schema: StoredAnswerBody,
   recheck: false,
   scrubOnEnd: true,
+  prepare: async (command, store) => {
+    const { connection, ...body } = StoredAnswerBody.parse(command.body)
+    if (connection === undefined) return body
+    const check = replyChecks.get(store)
+    if (!check) throw new Error('this process holds no reply check for the workspace')
+    const allowed = await check(connection, {
+      kind: 'session',
+      id: asSessionId(body.sessionId),
+    }).catch((error: unknown) => {
+      // No answer is no refusal (POD-9295): the command waits and is asked about again.
+      if (error instanceof MembershipUnavailable) throw new PrepareLater({ cause: error })
+      throw error
+    })
+    if (!allowed.ok) throw new PrepareRefusal(`${SENDER_REFUSED}${allowed.reason}`)
+    return body
+  },
 })
 
 const bodyOf = (command: MachineCommandView): SessionAnswerCommandBody | undefined => {
@@ -141,7 +187,7 @@ export async function orderAnswerCommand(
   input: OrderAnswerInput,
 ): Promise<MachineCommandView> {
   const { row, principal } = input
-  const body: SessionAnswerCommandBody = {
+  const body: StoredAnswerBody = {
     sessionId: row.sessionId,
     // The driver answers by the id it minted (POD-7763).
     interactionId: driverInteractionId(row),
@@ -151,6 +197,7 @@ export async function orderAnswerCommand(
     answer: input.answer as unknown as Record<string, unknown>,
     principal: { kind: principal.kind, ref: principal.principalRef },
     attribution: principal.attribution,
+    ...(principal.viaConnection ? { connection: principal.viaConnection } : {}),
   }
   const created = await createMachineCommand(
     store,
@@ -240,7 +287,7 @@ export async function settleAnswer(
     return
   }
   const refusal = command.state === 'failed' ? (command.reason ?? '') : ''
-  if (KEEPS_ASK_OPEN.has(refusal)) {
+  if (KEEPS_ASK_OPEN.has(refusal) || neverHandedOver(command, refusal)) {
     if (!(await reopenUnlessPast(store, row, body))) await unverified()
     return
   }
@@ -319,6 +366,9 @@ export function answerOutcomeOf(
   )
     return { ok: true }
   const reason = command?.state === 'failed' ? (command.reason ?? '') : ''
+  if (reason.startsWith(SENDER_REFUSED)) {
+    return { ok: false, reason: 'delivery-failed', detail: reason.slice(SENDER_REFUSED.length) }
+  }
   const sentence = REFUSAL_SENTENCES[reason]
   if (sentence !== undefined && command !== undefined) {
     const detail = answerCommandDetail(command)

@@ -82,6 +82,7 @@ import { PriorityGlyph, StatusGlyph } from '../issue-glyphs'
 import type { IssueCloseReason } from '../issue-lifecycle'
 import type { IssuePageCommands } from '../issue-page-commands'
 import { labelPoolOf, mateOptionsOf, repoMatesOf } from '../issue-page-model'
+import { useAssistantName } from './assistant-name'
 import { DateProperty, EstimateProperty } from './DateProperty'
 import { IssueAbout } from './IssueAbout'
 import { IssueAssignee } from './IssueAssignee'
@@ -122,6 +123,7 @@ export const IssueProperties = observer(function IssueProperties({
   const busy = pending || allowed?.edit === false
   const roster = useMemberRoster()
   const nameOf = (id: string) => roster?.nameOf(id)
+  const assistantName = useAssistantName(issue.createdBy)
 
   const [optionsOpen, setOptionsOpen] = useState(false)
   const [targetQuery, setTargetQuery] = useState('')
@@ -364,6 +366,7 @@ export const IssueProperties = observer(function IssueProperties({
           issue={issue}
           about={{
             nameOf,
+            assistantName,
             ...(roster?.shared ? { collaborators: shared?.collaboratorIds ?? [] } : {}),
           }}
         />

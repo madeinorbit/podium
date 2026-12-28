@@ -22,6 +22,7 @@ import {
 import type { BindingConfirmations } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { readMachineState } from '@podium/runtime/local-machine'
+import { mapLimit } from './map-limit'
 
 /**
  * This is the DAEMON binding-store version. It is deliberately unrelated to the
@@ -36,6 +37,9 @@ const BINDINGS_DIR = 'bindings'
 const RECEIPT_NAME = /^([\w.-]+)\.json$/
 const CLAIM_NAME = /^([\w.-]+?)\.json\.\d+\.[0-9a-f-]+\.ack$/
 const log = createLogger('daemon:binding-store')
+
+/** Binding files the inventory reads at once: enough to keep the file thread pool busy. */
+const INVENTORY_READS = 32
 
 type BindingRecoveryState = 'confirmed' | 'quarantined' | 'retained-handoff-history'
 
@@ -64,6 +68,12 @@ export interface HandoffHistoryRetirement {
 interface InventoriedExport {
   machineId: MachineId
   transferId: string
+}
+
+/** One binding file the inventory read: which version of it, and the committed export it held. */
+interface InventoriedFile {
+  version: string
+  committed: InventoriedExport | undefined
 }
 
 /** What a return adoption over handoff history was admitted with (POD-7534). */
@@ -1145,6 +1155,8 @@ export class BindingStore {
   private closedBindings = new Set<SessionId>()
   /** Parsed evidence from this connect inventory, never execution authority. */
   private inventoriedExports = new Map<SessionId, InventoriedExport>()
+  /** What the last inventory read in each binding file, and the file version it read it from. */
+  private inventoriedFiles = new Map<SessionId, InventoriedFile>()
   /** History ids this connect's server facts authorized for retirement (POD-7534). */
   private retirementAuthorized = new Set<SessionId>()
   /** The placement this connect's server facts disclosed for each history id. */
@@ -1243,18 +1255,16 @@ export class BindingStore {
       const id = asSessionId(Buffer.from(stem, 'base64url').toString('utf8'))
       if (!id || fileStem(id) !== stem) continue
       ids.add(id)
+    }
+    for (const id of this.inventoriedFiles.keys()) if (!ids.has(id)) this.inventoriedFiles.delete(id)
+    await mapLimit([...ids], INVENTORY_READS, async (id) => {
       try {
-        const binding = await this.read(id)
-        if (binding && binding.sessionId !== id) throw new Error('binding identity mismatch')
-        if (binding && committedSourceExport(binding))
-          committedExports.set(id, {
-            machineId: binding.claimantMachineId,
-            transferId: binding.transfer?.transferId ?? '',
-          })
+        const committed = await this.inventoryFile(id)
+        if (committed) committedExports.set(id, committed)
       } catch {
         malformed.add(id)
       }
-    }
+    })
     for (const receipt of await legacyReceipts(codexReceiptDir)) ids.add(receipt.sessionId)
     if (generation !== this.recoveryGeneration) return [...ids].sort()
     this.inventoriedExports = committedExports
@@ -1269,6 +1279,40 @@ export class BindingStore {
     }
     this.closedBindings.clear()
     return [...ids].sort()
+  }
+
+  /**
+   * The committed export one binding file holds, if any; throws for a malformed one.
+   *
+   * THE HELLO WAITS FOR THE INVENTORY, and the server ends a link that sends none within ten
+   * seconds. A machine that has run for months holds thousands of these files, hundreds of
+   * megabytes, so a reconnect reads only what changed since the last one (POD-9290). Every write
+   * renames a new file into place, and even a write in place moves the change time, which no
+   * program can set: a file with the same inode, size and times is the one read before. Kept is
+   * the answer, never the binding: some tens of bytes a file. A malformed file is never remembered: a read that failed once is tried again.
+   */
+  private async inventoryFile(id: SessionId): Promise<InventoriedExport | undefined> {
+    const info = await stat(this.pathFor(id), { bigint: true }).catch((error) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
+      throw error
+    })
+    if (!info) return undefined
+    // Taken before the read: a write in between leaves an older version here, and is read again.
+    const version = `${info.ino}:${info.size}:${info.mtimeNs}:${info.ctimeNs}`
+    const known = this.inventoriedFiles.get(id)
+    if (known?.version === version) return known.committed
+    this.inventoriedFiles.delete(id)
+    const binding = await this.read(id)
+    if (!binding) return undefined
+    if (binding.sessionId !== id) throw new Error('binding identity mismatch')
+    const committed = committedSourceExport(binding)
+      ? {
+          machineId: binding.claimantMachineId,
+          transferId: binding.transfer?.transferId ?? '',
+        }
+      : undefined
+    this.inventoriedFiles.set(id, { version, committed })
+    return committed
   }
 
   confirmInventory(machineId: MachineId, facts?: BindingConfirmations): void {

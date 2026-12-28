@@ -43,6 +43,7 @@
   "dependencies": {
     "@better-auth/core": "1.7.16",
     "@better-auth/drizzle-adapter": "1.7.16",
+    "@podium/identity-oauth": "workspace:*",
     "@podium/model": "workspace:*",
     "better-auth": "1.7.16",
     "drizzle-orm": "1.0.0-rc.4"

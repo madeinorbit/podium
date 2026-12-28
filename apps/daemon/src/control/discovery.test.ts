@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MACHINE_QUERY_KINDS, machineQueryAnswerBytes } from '@podium/protocol'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { fitCheckoutScan, listDirectories, mapLimit } from './discovery'
+import { mapLimit } from '../map-limit'
+import { fitCheckoutScan, listDirectories } from './discovery'
 
 // The browse target is the DAEMON's disk (POD-814): these exercise
 // the real filesystem in a tmp tree rather than a mocked readdir, so the ~ / realpath

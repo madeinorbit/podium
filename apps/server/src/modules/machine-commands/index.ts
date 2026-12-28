@@ -69,6 +69,7 @@ export {
   type MachineRecheckVerb,
   machineCommandKinds,
   onCommandEnded,
+  PrepareLater,
   PrepareRefusal,
   recheckVerbOf,
   type ServerCommandKind,

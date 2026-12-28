@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { stat } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { createLogger } from '@podium/logger'
 import type { AgentRuntimeState, ResumeRef, SessionId } from '@podium/model'
@@ -12,6 +13,7 @@ import {
 import { claudeRecordToItems } from '../../../adapters/claude-code/transcript.js'
 import type { HarnessContext } from '../../../harness-context-types.js'
 import type { PodiumGrants } from '../../../posture-types.js'
+import { searchIsDue } from '../../../search-backoff.js'
 import type { TranscriptAnnotation, TranscriptAnnotationStore } from '../../../store/annotations.js'
 import { tailTranscript } from '../../../store/tailer.js'
 import { attachKindsForDriver, configureFieldsForDriver } from '../../configure-catalog.js'
@@ -161,16 +163,35 @@ export interface ClaudeSdkSessionDeps extends ServerSessionFramePorts {
       cwd: string
       resumeValue: string
     }): Promise<{ path: string; relativeDir?: string }>
+    /** Where the session's folder puts its file, whether it is there or not. */
+    expectedPath(input: {
+      agentKind: typeof claudeSdkHarnessKind
+      cwd: string
+      resumeValue: string
+    }): string
     readFileBytes(path: string): Promise<Uint8Array>
   }
 }
 
-/** How often a watch looks for a session file the first turn has not written yet. */
-const WATCH_LOCATE_MS = 250
+/**
+ * LOOKING FOR A MISSING SESSION FILE (POD-9290). A new conversation's file is written by its first
+ * turn, and Claude Code deletes one after 30 days (`cleanupPeriodDays`) while its chat stays open:
+ * such a file comes back only when a turn writes it. So a watch looks while a turn runs, and when
+ * the driver says one started or ended. An idle chat looks five times after it is taken up, within
+ * eight seconds, for a turn that ran while no daemon did, and then no more.
+ *
+ * Answers the wait after the `misses`-th look, or undefined to wait for a turn.
+ */
+function nextLookMs(misses: number, turnOpen: boolean): number | undefined {
+  if (turnOpen) return misses <= 20 ? 250 : 1_000
+  return misses <= 4 ? 500 * 2 ** (misses - 1) : undefined
+}
 
 export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): DaemonClaudeSdkRuntime {
   let runtime!: DaemonClaudeSdkRuntime
   const engineProcessFor = deps.engine.processFor?.bind(deps.engine)
+  /** Sessions whose missing transcript file was logged: once each, however often they reconnect. */
+  const reportedMissing = new Set<SessionId>()
   const host: ClaudeSdkRuntimeHost = {
     mintSessionId: () => randomUUID() as SessionId,
     mintResumeValue: randomUUID,
@@ -183,6 +204,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
         }
       : {}),
     startTurn: (input) => deps.engine.startTurn(input),
+    rejoinTurn: async (input) => deps.engine.rejoinTurn?.(input),
     requestNative: (sessionId, operation, options) => {
       const engine = deps.engine as ClaudeEngineHost & Pick<ClaudeSdkRuntimeHost, 'requestNative'>
       return (
@@ -245,35 +267,76 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
     // THE SESSION FILE IS THE CONVERSATION (POD-6280): the Store's tail of it,
     // through the mapper reads use, so live items and read items are one item.
     // The tail itself waits out a file that does not exist yet.
-    watchTranscript({ workdir, resumeValue, from }, onItems, onContextPayload, onContextReset) {
+    watchTranscript(
+      { sessionId, workdir, resumeValue, from, turnOpen },
+      onItems,
+      onContextPayload,
+      onContextReset,
+    ) {
       let stopped = false
+      let misses = 0
+      /** Ends the wait for the next look. */
+      let wake: (() => void) | undefined
+      const wait = (ms: number | undefined): Promise<void> =>
+        new Promise((resolve) => {
+          const timer = ms === undefined ? undefined : setTimeout(resolve, ms)
+          wake = () => {
+            clearTimeout(timer)
+            resolve()
+          }
+        })
       let tail: { stop(): void } | undefined
+      const file = { agentKind: claudeSdkHarnessKind, cwd: workdir, resumeValue }
+      const locate = async (): Promise<string | undefined> => {
+        try {
+          if (searchIsDue(misses)) return (await deps.transcript.archiveTranscript(file)).path
+          const path = deps.transcript.expectedPath(file)
+          await stat(path)
+          return path
+        } catch {
+          return undefined
+        }
+      }
       void (async () => {
+        /** A look found no file: whatever is in one that appears later was written since. */
+        let absent = false
         while (!stopped) {
-          try {
-            const located = await deps.transcript.archiveTranscript({
-              agentKind: claudeSdkHarnessKind,
-              cwd: workdir,
-              resumeValue,
-            })
-            if (stopped) return
-            tail = tailTranscript(located.path, (items) => onItems(items), {
+          const path = await locate()
+          if (stopped) return
+          if (path !== undefined) {
+            tail = tailTranscript(path, (items) => onItems(items), {
               resumeValue,
               recordToItems: claudeRecordToItems,
               onRecord: onContextPayload,
               onReset: onContextReset,
-              initialWindowBytes: from === 'end' ? 0 : Number.MAX_SAFE_INTEGER,
+              initialWindowBytes: from === 'end' && !absent ? 0 : Number.MAX_SAFE_INTEGER,
             })
             return
-          } catch {
-            // Not located yet: the first turn has not written it.
-            await new Promise((resolve) => setTimeout(resolve, WATCH_LOCATE_MS))
           }
+          absent = true
+          misses += 1
+          const again = nextLookMs(misses, turnOpen())
+          if (again === undefined && !reportedMissing.has(sessionId)) {
+            reportedMissing.add(sessionId)
+            log.info('session has no transcript file; looking again when a turn runs', {
+              sessionId,
+              resumeValue,
+              workdir,
+            })
+          }
+          await wait(again)
         }
       })()
-      return () => {
-        stopped = true
-        tail?.stop()
+      return {
+        stop() {
+          stopped = true
+          wake?.()
+          tail?.stop()
+        },
+        look() {
+          misses = 0
+          wake?.()
+        },
       }
     },
     // The journal carries the stream position across a daemon restart
@@ -517,6 +580,9 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
       )
       pump(sessionId)
       reportResumeRef(sessionId, handle)
+      // A turn the CLI kept running through the restart is still this session's.
+      const openTurn = entry.stream?.openTurn
+      if (openTurn) await contractRuntime.rejoinOpenTurn(sessionId, openTurn)
       return handle
     },
 

@@ -60,6 +60,7 @@ import { syncChildCommand } from '../sync-child'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
 import { storeChatItems } from './chat-items'
 import { coreTestApiAlone } from './core-test-api-alone'
+import { assistantsPlugin } from './core-test-assistants'
 import { coreTestAttentionPush } from './core-test-attention-push'
 import type {
   CoreMailMoveAttempt,
@@ -336,16 +337,14 @@ const startingServer = startServer({
   ...(process.env.PODIUM_CORE_TEST_EFFECTS === undefined ? {} : { effectsRunnerOffForTests: true }),
   ...(backgroundWorker === undefined ? {} : { backgroundWorker }),
   ...(syncChild === undefined ? {} : { syncChild }),
-  // The test plugin with both per-workspace hooks (POD-8184).
-  ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' || process.env[CORE_TEST_SLOW_WRITE_ENV] === '1'
-    ? {
-        plugins: [
-          ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' ? [corePlugin] : []),
-          // A slow write to stop an api process under (POD-8483).
-          ...(process.env[CORE_TEST_SLOW_WRITE_ENV] === '1' ? [slowWritePlugin] : []),
-        ],
-      }
-    : {}),
+  plugins: [
+    // The test plugin with both per-workspace hooks (POD-8184).
+    ...(process.env[CORE_TEST_PLUGIN_ENV] === '1' ? [corePlugin] : []),
+    // A slow write to stop an api process under (POD-8483).
+    ...(process.env[CORE_TEST_SLOW_WRITE_ENV] === '1' ? [slowWritePlugin] : []),
+    // The assistant endpoint's address, issuer and keys (POD-9276).
+    ...assistantsPlugin(process.env),
+  ],
 })
 // Every drop and drain, with its reason, for the on-demand tests (POD-8102).
 void startingServer.then(

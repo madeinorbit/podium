@@ -127,6 +127,10 @@ export const TABLE_MANIFEST = {
     'client',
     "a CLI bundle upload in progress on an issue (POD-7054); the client picks the upload id, and the bytes are chunk objects under the workspace's blob store",
   ),
+  assistant_connections: workspace(
+    'random',
+    'the assistants members connected (POD-9275), their home issues and policies; follows users and issues; no token and no rights; private server state',
+  ),
   automation_runs: workspace('random', 'runs of a workspace automation'),
   automations: workspace('random', 'owned by a member (owner_user_id)'),
   carried_sign_ins: workspace(

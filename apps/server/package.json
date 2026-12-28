@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "@hono/node-server": "^1.13.7",
+    "@modelcontextprotocol/server": "2.4.0",
     "@podium/blob-store": "workspace:*",
     "@podium/commands": "workspace:*",
     "@podium/logger": "workspace:*",
@@ -25,6 +26,7 @@
     "dataloader": "2.2.3",
     "drizzle-orm": "1.0.0-rc.4",
     "hono": "^4.12.25",
+    "jose": "6.2.3",
     "postgres": "3.4.7",
     "ws": "^8.23.0",
     "zod": "^3.24.0",
@@ -42,6 +44,7 @@
   },
   "devDependencies": {
     "@libsql/client": "^0.18.0",
+    "@modelcontextprotocol/client": "2.4.0",
     "@playwright/test": "^1.60.0",
     "@podium/api-types": "workspace:*",
     "@podium/client-core": "workspace:*",

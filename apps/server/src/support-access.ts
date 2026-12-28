@@ -122,6 +122,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
     'status',
     'transcriptRead',
   ]),
+  ...reads('assistantConnections', ['names']), // who created a task, by name
   ...reads('settings', ['viewer']),
   ...reads('setup', ['channel', 'info', 'options', 'provenance']),
   ...reads('snoozes', ['list']),
@@ -131,6 +132,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ...reads('workflows', ['bindings', 'get', 'list', 'prime', 'runs', 'status']),
   ...reads('workspace', ['limits']), // plan usage and limits (POD-8443): counts, no secrets
   // Queries that read a credential or a secret, or act beyond reading the workspace's records.
+  ['assistantConnections.list', 'deny'], // connected assistants; a support member has none
   ['connect.check', 'deny'], // reaches out from the server
   ['credentials.chatgptSignInStatus', 'deny'], // a credential sign-in
   ['credentials.list', 'deny'], // credentials
@@ -145,6 +147,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ['updates.checkSpace', 'deny'], // asks machines
   ['vault.status', 'deny'], // the vault
   // Every write.
+  ...writes('assistantConnections', ['revoke', 'update']),
   ...writes('auth', ['setDisplayName', 'setEmail', 'setLoginRequired', 'setPassword']),
   ...writes('automations', ['create', 'remove', 'setEnabled', 'update']),
   ...writes('credentials', [
