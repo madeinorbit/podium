@@ -115,6 +115,13 @@ describe('a cloud machine row', () => {
       failureCode: null,
       failureReason: null,
       sleepAfterMinutes: 10,
+      workSaved: false,
+      savedAt: null,
+      saveProblem: null,
+      unusedSince: null,
+      deleteAt: null,
+      deleteUnsaved: false,
+      returnJson: null,
       createdByUserId: ALICE,
       createdAt: AT,
     })
