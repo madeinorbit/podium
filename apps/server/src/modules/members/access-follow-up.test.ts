@@ -423,7 +423,8 @@ describe('statement counts', () => {
       // POD-8267 (statement diff against 94880b17f59, at c67725f614): the removal deletes one
       // job row by kind and key: 25 -> 26.
       // POD-9189: counted with the change log attached, as in production: 26 -> 40.
-      40,
+      // POD-9275: the member's connected assistants, one read: 40 -> 41.
+      41,
     )
   })
 })

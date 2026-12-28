@@ -677,6 +677,15 @@ const peopleGroup: Group = {
         await store.agentProfiles.delete(people.SHARED.profile)
       },
     },
+    assistantConnections: {
+      read: async ({ store }) => ({
+        own: await store.assistantConnections.liveOfMember(people.user()),
+        homes: [...(await store.assistantConnections.liveHomesAmong([people.SHARED.home]))],
+      }),
+      write: async ({ store }) => {
+        await store.assistantConnections.end(people.SHARED.connection, AT)
+      },
+    },
 
     identityUpgrade: {
       read: async ({ store }) => ({ honoured: await store.signInCarryOver.countHonoured() }),

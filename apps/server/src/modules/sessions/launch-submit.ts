@@ -18,7 +18,12 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
-import { attributionOf, type CommandPrincipal, onBehalfOfUser } from '../../command-principal'
+import {
+  attributionOf,
+  type CommandPrincipal,
+  connectionOfActor,
+  onBehalfOfUser,
+} from '../../command-principal'
 import type { SessionStore } from '../../store'
 import type { RecordServices } from '../effects/record-services'
 import type { EffectRun } from '../effects/run-parts'
@@ -281,8 +286,13 @@ export async function spawnThroughLaunchRecord(
       },
     },
     createdBy: spawn.ownerUserId,
-    // The spawner (`session:<id>`) acts; a spawn with no spawning session acts as its human.
-    actor: spawn.spawnedBy?.startsWith('session:') ? spawn.spawnedBy : spawn.ownerUserId,
+    // The spawner (`session:<id>`, or an outside assistant's `connection:<id>`) acts; a spawn
+    // with neither acts as its human.
+    actor:
+      spawn.spawnedBy !== undefined &&
+      (spawn.spawnedBy.startsWith('session:') || connectionOfActor(spawn.spawnedBy) !== undefined)
+        ? spawn.spawnedBy
+        : spawn.ownerUserId,
   })
   return { sessionId, effectId }
 }

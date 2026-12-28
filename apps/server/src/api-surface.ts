@@ -640,6 +640,8 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
   // the rows (POD-8480), so any process answers.
   ...procedures('vault', [[['status', 'reset'], A]]),
   ...procedures('agentProfiles', [[['list', 'show', 'export'], A]]),
+  // The caller's connected assistants (POD-9275): rows, and a job row for a revoke.
+  ...procedures('assistantConnections', [[['list', 'update', 'revoke'], A]]),
   ...procedures('memory', [[['preview', 'search', 'export'], A]]),
   ...procedures('notices', [[['list', 'unreadCount'], A]]),
   ...procedures('layout', [[['get', 'set', 'clear'], A]]),

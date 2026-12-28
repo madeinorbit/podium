@@ -4,13 +4,20 @@
  * A record runs after its create, sometimes much later, so its run asks again
  * who wrote it: the account must still be active, at its current role, and an
  * agent writer (`actor: session:<id>`) must still exist, with its current
- * capability. `undefined` means the writer may no longer act; the run refuses.
+ * capability, and an outside assistant (`actor: connection:<id>`, POD-9275) must
+ * still be connected. `undefined` means the writer may no longer act; the run
+ * refuses. An assistant's record is never run as the member it acts for.
  */
 
 import { asUserId, type SessionId, type WorkspaceId } from '@podium/model'
-import { type CommandPrincipal, userCommandPrincipal } from '../../command-principal'
+import {
+  type CommandPrincipal,
+  connectionOfActor,
+  userCommandPrincipal,
+} from '../../command-principal'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
+import type { AssistantConnectionService } from '../assistant-connections/service'
 import type { SessionLifecycle } from '../sessions/lifecycle'
 
 /** The refusal a run answers when its writer may no longer act. */
@@ -31,14 +38,23 @@ export interface WriterReads {
   >
 }
 
+/** Who an assistant's connection may act as now; nobody once it ended or is paused. */
+export type ConnectionReads = Pick<AssistantConnectionService, 'resolvePrincipal'>
+
 export async function writerPrincipalNow(
   modules: WriterReads,
   users: Pick<UsersRepository, 'get'>,
   record: EffectRow,
+  connections: ConnectionReads,
 ): Promise<CommandPrincipal | undefined> {
   if (record.createdBy === null) return undefined
   const user = await users.get(record.createdBy)
   if (!user || user.disabledAt) return undefined
+  const connection = connectionOfActor(record.actor)
+  if (connection !== undefined) {
+    const resolved = await connections.resolvePrincipal(connection)
+    return resolved.ok ? resolved.principal : undefined
+  }
   const agent = writingAgentOf(record)
   if (agent === undefined) {
     return userCommandPrincipal(modules.workspaceId, asUserId(user.id), user.role)

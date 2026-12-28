@@ -83,6 +83,7 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'quota.refresh': callerKeyed("the caller's custody machines"),
   'quota.summary': callerKeyed("the caller's custody machines"),
   'quota.history': callerKeyed("the caller's history"),
+  'assistantConnections.list': callerKeyed("the caller's connected assistants"),
   'credentials.list': callerKeyed("the caller's credentials"),
   'credentials.signInStatus': callerKeyed("the caller's own sign-in attempt"),
   'credentials.chatgptSignInStatus': callerKeyed("the caller's own sign-in attempt"),

@@ -24,6 +24,15 @@
 
 export { AgentProfileRef } from './agent-profiles/contracts'
 export {
+  ASSISTANT_CONNECTION_CONTRACT_NAMES,
+  ASSISTANT_CONNECTION_CONTRACTS,
+  type AssistantConnectionContractName,
+  assistantConnectionRevokeContract,
+  assistantConnectionRevokeInput,
+  assistantConnectionUpdateContract,
+  assistantConnectionUpdateInput,
+} from './assistant-connections/contracts'
+export {
   AUTOMATION_CONTRACT_NAMES,
   AUTOMATION_CONTRACTS,
   AUTOMATION_QUERY_NAMES,

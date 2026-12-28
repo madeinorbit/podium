@@ -70,6 +70,7 @@ import {
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
+import { AssistantConnectionService } from './modules/assistant-connections/service'
 import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
@@ -402,6 +403,8 @@ export interface ApiServiceMembers {
   readonly layout: LayoutService
   readonly notices: NoticeService
   readonly agentProfiles: AgentProfileService
+  /** The outside assistants members connected, and the principal each acts as (POD-9275): rows. */
+  readonly assistantConnections: AssistantConnectionService
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
@@ -864,6 +867,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       await machines.resolveMachineForAgent(machineId ?? undefined, cwd, agentKind as AgentKind)
     },
     roleOf: async (userId) => await store.users.roleOf(userId),
+  })
+  const assistantConnections = new AssistantConnectionService({
+    store,
+    writer: writes.system('issues.server'),
+    now,
   })
   // The transcript lake's reads, rows and parts, in every process (POD-8163); its mirror is the
   // machine process's.
@@ -2237,6 +2245,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     layout,
     notices,
     agentProfiles,
+    assistantConnections,
     personMemory,
     cloudMachines,
     memoryPrompt,

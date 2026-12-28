@@ -1,5 +1,6 @@
 import { asUserId } from '@podium/model'
 import { asSystemWrite } from '../../plain-command-scope'
+import { endConnectionsOf } from '../assistant-connections/ending'
 import { DurableStops } from '../credentials/durable-stops'
 import { CredentialHealth } from '../credentials/health'
 import { Placements } from '../credentials/placements'
@@ -36,6 +37,9 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
         // stop now is open), and runs even when the stops above failed.
         try {
           await stops.memberLeft(memberId, 'removed')
+          // The assistants they connected are refused already, since they are no member. The
+          // connections end for good here, so the platform deletes the tokens (POD-9275).
+          await endConnectionsOf(store, memberId, new Date())
         } finally {
           await new CredentialHealth({
             store,

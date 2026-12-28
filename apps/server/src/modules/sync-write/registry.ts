@@ -159,6 +159,8 @@ export interface ContractRegistration<C extends AnyCommandContract, Out> {
   readonly rolledBack?: RolledBack<z.infer<C['input']>>
   readonly compaction?: Compaction<z.infer<C['input']>>
   readonly projectResult?: ProjectResult
+  /** See `FrontDoorCommand.servesConnections`. Its target check decides for a connection. */
+  readonly servesConnections?: true
 }
 
 /** A registration over a `defineCommands` entry, which carries no name of its own. */
@@ -246,6 +248,7 @@ function normalise(
       ...(registration.projectResult === undefined
         ? {}
         : { projectResult: registration.projectResult }),
+      ...(registration.servesConnections === true ? { servesConnections: true as const } : {}),
     }
   }
   const { def, name } = registration

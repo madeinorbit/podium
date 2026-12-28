@@ -3061,6 +3061,7 @@ const MULTI_USER_ROWS: readonly MatrixRow[] = [
     sites: [
       'packages/protocol/src/planes/principal.ts (`DelegationRef`)',
       'POD-323 (`SessionBinding`)',
+      '`assistant_connections`: an outside assistant’s connection (POD-9275), actor `connection:<id>`, on behalf of its member, scope its home issue’s subtree; no stored rights',
     ],
     home: 'server',
     idMinting: 'Server-minted; NEVER wire-supplied',

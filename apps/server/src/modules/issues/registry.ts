@@ -32,10 +32,11 @@ import {
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
-import { attributionOf, onBehalfOfUser } from '../../command-principal'
+import { attributionOf, connectionAgentIdentity, onBehalfOfUser } from '../../command-principal'
 import { checkIssueAccess } from '../../issue-authz'
 import type { IssueMessageRow } from '../../store'
 import { withReadScope } from '../../store/executor/read-scope'
+import { guardConnectionCommand } from '../assistant-connections/guard'
 import { CONCERTMASTER_ASK_USER_REFUSAL } from '../concertmaster/briefing'
 import { artifactEffectCommitOf } from './artifact-effect-record'
 import type { IssueCaller, IssueCommandAccess, IssueCommandCtx } from './command-ctx'
@@ -1601,7 +1602,12 @@ const defs = {
                 actor: actorAgent(asAgentIdentityId(principal.agentSessionId)),
                 onBehalfOf: principal.onBehalfOf,
               }
-            : { actor: actorSystem(principal.job), onBehalfOf: null }
+            : principal.kind === 'connection'
+              ? {
+                  actor: actorAgent(connectionAgentIdentity(principal.connectionId)),
+                  onBehalfOf: principal.onBehalfOf,
+                }
+              : { actor: actorSystem(principal.job), onBehalfOf: null }
       return await ctx.attention.setNeedsHuman(input.id, input.question ?? null, {
         ...(input.options ? { options: input.options } : {}),
         ...(askedBy ? { askedBy } : {}),
@@ -2067,6 +2073,12 @@ export async function guardIssueCommand(
   def: Pick<AnyIssueCommandDef, 'action' | 'target'>,
   rawInput: unknown,
 ): Promise<void> {
+  // An outside assistant (POD-9275) has a guard of its own: reads bounded to its home issue's
+  // subtree too, no `--outside-scope`, and its member's current rights on top.
+  if (caller.principal?.kind === 'connection') {
+    await guardConnectionCommand(caller.principal, reports, name, def, rawInput)
+    return
+  }
   // Target extraction: only for constrained caps writing an existing target
   // issue. A member's own scope (a person's, or a legacy persisted `all`)
   // reaches every task (design §4.1, POD-6288), so its target decides nothing.

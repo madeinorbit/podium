@@ -36,6 +36,11 @@ export interface EffectKindContext {
 
 export interface EffectKind<In = unknown> {
   readonly kind: string
+  /**
+   * An outside assistant's connection may ask for it (POD-9275): its {@link target} runs the
+   * connection's guard, and its run checks the connection again. Absent: refused.
+   */
+  readonly servesConnections?: true
   /** Parses the input at create and before a run; its own input type is whatever the wire carried. */
   readonly input: z.ZodType<In, z.ZodTypeDef, unknown>
   /**

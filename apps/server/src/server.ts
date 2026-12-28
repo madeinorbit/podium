@@ -161,6 +161,7 @@ import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import { pluginAssistantConnections } from './modules/assistant-connections/platform-port'
 import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
 import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
 import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
@@ -2718,6 +2719,8 @@ async function bootServer(
     },
     // POD-9040: the platform's revoke or expiry of an import grant brings its job due now.
     ...(importGrants ? { workspaceImports: { schedule: scheduleImport } } : {}),
+    // POD-9275: the platform's sign-in server names a workspace; this process loads its data.
+    assistantConnections: pluginAssistantConnections(dataHost),
   })
   // A HOSTED IMPORT OF A MOVED WORKSPACE (POD-9040, modules/workspace-import): the source
   // server's routes, with the `api` role, where a plugin answers for import grants; unbound (the
@@ -3188,6 +3191,12 @@ async function bootServer(
         const { bindWorkspacePurge } = await import('./modules/workspace-purge/purge-job')
         if (jobsClosing) return
         bindWorkspacePurge(database, { plugins: opts.plugins ?? [] })
+        // An ended assistant connection's platform hook (POD-9275), as the child binds it.
+        const { bindAssistantConnectionEnded } = await import(
+          './modules/assistant-connections/ended-job'
+        )
+        if (jobsClosing) return
+        bindAssistantConnectionEnded(database, { plugins: opts.plugins ?? [] })
         // A hosted import's job (POD-9040), when a plugin answers for import grants.
         const { bindWorkspaceImportOf } = await import('./modules/workspace-import/job')
         if (jobsClosing) return

@@ -21,7 +21,7 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { asAutomationId, asIssueId, asSessionId } from '../ids'
+import { asAutomationId, asIssueId, asSessionId, newAssistantConnectionId } from '../ids'
 import {
   isSpawnedBy,
   parseSpawnedBy,
@@ -33,6 +33,8 @@ import {
 const S = asSessionId('ses_parent')
 const I = asIssueId('iss_1133')
 const A = asAutomationId('aut_nightly')
+/** A minted id: the connection arm's field is the validating schema. */
+const C = newAssistantConnectionId(1_800_000_000_000)
 
 /** Every arm, with both shapes of the two that carry an optional member. This
  *  list is the union's inhabitants — a new arm that is not added here is a
@@ -45,6 +47,7 @@ const ARMS: readonly (readonly [SpawnedByRef, string])[] = [
   [{ kind: 'session', id: S }, 'session:ses_parent'],
   [{ kind: 'issue', id: I }, 'issue:iss_1133'],
   [{ kind: 'automation', id: A }, 'automation:aut_nightly'],
+  [{ kind: 'connection', id: C }, `connection:${C}`],
 ]
 
 describe('spawnedByTag / parseSpawnedBy round-trip', () => {

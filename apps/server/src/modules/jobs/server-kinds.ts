@@ -55,6 +55,9 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   // Message delivery (POD-7917).
   await import('../messages/delivery-job')
 
+  // An assistant's connection ended: the platform deletes its tokens (POD-9275).
+  await import('../assistant-connections/ended-job')
+
   // A canceled operation's cleanup retry (POD-8127).
   await import('../operations/cleanup-job')
 

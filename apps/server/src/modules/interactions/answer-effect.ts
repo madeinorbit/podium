@@ -234,7 +234,7 @@ export function registerSessionAnswerEffect(deps: SessionAnswerEffectDeps): void
     const { services } = deps
     const live = deps.live()
     const { record, input } = ctx
-    const writer = await writerPrincipalNow(live, deps.users, record)
+    const writer = await writerPrincipalNow(live, deps.users, record, services.assistantConnections)
     const allowed =
       writer &&
       (await answerTarget({ store: deps.store, issues: services.issues }, record.target, writer))

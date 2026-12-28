@@ -49,6 +49,10 @@ const PREFIX_SHAPE = /^[a-z]{2,4}_$/
 export const ID_PREFIXES = {
   member: 'mem_',
   invite: 'inv_',
+  /** An assistant connection (`assistant_connections`, POD-9275): one live row per
+   *  (workspace, member, OAuth client), the delegation record an outside assistant
+   *  acts under. */
+  assistantConnection: 'acn_',
 } as const satisfies Record<string, IdPrefix>
 
 /** A model this repo mints branded ids for. */

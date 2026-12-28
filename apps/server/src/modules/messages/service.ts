@@ -524,6 +524,11 @@ export function senderFromPrincipal(principal: CommandPrincipal): MessageSender 
       delegationRef: null,
     }
   }
+  if (principal.kind === 'connection') {
+    // Mail is checked again when it is delivered, by the session that sent it; a connection
+    // has none. What an assistant says goes out as its member's message.
+    throw new Error('an assistant connection sends no mail of its own')
+  }
   return {
     ...senderFromCapability(principal.capability),
     attribution: {

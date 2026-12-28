@@ -112,6 +112,7 @@ export {
 import type {
   AccountId,
   ArtifactId,
+  AssistantConnectionId,
   AutomationId,
   AutomationRunId,
   CloudMachinePowerDesired,
@@ -3380,6 +3381,56 @@ export const agentProfiles = sqliteTable(
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.id], name: 'agent_profiles_pk' }),
     unique('agent_profiles_name_unique').on(table.workspaceId, table.name),
+  ],
+)
+
+/**
+ * AN OUTSIDE ASSISTANT'S CONNECTION (POD-9275): a member connected ChatGPT, Claude or another
+ * OAuth client to this workspace. ADR 9's delegation record: it names the actor
+ * (`connection:<id>`), the member it acts for, its home issue, whose subtree is its scope, and
+ * the policy the member set. It holds NO rights: the member's current ones are read on every
+ * call. No token is stored here; the platform owns those and asks whether the row is live.
+ *
+ * ONE LIVE ROW per (member, client). A revoke keeps the row and frees the slot, so connecting
+ * again makes a new id and the old one never works again.
+ *
+ * `home_issue_id` has no foreign key on purpose: an issue removed for good must stay removable,
+ * and a connection whose home is gone refuses with its own answer (`home-issue-missing`).
+ */
+export const assistantConnections = sqliteTable(
+  'assistant_connections',
+  {
+    id: text().$type<AssistantConnectionId>().notNull(),
+    memberId: text('member_id').$type<UserId>().notNull(),
+    /** UNBRANDED: the OAuth client id, minted by the authorization server or a metadata URL. */
+    clientId: text('client_id').notNull(),
+    clientName: text('client_name').notNull(),
+    homeIssueId: text('home_issue_id').$type<IssueId>().notNull(),
+    /** The repository ids it may use, as a JSON array; NULL: every repository. */
+    reposJson: text('repos_json'),
+    /** The profile its tasks start with; NULL: the member's default. */
+    agentProfileId: text('agent_profile_id'),
+    createdAt: text('created_at').notNull(),
+    lastUsedAt: text('last_used_at'),
+    revokedAt: text('revoked_at'),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'assistant_connections_pk' }),
+    uniqueIndex('idx_assistant_connections_live')
+      .on(table.workspaceId, table.memberId, table.clientId)
+      .where(sql`${table.revokedAt} IS NULL`),
+    // A member's connections in Settings, newest first.
+    index('idx_assistant_connections_member').on(
+      table.workspaceId,
+      table.memberId,
+      table.createdAt,
+      table.id,
+    ),
+    // "Is this issue the home of a live connection?", which the auto-archive asks.
+    index('idx_assistant_connections_home')
+      .on(table.workspaceId, table.homeIssueId)
+      .where(sql`${table.revokedAt} IS NULL`),
   ],
 )
 
