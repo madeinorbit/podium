@@ -215,6 +215,9 @@ it.each([
         PATH: `${bin}:${process.env.PATH ?? ''}`,
         PODIUM_STATE_DIR: dirs.machine,
         PODIUM_NO_SCOPE: '1',
+        // Under the state directory a host socket passes the 107 bytes its path may have, on a
+        // computer without /run/user/<uid>.
+        PODIUM_HOST_SOCKET_DIR: join(root, 's'),
         PODIUM_LOG: 'info',
         PODIUM_TEST_DELIVERY_DIR: records,
         PODIUM_TEST_DELIVERY_HOOK_PORT: String(hookPort),
