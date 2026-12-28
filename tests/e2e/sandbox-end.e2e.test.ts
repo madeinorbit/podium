@@ -57,6 +57,7 @@ import {
 } from '../../apps/server/src/cloud-runtime'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { SessionRegistry } from '../../apps/server/src/live/relay'
+import { heldBranchId } from '../../apps/server/src/modules/cloud/agent-branches'
 import { continuedChat } from '../../apps/server/src/modules/cloud/continued-chat'
 import { endSandboxesOf, judgeSandbox } from '../../apps/server/src/modules/cloud/end'
 import { defineCloudMachineJobs } from '../../apps/server/src/modules/cloud/jobs'
@@ -528,6 +529,10 @@ async function world() {
       await store.sessions.updateColumns(scope, sessionId, { machineId: laptop }, {})
       await store.issues.applyWorktreeEnd(issueId, { machineId: { wrote: from, to: laptop } }, AT)
     })
+  const drop = async (sessionId: SessionId) =>
+    await sessions(
+      async (scope) => await store.sessions.updateColumns(scope, sessionId, { deletedAt: AT }, {}),
+    )
   const close = async (issueId: IssueId) =>
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, issueId, {
       stage: 'done',
@@ -590,6 +595,7 @@ async function world() {
       add,
       park,
       moved,
+      drop,
       close,
       say,
       issue,
@@ -873,6 +879,27 @@ it('is deleted at once when its last task and agent moved away', async () => {
   await w.settle()
   expect((await w.box(machineId)).powerObserved).toBe('deleted')
   expect(w.ran).toContain('cloud.prepareSleep')
+}, 60_000)
+
+it('lets the saved branch of an agent go with the agent', async () => {
+  const w = await world()
+  const { issueId, sessionId, machineId } = await w.task()
+  await w.store.agentBranches.insert(
+    { sessionId, issueId, machineId, branch: 'issue/1-x--agent' },
+    Date.now(),
+  )
+  const held = async () => await w.store.machineCommandFiles.get(heldBranchId(sessionId), 'bundle')
+  await w.store.machineCommandFiles.insert(
+    heldBranchId(sessionId),
+    [{ name: 'bundle', size: 1, sha256: 'x', storageKey: 'machine-command-files/x' }],
+    Date.now(),
+  )
+  await w.judge(machineId)
+  expect(await held()).toBeDefined()
+  await w.drop(sessionId)
+  await w.judge(machineId)
+  expect(await held()).toBeUndefined()
+  expect(await w.store.agentBranches.get(sessionId)).toBeUndefined()
 }, 60_000)
 
 it("a member's sandboxes and saves go with the member", async () => {

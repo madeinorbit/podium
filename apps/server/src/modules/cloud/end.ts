@@ -27,6 +27,8 @@ import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import type { SessionRow } from '../../store/types'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
+import { deleteCommandFiles } from '../machine-commands'
+import { heldBranchId } from './agent-branches'
 import { SANDBOX_END } from './end-refs'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { stopping } from './power'
@@ -105,6 +107,20 @@ export async function endSandboxesOf(store: SessionStore, member: UserId): Promi
   }
 }
 
+/**
+ * The commits an agent with a branch of its own saved at each settle (`agent-branches.ts`) go when
+ * the agent or its task is gone for good: until then somebody may still take them.
+ */
+async function letGoAgentSaves(store: SessionStore, machineId: MachineId): Promise<void> {
+  for (const { sessionId, issueId } of await store.agentBranches.onMachine(machineId)) {
+    const session = await store.sessions.getSession(sessionId)
+    const issue = await store.issues.getIssueLive(issueId)
+    if (session && !session.deletedAt && issue && !issue.deletedAt) continue
+    await deleteCommandFiles(store, [heldBranchId(sessionId)])
+    await store.agentBranches.delete(sessionId)
+  }
+}
+
 /** What is so of one sandbox now, and what follows. In the caller's transaction. */
 export async function judgeSandbox(
   store: SessionStore,
@@ -113,6 +129,7 @@ export async function judgeSandbox(
 ): Promise<void> {
   const row = await store.cloudMachines.get(machineId)
   if (row?.purpose !== 'sandbox') return
+  await letGoAgentSaves(store, machineId)
   const { empty, tasks, sessions } = await useOf(store, machineId)
   if (row.powerDesired === 'deleted') {
     // Its saves wait for whoever comes back. When nobody can, they go.
