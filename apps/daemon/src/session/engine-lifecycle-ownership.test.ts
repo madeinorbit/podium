@@ -36,7 +36,6 @@ import type {
   CodexJournalEntry,
   CodexRawSocket,
   CodexTransport,
-  EngineAttachment,
   EngineSpawnRequest,
   EngineSupervisor,
   SessionEngineOwner,
@@ -91,6 +90,7 @@ function recordingScope(spawned: Array<{ label: string; cmd: string }>) {
     connection: {
       onData: () => () => {},
       onExit: () => () => {},
+      onClose: () => () => {},
       signal: () => {},
       write: async () => 0,
     },
@@ -209,12 +209,13 @@ function rawSocketOver(transport: CodexTransport): CodexRawSocket {
   } as CodexRawSocket
 }
 
-function heldEngine(): EngineAttachment {
+function heldEngine() {
   return {
     ready: Promise.resolve({ lease: true, childPid: 4242 }),
     connection: {
       onData: () => () => {},
       onExit: () => () => {},
+      onClose: () => () => {},
       signal: () => {},
     },
     dispose: () => {},

@@ -46,6 +46,7 @@ import {
   type EngineAttachment,
   type EngineBindingRecords,
   EngineBindUnrecoverable,
+  type EngineChannelLoss,
   type EngineProcessOwner,
   type EngineSupervisor,
   type SessionEngineOwner,
@@ -251,6 +252,14 @@ interface HeldEngine {
   client: ClaudeStreamClient
   childPid: number | undefined
   exit: { code: number; signal: number } | undefined
+  /** The channel is gone though the engine never said it ended (POD-9253). */
+  lost?: EngineChannelLoss
+  /** The end of an engine that may hold half a line; settles once it is over. */
+  ending?: Promise<void>
+  /** Podium ended the engine behind a lost channel; no exit status exists. */
+  ended: boolean
+  /** Told when `ended` turns true. */
+  endedCbs: Set<() => void>
   banner: string
   configuration?: { model?: string; effort?: string }
 }
@@ -305,6 +314,7 @@ function hostLineTransport(
   sessionId: SessionId,
   attachment: EngineAttachment,
   banner: { text: string },
+  endedCbs: Set<() => void>,
 ): ClaudeStreamTransport {
   const write = attachment.connection.write
   if (!write) {
@@ -319,8 +329,8 @@ function hostLineTransport(
     writeLine(line) {
       if (closed) return
       send(Buffer.from(`${line}\n`)).catch(() => {
-        // A write to a dead channel is the engine being gone; the close path
-        // reports it, and throwing here would surface the fact twice.
+        // A refused write is the engine or its channel being gone; `onExit`
+        // or `onLost` reports it, and throwing here would say it twice.
       })
     },
     onLine(handler) {
@@ -338,9 +348,18 @@ function hostLineTransport(
       })
     },
     onExit(handler) {
-      return attachment.connection.onExit((code, signal) =>
+      const off = attachment.connection.onExit((code, signal) =>
         handler(code, signal === 0 ? null : String(signal)),
       )
+      const onEnded = (): void => handler(null, null)
+      endedCbs.add(onEnded)
+      return () => {
+        off()
+        endedCbs.delete(onEnded)
+      }
+    },
+    onLost(handler) {
+      return attachment.connection.onLost?.((loss) => handler(loss.detail)) ?? (() => {})
     },
     close() {
       if (closed) return
@@ -414,9 +433,16 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       client: undefined as unknown as ClaudeStreamClient,
       childPid: undefined,
       exit: undefined,
+      ended: false,
+      endedCbs: new Set(),
       banner: '',
     }
     engines.set(sessionId, held)
+    attachment.connection.onLost?.((loss) => {
+      held.lost = loss
+      log.warn('lost the channel to the Claude stream engine', { sessionId, ...loss })
+      if (loss.inputUncertain) held.ending = endLost(sessionId, held)
+    })
     attachment.connection.onExit((code, signal) => {
       held.exit = { code, signal }
       if (engines.get(sessionId) === held) {
@@ -424,6 +450,26 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       }
     })
     return held
+  }
+
+  /**
+   * END AN ENGINE THAT MAY HOLD HALF A LINE (POD-9253). It would read the next
+   * message as the rest of that line, so nothing may be sent to it again. The
+   * next turn resumes the conversation in a fresh engine, and an engine proven
+   * gone lets the transcript settle whether the message arrived.
+   */
+  async function endLost(sessionId: SessionId, held: HeldEngine): Promise<void> {
+    const label = claudeEngineProcessKey(deps.facts, sessionId)
+    const owner = adapterFor(sessionId)
+    try {
+      await owner.destroyEngine(label, sessionId)
+      if ((await owner.engineAlive(label)) !== false) return
+    } catch (err) {
+      log.warn('could not end the engine behind a lost channel', { sessionId, label, err })
+      return
+    }
+    held.ended = true
+    for (const cb of [...held.endedCbs]) cb()
   }
 
   /**
@@ -503,7 +549,8 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       } catch {
         // Already gone; the sweep below is still owed its scope.
       }
-      await engineExited(held, deps.gracefulExitMs)
+      // A lost channel carries neither the signal nor the exit.
+      if (!held.lost) await engineExited(held, deps.gracefulExitMs)
       held.attachment.dispose()
     }
     await adapterFor(sessionId).destroyEngine(
@@ -547,15 +594,20 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     spec: ClaudeStreamTurnSpec,
   ): Promise<string> {
     const banner = { text: held.banner }
-    const transport = hostLineTransport(sessionId, held.attachment, {
-      get text() {
-        return banner.text
+    const transport = hostLineTransport(
+      sessionId,
+      held.attachment,
+      {
+        get text() {
+          return banner.text
+        },
+        set text(value: string) {
+          banner.text = value
+          held.banner = value
+        },
       },
-      set text(value: string) {
-        banner.text = value
-        held.banner = value
-      },
-    })
+      held.endedCbs,
+    )
     // The id this invocation named (`--session-id` fresh, `--resume` after):
     // the CLI keeps it, and reports it only once a user line arrives.
     const claudeSessionId = spec.sessionUuid ?? spec.resumeValue
@@ -602,7 +654,14 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     const workdir = sessionSpec.workdir
     const context = sessionSpec.harnessContext
     const held = engines.get(sessionId)
-    if (held && held.exit === undefined) {
+    if (held?.lost) {
+      // The channel is gone. An engine that may hold half a line ends; any
+      // other is adopted again below, once this hold on it is released.
+      await held.ending
+      if (held.lost.inputUncertain && !held.ended) await terminate(sessionId, false)
+      held.client.close()
+      held.attachment.dispose()
+    } else if (held && held.exit === undefined) {
       if (held.configuration?.model === spec.model && held.configuration?.effort === spec.effort) {
         return held
       }

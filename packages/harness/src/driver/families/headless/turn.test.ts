@@ -317,6 +317,29 @@ describe('a hosted one-shot turn', () => {
     expect((error as HeadlessTurnError).harnessSessionId).toBe('pinned-2')
   })
 
+  it('fails a turn whose output can no longer be read, and ends its child (POD-9253)', async () => {
+    fakes = createFakeHosts()
+    const dir = tempDir()
+    const count = join(dir, 'incarnations')
+    const { handle, label } = runTurn({
+      owner: fakes.owner,
+      spec: { agent: 'grok', cwd: dir, prompt: `WAIT:${join(dir, 'go')}`, sessionUuid: 'pinned-9' },
+      sessionId: asSessionId('s-lost'),
+      snapshot: testHarnessSnapshot({ grok: fakeGrok(dir) }),
+      env: { INCARNATIONS: count },
+    })
+    await waitFor(() => incarnations(count) === 1)
+    fakes.lose(label, 'its host could not be reached again')
+    await expect(handle.done).rejects.toMatchObject({
+      message: expect.stringContaining(
+        'Podium lost its connection to the turn before it finished: its host could not be reached',
+      ),
+      harnessSessionId: 'pinned-9',
+    })
+    await waitFor(() => fakes?.hosts.has(label) === false)
+    expect(fakes.destroyed).toEqual([label])
+  })
+
   it('codex: captures the thread id, the agent message and live tool/partial events', async () => {
     fakes = createFakeHosts()
     const dir = tempDir()

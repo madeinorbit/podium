@@ -21,6 +21,23 @@ import type { Buffer } from 'node:buffer'
 import type { SessionId } from '@podium/model'
 import type { BoundCommand } from '../../bound-command.js'
 
+/**
+ * THE CHANNEL TO AN ENGINE IS GONE AND THE ENGINE NEVER SAID IT ENDED (POD-9253).
+ *
+ * A dropped host connection is repaired below the family. This is what is left
+ * when it could not be, or not honestly: whatever ran over the channel must
+ * fail where the user can see it.
+ */
+export interface EngineChannelLoss {
+  /** Why, as the end of a sentence the user reads. */
+  detail: string
+  /**
+   * Input was on its way. The engine may hold half a line, which the next one
+   * would run into, so this engine must not be written to again.
+   */
+  inputUncertain: boolean
+}
+
 /** One held engine attachment: the supervisor's handle on a live engine. */
 export interface EngineAttachment {
   /**
@@ -35,6 +52,9 @@ export interface EngineAttachment {
     /** The host's EXITED frame — the real status, never a dead-pipe inference.
      *  Returns an unsubscribe. */
     onExit(cb: (code: number, signal: number) => void): () => void
+    /** The channel is gone for good; see {@link EngineChannelLoss}. Fires at
+     *  most once. Returns an unsubscribe. */
+    onLost?(cb: (loss: EngineChannelLoss) => void): () => void
     /** Deliver a signal to the engine's process group. */
     signal(signum: number): void
     /** Stdin for stdio engines (grok ACP). Absent where the transport owns

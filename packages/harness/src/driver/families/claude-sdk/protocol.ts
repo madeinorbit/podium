@@ -366,6 +366,8 @@ export interface ClaudeStreamTransport {
   /** One JSON object per line; returns an unsubscribe. */
   onLine(cb: (line: string) => void): () => void
   onExit(cb: (code: number | null, signal: string | null) => void): () => void
+  /** The channel is gone while the CLI may still run (POD-9253). */
+  onLost?(cb: (detail: string) => void): () => void
   close(): void
 }
 
@@ -596,7 +598,8 @@ export function createClaudeStreamClient(
   let sessionId = ''
   let handshaken = false
   let closed = false
-  let transportExited = false
+  /** The CLI exited, or the channel to it is gone. */
+  let transportGone = false
   let initializationResponse: unknown
   let resolveReady!: (id: string) => void
   let rejectReady!: (error: Error) => void
@@ -1258,33 +1261,46 @@ export function createClaudeStreamClient(
     markExited = resolve
   })
   const offLine = transport.onLine(onLine)
-  const offExit = transport.onExit((code, signal) => {
-    transportExited = true
-    markExited()
-    for (const pending of pendingControls.values())
-      pending.reject(new Error('Claude control transport exited'))
+  /** Nothing more arrives: settle everything that waits on the channel. */
+  const endTransport = (why: {
+    control: string
+    interrupt: string
+    ready: string
+    turn: string
+  }) => {
+    if (transportGone) return
+    transportGone = true
+    for (const pending of pendingControls.values()) pending.reject(new Error(why.control))
     pendingControls.clear()
     offLine()
-    settleAllAcks({
-      outcome: 'unconfirmed',
-      detail: 'the Claude model host exited before it confirmed the interrupt',
-    })
+    settleAllAcks({ outcome: 'unconfirmed', detail: why.interrupt })
     denyPendingPermissions()
     if (!openTurn) {
       // A no-op once ready has settled.
-      rejectReady(
-        new HeadlessTurnFailure(
-          handshaken
-            ? 'the Claude model host process exited before it reported a session id'
-            : 'the Claude model host process exited before it initialized',
-        ),
-      )
+      rejectReady(new HeadlessTurnFailure(why.ready))
       return
     }
-    if (openTurn && !openTurn.settled) {
-      const how = signal ? `on ${signal}` : `with code ${code}`
-      failOpenTurn(`the Claude model host process exited ${how} before the turn finished`)
-    }
+    failOpenTurn(why.turn)
+  }
+  const offExit = transport.onExit((code, signal) => {
+    markExited()
+    const how = signal ? `on ${signal}` : `with code ${code}`
+    endTransport({
+      control: 'Claude control transport exited',
+      interrupt: 'the Claude model host exited before it confirmed the interrupt',
+      ready: handshaken
+        ? 'the Claude model host process exited before it reported a session id'
+        : 'the Claude model host process exited before it initialized',
+      turn: `the Claude model host process exited ${how} before the turn finished`,
+    })
+  })
+  const offLost = transport.onLost?.((detail) => {
+    endTransport({
+      control: 'Claude control transport lost',
+      interrupt: 'Podium lost its connection to Claude before the interrupt was confirmed',
+      ready: `Podium lost its connection to Claude before it was ready: ${detail}`,
+      turn: `Podium lost its connection to Claude before the turn finished: ${detail}`,
+    })
   })
 
   // The handshake goes out before any turn: the CLI answers with a
@@ -1351,6 +1367,7 @@ export function createClaudeStreamClient(
     ready,
     turn(prompt, callbacks, options) {
       if (closed) throw new Error('the Claude stream client is closed')
+      if (transportGone) throw new Error('the connection to Claude is gone')
       if (openTurn && !openTurn.settled) throw new Error('a Claude stream turn is already open')
       let resolve!: (value: ClaudeStreamTurnOutcome) => void
       let reject!: (error: Error) => void
@@ -1508,7 +1525,7 @@ export function createClaudeStreamClient(
         options.timeoutMs > 60_000
       )
         throw new Error('Control read requires a bounded positive timeout')
-      if (closed || transportExited || options.signal?.aborted)
+      if (closed || transportGone || options.signal?.aborted)
         throw new Error('Control read cancelled or transport closed')
       const requestId = randomUUID()
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -1529,7 +1546,7 @@ export function createClaudeStreamClient(
           }, options.timeoutMs)
           void handshake.then(() => {
             if (!active) return
-            if (closed || transportExited || options.signal?.aborted) {
+            if (closed || transportGone || options.signal?.aborted) {
               reject(new Error('Control read cancelled or transport closed'))
               return
             }
@@ -1567,6 +1584,7 @@ export function createClaudeStreamClient(
       pendingControls.clear()
       offLine()
       offExit()
+      offLost?.()
       denyPendingPermissions()
       settleAllAcks({
         outcome: 'unconfirmed',
