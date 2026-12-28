@@ -460,7 +460,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const machine = useSessionContextMachine(session.machineId)
   const sandbox = pool && sandboxes(pool).at(session.machineId)
   const sandboxLine = sandbox?.progress(model.session)
-  const sleep = sandbox && model.session?.cloudSleepState
+  const sleep = sandbox ? model.session?.cloudSleepState : undefined
   const sessionId = session.sessionId
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.

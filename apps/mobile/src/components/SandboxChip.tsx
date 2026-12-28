@@ -22,7 +22,7 @@ export function sandboxComposerPlaceholder(
   state: SessionModel['cloudSleepState'],
   fallback: string,
 ) {
-  if (state === 'waking') return 'Waking the agent. Your message will queue…'
+  if (state === 'waking') return 'Message while it wakes…'
   return state ? 'Message to wake it' : fallback
 }
 

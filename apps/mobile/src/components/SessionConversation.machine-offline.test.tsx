@@ -258,9 +258,7 @@ it('keeps sending available while the sandbox sleeps and clears the machine warn
   expect(composer.disabled).toBe(false)
   expect(screen.queryByTestId('machine-offline-banner')).toBeNull()
   update('awake')
-  const waking = await screen.findByPlaceholderText<HTMLInputElement>(
-    'Waking the agent. Your message will queue…',
-  )
+  const waking = await screen.findByPlaceholderText<HTMLInputElement>('Message while it wakes…')
   expect(waking).toBe(composer)
   expect(waking.disabled).toBe(false)
 })
