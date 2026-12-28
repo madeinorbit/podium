@@ -84,7 +84,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const again = await connect(A, 'carol')
 
       for (const index of [P, Q]) {
-        for (const headers of [{}, { 'Podium-Workspace-Id': B }]) {
+        const named: Record<string, string>[] = [{}, { 'Podium-Workspace-Id': B }]
+        for (const headers of named) {
           const answer = await post(index, alice.token, headers)
           expect(answer.status).toBe(200)
           expect(answer.text).toContain('"tools"')

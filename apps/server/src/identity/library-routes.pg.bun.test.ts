@@ -226,7 +226,9 @@ test('two processes that meet a new client at the same moment both go on', async
       `${APP}/sign-in`,
       `${APP}/sign-in`,
     ])
-    const rows = await clients[0]`select 1 from "oauthClient" where "clientId" = ${clientId}`
+    const [client] = clients
+    if (!client) throw new Error('no database client')
+    const rows = await client`select 1 from "oauthClient" where "clientId" = ${clientId}`
     expect(rows).toHaveLength(1)
   }
   // More inserts than rows: the two did collide.
