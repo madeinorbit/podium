@@ -46,7 +46,7 @@ import type {
   TurnReceipt,
 } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
-import type { CommandPrincipal } from '../../command-principal'
+import { type CommandPrincipal, connectionActor } from '../../command-principal'
 import { selectMailNudgeSession } from '../../issue-util'
 import { failureNoticeId, spawnPromptMessageId } from '../../message-ids'
 import type {

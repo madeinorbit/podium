@@ -350,11 +350,15 @@ describe('an answer to a pending question', () => {
     const command = await h.o.store.machineCommands.get(answerCommandId('ixn-db'))
     expect(command).toBeDefined()
     // The machine is told the answer and nothing about the connection.
-    const sent = h.o.daemon.find(
-      (frame) => frame.type === 'machineCommand' && frame.kind === 'session.answer',
-    )
-    expect(sent).toMatchObject({ body: { rowId: 'ixn-db', answeredBy: 'human' } })
-    expect((sent as { body: object } | undefined)?.body).not.toHaveProperty('connection')
+    const sent = await vi.waitFor(() => {
+      const frame = h.o.daemon.find(
+        (sentFrame) => sentFrame.type === 'machineCommand' && sentFrame.kind === 'session.answer',
+      )
+      if (!frame) throw new Error('the machine was not handed the answer')
+      return frame as { body: object }
+    })
+    expect(sent.body).toMatchObject({ rowId: 'ixn-db', answeredBy: 'human' })
+    expect(sent.body).not.toHaveProperty('connection')
 
     const again = await h.ok({ task: h.task.ref, choice: { askId, option: 'SQLite' } })
     expect(again.outcome).toBe('already-answered')
@@ -460,10 +464,10 @@ describe("the task's own question", () => {
     const sid = await h.seat(h.task.id)
     const askId = await h.question(h.task, sid)
     const askedAt = askId.slice(askId.indexOf('@') + 1)
-    const elsewhere = await h.issue('Side work')
+    // `podium issue attach --spinoff`: a new top-level issue, outside the home issue's subtree.
     await h.o.call.issues.attachSession({
       sessionId: sid,
-      targetId: elsewhere.id,
+      newSpinoff: { title: 'Side work' },
       confirmRehome: true,
     })
     const submitted = vi.spyOn(h.services.syncWrite, 'submitDetailed')

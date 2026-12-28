@@ -16,6 +16,7 @@ import type {
   ActorRef,
   AgentKind,
   AgentRuntimeState,
+  AssistantConnectionId,
   Attribution,
   Geometry,
   HarnessRef,
