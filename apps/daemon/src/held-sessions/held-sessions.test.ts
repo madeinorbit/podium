@@ -69,6 +69,8 @@ interface Daemon {
   sent: DaemonMessage[]
   recovered: ReattachControl[]
   linked: { up: boolean }
+  /** The sessions whose terminal host keeps its screen. */
+  screens: Set<SessionId>
 }
 
 /**
@@ -107,6 +109,7 @@ function daemon(
     sent,
     recovered: [] as ReattachControl[],
     linked,
+    screens: new Set<SessionId>(),
   } as unknown as Daemon
   d.access = new SessionAccessStore({
     markers: {
@@ -141,6 +144,8 @@ function daemon(
       await recover(d, msg)
     },
     send,
+    // As `picturesActive`: only a connected server can have accepted pictures.
+    picturesActive: (id) => linked.up && d.screens.has(id),
     ...(opts.finishParked
       ? { finishParked: (id: SessionId) => opts.finishParked?.(d, id) ?? Promise.resolve() }
       : {}),
@@ -305,6 +310,45 @@ describe('a link that drops and returns while the daemon runs', () => {
     // The answer goes out off the connect path, once.
     d.held.answer('request-2')
     await vi.waitFor(() => expect(d.sent.map((m) => m.type)).toEqual(['machineSessionsHeld']))
+  })
+})
+
+describe('whether a session’s output carries pictures (POD-9264)', () => {
+  /** A bind as `sendBind` states it: pictures only while the server is known to take them. */
+  const bindNow = async (d: Daemon, msg: ReattachControl) =>
+    emit(
+      d,
+      bindFrame(msg.sessionId, {
+        ...(d.linked.up && d.screens.has(msg.sessionId) ? { pictures: true } : {}),
+      }),
+    )
+  const picturesIn = async (d: Daemon) =>
+    Object.fromEntries(
+      (await d.held.list('request-1')).sessions.map((entry) => [
+        entry.sessionId,
+        entry.bind?.pictures,
+      ]),
+    )
+
+  it('a session picked up before the link is back is listed with pictures once it is', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false, recover: bindNow })
+    d.screens.add(SHELL).add(AGENT)
+    await d.held.recoverAll()
+    d.linked.up = true
+    // Without it the server serves a device that attaches no screen, only later output.
+    expect(await picturesIn(d)).toEqual({ [SHELL]: true, [AGENT]: true, [ENGINE]: undefined })
+  })
+
+  it('a terminal that no longer has a screen host is not listed with the pictures it had', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: true, recover: bindNow })
+    d.screens.add(SHELL)
+    emit(d, bindFrame(SHELL, { agentKind: 'shell', cmd: 'bash', pictures: true }))
+    d.screens.delete(SHELL)
+    expect((await picturesIn(d))[SHELL]).toBeUndefined()
   })
 })
 
