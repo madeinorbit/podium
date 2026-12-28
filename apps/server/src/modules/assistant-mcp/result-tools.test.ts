@@ -5,8 +5,9 @@
  * ask a machine in `modules/git/queries.test.ts`.
  */
 
+import { randomUUID } from 'node:crypto'
 import type { Client } from '@modelcontextprotocol/client'
-import { asUserId, NewSessionId, type SessionId, type TranscriptItem } from '@podium/model'
+import { asSessionId, asUserId, type SessionId, type TranscriptItem } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -75,7 +76,7 @@ async function setup(allTasks = true) {
     owner = member,
     lastActive = T0,
   ): Promise<SessionId> => {
-    const id = NewSessionId()
+    const id = asSessionId(randomUUID())
     await seedSessionRow(store, fixtureWriteScope(), {
       id,
       issueId,
@@ -370,11 +371,9 @@ describe('get_changes', () => {
         return FILES
       },
     })
-    expect((await h.call('get_changes', { task: ref })).data).toMatchObject({
-      available: true,
-      scope: 'landed',
-      landed: true,
-      totals: { files: 2 },
+    expect(await h.call('get_changes', { task: ref })).toMatchObject({
+      isError: false,
+      data: { available: true, scope: 'landed', landed: true, totals: { files: 2 } },
     })
     vi.restoreAllMocks()
     h.machine({ branchReflog: 'other\nfirst' })

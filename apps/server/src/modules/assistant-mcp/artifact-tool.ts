@@ -6,7 +6,7 @@
  */
 
 import type { IssuePanelArtifact } from '@podium/model'
-import { canonicalAssetType, formatPodiumLink } from '@podium/protocol'
+import { formatPodiumLink } from '@podium/protocol'
 import { artifactContentType } from '../issues/artifact-store'
 import type { IssueArtifactContent } from '../issues/service/crud'
 import {
@@ -30,6 +30,9 @@ export const IMAGE_MAX_BYTES = 3 * 1024 * 1024
 export const TEXT_FILE_MAX_BYTES = 2 * 1024 * 1024
 
 type Shown = 'text' | 'image' | 'link'
+
+/** The media type a file's name says, without its parameters. */
+const typeOf = (path: string): string => artifactContentType(path).split(';')[0]?.trim() ?? ''
 
 /** The picture format the bytes really have: a client may fail on a wrongly named one. */
 export function imageTypeOf(bytes: Uint8Array): string | undefined {
@@ -84,7 +87,7 @@ function listing(ctx: AssistantToolContext, report: TaskReport, show: (text: str
       files: (artifact.files ?? []).map((file) => ({
         path: file.path,
         size: file.size,
-        type: canonicalAssetType(artifactContentType(file.path)),
+        type: typeOf(file.path),
       })),
     },
   }))
@@ -189,7 +192,7 @@ export const READ_ARTIFACT_TOOL: AssistantTool = {
     if (file !== undefined && artifact.files && !known)
       throw new ToolRefusal(`this attachment holds no file ${literal(file)}; the list names its files`)
     const url = linkTo(ctx, ref, artifact, entry)
-    const type = canonicalAssetType(artifactContentType(entry))
+    const type = typeOf(entry)
     const answer = (shown: Shown, size: number | null, more: { text?: string; next?: number | null }) => ({
       task: ref,
       url,
