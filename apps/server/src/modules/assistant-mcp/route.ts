@@ -56,13 +56,13 @@ import type { TokenNamedWorkspace } from '../../workspace-edge'
 import { principalOfToken } from '../assistant-connections/platform-port'
 import { withRepoNames } from '../assistant-connections/repo-names'
 import { NO_SUCH_PROCEDURE } from '../issues/relay-gate'
+import { assistantInstructions } from './instructions'
 import {
   type AssistantMcpLimits,
   type Budget,
   DEFAULT_ASSISTANT_MCP_LIMITS,
   takeBudget,
 } from './limits'
-import { assistantInstructions } from './instructions'
 import { assistantReads } from './reads'
 import {
   ASSISTANT_MCP_PATH,
@@ -587,7 +587,10 @@ export class AssistantEndpoint {
       },
       // A tool links into Podium, and the greeting names the workspace; no other call asks the
       // platform for the workspace's page.
-      origin: tool || GREETINGS.has(method ?? '') ? await this.deps.config.workspaceAppUrl(token.workspaceId) : '',
+      origin:
+        tool || GREETINGS.has(method ?? '')
+          ? await this.deps.config.workspaceAppUrl(token.workspaceId)
+          : '',
       reads: assistantReads(workspace, principal),
       runs: assistantRunReads(workspace.store),
       services: workspace.services,

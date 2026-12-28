@@ -226,7 +226,10 @@ async function rangeOf(report: TaskReport, landed: boolean, git: Git): Promise<R
   if (worktreePath) return { scope: 'branch', cwd: worktreePath, base: parentBranch }
   if (branch) return { scope: 'branch', cwd: repoPath, base: parentBranch, to: branch }
   if ((report.sessions ?? []).length === 0)
-    throw new Unavailable('not-started', 'No agent has worked on this task yet, so it has no changes.')
+    throw new Unavailable(
+      'not-started',
+      'No agent has worked on this task yet, so it has no changes.',
+    )
   return { scope: 'shared-folder', cwd: repoPath, base: 'HEAD' }
 }
 
@@ -381,7 +384,10 @@ const FILE_SCHEMA = {
       enum: ['added', 'modified', 'deleted', 'renamed', 'untracked'],
       description: 'untracked: a new file the agent has not added to git yet.',
     },
-    added: { ...NULLABLE_COUNT, description: 'Lines added; null when not counted (binary, untracked).' },
+    added: {
+      ...NULLABLE_COUNT,
+      description: 'Lines added; null when not counted (binary, untracked).',
+    },
     removed: { ...NULLABLE_COUNT, description: 'Lines removed; null when not counted.' },
     agentText: agentTextSchema('The path in the repository, and the old path of a renamed file.'),
   },
@@ -457,7 +463,10 @@ export const GET_CHANGES_TOOL: AssistantTool = {
         properties: {
           tooLarge: { type: 'boolean', description: 'Too large to read: ask for one file.' },
           totalChars: { type: 'integer' },
-          nextOffset: { ...NULLABLE_COUNT, description: 'Pass as "offset" for more; null: the end.' },
+          nextOffset: {
+            ...NULLABLE_COUNT,
+            description: 'Pass as "offset" for more; null: the end.',
+          },
           agentText: agentTextSchema('The diff.'),
         },
         required: ['tooLarge', 'totalChars', 'nextOffset', 'agentText'],
@@ -493,7 +502,10 @@ export const GET_CHANGES_TOOL: AssistantTool = {
     }
     let read: Read
     try {
-      read = await readChanges(ctx, report, merge.merged === true, { all: args.diff === true, file })
+      read = await readChanges(ctx, report, merge.merged === true, {
+        all: args.diff === true,
+        file,
+      })
     } catch (error) {
       if (!(error instanceof Unavailable)) throw error
       return textResult(

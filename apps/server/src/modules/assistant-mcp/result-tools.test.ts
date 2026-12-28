@@ -127,8 +127,7 @@ async function setup(allTasks = true) {
       const op = kind.kind === 'git.read' ? request.op : kind.kind
       const answer = answers[op]
       if (answer === undefined) return { ok: false, output: `fatal: /home/robin/${op}` }
-      const output =
-        typeof answer === 'string' ? answer : answer(request.args ?? {}, request.cwd)
+      const output = typeof answer === 'string' ? answer : answer(request.args ?? {}, request.cwd)
       return kind.kind === 'git.read'
         ? { ok: true, output }
         : { ok: true, path: request.path, content: output }
@@ -221,8 +220,9 @@ describe('read_messages', () => {
     let whole = ''
     let offset: number | null = 0
     while (offset !== null) {
-      const page: Structured = (await h.call('read_messages', { task: ref, message: long.id, offset }))
-        .data
+      const page: Structured = (
+        await h.call('read_messages', { task: ref, message: long.id, offset })
+      ).data
       whole += page.messages[0].agentText.text
       offset = page.nextOffset
     }
@@ -370,7 +370,11 @@ describe('get_changes', () => {
       },
     })
     const got = await h.call('get_changes', { task: ref, diff: true })
-    expect(got.data).toMatchObject({ available: true, totals: { files: 2 }, diff: { tooLarge: true } })
+    expect(got.data).toMatchObject({
+      available: true,
+      totals: { files: 2 },
+      diff: { tooLarge: true },
+    })
   })
 
   it('shows what a landed task brought, from the parent branch’s history', async () => {

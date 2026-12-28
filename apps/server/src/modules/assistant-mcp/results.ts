@@ -32,7 +32,8 @@ export async function readTaskResults(ctx: AssistantToolContext, ref: string): P
   return await readTask(ctx, ref)
 }
 
-const HOME_FOLDER = /(?<![\w.~-])(?:\/(?:home|Users)\/|[A-Za-z]:\\{1,2}Users\\{1,2})[^\s/\\:"'`<>()]+/g
+const HOME_FOLDER =
+  /(?<![\w.~-])(?:\/(?:home|Users)\/|[A-Za-z]:\\{1,2}Users\\{1,2})[^\s/\\:"'`<>()]+/g
 
 /** Agent text as a bot may read it. */
 export type ShownText = (text: string) => string

@@ -98,9 +98,8 @@ describe('git reads on the daemon', () => {
     const branch = (await read('changedFiles', { base: 'main', to: 'task' })).answer.output
     expect(branch).toContain('new.txt')
     expect(branch).not.toContain('sample.txt')
-    const patch = (
-      await read('changesDiff', { base: 'main', path: 'new.txt', oldPath: 'old.txt' })
-    ).answer.output
+    const patch = (await read('changesDiff', { base: 'main', path: 'new.txt', oldPath: 'old.txt' }))
+      .answer.output
     expect(patch).toContain('rename from old.txt')
     expect(patch).toContain('+FIVE\n')
     expect(patch).not.toContain('sample.txt')

@@ -63,7 +63,8 @@ type Said =
     }
 
 /** Mail Podium typed to the agent, for another agent or itself: `renderEnvelope`'s frame. */
-const FRAME = /^\[podium message (\S+) · from (.+?) · to .+?\]\n([\s\S]*?)(?:\n?\[end podium message \1\])?\s*$/
+const FRAME =
+  /^\[podium message (\S+) · from (.+?) · to .+?\]\n([\s\S]*?)(?:\n?\[end podium message \1\])?\s*$/
 
 type Message = Exclude<Said, { from: 'tools' }>
 
@@ -245,7 +246,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
               type: 'string',
               enum: ['person', 'agent', 'other', 'tools'],
               description:
-                'person: sent to the agent by the person, or by an assistant for them. agent: the agent\'s words. other: sent to the agent by another agent or by Podium. tools: tool calls made at this point.',
+                "person: sent to the agent by the person, or by an assistant for them. agent: the agent's words. other: sent to the agent by another agent or by Podium. tools: tool calls made at this point.",
             },
             id: { type: 'string', description: 'The message, to read it in full.' },
             at: NULLABLE_TEXT,

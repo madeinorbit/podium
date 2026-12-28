@@ -151,7 +151,10 @@ export const READ_ARTIFACT_TOOL: AssistantTool = {
           },
           type: { type: 'string', description: 'The media type.' },
           size: { ...NULLABLE_COUNT, description: 'Bytes.' },
-          nextOffset: { ...NULLABLE_COUNT, description: 'Pass as "offset" for more; null: the end.' },
+          nextOffset: {
+            ...NULLABLE_COUNT,
+            description: 'Pass as "offset" for more; null: the end.',
+          },
           agentText: agentTextSchema('The file’s name and, for text, its text.'),
         },
         required: ['id', 'shown', 'type', 'size', 'nextOffset', 'agentText'],
@@ -190,10 +193,16 @@ export const READ_ARTIFACT_TOOL: AssistantTool = {
     const entry = file ?? artifact.entry ?? artifact.files?.[0]?.path ?? nameOf(artifact)
     const known = artifact.files?.find((each) => each.path === entry)
     if (file !== undefined && artifact.files && !known)
-      throw new ToolRefusal(`this attachment holds no file ${literal(file)}; the list names its files`)
+      throw new ToolRefusal(
+        `this attachment holds no file ${literal(file)}; the list names its files`,
+      )
     const url = linkTo(ctx, ref, artifact, entry)
     const type = typeOf(entry)
-    const answer = (shown: Shown, size: number | null, more: { text?: string; next?: number | null }) => ({
+    const answer = (
+      shown: Shown,
+      size: number | null,
+      more: { text?: string; next?: number | null },
+    ) => ({
       task: ref,
       url,
       artifact: {

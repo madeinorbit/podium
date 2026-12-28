@@ -409,31 +409,6 @@ type SignInOutcome =
  | 'identity-changed';
 
 /**
- * UNTIL WHEN AN ASSISTANT STAYS SIGNED IN (POD-9279).
- *
- * A connection is live until its person revokes it, but the assistant can only use it while the
- * platform's sign-in server renews its tokens. Those tokens are the platform's rows. They end
- * after a month without use, and the platform withdraws them when one is used twice. Settings
- * must not show such a connection as working, so it asks the platform each time and keeps
- * nothing: a stored copy would be wrong exactly when it matters.
- */
-
-type SignInState = 
-/** Works until then; every use moves the time. */
-{
-    readonly state: 'active';
-    readonly until: string;
-}
-/** Its person must connect the assistant again. */
- | {
-    readonly state: 'ended';
-}
-/** No platform here answers for sign-ins. */
- | {
-    readonly state: 'unknown';
-};
-
-/**
  * The send vocabulary — the nouns every messages module and every caller of the
  * delivery service speaks (POD-1397).
  *
@@ -741,6 +716,31 @@ type MachineApplyOutcome = {
 } | {
     result: 'platform-not-published';
     platform: string;
+};
+
+/**
+ * UNTIL WHEN AN ASSISTANT STAYS SIGNED IN (POD-9279).
+ *
+ * A connection is live until its person revokes it, but the assistant can only use it while the
+ * platform's sign-in server renews its tokens. Those tokens are the platform's rows. They end
+ * after a month without use, and the platform withdraws them when one is used twice. Settings
+ * must not show such a connection as working, so it asks the platform each time and keeps
+ * nothing: a stored copy would be wrong exactly when it matters.
+ */
+
+type SignInState = 
+/** Works until then; every use moves the time. */
+{
+    readonly state: 'active';
+    readonly until: string;
+}
+/** Its person must connect the assistant again. */
+ | {
+    readonly state: 'ended';
+}
+/** No platform here answers for sign-ins. */
+ | {
+    readonly state: 'unknown';
 };
 
 type OperationActionResult = Record<string, unknown>;
