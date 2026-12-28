@@ -17,11 +17,11 @@ import {
   type SessionId,
 } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
-import { fixtureWriteScope } from '@podium/sync/testing'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientRefusalCode } from '../../client-refusal'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { sessionColumns } from '../../test-support/session-columns'
+import { followIssueStart, runStarted } from '../../test-support/session-run'
 import { effectWriterOf } from '../issues/work-effects'
 import { readableRepos } from '../repos/readable'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
@@ -40,7 +40,10 @@ import {
 } from './task-tools'
 import type { AssistantToolContext } from './tools'
 
-afterEach(() => disposeOracles())
+afterEach(async () => {
+  vi.useRealTimers()
+  await disposeOracles()
+})
 
 const ORIGIN = 'https://app.podium.test/w/acme'
 
@@ -48,11 +51,7 @@ const ORIGIN = 'https://app.podium.test/w/acme'
 type Structured = any
 
 async function setup() {
-  let offset = 0
-  const now = () => Date.now() + offset
-  // The fixture's machine takes a start and never ends its session's run: a started task stays
-  // started, as with an agent at work.
-  const o = await makeOracle({ now, runSessionRuns: false })
+  const o = await makeOracle()
   await o.store.repos.addRepo('/r', o.machineId)
   await o.store.repos.addRepo('/r2', o.machineId)
   await o.store.machines.setMachineInventory(
@@ -103,7 +102,7 @@ async function setup() {
         interaction: async (id) => await services.interactions.get(id),
       },
       services,
-      now,
+      now: Date.now,
     }
   }
   const call = async (name: string, args: Record<string, unknown> = {}) => {
@@ -132,15 +131,15 @@ async function setup() {
     await o.store.effects.get(
       `eff_${derivedUuid('assistant-start', connectionId, taskId, attempt)}`,
     )
-  /** Start a task and wait until its machine took it. */
+  /** Start a task and wait until its machine started the agent. */
   const started = async (args: Record<string, unknown> = {}) => {
     const line = await ok('start_task', { repo: 'r', instructions: 'Add a dark mode.', ...args })
     const row = await o.store.issues.getIssue(noted.at(-1) ?? '')
     if (!row) throw new Error('no task')
     const record = await startOf(row.id)
     if (!record) throw new Error('no start')
-    const settled = await services.effects.awaitSettled(record.id, 20_000)
-    expect([settled?.status, settled?.error ?? null]).toEqual(['succeeded', null])
+    await followIssueStart(o.reg, { effectId: record.id }, 20_000)
+    await runStarted(o.reg, sessionOf(row.id), 20_000)
     return { ...line, id: row.id, sessionId: sessionOf(row.id) }
   }
   const children = async () => await o.call.issues.children({ id: home })
@@ -167,8 +166,9 @@ async function setup() {
     started,
     children,
     deckNode,
+    /** Move every clock on; timers keep running. */
     advance: (ms: number) => {
-      offset += ms
+      vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
     },
   }
 }
@@ -235,22 +235,19 @@ describe('start_task starts one task per request', () => {
     expect(await h.children()).toHaveLength(3)
   })
 
-  it('a stopped, reworded or deleted task does not stand in for a new one', async () => {
+  it('a stopped, deleted or reworded task does not stand in for a new one', async () => {
     const h = await setup()
-    const seen = new Set<string>()
-    const next = async () => {
-      const line = await h.started({ instructions: 'Rename the CLI flag.' })
-      expect(seen.has(line.id)).toBe(false)
-      seen.add(line.id)
-      return line
-    }
-    await h.ok('stop_task', { task: (await next()).task })
-    const reworded = await next()
-    await h.o.call.issues.update({ id: reworded.id, patch: { brief: 'Something else.' } })
-    h.advance(RETRY_WINDOW_MS + 1)
-    const deleted = await next()
+    const args = { instructions: 'Rename the CLI flag.' }
+    const stopped = await h.started(args)
+    await h.ok('stop_task', { task: stopped.task })
+    const deleted = await h.started(args)
     await h.o.call.issues.delete({ id: deleted.id })
-    await next()
+    const reworded = await h.started(args)
+    await h.o.call.issues.update({ id: reworded.id, patch: { brief: 'Something else.' } })
+    h.advance(RETRY_WINDOW_MS + 1_000)
+    await h.ok('start_task', { repo: 'r', ...args })
+    const fresh = h.noted.at(-1)
+    expect(new Set([stopped.id, deleted.id, reworded.id, fresh]).size).toBe(4)
   })
 
   it('a task the person filed with the same brief is not taken for a retry', async () => {
@@ -440,7 +437,7 @@ describe('whether a done task landed (POD-6345)', () => {
   it('a task closed as done with its branch ahead is done and not landed', async () => {
     const h = await setup()
     const task = await h.started()
-    await h.o.store.issues.gitStates.set(fixtureWriteScope(), task.id, {
+    await h.o.reg.issues.reports.store.setGitState(task.id, {
       updatedAt: '2026-12-28T10:00:00.000Z',
       branch: 'issue/x',
       shared: false,
