@@ -402,6 +402,53 @@ describe('an end after the daemon restarted', () => {
     expect(await exits(f, sessionId)).toBe(1)
   })
 
+  it('after a restart the daemon refused, the old process’s end ends the row at once (POD-9264)', async () => {
+    const { f, sessionId, sent, status, ends } = await pickedUp('claude-code')
+    const generation = async () =>
+      (await f.store.observationCheckpoints.get(sessionId))?.observationGeneration
+    const restart = async () => {
+      await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId, replace: true })
+      const { epoch, id } = await nextRunCommand(sent, sessionId)
+      await reportToServer(f.reg, f.machine, 'machineCommandStarted', { epoch, id } as never)
+      expect(await status()).toBe('starting')
+      return { epoch, id }
+    }
+    const refused = await restart()
+    // The start it was asked for would have run under the next generation.
+    expect(await generation()).toBe(3)
+    await reportToServer(f.reg, f.machine, 'machineCommandResult', {
+      ...refused,
+      state: 'failed',
+      reason: 'in-turn',
+      result: { step: 'stop', oldStopped: false },
+    } as never)
+    await vi.waitFor(async () => expect(await status()).toBe('live'))
+    expect(await generation()).toBe(2)
+    await ends(EXITED, 1)
+    expect(await status()).toBe('live')
+    await ends(EXITED, 2)
+    expect(await status()).toBe('exited')
+    expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it('a restart that stopped the old process keeps its generation: a later end of the old one is stale', async () => {
+    const { f, sessionId, sent, status, ends } = await pickedUp('claude-code')
+    await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId, replace: true })
+    const { epoch, id } = await nextRunCommand(sent, sessionId)
+    await reportToServer(f.reg, f.machine, 'machineCommandStarted', { epoch, id } as never)
+    await ends(EXITED, 2)
+    expect(await status()).toBe('starting')
+    await reportToServer(f.reg, f.machine, 'machineCommandResult', {
+      epoch,
+      id,
+      state: 'failed',
+      reason: 'the old process did not confirm its end',
+      result: { step: 'stop', oldStopped: true },
+    } as never)
+    await vi.waitFor(async () => expect(await status()).toBe('hibernated'))
+    expect((await f.store.observationCheckpoints.get(sessionId))?.observationGeneration).toBe(3)
+  })
+
   it.each([
     'the list first',
     'the end first',
