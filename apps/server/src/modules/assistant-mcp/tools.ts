@@ -19,10 +19,18 @@
  */
 
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
-import type { IssueDeckNode, IssueId, MachineId, RepoId, SessionId } from '@podium/model'
+import type {
+  IssueDeckNode,
+  IssueId,
+  MachineId,
+  RepoId,
+  SessionId,
+  SessionOffer,
+} from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
+import type { TaskListingKeyset } from '../../store/issue-listings'
 import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
 import { REPLY_TOOL } from './reply-tool'
@@ -70,7 +78,24 @@ export interface AssistantTaskQuery {
   /** Only the tasks this connection started. */
   readonly mine: boolean
   readonly text?: string
+  /** An ISO instant: only tasks changed then or later. */
+  readonly updatedSince?: string
+  /** {@link AssistantTask.after} of the last task of the page before. */
+  readonly after?: TaskListingKeyset
   readonly limit: number
+}
+
+/** What a task's asks are read from (`asksOf`): get_task has the report, the list its row. */
+export interface AskSubject {
+  readonly id: IssueId
+  readonly stage: string
+  readonly closedReason?: string | null
+  readonly needsHuman?: boolean
+  readonly humanQuestion?: string | null
+  readonly humanQuestionOptions?: readonly string[] | null
+  readonly humanQuestionAskedBy?: string | null
+  readonly humanQuestionAskedAt?: string | null
+  readonly sessions?: readonly { sessionId: SessionId; offer?: SessionOffer | null }[]
 }
 
 /** One task of the list, with its deck's word. */
@@ -80,6 +105,12 @@ export interface AssistantTask {
   readonly parentId: IssueId | null
   readonly closeReason: string | null
   readonly mine: boolean
+  readonly draft: boolean
+  readonly updatedAt: string
+  /** Where its agents run, or else where it would: `online` is Podium's link to the machine. */
+  readonly machines: readonly { readonly name: string; readonly online: boolean }[]
+  readonly asking: AskSubject
+  readonly after: TaskListingKeyset
 }
 
 /** What a tool sees of the call it serves. */

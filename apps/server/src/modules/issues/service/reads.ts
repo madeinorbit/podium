@@ -49,6 +49,7 @@ import type {
   IssueListingKeyset,
   IssueListingShape,
   TaskListingInput,
+  TaskListingKeyset,
 } from '../../../store/issue-listings'
 import type { SessionFacts } from '../../sessions/facts'
 import { deepestOwner, soleOwner } from '../folder-owner'
@@ -683,11 +684,11 @@ export class IssueReportsModule {
   async taskListing(
     input: Omit<TaskListingInput, 'member'>,
     member: UserId,
-  ): Promise<{ row: IssueRow; node: IssueDeckNode }[]> {
-    const rows = await this.store.deps.store.issues.listTasksOf({ ...input, member })
+  ): Promise<{ row: IssueRow; node: IssueDeckNode; after: TaskListingKeyset }[]> {
+    const found = await this.store.deps.store.issues.listTasksOf({ ...input, member })
     const decks = await readDecks(
       this.store,
-      rows,
+      found.map(({ row }) => row),
       // Tasks are shared with every member (POD-6288); the sessions on them are the member's own.
       () => true,
       async (row) => await this.niceRef(row),
@@ -699,9 +700,9 @@ export class IssueReportsModule {
       node.children.forEach(learn)
     }
     for (const deck of decks) for (const node of [deck.root, ...deck.proposals]) learn(node)
-    return rows.flatMap((row) => {
+    return found.flatMap(({ row, after }) => {
       const node = nodes.get(row.id)
-      return node ? [{ row, node }] : []
+      return node ? [{ row, node, after }] : []
     })
   }
 

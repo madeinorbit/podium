@@ -282,7 +282,12 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   ['apps/server/src/store/assistant-connections.ts:connectionNames', SIZES],
   [
     'apps/server/src/store/issue-listings.ts:taskListing',
-    ['1,open,all,any', '4,open,created,text', '4,closed,all,text', '512,closed,created,any'],
+    [
+      '1,open,plain',
+      '4,open,createdBy+text+updatedSince+after',
+      '4,closed,after',
+      '512,closed,createdBy',
+    ],
   ],
   ['apps/server/src/store/issues.ts:worktreeOwnersOf', SIZES],
   ['apps/server/src/store/issues.ts:liveWorktreesOnMachines', SIZES],

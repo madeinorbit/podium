@@ -186,11 +186,26 @@ describe('the issues repository reads only its own workspace', () => {
       }
       const listed = await s.listTasksOf(listing)
       expect(listed.length).toBeGreaterThan(0)
-      onlyOwn(listed, tag)
-      const createdBy = listed[0]?.createdByActor ?? ''
-      onlyOwn(await s.listTasksOf({ ...listing, createdBy, text: 'a' }), tag)
+      onlyOwn(
+        listed.map(({ row }) => row),
+        tag,
+      )
+      const createdBy = listed[0]?.row.createdByActor ?? ''
+      const same = async (over: object) =>
+        (await s.listTasksOf({ ...listing, ...over })).map(({ row }) => row.id)
+      const listedIds = listed.map(({ row }) => row.id)
+      expect(await same({ createdBy, updatedSince: '2000-01-01T00:00:00.000Z' })).toEqual(listedIds)
+      // One row a page, each from where the one before ended, is the same list.
+      const paged: string[] = []
+      for (let after = undefined as (typeof listed)[number]['after'] | undefined; ; ) {
+        const [next] = await s.listTasksOf({ ...listing, limit: 1, ...(after ? { after } : {}) })
+        if (!next) break
+        paged.push(next.row.id)
+        after = next.after
+      }
+      expect(paged).toEqual(listedIds)
       expect(await s.listTasksOf({ ...listing, repoIds: [] })).toEqual([])
-      expect((await s.filedBy(createdBy, REPO)).map((row) => row.id)).toContain(listed[0]?.id)
+      expect((await s.filedBy(createdBy, REPO)).map((row) => row.id)).toContain(listedIds[0])
 
       const onMachines = await s.liveWorktreeIssuesOnMachines([MACHINE])
       expect(ids(onMachines.get(MACHINE) ?? [], tag)).toEqual([iss(2)])

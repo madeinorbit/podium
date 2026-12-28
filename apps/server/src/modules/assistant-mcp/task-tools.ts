@@ -31,6 +31,7 @@
 import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
 import {
+  asIssueId,
   awaitingMergeOf,
   type IssueDeck,
   type IssueDeckNode,
@@ -52,11 +53,12 @@ import {
 import { formatPodiumLink, type PendingInteractionWire } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, clientRefusalCode, type RefusalCode } from '../../client-refusal'
+import type { TaskListingKeyset } from '../../store/issue-listings'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName } from '../assistant-connections/repo-names'
 import { unsupportedAnswerReason } from '../interactions/service'
 import { oneLine } from './text'
-import type { AssistantTool, AssistantToolContext } from './tools'
+import type { AskSubject, AssistantTool, AssistantToolContext } from './tools'
 
 // ---------------------------------------------------------------------------
 // Constants
@@ -68,7 +70,7 @@ export const RETRY_WINDOW_MS = 15 * 60 * 1000
 const RETRY_HOPS_MAX = 10
 const LIST_DEFAULT_LIMIT = 50
 const LIST_MAX_LIMIT = 200
-/** The most tasks one list_tasks call reads; the ones that need the person are among them. */
+/** The most tasks one list_tasks call looks at for a word; a cursor goes on from there. */
 const LIST_READ_MAX = 200
 const TEXT_MAX = 200
 const INSTRUCTIONS_MAX = 100_000
@@ -201,7 +203,7 @@ export function askRefusalOf(ask: PendingInteractionWire): string | null {
 
 export async function asksOf(
   ctx: AssistantToolContext,
-  report: TaskReport,
+  report: AskSubject,
   node: IssueDeckNode,
 ): Promise<AskView[]> {
   const asks: AskView[] = []
@@ -270,6 +272,18 @@ export async function asksOf(
     })
   }
   return asks
+}
+
+/** One ask as one line of a tool's text. */
+function askLine(ask: AskView): string {
+  const text = ask.agentText
+  const said =
+    ask.kind === 'offer'
+      ? `${quoted(String(text.message ?? ''))}; actions: ${(text.actions as Array<{ label: string }>).map((a) => quoted(a.label, 80)).join(', ')}`
+      : ask.kind === 'needs-human'
+        ? quoted(String(text.question ?? ''))
+        : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${ask.unanswerable ? ` (not answerable from here: ${ask.unanswerable.detail}: ${ask.unanswerable.url})` : ''}`
+  return `Ask ${oneLine(ask.id)} (${ask.kind}, agent text): ${said}`
 }
 
 // ---------------------------------------------------------------------------
@@ -766,150 +780,6 @@ const startTask: AssistantTool = {
   },
 }
 
-/** What the person must act on first, then what is being worked on, then the rest. */
-const urgency = (word: TaskWord): number =>
-  wordWantsAttention(word) ? 0 : word === 'working' ? 1 : 2
-
-const listTasks: AssistantTool = {
-  name: 'list_tasks',
-  title: 'List tasks',
-  description:
-    "The person's tasks in Podium, in the projects this assistant may use: first the ones that need the person, then the ones being worked on, then the rest, newest change first. Each has Podium's task word (error, needs-you, working, idle, blocked, not-started, done), its stage and its project. Open tasks only, unless word is done. Filter by project, word, text, or mine for the tasks this assistant started; use get_task for one task's asks and details.",
-  inputSchema: {
-    type: 'object',
-    properties: {
-      project: {
-        type: 'string',
-        minLength: 1,
-        description: 'Only tasks of this project: a repository name from list_repos.',
-      },
-      word: { ...WORD, description: 'Only tasks with this word; done lists finished tasks.' },
-      mine: { type: 'boolean', description: 'true: only the tasks this assistant started.' },
-      text: {
-        type: 'string',
-        minLength: 1,
-        maxLength: TEXT_MAX,
-        description: 'Only tasks with this text in their title, summary or instructions.',
-      },
-      limit: { type: 'integer', minimum: 1, maximum: LIST_MAX_LIMIT, default: LIST_DEFAULT_LIMIT },
-    },
-    additionalProperties: false,
-  },
-  outputSchema: {
-    type: 'object',
-    properties: {
-      home: {
-        type: ['object', 'null'],
-        description: 'Always null: each task is in its own project. Kept for older clients.',
-      },
-      tasks: {
-        type: 'array',
-        items: {
-          type: 'object',
-          properties: {
-            ...TASK_LINE_PROPERTIES,
-            title: UNTRUSTED_TITLE,
-            project: { type: 'string', description: 'The repository name (list_repos).' },
-            mine: { type: 'boolean', description: 'This assistant started it.' },
-            closeReason: NULLABLE_STRING,
-            depth: { type: 'integer', description: '1, or one more than its parent in this list.' },
-            parent: {
-              ...NULLABLE_STRING,
-              description: 'The ref of the task it is under, when that one is in this list.',
-            },
-            proposal: { type: 'boolean', description: 'A proposal waiting for the person.' },
-            hidden: {
-              type: 'boolean',
-              description: 'Closed as cancelled, duplicate or superseded: Podium hides it.',
-            },
-          },
-          required: [
-            'task',
-            'url',
-            'word',
-            'wordLabel',
-            'stage',
-            'title',
-            'project',
-            'mine',
-            'closeReason',
-            'depth',
-            'parent',
-            'proposal',
-            'hidden',
-          ],
-        },
-      },
-      total: {
-        type: 'integer',
-        description: `Tasks matching the filter among the first ${LIST_READ_MAX} Podium looked at, before the limit.`,
-      },
-      truncated: { type: 'boolean', description: 'More tasks may match than are listed.' },
-    },
-    required: ['tasks', 'total', 'truncated'],
-  },
-  annotations: { title: 'List tasks', ...READ_ONLY },
-  async run(args, ctx) {
-    const word = typeof args.word === 'string' ? (args.word as TaskWord) : undefined
-    const limit = typeof args.limit === 'number' ? args.limit : LIST_DEFAULT_LIMIT
-    const text = typeof args.text === 'string' ? args.text.trim() : ''
-    const { named } = await memberRepos(ctx)
-    const nameOf = new Map(named.map((choice) => [choice.id, choice.name]))
-    const repoIds =
-      typeof args.project === 'string'
-        ? [(await resolveRepo(ctx, args.project)).id]
-        : named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.id)
-    // One more than is read says whether there are others.
-    const found = await ctx.reads.tasks({
-      repoIds,
-      closed: word === 'done',
-      mine: args.mine === true,
-      ...(text ? { text } : {}),
-      limit: LIST_READ_MAX + 1,
-    })
-    const matching = found
-      .slice(0, LIST_READ_MAX)
-      .filter(({ node }) => word === undefined || node.word === word)
-      .sort((a, b) => urgency(a.node.word) - urgency(b.node.word))
-    const listed = matching.slice(0, limit)
-    const byId = new Map(listed.map((task) => [task.node.id, task]))
-    const depthOf = (parentId: IssueId | null, seen = 0): number => {
-      const parent = parentId === null ? undefined : byId.get(parentId)
-      return parent && seen < listed.length ? 1 + depthOf(parent.parentId, seen + 1) : 1
-    }
-    const tasks = listed.map(({ node, repoId, parentId, closeReason, mine }) => ({
-      task: node.displayRef,
-      url: issueUrl(ctx, node.displayRef),
-      word: node.word,
-      wordLabel: TASK_WORD_LABEL[node.word],
-      stage: node.stage,
-      title: node.title,
-      project: (repoId && nameOf.get(repoId)) || '',
-      mine,
-      closeReason,
-      depth: depthOf(parentId),
-      parent: (parentId && byId.get(parentId)?.node.displayRef) || null,
-      proposal: node.stage === 'proposed',
-      hidden: node.hidden,
-    }))
-    const structured = {
-      home: null,
-      tasks,
-      total: matching.length,
-      truncated: matching.length > tasks.length || found.length > LIST_READ_MAX,
-    }
-    const lines = tasks.map(
-      (t) =>
-        `${t.task} ${t.wordLabel} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.project)}`,
-    )
-    const head =
-      tasks.length === 0
-        ? `No tasks${word ? ` reading ${TASK_WORD_LABEL[word]}` : ''}.`
-        : `${matching.length} task${matching.length === 1 ? '' : 's'}${structured.truncated ? ` (first ${tasks.length}, there may be more)` : ''}:`
-    return textResult([head, ...lines].join('\n'), structured)
-  },
-}
-
 const ASK_SCHEMA: JsonSchemaType = {
   type: 'object',
   properties: {
@@ -932,6 +802,223 @@ const ASK_SCHEMA: JsonSchemaType = {
     agentText: AGENT_TEXT,
   },
   required: ['id', 'kind', 'sessionId', 'at', 'agentText'],
+}
+
+/** What the person must act on first, then what is being worked on, then the rest. */
+const urgency = (word: TaskWord): number =>
+  wordWantsAttention(word) ? 0 : word === 'working' ? 1 : 2
+
+/** The list's cursor, opaque to the assistant: the keys of the last task looked at. */
+const cursorOf = ({ rank, updatedAt, id }: TaskListingKeyset): string =>
+  Buffer.from(JSON.stringify([rank, updatedAt, id])).toString('base64url')
+
+function keysetOf(cursor: string): TaskListingKeyset {
+  try {
+    const [rank, updatedAt, id] = JSON.parse(
+      Buffer.from(cursor, 'base64url').toString(),
+    ) as unknown[]
+    if (
+      typeof rank === 'number' &&
+      typeof updatedAt === 'string' &&
+      !Number.isNaN(Date.parse(updatedAt)) &&
+      typeof id === 'string'
+    )
+      return { rank, updatedAt, id: asIssueId(id) }
+  } catch {
+    // Falls through to the refusal.
+  }
+  throw new ToolRefusal('that cursor is not one list_tasks gave; call it again without a cursor')
+}
+
+const listTasks: AssistantTool = {
+  name: 'list_tasks',
+  title: 'List tasks',
+  description:
+    "The person's tasks in Podium, in the projects this assistant may use: first the ones that need the person, with their open asks, then the ones being worked on, then the rest, newest change first. Each has Podium's task word (error, needs-you, working, idle, blocked, not-started, done), its stage, project and machine, and says when that machine is offline. A draft is an agent running without a task yet. Open tasks only, unless word is done. Filter by project, word, text, updatedSince, or mine for the tasks this assistant started. When nextCursor is set there are more: call again with it as cursor.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      project: {
+        type: 'string',
+        minLength: 1,
+        description: 'Only tasks of this project: a repository name from list_repos.',
+      },
+      word: { ...WORD, description: 'Only tasks with this word; done lists finished tasks.' },
+      mine: { type: 'boolean', description: 'true: only the tasks this assistant started.' },
+      text: {
+        type: 'string',
+        minLength: 1,
+        maxLength: TEXT_MAX,
+        description: 'Only tasks with this text in their title, summary or instructions.',
+      },
+      updatedSince: {
+        type: 'string',
+        maxLength: 40,
+        description: 'Only tasks changed at this time or later (ISO 8601, with a time zone).',
+      },
+      cursor: {
+        type: 'string',
+        maxLength: 400,
+        description: 'nextCursor of the call before, with the same filters.',
+      },
+      limit: { type: 'integer', minimum: 1, maximum: LIST_MAX_LIMIT, default: LIST_DEFAULT_LIMIT },
+    },
+    additionalProperties: false,
+  },
+  outputSchema: {
+    type: 'object',
+    properties: {
+      home: {
+        type: ['object', 'null'],
+        description: 'Always null: each task is in its own project. Kept for older clients.',
+      },
+      tasks: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: {
+            ...TASK_LINE_PROPERTIES,
+            title: UNTRUSTED_TITLE,
+            project: { type: 'string', description: 'The repository name (list_repos).' },
+            mine: { type: 'boolean', description: 'This assistant started it.' },
+            draft: { type: 'boolean', description: 'An agent running without a task yet.' },
+            updatedAt: { type: 'string', description: 'When it last changed.' },
+            machines: {
+              type: 'array',
+              description:
+                'Where its agents run. Nothing moves on an offline one until it is back.',
+              items: {
+                type: 'object',
+                properties: { name: { type: 'string' }, online: { type: 'boolean' } },
+                required: ['name', 'online'],
+              },
+            },
+            asks: {
+              type: 'array',
+              description: 'What waits for the person; answer one with reply.',
+              items: ASK_SCHEMA,
+            },
+            closeReason: NULLABLE_STRING,
+            depth: { type: 'integer', description: '1, or one more than its parent in this list.' },
+            parent: {
+              ...NULLABLE_STRING,
+              description: 'The ref of the task it is under, when that one is in this list.',
+            },
+            proposal: { type: 'boolean', description: 'A proposal waiting for the person.' },
+            hidden: {
+              type: 'boolean',
+              description: 'Closed as cancelled, duplicate or superseded: Podium hides it.',
+            },
+          },
+          required: [
+            'task',
+            'url',
+            'word',
+            'wordLabel',
+            'stage',
+            'title',
+            'project',
+            'mine',
+            'draft',
+            'updatedAt',
+            'machines',
+            'asks',
+            'closeReason',
+            'depth',
+            'parent',
+            'proposal',
+            'hidden',
+          ],
+        },
+      },
+      total: { type: 'integer', description: 'Tasks in this answer.' },
+      truncated: { type: 'boolean', description: 'There may be more: use nextCursor.' },
+      nextCursor: {
+        ...NULLABLE_STRING,
+        description: 'Pass it as cursor for the tasks after these; null at the end.',
+      },
+    },
+    required: ['tasks', 'total', 'truncated', 'nextCursor'],
+  },
+  annotations: { title: 'List tasks', ...READ_ONLY },
+  async run(args, ctx) {
+    const word = typeof args.word === 'string' ? (args.word as TaskWord) : undefined
+    const limit = typeof args.limit === 'number' ? args.limit : LIST_DEFAULT_LIMIT
+    const text = typeof args.text === 'string' ? args.text.trim() : ''
+    const since = typeof args.updatedSince === 'string' ? Date.parse(args.updatedSince) : undefined
+    if (since !== undefined && Number.isNaN(since))
+      throw new ToolRefusal('updatedSince is not a time; write it like 2026-12-28T09:00:00Z')
+    const { named } = await memberRepos(ctx)
+    const nameOf = new Map(named.map((choice) => [choice.id, choice.name]))
+    const repoIds =
+      typeof args.project === 'string'
+        ? [(await resolveRepo(ctx, args.project)).id]
+        : named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.id)
+    // A word is the deck's to say, so a filter by it looks at more tasks than it lists. One more
+    // than is looked at says whether there are others.
+    const looked = word === undefined || word === 'done' ? limit : LIST_READ_MAX
+    const found = await ctx.reads.tasks({
+      repoIds,
+      closed: word === 'done',
+      mine: args.mine === true,
+      ...(text ? { text } : {}),
+      ...(since === undefined ? {} : { updatedSince: new Date(since).toISOString() }),
+      ...(typeof args.cursor === 'string' ? { after: keysetOf(args.cursor) } : {}),
+      limit: looked + 1,
+    })
+    const page: (typeof found)[number][] = []
+    let last: TaskListingKeyset | undefined
+    for (const task of found.slice(0, looked)) {
+      if (page.length === limit) break
+      last = task.after
+      if (word === undefined || task.node.word === word) page.push(task)
+    }
+    const nextCursor = last && last.id !== found.at(-1)?.after.id ? cursorOf(last) : null
+    const listed = page.sort((a, b) => urgency(a.node.word) - urgency(b.node.word))
+    const byId = new Map(listed.map((task) => [task.node.id, task]))
+    const depthOf = (parentId: IssueId | null, seen = 0): number => {
+      const parent = parentId === null ? undefined : byId.get(parentId)
+      return parent && seen < listed.length ? 1 + depthOf(parent.parentId, seen + 1) : 1
+    }
+    const tasks = await Promise.all(
+      listed.map(async (task) => ({
+        task: task.node.displayRef,
+        url: issueUrl(ctx, task.node.displayRef),
+        word: task.node.word,
+        wordLabel: TASK_WORD_LABEL[task.node.word],
+        stage: task.node.stage,
+        title: task.node.title,
+        project: (task.repoId && nameOf.get(task.repoId)) || '',
+        mine: task.mine,
+        draft: task.draft,
+        updatedAt: task.updatedAt,
+        machines: task.machines,
+        asks: wordWantsAttention(task.node.word) ? await asksOf(ctx, task.asking, task.node) : [],
+        closeReason: task.closeReason,
+        depth: depthOf(task.parentId),
+        parent: (task.parentId && byId.get(task.parentId)?.node.displayRef) || null,
+        proposal: task.node.stage === 'proposed',
+        hidden: task.node.hidden,
+      })),
+    )
+    const structured = {
+      home: null,
+      tasks,
+      total: tasks.length,
+      truncated: nextCursor !== null,
+      nextCursor,
+    }
+    const lines = tasks.flatMap((t) => [
+      `${t.task} ${t.wordLabel} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.project)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}`,
+      ...t.asks.map((ask) => `  ${askLine(ask)}`),
+    ])
+    const head =
+      tasks.length === 0
+        ? `No tasks${word ? ` reading ${TASK_WORD_LABEL[word]}` : ''}${nextCursor ? ' so far' : ''}.`
+        : `${tasks.length} task${tasks.length === 1 ? '' : 's'}:`
+    const more = nextCursor ? [`More: cursor ${literal(nextCursor)}`] : []
+    return textResult([head, ...lines, ...more].join('\n'), structured)
+  },
 }
 
 /** get_task's `merge`: whether the branch reached its parent (see {@link mergeView}). */
@@ -1066,16 +1153,7 @@ const getTask: AssistantTool = {
       structured.url,
       ...(structured.branch ? [`Branch: ${literal(structured.branch)}`] : []),
       ...(landing ? [landing] : []),
-      ...asks.map((ask) => {
-        const text = ask.agentText
-        const said =
-          ask.kind === 'offer'
-            ? `${quoted(String(text.message ?? ''))}; actions: ${(text.actions as Array<{ label: string }>).map((a) => quoted(a.label, 80)).join(', ')}`
-            : ask.kind === 'needs-human'
-              ? quoted(String(text.question ?? ''))
-              : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${ask.unanswerable ? ` (not answerable from here: ${ask.unanswerable.detail}: ${ask.unanswerable.url})` : ''}`
-        return `Ask ${oneLine(ask.id)} (${ask.kind}, agent text): ${said}`
-      }),
+      ...asks.map(askLine),
       ...(structured.latest ? [`Latest (agent text): ${quoted(report.activityNotes ?? '')}`] : []),
       ...artifacts.map(
         (a) => `Artifact (agent text) ${quoted(String(a.agentText.name), 80)}: ${a.url}`,

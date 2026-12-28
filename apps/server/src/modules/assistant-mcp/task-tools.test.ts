@@ -405,7 +405,7 @@ describe('list_tasks', () => {
     const listed = await h.ok('list_tasks')
     expect(titles(listed)[0]).toBe('asking')
     expect(titles(listed).sort()).toEqual(['asking', 'blocked', 'running', 'under', 'waiting'])
-    expect(listed).toMatchObject({ home: null, total: 5, truncated: false })
+    expect(listed).toMatchObject({ home: null, total: 5, truncated: false, nextCursor: null })
     // Each word and stage is what the person's own deck of the task says, and get_task too.
     for (const id of [waiting, asking.id, running.id, under, blocked]) {
       const node = await h.deckNode(id)
@@ -417,6 +417,11 @@ describe('list_tasks', () => {
     const lineOf = (title: string) => listed.tasks.find((t: Line) => t.title === title)
     expect(lineOf('waiting')).toMatchObject({ project: 'r2', mine: false, depth: 1, parent: null })
     expect(lineOf('asking')).toMatchObject({ project: 'r', mine: true, word: 'needs-you' })
+    // The asks that need the person come with it, as get_task gives them.
+    expect(lineOf('asking').asks).toEqual((await h.ok('get_task', { task: asking.task })).asks)
+    expect(lineOf('asking').asks).toHaveLength(1)
+    expect(lineOf('running').asks).toEqual([])
+    expect(lineOf('running').machines).toEqual([{ name: expect.any(String), online: true }])
     expect(lineOf('under')).toMatchObject({ depth: 2, parent: running.task })
     expect(lineOf('blocked')).toMatchObject({ word: 'blocked' })
 
@@ -426,7 +431,41 @@ describe('list_tasks', () => {
     expect(await only({ word: 'done' })).toEqual(['done'])
     expect(await only({ mine: true })).toEqual(['asking', 'running'])
     expect(await only({ text: 'WAIT' })).toEqual(['waiting'])
-    expect(await h.ok('list_tasks', { limit: 1 })).toMatchObject({ total: 5, truncated: true })
+    expect(await only({ updatedSince: '2000-01-01T00:00:00Z' })).toHaveLength(5)
+    expect(await only({ updatedSince: '2100-01-01T00:00:00Z' })).toEqual([])
+    // Page by page, with a word or without, every task comes once.
+    for (const [args, all] of [
+      [{ limit: 2 }, 5],
+      [{ limit: 1, word: 'not-started' }, (await only({ word: 'not-started' })).length],
+    ] as const) {
+      const seen: string[] = []
+      for (let cursor: string | null = null, pages = 0; pages < 9; pages++) {
+        const page: Structured = await h.ok('list_tasks', { ...args, ...(cursor && { cursor }) })
+        expect(page.tasks.length).toBeLessThanOrEqual(args.limit)
+        seen.push(...titles(page))
+        cursor = page.nextCursor
+        if (!cursor) break
+      }
+      expect([seen.length, new Set(seen).size]).toEqual([all, all])
+    }
+    expect(await h.refused('list_tasks', { cursor: 'nonsense' })).toMatch(/not one list_tasks gave/)
+    expect(await h.refused('list_tasks', { updatedSince: 'monday' })).toMatch(/not a time/)
+  })
+
+  it('shows the person’s running drafts, and says when a machine is offline', async () => {
+    const h = await setup()
+    const { sessionId } = await h.o.reg.live.sessions.createSession({
+      agentKind: 'claude-code',
+      cwd: '/r',
+    })
+    const issueId = (await h.o.store.sessions.getSession(sessionId))?.issueId ?? ''
+    expect((await h.o.store.issues.getIssue(issueId))?.draft).toBe(true)
+    const [draft] = (await h.ok('list_tasks')).tasks
+    expect(draft).toMatchObject({ draft: true, project: 'r', mine: false })
+    vi.spyOn(h.services.machines, 'connectedSet').mockResolvedValue(new Set())
+    const listed = await h.call('list_tasks')
+    expect(listed.data.tasks[0].machines).toEqual([{ name: expect.any(String), online: false }])
+    expect(listed.text).toContain('(offline)')
   })
 
   it('leaves out a project that is not allowed, also under an allowed one, and refuses its name', async () => {
@@ -574,7 +613,12 @@ describe('stop_task', () => {
   it('closes the task as cancelled with its reason, and once', async () => {
     const h = await setup()
     const task = await h.started()
-    const branch = (await h.o.store.issues.getIssue(task.id))?.branch
+    // The fixture's machine makes no worktree; a planned one's branch goes with it.
+    const branch = 'issue/kept'
+    await h.o.reg.issues.crud.update(h.o.reg.issues.reports.store.serverWriter, task.id, {
+      worktreePath: '/r/.worktrees/kept',
+      branch,
+    })
     const stopped = await h.ok('stop_task', { task: task.task, reason: 'No longer needed.' })
     expect(stopped).toEqual({
       task: task.task,

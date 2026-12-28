@@ -96,6 +96,7 @@ import {
   perChunk,
   sortScopeOf,
   type TaskListingInput,
+  type TaskListingKeyset,
   taskListing,
   taskListingValues,
 } from './issue-listings'
@@ -2441,10 +2442,17 @@ export class IssuesRepository {
   }
 
   /** Tasks of these repositories for an assistant's list (POD-9313): see {@link taskListing}. */
-  async listTasksOf(input: TaskListingInput): Promise<IssueRow[]> {
+  async listTasksOf(
+    input: TaskListingInput,
+  ): Promise<{ row: IssueRow; after: TaskListingKeyset }[]> {
     if (input.repoIds.length === 0) return []
     const { key, values } = taskListingValues(input)
-    return await this.mapQuarantined(await taskListing(this.db, key).all(values))
+    const found = await taskListing(this.db, key).all(values)
+    const rankOf = new Map<string, number>(found.map(({ id, rank }) => [id, Number(rank)]))
+    return (await this.mapQuarantined(found)).map((row) => ({
+      row,
+      after: { rank: rankOf.get(row.id) ?? 0, updatedAt: row.updatedAt, id: row.id },
+    }))
   }
 
   /** The live, unarchived issues started by these sessions, in the boot map's
