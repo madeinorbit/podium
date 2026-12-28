@@ -18,7 +18,7 @@
  * Podium knows by itself (whether it landed). git's own words are not passed on: they name folders.
  */
 
-import type { MachineId } from '@podium/model'
+import { type MachineId, parsePorcelainStatus } from '@podium/model'
 import { type GitReadOp, MACHINE_QUERY_KINDS, type MachineQueryReason } from '@podium/protocol'
 import { isMachineQueryRefused } from '../machine-queries/refusal'
 import {
@@ -293,6 +293,10 @@ interface Read {
   readonly scope: Scope
   readonly ahead: number | null
   readonly behind: number | null
+  /** The last commit of what is shown. */
+  readonly tip: string | null
+  /** Files with changes no commit holds yet; null where only commits are shown. */
+  readonly uncommitted: number | null
   readonly files: readonly ChangedFile[]
   /** The whole patch asked for; `tooLarge` instead when the machine cannot send it at once. */
   readonly diff?: string
@@ -316,14 +320,23 @@ async function readChanges(
     range.scope === 'branch'
       ? countOf(await git('revListCount', cwd, { from, to: until }).catch(ignoreGit))
       : null
-  const [tracked, status, ahead, behind] = await Promise.all([
+  const [tracked, status, ahead, behind, tip] = await Promise.all([
     git('changedFiles', cwd, span),
     to ? '' : git('statusProbe', cwd),
     counted(base, head),
     counted(head, base),
+    git('revParseVerify', cwd, { ref: head }).catch(ignoreGit),
   ])
   const files = [...parseChangedFiles(tracked), ...untrackedFiles(status)]
-  const read: Read = { machine, scope: range.scope, ahead, behind, files }
+  const read: Read = {
+    machine,
+    scope: range.scope,
+    ahead,
+    behind,
+    tip: tip?.trim() || null,
+    uncommitted: to ? null : parsePorcelainStatus(status).dirtyPaths.length,
+    files,
+  }
   if (want.file !== undefined) {
     const file = files.find((each) => each.path === want.file)
     if (!file)
@@ -417,6 +430,12 @@ export const GET_CHANGES_TOOL: AssistantTool = {
       parentBranch: { ...NULLABLE_TEXT, description: 'The branch the task lands on.' },
       ahead: { ...NULLABLE_COUNT, description: 'Commits the parent branch does not have.' },
       behind: { ...NULLABLE_COUNT, description: 'Commits of the parent branch it does not have.' },
+      tip: { ...NULLABLE_TEXT, description: 'The last commit of what is shown.' },
+      uncommitted: {
+        ...NULLABLE_COUNT,
+        description:
+          'Files with changes that are in no commit yet, among those shown; null when only commits are shown.',
+      },
       landed: {
         type: ['boolean', 'null'],
         description: 'Whether it reached the parent branch; null when Podium does not know.',
@@ -452,6 +471,8 @@ export const GET_CHANGES_TOOL: AssistantTool = {
       'parentBranch',
       'ahead',
       'behind',
+      'tip',
+      'uncommitted',
       'landed',
       'totals',
       'files',
@@ -488,6 +509,8 @@ export const GET_CHANGES_TOOL: AssistantTool = {
           scope: null,
           ahead: merge.ahead,
           behind: null,
+          tip: null,
+          uncommitted: null,
           totals: null,
           files: [],
           moreFiles: 0,
@@ -515,6 +538,8 @@ export const GET_CHANGES_TOOL: AssistantTool = {
       scope: read.scope,
       ahead: read.ahead,
       behind: read.behind,
+      tip: read.tip,
+      uncommitted: read.uncommitted,
       totals,
       files,
       moreFiles: read.files.length - files.length,
@@ -542,6 +567,7 @@ export const GET_CHANGES_TOOL: AssistantTool = {
     const words = [
       `${ref} changed ${totals.files} file${totals.files === 1 ? '' : 's'} (+${totals.added} −${totals.removed}): ${SCOPE_WORDS[read.scope]}. Read from ${read.machine}.`,
       ...(place ? [place] : []),
+      ...(read.uncommitted ? [`${read.uncommitted} with changes not committed yet.`] : []),
       known.url,
       ...(page || read.diffTooLarge
         ? []

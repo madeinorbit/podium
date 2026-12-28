@@ -37,8 +37,7 @@ type GitAnswers = Record<string, string | ((args: Record<string, string>, cwd: s
 async function setup(allTasks = true) {
   const h = await assistantHarness({ tools: RESULT_TOOLS })
   const { store, services, member, oracle } = h
-  if (allTasks)
-    await services.assistantConnections.updatePolicy(member, h.connection.id, { allTasks: true })
+  await services.assistantConnections.updatePolicy(member, h.connection.id, { allTasks })
   const client: Client = await h.client()
   const call = async (name: string, args: Record<string, unknown>) => {
     const result = await client.callTool({ name, arguments: args })
@@ -263,6 +262,7 @@ describe('get_changes', () => {
       },
       statusProbe: '## issue/1-login\n M src/a.ts\n?? src/fresh.ts',
       revListCount: ({ to }) => (to === 'HEAD' ? '2' : '5'),
+      revParseVerify: 'c0ffee',
     })
     const got = await h.call('get_changes', { task: ref })
     expect(got.data).toMatchObject({
@@ -271,6 +271,8 @@ describe('get_changes', () => {
       parentBranch: 'main',
       ahead: 2,
       behind: 5,
+      tip: 'c0ffee',
+      uncommitted: 2,
       totals: { files: 3, added: 4, removed: 2 },
       moreFiles: 0,
     })
@@ -362,7 +364,12 @@ describe('get_changes', () => {
 
   it('shows what a landed task brought, from the parent branch’s history', async () => {
     const h = await setup()
-    const landed = { landedAt: new Date(T0).toISOString(), landedSha: 'tip', worktreePath: null }
+    const landed = {
+      stage: 'done',
+      landedAt: new Date(T0).toISOString(),
+      landedSha: 'tip',
+      worktreePath: null,
+    }
     const { ref } = await h.task(landed)
     h.machine({
       branchReflog: 'later\ntip\nbefore\nfirst',
