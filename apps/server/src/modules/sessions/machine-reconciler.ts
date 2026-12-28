@@ -56,6 +56,12 @@ export const MACHINE_USE_DENIED = 'you do not have access to this machine'
 /** A list entry's bind, as the bind frame it restates. */
 export type HeldBind = Extract<DaemonMessage, { type: 'bind' }>
 
+/** What happened to a machine's sessions since it was asked for the ones it holds. */
+export interface HeldRequestSince {
+  readonly sentAfter: ReadonlySet<Session['sessionId']>
+  readonly endedAfter: ReadonlySet<Session['sessionId']>
+}
+
 /** What the reconciler reads of a session row before it restores one. */
 export type RowOnMachine = Pick<
   Session,
@@ -159,17 +165,21 @@ export interface MachineReconcilerPorts {
   toMachine(machineId: MachineId, message: ControlMessage): void | Promise<void>
   /**
    * THE SESSIONS-HELD REQUEST OPEN ON THIS MACHINE'S CONNECTION (POD-7684), by its id: the
-   * sessions a start or a reattach was sent to after it, a live set that grows while the pass
-   * runs. Undefined: no such request is open (another connection's, or an answer sent twice).
+   * sessions a start or a reattach was sent to after it, and those whose end was reported after
+   * it, live sets that grow while the pass runs. Undefined: no such request is open (another
+   * connection's, or an answer sent twice).
    */
   sessionsHeldRequest?(
     machineId: MachineId,
     requestId: string,
-  ): ReadonlySet<Session['sessionId']> | undefined
+  ): HeldRequestSince | undefined
   /** The pass for this request is over: the connection forgets it. */
   endSessionsHeldRequest?(machineId: MachineId, requestId: string): void
-  /** Apply a list entry that says the session runs, as its bind (POD-7684). */
-  applyHeldBind(machineId: MachineId, bind: HeldBind): Promise<void>
+  /**
+   * Apply a list entry that says the session runs, as its bind (POD-7684). `ended`: its end was
+   * reported since the list was asked for, read again where the row is written.
+   */
+  applyHeldBind(machineId: MachineId, bind: HeldBind, ended: () => boolean): Promise<void>
   /** End a row nothing on the machine runs, with `reason` as its diagnosis (POD-7684). */
   endUnheld(sessionId: Session['sessionId'], reason: string): Promise<void>
   /**
@@ -276,8 +286,8 @@ export class SessionMachineReconciler {
     msg: MachineSessionsHeldMessage,
   ): Promise<void> {
     const machineId = principal.machine
-    const sentAfter = this.ports.sessionsHeldRequest?.(machineId, msg.requestId)
-    if (!sentAfter) {
+    const since = this.ports.sessionsHeldRequest?.(machineId, msg.requestId)
+    if (!since) {
       log.info('a held-sessions list answers no open request on this connection; ignored', {
         machineId,
         requestId: msg.requestId,
@@ -285,7 +295,7 @@ export class SessionMachineReconciler {
       return
     }
     try {
-      await this.applySessionsHeld(machineId, msg, sentAfter)
+      await this.applySessionsHeld(machineId, msg, since)
     } catch (err) {
       log.error('applying the sessions a machine holds failed', { machineId, err })
     } finally {
@@ -296,7 +306,7 @@ export class SessionMachineReconciler {
   private async applySessionsHeld(
     machineId: MachineId,
     msg: MachineSessionsHeldMessage,
-    sentAfter: ReadonlySet<Session['sessionId']>,
+    since: HeldRequestSince,
   ): Promise<void> {
     const listed = new Map(msg.sessions.map((entry) => [entry.sessionId, entry]))
     const otherLabels = new Set(msg.otherDurableLabels)
@@ -333,12 +343,12 @@ export class SessionMachineReconciler {
         })
         continue
       }
-      steps.push(() => this.applyHeldEntry(machineId, entry, access, parks))
+      steps.push(() => this.applyHeldEntry(machineId, entry, access, parks, since))
     }
     for (const row of rows) {
       if (listed.has(row.sessionId) || row.archived) continue
       if (row.status !== 'live' && row.status !== 'starting') continue
-      steps.push(() => this.applyUnheld(machineId, row.sessionId, otherLabels, sentAfter))
+      steps.push(() => this.applyUnheld(machineId, row.sessionId, otherLabels, since))
     }
     let index = 0
     await runTimeBudgetedJob(async () => {
@@ -383,9 +393,13 @@ export class SessionMachineReconciler {
     entry: HeldSessionEntry,
     access: 'allowed' | 'denied',
     parks: ReadonlySet<Session['sessionId']>,
+    { endedAfter }: HeldRequestSince,
   ): Promise<void> {
     await this.withSession(entry.sessionId, 'sessionsHeld', async (s) => {
       if (!s || s.machineId !== machineId) return
+      // It ended after the daemon listed it (POD-9287): the end is the newer word.
+      const ended = () => endedAfter.has(entry.sessionId)
+      if (ended()) return
       if (access === 'denied') {
         // S5, today's outcome of a recovery the machine's use refuses: the row ends with the
         // refusal as its reason. No stop is sent: the process is left to the machine.
@@ -406,14 +420,18 @@ export class SessionMachineReconciler {
         // parked, and the command ends the process.
         if (parks.has(s.sessionId)) return
         if (entry.bind) {
-          await this.ports.applyHeldBind(machineId, {
-            type: 'bind',
-            sessionId: entry.sessionId,
-            ...entry.bind,
-            ...(entry.observerGeneration !== undefined
-              ? { observerGeneration: entry.observerGeneration }
-              : {}),
-          })
+          await this.ports.applyHeldBind(
+            machineId,
+            {
+              type: 'bind',
+              sessionId: entry.sessionId,
+              ...entry.bind,
+              ...(entry.observerGeneration !== undefined
+                ? { observerGeneration: entry.observerGeneration }
+                : {}),
+            },
+            ended,
+          )
         }
       }
       // d. Starting or recovering: nothing changes. Any state: the credential it waits for.
@@ -428,7 +446,7 @@ export class SessionMachineReconciler {
     machineId: MachineId,
     sessionId: Session['sessionId'],
     otherLabels: ReadonlySet<string>,
-    sentAfter: ReadonlySet<Session['sessionId']>,
+    { sentAfter }: HeldRequestSince,
   ): Promise<void> {
     await this.withSession(sessionId, 'sessionsHeld', async (s) => {
       if (!s || s.machineId !== machineId || s.archived) return
