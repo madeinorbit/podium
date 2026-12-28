@@ -10,10 +10,14 @@
  * is configured AND the plan names cloud machines (design 5.10), with the plan's sizes.
  */
 
+import type { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import type { CloudMachineService } from './machines'
 
 export class CloudService {
-  constructor(private readonly cloudMachines: Pick<CloudMachineService, 'capabilities'>) {}
+  constructor(
+    private readonly cloudMachines: Pick<CloudMachineService, 'capabilities'>,
+    readonly agentSetup: () => ReturnType<typeof sandboxSetupReport>,
+  ) {}
 
   /** Whether this workspace may have cloud machines, and their sizes (POD-8516). */
   async capabilities() {

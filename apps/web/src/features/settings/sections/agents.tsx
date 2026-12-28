@@ -38,6 +38,7 @@ import {
   backgroundDefaultModel,
 } from './agent-options'
 import { ModelAvailabilityWarning } from './model-availability-warning'
+import { SandboxSetup } from './sandbox-setup'
 import { Row, Section, SegmentedRow, SelectRow, SwitchRow } from './shared'
 
 interface AgentsProps {
@@ -102,6 +103,10 @@ export const AgentsSection = observer(function AgentsSection({ settings, patch }
             description="Starts each CLI in a theme that fits the current Podium theme. Your own agent config is never changed."
             value={settings.roles.coding.seedCliTheme}
             onChange={(seedCliTheme) => updateCoding({ seedCliTheme })}
+          />
+          <SandboxSetup
+            enabled={settings.roles.coding.bringSandboxSetup === true}
+            onChange={(bringSandboxSetup) => updateCoding({ bringSandboxSetup })}
           />
           <SwitchRow
             setting="autoContinue.enabled"

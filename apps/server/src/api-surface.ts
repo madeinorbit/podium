@@ -165,6 +165,7 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:setup.provenance',
   'trpc:setup.commandFor',
   'trpc:cloud.capabilities',
+  'trpc:cloud.agentSetup',
   'trpc:lock.status',
   'trpc:workflows.bindings',
   'trpc:workflows.get',

@@ -29,7 +29,13 @@ pool.apply({
     {
       kind: 'userPreferences',
       id: 'demo',
-      value: { ...resolveUserPreferences(undefined, asUserId('demo')), id: 'demo' } as never,
+      value: {
+        ...resolveUserPreferences(
+          params.has('sandbox') ? { 'roles.coding.bringSandboxSetup': true } : undefined,
+          asUserId('demo'),
+        ),
+        id: 'demo',
+      } as never,
     },
     {
       kind: 'instancePreferences',
@@ -108,6 +114,20 @@ const setupInfo = {
   }),
 }
 const answers: Record<string, unknown> = {
+  'cloud.agentSetup.query': {
+    version: 3,
+    files: [
+      'AGENTS.md',
+      '.claude/commands/review.md',
+      '.codex/config.toml',
+      '.agents/skills/design/SKILL.md',
+    ],
+    servers: ['.codex/config.toml · docs'],
+    omitted: [
+      { path: '.claude.json · tracker', reason: 'needs its secret' },
+      { path: '.agents/skills/deploy/SKILL.md', reason: 'secret detected' },
+    ],
+  },
   'workspace.limits.query': params.has('limits')
     ? {
         limits: {
