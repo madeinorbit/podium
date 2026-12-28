@@ -41,6 +41,7 @@ import {
   type ContextOccupancy,
   type ContextReason,
   type ContextSummary,
+  cloudSleepState,
   contextUsagePercentOf,
   type DriverContextWire,
   driverContextFor,
@@ -1663,6 +1664,16 @@ export class SessionModel extends EntityModel {
   @lazy get status(): SessionView['status'] {
     return this.storedField('status') as SessionView['status']
   }
+  /** A parked cloud conversation stays writable. The machine's power row
+   * supplies the label even while its daemon has no live connection. */
+  @lazy get cloudSleepState() {
+    const machine = this.machineId ? here(this.host.model('machine', this.machineId)) : undefined
+    return (
+      machine &&
+      cloudSleepState(machine.cloud, machine.online && machine.availability?.daemon !== false)
+    )
+  }
+
   /**
    * Running, and its machine is known to be offline right now (ADR 12 D1,
    * POD-6646): a condition read from this user's LiveStore, never a stored
@@ -1670,6 +1681,7 @@ export class SessionModel extends EntityModel {
    * not reconnecting, so an app started offline never shows a stale answer.
    */
   @lazy get reconnecting(): boolean {
+    if (this.cloudSleepState) return false
     const machineId = this.machineId
     return isSessionReconnecting(
       this.status,

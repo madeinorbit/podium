@@ -12,6 +12,52 @@ import { MobxPool } from './pool'
 
 beforeAll(() => loadSyncedModels())
 
+it('a session follows its sleeping guest through a wake without an outage alert', () => {
+  const at = '2026-11-20T12:00:00Z'
+  const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) })
+  const live = liveFixture(pool)
+  const source = headerEntities(pool)
+  const power = (powerDesired: 'awake' | 'asleep') =>
+    source.apply([
+      {
+        kind: 'machine',
+        id: 'guest',
+        value: {
+          id: 'guest',
+          name: 'Guest',
+          use: 'granted',
+          loggedOutHarnesses: [],
+          cloud: { machineId: 'guest', purpose: 'machine', powerObserved: 'asleep', powerDesired },
+        } as never,
+      },
+    ])
+  power('asleep')
+  source.apply([
+    {
+      kind: 'session',
+      id: 'session',
+      value: {
+        sessionId: 'session',
+        machineId: 'guest',
+        status: 'live',
+      } as never,
+    },
+  ])
+  live.condition('guest', {
+    online: false,
+    since: at,
+    lastSeenAt: at,
+    availability: { epoch: 'boot-a', daemon: false, supervisor: false, server: false },
+  })
+  const session = requireHere(pool.model('session', 'session'))
+  expect(session.cloudSleepState).toBe('asleep')
+  expect(session.reconnecting).toBe(false)
+  expect(headerView(pool).offlineMachines()).toEqual([])
+  power('awake')
+  expect(session.cloudSleepState).toBe('waking')
+  expect(headerView(pool).offlineMachines()).toEqual([])
+})
+
 it('keeps unknown, stale and fresh machine conditions distinct through reconnect and a new epoch', () => {
   const at = '2026-11-20T12:00:00Z'
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) })
