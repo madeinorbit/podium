@@ -98,6 +98,9 @@ const BACKEND_PREFIXES = [
   '/machine',
   '/hooks',
   '/mcp',
+  // Served only on a hosted server with the sign-in for assistants (POD-9276): elsewhere a 404.
+  '/assistant/mcp',
+  '/.well-known/oauth-protected-resource',
   // Registered only in a process with the `machine` role (POD-8091): elsewhere a 404, not the shell.
   '/desktop-stream',
   // The installation's reachability answer and locate proof: a hosted process has neither, and

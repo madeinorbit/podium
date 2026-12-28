@@ -70,6 +70,10 @@ import {
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
+import {
+  connectionReplyCheck,
+  replyMessageDecision,
+} from './modules/assistant-connections/reply-check'
 import { AssistantConnectionService } from './modules/assistant-connections/service'
 import type { SignInStatesOf } from './modules/assistant-connections/sign-ins'
 import { placeAutomation } from './modules/automations/placement'
@@ -116,7 +120,11 @@ import { storedByteUploads } from './modules/files/stored-bytes'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
-import { answerMachineOf, orderAnswerCommand } from './modules/interactions/answer-command'
+import {
+  answerMachineOf,
+  bindReplyCheck,
+  orderAnswerCommand,
+} from './modules/interactions/answer-command'
 import { InteractionService } from './modules/interactions/service'
 import { storedSessionDeps } from './modules/interactions/stored-session'
 import { IssueSessionRows } from './modules/issue-session-rows'
@@ -1272,7 +1280,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       },
     }
   }
+  // A reply an outside assistant sent, asked again wherever it is delivered (POD-9278).
+  const replyCheck = connectionReplyCheck({ connections: assistantConnections, issues, store })
+  bindReplyCheck(store, replyCheck)
   const mailPolicy = principalMailPolicy({
+    connectionAtApply: async (message) => await replyMessageDecision(replyCheck, message),
     principalForCapability,
     principalForMessage: async (message) => {
       // A system row is re-checked by the delivery job itself (POD-7483 review F8).

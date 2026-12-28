@@ -21,6 +21,7 @@ import { createMachineCommand, getMachineCommand } from '../modules/machine-comm
 import { SessionToolTokens } from '../modules/sessions/session-tool-tokens'
 import type { startServer } from '../server'
 import { afterCommit, postCommit } from '../store/executor/executor'
+import { runAssistantOp } from './core-test-assistants'
 import { coreLogRecords } from './core-test-log-records'
 import {
   CORE_SHARED_IDENTITY_ENV,
@@ -135,6 +136,14 @@ export async function runWorkspaceOp(server: Server, op: CoreWorkspaceOp): Promi
   if (op.op === 'logRecords') return coreLogRecords(op.msgs)
   if (op.op === 'logDir') return logDir()
   const id = asWorkspaceId(op.workspaceId)
+  if (op.op === 'assistantConnect' || op.op === 'assistantRevoke') {
+    const held = await server.hosts.data.acquire(id, 'request')
+    try {
+      return await runAssistantOp(held.workspace, id, op)
+    } finally {
+      held.release()
+    }
+  }
   if (op.op === 'seedSession') {
     const held = await server.hosts.data.acquire(id, 'request')
     try {

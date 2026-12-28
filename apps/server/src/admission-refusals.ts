@@ -129,7 +129,7 @@ export class AdmissionRefusals {
 }
 
 /** Rotating an IPv6 host part or spelling must not buy another refusal budget. */
-function addressKey(address: string): string {
+export function addressKey(address: string): string {
   const parsed = parseCidr(`${address}/128`)
   if (parsed?.family !== 6) return address
   // Dual-stack listeners report IPv4 peers as mapped IPv6; keep each IPv4 caller separate.

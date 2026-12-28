@@ -126,6 +126,12 @@ export interface UserCommandPrincipal extends WorkspaceBound {
    * every entry point whose support rule does not allow it (`support-access.ts`).
    */
   readonly support?: true
+  /**
+   * The member's own path, taken for them by this ASSISTANT CONNECTION (POD-9278). Made only by
+   * {@link memberVia}, never from a wire. The authority is the member's; the mark goes on what
+   * the act stores (a message, an ordered answer), so its delivery checks the connection again.
+   */
+  readonly via?: AssistantConnectionId
 }
 
 /**
@@ -208,6 +214,19 @@ export function connectionOfActor(
   const ref = parseSpawnedBy(actor)
   return ref?.kind === 'connection' ? ref.id : undefined
 }
+
+/**
+ * The member an assistant's connection acts for, on the member's own path (POD-9278): a reply is
+ * the person's message or answer. Decide the act with the connection's guard first
+ * (`guardConnectionReply`); this principal carries none of the connection's bounds.
+ */
+export const memberVia = (principal: ConnectionCommandPrincipal): UserCommandPrincipal => ({
+  kind: 'user',
+  workspaceId: principal.workspaceId,
+  user: principal.onBehalfOf,
+  capability: principal.memberCapability,
+  via: principal.connectionId,
+})
 
 /** ADR 9's `agentIdentity` of a connection: what an `ActorRef` of kind `agent` carries. */
 export const connectionAgentIdentity = (id: AssistantConnectionId): AgentIdentityId =>

@@ -1659,6 +1659,26 @@ const pendingDeliveredToPage = preparedFamily((db, t, from: 'start' | 'after') =
     .prepare()
 })
 
+/**
+ * One delegation's rows in one delivery status, a keyset page in delivery order (POD-9278), read
+ * through `idx_messages_delivery_order`: the caller asks only for the statuses of a row on its
+ * way to an agent, which few rows of a workspace are in at a time.
+ */
+const delegationInStatusPage = preparedFamily((db, t, from: 'start' | 'after') => {
+  const where: SQL[] = [
+    eq(t.messages.deliveryStatus, param(t.messages.deliveryStatus, 'status')),
+    eq(t.messages.delegationRef, param(t.messages.delegationRef, 'delegationRef')),
+  ]
+  if (from === 'after') where.push(afterCursor(t))
+  return db
+    .select()
+    .from(t.messages)
+    .where(inWorkspace(t.messages, ...where))
+    .orderBy(...DELIVERY_ORDER(t))
+    .limit(sql.placeholder('limit'))
+    .prepare()
+})
+
 const stampAckOnce = prepared((db, t) =>
   captureWrite(
     db
@@ -2894,6 +2914,23 @@ export class MessagesRepository {
         sessionId,
         ...(opts.after ? afterCursorValues(opts.after) : {}),
         limit: boundedLimit(opts.limit, 200, 500),
+      })
+    ).map(mapMessage)
+  }
+
+  /** One keyset page of the rows sent through `delegationRef` that are in `status` on their way
+   *  to an agent, oldest first (POD-9278). */
+  async sentByDelegationPage(
+    delegationRef: string,
+    status: 'dispatched' | 'reached-machine',
+    opts: { after?: MessagePageCursor; limit?: number } = {},
+  ): Promise<MessageRow[]> {
+    return (
+      await delegationInStatusPage(this.db, opts.after ? 'after' : 'start').all({
+        delegationRef,
+        status,
+        ...(opts.after ? afterCursorValues(opts.after) : {}),
+        limit: boundedLimit(opts.limit, 100, 500),
       })
     ).map(mapMessage)
   }

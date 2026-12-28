@@ -40,6 +40,7 @@ import type { AssistantConnectionRecord } from '../../store/assistant-connection
 import { createIssueRow } from '../issues/service/creation'
 import type { IssueWriter } from '../issues/service/types'
 import { endConnection } from './ending'
+import { scheduleReplyRecheck } from './recheck-refs'
 import type { SignInState, SignInStatesOf } from './sign-ins'
 
 export type { AssistantConnectionRecord } from '../../store/assistant-connections'
@@ -65,7 +66,12 @@ export interface ConnectionRefusal {
 }
 
 export type ResolvedConnection =
-  | { readonly ok: true; readonly principal: ConnectionCommandPrincipal }
+  | {
+      readonly ok: true
+      readonly principal: ConnectionCommandPrincipal
+      /** The row the principal was made from. */
+      readonly connection: AssistantConnectionRecord
+    }
   | ConnectionRefusal
 
 /** Why a member cannot connect an assistant now. */
@@ -260,6 +266,8 @@ export class AssistantConnectionService {
       if (!(await this.rows.setPolicy({ id, memberId: member, repos, agentProfileId }))) {
         throw new AssistantConnectionNotFound(id)
       }
+      // A reply already with a machine may be to a repository just taken away (POD-9278).
+      if (change.repos !== undefined) await scheduleReplyRecheck(this.deps.store, id)
       return { ...row, repos, agentProfileId }
     })
   }
@@ -322,6 +330,7 @@ export class AssistantConnectionService {
     const { workspaceId } = store
     return {
       ok: true,
+      connection: row,
       principal: {
         kind: 'connection',
         workspaceId,
