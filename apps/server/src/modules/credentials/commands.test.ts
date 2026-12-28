@@ -602,6 +602,32 @@ describe('review focus', () => {
     expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(ORIGINAL)
   })
 
+  it('a git token is stored with its host and user name; one without a host is refused', async () => {
+    const { store, as } = await harness()
+    const caller = as(member(OWNER))
+    const token = { type: 'git.token' as const, label: 'Forge', secret: 'FAKE-git-token-9341' }
+    expect((await refusal(caller.credentials.add(token))).message).toContain('which git host')
+    expect(
+      (
+        await refusal(
+          caller.credentials.add({
+            ...token,
+            secret: 'a\nhost=x',
+            git: { host: 'git.example.com' },
+          }),
+        )
+      ).message,
+    ).toContain('more than one line')
+    const { credentialId } = (await caller.credentials.add({
+      ...token,
+      git: { host: 'Git.Example.com', username: 'alice' },
+    })) as { credentialId: CredentialId }
+    expect((await store.credentials.get(credentialId))?.identity).toMatchObject({
+      host: 'git.example.com',
+      username: 'alice',
+    })
+  })
+
   it('adding the same key twice is refused and names the first', async () => {
     const { as } = await harness()
     const owner = as(member(OWNER))

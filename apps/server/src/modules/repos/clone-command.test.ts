@@ -16,6 +16,7 @@ import { join } from 'node:path'
 import {
   asMachineId,
   asMutationId,
+  asUserId,
   firstAdminMemberId,
   type MachineId,
   mintDeviceId,
@@ -182,6 +183,22 @@ describe('with the ledger composed and no registry (an api process, the backgrou
       message: SECRET_IN_URL_TEXT,
     })
     expect(await store.machineCommands.openOfKind(HOST, REPO_CLONE_KIND)).toHaveLength(before)
+  })
+
+  it('a clone on a cloud sandbox says so in its body, read from its row (POD-9341)', async () => {
+    const plain = await createRepoCloneCommand(store, named())
+    expect(plain.command.body).not.toHaveProperty('sandbox')
+    await store.cloudMachines.insert({
+      machineId: HOST,
+      size: 'medium',
+      createdByUserId: asUserId('mem_1AAAAAAAAAAAAAAAAAAAAAAAAAA'),
+      createdAt: '2026-12-28T10:00:00.000Z',
+    })
+    const cloud = await createRepoCloneCommand(store, {
+      ...named(),
+      destination: { parentPath: '/home/u/src', name: 'second' },
+    })
+    expect(cloud.command.body).toMatchObject({ sandbox: true, repository: { originUrl: ORIGIN } })
   })
 
   it('creates the command and its record; no start-by: it waits for its machine', async () => {

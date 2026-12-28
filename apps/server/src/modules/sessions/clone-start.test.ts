@@ -318,6 +318,22 @@ describe('4: the clone fails', () => {
   })
 })
 
+describe('4b: the clone fails for want of a git connection (POD-9341)', () => {
+  it('the start failure says what to connect, not a code', async () => {
+    const r = await makeRegistry()
+    const { sessionId } = await startOnTarget(r)
+    const [clone] = await clonesOn(r.store)
+    await endCommandAsMachine(r.store, clone!.id, {
+      state: 'failed',
+      reason: 'no-git-access',
+      result: { error: 'Podium has no git login for github.com/acme/x. Add a git token.' },
+    })
+    expect((await r.store.sessions.getSession(sessionId))?.spawnFailure).toBe(
+      "Couldn't start: the repository could not be cloned onto target (Podium has no git login for github.com/acme/x. Add a git token.)",
+    )
+  })
+})
+
 describe('5: a repository that cannot be cloned is refused when the session is created', () => {
   it.each([
     ['no origin', undefined, NO_ORIGIN_TEXT],
