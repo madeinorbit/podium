@@ -73,6 +73,12 @@ export interface HeldSessionsDeps {
   }
   /** Run the recovery of one session (`recoverHeldSession`). */
   readonly recover: (msg: ReattachControl) => Promise<void>
+  /**
+   * Whether the session's terminal output carries pictures now (`picturesActive`). Never read
+   * from the held bind: a session recovered before the link was up bound while no server could
+   * accept pictures yet (POD-9264).
+   */
+  readonly picturesActive: (sessionId: SessionId) => boolean
   /** The transport, for the list. */
   readonly send: (message: DaemonMessage) => void
   /** Finish a session found `parking` at daemon start: end its process, report its end. */
@@ -464,7 +470,7 @@ export class HeldSessions {
         durableLabel: row.durableLabel,
         state: row.state,
         ...(row.reason ? { reason: row.reason } : {}),
-        ...(row.state === 'running' && row.bind ? { bind: row.bind } : {}),
+        ...(row.state === 'running' && row.bind ? { bind: this.bindNow(sessionId, row.bind) } : {}),
         ...(row.observerGeneration ? { observerGeneration: row.observerGeneration } : {}),
         ...(this.deps.access.needsAccess(sessionId) ? { needsAccess: true as const } : {}),
       }
@@ -487,6 +493,14 @@ export class HeldSessions {
       sessions,
       otherDurableLabels: [...other],
     }
+  }
+
+  /** The held facts as the bind stated them; whether there are pictures is read now. */
+  private bindNow(
+    sessionId: SessionId,
+    { pictures: _pictures, ...facts }: HeldSessionBind,
+  ): HeldSessionBind {
+    return this.deps.picturesActive(sessionId) ? { ...facts, pictures: true } : facts
   }
 
   private guard(what: string, sessionId: string, fn: () => unknown): void {

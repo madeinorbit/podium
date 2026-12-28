@@ -159,6 +159,7 @@ import {
 import {
   forwardPicture,
   onSessionSize,
+  picturesActive,
   recoverHeldSession,
   relayClientFrame,
   reportLaunchTerms,
@@ -2455,6 +2456,7 @@ export async function createDaemonHostRuntime(args: {
       labelFor: (sessionId) => ctx.durableLabelFor(sessionId),
       access: ctx.access,
       recover: (msg) => recoverHeldSession(ctx, msg),
+      picturesActive: (sessionId) => picturesActive(ctx, sessionId),
       send,
       finishParked: async (sessionId) => await hibernation?.finishParked(sessionId),
       // A session released by a stop, or parked or retired: its values go (POD-7679, POD-7678).

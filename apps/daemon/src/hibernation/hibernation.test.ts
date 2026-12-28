@@ -112,6 +112,7 @@ function daemon(dir: string) {
     alive: async () => false,
     labelFor: (id) => `podium-${id}`,
     access: { needsAccess: () => false, beginRecovery: () => {}, endRecovery: () => {} },
+    picturesActive: () => false,
     // A recovered session whose process survived binds again.
     recover: async (msg) => {
       held.intercept({
