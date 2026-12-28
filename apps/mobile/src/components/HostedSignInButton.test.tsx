@@ -40,6 +40,7 @@ it('opens one browser attempt on repeated presses and offers a retry', async () 
     'https://api.podium.do',
     'https://app.podium.do/account/sign-in',
     undefined,
+    false,
   )
   finish()
   await screen.findByText('Sign in through your browser, then return to Podium.')

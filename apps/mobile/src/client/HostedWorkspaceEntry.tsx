@@ -185,7 +185,11 @@ export function HostedWorkspaceEntry({ config }: { config: ServerConfig }) {
               >
                 <Text style={styles.body}>Manage workspaces</Text>
               </PressableScale>
-              <HostedSignInButton signInUrl={entry.signInUrl} label="Use another account" />
+              <HostedSignInButton
+                signInUrl={entry.signInUrl}
+                switchAccount
+                label="Use another account"
+              />
             </>
           )}
         </View>

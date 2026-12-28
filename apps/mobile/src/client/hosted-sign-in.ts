@@ -113,6 +113,7 @@ export function createHostedSignIn(deps: HostedSignInDependencies) {
       server = hostedOrigins.api,
       signInUrl = hostedOrigins.signIn,
       workspaceId?: string,
+      switchAccount = false,
     ) {
       const current = ++generation
       return queue.run(async () => {
@@ -161,7 +162,8 @@ export function createHostedSignIn(deps: HostedSignInDependencies) {
         page.search = new URLSearchParams({
           handoff: 'desktop',
           challenge: attempt.challenge,
-          switchAccount: '1',
+          // The account site signs out the existing Safari session for this flag.
+          ...(switchAccount ? { switchAccount: '1' } : {}),
         }).toString()
         page.hash = ''
         try {
