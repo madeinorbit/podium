@@ -130,10 +130,7 @@ export const SandboxControls = observer(function SandboxControls({
             </p>
             {box.count > 1 && (
               <div className="max-h-44 overflow-y-auto px-2 pb-1 text-xs text-foreground/80">
-                <p className="mb-1 font-medium">
-                  {box.tasks.length} {box.tasks.length === 1 ? 'task' : 'tasks'} ·{' '}
-                  {box.agents.length} {box.agents.length === 1 ? 'agent' : 'agents'}
-                </p>
+                <p className="mb-1 font-medium">{box.occupancy}</p>
                 <ul>
                   {box.tasks.map((task) => (
                     <li key={task.id} className="break-words">
@@ -142,7 +139,7 @@ export const SandboxControls = observer(function SandboxControls({
                   ))}
                   {box.agents.map((agent) => (
                     <li key={agent.id} className="break-words">
-                      Agent · {sessionDisplayName(agent)}
+                      {agent.agentKind === 'shell' ? 'Terminal' : 'Agent'} · {sessionDisplayName(agent)}
                     </li>
                   ))}
                 </ul>

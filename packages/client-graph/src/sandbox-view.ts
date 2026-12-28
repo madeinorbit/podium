@@ -53,6 +53,8 @@ export function powerLabel(cloud: CloudMachineWire, online: boolean) {
   return 'Starting'
 }
 
+const quantity = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '')
+
 export class Sandbox {
   constructor(readonly machine: MachineModel) {}
   @lazy get online() {
@@ -95,15 +97,33 @@ export class Sandbox {
   @lazy get count() {
     return this.tasks.length + this.agents.length
   }
+  @lazy({ equals: compareShallow }) get workers(): SessionModel[] {
+    return this.agents.filter((agent) => agent.agentKind !== 'shell')
+  }
+  /** "2 tasks · 3 agents · 1 terminal" */
+  @lazy get occupancy() {
+    return [
+      quantity(this.tasks.length, 'task'),
+      quantity(this.workers.length, 'agent'),
+      quantity(this.agents.length - this.workers.length, 'terminal'),
+    ]
+      .filter(Boolean)
+      .join(' · ')
+  }
+  /** How many use it: its agents, or its tasks when more of those are there. A task, its only
+   * agent and that person's terminals are one use, the ordinary private case. */
+  @lazy get users() {
+    const tasks = new Set([
+      ...this.tasks.map((task) => task.id),
+      ...this.workers.map((agent) => agent.issueId),
+    ])
+    return Math.max(tasks.size, this.workers.length)
+  }
   @lazy get shared() {
-    // A task and its only agent are the ordinary, private case.
-    const [task] = this.tasks
-    const [agent] = this.agents
-    if (this.count === 2 && task && agent) return agent.issueId !== task.id
-    return this.count > 1
+    return this.users > 1
   }
   @lazy get sharingLabel() {
-    return this.shared ? `Shared by ${this.count}` : undefined
+    return this.shared ? `Shared by ${this.users}` : undefined
   }
   /** Retry a failed agent on its existing sandbox. Only a failed sandbox
    * itself needs a retry through the cloud service. */

@@ -83,7 +83,7 @@ try {
         await page.goto(url + '?theme=' + theme)
         await page.getByText('Starting Codex').waitFor({ timeout: 60000 })
         await page.evaluate(() => document.fonts.ready)
-        await expect(page.getByText('Shared by 4', { exact: false })).toBeVisible()
+        await expect(page.getByText('Shared by 2', { exact: false })).toBeVisible()
         await expect(page.getByText('Signing in')).toBeVisible()
         await shot('steps')
         for (const [name, option, file] of [

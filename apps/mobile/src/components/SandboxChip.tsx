@@ -244,7 +244,7 @@ export const SandboxChip = observer(function SandboxChip({
                     ))}
                     {box.agents.map((agent) => (
                       <Text style={styles.detail} key={agent.id}>
-                        Agent · {sessionDisplayName(agent)}
+                        {agent.agentKind === 'shell' ? 'Terminal' : 'Agent'} · {sessionDisplayName(agent)}
                       </Text>
                     ))}
                   </>

@@ -80,6 +80,9 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   expect(placement.pending).toEqual([])
   expect(primary?.interruptedBySleep.map((agent) => agent.sessionId)).toEqual(['worker'])
   expect(own?.interruptedBySleep.map((agent) => agent.sessionId)).toEqual(['reviewer'])
+  // The person's own terminal beside the one agent of a task shares nothing (POD-9323).
+  expect(primary?.sharingLabel).toBe('Shared by 2')
+  expect(own?.occupancy).toBe('1 terminal')
   const seen: number[][] = []
   const stop = autorun(() => {
     seen.push([primary?.count ?? 0, own?.count ?? 0])
@@ -97,6 +100,13 @@ it('tracks tasks and agents independently through a move and a closure', () => {
         },
       ],
     })
+    expect(primary?.occupancy).toBe('1 task · 1 agent')
+    pool.apply({
+      type: 'update',
+      rows: [agent('shell', 'primary', 'live', { agentKind: 'shell' })],
+    })
+    expect(primary?.shared).toBe(false)
+    expect(primary?.occupancy).toBe('1 task · 1 agent · 1 terminal')
     expect(primary?.lastUsed).toBe(lastActiveAt)
     expect(issues).not.toHaveBeenCalled()
     expect(sessions).not.toHaveBeenCalled()
@@ -106,6 +116,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
       [4, 0],
       [3, 0],
       [2, 0],
+      [3, 0],
     ])
   } finally {
     stop()
