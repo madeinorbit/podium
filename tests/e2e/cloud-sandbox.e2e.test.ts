@@ -147,7 +147,7 @@ async function fakeControlPlane() {
 }
 
 // The server reads its control plane once per process: a second try would find the first one's.
-it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
+it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
   retry: 0,
   timeout: 360_000,
 }, async () => {
@@ -620,7 +620,7 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
       powerDesired: 'awake',
     })
     expect(cloud.operations).toEqual(['sleep'])
-    const daemon = processes[0]!
+    const daemon = processes.at(-1)!
     await daemon.stop()
     await operation('sleep', 'asleep')
     await waitFor(() => requested('wake'), 45_000, 'one wake after shutdown', output)
