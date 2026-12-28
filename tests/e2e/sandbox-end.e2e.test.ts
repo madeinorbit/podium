@@ -429,7 +429,7 @@ async function world() {
         ) {
           await store.machines.enrollPendingMachine({
             id: machineId,
-            publicKey: `key-${after.runtimeRef}`,
+            publicKey: `ed25519:${`${after.runtimeRef}`.padEnd(43, 'A')}`,
             hostname: 'sandbox',
           })
           did = true

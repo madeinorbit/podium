@@ -676,6 +676,19 @@ export const cloudMachines = pgTable(
       .notNull()
       .default(30)
       .$type<SqliteRow<'cloudMachines'>['sleepAfterMinutes']>(),
+    workSaved: boolean('work_saved')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'cloudMachines'>['workSaved']>(),
+    savedAt: isoTimestamp('saved_at').$type<SqliteRow<'cloudMachines'>['savedAt']>(),
+    saveProblem: textC('save_problem').$type<SqliteRow<'cloudMachines'>['saveProblem']>(),
+    unusedSince: isoTimestamp('unused_since').$type<SqliteRow<'cloudMachines'>['unusedSince']>(),
+    deleteAt: isoTimestamp('delete_at').$type<SqliteRow<'cloudMachines'>['deleteAt']>(),
+    deleteUnsaved: boolean('delete_unsaved')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'cloudMachines'>['deleteUnsaved']>(),
+    returnJson: jsonText('return_json').$type<SqliteRow<'cloudMachines'>['returnJson']>(),
     createdByUserId: textC('created_by_user_id')
       .notNull()
       .$type<SqliteRow<'cloudMachines'>['createdByUserId']>(),
@@ -1790,6 +1803,9 @@ export const issues = pgTable(
     index('idx_issues_worktree_folded')
       .on(table.workspaceId, sql`lower(replace("worktree_path", '/', '\\'))`)
       .where(sql`"worktree_path" IS NOT NULL AND "deleted_at" IS NULL`),
+    index('idx_issues_machine')
+      .on(table.workspaceId, table.machineId, table.seq)
+      .where(sql`"machine_id" IS NOT NULL AND "deleted_at" IS NULL`),
     index('idx_issues_superseded_by')
       .on(table.workspaceId, table.supersededBy)
       .where(sql`"superseded_by" IS NOT NULL`),
@@ -3236,6 +3252,34 @@ export const runtimeEventProjectionCursors = pgTable(
       name: 'runtime_event_projection_cursors_pk',
       columns: [table.workspaceId, table.projector],
     }),
+  ],
+)
+
+export const sandboxSaves = pgTable(
+  'sandbox_saves',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'sandboxSaves'>['workspaceId']>(),
+    id: textC('id').notNull().$type<SqliteRow<'sandboxSaves'>['id']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sandboxSaves'>['machineId']>(),
+    kind: textC('kind').notNull().$type<SqliteRow<'sandboxSaves'>['kind']>(),
+    sessionId: textC('session_id').$type<SqliteRow<'sandboxSaves'>['sessionId']>(),
+    repoPath: textC('repo_path').$type<SqliteRow<'sandboxSaves'>['repoPath']>(),
+    worktreePath: textC('worktree_path').$type<SqliteRow<'sandboxSaves'>['worktreePath']>(),
+    branch: textC('branch').$type<SqliteRow<'sandboxSaves'>['branch']>(),
+    mark: textC('mark').notNull().$type<SqliteRow<'sandboxSaves'>['mark']>(),
+    factsJson: jsonText('facts_json').notNull().$type<SqliteRow<'sandboxSaves'>['factsJson']>(),
+    sizeBytes: int8('size_bytes').$type<SqliteRow<'sandboxSaves'>['sizeBytes']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sandboxSaves'>['savedAt']>(),
+    present: boolean('present')
+      .notNull()
+      .default(true)
+      .$type<SqliteRow<'sandboxSaves'>['present']>(),
+    problem: textC('problem').$type<SqliteRow<'sandboxSaves'>['problem']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'sandbox_saves_pk', columns: [table.workspaceId, table.id] }),
+    index('idx_sandbox_saves_machine').on(table.workspaceId, table.machineId, table.id),
+    index('idx_sandbox_saves_session').on(table.workspaceId, table.sessionId),
   ],
 )
 

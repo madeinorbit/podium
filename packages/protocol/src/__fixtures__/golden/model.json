@@ -1846,13 +1846,17 @@
         "failureCode": "failureCode",
         "failureReason": "failureReason",
         "sleepAfterMinutes": 1,
+        "savedAt": "savedAt",
+        "saveProblem": "saveProblem",
+        "deleteAt": "deleteAt",
+        "returning": true,
         "createdByUserId": "createdByUserId",
         "createdAt": "createdAt"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"machineId\":\"machineId\",\"madeForIssueId\":\"madeForIssueId\",\"purpose\":\"sandbox\",\"provider\":\"provider\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
+      "encoded": "{\"machineId\":\"machineId\",\"madeForIssueId\":\"madeForIssueId\",\"purpose\":\"sandbox\",\"provider\":\"provider\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"savedAt\":\"savedAt\",\"saveProblem\":\"saveProblem\",\"deleteAt\":\"deleteAt\",\"returning\":true,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
     },
     {
       "schema": "CloudPlace",

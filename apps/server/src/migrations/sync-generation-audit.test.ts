@@ -73,7 +73,7 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
-  MIGRATION_NAME:
+  '20261228222819_sandbox-saves':
     'creates sandbox_saves, which no record reads, and adds cloud_machines columns without a backfill ' +
     '(POD-9333): the record shows savedAt, saveProblem, deleteAt and returning only when they are set ' +
     '(cloud-machine-row.ts), so no existing record changes',
