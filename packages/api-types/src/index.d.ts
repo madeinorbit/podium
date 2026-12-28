@@ -1340,6 +1340,23 @@ interface CodexServerAiMarker {
     lastError?: string;
 }
 
+/**
+ * WHAT A PERSON WOULD LOSE, before they delete a sandbox (POD-9333; docs/design/
+ * cloud-sandboxes.md 3.10): who uses it, and what in it is on no origin. A sandbox that runs is
+ * asked; one that sleeps, or does not answer, is answered from its last save, which says from when
+ * it is.
+ */
+
+interface DeletePreview {
+    /** The open tasks and the agents that would lose it, by name. */
+    readonly tasks: string[];
+    readonly agents: string[];
+    /** One line per branch, worktree or stash with something no origin has. Empty: clean. */
+    readonly work: string[];
+    /** Podium holds everything in `work` now. False: the delete saves it first, or does not happen. */
+    readonly saved: boolean;
+}
+
 interface UpdateFleetMachine {
     id: MachineId;
     name?: string;
@@ -4823,7 +4840,7 @@ type Output_issues_get = (null) | ({
         spawnFailure?: string | undefined;
         spawnedBy?: string | undefined;
         startCloneId?: string | undefined;
-        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | "sign-in" | "signing-in" | "worktree" | undefined;
+        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | "sandbox" | "sign-in" | "signing-in" | "worktree" | undefined;
         status: "exited" | "hibernated" | "live" | "starting";
         stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
         stoppedAt?: string | undefined;
@@ -6944,6 +6961,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 [k: string]: unknown;
             } & {});
             output: CloudMachineCapabilities;
+            meta: unknown;
+        }>;
+        "deletePreview": TRPC.TRPCQueryProcedure<{
+            input: {
+                machineId: string;
+            };
+            output: (DeletePreview) | (null);
             meta: unknown;
         }>;
         "settings": TRPC.TRPCQueryProcedure<{

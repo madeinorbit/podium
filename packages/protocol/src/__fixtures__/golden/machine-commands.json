@@ -1952,12 +1952,13 @@
       "wire": {
         "epoch": 1,
         "id": "id",
-        "stage": "stage"
+        "stage": "stage",
+        "percent": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\"}"
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\",\"percent\":1}"
     },
     {
       "schema": "MachineCommandReportedEnd",

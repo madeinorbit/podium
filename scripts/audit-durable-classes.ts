@@ -1210,6 +1210,21 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Stages a git bundle in a private temporary folder and uploads it as a command file; the staging is removed after, and the bytes are stored by the server as machine_command_files.',
     },
     {
+      file: 'apps/daemon/src/sandbox-work/save.ts',
+      reason:
+        'Stages packs and conversation archives of a sandbox save in a private folder and uploads them as command files (POD-9333); the folder is removed after, and the server holds the bytes as machine_command_files named by sandbox_saves.',
+    },
+    {
+      file: 'apps/daemon/src/sandbox-work/conversations.ts',
+      reason:
+        'Writes the archive of a save into the folder of save.ts, and unpacks one into the harness state folder it came from (POD-9333): the harness owns those files.',
+    },
+    {
+      file: 'apps/daemon/src/sandbox-work/restore.ts',
+      reason:
+        'Reads a saved pack into a temporary folder it removes, and has git write the person’s repository and worktrees (POD-9333).',
+    },
+    {
       file: 'apps/daemon/src/machine-commands/peek.ts',
       reason:
         'Stages a peek snapshot package in a private temporary folder and uploads it as a command file; the staging is removed after, and the server stores the bytes.',
