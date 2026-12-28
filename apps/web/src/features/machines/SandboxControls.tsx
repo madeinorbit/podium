@@ -40,7 +40,7 @@ export const SandboxMark = observer(function SandboxMark({ box }: { box: Sandbox
   return (
     <span
       className={cn(
-        'inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-[11px] text-text-dim',
+        'inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-foreground/80',
         box.state === 'Failed' && 'text-destructive',
       )}
       title={box.machine.name}
@@ -108,18 +108,18 @@ export const SandboxControls = observer(function SandboxControls({
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger
             disabled={busy}
-            className="inline-flex h-6 max-w-full items-center gap-1 rounded-md bg-chip px-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
+            className="inline-flex h-6 max-w-full items-center gap-1 rounded-md border border-hairline-soft bg-chip px-1.5 hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring"
           >
             <SandboxMark box={box} />
             <ChevronDown size={11} className="text-text-faint" aria-hidden="true" />
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-64">
-            <p className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-text-dim">
+            <p className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-foreground/80">
               <span className="truncate">{box.machine.name}</span>
               <span>{sizeLabel[cloud.size]}</span>
             </p>
             {box.count > 1 && (
-              <div className="max-h-44 overflow-y-auto px-2 pb-1 text-[11px] text-text-dim">
+              <div className="max-h-44 overflow-y-auto px-2 pb-1 text-xs text-foreground/80">
                 <p>Shared by {box.count}</p>
                 <ul>
                   {box.tasks.map((task) => (
@@ -174,6 +174,7 @@ export const SandboxControls = observer(function SandboxControls({
       {progress && (
         <SandboxStartLine
           line={progress}
+          busy={busy}
           retry={() => power('retry')}
           instead={
             session && (
@@ -285,7 +286,7 @@ function MoveTargets({
         </Button>
       ))}
       {!choices.length && (
-        <p className="text-xs text-text-dim">Pair a machine to run this agent.</p>
+        <p className="text-xs text-foreground/80">Pair a machine to run this agent.</p>
       )}
     </div>
   )
@@ -327,7 +328,7 @@ const DeleteDetails = observer(function DeleteDetails({
       <DialogDescription>
         The sandbox and its disk will be removed. These tasks and agents will lose access.
       </DialogDescription>
-      <ul className="space-y-1 text-xs text-text-dim">
+      <ul className="max-h-44 space-y-1 overflow-y-auto break-words text-xs text-foreground/80">
         {rosterEntries('Task', preview?.tasks ?? box.tasks.map((task) => task.title))}
         {rosterEntries('Agent', preview?.agents ?? box.agents.map(sessionDisplayName))}
       </ul>
@@ -343,7 +344,7 @@ const DeleteDetails = observer(function DeleteDetails({
           {preview.work.length ? (
             <>
               <p className="font-medium">Unpushed work</p>
-              <ul className="my-1 text-text-dim">
+              <ul className="my-1 max-h-36 overflow-y-auto break-words text-foreground/80">
                 {preview.work.map((work) => (
                   <li key={work}>{work}</li>
                 ))}

@@ -123,6 +123,7 @@ const actions: SandboxActions = {
       id: 'desk',
       online: true,
       name: 'Laptop',
+      availability: { epoch: 'fixture', daemon: true, supervisor: true, server: false },
       use: 'granted',
       serviceAssignment: { agentExecution: true, server: false },
       inventory: { agents: [{ kind: 'codex', installed: true }] },

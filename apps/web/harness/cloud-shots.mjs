@@ -102,6 +102,7 @@ try {
         await item(label).click()
         await page.getByRole('dialog').waitFor()
         if (file === 'delete') await expect(button('Delete sandbox')).toBeEnabled()
+        if (file === 'move') await expect(button('Laptop')).toBeEnabled()
         await shot(file)
         await dismissOverlay()
       }

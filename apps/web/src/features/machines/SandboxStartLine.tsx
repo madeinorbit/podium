@@ -10,7 +10,7 @@ function Elapsed({ since }: { since: string | null }) {
   return (
     <span
       aria-hidden="true"
-      className="min-w-[4ch] text-right font-mono text-[11px] tabular-nums text-text-faint"
+      className="min-w-[4ch] text-right font-mono text-[11px] tabular-nums text-muted-foreground"
     >
       {elapsed}s
     </span>
@@ -20,15 +20,17 @@ function Elapsed({ since }: { since: string | null }) {
 export function SandboxStartLine({
   line,
   retry,
+  busy,
   instead,
 }: {
   line: ReturnType<typeof startLine>
   retry?: () => void
+  busy?: boolean
   instead?: ReactNode
 }) {
   if (!line) return null
   return (
-    <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-text-dim">
+    <div className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-xs text-foreground/80">
       <span
         role={line.failure ? 'alert' : 'status'}
         className="inline-flex min-w-0 items-center gap-1.5"
@@ -44,7 +46,7 @@ export function SandboxStartLine({
         ) : (
           <Moon size={13} aria-hidden="true" />
         )}
-        <span>
+        <span className={line.since !== undefined && !line.failure ? 'min-w-[14ch]' : undefined}>
           {line.label}
           {line.failure && <span className="text-destructive"> · {line.failure}</span>}
         </span>
@@ -54,6 +56,7 @@ export function SandboxStartLine({
           <button
             type="button"
             className="font-medium text-text-strong hover:underline"
+            disabled={busy}
             onClick={retry}
           >
             Retry
