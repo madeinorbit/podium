@@ -32,6 +32,7 @@ import { harnessSupportsHandoff } from '../../../harness-manifest'
 import { asSystemWrite } from '../../../plain-command-scope'
 import type { SessionStore } from '../../../store'
 import type { MachineMoveRow } from '../../../store/machine-moves'
+import { returnWaitOf } from '../../cloud/return-refs'
 import { cancelWorktreeFrees } from '../../issues/worktree-free-command'
 import {
   cancelMachineCommand,
@@ -56,6 +57,9 @@ export interface MoveAsker {
   /** The asker, or the member an agent acts for; `null`: an agent with none, refused. */
   readonly accountableMember: UserId | null
 }
+
+export const MOVE_FROM_DELETED_SANDBOX =
+  'The sandbox of this session was deleted. Send it a message first: a new sandbox gets the saved work, and then it can move'
 
 /** What an opening did. */
 export type MoveOpening =
@@ -142,6 +146,8 @@ export async function openMove(
       const failure = await memberMachineUseFailure(store, member, machineId)
       if (failure !== undefined) throw machineUseRefusal(failure, machineId)
     }
+    // Its work is in Podium, not in the folder a move packs (POD-9333).
+    if (await returnWaitOf(store, row.machineId)) return refuse(MOVE_FROM_DELETED_SANDBOX)
     // A target that runs no daemon never will; an offline one is waited for (the legs' start-by).
     const target = await store.machines.getMachine(input.targetMachineId)
     if (

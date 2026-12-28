@@ -75,6 +75,10 @@ import {
 } from '../../apps/server/src/modules/machine-commands'
 import { answerCommandFileRead } from '../../apps/server/src/modules/machine-commands/command-file-reads'
 import { answerCommandFileWrite } from '../../apps/server/src/modules/machine-commands/command-file-writes'
+import {
+  MOVE_FROM_DELETED_SANDBOX,
+  openMove,
+} from '../../apps/server/src/modules/sessions/handoff/move-open'
 import { envelope } from '../../apps/server/src/modules/sync-write/outbox-test-support'
 import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
 import { appRouter } from '../../apps/server/src/router'
@@ -533,6 +537,10 @@ async function world() {
     await sessions(
       async (scope) => await store.sessions.updateColumns(scope, sessionId, { deletedAt: AT }, {}),
     )
+  const ranAs = async (sessionId: SessionId, agentKind: string) =>
+    await sessions(
+      async (scope) => await store.sessions.updateColumns(scope, sessionId, { agentKind }, {}),
+    )
   const close = async (issueId: IssueId) =>
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, issueId, {
       stage: 'done',
@@ -596,6 +604,7 @@ async function world() {
       park,
       moved,
       drop,
+      ranAs,
       close,
       say,
       issue,
@@ -857,6 +866,17 @@ it('says why it cannot come back, and tries again with the next message', async 
   await w.store.transact(async () => await cloudMachines.setPower(machineId, 'deleted', plan))
   await w.settle()
   expect((await w.box(machineId)).powerObserved).toBe('deleted')
+  // An agent that can move, not while its folder is only in Podium.
+  await w.ranAs(sessionId, 'claude-code')
+  await expect(
+    openMove(w.store, {
+      sessionId,
+      targetMachineId: w.laptop,
+      effectId: 'eff_move',
+      asker: { accountableMember: w.alice, requestedBy: w.alice },
+    }),
+  ).rejects.toThrow(MOVE_FROM_DELETED_SANDBOX)
+  await w.ranAs(sessionId, AGENT)
   w.cloud.full(true)
   await w.say(sessionId, 'Go on.')
   await w.settle()
