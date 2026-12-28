@@ -49,6 +49,7 @@ function mount(
     instanceId?: string
     trustedProxyHops?: number
     maxFailures?: number
+    mode?: 'self-hosted' | 'hosted'
   } = {},
 ) {
   app = new Hono()
@@ -70,6 +71,7 @@ function mount(
       installationPublicKey: INSTALLATION_KEY,
     }),
     throttle: { maxFailures: opts.maxFailures },
+    ...(opts.mode ? { mode: opts.mode } : {}),
   }))
   registerSignInRoutes(app, () => ({
     identity: identity.workspace,
@@ -373,6 +375,34 @@ describe('mobile pairing routes', () => {
     expect((await claim(spoofing('203.0.113.200'))).status).toBe(429)
     // Another peer is another client.
     expect((await claim({ 'x-podium-peer-address': '198.51.100.11' })).status).toBe(400)
+  })
+
+  const failFrom = async (headers: Record<string, string>) =>
+    (
+      await app.request('https://podium.example/auth/mobile-pair/claim', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...headers },
+        body: '{}',
+      })
+    ).status
+
+  it('counts the failures of one IPv6 /64 together, and a mapped IPv4 address with its IPv4', async () => {
+    mount({ trustedProxyHops: 0, maxFailures: 1 })
+    const from = (peer: string) => failFrom({ 'x-podium-peer-address': peer })
+    expect(await from('2001:db8:1:2::1')).toBe(400)
+    expect(await from('2001:db8:1:2:ffff::2')).toBe(429)
+    expect(await from('2001:db8:1:3::1')).toBe(400)
+    expect(await from('198.51.100.20')).toBe(400)
+    expect(await from('::ffff:198.51.100.20')).toBe(429)
+  })
+
+  it('without a client address shares one budget on a hosted server and has none on a self-hosted one', async () => {
+    mount({ trustedProxyHops: 1, maxFailures: 1, mode: 'hosted' })
+    expect(await failFrom({})).toBe(400)
+    expect(await failFrom({})).toBe(429)
+    mount({ trustedProxyHops: 1, maxFailures: 1 })
+    expect(await failFrom({})).toBe(400)
+    expect(await failFrom({})).toBe(400)
   })
 
   it('does not charge unavailable completion polls against the peer throttle', async () => {

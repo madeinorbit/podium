@@ -380,6 +380,21 @@ describe('pending daemon reservations', () => {
     expect(pending.take(asWorkspaceId('ws_other'), '198.51.100.2')).toBeTypeOf('function')
   })
 
+  it('bounds one IPv6 /64 across its addresses, and a mapped IPv4 address with its IPv4', () => {
+    const pending = new PendingDaemonAdmissions()
+    const releases = []
+    for (let i = 0; i < MAX_PENDING_DAEMONS_PER_ADDRESS; i++) {
+      releases.push(pending.take(asWorkspaceId(`ws_${i}`), `2001:db8:1:2::${i}`)!)
+      pending.take(asWorkspaceId(`ws_v4_${i}`), '192.0.2.1')
+    }
+    const other = asWorkspaceId('ws_other')
+    expect(pending.take(other, '2001:db8:1:2:ffff::1')).toBeUndefined()
+    expect(pending.take(other, '2001:db8:1:3::1')).toBeTypeOf('function')
+    expect(pending.take(other, '::ffff:192.0.2.1')).toBeUndefined()
+    for (const release of releases) release()
+    expect(pending.take(other, '2001:db8:1:2:ffff::1')).toBeTypeOf('function')
+  })
+
   it('bounds one caller across workspaces without consuming another caller’s budget', () => {
     const pending = new PendingDaemonAdmissions()
     const reservations = []

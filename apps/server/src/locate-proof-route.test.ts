@@ -118,6 +118,28 @@ describe('POST /.well-known/podium/locate (POD-5921)', () => {
     at += 60_000
     expect((await post(shared, body)).status).toBe(200)
   })
+
+  it('counts an IPv6 /64, a mapped IPv4 address and an unknown address as one caller each', async () => {
+    const shared = new Hono()
+    let address: string | undefined
+    registerLocateProofRoute(shared, {
+      identity: () => identity,
+      publicUrl: () => 'https://words-one.trycloudflare.com',
+      clientAddress: () => address,
+      ratePerMinute: 1,
+    })
+    const from = async (next: string | undefined) => {
+      address = next
+      return (await post(shared, JSON.stringify({ nonce: vectors.cases[0]!.nonce }))).status
+    }
+    expect(await from('2001:db8:1:2::1')).toBe(200)
+    expect(await from('2001:db8:1:2:ffff::2')).toBe(429)
+    expect(await from('2001:db8:1:3::1')).toBe(200)
+    expect(await from('198.51.100.1')).toBe(200)
+    expect(await from('::ffff:198.51.100.1')).toBe(429)
+    expect(await from(undefined)).toBe(200)
+    expect(await from(undefined)).toBe(429)
+  })
 })
 
 function app() {
