@@ -505,12 +505,17 @@ describe('a sandbox that could not be made', () => {
     const issueId = await w.file({})
     const sessionId = await w.start(issueId)
     const machineId = await w.sandboxOf(issueId)
+    const helper = crypto.randomUUID() as SessionId
     if (state === 'failed') await w.fail(machineId)
+    else {
+      await w.registry.issues.gitWorkflow.addSession(issueId, 'codex', { sessionId: helper })
+      await w.waiting(helper)
+    }
 
     const { startOnTargetInstead } = await import('../sessions/handoff/move-open')
     expect(
       await startOnTargetInstead(w.store, {
-        sessionId,
+        sessionId: state === 'queued' ? helper : sessionId,
         targetMachineId: w.laptop,
         asker: { requestedBy: `user:${w.alice}`, accountableMember: w.alice },
       }),
@@ -526,5 +531,11 @@ describe('a sandbox that could not be made', () => {
     expect(row?.cwd).toBe(issue?.worktreePath)
     const [run] = await w.store.machineCommands.openOfKind(w.laptop, 'session.run')
     expect(run?.id).toBe(`session-run:${sessionId}:first-start`)
+    if (state === 'queued')
+      expect(await w.store.sessions.getSession(helper)).toMatchObject({
+        status: 'starting',
+        machineId: w.laptop,
+        startWaitsOn: run?.id,
+      })
   })
 })

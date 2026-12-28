@@ -148,16 +148,20 @@ export async function withdrawStart(
     const group = [leader, ...waiting.filter((row) => row.startWaitsOn === start.runId)]
     for (const row of group) {
       if (!(await endStartWait(store, scope, row.id, at, !!target))) return stale
-      const write = plannedStartOf(row)?.run.wish.issueWorktree
-      if (write)
+      const member = plannedStartOf(row)
+      if (member?.run.wish.issueWorktree)
         await applyIssueWorktreeEnd(store, {
-          command: { id: start.runId, machineId },
-          write,
+          command: { id: member.runId, machineId },
+          write: member.run.wish.issueWorktree,
           end: { kind: 'not-reached' },
           otherOpenSessions: false,
           now: at,
         })
-      if (target) {
+    }
+    // A helper waits on the first run's id. End every old wait before
+    // reusing that id on the target, or the helper can cancel the new run.
+    if (target) {
+      for (const row of group) {
         const stopped = await store.sessions.getSession(row.id)
         if (!stopped) return stale
         const failure = await restartPlannedStart(store, scope, stopped, target, at)
