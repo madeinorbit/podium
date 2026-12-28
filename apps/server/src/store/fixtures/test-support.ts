@@ -85,6 +85,10 @@ export function memberFacts(store: SessionStore) {
     async removeMember(id: UserId, actor: UserId) {
       await write(id, { status: 'removed', actor: { memberId: actor } })
     },
+    /** The account behind the member, as a hosted membership names it. */
+    async setAccount(id: UserId, accountId: string) {
+      await write(id, { accountId })
+    },
     async setRole(id: UserId, role: UserRole, actor?: UserId) {
       await write(id, { role, ...(actor ? { actor: { memberId: actor } } : {}) })
     },

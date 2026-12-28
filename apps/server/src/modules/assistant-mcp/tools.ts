@@ -19,11 +19,17 @@
  */
 
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
-import type { RepoId, SessionId } from '@podium/model'
+import type { MachineId, RepoId, SessionId } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+
+export interface AssistantRepo {
+  readonly repoId: RepoId | null
+  readonly path: string
+  readonly machineId: MachineId
+}
 
 /**
  * The few reads a tool needs that the issue commands do not carry. NONE OF THEM CHECKS ACCESS:
@@ -31,8 +37,11 @@ import type { AssistantConnectionRecord } from '../assistant-connections/service
  * {@link AssistantToolContext.issueCommand}, so the connection guard has decided them first.
  */
 export interface AssistantReads {
-  /** The registered repositories the member may work in, each with its id and path. */
-  repos(): Promise<readonly { readonly repoId: RepoId | null; readonly path: string }[]>
+  /**
+   * The registered repositories the member may work in. Two machines can hold different ones at
+   * one path, so a row names its machine.
+   */
+  repos(): Promise<readonly AssistantRepo[]>
   /** The open pending interactions of these sessions, as Podium holds them. */
   openInteractions(sessionIds: readonly SessionId[]): Promise<PendingInteractionWire[]>
   /**

@@ -64,7 +64,12 @@ export interface ConnectionRefusal {
 }
 
 export type ResolvedConnection =
-  | { readonly ok: true; readonly principal: ConnectionCommandPrincipal }
+  | {
+      readonly ok: true
+      readonly principal: ConnectionCommandPrincipal
+      /** The row the principal was made from. */
+      readonly connection: AssistantConnectionRecord
+    }
   | ConnectionRefusal
 
 /** Why a member cannot connect an assistant now. */
@@ -304,6 +309,7 @@ export class AssistantConnectionService {
     const { workspaceId } = store
     return {
       ok: true,
+      connection: row,
       principal: {
         kind: 'connection',
         workspaceId,
