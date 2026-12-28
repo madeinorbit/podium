@@ -90,5 +90,5 @@ export async function idleSleepDue(store: SessionStore, machineId: MachineId, id
     return
   const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
   if (generation !== undefined)
-    await scheduleCloudMachineJob(store, 'sleep', machineId, generation, idle)
+    await scheduleCloudMachineJob(store, 'sleep', machineId, generation, { idle })
 }

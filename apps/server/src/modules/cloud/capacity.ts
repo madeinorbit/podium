@@ -52,7 +52,7 @@ export async function waitForProvider(
     { kind, reason: 'provider' },
     row.startOrder,
   )
-  await scheduleCloudMachineJob(store, kind, id, generation, undefined, undefined, CAPACITY_CHECK_MS)
+  await scheduleCloudMachineJob(store, kind, id, generation, { delayMs: CAPACITY_CHECK_MS })
   // Other members can still make progress on a different provider.
   await advanceQueue(store)
 }

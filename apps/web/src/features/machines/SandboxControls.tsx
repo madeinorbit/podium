@@ -146,7 +146,8 @@ export const SandboxControls = observer(function SandboxControls({
                   ))}
                   {box.agents.map((agent) => (
                     <li key={agent.id} className="break-words">
-                      {agent.agentKind === 'shell' ? 'Terminal' : 'Agent'} · {sessionDisplayName(agent)}
+                      {agent.agentKind === 'shell' ? 'Terminal' : 'Agent'} ·{' '}
+                      {sessionDisplayName(agent)}
                     </li>
                   ))}
                 </ul>

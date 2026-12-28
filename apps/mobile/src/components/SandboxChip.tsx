@@ -7,7 +7,12 @@ import {
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
 import type { Sandbox } from '@podium/client-graph/sandbox-view'
-import { type MachineFacts, type MachineId, machineOptionLabel, sandboxNotices } from '@podium/model'
+import {
+  type MachineFacts,
+  type MachineId,
+  machineOptionLabel,
+  sandboxNotices,
+} from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { type Ref, useImperativeHandle, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'

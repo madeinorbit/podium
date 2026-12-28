@@ -8,6 +8,7 @@
  * | the last user is gone                         | sleep now, delete after 3 days                |
  * | somebody uses it again before that            | nothing is deleted; a use wakes it            |
  * | no task and no session is left in it at all   | delete now (its last agent moved away)        |
+ * | it failed and nobody retries for a day        | delete, with the same save protections        |
  * | it sleeps for 14 days                         | delete, used or not                           |
  * | a branch in it is too large to save           | never deleted by itself                       |
  * | it cannot be reached for its last save        | not deleted by itself; tried again a day later |
@@ -82,7 +83,7 @@ async function deleteByItself(store: SessionStore, row: CloudMachineRow): Promis
   const { machineId } = row
   const generation = await store.cloudMachines.setDesired(machineId, 'deleted', row.generation)
   if (generation !== undefined)
-    await scheduleCloudMachineJob(store, 'delete', machineId, generation, undefined, true)
+    await scheduleCloudMachineJob(store, 'delete', machineId, generation, { byItself: true })
 }
 
 /** Nobody can come back to a deleted sandbox: its saves go, and the machine with them. */
@@ -138,22 +139,27 @@ export async function judgeSandbox(
     if (row.powerObserved === 'deleted' && empty) await forget(store, machineId)
     return
   }
+  // An outstanding ticket is a use, including a retry that still shows the
+  // previous failure. Waiting for capacity never starts a deletion clock.
+  if (row.capacityWait) return
+  const failed = row.powerObserved === 'failed'
   // A command on its way is a use, whatever the rows say a moment later. One that sleeps has none:
   // a use would have woken it, and what waits there is each session's own resume (`orderSleep`).
   const busy =
     stopping(row) ||
-    (row.powerDesired === 'awake' && (await store.machineCommands.hasOpen(machineId)))
+    (!failed && row.powerDesired === 'awake' && (await store.machineCommands.hasOpen(machineId)))
   const used = tasks.length > 0 || sessions.length > 0
   // It could not be reached for its last save (`lastSaveEnded`): not before that date.
   const again = row.saveProblem === UNREACHABLE_TEXT ? row.deleteAt : null
   const notBefore = again !== null && Date.parse(again) > now ? again : null
-  if (!used && empty && !busy && !notBefore) return await deleteByItself(store, row)
+  if (!failed && !used && empty && !busy && !notBefore) return await deleteByItself(store, row)
 
   const at = new Date(now).toISOString()
   const unusedSince = used ? null : (row.unusedSince ?? at)
   const asleep = row.powerDesired === 'asleep' && row.powerObserved === 'asleep'
   const dates = [
-    ...(unusedSince ? [later(unusedSince, SANDBOX_UNUSED_DAYS)] : []),
+    ...(failed ? [later(row.observedAt, 1)] : []),
+    ...(!failed && unusedSince ? [later(unusedSince, SANDBOX_UNUSED_DAYS)] : []),
     ...(asleep ? [later(row.observedAt, SANDBOX_ASLEEP_DAYS)] : []),
   ].sort()
   const kept = unsavedWork(await store.sandboxSaves.ofMachine(machineId))

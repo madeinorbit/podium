@@ -58,15 +58,17 @@ export const CLOUD_MACHINE_RECONCILE: JobKindRef<undefined> = Object.freeze({
 /** How often the reconcile job runs (design 5.5). */
 export const CLOUD_RECONCILE_EVERY_MS = 5 * 60_000
 
-/** Schedule the job of `kind` for `machineId` at `generation`, due now, in the caller's transaction. */
+/** Schedule the job of `kind` for `machineId` at `generation`, due now by default, in the caller's transaction. */
 export async function scheduleCloudMachineJob(
   store: Pick<SessionStore, 'database' | 'workspaceId'>,
   kind: CloudLifecycleKind,
   machineId: MachineId,
   generation: number,
-  idle?: CloudMachineJobPayload['idle'],
-  byItself?: true,
-  delayMs = 0,
+  {
+    idle,
+    byItself,
+    delayMs = 0,
+  }: Omit<CloudMachineJobPayload, 'generation'> & { delayMs?: number } = {},
 ): Promise<void> {
   await scheduleJob(store.database, CLOUD_MACHINE_JOBS[kind], {
     workspaceId: store.workspaceId,

@@ -67,8 +67,9 @@ import {
 import { createRepoCloneCommand, managedDestination } from '../repos/clone-command'
 import { type CloneOutcome, cloneEffectId } from '../repos/clone-follow-ups'
 import { cloneRefusalOf } from '../repos/ensure-on-machine'
+import { queueStart } from './capacity'
 import { useOf } from './end'
-import { scheduleCloudMachineJob, scheduleCloudReconcile } from './jobs-refs'
+import { scheduleCloudReconcile } from './jobs-refs'
 import { wakeOnUse } from './power'
 import { isReturnWait, type ReturnState, returnStateOf, returnWaitId } from './return-refs'
 import { scheduleReturnTold } from './return-told-refs'
@@ -162,7 +163,7 @@ async function askAgain(store: SessionStore, row: CloudMachineRow): Promise<void
     failureCode: null,
     failureReason: null,
   })
-  await scheduleCloudMachineJob(store, 'create', machineId, generation)
+  await queueStart(store, 'create', machineId, generation)
 }
 
 /**

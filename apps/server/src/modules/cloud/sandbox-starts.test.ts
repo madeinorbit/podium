@@ -25,7 +25,7 @@ import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import { NO_ORIGIN_TEXT } from '../repos/ensure-on-machine'
 import { releaseStartWaits } from '../sessions/login-start'
 import { envelope } from '../sync-write/outbox-test-support'
-import { reconcileCloudMachines } from './jobs'
+import { judgeSandbox } from './end'
 import { observeCloudMachine } from './observe'
 import { SANDBOX_NO_PARENT, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
 import { orderSleep, prepareId } from './prepare-sleep'
@@ -439,10 +439,17 @@ describe('a sandbox that could not be made', () => {
     })
     expect(await w.store.machineCommands.openOfKind(machineId, 'repo.clone')).toEqual([])
 
+    const deadline = Date.parse(AT) + 86_400_000
+    await w.store.transact(async () => await judgeSandbox(w.store, machineId, deadline - 1))
     const retry = async () =>
       await w.submit(w.alice, 'cloud.retry', { machineId }, CLOUD_MACHINE_CONTRACTS.retry.version)
     expect(await retry()).toMatchObject({ outcome: 'applied', result: { generation: 2 } })
+    // The failed sandbox's old deadline must not expire the retry in the queue.
+    await w.store.transact(async () => await judgeSandbox(w.store, machineId, deadline))
     expect(await w.store.cloudMachines.get(machineId)).toMatchObject({
+      powerDesired: 'awake',
+      capacityWait: { kind: 'create' },
+      deleteAt: null,
       powerObserved: 'provisioning',
       failureReason: null,
     })
@@ -493,12 +500,12 @@ describe('a sandbox that could not be made', () => {
     await w.fail(id)
     const deadline = Date.parse(AT) + 86_400_000
     const sweep = async (now: number) =>
-      await w.store.transact(
-        async () =>
-          await reconcileCloudMachines(w.store, await w.store.cloudMachines.all(), [], () => now),
-      )
+      await w.store.transact(async () => await judgeSandbox(w.store, id, now))
     await sweep(deadline - 1)
-    expect((await w.store.cloudMachines.get(id))?.powerDesired).toBe('awake')
+    expect(await w.store.cloudMachines.get(id)).toMatchObject({
+      powerDesired: 'awake',
+      deleteAt: new Date(deadline).toISOString(),
+    })
     await sweep(deadline)
     expect((await w.store.cloudMachines.get(id))?.powerDesired).toBe('deleted')
   })

@@ -499,7 +499,9 @@ export class CloudMachinesRepository {
         }),
     )
     // It may run again from here on: what it writes then is in no save (POD-9333).
-    if (rows[0] && powerDesired === 'awake') await this.setEnd(machineId, { workSaved: false })
+    // Its use also withdraws any automatic deletion date, even while queued.
+    if (rows[0] && powerDesired === 'awake')
+      await this.setEnd(machineId, { workSaved: false, unusedSince: null, deleteAt: null })
     return rows[0]?.generation
   }
 

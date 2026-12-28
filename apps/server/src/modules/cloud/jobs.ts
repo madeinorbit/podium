@@ -76,6 +76,7 @@ import {
 import { type IdleSleepDue, stopping, wakeRefusal } from './power'
 import { orderLastSave, orderSleep, prepareId } from './prepare-sleep'
 import { beginReturn } from './return'
+import { returnStateOf } from './return-refs'
 
 const log = createLogger('server:cloud')
 
@@ -252,7 +253,11 @@ async function storeOutcome(
     if (newRuntime) {
       await store.cloudMachines.setRuntimeRef(machineId, outcome.runtimeId, outcome.provider)
       // It takes over from a deleted one: the code and the saved work go into it (POD-9333).
-      if (row.returnJson !== null) await beginReturn(store, machineId)
+      // A replacement for a full host inherits the commands already waiting
+      // for this machine. Do not send the same restores a second time.
+      const state = returnStateOf(row)
+      if (state && !state.failed && !Object.keys(state.open).length)
+        await beginReturn(store, machineId)
     }
     if (!current(row, kind, generation)) {
       // A runtime made for a wish that moved on: the current wish's job takes it from here.
@@ -457,21 +462,6 @@ export async function reconcileCloudMachines(
     }
     if (observation !== undefined && (await observeCloudMachine(store, row, observation))) {
       corrected += 1
-    } else if (
-      row.purpose === 'sandbox' &&
-      row.powerDesired !== 'deleted' &&
-      row.powerObserved === 'failed' &&
-      Date.parse(row.observedAt) + 86_400_000 <= now()
-    ) {
-      // The retry window expired with this same failure still current. Use the
-      // normal deletion path, including runtime cleanup and revocation.
-      const generation = await store.cloudMachines.setDesired(
-        row.machineId,
-        'deleted',
-        row.generation,
-      )
-      if (generation !== undefined)
-        await scheduleCloudMachineJob(store, 'delete', row.machineId, generation)
     }
   }
   return corrected
