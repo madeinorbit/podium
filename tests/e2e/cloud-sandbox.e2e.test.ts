@@ -67,6 +67,14 @@ if (process.argv[2] === 'auth' && process.argv[3] === 'status') {
   process.stdout.write(JSON.stringify({ loggedIn, ...(loggedIn && email ? { email } : {}) }))
   process.exit(loggedIn ? 0 : 1)
 }
+if (process.env.PODIUM_SESSION_ID && process.env.PODIUM_TEST_DELIVERY_HOME) {
+  const fs = require('node:fs'), path = require('node:path')
+  const dir = process.env.PODIUM_TEST_DELIVERY_HOME
+  const prepared = fs.existsSync(path.join(dir, 'setup-ran'))
+  const resumed = fs.existsSync(path.join(dir, 'resume-ran'))
+  const name = process.env.PODIUM_SESSION_ID + (resumed ? '.resumed' : '.started')
+  if (prepared && process.env.BUILD_CHANNEL === 'internal') fs.writeFileSync(path.join(dir, name), 'ready')
+}
 `
 
 /** A machine's home with the fake agent on its PATH. */
@@ -193,6 +201,15 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     git(seed, 'config', 'user.name', 'Test')
     git(seed, 'config', 'user.email', 'person@example.com')
     writeFileSync(join(seed, 'README.md'), 'shared\n')
+    mkdirSync(join(seed, '.podium'))
+    writeFileSync(
+      join(seed, '.podium/setup'),
+      'set -eu\ntest -f README.md\ntest "$BUILD_CHANNEL" = internal\necho ran >> "$HOME/setup-ran"\nexit 3\n',
+    )
+    writeFileSync(
+      join(seed, '.podium/resume'),
+      'set -eu\ntest -f README.md\ntest "$BUILD_CHANNEL" = internal\nsleep 1\necho ran >> "$HOME/resume-ran"\n',
+    )
     git(seed, 'add', '.')
     git(seed, 'commit', '-q', '-m', 'base')
     execFileSync('git', ['clone', '-q', '--bare', seed, bare])
@@ -206,6 +223,11 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     execFileSync('git', ['clone', '-q', bare, checkout])
     git(checkout, 'remote', 'set-url', 'origin', ORIGIN)
     await store.repos.addRepo(checkout, laptop, ORIGIN)
+    const repoId = await store.repos.resolveRepoIdForPath(checkout, laptop)
+    await store.transact(async () => {
+      await store.secrets.setProjectValue(repoId, null, 'BUILD_CHANNEL', 'shared')
+      await store.secrets.setProjectValue(repoId, admin, 'BUILD_CHANNEL', 'internal')
+    })
 
     // ---- the laptop: a real daemon, signed in to the agent ----
     installAgent(home)
@@ -527,6 +549,11 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     expect(records(sessionId).find((entry) => entry.t === 'submit')?.prompt).toContain(
       'Make the login page work.',
     )
+    expect(records(sessionId).find((entry) => entry.t === 'submit')?.prompt).toContain(
+      'Setup failed. See ',
+    )
+    expect(existsSync(join(box, sessionId + '.started'))).toBe(true)
+    expect(existsSync(join(home, 'setup-ran'))).toBe(false)
     expect((await progress(true)).step).toBeUndefined()
     expect((await store.cloudMachines.get(machineId))?.provider).toBe('cloudkin')
 
@@ -657,6 +684,8 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     })
     expect(cloud.operations).toEqual(['sleep'])
     const daemon = processes.at(-1)!
+    expect(readFileSync(join(box, 'setup-ran'), 'utf8')).toBe('ran\n')
+    expect(existsSync(join(box, 'resume-ran'))).toBe(false)
     await daemon.stop()
     await operation('sleep', 'asleep')
     await waitFor(() => requested('wake'), 45_000, 'one wake after shutdown', output)
@@ -684,8 +713,11 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
         output,
       )
       expect(delivered().map((e) => e.nativeId)).toEqual([records(id)[0]?.nativeId])
+      expect(existsSync(join(box, id + '.resumed'))).toBe(true)
       expect((await store.sessions.getSession(id))?.status).toBe('live')
     }
+    expect(readFileSync(join(box, 'setup-ran'), 'utf8')).toBe('ran\n')
+    expect(readFileSync(join(box, 'resume-ran'), 'utf8')).toBe('ran\n')
     expect(cloud.operations).toEqual(['sleep', 'wake'])
   } finally {
     supervisor?.close()
