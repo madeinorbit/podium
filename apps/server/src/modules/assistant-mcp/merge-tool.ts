@@ -80,7 +80,7 @@ async function mergeRecord(
   const { effects, syncWrite } = ctx.services
   const endsAt = performance.now() + waitMs
   const settled = async (id: string): Promise<EffectRow> => {
-    const row = await effects.awaitSettled(id, Math.max(0, endsAt - performance.now()))
+    const row = await effects.awaitSettled(id, Math.max(0, endsAt - performance.now()), ctx.signal)
     if (!row) throw new Error(`the merge record ${id} is gone`)
     return row
   }

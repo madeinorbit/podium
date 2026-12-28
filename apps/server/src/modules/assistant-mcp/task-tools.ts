@@ -1453,7 +1453,7 @@ const stopTask: AssistantTool = {
   name: 'stop_task',
   title: 'Stop a task',
   description:
-    'End a task for good: its agents stop and the task closes as cancelled in Podium. Its branch is kept. Use it only when the work is no longer wanted; it cannot be undone from here (the person can reopen it in Podium). To stop only what the agent does right now and keep the task, use interrupt_task.',
+    'End a task for good: its agents stop and the task closes as cancelled in Podium. Its branch is kept. Use it only when the work is no longer wanted. update_task with reopen opens it again; what the agent was doing is lost. To stop only what the agent does right now and keep the task, use interrupt_task.',
   inputSchema: {
     type: 'object',
     properties: {
