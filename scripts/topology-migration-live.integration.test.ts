@@ -298,6 +298,7 @@ describe('single-unit migration live kill matrix', () => {
     ['An uninterrupted migration', null] as const,
   ])(
     '%s leaves a live legacy topology or a working parent',
+    { timeout: 45_000 },
     async ([_label, phase], { skip }) => {
       if (undelegated) skip(undelegated)
       const root = await mkdtemp(join(tmpdir(), 'podium-topology-live-'))
@@ -532,6 +533,5 @@ describe('single-unit migration live kill matrix', () => {
         await rm(root, { recursive: true, force: true })
       }
     },
-    45_000,
   )
 })
