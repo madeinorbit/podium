@@ -7,10 +7,16 @@
  * its server owns a real loopback port and its takeover kills the legacy holder.
  * The migrator itself is SIGKILLed at each production transition boundary.
  * Nothing in this file addresses the hosting user's live systemd manager.
+ *
+ * A systemd manager makes its units' cgroups below the one it starts in, so this file needs a
+ * cgroup its user may write ("delegated"). A Podium session and a user service have one; an
+ * ssh login does not. Without one every case is skipped with that reason (POD-9259).
  */
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -39,6 +45,21 @@ const phases = [
   'after-stop-legacy-unit',
   'after-all-legacy-stopped-before-remove',
 ] as const
+
+/** Why no private systemd manager can start here, or undefined when one can. */
+function missingDelegation(): string | undefined {
+  if (process.platform !== 'linux') return 'systemd runs on Linux only'
+  // cgroup v2 only (`0::<path>`): under v1 the manager's needs differ, so let it try.
+  const own = /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))?.[1]
+  if (own === undefined) return undefined
+  const dir = join('/sys/fs/cgroup', own)
+  try {
+    accessSync(dir, constants.W_OK)
+    return undefined
+  } catch {
+    return `a private systemd manager needs a cgroup this user may write, and ${dir} is not one: run this file from a user service or a scope with Delegate=yes, not from an ssh login`
+  }
+}
 
 function alive(pid: number | undefined): boolean {
   if (!pid) return false
@@ -185,7 +206,7 @@ async function startManager(runtimeDir: string, configHome: string): Promise<Pri
   manager.stderr?.on('data', (chunk) => (output += String(chunk)))
   await until(() => {
     if (manager.exitCode !== null || manager.signalCode !== null) {
-      throw new Error(`private systemd exited early: ${output}`)
+      throw new Error(`private systemd exited early (its reason is in the journal): ${output}`)
     }
     return ctlResult(env, ['show-environment']).status === 0 ? true : undefined
   }, 'private systemd manager')
@@ -271,12 +292,14 @@ async function workingParent(port: number): Promise<boolean> {
 }
 
 describe('single-unit migration live kill matrix', () => {
-  it.each([
+  const undelegated = missingDelegation()
+  it.for([
     ...phases.map((phase) => [`SIGKILL at ${phase}`, phase] as const),
     ['An uninterrupted migration', null] as const,
   ])(
     '%s leaves a live legacy topology or a working parent',
-    async (_label, phase) => {
+    async ([_label, phase], { skip }) => {
+      if (undelegated) skip(undelegated)
       const root = await mkdtemp(join(tmpdir(), 'podium-topology-live-'))
       const runtimeDir = join(root, 'runtime')
       const configHome = join(root, 'config')
