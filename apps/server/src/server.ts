@@ -163,7 +163,6 @@ import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { pluginAssistantConnections } from './modules/assistant-connections/platform-port'
-import { AssistantEndpoint } from './modules/assistant-mcp/route'
 import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
 import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
 import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
@@ -1687,9 +1686,11 @@ async function bootServer(
       : undefined
   const assistantEndpoint =
     assistantConfig && admission
-      ? new AssistantEndpoint({
+      ? // Loaded only here: a server without the endpoint carries no MCP library.
+        new (await import('./modules/assistant-mcp/route')).AssistantEndpoint({
           config: assistantConfig,
           countedLimits: database.countedLimits,
+          workspaceOf: (request) => workspaceOf<DataComposition>(request),
           callerAddress: (request) => addressKey(admission.addressOf(request)),
           allowedOrigins,
           version: appVersion,

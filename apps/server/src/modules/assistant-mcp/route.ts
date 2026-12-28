@@ -53,7 +53,7 @@ import type { JWTVerifyGetKey } from 'jose'
 import { failureTextLogged } from '../../client-error-diagnostics'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { DataComposition } from '../../workspace-composition'
-import { type TokenNamedWorkspace, workspaceOf } from '../../workspace-edge'
+import type { TokenNamedWorkspace } from '../../workspace-edge'
 import { principalOfToken } from '../assistant-connections/platform-port'
 import { withRepoNames } from '../assistant-connections/repo-names'
 import { NO_SUCH_PROCEDURE } from '../issues/relay-gate'
@@ -125,6 +125,8 @@ export interface AssistantEndpointDeps {
   readonly config: PluginAssistantEndpoint
   /** The installation's counted limits: every process counts in the same rows. */
   readonly countedLimits: Pick<CountedLimits, 'count'>
+  /** The data composition the workspace edge bound the request to. */
+  workspaceOf(request: Request): DataComposition
   /** The caller's address key, as the hosted edge trusts it. */
   callerAddress(request: Request): string
   /** Browser origins the installation allows besides the API's own. */
@@ -563,7 +565,7 @@ export class AssistantEndpoint {
       ...(era ? { era } : {}),
     })
 
-    const workspace = workspaceOf<DataComposition>(request)
+    const workspace = this.deps.workspaceOf(request)
     const resolved = await principalOfToken(workspace, token)
     if (!resolved.ok) {
       const { reason, message: sentence } = resolved

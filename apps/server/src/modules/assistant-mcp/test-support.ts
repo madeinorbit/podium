@@ -16,7 +16,7 @@ import { Hono } from 'hono'
 import { limitRequestBody } from '../../edge-limits'
 import { memberFacts } from '../../store/fixtures/test-support'
 import type { DataComposition } from '../../workspace-composition'
-import { createWorkspaceEdge } from '../../workspace-edge'
+import { createWorkspaceEdge, workspaceOf } from '../../workspace-edge'
 import { HostRefusal, type HostRefusalCode } from '../../workspace-host'
 import { makeOracle } from '../sessions/oracle-support'
 import type { AssistantMcpLimits } from './limits'
@@ -86,6 +86,7 @@ export async function assistantHarness(options: AssistantHarnessOptions = {}) {
     const endpoint = new AssistantEndpoint({
       config,
       countedLimits: store.database.countedLimits,
+      workspaceOf: (request) => workspaceOf<DataComposition>(request),
       callerAddress: (request) => request.headers.get('x-test-address') ?? '203.0.113.7',
       // A key nobody knows is asked for at once, so a rotation is seen in a test.
       keys: { cooldownMs: 0 },
