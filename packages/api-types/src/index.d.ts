@@ -2279,6 +2279,15 @@ type Output_automations_runs = Array<{
     outcome: "error" | "missed" | "skipped_overlap" | "spawned";
     sessionId: (string & z.BRAND<"SessionId">) | null;
 }>;
+type Output_cloud_agentSetup = (null) | ({
+    files: string[];
+    omitted: {
+        path: string;
+        reason: "bundle limit" | "local command" | "needs its secret" | "secret detected" | "too large" | "unreadable" | "unsafe content";
+    }[];
+    servers: string[];
+    version: number;
+});
 type Output_connect_check = ({
     detail: string;
     error: CheckError;
@@ -6890,6 +6899,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "cloud": {
+        "agentSetup": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Output_cloud_agentSetup;
+            meta: unknown;
+        }>;
         "capabilities": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 [k: string]: unknown;
