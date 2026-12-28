@@ -43300,9 +43300,9 @@
       "tokens": "d8b2299a68acf7405a2bcf15395a5c27a452027aa0fcfc555a6b5a30546e08fe",
       "gate": [],
       "origin": [
-        "7a30db9d2986f0294e0f455441b7f2b9b9b82d3b26802c0d63ee8f08df269f17"
+        "e72a01e08836d3af905fda69d40ea888ae0994041b1f653c19494953acfa45d2"
       ],
-      "fingerprint": "4a5f5c1044b546e26d0b90e37237d4658d7b39c3f504c48be4e4f21f25922aaa",
+      "fingerprint": "8002553e061beb4efcb5c4e97be8d1c9865c8d69bc99faca462b52b0c18c6594",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9339",
@@ -43504,6 +43504,26 @@
       "bound": "One written mission menu, about a dozen actions, and at most one sandbox action.",
       "reason": "The sandbox action precedes the existing menu entries for the selected agent.",
       "guard": "MissionScreen.navigation.test.tsx checks menu routing and SessionScreen.menu.test.tsx checks Wake on the selected agent."
+    },
+    {
+      "file": "apps/web/src/features/settings/sections/cloud.tsx",
+      "holder": "CloudSection/CloudSection",
+      "rule": "reader-summary",
+      "tokens": "f9dcf407cc692160de2a93cb226f7c6795fc077220a21d9409e4252475fd7dad",
+      "gate": [],
+      "origin": [
+        "0d87ba9538f272cae87540a92d643621c3788a910b28a3a42ff59392720a7519",
+        "0db0c383eae3a50331c37fbb3828050b89ce7080d95ca1da167c95fe36179c75",
+        "99f5b4139a6534aa3dd3a2dce73dc4f04abd04fd3466137e687cb054b81374fd"
+      ],
+      "fingerprint": "dd725dc69a4b66941f91de2650e66c184a7b8a0218303e2bc6601e95f5bb9284",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "Opening Cloud settings with the shared launch picker.",
+      "bound": "One settings client. This read only selects the setSettingsTab callback.",
+      "reason": "The link to Credentials uses the existing settings navigation without iterating any machine, session or credential records.",
+      "guard": "cloud.test.tsx renders Cloud settings with and without a sandbox. The census tracks the single settings client read."
     }
   ]
 }
