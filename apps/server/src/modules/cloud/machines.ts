@@ -11,6 +11,9 @@
  *   agent machine; its `cloud_machines` row (awake wanted, provisioning, generation 1); the
  *   `cloud-machine-create` job; and the workspace's reconcile job. The machine shows in every
  *   machine list at once, offline. The plan's machine limit (POD-8439) counts it.
+ * - `createSandbox` writes the same rows for a start in the cloud (`placement.ts`), in the start's
+ *   transaction, with the task it was made for and `purpose = 'sandbox'`.
+ * - `retry` (`cloud.retry`) asks for a failed one again, with the starts that failed with it.
  * - `setPower` (`cloud.sleep`, `cloud.wake`, `cloud.delete`) sets `power_desired`, starts a new
  *   generation (which clears the operation) and schedules its job. A job of an older generation
  *   finds the row moved on and does nothing.

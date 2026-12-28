@@ -1,6 +1,6 @@
 /**
  * THE CLOUD CONTRACTS — the cloud machine commands `cloud.createMachine · cloud.sleep ·
- * cloud.wake · cloud.delete` (POD-8516, on `sync.submit`).
+ * cloud.wake · cloud.delete · cloud.retry` (POD-8516, POD-9344, on `sync.submit`).
  *
  * A cloud machine is a machine of the workspace that the cloud racks: its rows are Podium's, and
  * a background job asks the control plane to create, sleep, wake or delete it
@@ -17,7 +17,7 @@
  * on.
  *
  * ---------------------------------------------------------------------------
- * ONLINE-ONLY, ALL FOUR — D18.3 IS UNARGUABLE HERE
+ * ONLINE-ONLY, ALL OF THEM — D18.3 IS UNARGUABLE HERE
  * ---------------------------------------------------------------------------
  *
  * ADR 3 Amendment 1 D18.3: a command that executes on owned compute may not be
@@ -107,7 +107,7 @@ export const cloudRuntimeSizeInput = z.enum(['small', 'medium', 'large'])
 // ---------------------------------------------------------------------------
 
 /**
- * THE FOUR CLOUD MACHINE COMMANDS ARE ROW WRITES (POD-8516; design record
+ * THE CLOUD MACHINE COMMANDS ARE ROW WRITES (POD-8516; design record
  * docs/design/cloud-machines.md 5.4). Each writes the workspace's rows and schedules a background
  * job in one unit of work on `sync.submit`; none calls the control plane while the caller waits.
  */

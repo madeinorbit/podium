@@ -1155,7 +1155,7 @@ export const NOT_YET_GENERIC: Readonly<
   },
   cloudMachine: {
     reason:
-      'Written by the cloud commands (`cloud.createMachine`, `cloud.sleep`, `cloud.wake`, `cloud.delete`) and by the server from the control plane’s reports, never edited as a record (POD-8516).',
+      'Written by the cloud commands (`cloud.createMachine`, `cloud.sleep`, `cloud.wake`, `cloud.delete`, `cloud.retry`), by a start in the cloud, and by the server from the control plane’s reports, never edited as a record (POD-8516).',
     by: 'never (cloud.*)',
   },
   inboxNotice: {

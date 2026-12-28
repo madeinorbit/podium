@@ -10,7 +10,8 @@
  *     generation's operation is already stored (a run again after a crash);
  *  2. otherwise calls the control plane ONCE, outside any transaction (10 s timeout,
  *     `Idempotency-Key <machineId>:<kind>:<generation>`, the workspace as tenant). A machine with
- *     no runtime yet is created (by `create`, or by a `wake` after a failed create); a `sleep` or
+ *     no runtime yet is created (by `create`, or by a `wake` after a failed create); a `create`
+ *     asked for again (`cloud.retry`) deletes the runtime that never enrolled first; a `sleep` or
  *     `delete` of a machine with no runtime needs no call;
  *  3. stores what the call answered in one short transaction with the job's finish: the runtime
  *     id, the operation, and the state it runs in (an operation that already ended is applied at
