@@ -4,8 +4,8 @@
  * A caller without a valid credential must not be able to fill a process with loads, and must
  * not be able to lock anybody else out of a workspace. So the process counts the admissions it
  * refused (a wrong credential, an unknown pairing code or machine, a non-member) keyed by the
- * CALLER'S SOURCE (IPv4 address or IPv6 /64), and keyed by (workspace, caller's source).
- * IPv4-mapped IPv6 counts as its IPv4 address. NO COUNT IS KEYED BY THE
+ * CALLER'S SOURCE (`addressLimitKey`: IPv4 address or IPv6 /64), and keyed by (workspace,
+ * caller's source). NO COUNT IS KEYED BY THE
  * WORKSPACE ALONE: a workspace id is in URLs and is no secret, and such a count would let
  * anybody lock the workspace out. A caller with a valid credential from another source is
  * never refused for somebody else's failures.
@@ -25,7 +25,7 @@
  * caller that reaches the process directly cannot choose its own key.
  */
 import { BlockList, isIP } from 'node:net'
-import { parseCidr, type WorkspaceId } from '@podium/model'
+import { addressLimitKey, type WorkspaceId } from '@podium/model'
 import { RecentMap } from './recent-map'
 import { clientAddressForRequest } from './request-scheme'
 
@@ -88,7 +88,7 @@ export class AdmissionRefusals {
    */
   blocked(address: string, workspaceId: WorkspaceId): boolean {
     const now = this.now()
-    const key = addressKey(address)
+    const key = addressLimitKey(address)
     const refused =
       this.isBlocked(this.byAddress.get(key), now) ||
       this.isBlocked(this.byWorkspaceAndAddress.get(pairKey(workspaceId, key)), now)
@@ -99,7 +99,7 @@ export class AdmissionRefusals {
   /** An admission of a dial from `address` to `workspaceId` was refused. */
   record(address: string, workspaceId: WorkspaceId): void {
     const now = this.now()
-    const key = addressKey(address)
+    const key = addressLimitKey(address)
     this.recorded += 1
     this.count(this.byAddress, key, now)
     this.count(this.byWorkspaceAndAddress, pairKey(workspaceId, key), now)
@@ -126,16 +126,6 @@ export class AdmissionRefusals {
     entry.count += 1
     if (entry.count >= this.limit) entry.blockedUntil = now + this.windowMs
   }
-}
-
-/** Rotating an IPv6 host part or spelling must not buy another refusal budget. */
-export function addressKey(address: string): string {
-  const parsed = parseCidr(`${address}/128`)
-  if (parsed?.family !== 6) return address
-  // Dual-stack listeners report IPv4 peers as mapped IPv6; keep each IPv4 caller separate.
-  if (parsed.network >> 32n === 0xffffn)
-    return [24n, 16n, 8n, 0n].map((shift) => String((parsed.network >> shift) & 255n)).join('.')
-  return `ipv6:${(parsed.network >> 64n).toString(16)}/64`
 }
 
 const pairKey = (workspaceId: WorkspaceId, address: string): string =>

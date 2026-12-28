@@ -170,9 +170,11 @@ it('hands a live worktree session back and forth between independent daemons', a
       'handoff-test',
     )
 
-    for (const [home, machineId] of [
-      [sourceHome, sourceId],
-      [targetHome, targetId],
+    // Each machine's host sockets get their own short directory: under its state directory they
+    // pass the 107 bytes a socket path may have, on a computer without /run/user/<uid>.
+    for (const [home, machineId, hostSockets] of [
+      [sourceHome, sourceId, join(runRoot, 's')],
+      [targetHome, targetId, join(runRoot, 't')],
     ] as const) {
       const stateDir = join(home, 'state')
       const hookPort = await freePort()
@@ -187,6 +189,7 @@ it('hands a live worktree session back and forth between independent daemons', a
           PODIUM_STATE_DIR: stateDir,
           PODIUM_NO_SCOPE: '1',
           ABDUCO_SOCKET_DIR: join(home, 'sockets'),
+          PODIUM_HOST_SOCKET_DIR: hostSockets,
           PODIUM_TEST_DELIVERY_DIR: join(home, 'records'),
           PODIUM_TEST_DELIVERY_HOOK_PORT: String(hookPort),
           PODIUM_TEST_DELIVERY_HOME: home,

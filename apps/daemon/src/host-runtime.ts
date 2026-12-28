@@ -159,6 +159,7 @@ import {
 import {
   forwardPicture,
   onSessionSize,
+  picturesActive,
   recoverHeldSession,
   relayClientFrame,
   reportLaunchTerms,
@@ -185,7 +186,7 @@ import { createFrameGuard, type FrameGuard } from './frame-guards'
 import { createFrameSink } from './frame-sink'
 import { createGrantRunner } from './grant-apply'
 import { exportConversationViaDriver } from './handoff-driver-bridge'
-import { sweepHandoffStage, transcriptForExport } from './handoff-package'
+import { sweepHandoffStage, transcriptExpectedAt, transcriptForExport } from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
 import { withHarnessVersionReporting } from './harness-version-reporting'
@@ -2022,6 +2023,9 @@ export async function createDaemonHostRuntime(args: {
     transcript: {
       readHistory: contractHost.readHistory,
       archiveTranscript: contractHost.archiveTranscript,
+      // The home the archive searches.
+      expectedPath: (input) =>
+        transcriptExpectedAt({ ...input, home: ctx.homeDir ?? process.env.HOME ?? '' }),
       readFileBytes: (path) => contractHost.readArchiveBytes(path),
     },
   })
@@ -2455,6 +2459,7 @@ export async function createDaemonHostRuntime(args: {
       labelFor: (sessionId) => ctx.durableLabelFor(sessionId),
       access: ctx.access,
       recover: (msg) => recoverHeldSession(ctx, msg),
+      picturesActive: (sessionId) => picturesActive(ctx, sessionId),
       send,
       finishParked: async (sessionId) => await hibernation?.finishParked(sessionId),
       // A session released by a stop, or parked or retired: its values go (POD-7679, POD-7678).

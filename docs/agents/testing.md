@@ -487,6 +487,7 @@ the leg holds more files (POD-6981 replaces the slice's DDL with the migrated te
 | `bun run test:perf:sync` | Sync scaling benchmark in `packages/sync/vitest.perf.config.ts` | No parent command | Explicit sync scaling investigation on a bounded/dedicated host; deliberately quadratic |
 | `bun run test:live:s3` | `packages/blob-store/src/s3.live.test.ts` via `packages/blob-store/vitest.live.config.ts`: the blob store contract against a real S3-compatible bucket | No parent; `*.live.test.ts` is excluded from every unit lane | Only with a scratch bucket's `PODIUM_FILE_STORAGE_*` credentials in the environment, after changing the S3 adapter; fails rather than skips without them |
 | `bun run perf:typing` | `tests/e2e/typing-latency-bench.ts` against a live environment | No parent command | Typing/terminal latency work only |
+| `bun scripts/validation-admission.ts focused --label idle-chats -- bun --conditions=@podium/source apps/daemon/src/test-support/idle-chats-bench.ts` | What idle sessions cost the daemon's main thread (POD-9290): 54 Claude chats, 25 of them without their transcript, and 3 terminal sessions whose transcript is gone, after a second daemon restart; about a minute, prints one JSON line. On a quiet agents VM: `utilizationPct` about 2, `looksPerSec` 0, `startOversPerSec` 0. Above 5, or any looks or start overs, an idle session does work again | No parent command | How the daemon follows, looks for or polls a session's files changes, or before a release that changes the daemon |
 | `bun run oracle` | Sequential `typecheck`, full `test:full`, `test:integration`, `test:e2e`, `test:multi-instance`, `test:bun` from `scripts/oracle.ts` | No parent command | Rewrite phase boundary, release candidate, or explicit request; never a normal merge gate |
 
 **Every `*.bun.test.ts` has a command.** Vitest never collects these files, so one that no
@@ -524,6 +525,30 @@ former Claude brevity evaluation intermittently produced four sentences against
 a three-sentence prose contract despite successful start, turn, and resume; that
 is stochastic instruction compliance, not evidence that the CLI transport works.
 The lexical response-contract behavior remains protected by deterministic tests.
+
+### What the integration lane needs from its machine
+
+The lane starts real programs, so a bare machine fails it in ways that look like product faults
+(POD-9259). Each need below names itself when it is missing:
+
+- **Chromium.** Three files start it: `apps/web/test/app-sheet-layers.integration.test.ts`,
+  `tests/e2e/live-connection.integration.test.ts` and
+  `tests/worklist/harness/browser/runtime-pool.integration.test.ts`. Playwright's Chromium must be
+  installed with its system libraries. Without root, unpack them below
+  `~/.cache/podium-chromium-deps/root` (`apt-get download`, then `dpkg -x`); the files find them
+  there through `scripts/chromium-library-env.ts`.
+- **The v0.1.0 commit.** `scripts/docker-update-e2e-real-release.test.ts` reads files of the
+  published release, whose commit is on no branch. In a clone without tags run
+  `git fetch https://github.com/madeinorbit/podium.git tag v0.1.0`.
+- **A systemd user manager.** `scripts/topology-migration-live.integration.test.ts` starts private
+  systemd managers, and each needs a cgroup its user may write. A Podium session has one. From an
+  ssh login the file asks the user's own manager for a scope (`systemd-run --user --scope`, with
+  `Delegate=yes`), so `/run/user/<uid>` must be there. If it is not, the file's eight cases skip and
+  say so, and the run does not cover the unit migration; root starts the manager with
+  `systemctl start user@<uid>.service`.
+- **Short socket paths.** A machine without `/run/user/<uid>` keeps host sockets under the state
+  directory, and a socket path may have 107 bytes. A test that nests its state directory gives its
+  daemon a short `PODIUM_HOST_SOCKET_DIR`.
 
 ### The many-workspace harness
 

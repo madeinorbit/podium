@@ -13,6 +13,8 @@
  *   - a controller takeover leaves no viewer blank;
  *   - a spectator's redraw never reaches the program; the controller's does;
  *   - a daemon restart: one reset picture, zero replayed bytes;
+ *   - a daemon that restarts before its link is back: a later viewer is not
+ *     blank, and a program that ends then ends its row;
  *   - a server restart: an idle program is not blank after its viewers reattach;
  *   - a C-host session (no pictures) keeps live output and input.
  *
@@ -52,8 +54,10 @@ import { startDaemon } from '../../apps/daemon/src/daemon'
 import { startServer } from '../../apps/server/src/server'
 import { loginTestClient } from '../../apps/server/src/test-support/client-auth'
 import { assignHostMachine } from '../../apps/server/src/test-support/host-daemon'
+import { liveDial } from '../../apps/server/src/test-support/live-dial'
 import { buildLocalRustHost } from '../../scripts/rust-host-cross'
 import { applyHarnessEnv } from './harness-env'
+import { type LinkProxy, startLinkProxy } from './link-b-proxy'
 
 const HARNESS_PORT = 9937
 const PASSWORD = 'picture-catchup-e2e-password'
@@ -131,7 +135,7 @@ type Event = { kind: 'json'; msg: ServerMessage } | { kind: 'bytes'; data: Buffe
 
 /** A logged-in `/client` viewer of one session that rebuilds the screen it is sent. */
 async function viewer(port: number, cookie: string, sessionId: SessionId) {
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/client?cap=sync.http.v1`, {
+  const ws = new WebSocket(liveDial(`ws://127.0.0.1:${port}/client?cap=sync.http.v1`), {
     headers: { Cookie: cookie },
   })
   const events: Event[] = []
@@ -255,6 +259,8 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
   let daemon: Awaited<ReturnType<typeof startDaemon>>
   let token: string
   let cookie: string
+  /** The daemon's way to the server, which a test can cut. */
+  let link: LinkProxy
 
   async function bootServer(): Promise<void> {
     srv = await startServer({
@@ -274,7 +280,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
   }
   async function bootDaemon(): Promise<void> {
     daemon = await startDaemon({
-      serverUrl: `ws://127.0.0.1:${port}`,
+      serverUrl: `ws://127.0.0.1:${link.port}`,
       machineToken: token,
       machineId: srv.registry.live.machines.hostMachine!.id,
       hooks: { port: 0 },
@@ -291,6 +297,8 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
     if (!s) throw new Error(`no session ${sid}`)
     return s
   }
+  const statusOf = async (sid: SessionId) =>
+    (await srv.registry.live.sessions.readSessionFactsById(sid))?.status
   /** Count what the server's terminal receives for one session from now on. */
   function watch(sid: SessionId) {
     const terminal = sessionOf(sid).terminal
@@ -325,7 +333,9 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       conn.detach()
     }
   }
-  async function liveShell(cHost?: string): Promise<{ sid: SessionId; label: string }> {
+  async function liveShell(
+    cHost?: string,
+  ): Promise<{ sid: SessionId; label: string; childPid: number }> {
     const sid = asSessionId(randomUUID())
     const label = durableSessionLabel(sid)
     let legacyHostPid: number | undefined
@@ -355,11 +365,8 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       cwd: '/tmp',
       machineId: srv.registry.live.machines.hostMachine!.id,
     })
-    await until(
-      () => sessionOf(sid).status === 'live',
-      () => `session ${sid} never went live`,
-    )
-    expect(sessionOf(sid).durableLabel).toBe(label)
+    // From the row: the server keeps no session in memory that nobody watches.
+    await eventually(async () => expect(await statusOf(sid)).toBe('live'))
     const welcome = await recordHost(label)
     if (cHost) {
       expect(welcome.hostPid).toBe(legacyHostPid)
@@ -367,7 +374,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       expect(welcome.features).toBe(0)
       expect(welcome.screen).toBe(false)
     }
-    return { sid, label }
+    return { sid, label, childPid: welcome.childPid }
   }
 
   beforeAll(async () => {
@@ -376,12 +383,14 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
     port = await freePort()
     token = randomUUID()
     await bootServer()
+    link = await startLinkProxy(port)
     await bootDaemon()
   }, 120_000)
 
   afterAll(async () => {
     await daemon?.close().catch(() => {})
     await srv?.close().catch(() => {})
+    await link?.close().catch(() => {})
     stopOwnHosts()
     rmSync(HOST_DIR, { recursive: true, force: true })
   })
@@ -498,11 +507,10 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
         () => 'the server never saw the daemon connection go',
       )
       expect(sessionOf(sid).status).toBe('live')
-      expect(sessionOf(sid).awaitingRebind).toBe(true)
       const seen = watch(sid)
       await bootDaemon()
       await until(
-        () => !sessionOf(sid).awaitingRebind && seen.resets > 0,
+        () => seen.resets > 0,
         () => `no reset picture after the restart (${JSON.stringify(seen)})`,
       )
       // Long enough for a second request or a ring replay to have shown up.
@@ -517,6 +525,39 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
     }
   }, 90_000)
 
+  /** Restart the daemon so that it picks its sessions up before it reaches the server. */
+  async function restartBeforeLink(): Promise<void> {
+    await daemon.close()
+    link.cut()
+    const back = bootDaemon()
+    try {
+      await new Promise((r) => setTimeout(r, 2000))
+    } finally {
+      link.restore()
+      await back
+    }
+  }
+
+  it('a daemon that restarts before its link is back: a later viewer gets the screen of an idle program (POD-9264)', async () => {
+    const { sid, label } = await liveShell()
+    await restartBeforeLink()
+    const v = await viewer(port, cookie, sid)
+    try {
+      const host = await hostScreen(label)
+      expect(host.text).toContain('PODIUM-FIXTURE')
+      await eventually(async () => expect(await v.text()).toBe(host.text), 10_000)
+    } finally {
+      v.close()
+    }
+  }, 60_000)
+
+  it('… and a program that ends after it ends its row at once (POD-9287)', async () => {
+    const { sid, childPid } = await liveShell()
+    await restartBeforeLink()
+    process.kill(childPid, 'SIGKILL')
+    await eventually(async () => expect(await statusOf(sid)).toBe('exited'), 10_000)
+  }, 60_000)
+
   it('a server restart: an idle program is not blank after its viewers reattach', async () => {
     const { sid, label } = await liveShell()
     const old = await viewer(port, cookie, sid)
@@ -525,7 +566,6 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       () => 'not caught up',
     )
     old.close()
-    await srv.registry.live.sessions.repository.flushActivity()
     await srv.close()
     await bootServer()
     const v = await viewer(port, cookie, sid)
@@ -546,7 +586,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       const { sid } = await liveShell(C_HOST)
       const seen = watch(sid)
       const first = await viewer(port, cookie, sid)
-      first.send({ type: 'input', sessionId: sid, data: Buffer.from('b').toString('base64') })
+      first.send({ type: 'input', sessionId: sid, data: Buffer.from('b').toString('base64'), input: { stream: 'fixture', seq: 1 } })
       await until(
         () => Buffer.concat(first.payloads()).toString('latin1').includes('last-input=62'),
         () => 'C host never completed its live paint',
@@ -559,7 +599,7 @@ describe.skipIf(RUST_HOST === undefined)('viewer catch-up from host pictures (re
       const v = await viewer(port, cookie, sid)
       await new Promise((r) => setTimeout(r, 100))
       expect(v.payloads()).toEqual([])
-      v.send({ type: 'input', sessionId: sid, data: Buffer.from('a').toString('base64') })
+      v.send({ type: 'input', sessionId: sid, data: Buffer.from('a').toString('base64'), input: { stream: 'fixture', seq: 1 } })
       await until(
         () => Buffer.concat(v.payloads()).toString('latin1').includes('last-input=61'),
         () => 'input never round-tripped',

@@ -114,7 +114,8 @@ function fixture(sessions: Session[]) {
     toMachine: (_machine, message) => {
       sent.push(message)
     },
-    sessionsHeldRequest: (_machine, requestId) => (requestId === open ? sentAfter : undefined),
+    sessionsHeldRequest: (_machine, requestId) => 
+      requestId === open ? { sentAfter, endedAfter: new Set() } : undefined,
     endSessionsHeldRequest: (_machine, requestId) => {
       if (requestId === open) open = undefined
     },
@@ -398,7 +399,7 @@ describe('a held session that needs its credential', () => {
     // A new reconciler: the server process restarted; the next connect lists the need again.
     const again = new SessionMachineReconciler({
       ...f.ports,
-      sessionsHeldRequest: () => new Set(),
+      sessionsHeldRequest: () => ({ sentAfter: new Set(), endedAfter: new Set() }),
     })
     await again.onSessionsHeld(principal, list([running(a, { needsAccess: true })]))
     expect(sends).toEqual(['sessionAccessRefresh'])

@@ -87,7 +87,7 @@ function world() {
     },
     watchTranscript(_input, onItems) {
       feeds.add(onItems)
-      return () => feeds.delete(onItems)
+      return { stop: () => void feeds.delete(onItems), look() {} }
     },
   }
   const runtime = createClaudeSdkRuntime(host, createMemoryDriverSlots())

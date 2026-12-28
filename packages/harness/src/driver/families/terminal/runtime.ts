@@ -432,8 +432,8 @@ interface DriverSession {
   /** Bumped by every reset, so a reconcile that read across one stands down. */
   transcriptResets: number
   /**
-   * The session came back (a resume or an adopt), so its first re-read window is history the
-   * read-on covers: taken as seen, not sent (POD-9055). A fresh launch sends everything it reads.
+   * The session came back (a resume or an adopt), so what the read-on saw of its first re-read
+   * window is history: taken as seen, not sent (POD-9055). A fresh launch sends everything it reads.
    */
   seedsSeen: boolean
   /** The turn-end reconcile in flight, and whether a later turn end asked again. */
@@ -1416,15 +1416,18 @@ export function createTerminalRuntime(
         const shown = msg.items.filter((item) => !isProofOnlyItem(item))
         // ONE ITEM PATH (POD-9055): a re-read window sends what it holds that the stream has not
         // carried, as every other read does. The one exception is the first window of a session
-        // that came back: that is history, and the read-on sends what the machine missed.
+        // that came back: what the read-on saw of it is history, and the read-on sent what the
+        // machine missed. What was written since is in this window alone (POD-9259).
         const seed = msg.reset && session.seedsSeen && session.transcriptResets === 0
         if (msg.reset) session.transcriptResets += 1
         if (seed) {
-          for (const item of shown) {
+          const unseen = session.readOnGate.firstWindow(shown)
+          for (const item of shown.slice(0, shown.length - unseen.length)) {
             session.transcriptVersions.set(transcriptIdentity(item), JSON.stringify(item))
           }
+          emitTranscriptItems(session, unseen, 'live')
           const newest = shown.at(-1)
-          if (session.transcriptCoverage.kind === 'unknown' && newest)
+          if (newest && (session.transcriptCoverage.kind === 'unknown' || unseen.length > 0))
             session.transcriptCoverage = { kind: 'through', identity: transcriptIdentity(newest) }
         } else {
           emitTranscriptItems(session, shown, 'live')

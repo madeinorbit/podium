@@ -19,7 +19,10 @@ export type DaemonPtyOutputBatch =
   | {
       readonly type: 'ptyPicture'
       readonly sessionId: SessionId
-      readonly reason: Extract<DaemonPtyOutputMetadata, { type: 'ptyPicture' }>['reason']
+      readonly reason: Exclude<
+        Extract<DaemonPtyOutputMetadata, { type: 'ptyPicture' }>['reason'],
+        'end'
+      >
       readonly cols: number
       readonly rows: number
       /** Immutable after delivery, like data. Pictures are not source frames or activity. */

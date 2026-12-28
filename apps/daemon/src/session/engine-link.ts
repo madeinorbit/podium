@@ -171,6 +171,7 @@ export function linkEngine(opts: EngineLinkOptions): EngineAttachment {
     return {
       lease: welcome.lease,
       ...(welcome.childPid !== undefined ? { childPid: welcome.childPid } : {}),
+      ...(welcome.seqHigh !== undefined ? { seqHigh: welcome.seqHigh } : {}),
     }
   })
 

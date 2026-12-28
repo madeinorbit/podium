@@ -244,8 +244,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       bag.machines.sessionsHeldRequest(machineId, requestId),
     endSessionsHeldRequest: (machineId, requestId) =>
       bag.machines.endSessionsHeldRequest(machineId, requestId),
-    applyHeldBind: (machineId, bind) =>
-      bag.daemonLifecycle.applyBind(machineId, bind, { fromList: true }),
+    applyHeldBind: (machineId, bind, ended) =>
+      bag.daemonLifecycle.applyBind(machineId, bind, { fromList: true, ended }),
     endUnheld: (sessionId, reason) => bag.daemonLifecycle.applyRecoveryFailed(sessionId, reason),
     raiseGenerations: (entries) => store.observationCheckpoints.raiseGenerations(entries),
     machineAccess: (machineId) => sessionClientPlane.recoveryMachineAccess(machineId),
@@ -987,7 +987,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         const lease = await store.observationCheckpoints.get(sessionId)
         if (
           lease &&
-          (snapshot.observerGeneration !== lease.observationGeneration ||
+          (snapshot.observerGeneration < lease.observationGeneration ||
             snapshot.binding.bindingVersion !== lease.bindingVersion)
         )
           return
@@ -1037,7 +1037,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       const lease = await store.observationCheckpoints.get(sessionId)
       if (
         lease &&
-        (lease.observationGeneration !== event.observerGeneration ||
+        (lease.observationGeneration > event.observerGeneration ||
           lease.bindingVersion !== event.bindingVersion)
       )
         return
@@ -1222,6 +1222,14 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
   })
   bag.daemonLifecycle = new SessionDaemonLifecycle({
+    endReported: (machineId, sessionId) => bag.machines.sessionEndReported(machineId, sessionId),
+    runNotStarted: async (sessionId) => {
+      const run = await store.machineCommands.openOfKindInPartition(
+        sessionPartition(sessionId),
+        SESSION_RUN_KIND,
+      )
+      return run !== undefined && run.state !== 'running'
+    },
     transcriptFollows: bag.transcriptFollows,
     savedReadings: deps.savedReadings,
     markOfferInputSeen: async (sessionId, at) =>

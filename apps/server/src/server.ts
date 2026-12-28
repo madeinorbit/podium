@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type { WorkspaceIdentity } from '@podium/identity'
 import { createLogger } from '@podium/logger'
 import {
+  addressLimitKey,
   asMachineId,
   asUserId,
   asWorkspaceId,
@@ -84,7 +85,6 @@ import { HTTPException } from 'hono/http-exception'
 import { registerAdminRoutes } from './admin-routes'
 import {
   AdmissionRefusals,
-  addressKey,
   admissionGuard,
   hostedCallerAddress,
   resolveRouterAddresses,
@@ -1694,7 +1694,7 @@ async function bootServer(
           config: assistantConfig,
           countedLimits: database.countedLimits,
           workspaceOf: (request) => workspaceOf<DataComposition>(request),
-          callerAddress: (request) => addressKey(admission.addressOf(request)),
+          callerAddress: (request) => addressLimitKey(admission.addressOf(request)),
           allowedOrigins,
           version: appVersion,
         })

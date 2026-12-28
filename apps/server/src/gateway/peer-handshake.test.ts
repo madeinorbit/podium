@@ -401,6 +401,26 @@ describe('the daemon socket speaks the permanent envelope', () => {
     }
   })
 
+  // LEGACY(remove-after: 2027-03): a daemon before POD-9264 still sends it.
+  it('ignores the last screen of an unwatched end: nothing is routed and the link stays', async () => {
+    const { reg, ws } = await authenticatedSocket([
+      CAP_TERMINAL_OUTPUT_BINARY_V1,
+      CAP_TERMINAL_PICTURE_V1,
+    ])
+    const route = vi.spyOn(reg.gateway, 'routeDaemonOutput').mockImplementation(() => {})
+    try {
+      const metadata = { v: 1, type: 'ptyPicture', sessionId: 's', cols: 120, rows: 40 } as const
+      await ws.emit('message', binaryFrame({ ...metadata, reason: 'end' }, Uint8Array.of(1)), true)
+      expect(ws.terminate).not.toHaveBeenCalled()
+      expect(route).not.toHaveBeenCalled()
+      await ws.emit('message', binaryFrame({ ...metadata, reason: 'cut' }, Uint8Array.of(1)), true)
+      expect(route).toHaveBeenCalledTimes(1)
+    } finally {
+      await reg.dispose()
+      await reg.sessionStore.close()
+    }
+  })
+
   it('authenticates an envelope hello carrying a machine token', async () => {
     const reg = await registryWithMachine()
     const attach = vi.spyOn(reg.gateway, 'attachDaemon')

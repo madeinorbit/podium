@@ -313,7 +313,7 @@ export interface ConnectionFacts {
   /**
    * The client's address for throttling: the peer, or the trusted hop's value.
    * null: unknown, e.g. behind a proxy no hop is trusted for, where the peer is
-   * shared by every client. An unknown source has no per-source budget.
+   * shared by every client. Fixed hosts budget all unknown as one source, others not.
    */
   clientAddress: string | null
 }

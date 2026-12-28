@@ -4,6 +4,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { createServer } from 'vite'
 import { expect, it } from 'vitest'
+import { chromiumLibraryEnv } from '../../../scripts/chromium-library-env'
 
 it('keeps utility sheet controls clickable over an update offer until the sheet closes', async () => {
   const appRoot = fileURLToPath(new URL('../', import.meta.url))
@@ -35,7 +36,11 @@ it('keeps utility sheet controls clickable over an update offer until the sheet 
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined
   try {
     await server.listen()
-    browser = await chromium.launch({ headless: true, args: ['--no-sandbox'] })
+    browser = await chromium.launch({
+      headless: true,
+      args: ['--no-sandbox'],
+      env: chromiumLibraryEnv(),
+    })
     const page = await browser.newPage({ viewport: { width: 1000, height: 720 } })
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))

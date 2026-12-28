@@ -250,15 +250,6 @@ describe('OutputScheduler', () => {
       expect(h.flushed[0]).toMatchObject({ type: 'ptyPicture', reason: 'reset' })
     })
 
-    it('the end picture leaves for an unwatched session, once', () => {
-      const h = harness()
-      const sid = asSessionId('s')
-      h.s.setPriority(sid, 3, false)
-      h.s.sendEndPicture(sid, { cols: 80, rows: 24, bytes: h.bytes('<LAST>') })
-      expect(h.flushed).toHaveLength(1)
-      expect(h.flushed[0]).toMatchObject({ type: 'ptyPicture', reason: 'end', cols: 80, rows: 24 })
-    })
-
     it('remove forgets the watch: the next terminal is silent until told again', () => {
       const h = harness()
       const sid = asSessionId('s')

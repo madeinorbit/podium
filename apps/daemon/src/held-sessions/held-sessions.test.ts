@@ -69,6 +69,8 @@ interface Daemon {
   sent: DaemonMessage[]
   recovered: ReattachControl[]
   linked: { up: boolean }
+  /** The sessions whose terminal host keeps its screen. */
+  screens: Set<SessionId>
 }
 
 /**
@@ -107,6 +109,7 @@ function daemon(
     sent,
     recovered: [] as ReattachControl[],
     linked,
+    screens: new Set<SessionId>(),
   } as unknown as Daemon
   d.access = new SessionAccessStore({
     markers: {
@@ -141,6 +144,8 @@ function daemon(
       await recover(d, msg)
     },
     send,
+    // As `picturesActive`: only a connected server can have accepted pictures.
+    picturesActive: (id) => linked.up && d.screens.has(id),
     ...(opts.finishParked
       ? { finishParked: (id: SessionId) => opts.finishParked?.(d, id) ?? Promise.resolve() }
       : {}),
@@ -308,6 +313,45 @@ describe('a link that drops and returns while the daemon runs', () => {
   })
 })
 
+describe('whether a session’s output carries pictures (POD-9264)', () => {
+  /** A bind as `sendBind` states it: pictures only while the server is known to take them. */
+  const bindNow = async (d: Daemon, msg: ReattachControl) =>
+    emit(
+      d,
+      bindFrame(msg.sessionId, {
+        ...(d.linked.up && d.screens.has(msg.sessionId) ? { pictures: true } : {}),
+      }),
+    )
+  const picturesIn = async (d: Daemon) =>
+    Object.fromEntries(
+      (await d.held.list('request-1')).sessions.map((entry) => [
+        entry.sessionId,
+        entry.bind?.pictures,
+      ]),
+    )
+
+  it('a session picked up before the link is back is listed with pictures once it is', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false, recover: bindNow })
+    d.screens.add(SHELL).add(AGENT)
+    await d.held.recoverAll()
+    d.linked.up = true
+    // Without it the server serves a device that attaches no screen, only later output.
+    expect(await picturesIn(d)).toEqual({ [SHELL]: true, [AGENT]: true, [ENGINE]: undefined })
+  })
+
+  it('a terminal that no longer has a screen host is not listed with the pictures it had', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: true, recover: bindNow })
+    d.screens.add(SHELL)
+    emit(d, bindFrame(SHELL, { agentKind: 'shell', cmd: 'bash', pictures: true }))
+    d.screens.delete(SHELL)
+    expect((await picturesIn(d))[SHELL]).toBeUndefined()
+  })
+})
+
 describe('a kill of the daemon around a start and around an exit', () => {
   it('a start held before its launch is judged again after the restart, and its end reported once', async () => {
     const dir = tempDir()
@@ -405,6 +449,39 @@ describe('a kill of the daemon around a start and around an exit', () => {
       refused: [],
     })
     expect(endReports(d)).toEqual([])
+  })
+})
+
+describe('the ends the server has not saved yet (POD-9264)', () => {
+  it('are named in the list until the server saved them', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false })
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 7 })
+    const list = async () => await d.held.list('request-1')
+    expect((await list()).sessions.map((entry) => entry.sessionId).sort()).toEqual(
+      [AGENT, ENGINE].sort(),
+    )
+    expect((await list()).endsWaiting).toEqual([SHELL])
+    // Sent but not confirmed: still on its way.
+    d.linked.up = true
+    d.reportSender.linkUp()
+    d.reportSender.onResume({
+      type: 'machineReportsResume',
+      epoch: 1,
+      through: 0,
+      kinds: Object.keys(MACHINE_REPORT_KINDS),
+    })
+    expect((await list()).endsWaiting).toEqual([SHELL])
+    const batch = d.sent.findLast((message) => message.type === 'machineReports')
+    if (batch?.type !== 'machineReports') throw new Error('no batch went out')
+    d.reportSender.onSaved({
+      type: 'machineReportsSaved',
+      epoch: batch.epoch,
+      through: batch.items.at(-1)!.seq,
+      refused: [],
+    })
+    expect(await list()).not.toHaveProperty('endsWaiting')
   })
 })
 

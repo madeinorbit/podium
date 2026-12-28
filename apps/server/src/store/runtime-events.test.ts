@@ -1333,8 +1333,7 @@ describe('durable runtime observation gate', () => {
     )
     await eventEpochMismatchCompletion
 
-    // A replacement observer must take the immediate next generation and an ordered cursor
-    // succession. (POD-7682 retired "and open with its bootstrap": that bootstrap was a state
+    // A replacement observer must take a newer generation and an ordered cursor succession. (POD-7682 retired "and open with its bootstrap": that bootstrap was a state
     // snapshot, which stays on the daemon now.)
     const eventUnrelatedResetCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
       store.hostMachine!.id,
@@ -1353,13 +1352,13 @@ describe('durable runtime observation gate', () => {
       },
     )
     await eventUnrelatedResetCompletion
-    const eventGenerationJumpCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
+    const eventOlderGenerationCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
         type: 'runtimeEvent',
-        deliveryId: 'event-generation-jump',
+        deliveryId: 'event-older-generation',
         sessionId,
-        // Not an item: a complete item of a jumping generation is stored (POD-9053).
+        // Not an item: a complete item of an older generation is stored (POD-9053).
         event: {
           t: 'turn',
           ev: { ev: 'completed', turnEpoch: 2, verdict: 'done' },
@@ -1370,12 +1369,12 @@ describe('durable runtime observation gate', () => {
             predecessorSegmentId: 'runtime-segment',
             components: { seq: 1 },
           },
-          observerGeneration: 5,
+          observerGeneration: 1,
           turnEpoch: 2,
         },
       },
     )
-    await eventGenerationJumpCompletion
+    await eventOlderGenerationCompletion
     expect((await store.events.runtimeEventCheckpoint(sessionId))?.observerGeneration).toBe(2)
 
     const eventProvenResetCompletion: Promise<void> = restarted.gateway.routeDaemonFrame(
@@ -3030,6 +3029,46 @@ it('projects native binding receipts after a closed turn and restores the projec
   }
 })
 
+it('takes a binding of a restarted daemon before its list raised the lease (POD-9264)', async () => {
+  const store = await openTestStore(':memory:')
+  const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
+  try {
+    const sessionId = await bindContract(registry, store)
+    expect((await store.observationCheckpoints.get(sessionId))?.observationGeneration).toBe(1)
+    const send = (value: string, observerGeneration: number, seq: number) =>
+      registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
+        type: 'runtimeEvent',
+        sessionId,
+        deliveryId: `native-${seq}`,
+        event: {
+          t: 'binding',
+          resume: { kind: 'codex-thread', value },
+          confidence: 'exact',
+          ackRequested: true,
+          bindingVersion: 1,
+          at: '2026-09-18T00:00:00.000Z',
+          provenance: 'live',
+          observerGeneration,
+          turnEpoch: 0,
+          cursor: { segmentId: 'runtime-segment', components: { seq } },
+        },
+      })
+    const resume = async () => {
+      await registry.live.sessions.runtimeGateway.replayBoardProjection()
+      return (await registry.live.sessions.sessionById(sessionId))?.resume?.value
+    }
+    await send('first', 1, 1)
+    expect(await resume()).toBe('first')
+    await send('after-two-restarts', 3, 2)
+    expect(await resume()).toBe('after-two-restarts')
+    await send('from-an-older-daemon', 2, 3)
+    expect(await resume()).toBe('after-two-restarts')
+  } finally {
+    await registry.dispose()
+    await store.close()
+  }
+})
+
 it('retains the binding projection cursor when receipt persistence fails', async () => {
   let cursor = 0
   let fail = true
@@ -3171,7 +3210,7 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       checkpoint: { observerGeneration: 1, turnEpoch: 4, cursor: { components: { seq: 3 } } },
     },
     {
-      rule: 'observer-generation-jump',
+      rule: 'observer-generation-jump (gone since POD-9264)',
       event: itemAt({ key: 'late', seq: 3, turnEpoch: 2, observerGeneration: 3 }),
       checkpoint: { observerGeneration: 3, turnEpoch: 2, cursor: { components: { seq: 3 } } },
     },
@@ -3191,6 +3230,41 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       await f.send('late-again', event)
       expect(f.ack('late-again')).toMatchObject([{ outcome: 'committed' }])
       expect(await f.stored()).toEqual(['first', 'late'])
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('a turn that fails after its daemon restarted more than once asks a person, and an older daemon’s events stay refused (POD-9264)', async () => {
+    const f = await opened()
+    try {
+      const of = (generation: number, event: RuntimeEvent): RuntimeEvent => ({
+        ...event,
+        observerGeneration: generation,
+      })
+      const asks = async () =>
+        (await f.registry.services.interactions.listOpen(f.sessionId)).map((ask) => ask.status)
+      // Generation 1 left turn 2 open. Generation 2 said nothing; generation 4 sees it fail.
+      await f.send('failed', of(4, turnEvent({ at: AT, seq: 3, turnEpoch: 2, ev: 'failed' })))
+      expect(f.ack('failed')).toEqual([
+        { type: 'runtimeEventAck', deliveryId: 'failed', outcome: 'committed' },
+      ])
+      await vi.waitFor(async () => expect(await asks()).toEqual(['asked']))
+      // What the daemons before it still had to say is refused, and closes nothing.
+      for (const generation of [1, 2, 3]) {
+        await f.send(
+          `old-${generation}`,
+          of(generation, turnEvent({ at: AT, seq: 9, turnEpoch: 3, ev: 'started' })),
+        )
+        expect(f.ack(`old-${generation}`)).toMatchObject([
+          { outcome: 'rejected', rejectionReason: 'stale-observer-generation' },
+        ])
+      }
+      expect(await asks()).toEqual(['asked'])
+      expect(await f.store.events.runtimeEventCheckpoint(f.sessionId)).toMatchObject({
+        observerGeneration: 4,
+        turnEpoch: 2,
+      })
     } finally {
       await f.close()
     }

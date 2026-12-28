@@ -6,11 +6,19 @@
  * runs the same real ParentProcess fixture used by the parent lifecycle suite;
  * its server owns a real loopback port and its takeover kills the legacy holder.
  * The migrator itself is SIGKILLed at each production transition boundary.
- * Nothing in this file addresses the hosting user's live systemd manager.
+ * No unit of the hosting user's live systemd manager is touched.
+ *
+ * A systemd manager makes its units' cgroups below the one it starts in, so each private manager
+ * needs a cgroup its user may write ("delegated"). A Podium session and a user service have one.
+ * An ssh login does not: there the private manager starts in a scope of its own, which is all the
+ * hosting manager is asked for. Without a hosting manager either, every case is skipped with that
+ * reason (POD-9259).
  */
 import { type ChildProcess, execFileSync, spawn, spawnSync } from 'node:child_process'
 import {
+  accessSync,
   chmodSync,
+  constants,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -39,6 +47,34 @@ const phases = [
   'after-stop-legacy-unit',
   'after-all-legacy-stopped-before-remove',
 ] as const
+
+const HOSTING_RUNTIME_DIR = `/run/user/${process.getuid?.()}`
+const DELEGATED_SCOPE = [
+  'systemd-run',
+  ...['--user', '--scope', '--quiet', '--collect', '--property=Delegate=yes', '--'],
+]
+
+/** The command prefix a private systemd manager starts with here, or why none can start. */
+function privateManagerLaunch(): { prefix: string[] } | { missing: string } {
+  if (process.platform !== 'linux') return { missing: 'systemd runs on Linux only' }
+  // cgroup v2 only (`0::<path>`): under v1 the manager's needs differ, so let it try.
+  const own = /^0::(.*)$/m.exec(readFileSync('/proc/self/cgroup', 'utf8'))?.[1]
+  if (own === undefined) return { prefix: [] }
+  const dir = join('/sys/fs/cgroup', own)
+  try {
+    accessSync(dir, constants.W_OK)
+    return { prefix: [] }
+  } catch {
+    const probe = spawnSync(DELEGATED_SCOPE[0] as string, [...DELEGATED_SCOPE.slice(1), 'true'], {
+      env: { ...process.env, XDG_RUNTIME_DIR: HOSTING_RUNTIME_DIR },
+      timeout: 8_000,
+    })
+    if (probe.status === 0) return { prefix: DELEGATED_SCOPE }
+    return {
+      missing: `a private systemd manager needs a cgroup this user may write: ${dir} is not one, and no systemd user manager at ${HOSTING_RUNTIME_DIR} gives a scope with one`,
+    }
+  }
+}
 
 function alive(pid: number | undefined): boolean {
   if (!pid) return false
@@ -159,7 +195,11 @@ function enableState(env: NodeJS.ProcessEnv, unit: string): string {
   return result.stdout.trim()
 }
 
-async function startManager(runtimeDir: string, configHome: string): Promise<PrivateManager> {
+async function startManager(
+  prefix: readonly string[],
+  runtimeDir: string,
+  configHome: string,
+): Promise<PrivateManager> {
   mkdirSync(runtimeDir, { recursive: true, mode: 0o700 })
   // Widened deliberately: this repo types process.env to its KNOWN keys, so the
   // three deletes below are exactly the keys that type does not admit. The point
@@ -175,17 +215,23 @@ async function startManager(runtimeDir: string, configHome: string): Promise<Pri
   delete env.DBUS_SESSION_BUS_ADDRESS
   // The private OS manager must not load the runner's toolchain-only libraries.
   delete env.LD_LIBRARY_PATH
-  const manager = spawn(
-    'systemd',
-    ['--user', '--unit=default.target', '--log-target=console', '--log-level=warning'],
-    { env, stdio: ['ignore', 'pipe', 'pipe'] },
-  )
+  // The scope is asked of the hosting manager; what runs in it sees the private runtime only.
+  // Both `systemd-run --scope` and `env` become the command, so the child is the manager itself.
+  const [command, ...args] = [
+    ...prefix,
+    ...['env', `XDG_RUNTIME_DIR=${runtimeDir}`, 'systemd', '--user', '--unit=default.target'],
+    ...['--log-target=console', '--log-level=warning'],
+  ] as [string, ...string[]]
+  const manager = spawn(command, args, {
+    env: prefix.length > 0 ? { ...env, XDG_RUNTIME_DIR: HOSTING_RUNTIME_DIR } : env,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
   let output = ''
   manager.stdout?.on('data', (chunk) => (output += String(chunk)))
   manager.stderr?.on('data', (chunk) => (output += String(chunk)))
   await until(() => {
     if (manager.exitCode !== null || manager.signalCode !== null) {
-      throw new Error(`private systemd exited early: ${output}`)
+      throw new Error(`private systemd exited early (its reason is in the journal): ${output}`)
     }
     return ctlResult(env, ['show-environment']).status === 0 ? true : undefined
   }, 'private systemd manager')
@@ -271,12 +317,15 @@ async function workingParent(port: number): Promise<boolean> {
 }
 
 describe('single-unit migration live kill matrix', () => {
-  it.each([
+  const launch = privateManagerLaunch()
+  it.for([
     ...phases.map((phase) => [`SIGKILL at ${phase}`, phase] as const),
     ['An uninterrupted migration', null] as const,
   ])(
     '%s leaves a live legacy topology or a working parent',
-    async (_label, phase) => {
+    { timeout: 45_000 },
+    async ([_label, phase], { skip }) => {
+      if ('missing' in launch) return skip(launch.missing)
       const root = await mkdtemp(join(tmpdir(), 'podium-topology-live-'))
       const runtimeDir = join(root, 'runtime')
       const configHome = join(root, 'config')
@@ -338,7 +387,7 @@ describe('single-unit migration live kill matrix', () => {
       let manager: PrivateManager | undefined
       let migrator: ChildProcess | undefined
       try {
-        manager = await startManager(runtimeDir, configHome)
+        manager = await startManager(launch.prefix, runtimeDir, configHome)
         ctl(manager.env, ['daemon-reload'])
         ctl(manager.env, ['enable', '--now', ...legacyUnits])
         await until(
@@ -509,6 +558,5 @@ describe('single-unit migration live kill matrix', () => {
         await rm(root, { recursive: true, force: true })
       }
     },
-    45_000,
   )
 })

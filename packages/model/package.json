@@ -29,6 +29,11 @@
       "@podium/source": "./src/entities/pending-interaction.ts",
       "types": "./src/entities/pending-interaction.ts",
       "import": "./src/entities/pending-interaction.ts"
+    },
+    "./net/address": {
+      "@podium/source": "./src/net/address.ts",
+      "types": "./src/net/address.ts",
+      "import": "./src/net/address.ts"
     }
   },
   "files": [

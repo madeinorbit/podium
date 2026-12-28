@@ -11,6 +11,7 @@ import {
   resolveRootPackage,
 } from '../../apps/mobile/resolve-package'
 import { makeIssue } from '../../apps/web/src/lib/test-issue'
+import { chromiumLibraryEnv } from '../../scripts/chromium-library-env'
 import { standardDecorators } from '../../scripts/vite-standard-decorators'
 
 type ProofState = {
@@ -95,6 +96,7 @@ export async function liveConnectionProof() {
   const browser = await chromium.launch({
     headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage'],
+    env: chromiumLibraryEnv(),
   })
   const results: {
     app: string
