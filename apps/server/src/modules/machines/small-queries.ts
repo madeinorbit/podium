@@ -33,6 +33,8 @@ defineQueryKind({
       throw new MachineQueryRefused('forbidden', 'You cannot manage this sandbox.')
   },
 })
+// Asked by the server for `cloud.deletePreview`, which checked who asks.
+defineQueryKind({ kind: K.cloudUnsavedWork })
 defineQueryKind({ kind: K.githubStatus, mayAsk: mayReadGitHub })
 defineQueryKind({ kind: K.githubList, mayAsk: mayReadGitHub })
 defineQueryKind({

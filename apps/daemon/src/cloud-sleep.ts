@@ -11,9 +11,15 @@ import {
   CloudSleepAfterMinutes,
   type SessionId,
 } from '@podium/model'
-import { type MachineReportBody, PrepareSleepBody } from '@podium/protocol/daemon'
+import {
+  type MachineReportBody,
+  PrepareSleepBody,
+  type PrepareSleepResult,
+  type SandboxSaveRequest,
+  type SandboxSaveResult,
+} from '@podium/protocol/daemon'
 import type { HeldSessionRecord } from './db'
-import type { CommandKinds } from './machine-commands/kinds'
+import type { CommandKinds, CommandRunContext } from './machine-commands/kinds'
 import type { DaemonSettings } from './settings'
 
 const log = createLogger('daemon:cloud-sleep')
@@ -33,7 +39,15 @@ interface SleepDeps {
   backgroundWork(): boolean
   report(idle: Idle): void
   stop(): Promise<boolean>
-  beforeSleep?(): Promise<void>
+  /**
+   * Save what no origin has (POD-9333): before the sessions stop, and again after it with what the
+   * first run sent. A throw keeps the sandbox up.
+   */
+  save?(
+    request: SandboxSaveRequest,
+    context: CommandRunContext,
+    before?: SandboxSaveResult,
+  ): Promise<SandboxSaveResult>
   now?: () => number
 }
 
@@ -130,7 +144,7 @@ export function createCloudSleep(deps: SleepDeps) {
   deps.commands.register('cloud.prepareSleep', {
     schema: PrepareSleepBody,
     onRestart: 'unknown',
-    async run({ idle }, context) {
+    async run({ idle, save }, context) {
       // A late viewer, a finished short command or even an old report from a
       // previous boot must not terminate today's work.
       if (context.signal.aborted) return { state: 'cancelled' }
@@ -145,18 +159,28 @@ export function createCloudSleep(deps: SleepDeps) {
         return { state: 'skipped', reason: 'no-longer-idle' }
       }
       stopping = true
+      let step: 'save' | 'prepare-sleep' = 'save'
       try {
-        await deps.beforeSleep?.()
-        if (await deps.stop()) return { state: 'succeeded' }
-      } catch {
-        // A failed save or stop leaves the sandbox up. Never include machine output.
+        const before = save && (await deps.save?.(save, context))
+        step = 'prepare-sleep'
+        if (await deps.stop()) {
+          step = 'save'
+          // What the sessions wrote until they stopped. Most often nothing is sent.
+          const saved = save && (await deps.save?.(save, context, before))
+          const result: PrepareSleepResult = saved ? { saved } : {}
+          return { state: 'succeeded', result }
+        }
+      } catch (error) {
+        if (context.signal.aborted) return { state: 'cancelled' }
+        // Never include machine output in the answer.
+        log.warn('the sandbox stays up', { step, err: error })
       } finally {
         // A provider can refuse sleep after the guest is ready. This daemon
         // must still be able to judge a new idle period after the next use.
         stopping = false
         reset()
       }
-      return { state: 'failed', reason: 'prepare-sleep' }
+      return { state: 'failed', reason: step }
     },
   })
   arm()

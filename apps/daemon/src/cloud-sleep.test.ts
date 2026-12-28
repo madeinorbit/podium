@@ -11,6 +11,7 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
   let value = 0
   let busy = ''
   let commandRevision = 0
+  let saveFails = false
   const judgment = createCloudSleep({
     machineId: 'mch_guest',
     commands,
@@ -36,8 +37,10 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
     commandRunning: () => busy === 'command',
     commandRevision: () => commandRevision,
     report: (idle) => reports.push(idle),
-    beforeSleep: async () => {
-      events.push('save')
+    save: async (_request, _context, before) => {
+      events.push(before ? 'save again' : 'save')
+      if (saveFails) throw new Error('the storage is away')
+      return { work: [], conversations: [] }
     },
     stop: async () => {
       events.push('stop')
@@ -53,7 +56,11 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
   }
   const prepare = async () =>
     await commands.get('cloud.prepareSleep')!.run(
-      { generation: 1, idle: reports.at(-1) },
+      {
+        generation: 1,
+        idle: reports.at(-1),
+        save: { repos: [], conversations: [], known: [] },
+      },
       {
         ...NO_COMMAND_LINK,
         commandId: 'c',
@@ -90,8 +97,15 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
     await advance(0)
     await advance(interval)
     expect(reports).toHaveLength(2)
+    // A failed save stops nobody.
+    saveFails = true
+    expect(await prepare()).toEqual({ state: 'failed', reason: 'save' })
+    expect(events.splice(0)).toEqual(['save'])
+    saveFails = false
+    await advance(0)
+    await advance(interval)
     expect((await prepare()).state).toBe('succeeded')
-    expect(events).toEqual(['save', 'stop'])
+    expect(events).toEqual(['save', 'stop', 'save again'])
   } finally {
     judgment.close()
   }
