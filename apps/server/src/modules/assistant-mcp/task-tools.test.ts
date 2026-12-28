@@ -642,12 +642,12 @@ describe('stop_task', () => {
     const comments = async () =>
       (await h.o.call.issues.comments({ id: task.id })).map((c: { body: string }) => c.body)
     expect(await comments()).toContain('Stopped by ChatGPT: No longer needed.')
-    const count = (await comments()).length
     expect(await h.ok('stop_task', { task: task.task, reason: 'Again.' })).toMatchObject({
       alreadyClosed: true,
       closeReason: 'cancelled',
     })
-    expect(await comments()).toHaveLength(count)
+    // Podium's own note of the stop may still arrive; the second call adds none.
+    expect((await comments()).filter((body) => body.startsWith('Stopped by'))).toHaveLength(1)
   })
 
   it('a start that ran late cannot bring a stopped task back', async () => {
