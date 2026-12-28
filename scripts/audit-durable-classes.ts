@@ -1066,6 +1066,11 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         'Development-only CLI that exports or imports a workspace package and writes its optional data key file; a local tooling artifact, not a live product store.',
     },
     {
+      file: 'apps/web/harness/connections-settings-shots.ts',
+      reason:
+        'Writes screenshots of the Settings page for connected assistants from the stubbed web harness into the folder its caller names. It is review evidence, never product data.',
+    },
+    {
       file: 'apps/web/harness/dock-shell-shots.ts',
       reason:
         'Writes screenshots of the stubbed offline Shell panel to a review directory; no live application state is stored.',
