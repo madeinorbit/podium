@@ -23,17 +23,19 @@
  */
 
 import type { JsonSchemaType } from '@modelcontextprotocol/server'
-import {
-  type IssueDeckNode,
-  TASK_WORD_LABEL,
-  TASK_WORDS,
-  type TaskWord,
-} from '@podium/model'
+import { type IssueDeckNode, TASK_WORD_LABEL, TASK_WORDS, type TaskWord } from '@podium/model'
 import type { LocalRefreshChange } from '../local-refresh'
-import { asksOf, issueUrl, readTask, TASK_LINE_PROPERTIES, taskState, textResult } from './task-tools'
+import { isRunning } from './run-control'
+import {
+  asksOf,
+  issueUrl,
+  readTask,
+  TASK_LINE_PROPERTIES,
+  taskState,
+  textResult,
+} from './task-tools'
 import { ToolRefusal } from './tool-refusal'
 import type { AssistantTool, AssistantToolContext } from './tools'
-import { isRunning } from './run-control'
 import { until } from './until'
 
 export const WAIT_MAX_SECONDS = 50
@@ -86,8 +88,9 @@ export function newsSince(before: Seen | undefined, now: Seen): News | null {
 }
 
 const cursorOf = (tasks: readonly Watched[]): string =>
-  Buffer.from(JSON.stringify(tasks.map(({ id, now }) => [id, now.word, now.asks, now.turns])))
-    .toString('base64url')
+  Buffer.from(
+    JSON.stringify(tasks.map(({ id, now }) => [id, now.word, now.asks, now.turns])),
+  ).toString('base64url')
 
 /** The caller's cursor, by task. A part that is not ours counts as absent. */
 function readCursor(cursor: string | undefined): Map<string, Seen> {
@@ -118,8 +121,7 @@ function readCursor(cursor: string | undefined): Map<string, Seen> {
 /** The task as it is now. Its asks are read only while it waits for the person. */
 async function readNow(ctx: AssistantToolContext, task: Watched): Promise<void> {
   const { node, word, stage } = await taskState(ctx, task.id)
-  const asks =
-    word === 'needs-you' ? await asksOf(ctx, await readTask(ctx, task.ref), node) : []
+  const asks = word === 'needs-you' ? await asksOf(ctx, await readTask(ctx, task.ref), node) : []
   const turns: Record<string, string> = {}
   for (const seat of node.sessions) {
     const session = await ctx.runs.session(seat.sessionId)
@@ -275,7 +277,10 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
               description:
                 'What is new on this task. changed: only its word. turn-ended: an agent finished a step under the same word. null: nothing.',
             },
-            was: { ...NULLABLE_WORD, description: 'The word you were told before, or when this call began.' },
+            was: {
+              ...NULLABLE_WORD,
+              description: 'The word you were told before, or when this call began.',
+            },
           },
           required: ['task', 'url', 'word', 'wordLabel', 'stage', 'news', 'was'],
         },
