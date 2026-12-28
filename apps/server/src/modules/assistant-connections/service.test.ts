@@ -15,10 +15,12 @@ import {
   type RepoId,
   type UserId,
 } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { MembershipUnavailable } from '../../store/users'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
+import { bindMembershipSource } from '../../test-support/fixture-memberships'
 import { writerPrincipalNow } from '../effects/writer'
 import type { IssueCaller } from '../issues/command-ctx'
 import { issueRowToProjection } from '../issues/projection'
@@ -251,6 +253,21 @@ describe('who may act now', () => {
     expect(await h.connections.resolvePrincipal(connection.id)).toMatchObject({
       reason: 'home-issue-missing',
     })
+  })
+
+  it('a membership that ended where it is kept stops it before the member row follows (POD-9295)', async () => {
+    const h = await harness()
+    const source = bindMembershipSource(h.o.store.users)
+    const { id } = await h.connect()
+    expect((await h.connections.resolvePrincipal(id)).ok).toBe(true)
+    source.ended.add(h.admin)
+    expect(await h.o.store.users.get(h.admin)).toBeDefined()
+    expect(await h.connections.resolvePrincipal(id)).toMatchObject({
+      ok: false,
+      reason: 'member-disabled',
+    })
+    source.unavailable = true
+    await expect(h.connections.resolvePrincipal(id)).rejects.toBeInstanceOf(MembershipUnavailable)
   })
 
   it('an unknown id reads as revoked', async () => {
@@ -528,6 +545,31 @@ describe('work that runs later', () => {
     await h.connections.revoke(h.admin, connection.id)
     expect(await writer()).toBeUndefined()
   })
+
+  for (const [then, status] of [
+    ['is refused when the membership has ended', 'failed'],
+    ['runs when the member is still active', 'succeeded'],
+  ] as const) {
+    it(`a stored start waits while the memberships cannot be read, then ${then} (POD-9295)`, async () => {
+      const h = await harness()
+      const source = bindMembershipSource(h.o.store.users)
+      const connection = await h.connect()
+      const principal = await h.principalOf(connection.id)
+      source.unavailable = true
+      const task = await h.task(principal, { startNow: true })
+      const record = async () => await h.o.store.effects.get(task.effectId)
+      const { runner } = h.o.reg.live.effects
+      await runner.sweep()
+      await runner.idle()
+      expect(await record()).toMatchObject({ status: 'pending', attempts: 0 })
+
+      source.unavailable = false
+      if (status === 'failed') source.ended.add(h.admin)
+      await runner.sweep()
+      await vi.waitFor(async () => expect((await record())?.status).toBe(status))
+      expect((await record())?.attempts).toBe(1)
+    })
+  }
 })
 
 describe('managing them', () => {

@@ -15,6 +15,7 @@ import { firstAdminMemberId, type UserId, type WorkspaceId } from '@podium/model
 import { Hono } from 'hono'
 import { limitRequestBody } from '../../edge-limits'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { memberRowsAsMemberships } from '../../store/users'
 import type { DataComposition } from '../../workspace-composition'
 import { createWorkspaceEdge, workspaceOf } from '../../workspace-edge'
 import { HostRefusal, type HostRefusalCode } from '../../workspace-host'
@@ -54,13 +55,20 @@ export async function assistantHarness(options: AssistantHarnessOptions = {}) {
   await memberFacts(store).setAccount(member, TEST_ACCOUNT)
   /** The memberships the hosted identity would answer: member id to account id. */
   const memberships = new Map<string, string>([[member, TEST_ACCOUNT]])
+  const source = { unavailable: false }
+  store.users.setMemberships({
+    ...memberRowsAsMemberships(store.users),
+    accountOfActiveMember: async (id) => {
+      if (source.unavailable) throw new Error('the platform database is busy')
+      return memberships.get(id)
+    },
+  })
   const composition = {
     id: store.workspaceId,
     store,
     services: reg.services,
     identity: {
       workspace: {
-        memberships: { accountOfActiveMember: async (id: string) => memberships.get(id) },
         catchUp: async () => ({ applied: 0 }),
       },
     },
@@ -140,6 +148,8 @@ export async function assistantHarness(options: AssistantHarnessOptions = {}) {
     services: reg.services,
     member,
     memberships,
+    /** Whether the memberships can be read now. */
+    source,
     connection,
     issuer,
     audit,

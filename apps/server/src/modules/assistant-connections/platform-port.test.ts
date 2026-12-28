@@ -14,6 +14,7 @@ import {
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { composeWorkspaceLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
+import { MembershipUnavailable, memberRowsAsMemberships } from '../../store/users'
 import { runJobNow } from '../../test-support/jobs'
 import { openWorkspaceStores } from '../../test-support/workspace-stores'
 import type { DataComposition } from '../../workspace-composition'
@@ -73,6 +74,14 @@ async function seed(store: SessionStore, account: string): Promise<void> {
 async function workspace(store: SessionStore, account: string) {
   await store.attachChangeLog()
   const memberships = new Map<string, string>([[MEMBER, account]])
+  const source = { unavailable: false }
+  store.users.setMemberships({
+    ...memberRowsAsMemberships(store.users),
+    accountOfActiveMember: async (id) => {
+      if (source.unavailable) throw new Error('the platform database is busy')
+      return memberships.get(id)
+    },
+  })
   const catchUp = vi.fn(async () => ({ applied: 0 }))
   const services = {
     assistantConnections: new AssistantConnectionService({
@@ -87,16 +96,14 @@ async function workspace(store: SessionStore, account: string) {
     store,
     services,
     identity: {
-      workspace: {
-        memberships: { accountOfActiveMember: async (id: string) => memberships.get(id) },
-        catchUp,
-      },
+      workspace: { catchUp },
     },
   } as unknown as DataComposition
   return {
     data,
     member: MEMBER,
     memberships,
+    source,
     catchUp,
     services,
     setMembership: async (version: number, status: 'active' | 'disabled') =>
@@ -195,6 +202,18 @@ describe('the platform port', () => {
         clientId: CLIENT.clientId,
       }),
     ).toMatchObject({ ok: false })
+  })
+
+  it('memberships that cannot be read are no answer: it throws, and no token is refused', async () => {
+    const h = await harness()
+    const id = await h.connect(A, 'acct_a')
+    const claims = { connectionId: id, accountId: 'acct_a', clientId: CLIENT.clientId }
+    h.a.source.unavailable = true
+    await expect(h.live(A, id, 'acct_a')).rejects.toBeInstanceOf(MembershipUnavailable)
+    await expect(principalOfToken(h.a.data, claims)).rejects.toBeInstanceOf(MembershipUnavailable)
+    h.a.source.unavailable = false
+    expect(await h.live(A, id, 'acct_a')).toBe(true)
+    expect(await principalOfToken(h.a.data, claims)).toMatchObject({ ok: true })
   })
 
   it('answers no for a deleted workspace, and throws for one it cannot load now', async () => {

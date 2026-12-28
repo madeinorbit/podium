@@ -111,6 +111,12 @@ export const SERVER_TIMER_ALLOWLIST: readonly { file: string; name: string; reas
     reason: 'stays: checkpoint versions seen by this process’s client sockets.',
   },
   {
+    file: 'modules/machine-commands/service.ts',
+    name: 'MachineCommandService.handOverLater:link.retry',
+    reason:
+      'stays: tries this process’s hand-over again while a command cannot be prepared (POD-9295); the link’s end drops it.',
+  },
+  {
     file: 'modules/jobs/runner.ts',
     name: 'JobRunner.startOutside:this.summaryTimer',
     reason: 'stays: job runner polling, summary, live hold renewal and loop probe in this process.',

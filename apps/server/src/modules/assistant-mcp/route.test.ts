@@ -312,6 +312,17 @@ describe('the connection, read on every call', () => {
     expectChallenge(await h.post(LIST_TOOLS, { token }))
   })
 
+  it('says "try again", never "sign in", while the memberships cannot be read', async () => {
+    const h = await assistantHarness()
+    const token = await h.token()
+    h.source.unavailable = true
+    const response = await h.post(LIST_TOOLS, { token })
+    expect(response.status).toBe(503)
+    expect(response.headers.get('www-authenticate')).toBeNull()
+    h.source.unavailable = false
+    expect((await h.post(LIST_TOOLS, { token })).status).toBe(200)
+  })
+
   it('a closed home issue is a sentence for the person, not a new sign-in', async () => {
     const h = await assistantHarness()
     const { issues } = h.services

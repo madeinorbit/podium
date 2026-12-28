@@ -6,7 +6,14 @@
  * and pending placements, each with its removal's machine command (POD-8075). `durable-stops.test.ts` holds the stops' rules; the hand-over to a
  * machine that reconnects to another process is `member-access-follow-up.core-process.bun.test.ts`.
  */
-import { asCredentialId, asMachineId, asSessionId, asUserId } from '@podium/model'
+import {
+  asCredentialId,
+  asIssueId,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  newAssistantConnectionId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -23,6 +30,7 @@ import { expectReactionsSettle } from '../../test-support/reactions'
 import { testRecordWritingStores } from '../../test-support/record-writing-stores'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements, expectConstantStatements } from '../../test-support/statement-count'
+import { ASSISTANT_CONNECTION_RECHECK } from '../assistant-connections/recheck-refs'
 import { insertCredentialWithSecret } from '../credentials/vault'
 import { createJobKinds } from '../jobs/kinds'
 import { openAccessStopsOf } from '../sessions/access-stop-command'
@@ -304,6 +312,30 @@ describe('current state and recovery', () => {
     await expectReactionsSettle(store)
   })
 
+  it("a disable asks again about what the member's assistants sent, and keeps them connected (POD-9295)", async () => {
+    const { kinds } = await fixture()
+    const connection = newAssistantConnectionId()
+    await store.assistantConnections.insert({
+      id: connection,
+      memberId: MEMBER,
+      clientId: 'https://assistant.example/client.json',
+      clientName: 'ChatGPT',
+      homeIssueId: asIssueId('issue-home'),
+      repos: null,
+      agentProfileId: null,
+      createdAt: '2026-12-01T00:00:00.000Z',
+      lastUsedAt: null,
+      revokedAt: null,
+    })
+    await memberFacts(store).disable(MEMBER)
+    await runJobNow(store.database, kinds, target())
+    const { jobs } = store.database
+    expect(
+      (await jobs.ofKind(store.workspaceId, ASSISTANT_CONNECTION_RECHECK.kind)).map((j) => j.key),
+    ).toEqual([connection])
+    expect((await store.assistantConnections.get(connection))?.revokedAt).toBeNull()
+  })
+
   it('re-enabling cancels a disable stop that waits for the turn', async () => {
     const f = await fixture()
     await memberFacts(store).disable(MEMBER)
@@ -397,7 +429,8 @@ describe('statement counts', () => {
       // POD-7907: an access stop is never refused for a full backlog, so its creation no longer
       // counts the machine's waiting commands: 15 -> 14.
       // POD-9189: counted with the change log attached, as in production: 14 -> 24.
-      24,
+      // POD-9295: the member's connected assistants, one read: 24 -> 25.
+      25,
     )
   })
 

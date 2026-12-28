@@ -502,7 +502,7 @@ export interface MembershipOperations {
   }): Promise<void>
   /**
    * The account of a member whose membership here is active. One statement by
-   * primary key. For the sign-in carry-over (POD-6751), which builds it.
+   * primary key. For the sign-in carry-over (POD-6751) and assistants (POD-9295).
    */
   accountOfActiveMember(memberId: string): Promise<string | undefined>
   /**

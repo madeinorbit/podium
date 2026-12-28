@@ -33,7 +33,7 @@ export interface PluginAssistantConnections {
    * Is the connection live, for this account and this client, and is the account an active
    * member? Never keep the answer: it is how a revoke takes effect. False for a workspace that
    * does not exist or is deleted. One that is suspended or cannot be loaded right now THROWS
-   * (`HostRefusal`): answer "try again" and leave the tokens as they are, since a refused
+   * (`HostRefusal`), and so do memberships that cannot be read (`MembershipUnavailable`): answer "try again" and leave the tokens as they are, since a refused
    * refresh would make the assistant ask its person to connect again.
    */
   isLive(input: {
@@ -68,13 +68,14 @@ export type AssistantWorkspace = Pick<DataComposition, 'store' | 'identity' | 's
  * moment ago may not have reached the row yet. A support grant is no membership to act with.
  */
 export async function memberOfAccount(
-  workspace: Pick<AssistantWorkspace, 'store' | 'identity'>,
+  workspace: Pick<AssistantWorkspace, 'store'>,
   accountId: string,
 ): Promise<UserId | undefined> {
   const row = await workspace.store.users.findMemberByAccount(accountId)
   if (!row || row.role === 'support') return undefined
-  const account = await workspace.identity.workspace.memberships.accountOfActiveMember(row.id)
-  return account === accountId ? asUserId(row.id) : undefined
+  const member = asUserId(row.id)
+  const account = await workspace.store.users.accountOfActiveMember(member)
+  return account === accountId ? member : undefined
 }
 
 /** What a verified access token says about who is calling. */
@@ -108,14 +109,15 @@ async function liveConnectionOf(
  * THE ENDPOINT'S CHECK ON EVERY CALL, after it verified the token's signature, audience and
  * expiry: the connection is live, it is this account's and this client's, the account is an
  * active member, and the home issue is open. The answer is the principal to run the call as.
+ * It is the same question every later act of the connection asks (POD-9295).
  */
 export async function principalOfToken(
   workspace: AssistantWorkspace,
   claims: AssistantTokenClaims,
 ): Promise<ResolvedConnection> {
-  const id = await liveConnectionOf(workspace, claims)
-  if (id === undefined) return REVOKED_REFUSAL
-  return await workspace.services.assistantConnections.resolvePrincipal(id)
+  const id = ConnectionIdSchema.safeParse(claims.connectionId)
+  if (!id.success) return REVOKED_REFUSAL
+  return await workspace.services.assistantConnections.resolvePrincipal(id.data, claims)
 }
 
 const refusedWith = (error: unknown, codes: readonly HostRefusalCode[]): boolean =>

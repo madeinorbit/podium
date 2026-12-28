@@ -1287,7 +1287,7 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
   'packages/identity/src/types.ts#MembershipOperations.accountOfActiveMember': {
     kind: 'contained',
-    why: "One read of a membership by primary key with the identity package's own statement on the store's drizzle handle; it joins the carry's transaction and has no effect outside the database.",
+    why: "One read of a membership by primary key with the identity package's own statement on the store's drizzle handle; it joins the carry's transaction and has no effect outside the database. An assistant's check at a hand-over (POD-9295) reads it the same way; on hosted Podium that is one read of the platform's database, which publishes nothing either.",
   },
   'packages/identity/src/types.ts#DeviceSignInOperations.create': {
     kind: 'contained',

@@ -16,6 +16,7 @@ import {
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
+import { bindMembershipSource } from '../../test-support/fixture-memberships'
 import { runJobNow } from '../../test-support/jobs'
 import { sessionColumns } from '../../test-support/session-columns'
 import {
@@ -26,11 +27,13 @@ import {
   nextDeliverCommand,
   retractCommandsSent,
 } from '../../test-support/session-deliver'
+import { recheckRepliesOf } from '../assistant-connections/ending'
 import { defineReplyRecheckJob } from '../assistant-connections/recheck-job'
 import { ASSISTANT_CONNECTION_RECHECK } from '../assistant-connections/recheck-refs'
 import { answerCommandId } from '../interactions/answer-command'
 import type { IssueCaller } from '../issues/command-ctx'
 import { createJobKinds } from '../jobs/kinds'
+import { ensureDeliverCommands } from '../sessions/deliver-command'
 import { disposeOracles, makeOracle, stateMachineCommandMark } from '../sessions/oracle-support'
 import { REPLY_TOOL, replyMessageId } from './reply-tool'
 import { assistantSteering } from './steering'
@@ -424,8 +427,10 @@ describe('an answer to a pending question', () => {
     expect((await h.typed(sid))[0]).toContain('Approved')
   })
 
-  it('refused at the hand-over after a revoke: never sent, and the question is open again', async () => {
+  /** The connection's answer to `ixn-late`, ordered while the machine is offline. */
+  const orderedAnswer = async () => {
     const h = await setup({ offline: true })
+    const source = bindMembershipSource(h.o.store.users)
     const sid = await h.seat(h.task.id)
     await h.ask(sid, 'ixn-late')
     const ordered = await h.services.interactions.answer({
@@ -441,22 +446,43 @@ describe('an answer to a pending question', () => {
       },
     })
     expect(ordered).toEqual({ ok: true, ordered: true })
-    await h.connections.revoke(h.admin, h.connection.id)
+    const command = async () => await h.o.store.machineCommands.get(answerCommandId('ixn-late'))
+    const sent = () =>
+      h.o.daemon.some((frame) => frame.type === 'machineCommand' && frame.kind === 'session.answer')
+    return { h, source, command, sent }
+  }
+
+  for (const [change, words] of [
+    ['a revoke', /^sender:the assistant may no longer send this\. .*revoked/],
+    [
+      'the end of the membership, before the member row follows',
+      /^sender:the assistant may no longer send this\. .*can no longer use this workspace/,
+    ],
+  ] as const) {
+    it(`refused at the hand-over after ${change}: never sent, and the question is open again`, async () => {
+      const { h, source, command, sent } = await orderedAnswer()
+      if (change === 'a revoke') await h.connections.revoke(h.admin, h.connection.id)
+      else source.ended.add(h.admin)
+      h.online()
+      await vi.waitFor(async () => expect((await command())?.state).toBe('failed'))
+      expect((await command())?.reason).toMatch(words)
+      expect((await h.o.store.interactions.get('ixn-late'))?.status).toBe('asked')
+      expect(sent()).toBe(false)
+    })
+  }
+
+  it('waits while the memberships cannot be read, and is sent when they can (POD-9295)', async () => {
+    const { h, source, command, sent } = await orderedAnswer()
+    source.unavailable = true
     h.online()
-    await vi.waitFor(async () =>
-      expect((await h.o.store.machineCommands.get(answerCommandId('ixn-late')))?.state).toBe(
-        'failed',
-      ),
-    )
-    expect((await h.o.store.machineCommands.get(answerCommandId('ixn-late')))?.reason).toMatch(
-      /^sender:the assistant may no longer send this\. .*revoked/,
-    )
-    expect((await h.o.store.interactions.get('ixn-late'))?.status).toBe('asked')
-    expect(
-      h.o.daemon.some(
-        (frame) => frame.type === 'machineCommand' && frame.kind === 'session.answer',
-      ),
-    ).toBe(false)
+    await vi.waitFor(() => expect(source.asked).toBeGreaterThan(0))
+    await h.o.reg.machineCommands.settled()
+    expect((await command())?.state).toBe('waiting')
+    expect((await h.o.store.interactions.get('ixn-late'))?.status).toBe('answered')
+    expect(sent()).toBe(false)
+    source.unavailable = false
+    h.online()
+    await vi.waitFor(() => expect(sent()).toBe(true))
   })
 })
 
@@ -589,19 +615,23 @@ describe('what a reply may reach', () => {
 describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
   const REVOKED = /the assistant may no longer send this\. .*revoked/
   const NO_REPO = /the assistant may no longer send this\. .*may use/
+  const NO_MEMBER = /the assistant may no longer send this\. .*can no longer use this workspace/
 
   for (const [change, words] of [
     ['a revoke', REVOKED],
     ['a repository taken off the list', NO_REPO],
+    ['the end of the membership, before the member row follows,', NO_MEMBER],
   ] as const) {
     it(`${change} before the machine takes it: never handed over, and the person is told`, async () => {
       const h = await setup({ offline: true })
+      const source = bindMembershipSource(h.o.store.users)
       const sid = await h.seat(h.task.id)
       const askId = await h.offer(sid)
       const choice = await h.ok({ task: h.task.ref, choice: { askId, option: 'Merge' } })
       const text = await h.ok({ task: h.task.ref, text: 'Use Postgres instead.' })
       if (change === 'a revoke') await h.connections.revoke(h.admin, h.connection.id)
-      else await h.allow([await h.repoId('/r2')])
+      else if (words === NO_REPO) await h.allow([await h.repoId('/r2')])
+      else source.ended.add(h.admin)
       h.online()
       for (const id of [choice.delivered.messageId, text.delivered.messageId] as string[]) {
         await vi.waitFor(async () => expect((await h.message(id))?.deliveryStatus).toBe('failed'))
@@ -613,6 +643,25 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
       expect(deliverCommandsSent(h.o.daemon, sid)).toEqual([])
     })
   }
+
+  it('waits while the memberships cannot be read, and is delivered when they can (POD-9295)', async () => {
+    const h = await setup({ offline: true })
+    const source = bindMembershipSource(h.o.store.users)
+    const sid = await h.seat(h.task.id)
+    const { delivered } = await h.ok({ task: h.task.ref, text: 'Use Postgres instead.' })
+    source.asked = 0
+    source.unavailable = true
+    h.online()
+    await vi.waitFor(() => expect(source.asked).toBeGreaterThan(0))
+    await h.o.reg.machineCommands.settled()
+    expect(deliverCommandsSent(h.o.daemon, sid)).toEqual([])
+    expect((await h.message(delivered.messageId))?.deliveryStatus).not.toBe('failed')
+    source.unavailable = false
+    // The retry job's own call for this session.
+    await ensureDeliverCommands(h.o.store, sid, { retry: true })
+    await nextDeliverCommand(h.o.daemon, sid)
+    expect((await h.typed(sid))[0]).toContain('Use Postgres instead.')
+  })
 
   type Harness = Awaited<ReturnType<typeof setup>>
   /** Two replies the machine holds for a busy agent: one to the task, one to its session. */
@@ -664,6 +713,14 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
       async (h) => await h.o.call.issues.reparent({ id: h.task.id, parentId: null }),
     ],
     ['moving the session to a task outside', detach],
+    [
+      // What a disabled member's follow-up schedules (`members/access-follow-up-job.ts`).
+      'the end of the membership',
+      async (h) => {
+        bindMembershipSource(h.o.store.users).ended.add(h.admin)
+        await recheckRepliesOf(h.o.store, h.admin)
+      },
+    ],
   ]
   for (const [change, make] of TAKES_BACK) {
     it(`${change} takes back what the machine holds for a busy agent`, async () => {

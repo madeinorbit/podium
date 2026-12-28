@@ -319,6 +319,37 @@ const clearMemberAccount = prepared((db, t) =>
     .prepare(),
 )
 
+/** What the member rows ask of the memberships themselves. */
+export type BoundMemberships = Pick<
+  MembershipOperations,
+  'firstTwoActiveMembers' | 'accountOfActiveMember'
+>
+
+/** The memberships could not be read now: neither a yes nor a no. Try again later. */
+export class MembershipUnavailable extends Error {
+  constructor(options?: ErrorOptions) {
+    super('The workspace memberships could not be read; try again later.', options)
+    this.name = 'MembershipUnavailable'
+  }
+}
+
+/** For a store no identity was opened on (tests, scripts): its member rows are the memberships. */
+export function memberRowsAsMemberships(
+  users: Pick<UsersRepository, 'recordMembers' | 'get'>,
+): BoundMemberships {
+  return {
+    async firstTwoActiveMembers() {
+      return (await users.recordMembers())
+        .flatMap(({ id, role }) => (role === 'support' ? [] : [{ id, role }]))
+        .slice(0, 2)
+    },
+    async accountOfActiveMember(memberId) {
+      const row = await users.get(asUserId(memberId))
+      return row && (row.accountId ?? `account-of:${row.id}`)
+    },
+  }
+}
+
 export interface UserAccountRow {
   id: string
   displayName: string
@@ -706,10 +737,10 @@ export class UsersRepository {
     })
   }
 
-  private memberships?: Pick<MembershipOperations, 'firstTwoActiveMembers'>
+  private memberships?: BoundMemberships
 
   /** Bound when identity opens. Hosted memberships can live in another database. */
-  setMemberships(memberships: Pick<MembershipOperations, 'firstTwoActiveMembers'>): void {
+  setMemberships(memberships: BoundMemberships): void {
     this.memberships = memberships
   }
 
@@ -718,9 +749,29 @@ export class UsersRepository {
     return this.memberships !== undefined
   }
 
-  private activeMembers() {
+  private boundMemberships(): BoundMemberships {
     if (!this.memberships) throw new Error('Memberships have not been bound to this workspace')
-    return this.memberships.firstTwoActiveMembers()
+    return this.memberships
+  }
+
+  private activeMembers() {
+    return this.boundMemberships().firstTwoActiveMembers()
+  }
+
+  /**
+   * The account of a member whose membership is active NOW, read where memberships are kept
+   * (POD-9295). On hosted Podium the rows here follow it by background jobs, so {@link get} can
+   * still name a member who was removed a moment ago. `undefined`: no active membership. A
+   * source that cannot be read is no answer: it throws {@link MembershipUnavailable}, and the
+   * caller tries again later.
+   */
+  async accountOfActiveMember(userId: UserId): Promise<string | undefined> {
+    const memberships = this.boundMemberships()
+    try {
+      return await memberships.accountOfActiveMember(userId)
+    } catch (error) {
+      throw new MembershipUnavailable({ cause: error })
+    }
   }
 
   /** The sole active member of the directory, or undefined for zero or several. */

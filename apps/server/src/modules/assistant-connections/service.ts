@@ -15,7 +15,10 @@
  *
  * NOTHING IS REMEMBERED BETWEEN CALLS. Every answer reads the connection, the member and the
  * home issue now, in whichever process serves the call, so a revoke, a disabled member or a
- * closed home issue holds on the next call, even while an access token is still valid.
+ * closed home issue holds on the next call, even while an access token is still valid. The
+ * membership is read where it is kept, not only from the workspace's row, which follows it by
+ * background jobs on hosted Podium (POD-9295). A membership that cannot be read now throws
+ * (`MembershipUnavailable`): work that waits tries again, a request answers "try again".
  *
  * A REVOKE HAS TWO STEPS. The row's end refuses every later call. The platform's refresh
  * tokens for it are then deleted by the job the revoke schedules in its own transaction
@@ -295,16 +298,25 @@ export class AssistantConnectionService {
 
   /**
    * THE PRINCIPAL AN ASSISTANT'S CALL RUNS AS, or why it may not act. Reads the connection, its
-   * member and its home issue now. Call it for every request, and again when stored work of the
-   * assistant runs; never keep what it returned.
+   * member, the membership and its home issue now. Call it for every request, and again when
+   * stored work of the assistant runs; never keep what it returned.
+   *
+   * `caller`: whom a token names. A connection of another account or client is no connection.
    */
-  async resolvePrincipal(id: AssistantConnectionId): Promise<ResolvedConnection> {
+  async resolvePrincipal(
+    id: AssistantConnectionId,
+    caller?: { readonly accountId: string; readonly clientId: string },
+  ): Promise<ResolvedConnection> {
     const { store } = this.deps
     const row = await this.rows.get(id)
     if (!row || row.revokedAt !== null) return REVOKED_REFUSAL
+    if (caller && caller.clientId !== row.clientId) return REVOKED_REFUSAL
     const name = row.clientName
     const account = await store.users.get(row.memberId)
     if (!account || account.role === 'support') return memberGone(name)
+    const activeAccount = await store.users.accountOfActiveMember(row.memberId)
+    if (activeAccount === undefined) return memberGone(name)
+    if (caller && caller.accountId !== activeAccount) return REVOKED_REFUSAL
     const home = await store.issues.getIssue(row.homeIssueId)
     if (!home || home.deletedAt) {
       return {

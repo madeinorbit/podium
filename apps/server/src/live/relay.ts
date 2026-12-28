@@ -73,7 +73,12 @@ import { serverBuildVersion } from '../build-version'
 import { capabilityPrincipalResolver } from '../capability-principal'
 import type { CloudRuntimeProvider } from '../cloud-runtime'
 import { codexAuthorizerFor } from '../codex-machine'
-import { onBehalfOfUser, systemPrincipal, userCommandPrincipal } from '../command-principal'
+import {
+  connectionOfActor,
+  onBehalfOfUser,
+  systemPrincipal,
+  userCommandPrincipal,
+} from '../command-principal'
 import { LifecyclePort } from '../composition/lifecycle-port'
 import { composeReactions, REACTIONS, type ReactionDefinition } from '../composition/reactions'
 import { DataEvents } from '../data-events'
@@ -295,6 +300,7 @@ import { SessionStore } from '../store'
 import type { EffectRow, EffectsRepository } from '../store/effects'
 import { afterCommit, followUpAfterCommit } from '../store/executor/executor'
 import { NotificationArbiter } from '../store/notification-facts'
+import { memberRowsAsMemberships } from '../store/users'
 import type { SyncDeltaPorts } from '../sync/route-support'
 import { autoContinueSender } from '../system-notices'
 import { workspaceFeedPosition } from '../workspace-composition'
@@ -904,14 +910,7 @@ export class SessionRegistry {
     // A registry built without an identity open (tests and scripts, with or without a
     // supplied store) reads the store's own active member rows as a one-person fixture does.
     if (!resolvedStore.users.hasBoundMemberships()) {
-      const users = resolvedStore.users
-      users.setMemberships({
-        async firstTwoActiveMembers() {
-          return (await users.recordMembers())
-            .flatMap(({ id, role }) => (role === 'support' ? [] : [{ id, role }]))
-            .slice(0, 2)
-        },
-      })
+      resolvedStore.users.setMemberships(memberRowsAsMemberships(resolvedStore.users))
     }
     // The registry's Ledger reads the store's change capture (POD-6920).
     await resolvedStore.attachChangeLog()
@@ -3178,6 +3177,13 @@ export class SessionRegistry {
             )(options.holds),
           }),
       onLeftRunning: () => this.requestRecovery(),
+      // An assistant's record (POD-9295): its run asks whether the member is still active. While
+      // that cannot be read, the record waits instead of ending `unknown`.
+      beforeClaim: async (record) => {
+        const connection = connectionOfActor(record.actor)
+        if (connection !== undefined)
+          await data.services.assistantConnections.resolvePrincipal(connection)
+      },
     })
     // THE SYNC WRITE ENTRY POINT (ADR 12 D2, POD-6273): the api services' (POD-8186), with the
     // registrations every process serves. The families this registry still serves register on

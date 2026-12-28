@@ -28,6 +28,16 @@ export async function endConnection(
   )
 }
 
+/**
+ * A member was disabled (POD-9295): their connections stay, for when they are enabled again, and
+ * what a machine still holds from them is taken back. Safe to repeat.
+ */
+export async function recheckRepliesOf(store: SessionStore, member: UserId): Promise<void> {
+  for (const connection of await store.assistantConnections.liveOfMember(member)) {
+    await scheduleReplyRecheck(store, connection.id)
+  }
+}
+
 /** End every live connection of a member who left the workspace. Safe to repeat. */
 export async function endConnectionsOf(
   store: SessionStore,

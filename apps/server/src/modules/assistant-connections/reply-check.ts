@@ -11,11 +11,15 @@
  *    queued row to the machine;
  *  - the hand-over of a `session.answer` command that names a connection (`answer-command.ts`);
  *  - the job that withdraws what a machine already holds, after a revoke, a narrowed
- *    repository list, a paused home issue or a move out of its tree (`recheck-job.ts`).
+ *    repository list, a paused home issue, a move out of its tree or the end of its member's
+ *    access (`recheck-job.ts`).
  *
  * The decision is the one `reply` got when it was sent: the connection resolved now, then its
  * guard's write on the task as it stands now. For a session, that is the task it sits on. A
  * reply to a task that was handed to a session is asked about both: that session types it.
+ *
+ * A check that cannot read the memberships now throws (`MembershipUnavailable`), which is no
+ * refusal: the message and the answer keep waiting, and the job runs again.
  */
 import {
   type AssistantConnectionId,

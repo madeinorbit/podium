@@ -34,8 +34,9 @@
  *   `abandon`) is dropped; its stored cancel is cleared, so it is not sent again.
  *
  * In memory: which machines have stated their mark on a socket of this process (live runtime
- * state, cleared on disconnect), and a promise chain per machine that keeps its frames in
- * arrival order. Neither is a copy of a table.
+ * state, cleared on disconnect), a promise chain per machine that keeps its frames in arrival
+ * order, and a short timer while a command could not be prepared yet (`PrepareLater`; a connect
+ * to another process hands the command over there). None is a copy of a table.
  */
 import { createLogger, describeError } from '@podium/logger'
 import type { MachineId, UserId } from '@podium/model'
@@ -64,6 +65,7 @@ import {
   type MachineCommandKinds,
   type MachineRecheckVerb,
   machineCommandKinds,
+  PrepareLater,
   PrepareRefusal,
   recheckVerbOf,
 } from './kinds'
@@ -95,6 +97,8 @@ export interface MachineCommandServiceDeps {
    */
   readonly holdWrites?: <T>(sessionIds: readonly string[], fn: () => Promise<T>) => Promise<T>
   readonly now?: () => number
+  /** How long a command that could not be prepared waits ({@link PREPARE_LATER_MS}); for tests. */
+  readonly prepareLaterMs?: number
 }
 
 /** What this process knows about a machine whose daemon stated its mark on a socket here. */
@@ -104,7 +108,12 @@ interface Link {
   lastMark: number
   /** The `database_id` of the daemon database behind this link, as its last mark stated. */
   databaseId: string
+  /** Armed while a command could not be prepared yet ({@link PrepareLater}). */
+  retry?: ReturnType<typeof setTimeout>
 }
+
+/** How long a hand-over that could not prepare a command waits before it is tried again. */
+export const PREPARE_LATER_MS = 5_000
 
 type MarkDecision =
   | { readonly kind: 'refused'; readonly why: string; readonly epoch: number }
@@ -153,6 +162,7 @@ export class MachineCommandService {
 
   async close(): Promise<void> {
     this.closed = true
+    for (const link of this.links.values()) clearTimeout(link.retry)
     this.unsubscribe?.()
     await this.settled()
   }
@@ -393,9 +403,11 @@ export class MachineCommandService {
     const hold = this.deps.holdWrites
     const held = new Set(turns)
     let wanted: string[] | undefined
+    let later = false
     const pass = () =>
       this.store.transact(async () => {
         wanted = undefined
+        later = false
         const heads = await this.store.machineCommands.heads(machineId, now)
         if (heads.epoch !== link.epoch) return undefined
         const expired = await this.store.machineCommands.expireDueOfMachine(machineId, now)
@@ -421,7 +433,8 @@ export class MachineCommandService {
             continue
           }
           const sent = await this.handOverOne(row, heads, offered, access, now)
-          if (sent === 'stop') break
+          if (sent === 'later') later = true
+          if (sent === 'later' || sent === 'stop') break
           if (sent === undefined) continue
           offered = sent.seq
           out.push(sent)
@@ -443,7 +456,13 @@ export class MachineCommandService {
           cancels: cancels ? await this.store.machineCommands.cancelsOfMachine(machineId) : [],
         }
       })
-    const plan = hold && held.size > 0 ? await hold([...held], pass) : await pass()
+    let plan: Awaited<ReturnType<typeof pass>>
+    try {
+      plan = hold && held.size > 0 ? await hold([...held], pass) : await pass()
+    } finally {
+      // Also when the pass failed: a read that fails in its transaction can fail the rest of it.
+      if (later) this.handOverLater(machineId, link)
+    }
     if (!plan) return
     for (const row of plan.rows) {
       this.deps.send(machineId, {
@@ -462,6 +481,18 @@ export class MachineCommandService {
     if (wanted) await this.handOver(machineId, 'new', false, [...new Set(wanted)])
   }
 
+  /** Try the hand-over again in a moment, while this link stands. One timer per link. */
+  private handOverLater(machineId: MachineId, link: Link): void {
+    if (link.retry !== undefined || this.closed) return
+    link.retry = setTimeout(() => {
+      link.retry = undefined
+      // A repeated mark made a new link and handed over itself; a disconnect ended this one.
+      if (this.links.get(machineId) !== link) return
+      void this.serial(machineId, () => this.handOver(machineId, 'new', false))
+    }, this.deps.prepareLaterMs ?? PREPARE_LATER_MS)
+    link.retry.unref?.()
+  }
+
   /** The write turns a waiting command's `prepare` needs; none for a body that does not parse. */
   private writeTurnsOf(row: MachineCommandRow): readonly string[] {
     const turns = this.kinds.get(row.kind)?.writeTurns
@@ -475,7 +506,8 @@ export class MachineCommandService {
 
   /**
    * Hand one command over for the first time, or end it here. `undefined`: it ended (access,
-   * prepare); `stop`: this process cannot hand it over, so nothing after it goes either.
+   * prepare); `stop`: this process cannot hand it over, so nothing after it goes either;
+   * `later`: the same for now, and this process tries again ({@link PrepareLater}).
    */
   private async handOverOne(
     row: MachineCommandRow,
@@ -483,7 +515,7 @@ export class MachineCommandService {
     offered: number,
     access: Map<string, boolean>,
     now: number,
-  ): Promise<MachineCommandRow | 'stop' | undefined> {
+  ): Promise<MachineCommandRow | 'stop' | 'later' | undefined> {
     const kind = this.kinds.get(row.kind)
     if (!kind) {
       // A kind another (newer) server process defined: it hands this over, in order.
@@ -518,6 +550,13 @@ export class MachineCommandService {
         bodyJson = JSON.stringify(body ?? null)
       } catch (error) {
         if (error instanceof PrepareRefusal) return await endHere(error.reason.slice(0, 2000))
+        if (error instanceof PrepareLater) {
+          log.warn('a machine command waits: it cannot be prepared now', {
+            id: row.id,
+            err: describeError(error.cause ?? error),
+          })
+          return 'later'
+        }
         log.warn('a machine command could not be prepared', {
           id: row.id,
           err: describeError(error),

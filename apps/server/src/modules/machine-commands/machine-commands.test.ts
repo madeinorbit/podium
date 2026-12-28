@@ -40,6 +40,7 @@ import {
   createMachineCommandKinds,
   type MachineCommandKinds,
   type MachineCommandView,
+  PrepareLater,
   recheckVerbOf,
 } from './kinds'
 import { judgeMark, MachineCommandService } from './service'
@@ -117,6 +118,7 @@ const newService = (
     mayManageMachine: async (member) => h.manage.get(member) !== false,
     ...(holdWrites ? { holdWrites: (keys, fn) => holdWrites.run(keys, fn) } : {}),
     now: () => h.clock,
+    prepareLaterMs: 20,
   })
   service.start()
   return service
@@ -655,6 +657,37 @@ describe('the hand-over', () => {
     await flush()
     expect(order).toEqual(['prepare', 'sibling'])
     expect(commandsSent(M1).map((c) => c.id)).toEqual(['t1'])
+  })
+
+  it('a command that cannot be prepared now keeps its place, and is tried again by itself (POD-9295)', async () => {
+    const kinds = createMachineCommandKinds()
+    await stopService()
+    h.service = newService(undefined, kinds)
+    let readable = false
+    let tries = 0
+    kinds.define({
+      kind: 'test.probe',
+      schema: z.object({ n: z.number() }),
+      prepare: async (command) => {
+        tries += 1
+        if (!readable) throw new PrepareLater()
+        return command.body
+      },
+    })
+    for (const id of ['first', 'second'])
+      await createMachineCommand(
+        h.store,
+        { id, machineId: M1, kind: 'test.probe', partition: `session:${id}`, body: { n: 1 } },
+        { kinds, now: h.clock },
+      )
+    await mark(M1, 0)
+    expect(commandsSent(M1)).toEqual([])
+    expect(await stateOf('first')).toBe('waiting')
+    // The second was not asked about: the numbers go out in order.
+    expect(tries).toBe(1)
+    readable = true
+    await framesArrive(M1)
+    expect(commandsSent(M1).map((c) => c.id)).toEqual(['first', 'second'])
   })
 
   it('sends everything above the mark again when the daemon states the same mark: a gap', async () => {

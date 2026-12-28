@@ -6,7 +6,8 @@
  * transaction that takes reach away schedules this job, which takes back what the assistant may
  * no longer send (`recheck-job.ts`). This module imports no handler.
  *
- *  - The connection ended or its repositories changed: `ending.ts` and `service.ts` schedule.
+ *  - The connection ended, its member was disabled, or its repositories changed: `ending.ts` and
+ *    `service.ts` schedule.
  *  - Its home issue was closed, archived or deleted, a task got another parent, or a session
  *    another task: the issue and session stores call {@link recheckRepliesAfter} from the write
  *    every such change goes through, whoever makes it. Without a connection that is one indexed
