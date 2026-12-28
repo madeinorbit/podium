@@ -242,6 +242,8 @@ export type SessionRunConversationPlan = z.infer<typeof SessionRunConversationPl
 
 /** The part of the body the server adds once, when it hands the command over. */
 export const SessionRunSetup = z.object({
+  /** Optional, best effort. Only a version travels in a command, never personal files. */
+  sandboxSetupVersion: z.number().int().positive().optional(),
   spawn: SessionRunSpawn,
   credential: SessionRunCredential,
   workFolder: SessionRunWorkFolderPlan.optional(),

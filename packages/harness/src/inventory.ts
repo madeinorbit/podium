@@ -149,6 +149,11 @@ export {
   handleSandboxLoginInstall,
   SANDBOX_TOKEN_MIN_LEFT_MS,
 } from './inventory/sandbox-logins.js'
+export {
+  exportSandboxSetup,
+  installSandboxSetup,
+  waitForSandboxSetup,
+} from './inventory/sandbox-setup.js'
 export type { AccountReadScope, QuotaFetcher } from './inventory/usage.js'
 export {
   makeQuotaFetcher,

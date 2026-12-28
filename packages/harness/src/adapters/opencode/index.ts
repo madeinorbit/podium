@@ -18,7 +18,7 @@ import { opencodeContext } from './context.js'
 import { opencodeCredentials } from './credentials.js'
 import { opencodeDescriptor } from './descriptor.js'
 import { createOpencodeConversationProvider } from './discovery.js'
-import { opencodeHomeFolders } from './home.js'
+import { opencodeHomeFolders, parseJsonc } from './home.js'
 import { opencodeInstall, opencodeManagedInstall } from './install.js'
 import { opencodeDataRoot, opencodeDbPathForSession } from './paths.js'
 import { opencodePosture } from './posture.js'
@@ -96,6 +96,21 @@ export const opencodeManifest: AgentManifest = {
     ),
     loginIdentity: unsupported('OpenCode does not expose a stable local account identity yet'),
     portableCredential: unsupported('OpenCode credential portability is not supported yet'),
+    sandboxSetup: {
+      root: '.config/opencode',
+      managedRoot: 'config/opencode',
+      instructions: ['AGENTS.md'],
+      markdown: ['agent', 'agents', 'command', 'commands', 'mode', 'modes', 'skill', 'skills'],
+      settings: {
+        'opencode.json': { keys: ['model', 'small_model', 'default_agent', 'theme'], mcp: 'mcp' },
+        'opencode.jsonc': {
+          keys: ['model', 'small_model', 'default_agent', 'theme'],
+          mcp: 'mcp',
+          parse: parseJsonc,
+        },
+        'tui.json': { keys: ['theme'] },
+      },
+    },
     sandboxLogin: {
       way: 'keys',
       why: 'auth.json holds API keys, which never change by use, beside OAuth logins of vendors whose refresh tokens work once (OpenAI, xAI). Only the keys are copied.',

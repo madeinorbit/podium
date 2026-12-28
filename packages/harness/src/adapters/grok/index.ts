@@ -143,6 +143,15 @@ export const grokManifest: AgentManifest = {
       files: grokCredentials.files.map((file) => join(file.dirName, file.fileName)),
       compareFreshness: () => null,
     }),
+    sandboxSetup: {
+      root: '.grok',
+      instructions: ['AGENTS.md', 'GROK.md'],
+      markdown: ['skills', 'agents', 'commands'],
+      plugins: ['plugins'],
+      settings: {
+        'config.toml': { keys: ['model', 'reasoning_effort', 'theme'], mcp: 'mcp_servers' },
+      },
+    },
     sandboxLogin: {
       way: 'access-token',
       why: 'Grok renews its key with an OIDC refresh token and rewrites auth.json; xAI does not document whether the old refresh token survives, so a second copy counts as unsafe. The key lasts about 6 hours and is used without being spent.',

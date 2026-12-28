@@ -354,6 +354,28 @@ export interface HarnessExecutableDeclaration {
   }
 }
 
+export interface SandboxSetupRule {
+  /** Relative to the account HOME. Managed installs can place this tree elsewhere. */
+  readonly root: string
+  readonly managedRoot?: string
+  readonly instructions?: readonly string[]
+  readonly markdown?: readonly string[]
+  /** Only skills, commands and agents inside a plugin, never its entry point. */
+  readonly plugins?: readonly string[]
+  /** Files shared between harnesses, relative to HOME even with a managed install. */
+  readonly shared?: readonly string[]
+  readonly settings?: Readonly<
+    Record<
+      string,
+      {
+        readonly keys?: readonly string[]
+        readonly mcp?: string
+        readonly parse?: (text: string) => unknown
+      }
+    >
+  >
+}
+
 export interface HarnessInventory {
   executable: HarnessExecutableDeclaration
   /** Read-only local credential/profile detection. Uneven support is explicit. */
@@ -371,6 +393,8 @@ export interface HarnessInventory {
    * machine out is decided here, per vendor, and nowhere else.
    */
   sandboxLogin: SandboxLoginRule
+  /** Only the named parts of the person's home may travel to a sandbox. */
+  sandboxSetup: SandboxSetupRule
   /**
    * Env vars that OVERRIDE this CLI's stored login — the ones a spawn must not
    * let the child inherit (POD-2296).

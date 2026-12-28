@@ -294,6 +294,29 @@ const TranscriptAddress = {
   pathHint: z.string().max(4096).optional(),
 }
 
+/** Setup travels only over the same private links as a login. A file is UTF-8 text. */
+const SetupPath = z.string().min(1).max(384)
+const SetupBundle = z.object({
+  files: boundedArray(z.object({ path: SetupPath, text: z.string().max(128 * 1024) }), 512),
+  omitted: boundedArray(
+    z.object({
+      path: SetupPath,
+      reason: z.enum([
+        'secret detected',
+        'needs its secret',
+        'local command',
+        'unsafe content',
+        'too large',
+        'unreadable',
+        'bundle limit',
+      ]),
+    }),
+    256,
+  ),
+  servers: boundedArray(SetupPath, 256),
+})
+export type SandboxSetupBundle = z.infer<typeof SetupBundle>
+
 /**
  * THE KINDS, a fixed list; new kinds are added here and nowhere else in the transport.
  *
@@ -326,6 +349,23 @@ export const MACHINE_QUERY_KINDS = {
     request: LoginInstallRequest,
     answer: LoginInstallAnswer,
     maxAnswerBytes: 4 * 1024,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxSetupExport: machineQueryKind({
+    kind: 'setup.sandbox-export',
+    request: z.object({ known: z.string().max(64).optional() }),
+    answer: z.object({ bundle: SetupBundle.optional() }),
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxSetupInstall: machineQueryKind({
+    kind: 'setup.sandbox-install',
+    request: z.object({ version: z.number().int().positive(), bundle: SetupBundle.optional() }),
+    answer: z.object({ version: z.number().int().nonnegative() }),
     timeoutMs: 15_000,
     askedBy: ['server'],
     secret: true,

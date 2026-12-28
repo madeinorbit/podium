@@ -67,7 +67,11 @@ import {
   startHookIngest,
   type TerminalRuntime,
 } from '@podium/harness/driver/host'
-import { defaultHarnessesDir, managedInstallsReader } from '@podium/harness/inventory'
+import {
+  defaultHarnessesDir,
+  managedInstallsReader,
+  waitForSandboxSetup,
+} from '@podium/harness/inventory'
 import { createLogger, resolveLevel, setNamespaceFloor } from '@podium/logger'
 import {
   type AgentKind,
@@ -2550,6 +2554,8 @@ export async function createDaemonHostRuntime(args: {
     args.machineCommandKinds?.register(
       'session.run',
       sessionRunCommand({
+        waitForSandboxSetup: (version, signal) =>
+          waitForSandboxSetup(credentialPorts(ctx), version, signal),
         ensureWorkFolder: async (plan) => {
           const made = await ensureWorkFolder(plan)
           if (made.ok && made.created) await args.refreshCheckouts?.()

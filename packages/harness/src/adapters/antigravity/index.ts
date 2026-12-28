@@ -108,6 +108,18 @@ export const antigravityManifest: AgentManifest = {
     portableCredential: unsupported(
       'Google logins are signed into isolated homes on each machine; shared OS-keyring credentials are never automatically propagated',
     ),
+    sandboxSetup: {
+      root: '.gemini',
+      instructions: ['GEMINI.md'],
+      markdown: ['config/skills', 'config/rules'],
+      plugins: ['config/plugins'],
+      settings: {
+        'antigravity-cli/settings.json': {
+          keys: ['colorScheme', 'editorMode', 'vimInsertFirst', 'altScreenMode', 'showTips'],
+        },
+        'config/mcp_config.json': { mcp: 'mcpServers' },
+      },
+    },
     sandboxLogin: {
       way: 'sign-in',
       why: 'The login is one Google grant, usually in the system keyring: withdrawing any token of it, as a sign-out may, ends every copy, and an access token alone lasts one hour.',

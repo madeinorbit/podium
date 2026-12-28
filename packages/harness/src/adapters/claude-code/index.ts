@@ -152,6 +152,26 @@ export const claudeCodeManifest: AgentManifest = {
       compareFreshness: (a, b) =>
         claudeCredentials.files.find((file) => file.propagatable)?.compareFreshness(a, b) ?? null,
     }),
+    sandboxSetup: {
+      root: '.claude',
+      shared: ['CLAUDE.md'],
+      instructions: ['CLAUDE.md'],
+      markdown: ['skills', 'agents', 'commands', 'rules'],
+      plugins: ['plugins'],
+      settings: {
+        'settings.json': {
+          keys: [
+            'model',
+            'language',
+            'outputStyle',
+            'effortLevel',
+            'alwaysThinkingEnabled',
+            'includeCoAuthoredBy',
+          ],
+        },
+        '~/.claude.json': { mcp: 'mcpServers' },
+      },
+    },
     sandboxLogin: {
       way: 'access-token',
       why: 'Anthropic: "A refresh token works once, because the exchange replaces it" (Claude Code environment variables, CLAUDE_CODE_OAUTH_REFRESH_TOKEN). An access token lasts 8 hours and is used without being spent.',

@@ -83,6 +83,7 @@ import { workFolderPlanOf } from './worktree-ensure-command'
 const log = createLogger('daemon:session-run')
 
 export interface SessionRunCommandDeps {
+  waitForSandboxSetup?(version: number, signal: AbortSignal): Promise<void>
   /** The session's held row, when this daemon holds it. */
   holding(
     sessionId: SessionId,
@@ -439,6 +440,8 @@ export async function runSessionRun(
   if (aborted()) return cancelled('start-material')
   let material: SessionStartMaterialMessage
   try {
+    if (setup.sandboxSetupVersion)
+      await deps.waitForSandboxSetup?.(setup.sandboxSetupVersion, signal)
     material = await deps.startMaterial({ commandId: context.commandId, sessionId, cwd }, signal)
   } catch (error) {
     if (aborted()) return cancelled('start-material')

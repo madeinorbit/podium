@@ -105,6 +105,7 @@ export const fixtureManifest: AgentManifest = {
     portableCredential: unsupported(
       'Fixture credentials are local-only test doubles with no portable layout to declare',
     ),
+    sandboxSetup: { root: '.fixture' },
     sandboxLogin: { way: 'sign-in', why: 'A test double has no vendor.' },
     // An inherited key must not silently reselect the double's account — the
     // same hazard the shipped harnesses declare, at fixture scale.

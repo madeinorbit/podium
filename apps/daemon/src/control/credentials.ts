@@ -8,10 +8,12 @@
  */
 import type { CredentialHandlerPorts } from '@podium/harness/inventory'
 import {
+  exportSandboxSetup,
   handleCredentialExport,
   handleCredentialInstall,
   handleSandboxLoginExport,
   handleSandboxLoginInstall,
+  installSandboxSetup,
 } from '@podium/harness/inventory'
 import { HomeHarness, MACHINE_QUERY_KINDS } from '@podium/protocol'
 import { resolveManagementAccount, resolveManagementCredentialHome } from '../harness-management.js'
@@ -77,4 +79,19 @@ registerQueryKind(MACHINE_QUERY_KINDS.sandboxLoginInstall, async (request, ctx) 
   const ports = ctx.credentials?.()
   if (ports === undefined) throw new QueryFailure(NO_PORTS)
   return await handleSandboxLoginInstall(ports, request)
+})
+
+registerQueryKind(MACHINE_QUERY_KINDS.sandboxSetupExport, async ({ known }, ctx) => {
+  const ports = ctx.credentials?.()
+  if (!ports) throw new QueryFailure(NO_PORTS)
+  return await exportSandboxSetup(ports, known)
+})
+registerQueryKind(MACHINE_QUERY_KINDS.sandboxSetupInstall, async ({ version, bundle }, ctx) => {
+  const ports = ctx.credentials?.()
+  if (!ports) throw new QueryFailure(NO_PORTS)
+  try {
+    return await installSandboxSetup(ports, version, bundle)
+  } catch {
+    throw new QueryFailure('Could not install personal setup.')
+  }
 })

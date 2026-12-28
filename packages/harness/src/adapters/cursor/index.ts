@@ -84,6 +84,14 @@ export const cursorManifest: AgentManifest = {
     ),
     loginIdentity: supported((home, env = {}) => detectCursorLogin(home, env).identity),
     portableCredential: unsupported('Cursor credential portability is not supported yet'),
+    sandboxSetup: {
+      root: '.cursor',
+      markdown: ['skills', 'agents', 'commands', 'rules'],
+      settings: {
+        'cli-config.json': { keys: ['model', 'editor', 'vimMode'] },
+        'mcp.json': { mcp: 'mcpServers' },
+      },
+    },
     sandboxLogin: {
       way: 'sign-in',
       why: 'Cursor documents neither its login file nor what a refresh does to the old token, so no copy can be shown to be safe.',

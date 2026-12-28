@@ -819,6 +819,7 @@ describe('open HarnessId vs closed BuiltinHarnessKind (POD-303)', () => {
         loginCommand: unsupported('fictional harness'),
         loginIdentity: unsupported('fictional harness'),
         portableCredential: unsupported('fictional harness'),
+        sandboxSetup: { root: '.fixture' },
         sandboxLogin: { way: 'sign-in', why: 'fictional harness' },
         // Declared empty, not omitted: "this CLI has no env that overrides its
         // login" is an answer, and the type demands one.

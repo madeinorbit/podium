@@ -328,6 +328,26 @@ export const codexManifest: AgentManifest = {
       compareFreshness: (a, b) =>
         codexCredentials.files.find((file) => file.propagatable)?.compareFreshness(a, b) ?? null,
     }),
+    sandboxSetup: {
+      root: '.codex',
+      shared: ['AGENTS.md', '.agents/skills'],
+      instructions: ['AGENTS.md', 'AGENTS.override.md'],
+      markdown: ['skills', 'prompts'],
+      plugins: ['plugins'],
+      settings: {
+        'config.toml': {
+          keys: [
+            'model',
+            'model_reasoning_effort',
+            'model_reasoning_summary',
+            'model_verbosity',
+            'personality',
+            'plan_mode_reasoning_effort',
+          ],
+          mcp: 'mcp_servers',
+        },
+      },
+    },
     sandboxLogin: {
       way: 'access-token',
       why: 'OpenAI refresh tokens work once: a second use answers refresh_token_reused and needs a new sign-in (codex-rs/login/src/auth/manager.rs). An access token carries its own end and is used without being spent.',
