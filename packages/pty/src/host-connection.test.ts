@@ -454,7 +454,8 @@ describe('input longer than one frame may carry (POD-9253)', () => {
     let held = 0
     let mostHeld = 0
     const host = await fakeHost((frames, sock) => {
-      const { payload } = frames.at(-1) as Frame
+      const { type, payload } = frames.at(-1) as Frame
+      if (type !== C_WRITE) return
       expect(payload.length + 1).toBeLessThanOrEqual(MAX_FRAME)
       const size = payload.length - 4
       got.push(payload.subarray(4))

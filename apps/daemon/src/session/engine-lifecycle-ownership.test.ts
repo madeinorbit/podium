@@ -90,6 +90,7 @@ function recordingScope(spawned: Array<{ label: string; cmd: string }>) {
     connection: {
       onData: () => () => {},
       onExit: () => () => {},
+      onClose: () => () => {},
       signal: () => {},
       write: async () => 0,
     },
