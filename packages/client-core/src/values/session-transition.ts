@@ -76,7 +76,11 @@ export function sessionTransition(
   machineOnline?: boolean,
   machineReachable?: boolean,
 ): SessionTransition | undefined {
-  if (session?.status === 'starting' && session.startWait === 'cloning') {
+  // `worktree`: it joined a task whose first start still waits for the code (POD-9344).
+  if (
+    session?.status === 'starting' &&
+    (session.startWait === 'cloning' || session.startWait === 'worktree')
+  ) {
     return session.machineName
       ? { kind: 'cloning', machine: session.machineName }
       : { kind: 'cloning' }
