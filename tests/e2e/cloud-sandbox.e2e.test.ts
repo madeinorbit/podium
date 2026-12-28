@@ -15,7 +15,9 @@ import { createServer, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 import {
   asMachineId,
+  asMutationId,
   CLOUD_PLACE,
+  CLOUD_SLEEP_SETTING,
   type IssueId,
   type MachineId,
   mintDeviceId,
@@ -542,12 +544,18 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
 
     // A provider shutdown destroys every PTY. Stop only after both agents
     // have a conversation to resume, and wait for their normal park reports.
-    const send = async (id: SessionId, body: string) =>
-      await services.messages.send(
-        live.sessions.serverWriter,
-        { kind: 'operator' },
-        { to: { kind: 'session', id }, body },
-      )
+    const send = async (id: SessionId, text: string) => {
+      // The composer's durable input. A mailbox FYI defaults to waiting for
+      // the next run and intentionally does not request one.
+      const result = await live.sessions.queueText({
+        writer: live.sessions.serverWriter,
+        sessionId: id,
+        text,
+        mutationId: asMutationId(`mut_${crypto.randomUUID()}`),
+        delivery: 'when-ready',
+      })
+      expect(result).toMatchObject({ ok: true, queued: true })
+    }
     await send(second, 'Check the tests.')
     await waitFor(
       async () =>
@@ -575,6 +583,14 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
       'the daemon sees an idle guest',
       output,
     )
+    expect(
+      await store.machineSettingState.get({
+        machineId,
+        scope: 'machine',
+        scopeId: machineId,
+        key: CLOUD_SLEEP_SETTING,
+      }),
+    ).toMatchObject({ observedRevision: 1, outcome: 'done' })
     const sleep = await services.syncWrite.submit(
       {
         mutationId: `mut_${crypto.randomUUID()}` as never,

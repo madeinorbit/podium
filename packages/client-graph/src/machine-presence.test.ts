@@ -32,17 +32,25 @@ it('a session follows its sleeping guest through a wake without an outage alert'
       },
     ])
   power('asleep')
-  source.apply([
-    {
-      kind: 'session',
-      id: 'session',
-      value: {
-        sessionId: 'session',
-        machineId: 'guest',
-        status: 'live',
-      } as never,
-    },
-  ])
+  pool.apply({
+    type: 'update',
+    rows: [
+      {
+        kind: 'session',
+        id: 'session',
+        value: {
+          sessionId: 'session',
+          machineId: 'guest',
+          status: 'live',
+          agentKind: 'claude-code',
+          cwd: '/repo',
+          title: 'Agent',
+          archived: false,
+          lastActiveAt: at,
+        },
+      },
+    ],
+  })
   live.condition('guest', {
     online: false,
     since: at,
@@ -56,6 +64,7 @@ it('a session follows its sleeping guest through a wake without an outage alert'
   power('awake')
   expect(session.cloudSleepState).toBe('waking')
   expect(headerView(pool).offlineMachines()).toEqual([])
+  pool.dispose()
 })
 
 it('keeps unknown, stale and fresh machine conditions distinct through reconnect and a new epoch', () => {
