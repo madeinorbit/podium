@@ -63,6 +63,7 @@ import { endSandboxesOf, judgeSandbox } from '../../apps/server/src/modules/clou
 import { defineCloudMachineJobs } from '../../apps/server/src/modules/cloud/jobs'
 import { CLOUD_MACHINE_JOBS } from '../../apps/server/src/modules/cloud/jobs-refs'
 import { observeCloudMachine } from '../../apps/server/src/modules/cloud/observe'
+import { SANDBOX_AWAY } from '../../apps/server/src/modules/cloud/placement'
 import { defineReturnToldJob } from '../../apps/server/src/modules/cloud/return-told'
 import { SANDBOX_RETURN_TOLD } from '../../apps/server/src/modules/cloud/return-told-refs'
 import { saveRequestOf } from '../../apps/server/src/modules/cloud/saves'
@@ -847,6 +848,17 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
     })
   })
   expect((await w.box(machineId)).powerObserved).toBe('deleted')
+  const place = async (sandbox: 'own' | 'task') => {
+    const { machineId: home, title } = await w.issue(issueId)
+    return await w.registry.services.sandboxes.place({
+      by: 'agent',
+      owner: w.alice,
+      place: { sandbox },
+      task: { id: issueId, ref: title, machineId: home ?? null, started: true },
+    })
+  }
+  await expect(place('own')).rejects.toThrow(SANDBOX_AWAY)
+  expect(await place('task')).toMatchObject({ machineId, isNew: false, own: false })
   // A new agent, or a terminal, on the task brings it back as a message does.
   const terminal = await w.add(issueId, worktree)
   expect(terminal.startWaitsOn).toContain('sandbox-return')

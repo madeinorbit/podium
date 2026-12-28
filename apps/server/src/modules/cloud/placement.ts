@@ -51,6 +51,7 @@ import type { IssueRow, SessionStore } from '../../store'
 import { cloneRefusalOf, type SourceRepo } from '../repos/ensure-on-machine'
 import { CLOUD_MACHINES_UNAVAILABLE, type CloudMachineService } from './machines'
 import { reviveSandbox } from './return'
+import { returnWaitOf } from './return-refs'
 
 /** A start in the cloud that cannot be, in the words a person reads. */
 export class SandboxPlacementRefused extends Error {
@@ -68,6 +69,8 @@ export const SANDBOX_OF_ANOTHER_MEMBER =
 export const SANDBOX_UNKNOWN = 'There is no such sandbox. Start this in a new one'
 export const SANDBOX_GOING =
   "This task's sandbox is being deleted, and its work is being saved. Start it again in a few minutes"
+export const SANDBOX_AWAY =
+  "This task's sandbox was deleted, and its work is saved. Write to an agent of the task first, which brings it back; then start this one"
 export const SANDBOX_NO_PARENT =
   'This task is not a sub-task, so there is no sandbox of a parent task to run in. Give it its own sandbox'
 export const sandboxLacksAgent = (agent: string): string =>
@@ -140,8 +143,8 @@ export class SandboxPlacement {
   }
 
   async place(ask: SandboxAsk): Promise<PreparedSandbox> {
-    await this.bringBack(ask)
     const { choice, setBy } = await this.choiceOf(ask)
+    await this.bringBack(ask, choice)
     const found = await this.find(ask, choice, setBy)
     if ('machineId' in found) {
       const warning = await this.crowded(found.machineId)
@@ -218,15 +221,17 @@ export class SandboxPlacement {
 
   /**
    * The task's sandbox was deleted, and the task goes on (POD-9333): the sandbox comes back with
-   * the saved work, and the choices below find it as one that sleeps. Its owner's start only:
-   * another member's agent gets a sandbox of its own, and leaves this one as it is.
+   * the saved work, and {@link find} sees one that sleeps. An agent with a checkout of its own
+   * takes the task's branch along, which nobody has until the task itself is back.
    */
-  private async bringBack(ask: SandboxAsk): Promise<void> {
-    const { task, owner } = ask
-    if (!task?.machineId || !task.started) return
-    const row = await this.deps.store.cloudMachines.get(task.machineId)
-    if (row?.purpose !== 'sandbox' || row.createdByUserId !== owner) return
-    if (row.powerObserved === 'deleted') await reviveSandbox(this.deps.store, task.machineId)
+  private async bringBack(ask: SandboxAsk, choice: SandboxChoice): Promise<void> {
+    const { task, owner, by } = ask
+    const { store } = this.deps
+    if (!task?.machineId || !task.started || !(await returnWaitOf(store, task.machineId))) return
+    const row = await store.cloudMachines.get(task.machineId)
+    const inIt = by === 'start' || choice === 'task' || choice === 'parent'
+    if (!inIt || row?.createdByUserId !== owner) throw new SandboxPlacementRefused(SANDBOX_AWAY)
+    if (row.powerObserved === 'deleted') await reviveSandbox(store, task.machineId)
     else if (row.powerDesired === 'deleted') throw new SandboxPlacementRefused(SANDBOX_GOING)
   }
 
