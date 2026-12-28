@@ -173,8 +173,10 @@ export function cloudSleepState(
   cloud: Pick<CloudMachineWire, 'powerDesired' | 'powerObserved'> | null | undefined,
   online: boolean | undefined,
 ): 'sleeping' | 'asleep' | 'waking' | undefined {
-  if (!cloud || online || cloud.powerDesired === 'deleted' || cloud.powerObserved === 'failed')
-    return
+  if (!cloud || online || cloud.powerObserved === 'failed') return
+  // Still somebody's machine: its work is saved, and the next use brings it back (POD-9333).
+  if (cloud.powerObserved === 'deleted') return 'asleep'
+  if (cloud.powerDesired === 'deleted') return
   if (cloud.powerDesired === 'asleep')
     return cloud.powerObserved === 'asleep' ? 'asleep' : 'sleeping'
   if (['sleeping', 'asleep', 'waking'].includes(cloud.powerObserved)) return 'waking'
