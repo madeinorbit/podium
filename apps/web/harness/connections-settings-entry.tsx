@@ -8,6 +8,7 @@
 import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capabilities'
 import { type JSX, useMemo } from 'react'
 import { createRoot } from 'react-dom/client'
+import { ThemeProvider } from '@/app/theme'
 import { Toaster } from '@/components/ui/sonner'
 import { ConnectionsSection } from '@/features/settings/sections/connections'
 import { SettingsPageSection } from '@/features/settings/settings-anchors'
@@ -24,20 +25,22 @@ const viewer = { status: 'ready' as const, sections: [], retry: () => {} }
 function Scene(): JSX.Element {
   const api = useMemo(() => fakeConnections(params.get('scene') === 'empty'), [])
   return (
-    <ServerCapabilitiesContext.Provider value={server}>
-      <SettingsFrame
-        page="connections"
-        selectedPage
-        viewer={viewer}
-        onPageChange={() => {}}
-        onClose={() => {}}
-      >
-        <SettingsPageSection id="connections">
-          <ConnectionsSection api={api} onOpenIssue={(id) => console.info('open', id)} />
-        </SettingsPageSection>
-      </SettingsFrame>
-      <Toaster />
-    </ServerCapabilitiesContext.Provider>
+    <ThemeProvider>
+      <ServerCapabilitiesContext.Provider value={server}>
+        <SettingsFrame
+          page="connections"
+          selectedPage
+          viewer={viewer}
+          onPageChange={() => {}}
+          onClose={() => {}}
+        >
+          <SettingsPageSection id="connections">
+            <ConnectionsSection api={api} onOpenIssue={(id) => console.info('open', id)} />
+          </SettingsPageSection>
+        </SettingsFrame>
+        <Toaster />
+      </ServerCapabilitiesContext.Provider>
+    </ThemeProvider>
   )
 }
 
