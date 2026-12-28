@@ -168,6 +168,12 @@ export interface AgentScreenObservation {
    * next message would be typed after it (POD-4651).
    */
   inputDraft?: string
+  /**
+   * Whether a dialog stands where the input box would be, whatever it asks: a
+   * message typed now would answer it (POD-9245). Unlike `interactionVisible`
+   * it needs no known wording. Absent = the provider does not say.
+   */
+  dialogOpen?: boolean
 }
 
 export interface AgentStateProvider {

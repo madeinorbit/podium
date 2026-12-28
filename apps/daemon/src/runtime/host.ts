@@ -67,6 +67,7 @@ export function daemonRuntimeHost(
     stageAttachment,
     trackedState: (sessionId) => ctx.observers.trackedState(sessionId),
     readInput: (sessionId) => ctx.observers.readInput(sessionId),
+    dialogOpen: (sessionId) => ctx.observers.dialogOpen(sessionId),
     foreignWrites: {
       count: (sessionId) => ctx.sessions.foreignWrites(sessionId),
       orderTrustworthy: (sessionId) => ctx.sessions.orderTrustworthy(sessionId),
