@@ -93,6 +93,12 @@ export class Sandbox {
   @lazy get count() {
     return this.tasks.length + this.agents.length
   }
+  @lazy get shared() {
+    // A task and its only agent are the ordinary, private case.
+    if (this.tasks.length === 1 && this.agents.length === 1)
+      return this.agents[0].issueId !== this.tasks[0].id
+    return this.count > 1
+  }
   agentFor(taskId: string | undefined) {
     const task = taskId && here(this.view.pool.model('issue', taskId))
     if (!task) return
@@ -129,9 +135,7 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
     (session?.desired === 'running' ? session.lifecycleFailure?.reason : undefined)
   const wait = session?.startWait
   const agent = session ? panelLabel(session.agentKind) : 'agent'
-  // Only an automatic login is a timed step. A manual one waits for the person.
-  if (online && wait === 'sign-in') return { label: `Sign in to ${agent}`, needsSignIn: true }
-  const loginOpen = wait === 'signing-in'
+  const loginOpen = wait === 'signing-in' || wait === 'sign-in'
   if (state === 'Running' && !runOpen && !startFailure && !loginOpen) return
   const capacity =
     cloud.failureCode === 'limit' ||
@@ -146,9 +150,12 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
     runOpen,
     startFailure,
     loginOpen,
-    codeOpen: runOpen && !!wait && !loginOpen,
+    codeOpen: !!wait && !loginOpen,
   })
   if (!progress.step) return
+  // Only an automatic login is timed. A manual one waits for the person.
+  if (progress.step === 'signing-in' && wait === 'sign-in')
+    return { label: `Sign in to ${agent}`, needsSignIn: true }
   const label =
     waking && progress.step === 'sandbox' ? 'Waking' : sandboxStepLabel(progress.step, agent)
   return {

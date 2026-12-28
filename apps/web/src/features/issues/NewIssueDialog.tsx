@@ -757,13 +757,13 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
         </div>
 
         {/* ── COMMIT ──────────────────────────────────────────────────────── */}
-        <div className="flex h-[56px] flex-none items-center gap-3 border-t border-hairline-soft px-4">
-          <Label className="cursor-pointer gap-2 font-normal text-[12.5px] text-muted-foreground">
+        <div className="flex min-h-[56px] flex-none flex-wrap items-center gap-2 border-t border-hairline-soft px-3 py-2 sm:gap-3 sm:px-4">
+          <Label className="mr-auto cursor-pointer gap-2 font-normal text-[12.5px] text-muted-foreground">
             <Switch checked={createMore} onCheckedChange={(c) => setCreateMore(c === true)} />
             Create more
           </Label>
           <span
-            className="ml-auto font-mono text-[10.5px] text-text-faint"
+            className="hidden font-mono text-[10.5px] text-text-faint sm:inline"
             role="img"
             aria-label={modChord('↵') === '⌘↵' ? 'Command Enter' : 'Control Enter'}
           >
@@ -776,7 +776,7 @@ const NewIssueDialogBody = observer(function NewIssueDialogBody({
             type="button"
             disabled={!canSubmit}
             pending={busy}
-            pendingLabel="Creating task…"
+            pendingLabel={isMobile ? 'Creating…' : 'Creating task…'}
             onClick={() => void submit()}
           >
             Create

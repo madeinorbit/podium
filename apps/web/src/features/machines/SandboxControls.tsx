@@ -35,19 +35,26 @@ import { machineOptionLabel } from './machine-choices'
 import { SandboxStartLine } from './SandboxStartLine'
 import { type Sandbox, startLine } from './sandbox-view'
 
-export const SandboxMark = observer(function SandboxMark({ box }: { box: Sandbox }) {
-  const count = box.count
+export const SandboxMark = observer(function SandboxMark({
+  box,
+  compact,
+}: {
+  box: Sandbox
+  compact?: boolean
+}) {
+  const shared = box.shared ? `Shared by ${box.count}` : undefined
   return (
     <span
       className={cn(
         'inline-flex min-w-0 items-center gap-1 whitespace-nowrap text-xs text-foreground/80',
+        compact && 'ml-1 align-middle',
         box.state === 'Failed' && 'text-destructive',
       )}
-      title={box.machine.name}
+      title={shared ? `${box.machine.name} · ${shared}` : box.machine.name}
     >
       <Cloud size={13} aria-hidden="true" />
       Cloud · {box.state}
-      {count > 1 && <span>· Shared by {count}</span>}
+      {shared && <span className={compact ? 'sr-only' : undefined}>· {shared}</span>}
     </span>
   )
 })

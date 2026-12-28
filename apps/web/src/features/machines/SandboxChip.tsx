@@ -44,7 +44,7 @@ export const SandboxChip = observer(function SandboxChip(props: Address) {
   const box = useSandbox(props)
   const { pool } = useContext(CloudContext)
   if (!box || !pool) return null
-  if (props.compact) return <SandboxMark box={box} />
+  if (props.compact) return <SandboxMark box={box} compact />
   const session = props.sessionId
     ? here(pool.model('session', props.sessionId))
     : box.agentFor(props.issueId)
@@ -61,7 +61,11 @@ export const TaskSandboxes = observer(function TaskSandboxes({ issueId }: { issu
   const primary = sandboxes(pool).at(task.machineId)
   const lead = primary?.agentFor(issueId)
   const pending = task.sessions.ready.filter((agent) => {
-    if (agent === lead || agent.archived || (agent.status !== 'starting' && !agent.spawnFailure))
+    if (
+      agent === lead ||
+      agent.archived ||
+      (agent.status !== 'starting' && !agent.startWait && !agent.spawnFailure)
+    )
       return false
     const box = sandboxes(pool).at(agent.machineId)
     return box?.machine.cloud && !!startLine(box.machine.cloud, box.machine.online, agent)

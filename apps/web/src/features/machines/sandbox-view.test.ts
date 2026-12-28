@@ -56,6 +56,8 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   expect(primary?.tasks.map((t) => t.id)).toEqual(['task', 'child'])
   expect(primary?.agents.map((a) => a.sessionId)).toEqual(['worker'])
   expect(own?.agents.map((a) => a.sessionId)).toEqual(['reviewer'])
+  expect(primary?.shared).toBe(true)
+  expect(own?.shared).toBe(false)
   expect(primary?.interruptedBySleep).toEqual([])
   pool.apply({
     type: 'update',
@@ -73,10 +75,22 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   try {
     pool.apply({ type: 'update', rows: [agent('reviewer', 'primary')] })
     pool.apply({ type: 'update', rows: [agent('worker', 'primary', 'exited')] })
+    pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'issue',
+          id: 'child',
+          value: { id: 'child', machineId: 'primary', archived: true } as never,
+        },
+      ],
+    })
+    expect(primary?.shared).toBe(false)
     expect(seen).toEqual([
       [3, 1],
       [4, 0],
       [3, 0],
+      [2, 0],
     ])
   } finally {
     stop()

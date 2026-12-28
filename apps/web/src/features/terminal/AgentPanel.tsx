@@ -738,7 +738,6 @@ export const AgentPanel = observer(function AgentPanel({
           <PaneGitStamp sessionId={sessionId} cwd={session?.cwd} />
           {/* Machine badge: only when > 1 machine is connected, so single-machine
             users see no change. Shows which daemon host this session runs on. */}
-          <SandboxChip sessionId={sessionId} />
           {!sandbox && machines.length > 1 && session?.machineName && (
             <Badge
               variant="secondary"
@@ -967,13 +966,14 @@ export const AgentPanel = observer(function AgentPanel({
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}
-      {sandboxProgress ? (
-        <div className="px-4">
-          <SandboxChip sessionId={sessionId} lineOnly />
+      {/* Keep place and progress together below the fixed-height toolbar.
+          A narrow split or phone has no room beside login and mode controls. */}
+      {sandbox && (showHeader || sandboxProgress) && (
+        <div className="px-4 py-1">
+          <SandboxChip sessionId={sessionId} line lineOnly={!showHeader} />
         </div>
-      ) : (
-        <SessionCommandStatusStrip sessionId={sessionId} />
       )}
+      {!sandboxProgress && <SessionCommandStatusStrip sessionId={sessionId} />}
       {!sandboxProgress && session && transition && (
         <LifecycleTransitionBar session={session} transition={transition} />
       )}
