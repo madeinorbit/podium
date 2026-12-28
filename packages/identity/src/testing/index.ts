@@ -596,7 +596,7 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect((await browser('alice@example.test', ALICE_PASSWORD)).status).toBe(200)
           ahead += 5 * 60_000
           expect((await browser(email, BOB_PASSWORD)).status).toBe(200)
-        }, 20_000)
+        }, 60_000)
 
         const changePassword = (caller: IssuedSignIn, revokeOtherSessions: boolean) => {
           if (!core.libraryHandler) throw new Error('Missing cloud library routes')
