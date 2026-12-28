@@ -247,6 +247,7 @@
     "apps/server/src/modules/issues/service/reads.statement-count.test.ts": "Bulk issue reports preserve results and constant statement/round-trip counts on both engines.",
     "apps/server/src/modules/issues/service/reconcile-truth.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
     "apps/server/src/modules/issues/service/writes.statement-count.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",
+    "apps/server/src/modules/issues/stop-before-start.test.ts": "A close and a delete that cancel a run no machine took commit with the run's end on both store engines (POD-9289).",
     "apps/server/src/modules/issues/structure-writes.test.ts": "Issue structure authorization and relay exposure exercise durable rows through the composed services on both engines.",
     "apps/server/src/modules/issues/worktree-removal-commands.test.ts": "Cleanup, post-park frees, conditional row writes, refusal records and cross-process end handling must hold on both engines (POD-8069).",
     "apps/server/src/modules/layout/feed.test.ts": "Previously in the store shard; its store behavior still runs on Postgres after an import-graph change moved it to another cache shard.",

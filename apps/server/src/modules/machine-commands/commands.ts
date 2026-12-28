@@ -19,6 +19,7 @@ import type { LedgerComposition } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { workspaceRates } from '../../workspace-rates'
+import { currentWriteProvenance, outsideWriteProvenance } from '../../write-provenance'
 import { nudgeMachine } from '../machine-nudges'
 import {
   commandFilesEnded,
@@ -194,11 +195,27 @@ export function commandEndedContext(store: SessionStore): CommandEndedContext {
 /**
  * Run every `onCommandEnded` handler of each ended row, in the current transaction, and schedule
  * the removal of the rows after their retention.
+ *
+ * AN END IS THE SERVER'S OWN WRITE, whoever caused it: its handlers commit on declared server
+ * origins, which refuse to write inside a client command. A person's command can end one in its
+ * own transaction (a close cancels a run its machine never took, POD-9289), so the end leaves
+ * that command's write provenance, and stays in its transaction. A server job's own provenance
+ * (an effect run's `causationId`) names no client command and is kept.
  */
 export async function announceEnded(
   ctx: CommandEndedContext,
   rows: readonly MachineCommandRow[],
   kinds: MachineCommandKinds = machineCommandKinds,
+): Promise<void> {
+  const end = async (): Promise<void> => await runEnds(ctx, rows, kinds)
+  if (currentWriteProvenance()?.mutationId === undefined) await end()
+  else await outsideWriteProvenance(end)
+}
+
+async function runEnds(
+  ctx: CommandEndedContext,
+  rows: readonly MachineCommandRow[],
+  kinds: MachineCommandKinds,
 ): Promise<void> {
   const { store } = ctx
   // Every end of a command passes here: the removal job is due when the earliest of these

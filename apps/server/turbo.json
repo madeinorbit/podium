@@ -2369,6 +2369,7 @@
         "src/modules/issues/service/writes.statement-count.test.ts",
         "src/modules/issues/start-effect.test.ts",
         "src/modules/issues/start-effect.ts",
+        "src/modules/issues/stop-before-start.test.ts",
         "src/modules/issues/structure-writes.test.ts",
         "src/modules/issues/subscription-record.ts",
         "src/modules/issues/sync-write.test.ts",
