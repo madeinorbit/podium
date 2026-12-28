@@ -2321,6 +2321,20 @@ type Output_cloud_agentSetup = (null) | ({
     servers: string[];
     version: number;
 });
+type Output_cloud_projectLog = (null) | ({
+    resume: undefined | {
+        failed: boolean;
+        log: string;
+        logPath?: string | undefined;
+        ran: boolean;
+    };
+    setup: {
+        failed: boolean;
+        log: string;
+        logPath?: string | undefined;
+        ran: boolean;
+    };
+});
 type Output_connect_check = ({
     detail: string;
     error: CheckError;
@@ -6970,13 +6984,6 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: (DeletePreview) | (null);
             meta: unknown;
         }>;
-        "settings": TRPC.TRPCQueryProcedure<{
-            input: (undefined) | ({
-                [k: string]: unknown;
-            } & {});
-            output: CloudSettings;
-            meta: unknown;
-        }>;
         "projectEnvironment": TRPC.TRPCQueryProcedure<{
             input: {
                 repoId: string;
@@ -6991,7 +6998,14 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             input: {
                 sessionId: string;
             };
-            output: any;
+            output: Output_cloud_projectLog;
+            meta: unknown;
+        }>;
+        "settings": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: CloudSettings;
             meta: unknown;
         }>;
     };
