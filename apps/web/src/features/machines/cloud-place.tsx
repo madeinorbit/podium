@@ -67,7 +67,9 @@ export function CloudPlaces({ children }: { children: ReactNode }) {
         const answer = await client.cloud.capabilities.query()
         if (request === current) setCapabilities(answer)
       } catch {
-        // No plan answer on an older server or during a disconnect.
+        // End the initial "Checking" state even if the server doesn't answer.
+        if (request === current)
+          setCapabilities((previous) => previous ?? { enabled: false, sizes: [] })
       }
     }
     void refresh()

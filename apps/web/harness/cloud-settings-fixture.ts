@@ -58,11 +58,17 @@ export function cloudSettingsFixture(
           type: 'git.token',
           identity: { host: 'git.example.com' },
         },
+        {
+          id: 'old',
+          label: 'Archive',
+          type: 'git.token',
+          identity: { host: 'archive.example.com' },
+        },
         { id: 'plan', label: 'ChatGPT', type: 'openai.chatgpt-plan', identity: {} },
         { id: 'key', label: 'API key', type: 'anthropic.api-key', identity: {} },
       ].map((c) => ({
         ...c,
-        status: 'ok',
+        status: c.id === 'old' ? 'attention' : 'ok',
         homes: [],
         allowedMachines: [],
         access: 'owner',
@@ -85,6 +91,28 @@ export function cloudSettingsFixture(
       },
     ],
   })
+  for (const [id, kind] of [
+    ['studio', 'pi'],
+    ['laptop', 'grok'],
+  ] as const) {
+    const source = pool.row('machine', id)
+    if (!source) continue
+    pool.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'machine',
+          id,
+          value: {
+            ...source,
+            inventory: {
+              agents: [{ kind, login: { state: 'in', identity: { fingerprint: 'personal' } } }],
+            },
+          } as never,
+        },
+      ],
+    })
+  }
   const tasks = [
     ['Export invoices', 'awake', 'medium', 'cloudkin', 2, 10],
     ['Search archived orders', 'asleep', 'small', 'boat', 75, 30],

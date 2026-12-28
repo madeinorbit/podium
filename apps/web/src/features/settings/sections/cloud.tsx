@@ -97,7 +97,7 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
   const { setSettingsTab } = useSettingsClient()
   const { openTakeover, closeTakeover } = useSettingsFrame()
   const admin = useAdminSections().sections.includes('machines')
-  const { last, remember } = useContext(CloudContext)
+  const { capabilities, last, remember } = useContext(CloudContext)
   const picker = useCloudPicker()
   const machines = useSettingsMachines()
   const status = useMemo(() => new RequestAnswer<CloudDetails>(), [])
@@ -263,7 +263,11 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
               {credentialStatus}
             </p>
           ) : !picker.enabled ? (
-            <p className="settings-prose">Cloud is unavailable in this workspace.</p>
+            <p role="status" className="settings-prose">
+              {capabilities
+                ? picker.reason || 'Cloud is unavailable in this workspace.'
+                : 'Checking cloud availability…'}
+            </p>
           ) : (
             BUNDLED_DESCRIPTORS.filter((item) => picker.supports(item.kind)).map((item) => {
               const login = sandboxLoginStatus(

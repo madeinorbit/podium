@@ -95,7 +95,10 @@ export function sandboxLoginStatus(
         accounts.set('keys', machine.online || !!accounts.get('keys'))
       continue
     }
-    for (const login of [source.login, ...(source.logins ?? [])]) {
+    for (const login of [
+      source.login,
+      ...(source.logins ?? []).filter((item) => item.homeId !== 'default'),
+    ]) {
       const account = login.identity?.fingerprint
       if (login.state !== 'in' || !account) continue
       if (selected && account !== selected.identity.fingerprint) continue
