@@ -10,6 +10,11 @@ import { createIdentityCore, type IdentityDatabase } from '@podium/identity'
 import { asUserId, newMemberId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { projectSecurityEvent } from '../admin-routes'
+// Every process that runs identity jobs has loaded this at boot (`background-worker.ts`,
+// `server.ts`), so the job runner's own lazy import of it is instant there. Loaded here for the
+// same reason: its first load takes about 5 seconds on a slow machine, and inside the suspended
+// workspace's test it would count against the wait for a job that takes about 0.1 (POD-9257).
+import '../ledger-composition'
 import { scheduleJob } from '../modules/jobs/schedule'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
