@@ -18,6 +18,7 @@ import {
 import { CloudChoices } from '@/features/machines/CloudChoices'
 import type { CloudPicker } from '@/features/machines/cloud-place'
 import { type SandboxActions, SandboxControls } from '@/features/machines/SandboxControls'
+import { type SubtaskPlace, SubtaskSandboxField } from '@/features/machines/SubtaskSandboxField'
 import { sandboxes } from '@/features/machines/sandbox-view'
 import '@/index.css'
 import '@/styles.css'
@@ -35,7 +36,7 @@ const cases: [string, CloudMachinePowerObserved, boolean, string?][] = [
   ['Starting sandbox', 'provisioning', false],
   ['Connecting', 'awake', false],
   ['Getting the code', 'awake', true, 'cloning'],
-  ['Signing in', 'awake', true, 'login'],
+  ['Signing in', 'awake', true, 'signing-in'],
   ['Starting an agent', 'awake', true],
   ['Sleeping', 'asleep', false],
   ['Waking', 'waking', false],
@@ -173,6 +174,7 @@ function Picker({
   )
 }
 function Fixture() {
+  const [shared, change] = useState<SubtaskPlace>('parent')
   return (
     <main className="mx-auto max-w-3xl p-4 text-foreground sm:p-8">
       <h1 className="mb-3 text-lg font-semibold">Export invoices</h1>
@@ -181,6 +183,7 @@ function Fixture() {
         <Picker name="Add agent" adding />
         <Picker name="Sub-task" parentId="parent" />
         <Picker name="Plan" disabled />
+        <SubtaskSandboxField value={shared} onSelect={change} />
       </div>
       <section className="divide-y divide-border rounded-lg border border-border bg-card px-3">
         {rows.map(({ label, box, session }) => (

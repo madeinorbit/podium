@@ -25,6 +25,7 @@ import {
 import { SessionCredentialChip } from '@/features/credentials/session/SessionCredentialChip'
 import { SessionCredentialNotice } from '@/features/credentials/session/SessionCredentialNotice'
 import { SandboxChip, useSandbox } from '@/features/machines/SandboxChip'
+import { startLine } from '@/features/machines/sandbox-view'
 import { InstallCurrentHarness } from './InstallCurrentHarness'
 import { SessionLoginBar } from './SessionLoginBar'
 
@@ -160,6 +161,9 @@ export const AgentPanel = observer(function AgentPanel({
   }
   const session = usePaneSession(sessionId)
   const sandbox = useSandbox({ sessionId })
+  const sandboxProgress =
+    sandbox?.machine.cloud &&
+    startLine(sandbox.machine.cloud, sandbox.machine.online, session ?? undefined)
   const machines = usePaneMachines()
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.
@@ -990,14 +994,14 @@ export const AgentPanel = observer(function AgentPanel({
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}
-      {sandbox ? (
+      {sandboxProgress ? (
         <div className="px-4">
           <SandboxChip sessionId={sessionId} lineOnly />
         </div>
       ) : (
         <SessionCommandStatusStrip sessionId={sessionId} />
       )}
-      {!sandbox && session && transition && (
+      {!sandboxProgress && session && transition && (
         <LifecycleTransitionBar session={session} transition={transition} />
       )}
       {handover && <HandoverPane view={handover} background={termBg} />}

@@ -120,9 +120,12 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
   const startFailure =
     session?.spawnFailure ??
     (session?.desired === 'running' ? session.lifecycleFailure?.reason : undefined)
-  if (state === 'Running' && !runOpen && !startFailure) return
   const wait: string | undefined = session?.startWait
-  const loginOpen = wait === 'login'
+  // A missing login needs the session's interactive sign-in bar. Only the
+  // automatic copy is a step, on both first starts and wakes.
+  if (online && wait === 'sign-in') return
+  const loginOpen = wait === 'signing-in'
+  if (state === 'Running' && !runOpen && !startFailure && !loginOpen) return
   const progress = sandboxStartProgress({
     cloud,
     online,

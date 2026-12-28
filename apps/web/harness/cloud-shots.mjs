@@ -77,6 +77,10 @@ try {
         await shot(file)
         await dismissOverlay()
       }
+      await button('Sub-tasks run in').click()
+      await item('Their own sandboxes').waitFor()
+      await shot('subtask-setting')
+      await dismissOverlay()
       const menu = async (row) =>
         page
           .locator('[data-state="' + row + '"]')
