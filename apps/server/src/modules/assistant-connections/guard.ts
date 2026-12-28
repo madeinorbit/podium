@@ -29,7 +29,7 @@
  * what an assistant reads goes to its vendor.
  */
 
-import { asMachineId } from '@podium/model'
+import { asMachineId, isIssueClosed } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { authorize, checkIssueAccess, type IssueAction } from '../../issue-authz'
@@ -47,8 +47,16 @@ export const CONNECTION_READS: ReadonlySet<string> = new Set([
   'epicStatus',
 ])
 
-/** Writes on one task of the subtree. `create` is decided on its own. */
-export const CONNECTION_WRITES: ReadonlySet<string> = new Set(['start', 'stop', 'close'])
+/**
+ * Writes on one task of the subtree. `create` is decided on its own. `addComment`: why a task was
+ * stopped, for the person (`stop_task`); it appends, signed as the connection's.
+ */
+export const CONNECTION_WRITES: ReadonlySet<string> = new Set([
+  'start',
+  'stop',
+  'close',
+  'addComment',
+])
 
 /** What the guard reads of a command's definition. */
 export interface ConnectionGuardedDef {
@@ -112,6 +120,11 @@ export async function guardConnectionCommand(
   }
   await requireMember(principal, access, name, def.action, targetId)
   const row = await access.getMeta(targetId)
+  // Starting a closed issue reopens it, which is the person's to do. A start's run asks here
+  // again, so one that waited for its machine cannot bring back a task stopped meanwhile.
+  if (name === 'start' && row && isIssueClosed(row)) {
+    throw refuse('this task is closed; the person can reopen it in Podium')
+  }
   if (principal.repos !== null && !(row?.repoId && principal.repos.includes(row.repoId))) {
     throw notAllowedRepo(row?.repoPath)
   }
