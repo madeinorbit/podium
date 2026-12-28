@@ -1414,6 +1414,9 @@ type UpdateStartability = {
 interface AssistantConnectionView {
     readonly id: AssistantConnectionId;
     readonly clientId: string;
+    /** What to call it: its person's name for it, else the registered one. */
+    readonly name: string;
+    /** The name the client registered with, shown beside a name of the person's own. */
     readonly clientName: string;
     readonly repos: readonly RepoId[] | null;
     readonly agentProfileId: string | null;
@@ -1442,6 +1445,7 @@ type Input_assistantConnections_update = {
     agentProfile?: null | string | undefined;
     allTasks?: boolean | undefined;
     id: string;
+    name?: null | string | undefined;
     paused?: boolean | undefined;
     repos?: null | string[] | undefined;
 };

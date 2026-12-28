@@ -40,7 +40,10 @@ export interface AssistantConnectionRecord {
   readonly memberId: UserId
   /** The OAuth client's id, as the authorization server names it. */
   readonly clientId: string
+  /** The name the client registered with. What to show is {@link connectionName}. */
   readonly clientName: string
+  /** What its member calls it; `null`: they gave no name of their own. */
+  readonly nickname: string | null
   /** The repositories it may use, by id; `null`: every repository of the workspace. */
   readonly repos: readonly RepoId[] | null
   /** The profile its tasks start with; `null`: the member's default. */
@@ -58,6 +61,11 @@ export interface AssistantConnectionRecord {
    */
   readonly legacyHome: IssueId | null
 }
+
+/** What a connection's assistant is called, everywhere it is named: its member's own name first. */
+export const connectionName = (
+  row: Pick<AssistantConnectionRecord, 'clientName' | 'nickname'>,
+): string => row.nickname ?? row.clientName
 
 const connectionById = prepared((db, t) =>
   db
@@ -134,10 +142,14 @@ const retireConnectionHome = prepared((db, t) =>
     .prepare(),
 )
 
-/** The clients' names of these connections, ended ones included. */
+/** The names of these connections, ended ones included. */
 const connectionNames = preparedFamily((db, t, size: number) =>
   db
-    .select({ id: t.assistantConnections.id, clientName: t.assistantConnections.clientName })
+    .select({
+      id: t.assistantConnections.id,
+      clientName: t.assistantConnections.clientName,
+      nickname: t.assistantConnections.nickname,
+    })
     .from(t.assistantConnections)
     .where(inWorkspace(t.assistantConnections, inListOf(t.assistantConnections.id, size)))
     .prepare(),
@@ -152,6 +164,7 @@ const insertConnection = prepared((db, t) =>
       memberId: P('memberId'),
       clientId: P('clientId'),
       clientName: P('clientName'),
+      nickname: P('nickname'),
       homeIssueId: P('homeIssueId'),
       reposJson: P('reposJson'),
       agentProfileId: P('agentProfileId'),
@@ -169,6 +182,7 @@ const setConnectionPolicy = prepared((db, t) =>
   db
     .update(t.assistantConnections)
     .set({
+      nickname: P('nickname'),
       reposJson: P('reposJson'),
       agentProfileId: P('agentProfileId'),
       allTasks: P('allTasks'),
@@ -242,6 +256,7 @@ function toRecord(row: typeof assistantConnections.$inferSelect): AssistantConne
     memberId: row.memberId,
     clientId: row.clientId,
     clientName: row.clientName,
+    nickname: row.nickname,
     repos: decodeRepos(row.reposJson),
     agentProfileId: row.agentProfileId,
     createdAt: row.createdAt,
@@ -298,7 +313,7 @@ export class AssistantConnectionsRepository {
     if (ids.length === 0) return new Map()
     const size = inListSize(ids.length)
     const rows = await connectionNames(this.db, size).all(inListValues(ids, size))
-    return new Map(rows.map((row) => [row.id, row.clientName]))
+    return new Map(rows.map((row) => [row.id, connectionName(row)]))
   }
 
   async insert(record: AssistantConnectionRecord): Promise<void> {
@@ -314,6 +329,7 @@ export class AssistantConnectionsRepository {
   async setPolicy(input: {
     readonly id: AssistantConnectionId
     readonly memberId: UserId
+    readonly nickname: string | null
     readonly repos: readonly RepoId[] | null
     readonly agentProfileId: string | null
     readonly allTasks: boolean

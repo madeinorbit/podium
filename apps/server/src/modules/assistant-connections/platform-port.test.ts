@@ -187,6 +187,23 @@ describe('the platform port', () => {
     ])
   })
 
+  it('carries the name the person gave it on the consent page', async () => {
+    const h = await harness()
+    const client = {
+      workspaceId: A,
+      accountId: 'acct_a',
+      clientId: 'client-n',
+      clientName: 'Cursor',
+    }
+    const made = await h.port.connect({ ...client, name: 'Grok bot' })
+    if (!made.ok) throw new Error(made.reason)
+    expect(await h.port.connect(client)).toEqual(made)
+    expect(await h.a.services.assistantConnections.get(made.connectionId)).toMatchObject({
+      clientName: 'Cursor',
+      nickname: 'Grok bot',
+    })
+  })
+
   it('takes the account, never the member id, and makes nobody a member', async () => {
     const h = await harness()
     const before = (await h.a.data.store.users.listIncludingDisabled()).length

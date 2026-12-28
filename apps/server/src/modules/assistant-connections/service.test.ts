@@ -181,6 +181,36 @@ describe('connecting', () => {
     const unnamed = await h.connect(h.admin, { clientId: 'client-unnamed', clientName: '  ' })
     expect(unnamed.clientName).toBe('client-unnamed')
   })
+
+  it('its person’s name for it is what it is called; the registered one stays', async () => {
+    const h = await harness()
+    const { id } = await h.connect(h.admin, {
+      ...CHATGPT,
+      clientName: 'Cursor',
+      name: ' Grok\nbot ',
+    })
+    const named = async () => (await h.connections.namesOf([id])).get(id)
+    expect(await named()).toBe('Grok bot')
+    expect(await h.connections.get(id)).toMatchObject({
+      clientName: 'Cursor',
+      nickname: 'Grok bot',
+    })
+    // Signing in again keeps it, unless the consent page gave another.
+    await h.connect()
+    expect(await named()).toBe('Grok bot')
+    await h.connect(h.admin, { ...CHATGPT, name: 'Phone bot' })
+    expect(await named()).toBe('Phone bot')
+    await h.connections.updatePolicy(h.admin, id, { paused: true })
+    expect(await h.connections.resolvePrincipal(id)).toMatchObject({
+      message: expect.stringMatching(/^Phone bot is paused/),
+    })
+    // Blank, or the registered name typed again, is no name of its own.
+    for (const name of ['  ', 'Cursor', null]) {
+      await h.connections.updatePolicy(h.admin, id, { name: 'Phone bot' })
+      expect((await h.connections.updatePolicy(h.admin, id, { name })).nickname).toBeNull()
+      expect(await named()).toBe('Cursor')
+    }
+  })
 })
 
 describe('who may act now', () => {

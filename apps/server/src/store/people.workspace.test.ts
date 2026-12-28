@@ -431,6 +431,7 @@ describe('reads answer only their own workspace', () => {
     const policy = {
       id: SHARED.connection,
       memberId: user(),
+      nickname: 'Robin’s bot',
       repos: [],
       agentProfileId: 'p',
       allTasks: true,
@@ -440,7 +441,13 @@ describe('reads answer only their own workspace', () => {
     await a.assistantConnections.noteUse(SHARED.connection, LATER, AT)
     expect(await a.assistantConnections.end(SHARED.connection, LATER)).toBe(true)
     expect(await a.assistantConnections.end(SHARED.connection, AT)).toBe(false)
+    // A name of its member's own is what it is called, also once it ended.
+    expect(await a.assistantConnections.namesAmong([SHARED.connection])).toEqual(
+      new Map([[SHARED.connection, 'Robin’s bot']]),
+    )
     expect(await a.assistantConnections.get(SHARED.connection)).toMatchObject({
+      clientName: 'a assistant',
+      nickname: 'Robin’s bot',
       repos: [],
       agentProfileId: 'p',
       allTasks: true,
@@ -461,6 +468,7 @@ describe('reads answer only their own workspace', () => {
       memberId: user(),
       clientId: SHARED.client,
       clientName: 'a assistant again',
+      nickname: null,
       repos: null,
       agentProfileId: null,
       createdAt: LATER,

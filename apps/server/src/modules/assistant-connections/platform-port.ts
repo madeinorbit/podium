@@ -27,7 +27,13 @@ export interface PluginAssistantConnections {
     readonly workspaceId: WorkspaceId
     readonly accountId: string
     readonly clientId: string
+    /** The name the client registered with. */
     readonly clientName: string
+    /**
+     * What the person called it on the consent page, only when they changed the prefilled name
+     * (POD-9320). Absent, a connection that is live already keeps the name it has.
+     */
+    readonly name?: string
     /**
      * True only when the consent page said that the assistant sees and steers the person's tasks
      * in the workspace. Absent, it reaches only the tasks it starts.
@@ -145,7 +151,7 @@ export function pluginAssistantConnections(
     }
   }
   return {
-    connect: async ({ workspaceId, accountId, clientId, clientName, allTasks }) => {
+    connect: async ({ workspaceId, accountId, clientId, clientName, name, allTasks }) => {
       try {
         return await within(workspaceId, async (workspace): Promise<PluginConnectOutcome> => {
           let member = await memberOfAccount(workspace, accountId)
@@ -164,6 +170,7 @@ export function pluginAssistantConnections(
           const outcome = await workspace.services.assistantConnections.connect(member, {
             clientId,
             clientName,
+            ...(name === undefined ? {} : { name }),
             allTasks: allTasks === true,
           })
           return outcome.ok ? { ok: true, connectionId: outcome.connection.id } : outcome

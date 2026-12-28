@@ -3432,6 +3432,8 @@ export const assistantConnections = sqliteTable(
     pausedAt: text('paused_at'),
     /** When its home issue stopped mattering; NULL with a `home_issue_id`: not lifted yet. */
     homeRetiredAt: text('home_retired_at'),
+    /** What its member calls it; NULL: the name the client registered (`client_name`). */
+    nickname: text(),
     ...workspaceColumn(),
   },
   (table) => [

@@ -54,6 +54,7 @@ import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, clientRefusalCode, type RefusalCode } from '../../client-refusal'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName } from '../assistant-connections/repo-names'
+import { connectionName } from '../assistant-connections/service'
 import { unsupportedAnswerReason } from '../interactions/service'
 import { oneLine } from './text'
 import type { AssistantTool, AssistantToolContext } from './tools'
@@ -1138,7 +1139,7 @@ const stopTask: AssistantTool = {
       if (reason) {
         await command(ctx, 'addComment', {
           id: report.id,
-          body: `Stopped by ${ctx.connection.clientName}: ${reason}`,
+          body: `Stopped by ${connectionName(ctx.connection)}: ${reason}`,
           // Two calls that both found the task open write one comment.
           mutationId: `assistant:${ctx.connection.id}:stop:${digestOf(report.id, report.revision ?? 0, reason).slice(0, 40)}`,
         })

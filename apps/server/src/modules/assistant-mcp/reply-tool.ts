@@ -28,6 +28,7 @@
 import { createHash } from 'node:crypto'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import { asIssueId, isIssueClosed } from '@podium/model'
+import { connectionName } from '../assistant-connections/service'
 import { type AnswerOutcome, assistantSteering } from './steering'
 import {
   askRefusalOf,
@@ -70,8 +71,8 @@ export function composeOfferPrompt(prompt: string, input: string): string {
 }
 
 /** The person's words as the agent and Podium show them, with the assistant they came through. */
-export function labelledText(text: string, clientName: string): string {
-  return `${text.trim()}\n\n(via ${clientName})`
+export function labelledText(text: string, assistant: string): string {
+  return `${text.trim()}\n\n(via ${assistant})`
 }
 
 type ParsedAsk =
@@ -352,7 +353,7 @@ async function sendText(
   const sent = await steeringOf(ctx).sendAsPerson({
     task: asIssueId(report.id),
     to: { kind: 'issue', issueId: asIssueId(report.id) },
-    body: labelledText(text, ctx.connection.clientName),
+    body: labelledText(text, connectionName(ctx.connection)),
     ...(messageId ? { messageId } : {}),
   })
   if (sent.disposition === 'dead_letter') {
