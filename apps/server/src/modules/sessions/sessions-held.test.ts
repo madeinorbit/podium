@@ -103,12 +103,14 @@ async function answer(
   requestId: string | undefined,
   sessions: HeldSessionEntry[],
   otherDurableLabels: string[] = [],
+  endsWaiting?: SessionId[],
 ): Promise<void> {
   const message: MachineSessionsHeldMessage = {
     type: 'machineSessionsHeld',
     requestId: requestId!,
     sessions,
     otherDurableLabels,
+    ...(endsWaiting ? { endsWaiting } : {}),
   }
   await f.reg.gateway.routeDaemonFrame(f.machine, message as never)
 }
@@ -398,6 +400,79 @@ describe('an end after the daemon restarted', () => {
     await ends({ kind: 'recovery-failed', reason: 'session not found' }, 2)
     expect(await status()).toBe('exited')
     expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it('after a restart the daemon refused, the old process’s end ends the row at once (POD-9264)', async () => {
+    const { f, sessionId, sent, status, ends } = await pickedUp('claude-code')
+    const generation = async () =>
+      (await f.store.observationCheckpoints.get(sessionId))?.observationGeneration
+    const restart = async () => {
+      await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId, replace: true })
+      const { epoch, id } = await nextRunCommand(sent, sessionId)
+      await reportToServer(f.reg, f.machine, 'machineCommandStarted', { epoch, id } as never)
+      expect(await status()).toBe('starting')
+      return { epoch, id }
+    }
+    const refused = await restart()
+    // The start it was asked for would have run under the next generation.
+    expect(await generation()).toBe(3)
+    await reportToServer(f.reg, f.machine, 'machineCommandResult', {
+      ...refused,
+      state: 'failed',
+      reason: 'in-turn',
+      result: { step: 'stop', oldStopped: false },
+    } as never)
+    await vi.waitFor(async () => expect(await status()).toBe('live'))
+    expect(await generation()).toBe(2)
+    await ends(EXITED, 1)
+    expect(await status()).toBe('live')
+    await ends(EXITED, 2)
+    expect(await status()).toBe('exited')
+    expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it('a restart that stopped the old process keeps its generation: a later end of the old one is stale', async () => {
+    const { f, sessionId, sent, status, ends } = await pickedUp('claude-code')
+    await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId, replace: true })
+    const { epoch, id } = await nextRunCommand(sent, sessionId)
+    await reportToServer(f.reg, f.machine, 'machineCommandStarted', { epoch, id } as never)
+    await ends(EXITED, 2)
+    expect(await status()).toBe('starting')
+    await reportToServer(f.reg, f.machine, 'machineCommandResult', {
+      epoch,
+      id,
+      state: 'failed',
+      reason: 'the old process did not confirm its end',
+      result: { step: 'stop', oldStopped: true },
+    } as never)
+    await vi.waitFor(async () => expect(await status()).toBe('hibernated'))
+    expect((await f.store.observationCheckpoints.get(sessionId))?.observationGeneration).toBe(3)
+  })
+
+  it.each([
+    'the list first',
+    'the end first',
+  ] as const)('an end stored while the link was down keeps its exit code and its flag: %s (POD-9264)', async (order) => {
+    const { f, sessionId, status, ends } = await pickedUp('claude-code')
+    f.reg.gateway.detachDaemon(f.machine)
+    const { requestId } = await connect(f, { runSessionRuns: false })
+    const steps = [
+      // The daemon no longer holds it, and says that its end is on the way.
+      () => answer(f, requestId, [], [], [sessionId]),
+      () => ends({ kind: 'exited', code: 7, turnHadEnded: true }, 2),
+    ]
+    if (order === 'the end first') steps.reverse()
+    for (const step of steps) await step()
+    expect(await status()).toBe('exited')
+    const row = await f.store.sessions.getSession(sessionId)
+    expect(row).toMatchObject({ exitCode: 7 })
+    expect(row?.spawnFailure ?? null).toBeNull()
+    const events = (await f.store.events.listEventsSince(0, { kinds: ['session.exited'] })).filter(
+      (event) => event.subject === sessionId,
+    )
+    expect(events.map((event) => event.payload)).toEqual([
+      { code: 7, terminalFenceReported: true },
+    ])
   })
 
   it.each([

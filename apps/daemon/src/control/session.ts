@@ -50,7 +50,7 @@ import {
   durableProcessFor,
   WriterLeaseRefusedError,
 } from '@podium/process/durable'
-import type { AgentPicture, TerminalScreen } from '@podium/process/screen'
+import type { AgentPicture } from '@podium/process/screen'
 import { type ControlMessage, handoffTransitionId } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { measureTask } from '@podium/runtime/task-attribution'
@@ -509,55 +509,6 @@ export function sendBind(ctx: DaemonContext, facts: BindFacts): void {
 }
 
 /**
- * THE LAST SCREEN OF A SESSION THAT ENDS UNWATCHED (POD-7760). The server
- * keeps no picture of a session nobody watches, so a program that ends then
- * would leave no last screen to show. The daemon's screen model has seen every
- * byte: when the terminal goes away it is taken out of the session (instead of
- * dropped) for a session whose terminal has a screen host and whose output
- * carries pictures, and read by {@link sendEndPicture} once the end is real.
- * Undefined when a device watches (the server holds the screen already) or the
- * host keeps none.
- */
-function takeEndScreen(
-  ctx: DaemonContext,
-  sessionId: SessionId,
-  keepsScreen: boolean,
-): TerminalScreen | undefined {
-  if (!keepsScreen || !picturesAccepted(ctx)) return undefined
-  if (ctx.outputScheduler.isWatched(sessionId)) return undefined
-  const screen = ctx.sessions.get(sessionId)?.takeScreen()
-  if (screen?.alive && screen.modelSize) return screen
-  screen?.dispose()
-  return undefined
-}
-
-/**
- * Send the ended program's last screen, from the screen {@link takeEndScreen}
- * took, as the one `end` picture, then dispose it. Awaits the model's parse:
- * the last bytes the program printed must be in the picture.
- */
-async function sendEndPicture(
-  ctx: DaemonContext,
-  sessionId: SessionId,
-  screen: TerminalScreen,
-): Promise<void> {
-  try {
-    await screen.flush()
-    const size = screen.modelSize
-    if (!screen.alive || !size) return
-    ctx.outputScheduler.sendEndPicture(sessionId, {
-      cols: size.cols,
-      rows: size.rows,
-      bytes: screen.snapshotFirstFrame(),
-    })
-  } catch (err) {
-    log.warn('the last screen of an ended session could not be read', { err, sessionId })
-  } finally {
-    screen.dispose()
-  }
-}
-
-/**
  * ONE FRAME OF A CLIENT TERMINAL'S OUTPUT — the client-terminal host's `frames`
  * port. Headed output feeds the session's headless model and 1049 mode, as
  * bridge output does (P1b, POD-3918), and is the session's activity (POD-7679);
@@ -676,8 +627,6 @@ export function wireBridge(
         // slot only if it is still this one: a Terminal that lost the slot
         // must not clear its successor (the epoch on the session says the same).
         owned.dropTerminal(terminal)
-        // Taken before the screen goes; read only if the end is real (below).
-        const endScreen = takeEndScreen(ctx, sessionId, session.keepsScreen?.() === true)
         forgetSessionScreen(ctx, sessionId)
         // The end of the terminal ends a running command, and busy with it (POD-7679).
         ctx.activity?.terminalEnded(sessionId)
@@ -695,10 +644,7 @@ export function wireBridge(
         // Only a vanished master is a real exit.
         const label = durableLabel
         void (async () => {
-          if (await durableProcessFor(ctx)?.has(label)) {
-            endScreen?.dispose()
-            return
-          }
+          if (await durableProcessFor(ctx)?.has(label)) return
           // The agent has truly exited (master is gone). Uploads are one-shot prompt
           // inputs that were already consumed before the agent finished processing
           // them, so it's safe to remove the per-session upload dir on any real exit
@@ -707,8 +653,6 @@ export function wireBridge(
           // on a missing dir). The hourly TTL sweep remains a backstop for edge cases.
           removeSessionUploads(sessionId, ctx.portableStateFence)
           removeSessionInstructions(ctx, sessionId)
-          // The ended program's last screen goes right before its end (POD-7760).
-          if (endScreen) await sendEndPicture(ctx, sessionId, endScreen)
           ctx.send({ type: 'agentExit', sessionId, code })
         })()
       },

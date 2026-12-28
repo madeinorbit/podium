@@ -279,10 +279,14 @@ export function wireDaemonSocket(
           DEPLOYMENT,
           decoded.payload.byteLength,
         )
+        const { reason } = decoded.metadata
+        // LEGACY(remove-after: 2027-03): the last screen of an unwatched end, from a daemon
+        // before POD-9264. Nothing shows it; removing this drops only the quiet ignoring.
+        if (reason === 'end') return
         registry.gateway.routeDaemonOutput(principal, {
           type: 'ptyPicture',
           sessionId: decoded.metadata.sessionId,
-          reason: decoded.metadata.reason,
+          reason,
           cols: decoded.metadata.cols,
           rows: decoded.metadata.rows,
           bytes: decoded.payload,

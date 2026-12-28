@@ -44,8 +44,7 @@ interface OutputFanout {
 
 /** A picture from the daemon, as the output path carries it (POD-4912). */
 export interface TerminalPicture {
-  /** `end`: the last screen of a program that ended while nobody watched it (POD-7760). */
-  reason: 'reset' | 'cut' | 'end'
+  reason: 'reset' | 'cut'
   cols: number
   rows: number
   bytes: Uint8Array
@@ -718,12 +717,11 @@ export class SessionTerminal {
    *
    * It closes the open ask (POD-7760). One that reaches a session nobody
    * watches is not kept: the daemon sends no output after it, so it would go
-   * stale. The exception is the `end` picture: the last screen of a program
-   * that ended unwatched, kept as the ended program's screen.
+   * stale.
    */
   acceptPicture(picture: TerminalPicture): void {
     this.askOpen = false
-    if (picture.reason !== 'end' && this.clients.size === 0 && !this.exited) return
+    if (this.clients.size === 0 && !this.exited) return
     const seq = this.nextSeq++
     this.pictureCache.putPicture(seq, picture.cols, picture.rows, picture.bytes)
     log.debug('picture', {

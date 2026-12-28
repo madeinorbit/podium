@@ -266,6 +266,30 @@ const raiseLeaseGeneration = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * GIVE BACK A GENERATION NOTHING EVER RAN UNDER (POD-9264): the one a restart took for a start its
+ * machine then refused, with the old process untouched. Only while the lease still stands at it.
+ */
+const returnLeaseGeneration = prepared((db, t) =>
+  db
+    .update(t.sessionObservationCheckpoints)
+    .set({
+      observationGeneration: sql`${t.sessionObservationCheckpoints.observationGeneration} - 1`,
+      updatedAt: P('updatedAt'),
+    })
+    .where(
+      inWorkspace(
+        t.sessionObservationCheckpoints,
+        ckSessionIs(t),
+        eq(
+          t.sessionObservationCheckpoints.observationGeneration,
+          param(t.sessionObservationCheckpoints.observationGeneration, 'observationGeneration'),
+        ),
+      ),
+    )
+    .prepare(),
+)
+
 const rebindLease = prepared((db, t) =>
   captureWrite(
     db
@@ -621,6 +645,19 @@ export class ObservationCheckpointsRepository {
         })
       }
       return lower
+    })
+  }
+
+  /**
+   * The start that took `observationGeneration` never happened and the process before it runs on:
+   * the lease goes back to that process's generation, so its events and its end are not stale.
+   * A lease that moved on meanwhile is left as it is.
+   */
+  async returnGeneration(sessionId: SessionId, observationGeneration: number): Promise<void> {
+    await returnLeaseGeneration(this.db).run({
+      sessionId,
+      observationGeneration,
+      updatedAt: new Date().toISOString(),
     })
   }
 

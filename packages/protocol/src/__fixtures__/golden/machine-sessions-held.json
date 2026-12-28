@@ -142,12 +142,13 @@
             "needsAccess": true
           }
         ],
-        "otherDurableLabels": ["otherDurableLabels[0]"]
+        "otherDurableLabels": ["otherDurableLabels[0]"],
+        "endsWaiting": ["endsWaiting[0]"]
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"machineSessionsHeld\",\"requestId\":\"requestId\",\"sessions\":[{\"sessionId\":\"sessions[0].sessionId\",\"durableLabel\":\"sessions[0].durableLabel\",\"state\":\"starting\",\"reason\":\"sessions[0].reason\",\"bind\":{\"cmd\":\"sessions[0].bind.cmd\",\"cwd\":\"sessions[0].bind.cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"sessions[0].bind.driverId\",\"requestedDriverId\":\"sessions[0].bind.requestedDriverId\",\"configureFields\":[\"sessions[0].bind.configureFields[0]\"],\"attachKinds\":[\"engine\"]},\"observerGeneration\":1,\"needsAccess\":true}],\"otherDurableLabels\":[\"otherDurableLabels[0]\"]}"
+      "encoded": "{\"type\":\"machineSessionsHeld\",\"requestId\":\"requestId\",\"sessions\":[{\"sessionId\":\"sessions[0].sessionId\",\"durableLabel\":\"sessions[0].durableLabel\",\"state\":\"starting\",\"reason\":\"sessions[0].reason\",\"bind\":{\"cmd\":\"sessions[0].bind.cmd\",\"cwd\":\"sessions[0].bind.cwd\",\"agentKind\":\"claude-code\",\"geometry\":{\"cols\":1,\"rows\":1},\"pictures\":true,\"driverId\":\"sessions[0].bind.driverId\",\"requestedDriverId\":\"sessions[0].bind.requestedDriverId\",\"configureFields\":[\"sessions[0].bind.configureFields[0]\"],\"attachKinds\":[\"engine\"]},\"observerGeneration\":1,\"needsAccess\":true}],\"otherDurableLabels\":[\"otherDurableLabels[0]\"],\"endsWaiting\":[\"endsWaiting[0]\"]}"
     },
     {
       "schema": "MachineSessionsHeldRequestMessage",

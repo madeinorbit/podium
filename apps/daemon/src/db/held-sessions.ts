@@ -104,6 +104,8 @@ export interface HeldSessionStore {
    * Returns the report as stored, or `undefined` when no row was held (nothing is stored then).
    */
   end(sessionId: string, end: SessionEnd): MachineReportBody<'sessionEnded'> | undefined
+  /** The sessions whose end report the server has not confirmed yet. */
+  endsWaiting(): string[]
   /** The server stopped the session: remove its row, report nothing. */
   release(sessionId: string): void
   /** A person typed into the session (POD-7681). True when this is the first time. */
@@ -264,6 +266,11 @@ export function openHeldSessionStore(
   }
 
   return {
+    endsWaiting() {
+      return reports
+        .listOf([SESSION_ENDED])
+        .map((report) => (JSON.parse(report.body) as { sessionId: string }).sessionId)
+    },
     read(sessionId) {
       const row = select.get(sessionId) as Row | undefined
       return row ? toRecord(row) : undefined

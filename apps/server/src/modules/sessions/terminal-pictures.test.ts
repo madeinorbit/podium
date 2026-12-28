@@ -12,10 +12,9 @@ import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
  *
  * ONLY WHILE WATCHED (POD-7760). The daemon sends a session's output only while
  * a device has its terminal attached, so the cache exists only then: a picture
- * that reaches a session nobody watches is not kept (except an ended program's
- * `end` picture), and the cache goes when the last device detaches. A viewer
- * owed with nothing cached makes the server ask for a picture at once, one ask
- * open at a time, with no timer.
+ * that reaches a session nobody watches is not kept, and the cache goes when
+ * the last device detaches. A viewer owed with nothing cached makes the server
+ * ask for a picture at once, one ask open at a time, with no timer.
  */
 
 import { asSessionId, asUserId, firstAdminMemberId, type Geometry } from '@podium/model'
@@ -122,7 +121,7 @@ function terminal(geometry: Geometry = G80) {
 }
 
 const bytes = (s: string): Buffer => Buffer.from(s, 'latin1')
-const picture = (reason: 'reset' | 'cut' | 'end', text: string, g: Geometry = G80) => ({
+const picture = (reason: 'reset' | 'cut', text: string, g: Geometry = G80) => ({
   reason,
   cols: g.cols,
   rows: g.rows,
@@ -638,20 +637,7 @@ describe('only watchers: one ask, no timer, the cache only while watched (POD-77
     expect(redraws(toDaemon)).toEqual([])
   })
 
-  it('an unwatched end: the end picture is kept and served to a later device; nothing asks', () => {
-    const { t, toDaemon } = terminal()
-    t.setPictures(true)
-    // Not kept: a reset or cut of a session nobody watches.
-    t.acceptPicture(picture('cut', '<CUT>'))
-    t.acceptPicture(picture('end', '<LAST SCREEN>'))
-    t.stopOutput()
-    const later = viewer('later')
-    t.attachClient(later)
-    expect(later.text()).toBe('<LAST SCREEN>')
-    expect(redraws(toDaemon)).toEqual([])
-  })
-
-  it('an end with no last screen: the attach answer, no picture, and no ask', () => {
+  it('an unwatched end: the attach answer, no picture, and no ask', () => {
     const { t, toDaemon } = terminal()
     t.setPictures(true)
     t.stopOutput()

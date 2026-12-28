@@ -13,9 +13,9 @@ export interface OutputSchedulerDeps {
   coalesceMaxBytes?: number
 }
 
-/** A picture as the scheduler forwards it: the host's, or the last screen of an end. */
+/** A picture from the host, as the scheduler forwards it. */
 export interface ScheduledPicture {
-  reason: 'reset' | 'cut' | 'end'
+  reason: 'reset' | 'cut'
   cols: number
   rows: number
   bytes: Uint8Array
@@ -106,16 +106,6 @@ export class OutputScheduler {
   enqueuePicture(sessionId: SessionId, picture: ScheduledPicture): void {
     if (!this.isWatched(sessionId)) return
     this.send(sessionId, picture)
-  }
-
-  /**
-   * THE LAST SCREEN OF AN END (POD-7760): a session with a screen host whose
-   * program ended while nobody watched sends exactly this one picture, right
-   * before its end. It is the only picture that leaves for a session that is
-   * not watched.
-   */
-  sendEndPicture(sessionId: SessionId, picture: Omit<ScheduledPicture, 'reason'>): void {
-    this.send(sessionId, { ...picture, reason: 'end' })
   }
 
   private send(sessionId: SessionId, picture: ScheduledPicture): void {

@@ -1395,9 +1395,11 @@ export class SessionDaemonLifecycle {
         ) {
           result = { kind: 'rejected', reason: 'stale-observer-generation' }
         } else if (
+          // Only an OLDER generation is stale: a restarted daemon's events may arrive before the
+          // list that raises the lease to its generation is applied (POD-9264).
           msg.event.t === 'binding' &&
           identityLease &&
-          (identityLease.observationGeneration !== msg.event.observerGeneration ||
+          (identityLease.observationGeneration > msg.event.observerGeneration ||
             identityLease.bindingVersion !== msg.event.bindingVersion)
         ) {
           result = { kind: 'rejected', reason: 'stale-observer-generation' }
@@ -1414,7 +1416,7 @@ export class SessionDaemonLifecycle {
             const liveSession = this.sessions.get(msg.sessionId)
             if (identityLease) {
               admitted =
-                identityLease.observationGeneration === msg.event.observerGeneration &&
+                identityLease.observationGeneration <= msg.event.observerGeneration &&
                 (!identity || identity.bindingVersion === identityLease.bindingVersion)
             } else if (
               !liveSession ||

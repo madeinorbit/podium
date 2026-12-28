@@ -271,10 +271,10 @@ export class SessionMachineReconciler {
    *   that reads parked or exited over the running process is retired again.
    * - d. The daemon is starting or recovering it: nothing changes.
    * - e. The row reads starting or live and the daemon does not hold it: it ends at once as lost,
-   *   unless a start or a reattach was sent to it after the request (the daemon could not have
-   *   listed it), or its label is alive on the machine (the daemon holds no record of a process
-   *   that runs, such as one started before its database existed): that one is ordered picked
-   *   up again.
+   *   unless its end report is on its way (that report ends it, with its real exit), a start or a
+   *   reattach was sent to it after the request (the daemon could not have listed it), or its
+   *   label is alive on the machine (the daemon holds no record of a process that runs, such as
+   *   one started before its database existed): that one is ordered picked up again.
    * - f. A session this machine has no row for: logged, nothing more.
    * - g. The other labels alive on the machine: the two census repairs.
    *
@@ -310,6 +310,7 @@ export class SessionMachineReconciler {
   ): Promise<void> {
     const listed = new Map(msg.sessions.map((entry) => [entry.sessionId, entry]))
     const otherLabels = new Set(msg.otherDurableLabels)
+    const endsWaiting = new Set(msg.endsWaiting)
     const rows = await this.candidates(machineId, (s) => s.machineId === machineId)
     const byId = new Map(rows.map((row) => [row.sessionId, row]))
     const access = (await this.ports.machineAccess?.(machineId)) ?? 'allowed'
@@ -347,6 +348,8 @@ export class SessionMachineReconciler {
     }
     for (const row of rows) {
       if (listed.has(row.sessionId) || row.archived) continue
+      // Its end report is on the way, durably: it says how the session ended (POD-9264).
+      if (endsWaiting.has(row.sessionId)) continue
       if (row.status !== 'live' && row.status !== 'starting') continue
       steps.push(() => this.applyUnheld(machineId, row.sessionId, otherLabels, since))
     }

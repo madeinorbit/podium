@@ -353,18 +353,18 @@ describe('stopSession', () => {
         deliveryId: `stale-${i}`,
         event: { ...item, observerGeneration: 0 },
       })
-      // A generation jump of anything but a complete item is still refused, and restores nothing.
+      // Anything of an older generation but a complete item is refused, and restores nothing.
       await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, {
         type: 'runtimeEvent',
         sessionId,
-        deliveryId: `jump-${i}`,
+        deliveryId: `older-${i}`,
         event: {
           t: 'process',
           ev: { ev: 'exited', code: 0, signal: null, classification: 'clean' },
           at: item.at,
           provenance: 'live',
           cursor: { segmentId: 'parked-replay', components: { seq: 1 } },
-          observerGeneration: 3,
+          observerGeneration: 0,
           turnEpoch: 0,
         },
       })
@@ -390,9 +390,9 @@ describe('stopSession', () => {
     })
     expect(daemon).toContainEqual({
       type: 'runtimeEventAck',
-      deliveryId: 'jump-19',
+      deliveryId: 'older-19',
       outcome: 'rejected',
-      rejectionReason: 'observer-generation-jump',
+      rejectionReason: 'stale-observer-generation',
     })
 
     // Transcript and process evidence that really is new still commits after
