@@ -64,7 +64,7 @@ import type { WorkspaceId } from '@podium/model'
 export { bindLogContext, runOutsideLogContext }
 
 /** The kind of caller a record's work is for (POD-8545). */
-export type LogPrincipal = 'member' | 'agent' | 'daemon' | 'system' | 'operator'
+export type LogPrincipal = 'member' | 'agent' | 'assistant' | 'daemon' | 'system' | 'operator'
 
 /** What a call context adds beside the workspace. */
 export interface WorkLogFields {
@@ -100,8 +100,9 @@ export function requestIdOf(request: Request): string {
 
 /** The kind of a command principal (command-principal.ts): a `user` is a member. */
 export function principalKind(principal: {
-  readonly kind: 'user' | 'agent' | 'system'
+  readonly kind: 'user' | 'agent' | 'connection' | 'system'
 }): LogPrincipal {
+  if (principal.kind === 'connection') return 'assistant'
   return principal.kind === 'user' ? 'member' : principal.kind
 }
 

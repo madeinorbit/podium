@@ -146,8 +146,9 @@ export type AssistantConnectionHandler<In, Out> = (
 export interface AssistantConnectionCommand {
   readonly contract: AnyCommandContract
   readonly targetPermitted?: PlainTargetCheck
-  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous table; each entry's
-  // input type is pinned by its own contract through the `satisfies` below.
+  // Heterogeneous table; each entry's input type is pinned by its own contract through the
+  // `satisfies` below.
+  // biome-ignore lint/suspicious/noExplicitAny: see above
   readonly handler: AssistantConnectionHandler<any, unknown>
 }
 

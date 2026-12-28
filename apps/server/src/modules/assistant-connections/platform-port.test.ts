@@ -5,6 +5,8 @@
  */
 import { applyMembership } from '@podium/identity'
 import {
+  asMachineId,
+  asUserId,
   asWorkspaceId,
   firstAdminMemberId,
   newAssistantConnectionId,
@@ -52,7 +54,15 @@ async function workspace(store: SessionStore, account: string) {
         }),
     )
   await setMembership(1_000, 'active')
-  await store.repos.addRepo('/r', store.hostMachineId)
+  const machineId = asMachineId('machine-assistants')
+  await store.machines.upsertMachine({
+    id: machineId,
+    name: 'Machine',
+    hostname: 'machine.invalid',
+    tokenHash: 'hash-machine',
+    ownerUserId: asUserId(member),
+  })
+  await store.repos.addRepo('/r', machineId)
   await store.attachChangeLog()
   const memberships = new Map<string, string>([[member, account]])
   const catchUp = vi.fn(async () => ({ applied: 0 }))

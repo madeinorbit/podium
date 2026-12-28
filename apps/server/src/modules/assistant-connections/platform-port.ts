@@ -11,7 +11,7 @@
  */
 
 import type { AssistantConnectionId, UserId, WorkspaceId } from '@podium/model'
-import { AssistantConnectionId as ConnectionIdSchema } from '@podium/model'
+import { asUserId, AssistantConnectionId as ConnectionIdSchema } from '@podium/model'
 import type { DataComposition } from '../../workspace-composition'
 import { HostRefusal, type HostRefusalCode, type WorkspaceHost } from '../../workspace-host'
 import { type ConnectRefusalReason, REVOKED_REFUSAL, type ResolvedConnection } from './service'
@@ -74,7 +74,7 @@ export async function memberOfAccount(
   const row = await workspace.store.users.findMemberByAccount(accountId)
   if (!row || row.role === 'support') return undefined
   const account = await workspace.identity.workspace.memberships.accountOfActiveMember(row.id)
-  return account === accountId ? row.id : undefined
+  return account === accountId ? asUserId(row.id) : undefined
 }
 
 /** What a verified access token says about who is calling. */
