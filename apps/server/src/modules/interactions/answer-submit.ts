@@ -46,14 +46,7 @@ export async function answerThroughEffect(
     if (cause !== undefined) throw cause
     return { kind: 'refused', refusal: reply.refusal }
   }
-  // A repeat under the same mutation id is answered with the record the first one made.
-  const made = (reply.result as { id?: unknown } | null)?.id
-  const record = typeof made === 'string' ? made : id
-  return {
-    kind: 'settled',
-    id: record,
-    row: await effects.awaitSettled(record, SESSION_ANSWER_WAIT_MS),
-  }
+  return { kind: 'settled', id, row: await effects.awaitSettled(id, SESSION_ANSWER_WAIT_MS) }
 }
 
 /** The record's own answer (its result), or what to say when there is none. */
