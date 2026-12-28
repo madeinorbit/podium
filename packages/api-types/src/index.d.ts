@@ -1859,6 +1859,7 @@ type Input_issues_update = {
         priority?: number | undefined;
         sortKey?: string | undefined;
         stage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
+        subtaskSandbox?: "parent" | "task" | null | undefined;
         title?: string | undefined;
         type?: "decision" | "phase" | "task" | undefined;
     };
@@ -2590,6 +2591,7 @@ type Output_issues_action = {
         sortKey?: string | undefined;
         stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        subtaskSandbox?: "parent" | "task" | undefined;
         suggestedReason?: string | undefined;
         suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -2746,6 +2748,7 @@ type Output_issues_action = {
         sortKey?: string | undefined;
         stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        subtaskSandbox?: "parent" | "task" | undefined;
         suggestedReason?: string | undefined;
         suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -2755,7 +2758,7 @@ type Output_issues_action = {
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
         worktreePending?: true | undefined;
-    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
         assigneeName?: string;
         blocked: boolean;
         branch: null | string;
@@ -2931,6 +2934,7 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3087,6 +3091,7 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3096,7 +3101,7 @@ type Output_issues_addComment = _podium_model.IssueUserOverlay & Omit<{
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
     worktreePending?: true | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
     assigneeName?: string;
     blocked: boolean;
     branch: null | string;
@@ -3269,6 +3274,7 @@ type Output_issues_answerQuestion = {
         sortKey?: string | undefined;
         stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        subtaskSandbox?: "parent" | "task" | undefined;
         suggestedReason?: string | undefined;
         suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3425,6 +3431,7 @@ type Output_issues_answerQuestion = {
         sortKey?: string | undefined;
         stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        subtaskSandbox?: "parent" | "task" | undefined;
         suggestedReason?: string | undefined;
         suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3434,7 +3441,7 @@ type Output_issues_answerQuestion = {
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
         worktreePending?: true | undefined;
-    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
         assigneeName?: string;
         blocked: boolean;
         branch: null | string;
@@ -3607,6 +3614,7 @@ type Output_issues_cleanup = {
         sortKey?: string | undefined;
         stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        subtaskSandbox?: "parent" | "task" | undefined;
         suggestedReason?: string | undefined;
         suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3763,6 +3771,7 @@ type Output_issues_cleanup = {
         sortKey?: string | undefined;
         stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
         startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+        subtaskSandbox?: "parent" | "task" | undefined;
         suggestedReason?: string | undefined;
         suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
         supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3772,7 +3781,7 @@ type Output_issues_cleanup = {
         visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
         worktreePath?: string | undefined;
         worktreePending?: true | undefined;
-    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
+    }, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & {
         assigneeName?: string;
         blocked: boolean;
         branch: null | string;
@@ -3957,6 +3966,7 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -3967,7 +3977,7 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     warning: string;
     worktreePath?: string | undefined;
     worktreePending?: true | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
     agentProfileId?: string | undefined;
@@ -4114,6 +4124,7 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -4294,6 +4305,7 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -4303,7 +4315,7 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
     worktreePending?: true | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
     agentProfileId?: string | undefined;
@@ -4450,6 +4462,7 @@ type Output_issues_create = (_podium_model.IssueUserOverlay & Omit<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -4829,6 +4842,7 @@ type Output_issues_get = (null) | ({
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -4910,6 +4924,7 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     harness: string;
     machine: string;
     model: null | string;
+    warning: string;
 }> & {
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
@@ -5057,6 +5072,7 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;
@@ -5066,7 +5082,7 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     visibility: "deployment-substrate" | "owned-compute" | "per-user-state" | "personal" | "secret";
     worktreePath?: string | undefined;
     worktreePending?: true | undefined;
-}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
+}, ("acceptance" | "activityNotes" | "agentProfileId" | "asked" | "assignee" | "branch" | "brief" | "closedAt" | "closedReason" | "cloudPlace" | "coordinatorSessionId" | "deferUntil" | "deletedAt" | "dependencyNote" | "dueAt" | "duplicateOf" | "estimateMin" | "landedAt" | "landedSha" | "lastLifecycleActor" | "legacyAssignee" | "linearId" | "linearIdentifier" | "linearUrl" | "machineId" | "notesUpdatedAt" | "panel" | "parentId" | "prUrl" | "repoId" | "revision" | "sortKey" | "startedBySession" | "subtaskSandbox" | "suggestedReason" | "suggestedStage" | "supersededBy" | "worktreePath" | "worktreePending") | ("archived" | "audience" | "blockedByNotes" | "createdAt" | "createdBy" | "defaultAgent" | "defaultEffort" | "defaultModel" | "description" | "id" | "intentOrigin" | "isDraftVessel" | "labels" | "needsHuman" | "owner" | "parentBranch" | "priority" | "seq" | "stage" | "title" | "type" | "updatedAt" | "visibility")> & Omit<{
     acceptance?: string | undefined;
     activityNotes?: string | undefined;
     agentProfileId?: string | undefined;
@@ -5213,6 +5229,7 @@ type Output_issues_start = _podium_model.IssueUserOverlay & Omit<Partial<{
     sortKey?: string | undefined;
     stage: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review";
     startedBySession?: (string & z.BRAND<"SessionId">) | undefined;
+    subtaskSandbox?: "parent" | "task" | undefined;
     suggestedReason?: string | undefined;
     suggestedStage?: "backlog" | "done" | "in_progress" | "planning" | "proposed" | "review" | undefined;
     supersededBy?: (string & z.BRAND<"IssueId">) | undefined;

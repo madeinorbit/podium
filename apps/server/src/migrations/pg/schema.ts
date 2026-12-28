@@ -136,6 +136,44 @@ export const accounts = pgTable(
   ],
 )
 
+export const agentBranches = pgTable(
+  'agent_branches',
+  {
+    workspaceId: textC('workspace_id').notNull().$type<SqliteRow<'agentBranches'>['workspaceId']>(),
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'agentBranches'>['sessionId']>(),
+    issueId: textC('issue_id').notNull().$type<SqliteRow<'agentBranches'>['issueId']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'agentBranches'>['machineId']>(),
+    branch: textC('branch').notNull().$type<SqliteRow<'agentBranches'>['branch']>(),
+    repoPath: textC('repo_path').$type<SqliteRow<'agentBranches'>['repoPath']>(),
+    worktreePath: textC('worktree_path').$type<SqliteRow<'agentBranches'>['worktreePath']>(),
+    baseCommit: textC('base_commit').$type<SqliteRow<'agentBranches'>['baseCommit']>(),
+    asks: int8('asks').notNull().default(0).$type<SqliteRow<'agentBranches'>['asks']>(),
+    exportCommand: textC('export_command').$type<SqliteRow<'agentBranches'>['exportCommand']>(),
+    askAgain: boolean('ask_again')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'agentBranches'>['askAgain']>(),
+    savedTip: textC('saved_tip').$type<SqliteRow<'agentBranches'>['savedTip']>(),
+    savedCommits: int8('saved_commits').$type<SqliteRow<'agentBranches'>['savedCommits']>(),
+    savedBasis: textC('saved_basis').$type<SqliteRow<'agentBranches'>['savedBasis']>(),
+    uncommitted: int8('uncommitted').$type<SqliteRow<'agentBranches'>['uncommitted']>(),
+    importCommand: textC('import_command').$type<SqliteRow<'agentBranches'>['importCommand']>(),
+    broughtTip: textC('brought_tip').$type<SqliteRow<'agentBranches'>['broughtTip']>(),
+    broughtBranch: textC('brought_branch').$type<SqliteRow<'agentBranches'>['broughtBranch']>(),
+    broughtMachineId:
+      textC('brought_machine_id').$type<SqliteRow<'agentBranches'>['broughtMachineId']>(),
+    problem: textC('problem').$type<SqliteRow<'agentBranches'>['problem']>(),
+    toldKey: textC('told_key').$type<SqliteRow<'agentBranches'>['toldKey']>(),
+    createdAt: int8('created_at').notNull().$type<SqliteRow<'agentBranches'>['createdAt']>(),
+    updatedAt: int8('updated_at').notNull().$type<SqliteRow<'agentBranches'>['updatedAt']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'agent_branches_pk', columns: [table.workspaceId, table.sessionId] }),
+    index('idx_agent_branches_issue').on(table.workspaceId, table.issueId, table.sessionId),
+    index('idx_agent_branches_machine').on(table.workspaceId, table.machineId, table.sessionId),
+  ],
+)
+
 export const agentProfiles = pgTable(
   'agent_profiles',
   {
@@ -1653,6 +1691,7 @@ export const issues = pgTable(
       .$type<SqliteRow<'issues'>['defaultEffort']>(),
     machineId: textC('machine_id').$type<SqliteRow<'issues'>['machineId']>(),
     cloudPlaceJson: jsonText('cloud_place_json').$type<SqliteRow<'issues'>['cloudPlaceJson']>(),
+    subtaskSandbox: textC('subtask_sandbox').$type<SqliteRow<'issues'>['subtaskSandbox']>(),
     agentProfileId: textC('agent_profile_id').$type<SqliteRow<'issues'>['agentProfileId']>(),
     linearId: textC('linear_id').$type<SqliteRow<'issues'>['linearId']>(),
     linearIdentifier: textC('linear_identifier').$type<SqliteRow<'issues'>['linearIdentifier']>(),

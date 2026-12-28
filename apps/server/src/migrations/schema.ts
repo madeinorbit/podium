@@ -129,6 +129,7 @@ import type {
   MutationId,
   RepoId,
   SessionId,
+  SubtaskSandbox,
   ThreadId,
   UserId,
   WorkspaceId,
@@ -1250,6 +1251,58 @@ export const cloudMachines = sqliteTable(
     }),
     // The enrollment ask and the control plane's end report name a runtime (design 9.2).
     uniqueIndex('idx_cloud_machines_runtime_ref').on(table.workspaceId, table.runtimeRef),
+  ],
+)
+
+/**
+ * AN AGENT WITH A CHECKOUT OF ITS OWN (POD-9345; docs/design/cloud-sandboxes.md 3.1): one row per
+ * session that works on its own branch beside its task's worktree. `modules/cloud/agent-branches.ts`
+ * writes it: with the session's start, at the end of the run that made the checkout, and as the
+ * branch is saved in Podium and put into the task's repository. Server-only: no client reads it.
+ */
+export const agentBranches = sqliteTable(
+  'agent_branches',
+  {
+    ...workspaceColumn(),
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    issueId: text('issue_id').$type<IssueId>().notNull(),
+    /** The machine the checkout is on; the session's. */
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    branch: text().notNull(),
+    /** The repository and the checkout there; null until the run made it. */
+    repoPath: text('repo_path'),
+    worktreePath: text('worktree_path'),
+    /** The commit the branch was cut from. */
+    baseCommit: text('base_commit'),
+    /** How often the branch was asked for: part of the commands' ids. */
+    asks: integer().notNull().default(0),
+    /** The open `branch.export`, and whether it must be asked again when it ends. */
+    exportCommand: text('export_command'),
+    askAgain: integer('ask_again', { mode: 'boolean' }).notNull().default(false),
+    /** The save's tip and its commits since the base; its file is held (`heldFileId`). */
+    savedTip: text('saved_tip'),
+    savedCommits: integer('saved_commits'),
+    /** The commit the save's pack leans on; null: it holds the whole history. */
+    savedBasis: text('saved_basis'),
+    /** Files not committed when the branch was last read. */
+    uncommitted: integer(),
+    /** The open `branch.import` into the task's repository. */
+    importCommand: text('import_command'),
+    /** What the task's repository has: the tip, the branch's name there, the machine. */
+    broughtTip: text('brought_tip'),
+    broughtBranch: text('brought_branch'),
+    broughtMachineId: text('brought_machine_id').$type<MachineId>(),
+    /** Why the last step failed, in a person's words; null once one went well. */
+    problem: text(),
+    /** What the person and the spawning agent were told last. */
+    toldKey: text('told_key'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'agent_branches_pk' }),
+    index('idx_agent_branches_issue').on(table.workspaceId, table.issueId, table.sessionId),
+    index('idx_agent_branches_machine').on(table.workspaceId, table.machineId, table.sessionId),
   ],
 )
 
@@ -2446,6 +2499,9 @@ export const issues = sqliteTable(
      *  `machine_id`. Null: a machine
      *  of the workspace, named by `machine_id` or chosen at the start. */
     cloudPlaceJson: text('cloud_place_json'),
+    /** Where this task's sub-tasks run in the cloud: `task` (their own sandboxes) or `parent`
+     *  (this task's; POD-9345). Null: not said here. */
+    subtaskSandbox: text('subtask_sandbox').$type<SubtaskSandbox>(),
     /** Optional agent profile (POD-6107). The effective launch setup is the
      *  profile with `default_agent`/`default_model`/`default_effort`/`machine_id`
      *  applied on top, where `auto` means "not set here" — see the model's

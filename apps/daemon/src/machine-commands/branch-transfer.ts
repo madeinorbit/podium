@@ -15,6 +15,9 @@
  *   `git bundle`: a bundle needs a ref name, and `commit` may be only a commit id; making a ref
  *   would write to the source's repository. Larger than {@link BRANCH_BUNDLE_MAX_BYTES}:
  *   `too-large`, nothing written. Own limit {@link BRANCH_TRANSFER_LIMIT_MS}.
+ * - An agent's own branch (POD-9345, `body.agentBranch`): the export also counts its commits and the
+ *   files not committed, and answers `empty` for a tip the server has. Its import puts the tip on a
+ *   branch, too ({@link placeBranch}).
  * - `branch.import` (the target): `tip` already here is `succeeded` at once (a second delivery
  *   and a run after a restart change nothing). Otherwise the file is read into a temporary file
  *   and, under the repository's lock, its objects are added (`git index-pack --fix-thin`): NO ref
@@ -31,6 +34,7 @@ import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { parseGitWorktreeList } from '@podium/model'
 import {
   BRANCH_BUNDLE_FILE,
   BRANCH_BUNDLE_MAX_BYTES,
@@ -128,6 +132,66 @@ export async function listBranchTips(
     }
   }
   return have
+}
+
+/** What an agent's own branch holds: its commits after the base, and its files not committed. */
+async function agentWork(
+  body: BranchExportCommandBody,
+  tip: string,
+  git: GitRunner,
+): Promise<Pick<BranchExportCommandResult, 'commits' | 'uncommitted'>> {
+  const { base, worktreePath } = body.agentBranch ?? {}
+  const counted = await git(
+    ['rev-list', '--count', tip, ...(base ? ['--not', base] : [])],
+    body.repoPath,
+  )
+  const status = worktreePath
+    ? await git(['status', '--porcelain'], worktreePath).catch(() => undefined)
+    : undefined
+  return {
+    ...(counted.ok ? { commits: Number(counted.stdout.trim()) } : {}),
+    ...(status?.ok ? { uncommitted: status.stdout.split('\n').filter(Boolean).length } : {}),
+  }
+}
+
+/** How many names `placeBranch` tries. */
+const BRANCH_NAMES_MAX = 50
+
+/**
+ * Put `tip` on the branch `name`, under the repository's lock: made when it is missing, moved when
+ * it holds `expected` (what was put there last) or a commit `tip` follows from. A branch somebody
+ * else changed, or one checked out in a worktree, is left alone: the tip gets `<name>-2`, `-3`, ….
+ * Answers the branch's name, or `undefined` when git made none.
+ */
+export async function placeBranch(
+  repoPath: string,
+  want: { readonly name: string; readonly tip: string; readonly expected?: string | undefined },
+  git: GitRunner = runGit,
+): Promise<string | undefined> {
+  const { tip, expected } = want
+  if (!(await git(['check-ref-format', '--branch', want.name], repoPath)).ok) return undefined
+  const listed = await git(['worktree', 'list', '--porcelain', '-z'], repoPath)
+  if (!listed.ok) return undefined
+  const checkedOut = new Set(parseGitWorktreeList(listed.stdout).map(({ branch }) => branch))
+  for (let n = 1; n <= BRANCH_NAMES_MAX; n++) {
+    const name = n === 1 ? want.name : `${want.name}-${n}`
+    const ref = `refs/heads/${name}`
+    const now = await resolveCommit(repoPath, ref, git)
+    if (now === tip) return name
+    if (now !== undefined) {
+      if (checkedOut.has(name)) continue
+      const follows =
+        now === expected || (await git(['merge-base', '--is-ancestor', now, tip], repoPath)).ok
+      if (!follows) continue
+    }
+    // The old value is part of the write: an agent's own git that raced it wins.
+    const written = await git(
+      ['update-ref', '-m', 'podium: brought back', ref, tip, now ?? '0'.repeat(tip.length)],
+      repoPath,
+    )
+    if (written.ok) return name
+  }
+  return undefined
 }
 
 /** Run git with `stdin` from a file (or text) and `stdout` to a file (or kept); its result. */
@@ -231,6 +295,14 @@ export function branchTransferKinds(deps: BranchTransferDeps = {}): {
             const own = await listBranchTips(body.repoPath, [tip, ...body.candidates], git)
             return failed('no-common-base', { tips: own } satisfies BranchExportFailure)
           }
+          // An agent's own branch (POD-9345): what it is worth, whether or not it is sent.
+          const own = body.agentBranch ? await agentWork(body, tip, git) : {}
+          if (tip === body.agentBranch?.knownTip) {
+            return {
+              state: 'succeeded',
+              result: { tip, empty: true, ...own } satisfies BranchExportCommandResult,
+            }
+          }
           const counted = await git(
             ['rev-list', '--count', tip, ...(basis.length > 0 ? ['--not', ...basis] : [])],
             body.repoPath,
@@ -241,7 +313,7 @@ export function branchTransferKinds(deps: BranchTransferDeps = {}): {
           if (Number(counted.stdout.trim()) === 0) {
             return {
               state: 'succeeded',
-              result: { tip, empty: true } satisfies BranchExportCommandResult,
+              result: { tip, empty: true, ...own } satisfies BranchExportCommandResult,
             }
           }
           await mkdir(stageDir, { recursive: true, mode: 0o700 })
@@ -270,13 +342,33 @@ export function branchTransferKinds(deps: BranchTransferDeps = {}): {
           }
           return {
             state: 'succeeded',
-            result: { tip, empty: false, sizeBytes } satisfies BranchExportCommandResult,
+            result: { tip, empty: false, sizeBytes, ...own } satisfies BranchExportCommandResult,
           }
         })
       } finally {
         await rm(packPath, { force: true })
       }
     },
+  }
+
+  /** The end of an import whose objects are here: the branch it asked for, if any. */
+  const placed = async (
+    body: BranchImportCommandBody,
+    result: BranchImportCommandResult,
+  ): Promise<CommandRunOutcome> => {
+    if (!body.branch) return { state: 'succeeded', result }
+    const { name, expected } = body.branch
+    const branch = await withRepoLock(
+      body.repoPath,
+      async () => await placeBranch(body.repoPath, { name, tip: body.tip, expected }, git),
+      deps.lock,
+    )
+    return branch === undefined
+      ? failed('import-failed', { error: `no branch could be made for ${name}` })
+      : {
+          state: 'succeeded',
+          result: { ...result, branch } satisfies BranchImportCommandResult,
+        }
   }
 
   const importKind: CommandKindDefinition<BranchImportCommandBody> = {
@@ -287,12 +379,14 @@ export function branchTransferKinds(deps: BranchTransferDeps = {}): {
         try {
           if (!(await isRepository(body.repoPath, git))) return failed('missing-repository')
           if ((await knownCommits(body.repoPath, [body.tip])).length === 1) {
-            return {
-              state: 'succeeded',
-              result: { tip: body.tip, existed: true } satisfies BranchImportCommandResult,
-            }
+            return await placed(body, { tip: body.tip, existed: true })
+          }
+          const basis = body.basis ?? []
+          if ((await knownCommits(body.repoPath, basis)).length !== new Set(basis).size) {
+            return failed('missing-base')
           }
         } catch (error) {
+          if (error instanceof RepoBusyError) return failed('repo-busy')
           return failed('import-failed', { error: errorText(error) })
         }
         const scratch = await mkdtemp(join(tmpdir(), 'podium-branch-file-'))
@@ -335,10 +429,7 @@ export function branchTransferKinds(deps: BranchTransferDeps = {}): {
               error: `the pack did not hold ${body.tip}`,
             })
           }
-          return {
-            state: 'succeeded',
-            result: { tip: body.tip } satisfies BranchImportCommandResult,
-          }
+          return await placed(body, { tip: body.tip })
         } catch (error) {
           if (signal.aborted) throw error
           if (error instanceof RepoBusyError) return failed('repo-busy')

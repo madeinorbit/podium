@@ -57,6 +57,7 @@ import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
+import { AgentBranchesRepository } from './store/agent-branches'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
 import { AssistantConnectionsRepository } from './store/assistant-connections'
@@ -1648,6 +1649,8 @@ export class SessionStore {
   /** The files machine commands name (POD-8060). */
   readonly machineCommandFiles: MachineCommandFilesRepository
   readonly machineMoves: MachineMovesRepository
+  /** Agents with a branch of their own (POD-9345). */
+  readonly agentBranches: AgentBranchesRepository
   readonly machineReports: MachineReportsRepository
   /** The last-known values of live readings, outside the change log (POD-8050). */
   readonly savedReadings: SavedReadingsRepository
@@ -1893,6 +1896,7 @@ export class SessionStore {
     this.machineCommands = new MachineCommandsRepository(this.queries)
     this.machineCommandFiles = new MachineCommandFilesRepository(this.queries)
     this.machineMoves = new MachineMovesRepository(this.queries)
+    this.agentBranches = new AgentBranchesRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
     this.savedReadings = new SavedReadingsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)

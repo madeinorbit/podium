@@ -28,6 +28,12 @@ export const LOCK_RULE =
   'Leases are ADVISORY: nothing enforces them, they expire (default 2m), and they only work if BOTH sides take them. ' +
   '`acquire` REFUSES when a sibling — another session on your issue, or any session sharing your worktree — already holds or is queued: coordinate, or pass `--allow-sibling`. Re-acquiring a lock you hold renews it.'
 
+/** Which cloud sandbox a delegate gets (POD-9345; docs/design/cloud-sandboxes.md 3.1), in two
+ *  sentences: when to pack agents together, and when to keep one apart. */
+export const SANDBOX_RULE =
+  'In the cloud (`--machine cloud` on `issue create|start` and `agent spawn`) a task has one sandbox for all its agents; add `--sandbox own` for risky or heavy work, competing attempts or clashing ports, and that agent works on a branch of its own that you `git merge` when it reports back. ' +
+  'For many small sub-tasks of one epic add `--sandbox parent`, or once for all of them `podium issue update --id <epic> --subtask-sandbox parent`: each has its own worktree in one shared sandbox.'
+
 /** How an agent must delegate. Compact by design: this rides the prime, which is
  *  injected into every session, and most sessions never delegate — so this states
  *  the four things that are wrong-by-default and points at the full guide. */
@@ -39,6 +45,8 @@ export const DELEGATION_RULE =
   '(2) NAMING — `agent spawn --title "Reviewer: auth flow"` names the SESSION (`--new "title"` names an ISSUE). The isolated path has no title flag; tell that delegate to `podium session title` in the `--brief`. You cannot retitle a delegate later. ' +
   '(3) CONCURRENCY — if it may edit files another live session edits, say who owns which files or take a lease. The system does not serialize. ' +
   '(4) TEAM — who else is on the issue, which machine, and that `podium issue mail send <id>` reaches them. ' +
+  SANDBOX_RULE +
+  ' ' +
   'Guide: docs/agents/delegating.md'
 
 /** How to coordinate work on the issue tree (POD-2062). An agent told "you are the

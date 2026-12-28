@@ -94,6 +94,8 @@ const CREATED_AFTER_M1 = new Set([
   'session_context_use',
   // Created already keyed by workspace: moves of a session to another machine (POD-8072).
   'machine_moves',
+  // Created already keyed by workspace: agents with a branch of their own (POD-9345).
+  'agent_branches',
   // Created already keyed by workspace: deferred blob deletion (POD-8454).
   'blob_deletions',
   // Created already keyed by workspace: a session's finished conversation items (POD-9053).

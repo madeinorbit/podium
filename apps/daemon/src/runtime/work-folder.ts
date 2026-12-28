@@ -62,6 +62,8 @@ export type WorkFolderOutcome =
       readonly branch: string
       /** A worktree was added (false: the one there was adopted). */
       readonly created: boolean
+      /** The commit it is at, when git could say. */
+      readonly commit?: string
     }
   | {
       readonly ok: false
@@ -129,11 +131,15 @@ export async function ensureWorkFolder(
     )
   }
   try {
-    return await withRepoLockKey(
+    const outcome = await withRepoLockKey(
       key,
       () => withWorktreePathLock(plan.path, () => decide(plan, git, about, deps), deps),
       deps,
     )
+    if (!outcome.ok) return outcome
+    const head = await git(['rev-parse', '--verify', '--quiet', 'HEAD'], outcome.workFolder)
+    const commit = head.stdout.trim()
+    return head.ok && commit !== '' ? { ...outcome, commit } : outcome
   } catch (error) {
     if (error instanceof RepoBusyError) return fail('repo-busy', REPO_BUSY_TEXT, about)
     throw error
