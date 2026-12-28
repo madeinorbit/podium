@@ -2,8 +2,8 @@ import { useCommands, useRequestClient, useUi } from '@podium/client-core/react'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
+import { type Sandbox, sandboxes } from '@podium/client-graph/sandbox-view'
 import { asIssueId, type MachineId } from '@podium/model/browser'
-import { submitNow } from '@podium/protocol'
 import { observer } from 'mobx-react-lite'
 import { useContext } from 'react'
 import { usePoolMachines } from '@/app/header-data'
@@ -17,7 +17,6 @@ import {
   SandboxControls,
   SandboxMark,
 } from './SandboxControls'
-import { type Sandbox, sandboxes } from './sandbox-view'
 
 interface Address {
   issueId?: string
@@ -92,19 +91,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
   const machineId = box.machine.id
   const actions: SandboxActions = {
     machines,
-    async power(action) {
-      if (action === 'retry' && box.state !== 'Failed' && session) {
-        const result = await sessions.resume(session.sessionId)
-        if (!result.ok) throw new Error(result.reason ?? 'The agent could not restart.')
-        return
-      }
-      await submitNow(
-        api,
-        `cloud.${action}`,
-        { machineId },
-        { confirmed: action === 'sleep' || action === 'delete' },
-      )
-    },
+    power: (action) => box.power(api, action, session, sessions.resume),
     terminal() {
       const id = session?.issueId ?? issueId
       const task = id && pool ? here(pool.model('issue', id)) : undefined

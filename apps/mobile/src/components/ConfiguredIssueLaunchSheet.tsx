@@ -1,6 +1,6 @@
 import { useCommands } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { IssueId } from '@podium/model'
+import { CLOUD_PLACE, type IssueId } from '@podium/model'
 import { issueDisplayRef } from '@podium/protocol'
 import { observer } from 'mobx-react-lite'
 import { useMemo, useRef, useState } from 'react'
@@ -10,7 +10,11 @@ import { useTrpc } from '../client/hooks'
 import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
 import { IssueLaunchForm } from '../lib/issue-launch-draft'
-import { type LaunchPlan, launchPlanCanSubmit } from '../lib/launch-configuration'
+import {
+  type LaunchPlan,
+  launchConfigurationPatch,
+  launchPlanCanSubmit,
+} from '../lib/launch-configuration'
 import { color, gutter } from '../theme/theme'
 import { FormSheetHeader } from './compose/FormSheetHeader'
 import { failureText } from './compose/failure-text'
@@ -32,11 +36,13 @@ export function ConfiguredIssueLaunchSheet(
 
 const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSheetBody({
   issue,
+  adding,
   onStarted,
   onClose,
   topInset = 0,
 }: {
   issue: IssueViewModel | null
+  adding?: boolean
   onStarted?: () => void
   onClose: () => void
   /** Keep the transparent bar inside the measured, touchable content. The
@@ -44,7 +50,7 @@ const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSh
   topInset?: number
 }) {
   const trpc = useTrpc()
-  const { startIssueSession } = useCommands<MobileTrpc>().sessions
+  const { sessions, issues } = useCommands<MobileTrpc>()
   const codingHarness = useMyCodingHarness()
   const harnessRef = useRef(codingHarness)
   harnessRef.current = codingHarness
@@ -68,11 +74,36 @@ const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSh
     setBusy(true)
     setError(null)
     try {
-      form.patch(plan.configuration)
-      await form.edits.submit()
-      // One more agent, or the first when the task was never started: an
-      // effect record, painted on the task at once (POD-6526).
-      const { settled } = startIssueSession({ issueId: issue.id as IssueId })
+      const issueId = issue.id as IssueId
+      const { configuration, cloud } = plan
+      const { agentKind } = configuration
+      let settled: Promise<boolean>
+      if (cloud && adding) {
+        // A helper's place and model belong to this start. Never repin the task.
+        const { defaultModel, defaultEffort } = launchConfigurationPatch(configuration)
+        settled = sessions.launch({
+          issueId,
+          agentKind,
+          target: { path: issue.worktreePath ?? issue.repoPath, repoPath: issue.repoPath, cloud },
+          ...(defaultModel !== 'auto' ? { model: defaultModel } : {}),
+          ...(defaultEffort !== 'auto' ? { effort: defaultEffort } : {}),
+        }).settled
+      } else {
+        form.patch(configuration)
+        if (cloud || issue.cloudPlace) {
+          // A saved cloud wish has no machine id. An explicit Auto still
+          // has to clear that wish, even when the id was null all along.
+          await issues.update(issueId, {
+            ...Object.fromEntries(form.edits.changedValues),
+            ...(cloud
+              ? { machineId: CLOUD_PLACE, cloud }
+              : { machineId: form.edits.machineId ?? null }),
+          })
+        } else await form.edits.submit()
+        settled = sessions.startIssueSession(
+          cloud ? { issueId, agentKind, mode: 'begin' } : { issueId },
+        ).settled
+      }
       if (!(await settled)) throw new Error("Couldn't start the task")
       onClose()
       onStarted?.()
@@ -104,6 +135,8 @@ const ConfiguredIssueLaunchSheetBody = observer(function ConfiguredIssueLaunchSh
       >
         {issue && form ? (
           <LaunchConfigurationFields
+            issue={issue}
+            adding={adding}
             header={`${issueDisplayRef(issue)} · ${issue.title}`}
             repoPath={issue.repoPath}
             value={form.configuration}

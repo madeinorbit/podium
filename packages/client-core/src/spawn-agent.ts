@@ -195,6 +195,8 @@ export interface LaunchSessionArgs {
   /** Where it runs: the folder and, when chosen, the machine. */
   target: SpawnTarget
   agentKind: AgentKind
+  model?: string
+  effort?: string
   /** The existing task it joins; absent, it joins none. */
   issueId?: IssueId
   /** The per-spawn driver override, forwarded verbatim (`sessions.create`). */
@@ -215,6 +217,8 @@ export function sessionLaunchEffect(args: {
   sessionId: SessionId
   target: SpawnTarget
   agentKind: AgentKind
+  model?: string
+  effort?: string
   issueId?: IssueId
   requestedDriverId?: string
   credentialId?: CredentialId | null
@@ -226,6 +230,8 @@ export function sessionLaunchEffect(args: {
     target: { kind: 'session', id: args.sessionId },
     input: {
       agentKind: args.agentKind,
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.effort ? { effort: args.effort } : {}),
       cwd: args.target.path,
       ...launchPlacement(args.target),
       ...(args.issueId ? { issueId: args.issueId } : {}),

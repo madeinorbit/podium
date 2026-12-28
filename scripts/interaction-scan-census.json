@@ -43127,7 +43127,7 @@
     },
     {
       "file": "apps/mobile/src/screens/LaunchAgentScreen.tsx",
-      "holder": "LaunchAgentScreen/reading",
+      "holder": "LaunchAgentScreen/LaunchAgentScreen/reading",
       "rule": "reader-summary",
       "tokens": "a98252f73eb405db308b1aeabad42581a6b63fcf70597a38666d4af314f5dbb9",
       "gate": [],
@@ -43135,7 +43135,7 @@
         "66271b0d5fb98ae83bae1aee920a657a33724fa472f6e3a87aaa8183761b0b84",
         "c3683be70ffb7e2175631fa4e0e5ff8c1046935cbfee86e98954b313b136eb37"
       ],
-      "fingerprint": "89c8b0859a26c72fb9c78a70ccfb54a0152be2a2aa74fd7d3f22858a09275c20",
+      "fingerprint": "a7f5b9646cab7d4e43b60bd8aac03421411176a9c189c5ef3d3a1de655dc3bfb",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9241",
@@ -43276,15 +43276,15 @@
       "guard": "cloud-workspace.tsx supplies the snapshot before the first read. cloud-shots.mjs checks the seeded workspace screens."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "Sandbox/agents",
       "rule": "consume:filter",
       "tokens": "7d93c3881eb9b99624e2422c110b0bd5e5efc8367474efb23e1437e8f57fb262",
       "gate": [],
       "origin": [
-        "634c554823f4880976d7e21fae4b3402edb1942dcca9257a5a8bf0817ef92b34"
+        "6b38dce63e6fdf14f74e1961f6a13e79cc7c78b36366912933e88b1cd7e43247"
       ],
-      "fingerprint": "982d8eded6975ac4c313e014d0274b56cc79f01e4f074750c061c7c1eede0325",
+      "fingerprint": "62a54e495d4a7b836643494dc0d5860a79404cb434757abf6f009bf04e639db8",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43294,15 +43294,15 @@
       "guard": "sandbox-view.test.ts checks separate agents, a machine move and an exit, and rejects enumeration of session keys."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "Sandbox/lastUsed",
       "rule": "consume:reduce",
       "tokens": "d8b2299a68acf7405a2bcf15395a5c27a452027aa0fcfc555a6b5a30546e08fe",
       "gate": [],
       "origin": [
-        "7a30db9d2986f0294e0f455441b7f2b9b9b82d3b26802c0d63ee8f08df269f17"
+        "e72a01e08836d3af905fda69d40ea888ae0994041b1f653c19494953acfa45d2"
       ],
-      "fingerprint": "4a5f5c1044b546e26d0b90e37237d4658d7b39c3f504c48be4e4f21f25922aaa",
+      "fingerprint": "8002553e061beb4efcb5c4e97be8d1c9865c8d69bc99faca462b52b0c18c6594",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9339",
@@ -43312,15 +43312,15 @@
       "guard": "sandbox-view.test.ts checks last use on two sandboxes, an agent exit and the absence of session key scans."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "Sandbox/tasks",
       "rule": "consume:filter",
       "tokens": "473b4f929deda0656902f4164e39355c291ba9bb9fbb5c8f793833c2937fa82e",
       "gate": [],
       "origin": [
-        "22e2d5b0636bc40a3b37f4866bb63f3898c6ff830b49691de7f8357770791e30"
+        "dd0ca74e7d58a990a9d818e6adc71e2476ac461ec3d748b1e9118d55acb3751f"
       ],
-      "fingerprint": "989248f95bd71d3058eb8ebf12cc91f95102ebcacfa30f38437e2de31f9c0137",
+      "fingerprint": "9aa3f077fd7c3073268c64c10558fe5391df61e7909a96e18271f8fe1115ff3c",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43330,15 +43330,15 @@
       "guard": "sandbox-view.test.ts checks two tasks on one machine and an archive, and rejects enumeration of issue keys."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "Sandboxes/machines",
       "rule": "enumerate:keys",
       "tokens": "a00357eca7caec26469ad5f5fc44c7019509f440770ad215b1a154906464f978",
       "gate": [],
       "origin": [
-        "28f8237a074db8c2fc23eb7c16e90caa16a1effccb6e8961ddf076cd8dcc9982"
+        "f78c8eee734f65f74ba6efcbd2f964267acd598fbcf94231b38039e65520cc95"
       ],
-      "fingerprint": "1966f2d7b6c9067a1399aca9a2341c5e4e54b038596c981c140010abb8d4a800",
+      "fingerprint": "6112c2466386591a81ff6b6d47fcec03c5bf2cd9613b56ce10cc74088b67060f",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43348,16 +43348,16 @@
       "guard": "sandbox-view.test.ts checks the named list and excludes task and session key scans. CloudChoices.test.tsx covers availability in the picker."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "Sandboxes/machines",
       "rule": "materialize:from",
       "tokens": "e04402f27dc470354c443302ee5fcf28fdff5f73ff4cc68dce2e4f473e1fb653",
       "gate": [],
       "origin": [
-        "28f8237a074db8c2fc23eb7c16e90caa16a1effccb6e8961ddf076cd8dcc9982",
-        "9da9d12201101429d3bd354e11d7a10c8a4c048fba81473f9b478bde815cad80"
+        "d29c5f0d4cc43b67667b6cc85bd32cb8b7a5793e518f2b244e038b43faf7f987",
+        "f78c8eee734f65f74ba6efcbd2f964267acd598fbcf94231b38039e65520cc95"
       ],
-      "fingerprint": "7662871312b6ebab6b0eae0172ecdd69f08ba605f43938deeeffa4d801bb5f03",
+      "fingerprint": "7e3a8ba4bcffe85753e61b6d9ee10a223ccff3dd3beb73fb28d0bdb8df2376cc",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43367,16 +43367,16 @@
       "guard": "sandbox-view.test.ts checks the named list and excludes task and session key scans. CloudChoices.test.tsx covers availability in the picker."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "Sandboxes/machines",
       "rule": "consume:flatMap",
       "tokens": "04223d1431b5422d5e11d94d6910be92ed486d0015ec3df9e79fb74864784372",
       "gate": [],
       "origin": [
-        "28f8237a074db8c2fc23eb7c16e90caa16a1effccb6e8961ddf076cd8dcc9982",
-        "9da9d12201101429d3bd354e11d7a10c8a4c048fba81473f9b478bde815cad80"
+        "d29c5f0d4cc43b67667b6cc85bd32cb8b7a5793e518f2b244e038b43faf7f987",
+        "f78c8eee734f65f74ba6efcbd2f964267acd598fbcf94231b38039e65520cc95"
       ],
-      "fingerprint": "c5c0790bb7803036c54358f2601537d5f18aea005192401cb9e240b1d9d9f1b6",
+      "fingerprint": "a119958c0cc61f6c6cbc9c23eb1f568e8be71c6d849693324956f0178d86b6fb",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43386,7 +43386,7 @@
       "guard": "sandbox-view.test.ts checks the named list and excludes task and session key scans. CloudChoices.test.tsx covers availability in the picker."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "TaskPlacement/lead",
       "rule": "loop:for-of",
       "tokens": "6dd69dcae1532840ecb070ec9137584d9c656d9d27c67de9a6a5f47dfc51dbb2",
@@ -43394,9 +43394,9 @@
         "exit:then:f4756c0bf34c8698bca3afa864457a5271cd9b7f452affc1a8c9f60579a6c064"
       ],
       "origin": [
-        "d535a66bdf4f769185ca33b039a9ccae64daea85e9804230ff6a4f4d09b38738"
+        "f24d31f7c54606c8d44a7e84a850381d0876a60d94ece34b92339689b014b592"
       ],
-      "fingerprint": "bdc97425eef4fd47b4ff6551d544ecd2979bd25b3b4e65d413382be09e45b574",
+      "fingerprint": "8774dcfa6bed4379fca67aa87a7bd5599392743cab82c9f689c18dd24632085f",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43406,15 +43406,15 @@
       "guard": "sandbox-view.test.ts checks the primary agent when a helper starts on another machine and rejects session table enumeration."
     },
     {
-      "file": "apps/web/src/features/machines/sandbox-view.ts",
+      "file": "packages/client-graph/src/sandbox-view.ts",
       "holder": "TaskPlacement/pending",
       "rule": "consume:filter",
-      "tokens": "9d7c4a98f50bea5920377672b910c7a1c4fe60507c3894c0e63aa80184cd4ecf",
+      "tokens": "fee53a7c327f92a395da5860ce7af6d6970cbd233433222d599739c9740c488e",
       "gate": [],
       "origin": [
-        "6c273b219c3bdacd1ad42d311f425980a310994c6671ce7aa977ae4dffe8c51d"
+        "f11fe0527cbe8db313cf6f1b50f8db8ba0e28ad725198d1f881b591bac926dac"
       ],
-      "fingerprint": "9653b778452884cd578ee799b847d39e6339e151aed6c17f0eb964b445cafeab",
+      "fingerprint": "a4ab0348c1db64aa329dd9bfa556c640965072b91870c7a007dd5d9955ab2758",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-9331",
@@ -43440,6 +43440,90 @@
       "bound": "One SpawnTarget with a single machine ID or a Cloud placement.",
       "reason": "launchPlacement reads only the two placement fields and returns at most those two keys. It never enumerates sessions or tasks.",
       "guard": "spawn-agent.test.ts checks the exact placement payload for a draft. The census fingerprints the helper body."
+    },
+    {
+      "file": "apps/mobile/src/components/ConfiguredIssueLaunchSheet.tsx",
+      "holder": "ConfiguredIssueLaunchSheetBody/ConfiguredIssueLaunchSheetBody/start/callback",
+      "rule": "spread",
+      "tokens": "4be0d92347cac6ebe9e0d3c2d886731fb498162d4e95592512d7f4d7f338810d",
+      "gate": [
+        "exit:then:77100ba1355adae7c85e8ee022ed0798713c117f1347926d0422d15a21b5cf01",
+        "else:3b4fd329752393107dcbd7a75967b7efd9f193ffae0d7a51188196348e282a47",
+        "then:1c978d6fe8f7cffa40c95490fd702e52e4b0be69a5ca98aea969c4ada2bb9d6d"
+      ],
+      "origin": [
+        "cb4980d1911539a6065fb2738ee55e05fcb9ef46f0fbb34d5abfd27c2eabefa3"
+      ],
+      "fingerprint": "569262c42b874f30c4fbf3259ba3086f04440b0675ecac55c353c9a1fddd9608",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "A person submits a task launch with a new or previously saved cloud placement.",
+      "bound": "One placement with the Cloud selection and its size or sharing choice, or the replacement machine id.",
+      "reason": "Send the edited defaults and placement in one update before the first start.",
+      "guard": "ConfiguredIssueLaunchSheet.draft.test.tsx checks the fields sent before the first start and a separate helper launch."
+    },
+    {
+      "file": "apps/mobile/src/components/ConfiguredIssueLaunchSheet.tsx",
+      "holder": "ConfiguredIssueLaunchSheetBody/ConfiguredIssueLaunchSheetBody/start/callback",
+      "rule": "spread",
+      "tokens": "062ccb7361e22d3f2c3aaf313d741b2df932dac00b32ae446cf0af5430a229e3",
+      "gate": [
+        "exit:then:77100ba1355adae7c85e8ee022ed0798713c117f1347926d0422d15a21b5cf01",
+        "else:3b4fd329752393107dcbd7a75967b7efd9f193ffae0d7a51188196348e282a47",
+        "then:1c978d6fe8f7cffa40c95490fd702e52e4b0be69a5ca98aea969c4ada2bb9d6d"
+      ],
+      "origin": [
+        "cb4980d1911539a6065fb2738ee55e05fcb9ef46f0fbb34d5abfd27c2eabefa3"
+      ],
+      "fingerprint": "97d429ff28ea762adb57351d9a963de04df6920a70a15a46e5ef54a74126fcf2",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "A person submits a task launch with a new or previously saved cloud placement.",
+      "bound": "The changed subset of agent, model, effort and machine in the current sheet.",
+      "reason": "Send the edited defaults and placement in one update before the first start.",
+      "guard": "ConfiguredIssueLaunchSheet.draft.test.tsx checks the fields sent before the first start and a separate helper launch."
+    },
+    {
+      "file": "apps/mobile/src/screens/MissionScreen.tsx",
+      "holder": "MissionScreen/MissionScreen/menuBarActions/useMemo:callback/items",
+      "rule": "spread",
+      "tokens": "709334d225391487966ba37f4592f4f6de97b4d08aa307d3fc9a40c62628cef3",
+      "gate": [
+        "then:94f1c1fc38a091373c74f24607f771231e0bf3dbc3f3d609f17338a2b5096f92"
+      ],
+      "origin": [
+        "85b53e3766a3b7df25fa6b9f07d5d01ac7d310fdcbe71c4a470f7338845dd001"
+      ],
+      "fingerprint": "02046658ab63ae70b534b95a9590e2f026cfb4192e20264a1118fb21f1291bd3",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "The phone builds the mission action menu or the selected sandbox changes state.",
+      "bound": "One written mission menu, about a dozen actions, and at most one sandbox action.",
+      "reason": "The sandbox action precedes the existing menu entries for the selected agent.",
+      "guard": "MissionScreen.navigation.test.tsx checks menu routing and SessionScreen.menu.test.tsx checks Wake on the selected agent."
+    },
+    {
+      "file": "apps/web/src/features/settings/sections/cloud.tsx",
+      "holder": "CloudSection/CloudSection",
+      "rule": "reader-summary",
+      "tokens": "f9dcf407cc692160de2a93cb226f7c6795fc077220a21d9409e4252475fd7dad",
+      "gate": [],
+      "origin": [
+        "0d87ba9538f272cae87540a92d643621c3788a910b28a3a42ff59392720a7519",
+        "0db0c383eae3a50331c37fbb3828050b89ce7080d95ca1da167c95fe36179c75",
+        "99f5b4139a6534aa3dd3a2dce73dc4f04abd04fd3466137e687cb054b81374fd"
+      ],
+      "fingerprint": "dd725dc69a4b66941f91de2650e66c184a7b8a0218303e2bc6601e95f5bb9284",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9334",
+      "trigger": "Opening Cloud settings with the shared launch picker.",
+      "bound": "One settings client. This read only selects the setSettingsTab callback.",
+      "reason": "The link to Credentials uses the existing settings navigation without iterating any machine, session or credential records.",
+      "guard": "cloud.test.tsx renders Cloud settings with and without a sandbox. The census tracks the single settings client read."
     }
   ]
 }

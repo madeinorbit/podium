@@ -21,6 +21,7 @@ import {
   forwardRef,
   type ReactNode,
   useCallback,
+  useContext,
   useEffect,
   useImperativeHandle,
   useMemo,
@@ -60,6 +61,7 @@ import {
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
 import { OpenTerminalContext } from '../components/open-terminal'
 import { QuickNote, useQuickNote } from '../components/QuickNote'
+import { SandboxHeader, useSandboxMenu } from '../components/SandboxControls'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
 import { sentenceCaseEntries } from '../components/task-detail/web-task-menu'
@@ -255,6 +257,7 @@ const NOTE_LIFT = 140
  */
 function HeaderInsetConversation(props: ComponentProps<typeof SessionConversation>) {
   const topInset = useHeaderInset()
+  const sandbox = useContext(SandboxHeader)
   const [commandHeight, setCommandHeight] = useState(0)
   const layoutMargin = useLayoutMargin()
   const edges = Platform.OS === 'web' ? { left: layoutMargin, right: layoutMargin } : null
@@ -265,6 +268,7 @@ function HeaderInsetConversation(props: ComponentProps<typeof SessionConversatio
         style={[commandStyles.layer, edges, { top: topInset }]}
         onLayout={(event) => setCommandHeight(event.nativeEvent.layout.height)}
       >
+        {sandbox}
         <SessionCommandStatus key={props.session.sessionId} sessionId={props.session.sessionId} />
       </View>
     </View>
@@ -395,6 +399,7 @@ const SessionChrome = observer(function SessionChrome({
   const credential = useSessionCredentialLabel(session.credentialId)
   const provenance = `${issueAgentLabel(session.agentKind, served)}${kind && selectedModel ? ` · ${modelName(kind, selectedModel, undefined, served)}` : ''}${credential && session.agentKind !== 'shell' ? ` · ${credential}` : ''}`
   const entries = useSessionMenuEntries(session, issue, menu)
+  const { item, panel } = useSandboxMenu({ sessionId: session.sessionId })
   // The phone web header names the task and the agent. The model is on the
   // composer below, and the login is account data, not part of the task's name.
   const webSubtitle = [issue && issueDisplayRef(issue), issueAgentLabel(session.agentKind, served)]
@@ -414,12 +419,12 @@ const SessionChrome = observer(function SessionChrome({
       {
         label: 'Session actions',
         icon: MoreVertical,
-        items: entries,
+        items: item ? [item, ...entries] : entries,
         menuTitle,
         ...(menuSubtitle ? { menuSubtitle } : {}),
       },
     ],
-    [entries, hasTerminal, menu, menuSubtitle, menuTitle],
+    [entries, hasTerminal, menu, menuSubtitle, menuTitle, item],
   )
 
   return (
@@ -433,7 +438,7 @@ const SessionChrome = observer(function SessionChrome({
           : `${issue ? `${issueDisplayRef(issue)}   ` : ''}${provenance}`
       }
     >
-      {children}
+      <SandboxHeader.Provider value={panel}>{children}</SandboxHeader.Provider>
     </Screen>
   )
 })

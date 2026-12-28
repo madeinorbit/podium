@@ -277,6 +277,46 @@ export interface MachineChoice<M> {
   listed: boolean
 }
 
+/** The label a row carries in a dropdown: the name plus, when refused, why. */
+export function machineOptionLabel<M extends { name: string }>(choice: MachineChoice<M>): string {
+  const name = choice.machine.name
+  switch (choice.rejection) {
+    case undefined:
+      return name
+    case 'offline':
+      return `${name} (offline)`
+    case 'reconnecting':
+      return `${name} (reconnecting)`
+    case 'agents-disabled':
+      return `${name} (agents off)`
+    case 'agents-unavailable':
+      return `${name} (agents degraded)`
+    case 'harness-missing':
+      return `${name} (agent not installed)`
+    // Probe state, not a verdict (POD-3070 merge): the row is refused for now,
+    // and both of these clear on their own, so the parenthetical says "not yet"
+    // rather than "no".
+    case 'inventory-unavailable':
+      return `${name} (still probing)`
+    case 'harness-probe-timed-out':
+      return `${name} (probe timed out)`
+    case 'logged-out':
+      return `${name} (signed out)`
+    case 'unauthorized':
+      return `${name} (no access)`
+    case 'no-daemon':
+      // Should not reach a rendered option — `listed` is false for it — but a
+      // label that lies is worse than one that is never seen.
+      return `${name} (runs no daemon)`
+    case 'current-server':
+      return `${name} (already the server)`
+    default: {
+      const exhaustive: never = choice.rejection satisfies never as never
+      return `${name} (${String(exhaustive)})`
+    }
+  }
+}
+
 /**
  * THE PICKER PROJECTION: every visible machine, split into what may be offered
  * and what must be explained.

@@ -24,6 +24,10 @@ vi.mock('react-native', async (original) => ({
   ...(await original<object>()),
   useWindowDimensions: () => ({ width: 390, height: 844, scale: 3, fontScale: state.fontScale }),
 }))
+vi.mock('../client/use-cloud-picker', async () => {
+  const { cloudPicker } = await import('@podium/client-core/cloud-place')
+  return { useCloudPicker: () => ({ ...cloudPicker(), remember: vi.fn() }) }
+})
 vi.mock('../client/use-launch-inputs', () => ({
   useLaunchInputs: () => ({ repo: reposToViews(state.repos)[0], machines: state.machines }),
 }))

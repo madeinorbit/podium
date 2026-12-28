@@ -132,7 +132,7 @@ export function useSessionContextOfflineMachine(id: SessionId | undefined): stri
   const machineId = running ? session?.machineId : undefined
   const machine = useSessionContextMachine(machineId)
   const home = useSessionContextMachineHome(machineId)
-  if (!machine || !isMachineOfflineForLiveTerminal(machine)) return null
+  if (!machine || machine.sandbox || !isMachineOfflineForLiveTerminal(machine)) return null
   return home || 'This machine'
 }
 /**

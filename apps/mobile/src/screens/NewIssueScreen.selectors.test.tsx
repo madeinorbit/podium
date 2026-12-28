@@ -698,6 +698,71 @@ describe('native New Task sheet logic', () => {
     })
   })
 
+  it.each([
+    'Start',
+    'Save to backlog',
+  ])('sends Cloud with its size and no host pin on %s', async (label) => {
+    const start = vi.fn()
+    const save = vi.fn(async () => ({ id: 'iss_saved' }))
+    const { runtime } = await mount({
+      api: {
+        cloud: {
+          capabilities: {
+            query: async () => ({
+              enabled: true,
+              sizes: ['medium', 'large'],
+              image: { harnesses: ['codex'] },
+            }),
+          },
+        },
+        issues: { create: { mutate: save } },
+        sync: launchApi(start, { 'issues.create': save }),
+      },
+    })
+    await ready()
+    const placeKey = 'podium.launch.place'
+    act(() => runtime.deviceState.set(placeKey, JSON.stringify({ defaultSize: 'medium' })))
+    fireEvent.click(screen.getByRole('button', { name: /Machine, Studio/ }))
+    const choices = within(screen.getByRole('menu', { name: 'Machine' })).getAllByRole(
+      'menuitemradio',
+    )
+    expect(choices[0]?.textContent).toContain('Cloud')
+    fireEvent.click(choices[0]!)
+    fireEvent.click(screen.getByRole('button', { name: /Size, Medium/ }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Large/ }))
+    fireEvent.click(screen.getByRole('button', { name: /Agent,/ }))
+    expect(screen.queryByRole('menuitemradio', { name: /Claude Code/ })).toBeNull()
+    fireEvent.click(screen.getByRole('menuitemradio', { name: /Codex.*login/ }))
+    fireEvent.change(prompt(), { target: { value: 'Check the invoice' } })
+    await ready(label)
+    fireEvent.click(screen.getByRole('button', { name: label }))
+    expect(JSON.parse(runtime.deviceState.get(placeKey) ?? '{}')).toEqual({
+      machineId: 'cloud',
+      defaultSize: 'medium',
+      size: 'large',
+    })
+    const placement = { machineId: 'cloud', cloud: { size: 'large' } }
+    if (label === 'Start') {
+      await waitFor(() =>
+        expect(start).toHaveBeenCalledWith(
+          expect.objectContaining({
+            ...placement,
+            agentKind: 'codex',
+            initialPrompt: 'Check the invoice',
+          }),
+        ),
+      )
+      expect(seams.replace.mock.calls[0]?.[0]).toMatchObject({ pathname: '/session/[sessionId]' })
+    } else {
+      await waitFor(() =>
+        expect(save).toHaveBeenCalledWith(
+          expect.objectContaining({ ...placement, startNow: false }),
+        ),
+      )
+      expect(start).not.toHaveBeenCalled()
+    }
+  })
+
   it('starts a written prompt through the desktop draft-session procedure and opens its chat', async () => {
     const create = vi.fn(async (input: { sessionId: string }) => ({ sessionId: input.sessionId }))
     await mount({ api: { sync: launchApi(create) } })

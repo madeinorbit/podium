@@ -14,6 +14,7 @@ import {
   readLastLaunchPicks,
   rememberLaunchPick,
 } from '@podium/client-core/agent-models'
+import { cloudCaption, resources, sizeLabel } from '@podium/client-core/cloud-place'
 import {
   clearFirstTaskDraft,
   type FirstTaskDraft,
@@ -60,6 +61,9 @@ import {
   asMachineId,
   asMutationId,
   asSessionId,
+  CLOUD_MACHINE_SIZES,
+  CLOUD_PLACE,
+  type CloudMachineSize,
   DEFAULT_HARNESS_AGENT,
   HOST_REPOS,
   machinePathBasename,
@@ -76,6 +80,7 @@ import { useMobilePool, useMobilePoolProjection } from '../client/mobile-pool'
 import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
 import { useAgentSetupPicker } from '../client/use-agent-setup-picker'
+import { useCloudPicker } from '../client/use-cloud-picker'
 import { installingAgentsHint } from '../components/AgentSetupPickerEntry'
 import { PhoneAgentSetupSheet } from '../components/AgentSetupSheet'
 import { AddProjectSheet } from '../components/compose/AddProjectSheet'
@@ -158,31 +163,56 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   const presetPath = !presetApplied.current ? params.repoPath : undefined
   const selectedRepo = selectedFirstTaskRepository(repoChoices, presetPath ?? draft.repoPath)
   const targetMachines = firstTaskMachines(selectedRepo, machines)
-  const machine = selectedFirstTaskMachine(
+  const [cloudSize, setCloudSize] = useState<CloudMachineSize>()
+  const picker = useCloudPicker(cloudSize ? { size: cloudSize } : undefined)
+  const remembered = presetPath ? '' : draft.machineId
+  const local = selectedFirstTaskMachine(
     targetMachines,
-    presetPath ? '' : draft.machineId,
+    remembered || picker.preferred || '',
     pickedMachine,
     machines,
   )
+  const shell = draft.model === 'shell'
+  const defaultAgent = issueAgentKind(codingHarness ?? setup.defaultAgent) ?? DEFAULT_HARNESS_AGENT
+  const requestedAgent = issueAgentKind(draft.agent) ?? defaultAgent
+  const wantsCloud = (pickedMachine ?? (remembered || picker.last.machineId)) === CLOUD_PLACE
+  const fallback =
+    !pickedMachine &&
+    picker.supports(shell ? 'shell' : requestedAgent) &&
+    !targetMachines.some((host) => {
+      if (!host.online || firstTaskMachineDenied(host, machines)) return false
+      if (shell) return true
+      const repo = selectedRepo && checkoutForMachine(repos, selectedRepo, host.id)
+      return agentCanLaunch(activationAgentReadiness(repo, [host], requestedAgent), {
+        headed: true,
+      })
+    })
+  const cloud = wantsCloud || fallback
+  const machine = cloud ? undefined : local
+  const placeId = cloud ? CLOUD_PLACE : machine?.id
   const checkout = selectedRepo
     ? checkoutForMachine(repos, selectedRepo, machine?.id, draft.repoPath)
     : undefined
-  const defaultAgent = issueAgentKind(codingHarness ?? setup.defaultAgent) ?? DEFAULT_HARNESS_AGENT
-  const agent = launchAgentKind({
-    picked: issueAgentKind(draft.agent),
-    preferred: defaultAgent,
-    candidates: ISSUE_AGENT_KINDS,
-    readiness: (kind) => activationAgentReadiness(checkout, machine ? [machine] : machines, kind),
-  })
-  const shell = draft.model === 'shell'
+  const agent = cloud
+    ? requestedAgent
+    : launchAgentKind({
+        picked: issueAgentKind(draft.agent),
+        preferred: defaultAgent,
+        candidates: ISSUE_AGENT_KINDS,
+        readiness: (kind) =>
+          activationAgentReadiness(checkout, machine ? [machine] : machines, kind),
+      })
   const readiness = activationAgentReadiness(checkout, machine ? [machine] : machines, agent)
   const machineDenied = firstTaskMachineDenied(machine, machines)
-  const ready = shell
-    ? !!machine?.online && !machineDenied
-    : agentCanLaunch(readiness, { headed: true })
-  const signInFirst = !shell && ready && readiness.state === 'logged-out'
-  const catalog = useModelCatalog(machine?.id)
-  const { served } = useHarnessDescriptors<MobileTrpc>(machine?.id)
+  const ready = cloud
+    ? picker.supports(shell ? 'shell' : agent)
+    : shell
+      ? !!machine?.online && !machineDenied
+      : agentCanLaunch(readiness, { headed: true })
+  const signInFirst = !cloud && !shell && ready && readiness.state === 'logged-out'
+  const catalog = useModelCatalog(machine?.id, cloud ? agent : undefined)
+  const descriptors = useHarnessDescriptors<MobileTrpc>(machine?.id)
+  const served = cloud ? undefined : descriptors.served
   // Set up agents (dev/mw's phone setup sheets): install or sign in a harness
   // on the chosen machine without leaving New Task.
   const [settingUp, setSettingUp] = useState(false)
@@ -208,11 +238,11 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     let next = {
       ...draft,
       repoPath: aliases.includes(draft.repoPath) ? draft.repoPath : selectedRepo.path,
-      machineId: machine?.id ?? '',
+      machineId: placeId ?? '',
       ...(draft.agent || codingHarness === undefined ? {} : { agent }),
     }
-    if (!shell && machine && (draft.agent || codingHarness !== undefined)) {
-      const context = { machineId: machine.id, harness: agent }
+    if (!shell && placeId && (draft.agent || codingHarness !== undefined)) {
+      const context = { machineId: placeId, harness: agent }
       next = draftForLaunchContext(next, previousContext.current, context, lastLaunchPicks)
       previousContext.current = context
       next = draftForReportedModels(next, reported) ?? next
@@ -226,7 +256,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   }, [
     draftLoading,
     selectedRepo,
-    machine,
+    placeId,
     busy,
     draft,
     shell,
@@ -258,8 +288,8 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       undefined,
       machines,
     )
-    setPickedMachine(undefined)
-    write({ repoPath: path, machineId: host?.id ?? '' })
+    setPickedMachine(cloud ? CLOUD_PLACE : undefined)
+    write({ repoPath: path, machineId: cloud ? CLOUD_PLACE : (host?.id ?? '') })
   }
   // A project just added arrives through sync a moment later; pick it then.
   const [addedPath, setAddedPath] = useState<string | null>(null)
@@ -277,9 +307,9 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   }, [addedRepo, addedPath])
   const status = newTaskSubmitState({
     busy,
-    draftLoading: draftLoading || catalogLoading,
+    draftLoading: draftLoading || catalogLoading || (cloud && !picker.enabled),
     hasProject: !!selectedRepo,
-    hasMachine: !!machine,
+    hasMachine: !!placeId,
     hasCheckout: !!checkout,
     machineDenied,
     ready,
@@ -295,14 +325,14 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     ? composeNotice({
         loading: catalogLoading,
         connected,
-        hasMachines: machines.length > 0,
+        hasMachines: cloud || machines.length > 0,
         canAddProject: scannable.length > 0,
         hasProject: !!selectedRepo,
         hasCheckout: !!checkout,
         machineDenied,
         shell,
-        machineOnline: machine?.online === true,
-        ready,
+        machineOnline: cloud || machine?.online === true,
+        ready: cloud || ready,
         signInFirst,
         readiness,
         agentLabel: issueAgentLabel(agent, served),
@@ -312,6 +342,15 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         attachmentCount: attachments.attachments.length,
       })
     : undefined
+  const cloudNote =
+    cloud && selectedRepo && !catalogLoading
+      ? !ready
+        ? (picker.reason ??
+          (picker.enabled ? 'Choose an agent available in Cloud.' : 'Cloud is unavailable.'))
+        : !shell
+          ? picker.status(agent).description
+          : undefined
+      : undefined
   const wayForward: Record<ComposeWayForward, () => void> = {
     'add-project': () => setAddingProject(true),
     'open-settings': () => router.dismissTo('/settings'),
@@ -354,7 +393,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
     // while UIKit is still presenting the sheet.
     if (!promptReady || attachments.uploading) return
     const current = readFirstTaskDraft(uiState.get(FIRST_TASK_ACTIVATION_DRAFT_KEY))
-    if (!status.canStart || starting.current || !selectedRepo || !checkout || !machine) return
+    if (!status.canStart || starting.current || !selectedRepo || !checkout || !placeId) return
     starting.current = true
     setBusy(true)
     setError(null)
@@ -386,7 +425,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         target: {
           path: checkout.path,
           repoPath: checkout.path,
-          machineId: asMachineId(machine.id),
+          ...(cloud ? { cloud: picker.place } : { machineId: asMachineId(placeId) }),
           ...(selectedRepo.repoId === undefined ? {} : { repoId: selectedRepo.repoId }),
         },
         agentKind: shell ? 'shell' : agent,
@@ -397,7 +436,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       })
       rememberLaunchPick(
         uiState,
-        { machineId: machine.id, harness: shell ? 'shell' : agent },
+        { machineId: placeId, harness: shell ? 'shell' : agent },
         shell ? { model: AUTO, effort: AUTO } : current,
       )
       if (!shell && agent !== defaultAgent)
@@ -409,7 +448,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       const backTo = sessionBackTarget(params.backTo)
       // A plain session, shell, or headed login needs the existing usable terminal route.
       router.replace(
-        shell || signInFirst || !current.title.trim()
+        shell || signInFirst || (!cloud && !current.title.trim())
           ? {
               pathname: '/session/[sessionId]/terminal',
               params: { sessionId: launched.sessionId, backTo },
@@ -450,6 +489,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
           startNow: false,
           launch: { defaultModel: AUTO, defaultEffort: AUTO, machineId: null },
         }),
+        ...(cloud ? { machineId: CLOUD_PLACE, cloud: picker.place } : {}),
         id: asIssueId(reserved.createIssueId),
         mutationId: asMutationId(reserved.createMutationId),
       })
@@ -465,14 +505,15 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   const modelText = shell ? 'Shell' : modelName(agent, draft.model, reported, served)
   const agentChoices: ComposeMenuItem[] = agentDescriptors(served).flatMap((row) => {
     const kind = issueAgentKind(row.kind)
-    if (!kind) return []
+    if (!kind || (cloud && !picker.supports(kind))) return []
     const state = activationAgentReadiness(checkout, machine ? [machine] : [], kind)
-    const canRun = !machineDenied && agentCanLaunch(state, { headed: true })
+    const canRun = cloud || (!machineDenied && agentCanLaunch(state, { headed: true }))
     return {
       id: kind,
       label: row.label,
       selected: !shell && agent === kind,
       disabled: !canRun,
+      subtitle: cloud ? picker.status(kind).description : undefined,
       ...(!canRun
         ? {
             subtitle:
@@ -503,14 +544,18 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
         ...(unavailableAgents.length
           ? [{ id: 'unavailable', label: 'Unavailable agents', items: unavailableAgents }]
           : []),
-        {
-          id: 'set-up-agents',
-          label: 'Set up agents…',
-          symbol: 'wrench.and.screwdriver',
-          ...(setupHint ? { subtitle: setupHint } : {}),
-          disabled: !machine || machineDenied,
-          onPress: () => setSettingUp(true),
-        },
+        ...(cloud
+          ? []
+          : [
+              {
+                id: 'set-up-agents',
+                label: 'Set up agents…',
+                symbol: 'wrench.and.screwdriver',
+                ...(setupHint ? { subtitle: setupHint } : {}),
+                disabled: !machine || machineDenied,
+                onPress: () => setSettingUp(true),
+              },
+            ]),
       ],
     },
     {
@@ -596,18 +641,59 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
       />
       <ComposeFieldRow
         label="Machine"
-        value={machine?.name ?? 'No machine'}
+        value={cloud ? 'Cloud' : (machine?.name ?? 'No machine')}
         disabled={busy}
-        items={targetMachines.map((host) => ({
-          id: host.id,
-          label: `${host.name}${firstTaskMachineDenied(host, machines) ? ' (no access)' : !host.online ? ' (offline)' : ''}`,
-          selected: host.id === machine?.id,
-          onPress: () => {
-            setPickedMachine(host.id)
-            write({ machineId: host.id })
-          },
-        }))}
+        cloud={cloud}
+        items={[
+          ...(picker.visible
+            ? [
+                {
+                  id: CLOUD_PLACE,
+                  label: 'Cloud',
+                  symbol: 'cloud',
+                  subtitle: cloudCaption(picker),
+                  selected: cloud,
+                  disabled: !picker.enabled,
+                  onPress: () => {
+                    setPickedMachine(CLOUD_PLACE)
+                    picker.remember(CLOUD_PLACE)
+                    write({ machineId: CLOUD_PLACE })
+                  },
+                },
+              ]
+            : []),
+          ...targetMachines.map((host) => ({
+            id: host.id,
+            label: `${host.name}${firstTaskMachineDenied(host, machines) ? ' (no access)' : !host.online ? ' (offline)' : ''}`,
+            selected: host.id === machine?.id,
+            onPress: () => {
+              picker.remember(host.id)
+              setPickedMachine(host.id)
+              write({ machineId: host.id })
+            },
+          })),
+        ]}
       />
+      {cloud && picker.place.size ? (
+        <ComposeFieldRow
+          label="Size"
+          value={sizeLabel[picker.place.size]}
+          detail={resources(picker.place.size)}
+          disabled={busy}
+          items={CLOUD_MACHINE_SIZES.map((size) => ({
+            id: size,
+            label: sizeLabel[size],
+            subtitle: resources(size),
+            selected: size === picker.place.size,
+            disabled: !picker.sizes.includes(size),
+            onPress: () => {
+              setCloudSize(size)
+              picker.remember(CLOUD_PLACE, size)
+              write({ machineId: CLOUD_PLACE })
+            },
+          }))}
+        />
+      ) : null}
     </>
   )
   // A reload on this URL leaves no page behind the sheet to go back to.
@@ -651,7 +737,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
           promptRef.current?.focus()
         }}
         busy={busy}
-        note={WEB ? notice?.text : note}
+        note={WEB ? (notice?.text ?? cloudNote) : cloud ? cloudNote : note}
         noteAction={
           notice?.action
             ? { label: WAY_FORWARD_LABEL[notice.action], onPress: wayForward[notice.action] }
