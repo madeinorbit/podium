@@ -61,6 +61,7 @@ function harness(
      *  what a queued send meets: `working` is WHY the send was queued (POD-1242). */
     archived?: boolean
     resumable?: boolean
+    neverBound?: boolean
     condition?: 'logged-out'
     phase?: string
     userTurns?: number
@@ -189,6 +190,7 @@ function harness(
     condition: options.condition,
     status: options.status ?? 'live',
     agentKind: options.agentKind ?? 'codex',
+    neverBound: options.neverBound,
     resume: options.resumable === false ? undefined : { kind: 'codex', value: 'resume-1' },
     hasBoundDriver: options.hasBoundDriver ?? false,
     driverId: options.driverId,
@@ -1352,6 +1354,23 @@ describe('SessionInbox authorization and identity', () => {
 })
 
 describe('SessionInbox durable wake reconciliation', () => {
+  it('wakes a never-bound agent without a resume id and preserves its first message', async () => {
+    const h = harness({
+      agentKind: 'opencode',
+      status: 'hibernated',
+      resumable: false,
+      neverBound: true,
+    })
+    await h.inbox.queueInitialPrompt({
+      writer: messageTestWriter(),
+      sessionId: SID,
+      text: 'do the task',
+    })
+    await h.inbox.reconcileQueuedWake(SID)
+    expect(h.rows.map((row) => row.text)).toEqual(['do the task'])
+    expect(h.resurrect).toHaveBeenCalledTimes(2)
+  })
+
   // Arms exemption site 4 (queueText): a parked shell has no resume ref and
   // never will — refusing it 'no resume ref' would strand shell input that has
   // nowhere else to go. Flip the site and this answers {ok:false}.

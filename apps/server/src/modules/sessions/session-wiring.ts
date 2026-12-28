@@ -54,6 +54,7 @@ import { type LaunchAccess, SessionLaunchConfig } from './launch-config'
 import type { SessionLifecycle, SessionLifecycleDeps } from './lifecycle'
 import { inboxRowOf, type QueuedMessageRow } from './queued-row'
 import type { Session, SessionDurableState } from './session'
+import { canStartFresh } from './session-gate-rows'
 
 /** The message ledger's end for removed sessions (POD-4816), shared by kill and
  *  issue deletion. A lifecycle built without a message ledger (a fixture) has
@@ -1231,6 +1232,22 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   })
   bag.daemonLifecycle = new SessionDaemonLifecycle({
     endReported: (machineId, sessionId) => bag.machines.sessionEndReported(machineId, sessionId),
+    recoverUnstartedSandbox: async (session) => {
+      const { sessionId } = session
+      if (
+        session.agentKind === 'shell' ||
+        session.archived ||
+        !(await store.cloudMachines.get(session.machineId))
+      )
+        return false
+      const row = await store.sessions.getSession(sessionId)
+      if (!row || row.deletedAt || !canStartFresh(row)) return false
+      if (await bag.sessionRevival.run.openRun(sessionId)) return true
+      await bag.repository.write(bag.deps.writers.daemon, session, (draft: SessionDurableState) => {
+        draft.status = 'hibernated'
+      })
+      return (await bag.sessionRevival.resurrectSession({ sessionId })).ok
+    },
     runNotStarted: async (sessionId) => {
       const run = await store.machineCommands.openOfKindInPartition(
         sessionPartition(sessionId),

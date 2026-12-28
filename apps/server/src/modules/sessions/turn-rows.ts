@@ -59,7 +59,7 @@ import { attachmentsBelonging, type ReceiptSendInput, type ReceiptSendResult } f
 import { runCommandId } from './run-command'
 import { createRunCommand } from './run-request'
 import type { ColumnWriter, SessionColumnWrites } from './session-column-writes'
-import { liveSessionRow } from './session-gate-rows'
+import { canStartFresh, liveSessionRow } from './session-gate-rows'
 import { SESSION_LAUNCH_KIND, SessionLaunchInput } from './session-launch-kind'
 
 const log = createLogger('server:turn-rows')
@@ -177,7 +177,7 @@ export async function sendTurnOnRows(
   if (shell && input.attachments?.length) return await noFiles()
   // A parked agent's conversation is lost without its resume reference: the caller spawns in its
   // place (`MessageDeliveryService`, spawn-on-wake). A shell has none to lose.
-  if (parked && !shell && (!row.resumeKind || !row.resumeValue)) {
+  if (parked && !shell && (!row.resumeKind || !row.resumeValue) && !canStartFresh(row)) {
     return await refused('no_resume_ref', 'no resume ref')
   }
 

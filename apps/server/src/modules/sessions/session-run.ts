@@ -64,6 +64,7 @@ import {
   type SessionStartMaterialMessage,
   type SessionStartMaterialRequestMessage,
 } from '@podium/protocol/daemon'
+import { spawnPromptMessageId } from '../../message-ids'
 import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
@@ -77,6 +78,7 @@ import { loginWaitOf } from '../machines/sandbox-login-refs'
 import { sandboxSetupForRun } from '../machines/sandbox-setup'
 import type { MachinesService } from '../machines/service'
 import { parseConversationMove } from './conversation-move'
+import { inboxActorColumns, SYSTEM_INBOX_PRINCIPAL } from './inbox'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
@@ -84,10 +86,12 @@ import { WishMovedError } from './lifecycle-wish'
 import { holdRunForLogin } from './login-start'
 import type { SessionObserverIdentity } from './observer-identity'
 import { PlannedRestartRefused, restartablePlan, restartPlannedStart } from './planned-restart'
+import { enqueueWithRetry } from './queued-input-retry'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { createRunCommand } from './run-request'
 import type { Session } from './session'
+import { canStartFresh } from './session-gate-rows'
 import type { SessionWriter } from './session-lifecycle-types'
 import { homeIdOfDelivery } from './switch-credential'
 import type { SessionWorkspace } from './workspace'
@@ -530,13 +534,18 @@ export class SessionRun {
       if (parked(status) && !parked(session.status)) {
         this.ports.repository.installStoppedRow(session, row)
       }
+      // A sandbox's wake can outrun the park report. Give the daemon a
+      // complete start in that case. If sleep was vetoed it only restates
+      // the bind of the process it still holds.
+      const freshStart = session.agentKind !== 'shell' && session.neverBound && canStartFresh(row)
+      const freshWake = freshStart && command.id.startsWith(`session-run:${sessionId}:sleep:`)
       if (wish.replace) {
         // A restart is of a running process. A row parked or starting since it was asked for
         // starts on the credential it names at its next start; nothing is stopped here.
         if (status !== 'live') {
           throw new PrepareRefusal('not-running')
         }
-      } else if (!parked(status) && !wish.adoptedBinding) {
+      } else if (!parked(status) && !wish.adoptedBinding && !freshWake) {
         // A handoff can retain the source's live status after stopping its process. Its
         // adopted binding starts a process on this side; there is nothing here to attach to.
         return {
@@ -621,6 +630,9 @@ export class SessionRun {
       // Its own conversation went with a sandbox (POD-9333): it goes on in a new one.
       const resume = (await chatIsLost(this.ports.store, row)) ? undefined : session.resume
       const observationLease = await this.ports.observerIdentity.fence(session)
+      const model = selection?.model ?? (freshStart ? (row.requestedModel ?? row.model) : undefined)
+      const effort =
+        selection?.effort ?? (freshStart ? (row.requestedEffort ?? row.effort) : undefined)
       const setup: SessionRunSetup = {
         ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
         spawn: {
@@ -665,10 +677,10 @@ export class SessionRun {
           geometry: session.terminal.geometry,
           ...(subagentModel !== undefined ? { subagentModel } : {}),
           ...(seedCliTheme !== undefined ? { seedCliTheme } : {}),
-          // The harness owns resume behaviour: only a selection made for this wake sets model
-          // or effort.
-          ...(selection && selection.model !== 'auto' ? { model: selection.model } : {}),
-          ...(selection && selection.effort !== 'auto' ? { effort: selection.effort } : {}),
+          // Only a fresh start needs its original selection. A native resume
+          // keeps the harness's choice unless the wake requested a change.
+          ...(model && model !== 'auto' ? { model } : {}),
+          ...(effort && effort !== 'auto' ? { effort } : {}),
         },
         credential,
         ...(workFolder ? { workFolder } : {}),
@@ -695,6 +707,14 @@ export class SessionRun {
         // Waking resets the hibernation idle timer.
         session.markResumed(draft)
       })
+      if (
+        freshStart &&
+        !wish.replace &&
+        !wish.adoptedBinding &&
+        (freshWake || (parked(status) && (await this.ports.store.cloudMachines.get(row.machineId))))
+      ) {
+        await this.restoreFirstPrompt(sessionId)
+      }
       // A wake on a model the catalogue does not know leaves its event, as before.
       if (selection?.forced) await this.recordForcedModel(session, selection.model, command)
       // Publish the row once the hand-over's transaction committed.
@@ -786,6 +806,40 @@ export class SessionRun {
       throw new PrepareRefusal('body-too-large')
     }
     return body
+  }
+
+  // Only for a new sandbox process that never obtained a conversation.
+  // Keep the original ledger id, sender, attachments and FIFO position.
+  // A queued prompt is already durable and must keep its custody history.
+  private async restoreFirstPrompt(sessionId: SessionId): Promise<void> {
+    const { store } = this.ports
+    const id = spawnPromptMessageId(sessionId)
+    const prompt = await store.messages.getMessage(id)
+    if (
+      prompt?.deliveryStatus !== 'unknown' ||
+      prompt.deliveredTo !== sessionId ||
+      prompt.retractRequestedAt ||
+      prompt.held ||
+      prompt.transcriptItem ||
+      prompt.harnessRef?.length
+    )
+      return
+    const principal = SYSTEM_INBOX_PRINCIPAL
+    await enqueueWithRetry(store, {
+      id,
+      sessionId,
+      sourceMessageId: id,
+      text: prompt.body,
+      queuedAt: Date.parse(prompt.createdAt),
+      inputOrigin: prompt.fromKind === 'agent' ? 'mail' : 'controller',
+      delivery: 'when-ready',
+      principalKind: principal.kind,
+      principalRef: principal.principalRef,
+      delegationRef: principal.delegation,
+      ...inboxActorColumns(principal.attribution.actor),
+      onBehalfOf: principal.attribution.onBehalfOf,
+      attachmentsJson: prompt.attachments?.length ? JSON.stringify(prompt.attachments) : null,
+    })
   }
 
   /** The setup of a run for a row that is not parked: nothing is written or fenced. */
