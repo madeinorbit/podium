@@ -17,7 +17,7 @@ import { openDaemonDatabase, openHeldSessionStore, openReportStore, SESSION_ENDE
 import { HeldSessions } from '../held-sessions'
 import type { SpawnControl } from '../session-observers'
 import { createDaemonSettings } from '../settings'
-import { createHibernation, HIBERNATION_SAMPLE_INTERVAL_MS } from '.'
+import { createHibernation, HIBERNATION_SAMPLE_INTERVAL_MS, RESUMABLE_RECHECK_MS } from '.'
 
 const MACHINE = 'machine-hibernation'
 const T0 = new Date('2026-07-17T12:00:00.000Z').getTime()
@@ -103,6 +103,7 @@ function daemon(dir: string) {
   const sample = { usedPct: 10, reclaimable: 0 }
   const states = new Map<string, AgentRuntimeState>()
   const unsent = new Set<string>()
+  const conversations = { gone: new Set<string>(), looks: 0, fail: false }
   let reclaimed = 0
   const held: HeldSessions = new HeldSessions({
     store,
@@ -147,6 +148,11 @@ function daemon(dir: string) {
       return endConfirms.value
     },
     inputHeld: async (id) => unsent.has(id),
+    resumable: async ({ sessionId }) => {
+      conversations.looks += 1
+      if (conversations.fail) throw new Error('EMFILE')
+      return !conversations.gone.has(sessionId)
+    },
     clientTerminals: {
       close: async () => {},
       reclaimUnwatched: () => {
@@ -178,6 +184,8 @@ function daemon(dir: string) {
     states,
     /** Sessions whose input box holds sends never submitted (POD-9033). */
     unsent,
+    /** Sessions whose transcript is gone (POD-9290), and how often one was looked for. */
+    conversations,
     close,
     samples: () => samples,
     reclaimed: () => reclaimed,
@@ -309,6 +317,46 @@ describe("the daemon's hibernation", () => {
     d.unsent.delete(id)
     await vi.advanceTimersByTimeAsync(HIBERNATION_SAMPLE_INTERVAL_MS)
     expect(d.ended).toEqual([id])
+  })
+
+  it('keeps a session running whose conversation is gone, and parks the next one (POD-9290)', async () => {
+    const d = daemon(tempDir())
+    const [gone, kept] = [asSessionId('agent-0'), asSessionId('agent-1')]
+    await readyAgents(d, [gone, kept])
+    d.conversations.gone.add(gone)
+    await d.policy(POLICY)
+    await vi.advanceTimersByTimeAsync(HIBERNATION_SAMPLE_INTERVAL_MS)
+    expect(d.ended).toEqual([kept])
+    expect(d.store.read(gone)?.state).toBe('running')
+    expect(d.hibernation.idleCapUnmet()).toBe(1)
+    // It is not searched for at every pass: once more after the recheck time, not before.
+    const looks = d.conversations.looks
+    await vi.advanceTimersByTimeAsync(RESUMABLE_RECHECK_MS / 2)
+    expect(d.conversations.looks).toBe(looks)
+    // The file is back (its next turn wrote one): the session can be parked again.
+    d.conversations.gone.delete(gone)
+    await vi.advanceTimersByTimeAsync(RESUMABLE_RECHECK_MS)
+    expect(d.ended).toEqual([kept, gone])
+  })
+
+  it('does not park on a look that failed', async () => {
+    const d = daemon(tempDir())
+    const id = asSessionId('agent-0')
+    await readyAgents(d, [id])
+    d.conversations.fail = true
+    await d.policy(POLICY)
+    await vi.advanceTimersByTimeAsync(2 * HIBERNATION_SAMPLE_INTERVAL_MS)
+    expect(d.ended).toEqual([])
+  })
+
+  it('one that must keep running does not hold back the backstop (POD-9290)', async () => {
+    const d = daemon(tempDir())
+    const [gone, kept] = [asSessionId('agent-0'), asSessionId('agent-1')]
+    await readyAgents(d, [gone, kept])
+    d.conversations.gone.add(gone)
+    await d.policy({ ...POLICY, maxIdleSessions: null, idleMinutes: 24 * 60, backstopMinutes: 60 })
+    await vi.advanceTimersByTimeAsync(61 * 60_000)
+    expect(d.ended).toEqual([kept])
   })
 
   it('protects a session whose parking facts have not arrived', async () => {

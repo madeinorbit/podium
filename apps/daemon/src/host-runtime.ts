@@ -170,7 +170,7 @@ import {
   stopSessionProcess,
 } from './control/session'
 import { headlessTurnChildEnv } from './control/session-env'
-import { sourceForRead, transcriptAnnotations } from './control/transcripts'
+import { conversationResumable, sourceForRead, transcriptAnnotations } from './control/transcripts'
 import {
   createSchemaGate,
   refuseConvergence,
@@ -2488,6 +2488,8 @@ export async function createDaemonHostRuntime(args: {
         endProcess: (sessionId) => endSessionProcess(ctx, sessionId),
         inputHeld: async (sessionId) =>
           (await terminalRuntime?.holdsUnsentSend(sessionId)) ?? false,
+        resumable: (session) =>
+          conversationResumable(ctx, { ...session, agentKind: session.agentKind as AgentKind }),
         ...(clientTerminals ? { clientTerminals } : {}),
       })
       ctx.hibernation = hibernation

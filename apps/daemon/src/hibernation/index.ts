@@ -22,7 +22,7 @@
  */
 import { driverFamilyForId } from '@podium/harness'
 import { createLogger } from '@podium/logger'
-import { asSessionId, type HibernationPolicy, type SessionId } from '@podium/model'
+import { asSessionId, type HibernationPolicy, type ResumeRef, type SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import {
   HIBERNATION_SESSION_SETTING_KEY,
@@ -44,6 +44,13 @@ const log = createLogger('daemon:hibernation')
 
 /** How often the daemon samples while the policy is enabled. */
 export const HIBERNATION_SAMPLE_INTERVAL_MS = 5_000
+
+/**
+ * How long a session found without its conversation is not looked at again, unless it worked
+ * meanwhile: a pass runs every five seconds, and a look for a missing file searches every folder
+ * the harness has.
+ */
+export const RESUMABLE_RECHECK_MS = 10 * 60_000
 
 export interface HibernationDeps {
   readonly settings: Pick<DaemonSettings, 'registerSettingHandler' | 'currentSetting'>
@@ -68,6 +75,18 @@ export interface HibernationDeps {
    * evidence, as before.
    */
   readonly inputHeld?: (sessionId: SessionId) => Promise<boolean>
+  /**
+   * Whether the session's harness could take its conversation up again (POD-9290). A park ends the
+   * process, and a session whose transcript is gone lives in that process alone: it would come
+   * back knowing nothing. It keeps running and counts as protected. A person's own stop does not
+   * ask. Absent (tests): every session can.
+   */
+  readonly resumable?: (session: {
+    readonly sessionId: SessionId
+    readonly agentKind: string
+    readonly cwd: string
+    readonly resume: ResumeRef
+  }) => Promise<boolean>
   readonly clientTerminals?: {
     close(sessionId: SessionId): Promise<void>
     reclaimUnwatched(): Promise<unknown> | unknown
@@ -214,6 +233,37 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
   ): ParkingEnd =>
     ({ kind, because, ...(detail ? { detail: detail.slice(0, 200) } : {}) }) as ParkingEnd
 
+  /** Sessions found without their conversation: when, and their last activity then. */
+  const unresumable = new Map<SessionId, { at: number; lastActiveAt: number }>()
+  const canComeBack = async (sessionId: SessionId): Promise<boolean> => {
+    const row = rowOf(sessionId)
+    if (!deps.resumable || !row?.resume) return true
+    const known = unresumable.get(sessionId)
+    if (known?.lastActiveAt === row.lastActiveAt && now() - known.at < RESUMABLE_RECHECK_MS)
+      return false
+    const { agentKind, cwd, resume } = row
+    const resumable = await deps
+      .resumable({ sessionId, agentKind, cwd, resume })
+      // A look that failed proves nothing, and a park could not be taken back.
+      .catch((err: unknown) => {
+        log.warn('could not look for the conversation of a session to park', { sessionId, err })
+        return false
+      })
+    if (resumable) {
+      unresumable.delete(sessionId)
+      return true
+    }
+    unresumable.set(sessionId, { at: now(), lastActiveAt: row.lastActiveAt })
+    if (!known) {
+      log.info('not parking a session: its conversation is not on disk, only in its process', {
+        sessionId,
+        agentKind,
+        resumeValue: resume.value,
+      })
+    }
+    return false
+  }
+
   const decider = new HibernationDecider({
     sessions: () => {
       rowsCache = rowsById()
@@ -221,6 +271,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
     },
     readyToPark: (sessionIds) => readiness.ready(sessionIds),
     park: async (sessionId, because, detail) => {
+      if (!(await canComeBack(sessionId))) return false
       if (await deps.inputHeld?.(sessionId).catch(() => false)) {
         log.info('not parking a session: its input box holds sends never submitted', {
           sessionId,
@@ -254,6 +305,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
     const ids = new Set<string>(rows.keys())
     activity.retain(ids)
     readiness.retain(ids)
+    for (const id of unresumable.keys()) if (!ids.has(id)) unresumable.delete(id)
     // A park whose process end was not confirmed, or one a restart left: finish it first.
     for (const row of rows.values()) {
       if (row.state === 'parking') await finish(asSessionId(row.sessionId))
