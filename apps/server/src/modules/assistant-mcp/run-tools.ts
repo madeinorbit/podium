@@ -302,7 +302,8 @@ export const INTERRUPT_TASK_TOOL: AssistantTool = {
     readOnlyHint: false,
     // The turn's work so far stays; its unfinished step is lost.
     destructiveHint: true,
-    idempotentHint: true,
+    // Without the turn, a second call may stop the next one.
+    idempotentHint: false,
     openWorldHint: false,
   },
   async run(args, ctx) {
@@ -471,13 +472,13 @@ export const CONTINUE_TASK_TOOL: AssistantTool = {
 const RESTARTS = ['same-agent', 'new-agent'] as const
 
 const BOTH_WAYS =
-  'Ask the person, or choose for them: restart "same-agent" stops it and wakes it on the new model with its conversation; restart "new-agent" lets a new agent take over the branch and files without the conversation. Nothing was changed.'
+  'Ask the person which they want: restart "same-agent" stops it and wakes it on the new model with its conversation; restart "new-agent" lets a new agent take over the branch and files without the conversation. Nothing was changed.'
 
 export const CHANGE_MODEL_TOOL: AssistantTool = {
   name: 'change_model',
   title: 'Change the model of a running task',
   description:
-    'Switch the model or the effort (how hard it thinks) of the agent already on a task, e.g. "use Opus for this" or "let it think harder". For a new task pass the model to start_task instead. Without restart nothing is stopped: the agent keeps its work and conversation and uses the new model from its next message. Some agents take their model only when they start, and a sleeping agent has to be woken; the answer then says so and you call again with restart. The task, its branch and its files stay in every case.',
+    'Switch the model or the effort (how hard it thinks) of the agent already on a task, e.g. "use Opus for this" or "let it think harder". For a new task pass the model to start_task instead. Without restart nothing is stopped: the agent keeps its work and conversation and uses the new model from its next message. Some agents take their model only when they start, and a sleeping agent has to be woken; the answer then says so. Tell the person what a restart does and ask before you call again with restart: same-agent stops its current step, new-agent also loses the conversation. The task, its branch and its files stay in every case.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -525,7 +526,8 @@ export const CHANGE_MODEL_TOOL: AssistantTool = {
   annotations: {
     title: 'Change the model of a running task',
     readOnlyHint: false,
-    destructiveHint: false,
+    // With restart it stops the agent's current step.
+    destructiveHint: true,
     idempotentHint: false,
     openWorldHint: false,
   },

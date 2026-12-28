@@ -287,7 +287,7 @@ describe('an offer choice', () => {
     }
     const first = await h.ok(args)
     expect(first).toMatchObject({ task: h.task.ref, outcome: 'delivered' })
-    const messageId = replyMessageId(h.connection.id, 'req-offer')
+    const messageId = replyMessageId(h.connection.id, 'req-offer', h.task.id, args.choice)
     expect(first.delivered).toMatchObject({ kind: 'offer', askId, messageId })
 
     await nextDeliverCommand(h.o.daemon, sid)
@@ -545,8 +545,14 @@ describe('free text', () => {
     const first = await h.ok(args)
     const second = await h.ok(args)
     expect(first).toMatchObject({ outcome: 'delivered', delivered: { kind: 'text', askId: null } })
-    expect(first.delivered.messageId).toBe(replyMessageId(h.connection.id, 'req-text'))
+    expect(first.delivered.messageId).toBe(
+      replyMessageId(h.connection.id, 'req-text', h.task.id, args.text),
+    )
     expect(second.delivered.messageId).toBe(first.delivered.messageId)
+    // Used again for other words, the id does not swallow them.
+    expect(
+      replyMessageId(h.connection.id, 'req-text', h.task.id, 'Use SQLite after all.'),
+    ).not.toBe(first.delivered.messageId)
     await nextDeliverCommand(h.o.daemon, sid)
     expect(await h.typed(sid)).toEqual(['Use Postgres instead.\n\n(via ChatGPT)'])
     expect(await h.message(first.delivered.messageId)).toMatchObject({

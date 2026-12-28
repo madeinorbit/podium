@@ -228,7 +228,7 @@ const NULLABLE_WORD: JsonSchemaType = { type: ['string', 'null'] }
 export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
   name: 'wait_for_tasks',
   title: 'Wait for tasks',
-  description: `Wait until something happens on one or more tasks, instead of calling get_task again and again. Use it when the person wants to hear when work is done. It answers as soon as a task needs the person, failed, is done, changes its word or finishes a step; otherwise after ${WAIT_MAX_SECONDS} seconds with stillWaiting true, which does not mean the work is done. To wait on, call it again with the same tasks and pass the cursor of the last answer as after: you then hear only what is new, also what happened between the two calls. Put all tasks in one call. Coding tasks take minutes to hours: when you cannot keep waiting, tell the person where it stands and look again when they ask.`,
+  description: `Wait until something happens on up to ${WAIT_MAX_TASKS} tasks, instead of calling get_task again and again. It answers when a task needs the person, failed, is done, changes its word or finishes a step (which can leave the work open), else after ${WAIT_MAX_SECONDS} seconds with stillWaiting. To wait on, call it with the same tasks and the last cursor as after; nothing in between is missed. Put all tasks in one call. Podium sends nothing after you stop calling: when you cannot keep waiting, tell the person so.`,
   inputSchema: {
     type: 'object',
     properties: {

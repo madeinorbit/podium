@@ -593,9 +593,9 @@ describe('nothing else', () => {
     expect(
       await submit('effects.create', {
         id: 'eff_00000000-0000-4000-8000-000000000001',
-        kind: 'issue.addSession',
+        kind: 'issue.rebase',
         target: { kind: 'issue', id: (await h.task(principal)).id },
-        input: { sessionId: '00000000-0000-4000-8000-000000000002' },
+        input: {},
       }),
     ).toMatchObject(refused)
   })

@@ -602,7 +602,11 @@ export type TaskPicks = Pick<
  * Whether a filed task holds these choices. A start records the machine it chose on the task, so
  * a request that names no machine fits a task on any.
  */
-export const holdsChoice = (task: TaskPicks, choice: StartChoice): boolean =>
+export const holdsChoice = (
+  // A row's own form: a pick never made is null there.
+  task: { readonly [Key in keyof TaskPicks]: TaskPicks[Key] | null },
+  choice: StartChoice,
+): boolean =>
   (task.defaultAgent || UNSET) === (choice.agent ?? UNSET) &&
   (task.defaultModel || UNSET) === (choice.model ?? UNSET) &&
   (task.defaultEffort || UNSET) === (choice.effort ?? UNSET) &&

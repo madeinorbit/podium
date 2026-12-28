@@ -186,7 +186,7 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
   name: 'merge_task',
   title: 'Merge a task',
   description:
-    'Land a task’s change: Podium merges the task’s branch into the branch it was made from, on the machine that has the repository, then closes the task and stops its agents. Call it only when the person asked you to merge this task (“merge it”, “land it”), never because the work looks finished. It cannot be undone from here. The answer’s outcome is what happened: landed (with the commit), refused (nothing was merged; reason says why and next what to do), running (not merged yet; call merge_task again to keep waiting) or unknown. Tell the person it is merged only when the outcome is landed. Pass expectedHead, the commit of the change the person looked at, so that commits added since are not merged unseen.',
+    'Merge a task’s branch into the branch it was made from, close the task and stop its agents. Only when the person asked for this task to be merged, never because it looks finished; it cannot be undone from here. Pass expectedHead, the tip of the change they looked at, so that newer commits are not merged unseen; never replace it with a newer commit they have not agreed to. Only outcome landed means merged. refused: reason and next say what to do. running: wait five seconds and call it again unchanged. unknown: stop, and give the person the link.',
   inputSchema: {
     type: 'object',
     properties: {

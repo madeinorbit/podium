@@ -26,7 +26,7 @@
  * SCOPE is the connection guard's. The task is read as the connection first, so one outside the
  * assistant's reach is refused before anything is sent, and the steering port then decides
  * every form as a WRITE on the task (POD-6328). It is decided again at delivery (steering.ts).
- * IDEMPOTENCY: a `requestId` becomes the message's own id, so a repeat is the same message
+ * IDEMPOTENCY: a `requestId` and the words become the message's own id, so a repeat is the same message
  * (POD-4763); an answer is given once whatever id it carries, since the question is claimed.
  */
 
@@ -61,13 +61,19 @@ const ASK_ID_MAX = 400
 const SEEN_WITHIN_MS = 6_000
 
 /**
- * The message id a `requestId` names: the ledger's own `msg_<uuid>` form, derived
- * from (connection, requestId) so a retry sends under the same id and the
- * ledger answers it with the message it already stored.
+ * The message id a `requestId` names: the ledger's own `msg_<uuid>` form, derived from the
+ * connection, the id, the task and the words, so a retry sends under the same id and the ledger
+ * answers it with the message it already stored. An id used again for other words names another
+ * message: the ledger would otherwise answer with the first one and the new words be lost.
  */
-export function replyMessageId(connectionId: string, requestId: string): string {
+export function replyMessageId(
+  connectionId: string,
+  requestId: string,
+  taskId: string,
+  words: unknown,
+): string {
   const hex = createHash('sha256')
-    .update(`assistant:${connectionId}:reply:${requestId}`)
+    .update(JSON.stringify(['assistant-reply', connectionId, requestId, taskId, words]))
     .digest('hex')
   // A UUID's shape (version 8, RFC 9562 variant): the ledger's id regex.
   const variant = ((Number.parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16)
@@ -425,7 +431,7 @@ const replyTool: AssistantTool = {
   name: 'reply',
   title: 'Reply to a task',
   description:
-    "Steer a task the way the person would in Podium. Pass `choice` to answer one of get_task's asks: an offer's action (by label or number; add `input` when the action takes words), a pending question's option, or the task's own question. Or pass `text` to send the agent new instructions; it reaches whoever works the task and starts one if none is running. The answer says whether the agent has seen a message or it is queued. Pass a requestId so a retry never sends twice; the same call again then says whether it was seen meanwhile.",
+    "Answer one of a task's open asks with choice, or give its agent new instructions with text: one of the two. choice takes an offer's action (label or number, with input when it takes words), a question's option, or the answer in words. text reaches whoever works on the task and starts an agent if none runs. delivered.seen says whether the agent has it: seen, queued or not-delivered. Pass a requestId: a retry with the same id and words is not sent twice and says whether it was seen meanwhile.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -451,7 +457,7 @@ const replyTool: AssistantTool = {
             type: 'string',
             minLength: 1,
             maxLength: ASK_ID_MAX,
-            description: "An ask's id from get_task.",
+            description: "An open ask's id, from list_tasks or get_task.",
           },
           option: {
             type: 'string',
@@ -473,7 +479,7 @@ const replyTool: AssistantTool = {
         type: 'string',
         minLength: 1,
         maxLength: REQUEST_ID_MAX,
-        description: 'Your id for this reply; a retry with the same id is not sent twice.',
+        description: 'Your id for this reply; the same id with the same words is not sent twice.',
       },
     },
     required: ['task'],
@@ -565,7 +571,10 @@ async function steer(
     )
   }
   const requestId = typeof args.requestId === 'string' ? args.requestId : undefined
-  const messageId = requestId ? replyMessageId(ctx.connection.id, requestId) : undefined
+  // With the words, so an id used again for something else is a message of its own, not a lost one.
+  const messageId = requestId
+    ? replyMessageId(ctx.connection.id, requestId, report.id, text ?? choice)
+    : undefined
   if (text !== undefined) {
     if (!text.trim()) throw new ToolRefusal('The text is empty.')
     return await sendText(ctx, report, text, messageId, {

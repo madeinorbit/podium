@@ -253,7 +253,8 @@ export const UPDATE_TOOL: AssistantTool = {
   annotations: {
     title: 'Edit a task',
     readOnlyHint: false,
-    destructiveHint: false,
+    // Stage done stops the task's agents.
+    destructiveHint: true,
     idempotentHint: true,
     openWorldHint: false,
   },
