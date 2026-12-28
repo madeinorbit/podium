@@ -9,6 +9,7 @@ import type {
   AssistantConnectionEnded,
   PluginAssistantConnections,
 } from './modules/assistant-connections/platform-port'
+import type { AssistantSignIns } from './modules/assistant-connections/sign-ins'
 import type { EventBus } from './modules/bus'
 import type { JobKind, JobKindDefinition, JobKindRef } from './modules/jobs/kinds'
 import type { WorkspaceImportGrants } from './modules/workspace-import/grants'
@@ -268,6 +269,13 @@ export interface PodiumPlugin {
    * hook that throws is called again with backoff. The connection id never comes back.
    */
   onAssistantConnectionEnded?(ended: AssistantConnectionEnded): Promise<void>
+  /**
+   * UNTIL WHEN CONNECTED ASSISTANTS CAN WORK WITHOUT THEIR PERSON (POD-9279). The platform keeps
+   * the refresh tokens, and one can end while the connection stays live: nobody used it for a
+   * month, or the platform withdrew it. Answered from the platform's own rows when a person opens
+   * Settings; never stored here. See {@link AssistantSignIns} for the answer.
+   */
+  readonly assistantSignIns?: AssistantSignIns
   /**
    * THE IMPORT GRANTS of moved workspaces (POD-9040, modules/workspace-import/grants.ts): the
    * hosted edition issues them on its account page and answers for them here. With it, a hosted

@@ -7,7 +7,11 @@ import {
 import { instancePreferences } from '@podium/client-graph/instance-preferences'
 import { here } from '@podium/client-graph/lookup'
 import { myPreferences } from '@podium/client-graph/per-user-records'
-import { INSTANCE_PREFERENCES_ROW_ID, type ServerSecretKey } from '@podium/model/browser'
+import {
+  INSTANCE_PREFERENCES_ROW_ID,
+  type IssueId,
+  type ServerSecretKey,
+} from '@podium/model/browser'
 import type { PodiumSettings } from '@podium/runtime'
 import { observer } from 'mobx-react-lite'
 import type { JSX } from 'react'
@@ -50,6 +54,12 @@ export type SettingsTab = SettingsPage
 const CredentialsSection = lazy(() =>
   throughRestarts(() => import('@/features/credentials/CredentialsSection')).then((module) => ({
     default: module.CredentialsSection,
+  })),
+)
+// Connected assistants (POD-9279): only needed on Connections.
+const ConnectionsSection = lazy(() =>
+  throughRestarts(() => import('./sections/connections')).then((module) => ({
+    default: module.ConnectionsSection,
   })),
 )
 // What agents remember about me (POD-7748): only needed on Memory.
@@ -114,6 +124,8 @@ interface SectionContext {
   secretError: string | null
   setSecret: (key: ServerSecretKey, value: string) => Promise<void>
   clearSecret: (key: ServerSecretKey) => Promise<void>
+  /** Leave Settings for one task's page. */
+  openIssue: (id: IssueId) => void
 }
 
 /** The page-to-section lookup. Controls edit their own settings leaves; the
@@ -128,6 +140,11 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
   credentials: ({ settings, patch }) => (
     <SettingsPageSection id="credentials">
       <CredentialsSection settings={settings} patch={patch} />
+    </SettingsPageSection>
+  ),
+  connections: ({ trpc, openIssue }) => (
+    <SettingsPageSection id="connections">
+      <ConnectionsSection trpc={trpc} onOpenIssue={openIssue} />
     </SettingsPageSection>
   ),
   memory: () => (
@@ -257,11 +274,13 @@ const SettingsViewBody = observer(function SettingsViewBody({
   onClose: () => void
   settingsTab: ReturnType<typeof useSettingsTab>
 }): JSX.Element {
-  const { trpc, setSettingsTab, setPreferences, setInstancePreferences } = useSettingsClient()
+  const { trpc, setSettingsTab, setPreferences, setInstancePreferences, setOpenIssueId, setView } =
+    useSettingsClient()
+  const server = useServerCapabilities()
   // The admin area is drawn only from the server's answer (POD-6299).
   const adminViewer = useAdminSections()
   const adminSections = adminViewer.sections
-  const offeredGroups = visibleSettingsGroups(SETTINGS_GROUPS, adminSections)
+  const offeredGroups = visibleSettingsGroups(SETTINGS_GROUPS, adminSections, server)
   const settingsTabs = offeredGroups.flatMap((g) => g.tabs)
   const pool = useWorklistPool()
   // Both preference tiers are synced records: my `userPreferences` (POD-6673)
@@ -464,6 +483,10 @@ const SettingsViewBody = observer(function SettingsViewBody({
             setSecret: (key, value) =>
               writeSecret(() => trpc.settings.setSecret.mutate({ key, value })),
             clearSecret: (key) => writeSecret(() => trpc.settings.clearSecret.mutate({ key })),
+            openIssue: (id) => {
+              setOpenIssueId(id)
+              setView('issues')
+            },
           })}
         </Suspense>
       ) : (

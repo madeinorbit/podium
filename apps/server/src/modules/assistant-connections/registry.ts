@@ -27,10 +27,14 @@ import {
   type AssistantConnectionRecord,
   type AssistantConnectionService,
 } from './service'
+import type { SignInState } from './sign-ins'
 
 /** Exactly what the assistant-connection family reaches, named. */
 export interface AssistantConnectionState {
-  readonly connections: Pick<AssistantConnectionService, 'list' | 'updatePolicy' | 'revoke'>
+  readonly connections: Pick<
+    AssistantConnectionService,
+    'list' | 'updatePolicy' | 'revoke' | 'signInsOf' | 'namesOf'
+  >
   readonly profiles: Pick<AgentProfileService, 'find'>
   /** The registered repositories the caller may work in. */
   readonly repos: () => Promise<
@@ -56,6 +60,17 @@ export interface AssistantConnectionView {
   readonly lastUsedAt: string | null
 }
 
+/** A connection in the list: what is stored, and whether its sign-in still works. */
+export interface AssistantConnectionListed extends AssistantConnectionView {
+  readonly signIn: SignInState
+}
+
+/** What an assistant is called, for a task it created. */
+export interface AssistantName {
+  readonly id: AssistantConnectionId
+  readonly name: string
+}
+
 /** A repository the allowlist may name: one entry however many machines have it. */
 export interface AssistantRepoChoice {
   readonly id: RepoId
@@ -72,6 +87,18 @@ export const connectionView = (row: AssistantConnectionRecord): AssistantConnect
   createdAt: row.createdAt,
   lastUsedAt: row.lastUsedAt,
 })
+
+/** The caller's live connections, each with the state of its sign-in. */
+export async function listConnections(
+  state: Pick<AssistantConnectionState, 'connections' | 'member'>,
+): Promise<AssistantConnectionListed[]> {
+  const rows = await state.connections.list(state.member)
+  const signIns = await state.connections.signInsOf(rows.map((row) => row.id))
+  return rows.map((row) => ({
+    ...connectionView(row),
+    signIn: signIns.get(row.id) ?? { state: 'unknown' },
+  }))
+}
 
 /** The repositories the caller may work in, each once, named by its folder. */
 export async function repoChoices(

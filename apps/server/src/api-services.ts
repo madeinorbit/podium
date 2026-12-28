@@ -71,6 +71,7 @@ import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
 import { AssistantConnectionService } from './modules/assistant-connections/service'
+import type { SignInStatesOf } from './modules/assistant-connections/sign-ins'
 import { placeAutomation } from './modules/automations/placement'
 import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/automations/prompt'
 import { AutomationsService } from './modules/automations/service'
@@ -563,6 +564,8 @@ export interface ApiServiceParts {
   readonly memberCredentials?: MemberCredentials
   /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
   readonly workspaceLimits?: WorkspaceLimitsOf
+  /** Until when connected assistants stay signed in (POD-9279); absent: nobody can say. */
+  readonly assistantSignIns?: SignInStatesOf
   /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
   readonly cloud?: Pick<CloudRuntimeProvider, 'configured'>
   /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
@@ -872,6 +875,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     store,
     writer: writes.system('issues.server'),
     now,
+    ...(parts.assistantSignIns ? { signIns: parts.assistantSignIns } : {}),
   })
   // The transcript lake's reads, rows and parts, in every process (POD-8163); its mirror is the
   // machine process's.

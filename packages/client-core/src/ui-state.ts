@@ -593,6 +593,7 @@ export type MainView = 'workspace' | 'settings' | 'usage' | 'issues' | 'automati
 export const SETTINGS_PAGE_IDS = [
   'agents',
   'credentials',
+  'connections',
   'memory',
   'notifications',
   'appearance',

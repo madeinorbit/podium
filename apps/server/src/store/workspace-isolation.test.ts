@@ -681,6 +681,7 @@ const peopleGroup: Group = {
       read: async ({ store }) => ({
         own: await store.assistantConnections.liveOfMember(people.user()),
         homes: [...(await store.assistantConnections.liveHomesAmong([people.SHARED.home]))],
+        names: [...(await store.assistantConnections.namesAmong([people.SHARED.connection]))],
       }),
       write: async ({ store }) => {
         await store.assistantConnections.end(people.SHARED.connection, AT)

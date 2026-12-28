@@ -40,6 +40,7 @@ import type { AssistantConnectionRecord } from '../../store/assistant-connection
 import { createIssueRow } from '../issues/service/creation'
 import type { IssueWriter } from '../issues/service/types'
 import { endConnection } from './ending'
+import type { SignInState, SignInStatesOf } from './sign-ins'
 
 export type { AssistantConnectionRecord } from '../../store/assistant-connections'
 
@@ -91,6 +92,8 @@ export interface AssistantConnectionDeps {
   /** Writes the home issue, as the issue service's own work for the member. */
   readonly writer: IssueWriter
   readonly now: () => number
+  /** Until when each assistant's sign-in lasts, asked of the platform. Absent: nobody knows. */
+  readonly signIns?: SignInStatesOf
 }
 
 /** "Last used" moves at most this often: an assistant polls, and each move is a write. */
@@ -221,6 +224,21 @@ export class AssistantConnectionService {
   /** The member's live connections, newest first. */
   async list(member: UserId): Promise<AssistantConnectionRecord[]> {
     return await this.rows.liveOfMember(member)
+  }
+
+  /** Whether each of these connections can still act without its person, asked now. */
+  async signInsOf(
+    ids: readonly AssistantConnectionId[],
+  ): Promise<ReadonlyMap<AssistantConnectionId, SignInState>> {
+    if (ids.length === 0 || !this.deps.signIns) return new Map()
+    return await this.deps.signIns(ids, this.deps.now())
+  }
+
+  /** What each of these connections' assistants is called, ended connections included. */
+  async namesOf(
+    ids: readonly AssistantConnectionId[],
+  ): Promise<ReadonlyMap<AssistantConnectionId, string>> {
+    return await this.rows.namesAmong(ids)
   }
 
   /** Change the policy of the member's own live connection. An absent field is kept. */

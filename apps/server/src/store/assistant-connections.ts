@@ -100,6 +100,15 @@ const liveHomes = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/** The clients' names of these connections, ended ones included. */
+const connectionNames = preparedFamily((db, t, size: number) =>
+  db
+    .select({ id: t.assistantConnections.id, clientName: t.assistantConnections.clientName })
+    .from(t.assistantConnections)
+    .where(inWorkspace(t.assistantConnections, inListOf(t.assistantConnections.id, size)))
+    .prepare(),
+)
+
 const insertConnection = prepared((db, t) =>
   db
     .insert(t.assistantConnections)
@@ -234,6 +243,16 @@ export class AssistantConnectionsRepository {
     const size = inListSize(issueIds.length)
     const rows = await liveHomes(this.db, size).all(inListValues(issueIds, size))
     return new Set(rows.map((row) => row.homeIssueId))
+  }
+
+  /** What each of these connections' assistants is called, ended connections included. */
+  async namesAmong(
+    ids: readonly AssistantConnectionId[],
+  ): Promise<ReadonlyMap<AssistantConnectionId, string>> {
+    if (ids.length === 0) return new Map()
+    const size = inListSize(ids.length)
+    const rows = await connectionNames(this.db, size).all(inListValues(ids, size))
+    return new Map(rows.map((row) => [row.id, row.clientName]))
   }
 
   async insert(record: AssistantConnectionRecord): Promise<void> {

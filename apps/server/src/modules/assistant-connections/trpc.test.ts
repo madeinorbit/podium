@@ -1,5 +1,5 @@
 /** Settings → assistants (POD-9275): the served procedures, over the composed server. */
-import { asRepoId, firstAdminMemberId } from '@podium/model'
+import { asRepoId, firstAdminMemberId, newAssistantConnectionId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
 import { coarselyPermitted } from '../front-door'
 import { plainCommands } from '../plain-command/commands'
@@ -33,6 +33,8 @@ describe('assistantConnections', () => {
         agentProfileId: null,
         createdAt: h.connection.createdAt,
         lastUsedAt: null,
+        // No platform answers for sign-ins here.
+        signIn: { state: 'unknown' },
       },
     ])
     expect(repos).toEqual([{ id: expect.any(String), name: 'podium' }])
@@ -53,6 +55,16 @@ describe('assistantConnections', () => {
     ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
     // The refused call changed neither field.
     expect((await h.api.list()).connections[0]).toMatchObject({ repos: [repo.id] })
+  })
+
+  it('names tells what an assistant is called, also after its connection ended', async () => {
+    const h = await harness()
+    const ids = [h.connection.id, newAssistantConnectionId()]
+    const named = [{ id: h.connection.id, name: 'ChatGPT' }]
+    expect(await h.api.names({ ids })).toEqual(named)
+    await h.api.revoke({ id: h.connection.id })
+    expect(await h.api.names({ ids })).toEqual(named)
+    expect(await h.api.names({ ids: [] })).toEqual([])
   })
 
   it('revoke ends it; a second revoke finds nothing', async () => {

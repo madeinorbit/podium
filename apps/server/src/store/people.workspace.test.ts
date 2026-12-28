@@ -421,6 +421,9 @@ describe('reads answer only their own workspace', () => {
       expect(await connections.liveOfClient(user(), SHARED.client)).toMatchObject(own)
       expect(await connections.liveOfMember(user())).toMatchObject([own])
       expect(await connections.liveHomesAmong([SHARED.home])).toEqual(new Set([SHARED.home]))
+      expect(await connections.namesAmong([SHARED.connection])).toEqual(
+        new Map([[SHARED.connection, own.clientName]]),
+      )
       onlyOwn(await connections.liveOfMember(user()), tag)
     }
     // The same id, member, client and home issue in both: A's writes change A's row alone.
@@ -439,6 +442,8 @@ describe('reads answer only their own workspace', () => {
     expect(await a.assistantConnections.setPolicy(policy)).toBe(false)
     expect(await a.assistantConnections.liveOfClient(user(), SHARED.client)).toBeUndefined()
     expect(await a.assistantConnections.liveHomesAmong([SHARED.home])).toEqual(new Set())
+    // A task keeps naming the assistant that created it after the connection ended.
+    expect((await a.assistantConnections.namesAmong([SHARED.connection])).size).toBe(1)
     expect(await rowsOf(a, 'b')).toEqual(before)
     // An ended row frees its client's place; a second live one is refused.
     const next = {
