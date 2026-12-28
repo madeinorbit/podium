@@ -16,7 +16,7 @@ import {
   SandboxControls,
   SandboxMark,
 } from './SandboxControls'
-import { type Sandbox, sandboxes } from './sandbox-view'
+import { type Sandbox, sandboxes, startLine } from './sandbox-view'
 
 interface Address {
   issueId?: string
@@ -31,7 +31,7 @@ interface Address {
  * sessions on other machines (including separate sandboxes). */
 export function useSandbox({ issueId, sessionId, machineId }: Address) {
   const { pool } = useContext(CloudContext)
-  if (!pool) return
+  if (!pool || !sandboxes(pool).machines.length) return
   const session = sessionId ? here(pool.model('session', sessionId)) : undefined
   const id = sessionId
     ? session?.machineId
@@ -50,6 +50,35 @@ export const SandboxChip = observer(function SandboxChip(props: Address) {
   return <ConnectedSandbox box={box} session={session} {...props} />
 })
 
+/** Keep the task's own place visible. A new helper may be the only one
+ * waiting, or may fail on a different machine from the task. */
+export const TaskSandboxes = observer(function TaskSandboxes({ issueId }: { issueId: string }) {
+  const { pool } = useContext(CloudContext)
+  if (!pool || !sandboxes(pool).machines.length) return null
+  const task = here(pool.model('issue', issueId))
+  if (!task) return null
+  const primary = sandboxes(pool).at(task.machineId)
+  const lead = primary?.agentFor(issueId)
+  const pending = task.sessions.ready.filter((agent) => {
+    if (agent === lead || agent.archived || (agent.status !== 'starting' && !agent.spawnFailure))
+      return false
+    const box = sandboxes(pool).at(agent.machineId)
+    return box?.machine.cloud && !!startLine(box.machine.cloud, box.machine.online, agent)
+  })
+  if (!primary && !pending.length) return null
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      {primary && <ConnectedSandbox box={primary} session={lead} issueId={issueId} line />}
+      {pending.map((agent) => (
+        <div key={agent.sessionId} className="flex flex-wrap items-center gap-1">
+          <span className="truncate text-xs text-text-dim">{sessionDisplayName(agent)}</span>
+          <SandboxChip sessionId={agent.sessionId} line />
+        </div>
+      ))}
+    </div>
+  )
+})
+
 const ConnectedSandbox = observer(function ConnectedSandbox({
   box,
   session,
@@ -57,6 +86,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
   line,
   lineOnly,
 }: Address & { box: Sandbox; session?: SessionModel }) {
+  const { pool } = useContext(CloudContext)
   const api = useRequestClient<Trpc>()
   const sessions = useCommands<Trpc>().sessions
   const ui = useUi()
@@ -74,10 +104,10 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
       await submitNow(api, `cloud.${action}`, { machineId })
     },
     terminal() {
-      const task = box.tasks.find((task) => task.id === issueId) ?? box.tasks[0]
-      const path = session?.cwd ?? task?.worktreePath ?? task?.repoPath
+      const id = session?.issueId ?? issueId
+      const task = id && pool ? here(pool.model('issue', id)) : undefined
+      const path = session?.cwd || task?.worktreePath || task?.repoPath
       if (!path) return
-      const id = session?.issueId ?? task?.id
       const { sessionId } = sessions.launch({
         agentKind: 'shell',
         ...(id ? { issueId: asIssueId(id) } : {}),

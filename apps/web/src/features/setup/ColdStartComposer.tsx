@@ -312,9 +312,9 @@ export function ColdStartComposer({
       chatDriver !== undefined &&
       agentLoginCondition(selectedMachine, chatDriver.harness) === 'logged-out',
     cliAvailable: availableHeadedDriver !== undefined,
-    picked: pickedRunMode,
+    picked: cloud ? undefined : pickedRunMode,
   })
-  const headedLaunch = runMode.mode === 'cli'
+  const headedLaunch = !cloud && runMode.mode === 'cli'
   /**
    * SIGNED OUT IS NOT A DEAD END FOR A HEADED LAUNCH (POD-3911).
    *

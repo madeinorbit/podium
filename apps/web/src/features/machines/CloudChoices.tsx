@@ -1,6 +1,4 @@
-import type { MachineModel, MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
-import { lazy } from '@podium/mobx-helpers'
 import {
   CLOUD_MACHINE_SIZES,
   type CloudMachineSize,
@@ -8,10 +6,8 @@ import {
   type SandboxChoice,
 } from '@podium/model/browser'
 import { Check, Cloud } from 'lucide-react'
-import { compareShallow } from 'mobx'
 import { observer } from 'mobx-react-lite'
-import { type ReactNode, useMemo } from 'react'
-
+import type { ReactNode } from 'react'
 import {
   DropdownMenuItem,
   DropdownMenuSeparator,
@@ -21,6 +17,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { MENU_HINT } from '@/lib/menu-surface'
 import type { CloudPicker } from './cloud-place'
+import { sandboxes } from './sandbox-view'
 
 export const sizeLabel: Record<CloudMachineSize, string> = {
   small: 'Small',
@@ -30,29 +27,15 @@ export const sizeLabel: Record<CloudMachineSize, string> = {
 const cpu: Record<CloudMachineSize, number> = { small: 2, medium: 4, large: 8 }
 const resources = (size: CloudMachineSize) => `${cpu[size]} vCPU · ${cpu[size] * 2} GB`
 
-class SandboxChoices {
-  constructor(private readonly pool: MobxPool) {}
-  @lazy({ equals: compareShallow }) get named(): MachineModel[] {
-    return Array.from(this.pool.tables.machine.keys()).flatMap((id) => {
-      const machine = here(this.pool.model('machine', id))
-      return machine?.cloud?.purpose === 'sandbox' &&
-        machine.owned &&
-        machine.use === 'granted' &&
-        machine.cloud.powerDesired !== 'deleted'
-        ? [machine]
-        : []
-    })
-  }
-}
-
 interface Choices {
   picker: CloudPicker
   value?: CloudPlace
-  onSelect: (place: CloudPlace) => void
+  onSelect?: (place: CloudPlace) => void
   parentId?: string | null
   adding?: boolean
   /** In a start menu the Cloud row opens the list of agents. */
   agents?: ReactNode
+  expanded?: boolean
 }
 
 export const CloudChoices = observer(function CloudChoices({
@@ -62,6 +45,7 @@ export const CloudChoices = observer(function CloudChoices({
   parentId,
   adding,
   agents,
+  expanded,
 }: Choices) {
   if (!picker.visible) return null
   if (!picker.enabled)
@@ -74,8 +58,25 @@ export const CloudChoices = observer(function CloudChoices({
   const place = value ?? picker.place
   const select = (next: CloudPlace) => {
     picker.select(next)
-    onSelect(next)
+    onSelect?.(next)
   }
+  const options = (
+    <SandboxOptions
+      place={place}
+      picker={picker}
+      onSelect={select}
+      parentId={parentId}
+      adding={adding}
+    />
+  )
+  if (expanded)
+    return (
+      <>
+        {options}
+        <DropdownMenuSeparator />
+        {agents}
+      </>
+    )
   const label = (
     <>
       <Cloud aria-hidden="true" />
@@ -90,13 +91,7 @@ export const CloudChoices = observer(function CloudChoices({
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
           <DropdownMenuSubContent className="w-56">
-            <SandboxOptions
-              place={place}
-              picker={picker}
-              onSelect={select}
-              parentId={parentId}
-              adding={adding}
-            />
+            {options}
             <DropdownMenuSeparator />
             {agents}
           </DropdownMenuSubContent>
@@ -104,13 +99,7 @@ export const CloudChoices = observer(function CloudChoices({
       ) : (
         <>
           <DropdownMenuItem onClick={() => select(place)}>{label}</DropdownMenuItem>
-          <SandboxOptions
-            place={place}
-            picker={picker}
-            onSelect={select}
-            parentId={parentId}
-            adding={adding}
-          />
+          {options}
         </>
       )}
       <DropdownMenuSeparator />
@@ -124,9 +113,9 @@ const SandboxOptions = observer(function SandboxOptions({
   onSelect,
   parentId,
   adding,
-}: Choices & { place: CloudPlace }) {
+}: Choices & { place: CloudPlace; onSelect: (place: CloudPlace) => void }) {
   const pool = picker.pool
-  const choices = useMemo(() => pool && new SandboxChoices(pool), [pool])
+  const choices = pool && sandboxes(pool)
   const parent = parentId && pool ? here(pool.model('issue', parentId)) : undefined
   const options: { value: SandboxChoice; label: string }[] = [
     { value: 'task', label: adding ? 'This task’s sandbox' : 'Its own' },

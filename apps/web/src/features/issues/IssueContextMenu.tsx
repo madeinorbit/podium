@@ -219,7 +219,8 @@ export const IssueContextMenu = observer(function IssueContextMenu({
   // while the close dialog stands in for this panel: a press inside the dialog
   // lands outside the ref and Escape is the dialog's own, so unmounting the menu
   // here would take the dialog with it.
-  const { ref, pos } = useCursorMenu(anchor, onClose, { dismiss: !pendingClose })
+  const [cloudOpen, setCloudOpen] = useState(false)
+  const { ref, pos } = useCursorMenu(anchor, onClose, { dismiss: !pendingClose && !cloudOpen })
 
   const first = issues[0]
   if (!first) return null
@@ -589,6 +590,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
           data={menuData}
           onSelect={assignAgent}
           onOpenSetup={onClose}
+          onCloudOpenChange={setCloudOpen}
         />,
       ])
       continue
@@ -712,7 +714,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
       role="menu"
       aria-label="Task actions"
       className={`fixed z-[60] min-w-[196px] ${MENU_PANEL}`}
-      style={{ left: pos.x, top: pos.y }}
+      style={{ left: pos.x, top: pos.y, zIndex: cloudOpen ? 49 : undefined }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* What this panel acts on, named in
@@ -757,11 +759,13 @@ function IssueAgentSubmenu({
   data,
   onSelect,
   onOpenSetup,
+  onCloudOpenChange,
 }: {
   entry: Extract<IssueMenuConfig, { kind: 'submenu' }>
   data: IssueMenuData
   onSelect: (value: string) => void
   onOpenSetup: () => void
+  onCloudOpenChange: (open: boolean) => void
 }): JSX.Element {
   const cloud = useCloudPicker()
   const fleet = useAgentFleet(data.first)
@@ -769,17 +773,26 @@ function IssueAgentSubmenu({
   return (
     <>
       {cloud.visible && (
-        <DropdownMenu modal={false}>
-          <DropdownMenuTrigger className={MENU_ITEM}>
+        <DropdownMenu modal={false} onOpenChange={onCloudOpenChange}>
+          <DropdownMenuTrigger
+            role="menuitem"
+            disabled={!cloud.enabled}
+            className={cloud.enabled ? MENU_ITEM : MENU_ITEM_DISABLED}
+          >
             <Cloud size={14} aria-hidden="true" />
             Cloud
+            {cloud.reason ? (
+              <span className={MENU_HINT}>{cloud.reason}</span>
+            ) : (
+              <ChevronRight className="ml-auto" size={12} aria-hidden="true" />
+            )}
           </DropdownMenuTrigger>
-          <DropdownMenuContent className="w-60">
+          <DropdownMenuContent side="right" className="w-60">
             <CloudChoices
               picker={cloud}
               adding={!isIssueStartable(data.first)}
               parentId={data.first.parentId}
-              onSelect={() => {}}
+              expanded
               agents={issueAgentOptions(data.first.defaultAgent).map((option) => {
                 const kind = issueDefaultAgentKind(
                   option.value || data.first.defaultAgent,

@@ -275,7 +275,6 @@ const NewPanelMenuBody = observer(function NewPanelMenuBody({
     <CloudChoices
       picker={cloud}
       adding={!!issueId}
-      onSelect={() => {}}
       agents={menuAgents.map(({ kind, label, Icon }) => (
         <CapabilityAgentItem
           key={kind}

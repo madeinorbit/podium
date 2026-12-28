@@ -19,11 +19,26 @@ export function sandboxes(pool: MobxPool) {
 class Sandboxes {
   constructor(readonly pool: MobxPool) {}
   readonly sandbox = companion((machine: MachineModel) => new Sandbox(machine, this))
+  @lazy({ equals: compareShallow }) get machines() {
+    return Array.from(this.pool.tables.machine.keys()).flatMap((id) => {
+      const box = this.at(id)
+      return box ? [box.machine] : []
+    })
+  }
+  @lazy({ equals: compareShallow }) get named() {
+    return this.machines.filter((machine) => machine.owned && machine.use === 'granted')
+  }
   @lazy({ equals: compareShallow }) get tasks() {
     const result: IssueModel[] = []
     for (const id of this.pool.tables.issue.keys()) {
       const issue = here(this.pool.model('issue', id))
-      if (issue?.machineId && !issue.archived && !issue.deletedAt && !isFinished(issue))
+      if (
+        this.at(issue?.machineId) &&
+        issue &&
+        !issue.archived &&
+        !issue.deletedAt &&
+        !isFinished(issue)
+      )
         result.push(issue)
     }
     return result
@@ -32,7 +47,7 @@ class Sandboxes {
     const result: SessionModel[] = []
     for (const id of this.pool.tables.session.keys()) {
       const session = here(this.pool.model('session', id))
-      if (session?.machineId && session.open) result.push(session)
+      if (this.at(session?.machineId) && session?.open) result.push(session)
     }
     return result
   }
@@ -123,6 +138,11 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
   return {
     label,
     failure: progress.failure,
-    since: waking ? cloud.observedAt : (session?.createdAt ?? cloud.createdAt),
+    // An asleep reading can be days old when the first wake request is queued.
+    since: waking
+      ? cloud.powerObserved === 'waking'
+        ? cloud.observedAt
+        : null
+      : (session?.createdAt ?? cloud.createdAt),
   }
 }

@@ -3,7 +3,7 @@ import type { IssueId } from '@podium/model/browser'
 import type { JSX } from 'react'
 import { useEffect, useState } from 'react'
 import type { IssueViewModel, IssueWithBodies } from '@/app/store'
-import { SandboxChip } from '@/features/machines/SandboxChip'
+import { TaskSandboxes } from '@/features/machines/SandboxChip'
 import { useMemberRoster } from '@/lib/member-roster'
 import { IssueLoadingBlock } from './IssueLoadingBlock'
 import { IssueCloseDialog, type IssueCloseReason, useIssueCloseGuard } from './issue-lifecycle'
@@ -192,7 +192,7 @@ export const IssuePageBody = observer(function IssuePageBody({
               />
 
               <IssueTitle issue={issue} busy={busy || !mayEdit} edit={titleEdit} />
-              <SandboxChip issueId={issue.id} line />
+              <TaskSandboxes issueId={issue.id} />
 
               <StatusStrip issue={issue} />
 

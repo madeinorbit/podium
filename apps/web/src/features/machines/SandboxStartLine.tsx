@@ -1,10 +1,12 @@
 import { AlertCircle, LoaderCircle, Moon } from 'lucide-react'
-import type { ReactNode } from 'react'
+import { type ReactNode, useState } from 'react'
 import { useClock } from '@/lib/clock-hooks'
 import type { startLine } from './sandbox-view'
 
-function Elapsed({ since }: { since: string }) {
-  const elapsed = Math.max(0, Math.floor((useClock(1000) - Date.parse(since)) / 1000))
+function Elapsed({ since }: { since: string | null }) {
+  const now = useClock(1000)
+  const [first] = useState(now)
+  const elapsed = Math.max(0, Math.floor((now - (since ? Date.parse(since) : first)) / 1000))
   return (
     <span
       aria-hidden="true"
@@ -33,7 +35,7 @@ export function SandboxStartLine({
       >
         {line.failure ? (
           <AlertCircle aria-hidden="true" size={13} className="shrink-0 text-destructive" />
-        ) : line.since ? (
+        ) : line.since !== undefined ? (
           <LoaderCircle
             className="shrink-0 motion-safe:animate-spin"
             size={13}
@@ -59,7 +61,7 @@ export function SandboxStartLine({
           {instead}
         </>
       ) : (
-        line.since && <Elapsed since={line.since} />
+        line.since !== undefined && <Elapsed since={line.since} />
       )}
     </div>
   )

@@ -40,7 +40,7 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { SandboxChip } from '@/features/machines/SandboxChip'
+import { SandboxChip, TaskSandboxes } from '@/features/machines/SandboxChip'
 import { throughRestarts } from '@/lib/chunk-recovery'
 import { lazy } from '@/lib/lazy-surface'
 import { MENU_HEADER, MENU_HEADER_REF, MENU_RULE } from '@/lib/menu-surface'
@@ -673,7 +673,7 @@ export const IssueCompactControls = observer(function IssueCompactControls({
     // bounded the same way: two picker rows and a button, whatever it holds.
     <div className="flex flex-col gap-3.5">
       <div className="flex flex-wrap items-center gap-2">
-        <SandboxChip issueId={issue.id} line />
+        <TaskSandboxes issueId={issue.id} />
         {/* STATUS, exposed as a first-class dock action. Built from the shell's
             own dropdown rather than a native <select>, which exists nowhere in
             this chrome. One flat Linear-shaped list (POD-1074): the open lanes,
