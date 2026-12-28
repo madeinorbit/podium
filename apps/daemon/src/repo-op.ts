@@ -163,6 +163,7 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
           '--literal-pathspecs',
           'diff',
           '--no-ext-diff',
+          '--no-textconv',
           '--no-color',
           '-M',
           // NUL-separated: a path may hold a tab or a line break.

@@ -34,9 +34,14 @@ import type { TaskListingKeyset } from '../../store/issue-listings'
 import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
 import { LIST_OPTIONS_TOOL } from './list-options'
+import { MERGE_TOOL } from './merge-tool'
 import { REPLY_TOOL } from './reply-tool'
+import { RESULT_TOOLS } from './result-tools'
 import type { AssistantRunReads } from './run-control'
+import { RUN_TOOLS } from './run-tools'
 import { TASK_TOOLS } from './task-tools'
+import { UPDATE_TOOL } from './update-tool'
+import { WAIT_FOR_TASKS_TOOL } from './wait-tool'
 
 export interface AssistantRepo {
   readonly repoId: RepoId | null
@@ -174,4 +179,9 @@ export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   ...TASK_TOOLS,
   LIST_OPTIONS_TOOL,
   REPLY_TOOL,
+  ...RUN_TOOLS,
+  WAIT_FOR_TASKS_TOOL,
+  ...RESULT_TOOLS,
+  UPDATE_TOOL,
+  MERGE_TOOL,
 ]

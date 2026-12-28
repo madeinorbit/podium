@@ -62,6 +62,7 @@ import {
   DEFAULT_ASSISTANT_MCP_LIMITS,
   takeBudget,
 } from './limits'
+import { assistantInstructions } from './instructions'
 import { assistantReads } from './reads'
 import {
   ASSISTANT_MCP_PATH,
@@ -312,6 +313,9 @@ async function errorText(
   return oneLine(withRepoNames(words, await store.repos.listRepoPaths().catch(() => [])))
 }
 
+/** The requests whose answer carries the server's instructions, in either protocol era. */
+const GREETINGS: ReadonlySet<string> = new Set(['initialize', 'server/discover'])
+
 /** The MCP server of one request, listing exactly the registry's tools. */
 function mcpServer(
   tools: readonly AssistantTool[],
@@ -323,7 +327,10 @@ function mcpServer(
     { name: 'podium', title: 'Podium', version },
     // Declared with an empty registry too, so `tools/list` answers []. The list never changes
     // while a client is connected, and nothing else is offered.
-    { capabilities: { tools: { listChanged: false } } },
+    {
+      capabilities: { tools: { listChanged: false } },
+      instructions: assistantInstructions(context),
+    },
   )
   for (const tool of tools) {
     server.registerTool(
@@ -578,8 +585,9 @@ export class AssistantEndpoint {
         if (named) line.ask = named
         if (result) line.result = result
       },
-      // Only a tool links into Podium; the platform is asked for the workspace's page once.
-      origin: tool ? await this.deps.config.workspaceAppUrl(token.workspaceId) : '',
+      // A tool links into Podium, and the greeting names the workspace; no other call asks the
+      // platform for the workspace's page.
+      origin: tool || GREETINGS.has(method ?? '') ? await this.deps.config.workspaceAppUrl(token.workspaceId) : '',
       reads: assistantReads(workspace, principal),
       runs: assistantRunReads(workspace.store),
       services: workspace.services,

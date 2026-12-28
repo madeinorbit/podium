@@ -28,6 +28,7 @@ import {
   type SessionId,
 } from '@podium/model'
 import { formatPodiumLink } from '@podium/protocol'
+import { connectionName } from '../assistant-connections/service'
 import { NO_TURN_RUNNING } from '../sessions/interrupt-submit'
 import { labelledText } from './reply-tool'
 import {
@@ -208,7 +209,7 @@ async function newAgent(
   words: string | undefined,
 ): Promise<{ sessionId: SessionId; started: boolean }> {
   const prompt = words
-    ? `${TAKE_OVER}\n\n${labelledText(words, ctx.connection.clientName)}`
+    ? `${TAKE_OVER}\n\n${labelledText(words, connectionName(ctx.connection))}`
     : TAKE_OVER
   for (let attempt = 1; ; attempt++) {
     const place = [ctx.connection.id, report.id, previous ?? '', attempt]
@@ -442,7 +443,7 @@ export const CONTINUE_TASK_TOOL: AssistantTool = {
     const sent = await assistantSteering(ctx.services, ctx.principal).sendAsPerson({
       task: asIssueId(report.id),
       to: { kind: 'session', sessionId: seat.sessionId },
-      body: labelledText(text ?? GO_ON, ctx.connection.clientName),
+      body: labelledText(text ?? GO_ON, connectionName(ctx.connection)),
     })
     if (sent.disposition === 'dead_letter') {
       throw new ToolRefusal(
@@ -675,7 +676,7 @@ async function restartSame(
   const woken = await runControl(ctx).wakeOn(
     asIssueId(report.id),
     session.id,
-    labelledText(text ?? GO_ON, ctx.connection.clientName),
+    labelledText(text ?? GO_ON, connectionName(ctx.connection)),
     choice,
   )
   if (!woken.ok) {

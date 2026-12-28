@@ -125,6 +125,8 @@ describe('both protocol versions', () => {
     })
     const client = await h.client(era)
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['whoami'])
+    const slug = TEST_WORKSPACE_PAGE.split('/w/')[1]
+    expect(client.getInstructions()).toContain(`the Podium workspace "${slug}"`)
     expect(JSON.parse(textOf(await client.callTool({ name: 'whoami', arguments: {} })))).toEqual({
       connection: h.connection.id,
       actsFor: h.member,
