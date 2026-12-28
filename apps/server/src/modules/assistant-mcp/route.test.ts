@@ -228,18 +228,22 @@ describe('the token', () => {
 describe('the workspace', () => {
   it('is the token’s, whatever a header, the query or the body names', async () => {
     const h = await assistantHarness({ tools: [whoami] })
-    const response = await h.post(
-      { ...callTool('whoami', { workspace: 'ws_other' }), workspace: 'ws_other' },
-      {
-        token: await h.token(),
-        headers: { 'Podium-Workspace-Id': 'ws_other', 'Podium-Workspace': 'other' },
-        query: '?workspace=ws_other&workspace=ws_third',
-      },
-    )
+    const elsewhere = {
+      token: await h.token(),
+      headers: { 'Podium-Workspace-Id': 'ws_other', 'Podium-Workspace': 'other' },
+      query: '?workspace=ws_other&workspace=ws_third',
+    }
+    const response = await h.post(callTool('whoami', { workspace: 'ws_other' }), elsewhere)
     expect(JSON.parse(textOf((await rpcAnswer(response)).result)).workspace).toBe(
       h.store.workspaceId,
     )
-    expect(h.asked).toEqual([h.store.workspaceId])
+    // A member JSON-RPC does not know makes the message invalid: no tool runs, in no workspace.
+    const invalid = await rpcAnswer(
+      await h.post({ ...callTool('whoami', {}), workspace: 'ws_other' }, elsewhere),
+    )
+    expect(invalid.result).toBeUndefined()
+    expect(invalid.error?.code).toBe(-32600)
+    expect(h.asked).toEqual([h.store.workspaceId, h.store.workspaceId])
   })
 
   it('a token of another workspace reaches that one, and a dead one is a 401', async () => {
