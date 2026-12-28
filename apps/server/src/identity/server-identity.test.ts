@@ -184,11 +184,6 @@ describe('the identity seam', () => {
         account: { kind: 'new', name: 'Robin' },
       })
       const accountId = adopted.account?.id as string
-      await elsewhere.memberships.invite({
-        actor: { memberId: owner },
-        memberId: invited,
-        role: 'member',
-      })
       const write = vi.spyOn(store.users.memberRows, 'write')
       const { workspace } = await openServerIdentity(store, {
         seam: (given) =>
@@ -204,6 +199,11 @@ describe('the identity seam', () => {
         expect(await store.users.get(owner)).toMatchObject({ accountId, displayName: 'Robin' })
         expect((await store.users.activeMemberOfAccount(accountId))?.id).toBe(owner)
         // Only an active membership links: the invited member's row stays as it was.
+        await workspace.memberships.invite({
+          actor: { memberId: owner },
+          memberId: invited,
+          role: 'member',
+        })
         expect((await store.users.get(asUserId(invited)))?.accountId).toBeNull()
 
         expect(await workspace.catchUp()).toEqual({ applied: 0 })
