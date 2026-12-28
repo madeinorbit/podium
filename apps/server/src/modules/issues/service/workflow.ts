@@ -645,7 +645,7 @@ export class IssueGitWorkflowModule {
     const repo = await this.codeSource(row)
     const prefix = await this.store.d.store.repos.prefixForPath(row.repoPath)
     try {
-      return await sandboxes.prepare({
+      return await sandboxes.place({
         owner,
         place: {},
         task: {

@@ -221,7 +221,7 @@ export interface IssueDeps {
   /** The sandboxes of starts in the cloud (POD-9344); omitted by fixtures: no cloud. */
   sandboxes?: Pick<
     import('../../cloud/placement').SandboxPlacement,
-    'available' | 'isSandbox' | 'prepare'
+    'available' | 'isSandbox' | 'place'
   >
   /** Settings as `forUser` sees them: their personal preferences on the
    *  instance's. Omitted means workspace defaults, with no member's personal

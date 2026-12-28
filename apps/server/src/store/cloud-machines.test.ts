@@ -98,6 +98,9 @@ describe('a cloud machine row', () => {
     const id = await createCloudMachine(store, 'cloud-1')
     expect(await store.cloudMachines.get(id)).toEqual({
       machineId: id,
+      madeForIssueId: null,
+      purpose: 'machine',
+      provider: null,
       runtimeRef: null,
       size: 'small',
       powerDesired: 'awake',

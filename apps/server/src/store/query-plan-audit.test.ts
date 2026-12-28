@@ -149,6 +149,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ],
   ['automations', 'Schedules people define by hand; a handful per person.'],
   ['machines', 'The fleet: one row per enrolled machine.'],
+  ['cloud_machines', 'The cloud part of the fleet: one row per cloud machine.'],
   [
     'machine_links',
     "One row per machine with a live daemon link, deleted when the link ends (POD-8030): the fleet's size.",

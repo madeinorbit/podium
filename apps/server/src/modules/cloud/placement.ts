@@ -5,7 +5,7 @@
  * there on the start is an ordinary start pinned to a machine that is offline: its commands wait
  * in rows until the sandbox's daemon connects.
  *
- * `prepare` runs before the start's transaction: it reads the plan (another database on a hosted
+ * `place` runs before the start's transaction: it reads the plan (another database on a hosted
  * server), checks what a person must hear at once, and reserves the machine id of a new sandbox.
  * `create` writes the sandbox's rows and its create job, inside the start's transaction, so the
  * task, its sandbox and its session exist together or not at all.
@@ -112,7 +112,7 @@ export class SandboxPlacement {
     return row.failureReason ?? 'The sandbox could not be started.'
   }
 
-  async prepare(ask: SandboxAsk): Promise<PreparedSandbox> {
+  async place(ask: SandboxAsk): Promise<PreparedSandbox> {
     const place = { ...ask.task?.place, ...ask.place }
     const choice = resolveSandboxChoice({
       start: ask.place.sandbox,

@@ -165,7 +165,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     const { cloud, ...rest } = input
     let sandbox: PreparedSandbox
     try {
-      sandbox = await services.sandboxes.prepare({
+      sandbox = await services.sandboxes.place({
         owner: asUserId(input.spawnAgent?.ownerUserId ?? writer.id),
         place: cloud ?? {},
         ...(input.agentKind === undefined ? {} : { agent: input.agentKind }),
