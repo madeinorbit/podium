@@ -228,6 +228,7 @@ describe('a start in the cloud', () => {
     expect(await free.registry.services.cloudMachines.capabilities()).toMatchObject({
       enabled: true,
       sizes: ['small', 'medium', 'large'],
+      sandboxChoices: ['task', 'named'],
     })
     const limited = await world({ limits: { machines: 3 } })
     expect((await limited.registry.services.cloudMachines.capabilities()).enabled).toBe(false)

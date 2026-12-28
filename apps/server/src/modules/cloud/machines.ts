@@ -32,6 +32,7 @@ import {
   type IssueId,
   type MachineId,
   SANDBOX_IMAGE_HARNESSES,
+  type SandboxChoiceOffer,
   type UserId,
 } from '@podium/model'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
@@ -70,7 +71,12 @@ export interface CloudMachineCapabilities {
   readonly sizes: readonly CloudMachineSize[]
   /** The agents of the sandbox image: what the cloud can run before any sandbox reported. */
   readonly harnesses: readonly string[]
+  /** Who may share a sandbox, of the choices of cloud-sandboxes.md 3.1 this server carries out. */
+  readonly sandboxChoices: readonly SandboxChoiceOffer[]
 }
+
+/** `own` and `parent` refuse until they are built (`placement.ts`). */
+export const SANDBOX_CHOICES_NOW: readonly SandboxChoiceOffer[] = ['task', 'named']
 
 /** The plan's answers, read before the transaction. */
 export interface CloudMachinePlan {
@@ -120,8 +126,13 @@ export class CloudMachineService {
     return {
       capabilities:
         sizes === undefined
-          ? { enabled: false, sizes: [], harnesses: [] }
-          : { enabled: true, sizes, harnesses: SANDBOX_IMAGE_HARNESSES },
+          ? { enabled: false, sizes: [], harnesses: [], sandboxChoices: [] }
+          : {
+              enabled: true,
+              sizes,
+              harnesses: SANDBOX_IMAGE_HARNESSES,
+              sandboxChoices: SANDBOX_CHOICES_NOW,
+            },
       machineLimit:
         limits?.machines === undefined
           ? undefined

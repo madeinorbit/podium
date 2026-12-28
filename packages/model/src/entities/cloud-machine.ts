@@ -24,6 +24,10 @@ export const SANDBOX_CHOICES = ['task', 'own', 'parent'] as const
 export const SandboxChoice = z.union([z.enum(SANDBOX_CHOICES), MachineIdField])
 export type SandboxChoice = z.infer<typeof SandboxChoice>
 
+/** The sharing choices a server carries out now (`cloud.capabilities`): a client app offers these
+ *  and no other. `named`: a sandbox that already runs, by its id. */
+export type SandboxChoiceOffer = (typeof SANDBOX_CHOICES)[number] | 'named'
+
 /**
  * THE CLOUD AS A PLACE (docs/design/cloud-sandboxes.md 3.2). Wherever a person or an agent picks a
  * machine, this word picks a sandbox instead; what a start does with it is
