@@ -117,11 +117,13 @@ const SandboxOptions = observer(function SandboxOptions({
   adding,
 }: Choices & { place: CloudPlace; onSelect: (place: CloudPlace) => void }) {
   const pool = picker.pool
-  const choices = (adding || parentId) && pool ? sandboxes(pool) : undefined
-  const parent = parentId && pool ? here(pool.model('issue', parentId)) : undefined
+  const choices =
+    (adding || parentId) && picker.offers('named') && pool ? sandboxes(pool) : undefined
+  const parent =
+    parentId && picker.offers('parent') && pool ? here(pool.model('issue', parentId)) : undefined
   const options: { value: SandboxChoice; label: string }[] = [
     { value: 'task', label: adding ? 'This task’s sandbox' : 'Its own' },
-    ...(adding ? [{ value: 'own' as const, label: 'Its own' }] : []),
+    ...(adding && picker.offers('own') ? [{ value: 'own' as const, label: 'Its own' }] : []),
     ...(parent ? [{ value: 'parent' as const, label: `Shared with ${parent.title}` }] : []),
   ]
   const named = choices?.named ?? []

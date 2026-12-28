@@ -9,6 +9,7 @@ import {
   type CloudPlace,
   DEFAULT_CLOUD_SIZE,
   harnessRejection,
+  type SandboxChoiceOffer,
 } from '@podium/model/browser'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
@@ -19,6 +20,7 @@ export interface CloudCapabilities {
   enabled: boolean
   sizes: readonly CloudMachineSize[]
   reason?: string
+  sandboxChoices?: readonly SandboxChoiceOffer[]
   harnesses?: readonly string[]
   image?: { harnesses: readonly string[] }
 }
@@ -127,6 +129,8 @@ export function useCloudPicker() {
     reason,
     visible: enabled || !!reason,
     sizes: plan?.sizes ?? [],
+    offers: (choice: SandboxChoiceOffer) =>
+      enabled && (plan?.sandboxChoices?.includes(choice) ?? choice === 'task'),
     place,
     preferred: enabled ? last.machineId : undefined,
     supports: (kind: string) => !!plan && enabled && cloudSupports(plan, kind),

@@ -15,7 +15,7 @@ export const SubtaskSandbox = observer(function SubtaskSandbox({
   disabled: boolean
 }) {
   const cloud = useCloudPicker()
-  return cloud.enabled ? <SubtaskOptions issue={issue} disabled={disabled} /> : null
+  return cloud.offers('parent') ? <SubtaskOptions issue={issue} disabled={disabled} /> : null
 })
 
 const SubtaskOptions = observer(function SubtaskOptions({

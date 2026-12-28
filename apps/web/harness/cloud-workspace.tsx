@@ -181,6 +181,7 @@ function Workspace() {
         capabilities: {
           enabled: true,
           sizes: ['small', 'medium', 'large'],
+          sandboxChoices: ['task', 'named'],
           harnesses: ['codex', 'claude-code'],
         },
       }}

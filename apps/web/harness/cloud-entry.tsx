@@ -162,6 +162,7 @@ function Picker({
     sizes: ['small', 'medium', 'large'],
     select,
     supports: () => true,
+    offers: () => true,
     status: () => ({}),
     machine: () => {},
   }
