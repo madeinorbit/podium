@@ -64,6 +64,9 @@ export const TABLE_RETENTION: Readonly<Record<string, TableRetention>> = {
   agent_branches: bounded(
     "At most one row per session, for one that has a branch of its own (POD-9345); deleted with the session's purge.",
   ),
+  assistant_connections: bounded(
+    'One row per assistant a member connected (POD-9275); a member connects a handful, and an ended one stays as the record of what it was.',
+  ),
   sandbox_saves: bounded(
     'One row per branch and conversation of a sandbox (POD-9333), replaced by its next save; deleted when no task and no session is left that could come back to it, and with the session or the member.',
   ),

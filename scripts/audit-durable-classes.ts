@@ -1050,6 +1050,26 @@ export const DURABLE_STORES: readonly DurableStore[] = [
 export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly reason: string }[] =
   [
     {
+      file: 'apps/daemon/src/sandbox-git/sandbox-git.ts',
+      reason:
+        "Writes the git and gh wrappers and the git configuration of a cloud sandbox (POD-9341) at every daemon start, from the program itself. No login and no person's data is in them.",
+    },
+    {
+      file: 'packages/harness/src/inventory/sandbox-setup.ts',
+      reason:
+        "Puts a person's own agent setup (POD-9347) into their sandbox: copies of files that stay on that person's machine, and written again from there.",
+    },
+    {
+      file: 'apps/web/harness/cloud-settings-shots.ts',
+      reason:
+        'Screenshot tooling for the Cloud settings page (POD-9339). Writes pictures of seeded records to an output folder the caller names.',
+    },
+    {
+      file: 'apps/mobile/harness/cloud-shots.ts',
+      reason:
+        'Screenshot tooling for the phone app\'s cloud controls (POD-9334). Writes pictures of seeded records to an output folder the caller names.',
+    },
+    {
       file: 'apps/daemon/src/workspace-link-state.ts',
       reason:
         'Persists the daemon link admission and missing/deleted workspace evidence under its run directory so reconnects retain the same safety decision. It contains no workspace documents or independent user record.',

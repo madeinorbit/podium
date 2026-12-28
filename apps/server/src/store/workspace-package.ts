@@ -823,6 +823,12 @@ export const NOT_IMPLIED_JOB_KINDS: Readonly<Record<string, string>> = {
     'tells once that a deleted sandbox came back (POD-9333); its saves travel, and its next return tells again',
   'cloud.agent-branch-told':
     "tells about an agent's own branch (POD-9345); the branch and its save travel, and its next step tells again",
+  'machines.sandbox-login':
+    "the copy of a login in one sandbox (POD-9336); a session's start there asks for it, and the job row then renews it",
+  'machines.setup-refresh':
+    "reads a member's own agent setup again (POD-9347) when their machine connects or their switch changes, both made on the new home",
+  'machines.setup-install':
+    "writes a member's agent setup into one sandbox (POD-9347), asked for when that sandbox connects to the new home",
   // Nothing in a package for them to do.
   'secrets.seal': 'the exporter refuses a secret in plain text, so an import has none to seal',
   'vault.rewrap': "the importer wraps the vault key with this server's current key itself",
