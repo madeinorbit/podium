@@ -1,6 +1,9 @@
 import { type ReactElement, useState } from 'react'
 import type { StyleProp, ViewStyle } from 'react-native'
+import { color } from '../../theme/theme'
 import { ActionSheet } from '../ActionSheet'
+import { Icon } from '../Icon'
+import { Cloud } from '../icons'
 
 export interface ComposeMenuItem {
   id: string
@@ -61,6 +64,10 @@ export function ComposeMenu({
           actions={rows.map((item) => ({
             label: item.label,
             hint: item.subtitle,
+            icon:
+              item.symbol === 'cloud' ? (
+                <Icon as={Cloud} color={color.textDim} size={19} />
+              ) : undefined,
             // A row that opens another page says so.
             ...(item.items ? { meta: '›' } : {}),
             selected: item.selected,

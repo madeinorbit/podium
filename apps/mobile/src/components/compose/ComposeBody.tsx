@@ -20,6 +20,7 @@ import { useComposerMeasure } from '../composer-measure'
 import { Glass } from '../Glass'
 import { Icon } from '../Icon'
 import type { AppIcon } from '../icons'
+import { Cloud } from '../icons'
 import { PressableScale } from '../PressableScale'
 import type { ComposerAttachment } from '../useComposerAttachments'
 import { ComposeMenu, type ComposeMenuItem } from './ComposeMenu'
@@ -38,6 +39,7 @@ export function ComposeFieldRow({
   value,
   detail,
   agent,
+  cloud,
   items,
   disabled,
 }: {
@@ -45,6 +47,7 @@ export function ComposeFieldRow({
   value: string
   detail?: string
   agent?: string
+  cloud?: boolean
   items: readonly ComposeMenuItem[]
   disabled?: boolean
 }) {
@@ -64,6 +67,7 @@ export function ComposeFieldRow({
           <>
             <Text style={styles.fieldLabel}>{label}</Text>
             <View style={[styles.fieldValue, stacked && styles.fieldValueStacked]}>
+              {cloud ? <Icon as={Cloud} size={16} color={color.text} /> : null}
               {agent ? <AgentMark kind={agent} size={16} ink={color.text} /> : null}
               <Text numberOfLines={lines} style={styles.value}>
                 {value}
