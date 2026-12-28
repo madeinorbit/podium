@@ -34,7 +34,6 @@ import { failWaitingStart, type PlannedStart, plannedStartOf, startPlanned } fro
 import { ensureDeliverCommands } from './deliver-command'
 import { WishMovedError } from './lifecycle-wish'
 import { createRunCommand } from './run-request'
-import type { SessionWriter } from './session-lifecycle-types'
 
 export type LoginHold =
   /** The row waits on `waitsOn`; `copy` is asked for in the same transaction ({@link wantHeld}). */
@@ -81,17 +80,18 @@ export async function wantHeld(
 export const loginFailureSentence = (reason: string): string => `Couldn't start: ${reason}`
 
 /**
- * A parked session's run, held until its sandbox has a good login: `held` when the row waits now
- * (or already did), the reason when it cannot start, `undefined` when nothing holds it.
+ * A run of a session that ran before (a wake, a retry, a move's launch), held until its sandbox has
+ * a good login: `held` when the row waits now (or already did), the reason when it cannot start,
+ * `undefined` when nothing holds it. In the caller's commit.
  */
 export async function holdRunForLogin(
   store: SessionStore,
-  writer: Pick<SessionWriter, 'commit'>,
+  scope: WriteScope,
   row: SessionRow,
   run: { readonly id: string; readonly wish: SessionRunWish },
 ): Promise<'held' | { readonly refused: string } | undefined> {
   if (loginWaitOf(row.startWaitsOn)) return 'held'
-  if (row.startWaitsOn || run.wish.adoptedBinding || !row.ownerUserId) return undefined
+  if (row.startWaitsOn || !row.ownerUserId) return undefined
   const hold = await loginHoldOf(store, row, row.machineId)
   if (hold === undefined) return undefined
   if ('refused' in hold) return hold
@@ -101,24 +101,20 @@ export async function holdRunForLogin(
     onBehalfOf: row.ownerUserId,
     cwdSuffix: [],
   }
-  await writer.commit({
-    write: async (scope) => {
-      const written = await store.sessions.updateColumns(
-        scope,
-        row.id,
-        { startWaitsOn: hold.waitsOn, startRunJson: JSON.stringify(plan) },
-        { startWaitsOn: null, machineId: row.machineId },
-      )
-      if (written.kind === 'updated') await wantHeld(store, hold)
-    },
-  })
+  const written = await store.sessions.updateColumns(
+    scope,
+    row.id,
+    { startWaitsOn: hold.waitsOn, startRunJson: JSON.stringify(plan) },
+    { startWaitsOn: null, machineId: row.machineId },
+  )
+  if (written.kind === 'updated') await wantHeld(store, hold)
   return 'held'
 }
 
 /**
  * A SESSION MOVES INTO A SANDBOX: its login is asked for when the move opens, so it is there when
- * the conversation and the branch have arrived. The move itself does not wait for it. Answers the
- * reason when the session could never start there.
+ * the conversation and the branch have arrived; the move's launch waits for it if it is not
+ * ({@link holdRunForLogin}). Answers the reason when the session could never start there.
  */
 export async function bringLoginForMove(
   store: SessionStore,
@@ -250,13 +246,19 @@ async function failOne(
     // With its plan kept: a retry, or another machine, starts the same session.
     return await failWaitingStart(store, scope, row, failure, now, waiting, true)
   }
-  // A parked session stays parked with its conversation; its wake failed.
+  // A parked session stays parked with its conversation; its wake failed. One that a move brought
+  // here is parked now: its process ended on the other machine, and a resume takes the move's
+  // binding (POD-8072).
+  const moved = plannedStartOf(row)?.run.wish.adoptedBinding
   await store.sessions.updateColumns(
     scope,
     row.id,
     {
       startWaitsOn: null,
       startRunJson: null,
+      ...(moved?.role === 'target' && moved.transferId
+        ? { adoptMoveId: moved.transferId, status: 'hibernated' as const }
+        : {}),
       lifecycleFailure: JSON.stringify({
         revision: (row.lifecycle ?? NO_LIFECYCLE).revision,
         reason: failure,

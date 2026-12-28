@@ -97,6 +97,7 @@ import {
 import { memberMayUseMachine } from '../../machine-queries/stored-access'
 import type { CloneOutcome } from '../../repos/clone-follow-ups'
 import { ensureDeliverCommands } from '../deliver-command'
+import { holdRunForLogin } from '../login-start'
 import { runCommandId, sessionPartition } from '../run-command'
 import { createRunCommand } from '../run-request'
 import { orderSessionRemoval } from '../session-remove-command'
@@ -697,7 +698,7 @@ async function carryOutEnd(
       { handoffTargetMachineId: move.targetMachineId },
     )
     if (final.after === 'rollback-run') {
-      const refusal = await createLaunch(store, move, 'source')
+      const refusal = await createLaunch(store, scope, move, 'source')
       if (refusal !== undefined) final = afterRunRefused(final, refusal)
     }
   }
@@ -712,6 +713,7 @@ async function carryOutEnd(
 /** A launch of the session with the move's adopted binding; the refusal, or `undefined`. */
 async function createLaunch(
   store: SessionStore,
+  scope: WriteScope,
   move: MachineMoveRow,
   role: 'source' | 'target',
   cwd?: string,
@@ -719,9 +721,18 @@ async function createLaunch(
   const row = await store.sessions.getSession(move.sessionId)
   if (!row || row.deletedAt) return 'session-deleted'
   const binding = moveLaunchBinding(move, role)
+  const id = runCommandId.forTransition(move.sessionId, binding.transitionId)
+  // In a cloud sandbox the harness must be signed in first (POD-9336): the launch is then created
+  // by the end of its login, as every other start's run.
+  const hold = await holdRunForLogin(store, scope, row, {
+    id,
+    wish: { origin: 'request', adoptedBinding: binding },
+  })
+  if (hold === 'held') return undefined
+  if (hold) return hold.refused
   try {
     const run = await createRunCommand(store, {
-      id: runCommandId.forTransition(move.sessionId, binding.transitionId),
+      id,
       sessionId: move.sessionId,
       machineId: role === 'source' ? move.sourceMachineId : move.targetMachineId,
       cwd: cwd ?? row.cwd,
@@ -821,7 +832,7 @@ async function rehome(
     },
   })
   if (kept) return transition
-  const refusal = await createLaunch(store, move, 'target', cwd ?? undefined)
+  const refusal = await createLaunch(store, scope, move, 'target', cwd ?? undefined)
   if (refusal === undefined) return transition
   // The session stays on the target, kept for a resume there with the move's binding.
   await store.sessions.updateColumns(

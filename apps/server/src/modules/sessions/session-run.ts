@@ -382,7 +382,9 @@ export class SessionRun {
           : runCommandId.fresh(session.sessionId, randomUUID())
     if (parked(status) && session.agentKind !== 'shell') {
       // A SANDBOX'S LOGIN MAY HAVE ENDED WHILE IT SLEPT (POD-9336): the run waits for the next one.
-      const hold = await holdRunForLogin(this.ports.store, this.ports.writer, row, { id, wish })
+      const { result: hold } = await this.ports.writer.commit({
+        write: async (scope) => await holdRunForLogin(this.ports.store, scope, row, { id, wish }),
+      })
       if (hold === 'held') return { ok: true, requested: true }
       if (hold) return { ok: false, reason: hold.refused }
     }

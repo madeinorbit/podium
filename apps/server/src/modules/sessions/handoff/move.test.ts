@@ -20,6 +20,8 @@ import {
   TGT,
 } from '../../../test-support/session-move'
 import { commandEndedContext } from '../../machine-commands'
+import { loginWaitId } from '../../machines/sandbox-login-refs'
+import { failLoginWaits, holdRunForLogin, releaseLoginWaits } from '../login-start'
 import { runCommandId } from '../run-command'
 import { createRunCommand } from '../run-request'
 import { cancelMove, moveLegId } from './move'
@@ -122,6 +124,61 @@ describe('a move between two machines', () => {
       result: { ok: true, newCwd: TARGET_CWD },
     })
     expect(await h.fileRows(id)).toBe(0)
+  })
+
+  it('into a sandbox: the launch waits for the login, and a login that fails keeps it there', async () => {
+    // Nothing of the person's is signed in to Claude Code: the sandbox waits for a sign-in.
+    await h.store.cloudMachines.insert({
+      machineId: TGT,
+      size: 'medium',
+      purpose: 'sandbox',
+      provider: null,
+      madeForIssueId: null,
+      createdByUserId: h.admin,
+      createdAt: new Date().toISOString(),
+    })
+    const signedOut = (await h.store.machines.getMachine(TGT))?.inventory
+    await h.store.machines.setMachineInventory(
+      TGT,
+      JSON.stringify({
+        ...signedOut,
+        agents: (signedOut?.agents ?? []).map((agent) => ({ ...agent, login: { state: 'out' } })),
+      }),
+    )
+    const id = await throughImport()
+    await report(SRC, moveLegId(id, { leg: 'commit-source' }), { state: 'succeeded' })
+    await report(TGT, moveLegId(id, { leg: 'commit-target' }), { state: 'succeeded' })
+    const launchId = runCommandId.forTransition(SESSION, `adopt:${id}:target-launch`)
+    expect(await h.store.machineMoves.get(id)).toMatchObject({ outcome: 'done' })
+    const waiting = await row()
+    expect(waiting).toMatchObject({
+      machineId: TGT,
+      startWaitsOn: loginWaitId('sign-in', TGT, 'claude-code'),
+    })
+    expect(await command(launchId)).toBeUndefined()
+
+    await failLoginWaits(h.store, [waiting], 'the login did not come')
+    expect(await row()).toMatchObject({ status: 'hibernated', machineId: TGT, adoptMoveId: id })
+
+    // Asked for again and signed in: the run carries the move's binding.
+    await asSystemWrite(
+      async () =>
+        await commandEndedContext(h.store)
+          .ledger.writes.system('sessions.lifecycle')
+          .commit({
+            write: async (scope) =>
+              await holdRunForLogin(h.store, scope, await row(), {
+                id: runCommandId.fresh(SESSION, 'again'),
+                wish: { origin: 'request' },
+              }),
+          }),
+    )
+    await releaseLoginWaits(h.store, TGT, [await row()])
+    const run = await command(runCommandId.fresh(SESSION, 'again'))
+    expect((run?.body as SessionRunCommandBody).wish.adoptedBinding).toMatchObject({
+      transferId: id,
+      role: 'target',
+    })
   })
 
   it('refuses every start of the session while the move is open', async () => {

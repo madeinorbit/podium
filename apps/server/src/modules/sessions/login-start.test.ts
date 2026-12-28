@@ -28,6 +28,7 @@ import { testRunner } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
 import { firstStartRunId } from '../../test-support/session-run'
+import { failSandboxStarts } from '../cloud/sandbox-starts'
 import { createJobKinds } from '../jobs/kinds'
 import type { MachineQueryService } from '../machine-queries/service'
 import { LoginPropagationService } from '../machines/login-propagation'
@@ -35,6 +36,7 @@ import { heldLogin, sandboxConnected, sandboxSubscription } from '../machines/sa
 import { defineSandboxLoginJob, RENEW_BEFORE_MS } from '../machines/sandbox-login-job'
 import { loginWaitId, SANDBOX_LOGIN, sandboxLoginKey } from '../machines/sandbox-login-refs'
 import { REPO_CLONE_KIND } from '../repos/clone-command'
+import { startOnTargetInstead } from './handoff/move-open'
 import { sandboxSignInReported } from './login-start'
 import { SESSION_RUN_KIND } from './run-command'
 
@@ -307,6 +309,59 @@ describe('a start in a sandbox', () => {
     expect(await again()).toMatchObject({ ok: true })
     await r.bring()
     expect((await rowOf(r.store, id)).startWaitsOn ?? null).toBeNull()
+    expect(await runOf(r.store, id)).toMatchObject({ state: 'waiting' })
+  })
+
+  it('a start whose login failed runs on another machine instead, as the same session', async () => {
+    const r = await rig({ repo: false })
+    await r.store.machineLinks.release(LAPTOP, 'holder-machine')
+    const id = await r.start()
+    const [clone] = await r.store.machineCommands.openOfKind(SANDBOX, REPO_CLONE_KIND)
+    await endCommandAsMachine(r.store, clone?.id ?? '', {
+      state: 'succeeded',
+      result: {
+        path: '/home/t/podium-repos/sandboxed',
+        originUrl: ORIGIN,
+        head: 'a'.repeat(40),
+        existed: false,
+      },
+    })
+    for (let i = 0; i < 6 && (await rowOf(r.store, id)).status === 'starting'; i++) await r.bring()
+    expect((await rowOf(r.store, id)).spawnFailure).toContain('which is offline')
+    const moved = await startOnTargetInstead(r.store, {
+      sessionId: id,
+      targetMachineId: LAPTOP,
+      asker: { requestedBy: `user:${r.owner}`, accountableMember: r.owner },
+    })
+    expect(moved).toBe(true)
+    expect(await rowOf(r.store, id)).toMatchObject({
+      machineId: LAPTOP,
+      status: 'starting',
+      cwd: REPO,
+    })
+    expect(await runOf(r.store, id)).toMatchObject({ machineId: LAPTOP, state: 'waiting' })
+  })
+
+  it('a sandbox that fails while a start waits for its login ends that wait with its sentence', async () => {
+    const r = await rig()
+    const id = await r.start()
+    await failSandboxStarts(r.store, SANDBOX, 'No room for another sandbox.', Date.now())
+    const failed = await rowOf(r.store, id)
+    expect(failed).toMatchObject({
+      status: 'exited',
+      spawnFailure: "Couldn't start: No room for another sandbox.",
+    })
+    expect(failed.startWaitsOn ?? null).toBeNull()
+    // A copy that lands late finds nobody waiting; asked for again, the start waits for it again.
+    await r.put(LAPTOP, '.codex/auth.json', codexLogin(END))
+    expect(
+      await r.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id }),
+    ).toMatchObject({ ok: true })
+    expect(await rowOf(r.store, id)).toMatchObject({
+      status: 'starting',
+      startWaitsOn: loginWaitId('copy', SANDBOX, 'codex'),
+    })
+    await r.bring()
     expect(await runOf(r.store, id)).toMatchObject({ state: 'waiting' })
   })
 
