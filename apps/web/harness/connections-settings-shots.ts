@@ -19,8 +19,8 @@ const openCursor: Act = async (page) => {
   await page.getByText('What it may do').waitFor()
 }
 const openGrok: Act = async (page) => {
-  await page.getByRole('button', { name: 'Grok' }).click()
-  await page.getByText('Pause Grok').scrollIntoViewIfNeeded()
+  await page.getByRole('button', { name: 'Grok bot' }).click()
+  await page.getByText('Pause Grok bot').scrollIntoViewIfNeeded()
 }
 const askRevoke: Act = async (page) => {
   await openClaude(page)

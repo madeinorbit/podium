@@ -23,6 +23,7 @@ const SITE = asRepoId('repo-site')
 const connection = (name: string, over: Partial<Connection> = {}): Connection => ({
   id: asAssistantConnectionId(`acn-${name}`),
   clientId: `client-${name}`,
+  name,
   clientName: name,
   repos: null,
   agentProfileId: null,
@@ -48,6 +49,7 @@ function fakeApi(initial: readonly Connection[]) {
     update: vi.fn(
       async ({
         id,
+        name,
         repos,
         agentProfile,
         allTasks,
@@ -57,6 +59,7 @@ function fakeApi(initial: readonly Connection[]) {
         if (!row) throw new Error('unknown assistant connection')
         const next: Connection = {
           ...row,
+          ...(name === undefined ? {} : { name: name?.trim() || row.clientName }),
           ...(repos === undefined ? {} : { repos: repos && [...repos] }),
           ...(agentProfile === undefined ? {} : { agentProfileId: agentProfile }),
           ...(allTasks === undefined ? {} : { allTasks }),
@@ -103,6 +106,26 @@ describe('Settings → Connections', () => {
     expect((screen.getByRole('textbox', { name: 'Address' }) as HTMLInputElement).value).toBe(
       ADDRESS,
     )
+  })
+
+  it('calls it by the person’s name for it, with the registered one beside it', async () => {
+    const api = fakeApi([connection('Cursor')])
+    open(api)
+    expect((await rowOf('Cursor')).textContent).not.toContain('Registered as')
+    const detail = await detailOf('Cursor')
+    const field = detail.getByRole('textbox', { name: 'Name' })
+    expect(detail.getByText(/It registered as Cursor/)).toBeTruthy()
+    fireEvent.change(field, { target: { value: 'Grok bot' } })
+    fireEvent.blur(field)
+    const id = asAssistantConnectionId('acn-Cursor')
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, name: 'Grok bot' }))
+    // The open pane is titled with it at once.
+    const renamed = within(await screen.findByRole('region', { name: 'Grok bot' }))
+    expect(renamed.getByText('Pause Grok bot')).toBeTruthy()
+    expect(renamed.getByText(/It registered as Cursor/)).toBeTruthy()
+    cleanup()
+    open(api)
+    expect((await rowOf('Grok bot')).textContent).toContain('Registered as Cursor')
   })
 
   it('says when each was last used and when it must be reconnected', async () => {

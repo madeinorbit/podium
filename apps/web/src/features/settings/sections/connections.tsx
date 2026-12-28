@@ -3,8 +3,11 @@
  * workspace (ChatGPT, Claude, …).
  *
  * The page gives the address to paste into an assistant, lists the connected ones, and opens one
- * to limit its projects, choose the agent profile its tasks start with, pause or revoke it. It exists
- * only where the server names an address (`assistantAddress`, surfaces.ts).
+ * to name it, limit its projects, choose the agent profile its tasks start with, pause or revoke it.
+ * It exists only where the server names an address (`assistantAddress`, surfaces.ts).
+ *
+ * THE NAME IS THE PERSON'S (POD-9320): an assistant may register as something nobody recognises.
+ * Everything here calls it by their name, with "registered as …" beside it when the two differ.
  *
  * A CONNECTION IS SHOWN AS WORKING ONLY WHEN IT WORKS. Its sign-in ends when it is not used for
  * a month, and the platform can withdraw it; the server asks the platform each time, and the row
@@ -39,6 +42,7 @@ import {
   SegmentedRow,
   SelectRow,
   SwitchRow,
+  TextRow,
 } from './shared'
 
 /** Where a person reads how to connect an assistant (POD-6321 writes the page). */
@@ -122,17 +126,19 @@ function AddressSection({ address }: { address: string }): JSX.Element {
   )
 }
 
+/** The pane of one connection, titled with what it is called now. */
+const detailPane = (view: ConnectionsView, { id, name }: Pick<Connection, 'id' | 'name'>) => ({
+  title: name,
+  content: <ConnectionDetail view={view} id={id} />,
+})
+
 const ConnectionList = observer(function ConnectionList({
   view,
 }: {
   view: ConnectionsView
 }): JSX.Element {
   const { openTakeover } = useSettingsFrame()
-  const open = (connection: Connection): void =>
-    openTakeover({
-      title: connection.clientName,
-      content: <ConnectionDetail view={view} id={connection.id} />,
-    })
+  const open = (connection: Connection): void => openTakeover(detailPane(view, connection))
   return (
     <Section title="Connected assistants">
       {view.error && (
@@ -180,7 +186,7 @@ const ConnectionRow = observer(function ConnectionRow({
     <div data-testid="assistant-connection">
       <EntityRow
         leading={<Bot size={16} />}
-        title={connection.clientName}
+        title={connection.name}
         pills={
           signedOut ? (
             <Badge variant="warning">Reconnect needed</Badge>
@@ -191,6 +197,8 @@ const ConnectionRow = observer(function ConnectionRow({
         subtitle={
           // One run of text, so a narrow row wraps it as a sentence.
           <span>
+            {connection.name !== connection.clientName &&
+              `Registered as ${connection.clientName} · `}
             <LastUsed at={connection.lastUsedAt} />
             {!signedOut &&
               connection.signIn.state === 'active' &&
@@ -244,10 +252,10 @@ const OpenConnection = observer(function OpenConnection({
   view: ConnectionsView
   connection: Connection
 }): JSX.Element {
-  const { closeTakeover } = useSettingsFrame()
+  const { openTakeover, closeTakeover } = useSettingsFrame()
   const [revoking, setRevoking] = useState(false)
   const signedOut = useSignedOut(connection)
-  const { id, clientName: name, signIn } = connection
+  const { id, name, clientName, signIn } = connection
   const limited = connection.repos !== null
   const allowed = new Set(view.allowedProjects(connection).map((project) => project.id))
 
@@ -256,10 +264,21 @@ const OpenConnection = observer(function OpenConnection({
     closeTakeover()
     settingsReceipt(`${name} revoked`)
   }
+  const rename = async (next: string): Promise<void> => {
+    await view.rename(id, next)
+    const renamed = view.connection(id)
+    if (renamed) openTakeover(detailPane(view, renamed))
+  }
 
   return (
     <>
       <Section>
+        <TextRow
+          label="Name"
+          description={`What Podium calls it. It registered as ${clientName}; clear the name to use that.`}
+          value={name}
+          onChange={rename}
+        />
         <Row
           label="Connected"
           description={

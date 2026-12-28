@@ -21,6 +21,8 @@ export interface ProfileChoice {
 
 /** What a change of one connection may name; an absent field is kept. */
 export interface ConnectionChange {
+  /** `null` or blank: the name it registered with. */
+  readonly name?: string | null
   readonly repos?: readonly RepoId[] | null
   readonly agentProfile?: string | null
   readonly allTasks?: boolean
@@ -33,7 +35,7 @@ export interface ConnectionsApi {
   profiles(): Promise<readonly ProfileChoice[]>
   update(
     input: { readonly id: AssistantConnectionId } & ConnectionChange,
-  ): Promise<Pick<Connection, 'repos' | 'agentProfileId' | 'allTasks' | 'paused'>>
+  ): Promise<Pick<Connection, 'name' | 'repos' | 'agentProfileId' | 'allTasks' | 'paused'>>
   revoke(input: { readonly id: AssistantConnectionId }): Promise<unknown>
 }
 
@@ -42,9 +44,10 @@ export function connectionsApi(trpc: Trpc): ConnectionsApi {
     list: () => trpc.assistantConnections.list.query(),
     profiles: async () =>
       (await trpc.agentProfiles.list.query({})).map(({ id, name }) => ({ id, name })),
-    update: ({ id, repos, agentProfile, allTasks, paused }) =>
+    update: ({ id, name, repos, agentProfile, allTasks, paused }) =>
       trpc.assistantConnections.update.mutate({
         id,
+        ...(name === undefined ? {} : { name }),
         ...(repos === undefined ? {} : { repos: repos && [...repos] }),
         ...(agentProfile === undefined ? {} : { agentProfile }),
         ...(allTasks === undefined ? {} : { allTasks }),
@@ -137,6 +140,10 @@ export class ConnectionsView extends RequestAnswer<Answer> {
     return this.change(id, () => ({ agentProfile }))
   }
 
+  rename(id: AssistantConnectionId, name: string): Promise<void> {
+    return this.change(id, () => ({ name }))
+  }
+
   reachAll(id: AssistantConnectionId, allTasks: boolean): Promise<void> {
     return this.change(id, () => ({ allTasks }))
   }
@@ -157,13 +164,13 @@ export class ConnectionsView extends RequestAnswer<Answer> {
     const run = this.changes.then(async () => {
       const current = this.connection(id)
       if (!current) throw new Error('This assistant is no longer connected.')
-      const { repos, agentProfileId, allTasks, paused } = await this.api.update({
+      const { name, repos, agentProfileId, allTasks, paused } = await this.api.update({
         id,
         ...next(current),
       })
       this.replace((rows) =>
         rows.map((each) =>
-          each.id === id ? { ...each, repos, agentProfileId, allTasks, paused } : each,
+          each.id === id ? { ...each, name, repos, agentProfileId, allTasks, paused } : each,
         ),
       )
     })
