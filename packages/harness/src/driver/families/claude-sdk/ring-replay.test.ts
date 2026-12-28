@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EngineAttachment } from '../engine-supervision.js'
-import { replayRing, turnInPast } from './ring-replay.js'
+import { replayRing, turnInPast, worksBeyondTurn } from './ring-replay.js'
 
 const A = '0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e70'
 const B = '0190f2a4-7c1e-7d3a-9b5e-2f6c8d4a1e71'
@@ -111,5 +111,44 @@ describe('reading a ring', () => {
       connection: { onData: () => () => {} },
     } as unknown as EngineAttachment)
     expect(await replay.past(0n)).toEqual([])
+  })
+})
+
+describe('work that goes on after a turn ended (POD-9322)', () => {
+  const line = (value: object) => JSON.stringify(value)
+  const init = line({ type: 'system', subtype: 'init' })
+  const says = line({ type: 'assistant', message: {} })
+  const tasks = (...ids: string[]) =>
+    line({
+      type: 'system',
+      subtype: 'background_tasks_changed',
+      tasks: ids.map((task_id) => ({ task_id, task_type: 'local_bash' })),
+    })
+  const works = (...lines: string[]) => worksBeyondTurn(Buffer.from(`${lines.join('\n')}\n`))
+
+  it('is none once the result ended a turn that left nothing running', () => {
+    expect(works(init, says, result())).toBe(false)
+    expect(works()).toBe(false)
+  })
+
+  it('is a background task its last list still names', () => {
+    expect(works(init, tasks('a'), says, result())).toBe(true)
+    expect(works(init, tasks('a', 'b'), says, result(), tasks('b'))).toBe(true)
+  })
+
+  it('is the run the CLI starts itself when a task ends, until its result', () => {
+    const ended = [init, tasks('a'), says, result(), tasks()]
+    expect(works(...ended, init)).toBe(true)
+    expect(works(...ended, init, says)).toBe(true)
+    expect(works(...ended, init, says, result())).toBe(false)
+  })
+
+  it('reads a ring that begins in the middle of a line, and lines the CLI did not write', () => {
+    expect(works('nd":"tail"}', 'a "result" that is not JSON', says, result())).toBe(false)
+  })
+
+  it('does not take a subagent message for a run of its own', () => {
+    const sub = line({ type: 'assistant', parent_tool_use_id: 'tool-1', message: {} })
+    expect(works(init, tasks('a'), result(), sub, tasks())).toBe(false)
   })
 })

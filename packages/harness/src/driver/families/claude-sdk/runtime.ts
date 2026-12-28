@@ -360,6 +360,9 @@ export interface ClaudeSdkRuntimeHost {
    * later resume (or a daemon-restart adopt) rebinds by label.
    */
   stopEngine?(sessionId: SessionId, retire: boolean): Promise<void> | void
+  /** Whether the CLI is at work with no turn open: a background task, or a run it started itself
+   *  (POD-9322). `undefined` when its output could not be read. */
+  workBeyondTurn?(sessionId: SessionId): Promise<boolean | undefined>
   /** Drop every engine hold WITHOUT ending engines (daemon shutdown): the
    *  host owns them now, and the journals stay so the next generation adopts
    *  the survivors. */
@@ -1891,6 +1894,10 @@ export function createClaudeSdkRuntime(
       },
       async state() {
         return core.state
+      },
+      async workBeyondTurn() {
+        if (busy(core) || core.queue.length > 0 || core.interactions.size > 0) return true
+        return await host.workBeyondTurn?.(core.sessionId)
       },
       transcript: {
         async history(range) {

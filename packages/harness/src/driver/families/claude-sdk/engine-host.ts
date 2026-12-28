@@ -63,7 +63,7 @@ import {
   claudeStreamEnvOverlay,
   createClaudeStreamClient,
 } from './protocol.js'
-import { type RingReplay, replayRing, turnInPast } from './ring-replay.js'
+import { type RingReplay, replayRing, turnInPast, worksBeyondTurn } from './ring-replay.js'
 import type {
   ClaudeSdkRejoinedTurn,
   ClaudeSdkRuntimeHost,
@@ -438,6 +438,8 @@ export interface ClaudeEngineHost {
   podiumGrantsFor(sessionId: SessionId): Promise<PodiumGrants>
   stopEngine(sessionId: SessionId, retire: boolean): Promise<void>
   releaseEngines(): void
+  /** Whether the CLI is at work with no turn open; see the runtime host's port. */
+  workBeyondTurn?(sessionId: SessionId): Promise<boolean | undefined>
   /**
    * This session's engine identity, for the handle binding the generic
    * server-family reap measures (POD-4612): the durable label as the key
@@ -999,6 +1001,14 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     },
 
     rejoinTurn,
+
+    async workBeyondTurn(sessionId) {
+      const label = claudeEngineProcessKey(deps.facts, sessionId)
+      const owner = adapterFor(sessionId)
+      if (!(await owner.engineAlive(label))) return false
+      const output = await owner.readEngineOutput?.(label)
+      return output && worksBeyondTurn(output)
+    },
 
     async stopEngine(sessionId, retire) {
       await terminate(sessionId, retire)

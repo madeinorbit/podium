@@ -2,7 +2,7 @@
  * READY TO PARK and the activity clocks it reads (POD-7681; design D5, D6). Every condition of
  * `readiness.ts` is taken away once, and the activity clocks are read as the decider reads them.
  */
-import { asSessionId, type SessionId } from '@podium/model'
+import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { createSessionActivityKeeper } from '../session-activity'
@@ -53,6 +53,10 @@ function world(
     agentKind?: string | undefined
     checkpoint?: SessionObservationCheckpointV1 | null
     inFlight?: Set<string>
+    /** The rows of the live delivery queue; absent: the session has no driver here. */
+    held?: string[]
+    /** Behind a protocol driver, in this state. */
+    reported?: Partial<AgentRuntimeState>
   } = {},
 ) {
   let now = 1_000_000
@@ -65,6 +69,10 @@ function world(
     agentKindOf: () => ('agentKind' in opts ? opts.agentKind : 'claude-code'),
     checkpointOf: () => ('checkpoint' in opts ? opts.checkpoint : checkpoint()),
     deliveriesInFlight: () => opts.inFlight ?? new Set(),
+    heldDeliveries: () => opts.held,
+    protocolDriven: () => opts.reported !== undefined,
+    agentStateOf: () =>
+      ({ phase: 'idle', nativeSubagentCount: 0, ...opts.reported }) as AgentRuntimeState,
     lastActivityAt: (id: SessionId) => activity.lastActivityAt(id, 0),
     now: () => now,
   })
@@ -134,6 +142,30 @@ describe('ready to park', () => {
     expect(w.ready()).toBe(true)
     w.keeper.input(S, 'human')
     expect(w.ready()).toBe(false)
+  })
+
+  it('a stored delivery without an outcome holds no session whose live queue is empty (POD-9322)', () => {
+    const stale = world({ inFlight: new Set([S]), held: [] })
+    stale.lookTwice()
+    expect(stale.ready()).toBe(true)
+    const waiting = world({ held: ['row-1'] })
+    waiting.lookTwice()
+    expect(waiting.ready()).toBe(false)
+    const undriven = world({ inFlight: new Set([S]) })
+    undriven.lookTwice()
+    expect(undriven.ready()).toBe(false)
+  })
+
+  it('behind a protocol driver, the state it reports stands in for the observer (POD-9322)', () => {
+    const none = { checkpoint: null, held: [] }
+    expect(world({ ...none, reported: { phase: 'idle' } }).ready()).toBe(true)
+    expect(world({ ...none, reported: { phase: 'ended' } as never }).ready()).toBe(true)
+    for (const phase of ['working', 'needs_user', 'compacting', 'errored', 'unknown']) {
+      expect(world({ ...none, reported: { phase } as never }).ready()).toBe(false)
+    }
+    expect(world({ ...none, reported: { nativeSubagentCount: 1 } }).ready()).toBe(false)
+    expect(world({ ...none, reported: { awaitingSubagents: true } }).ready()).toBe(false)
+    expect(world({ ...none, held: ['row-1'], reported: {} }).ready()).toBe(false)
   })
 
   it('is never ready for a shell or a harness with no observation provider', () => {

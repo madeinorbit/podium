@@ -18,6 +18,7 @@ import {
   killHostSession,
   listLiveHostLabels,
   liveHostSocket,
+  readHostOutput,
   spawnHostAgent,
   waitForHostSocket,
 } from './host.js'
@@ -107,6 +108,9 @@ export interface DurableAdapter {
    * this generation must refuse loudly, not read along silently.
    */
   attachHeadless(opts: HeadlessAttachOptions): Promise<HostDurableAttachment>
+  /** What the program wrote, as far back as the host keeps it, read without touching the writer
+   *  lease. `undefined` when it cannot be read; absent where the host keeps no output. */
+  readOutput?(label: string): Promise<Buffer | undefined>
   attach(opts: DurableAttachOptions): Promise<DurableReattach>
   /**
    * Deliberate takeover (POD-4434): take the writer lease for `label` even
@@ -236,6 +240,7 @@ export function hostDurableAdapter(): DurableAdapter {
           fromSeq: opts.fromSeq ?? 'tail',
         }),
       ),
+    readOutput: (label) => readHostOutput(label),
     async attach(opts) {
       const attachment: HostDurableAttachment = attachHostAgent({
         label: opts.label,

@@ -925,3 +925,40 @@ describe('attachments on the user line (POD-6093)', () => {
     expect(read).not.toHaveBeenCalled()
   })
 })
+
+describe('work beyond a turn (POD-9322)', () => {
+  const SESSION = 'sess-beyond' as SessionId
+  const host = (alive: boolean, output: Buffer | undefined) => {
+    const read: string[] = []
+    const ports = fakePorts({ engineAlive: alive })
+    ports.engines.readEngineOutput = async (label) => {
+      read.push(label)
+      return output
+    }
+    const deps = hostDeps(ports, journalStore())
+    deps.engines = { ...deps.engines, readEngineOutput: ports.engines.readEngineOutput } as never
+    return { read, engine: createClaudeEngineHost(deps) }
+  }
+  const tasks = (n: number) =>
+    Buffer.from(
+      `${JSON.stringify({ type: 'result' })}\n${JSON.stringify({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: Array.from({ length: n }, (_, i) => ({ task_id: `t${i}` })),
+      })}\n`,
+    )
+
+  it('is read from the output of the engine under the session label, attached or not', async () => {
+    const busy = host(true, tasks(1))
+    expect(await busy.engine.workBeyondTurn?.(SESSION)).toBe(true)
+    expect(busy.read).toEqual([`podium-cl-${SESSION}`])
+    expect(await host(true, tasks(0)).engine.workBeyondTurn?.(SESSION)).toBe(false)
+  })
+
+  it('is none without an engine, and unknown when the output cannot be read', async () => {
+    const gone = host(false, tasks(1))
+    expect(await gone.engine.workBeyondTurn?.(SESSION)).toBe(false)
+    expect(gone.read).toEqual([])
+    expect(await host(true, undefined).engine.workBeyondTurn?.(SESSION)).toBeUndefined()
+  })
+})

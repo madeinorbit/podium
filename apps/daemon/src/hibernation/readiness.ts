@@ -10,12 +10,21 @@
  *    signature), with no input, output, state change, rebind or new generation since the first
  *    look. A rebind, a new generation or a moved transcript changes the signature and starts over.
  * 4. No native subagent runs and the turn does not wait for one.
- * 5. No delivery is waiting to be typed or being typed (`delivery_records`).
+ * 5. No delivery is waiting to be typed or being typed: the rows the session's live delivery
+ *    queue holds. The stored records (`delivery_records`) answer only for a session without a
+ *    driver: a record outlives its queue when the server settles the message another way, and one
+ *    such record would hold its session for ever (POD-9322).
+ *
+ * A SESSION BEHIND A PROTOCOL DRIVER (`claude-sdk`, `codex-app-server`, …) HAS NO OBSERVER, so no
+ * checkpoint and no looks (POD-9322). Its driver reports the turn itself: the agent state must be
+ * idle or ended with no subagents, and 5 must hold. What the driver knows of work beyond the turn
+ * is asked at the park (`hibernation/index.ts`), because it takes a read. A `headless` session
+ * holds no process between turns, so a park would free nothing: never ready.
  *
  * MEMORY. The looks: lost on a restart, after which the observer looks twice again before a park.
  */
 import { harnessObservationProvider } from '@podium/harness'
-import type { SessionId } from '@podium/model'
+import type { AgentRuntimeState, SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 
 interface Looks {
@@ -29,7 +38,13 @@ export interface ParkReadinessDeps {
   readonly agentKindOf: (sessionId: SessionId) => string | undefined
   /** The stored checkpoint of the session's observer, or null/undefined. */
   readonly checkpointOf: (sessionId: SessionId) => SessionObservationCheckpointV1 | null | undefined
-  /** The sessions with a delivery waiting or being typed. */
+  /** The session runs behind a protocol driver that keeps a process: no observer watches it. */
+  readonly protocolDriven?: (sessionId: SessionId) => boolean
+  /** The state the session's driver reported last. Read for a protocol-driven session. */
+  readonly agentStateOf?: (sessionId: SessionId) => AgentRuntimeState | undefined
+  /** The rows the session's live delivery queue holds; undefined when it has no driver here. */
+  readonly heldDeliveries?: (sessionId: SessionId) => readonly string[] | undefined
+  /** The sessions with a stored delivery that has no outcome. */
   readonly deliveriesInFlight: () => ReadonlySet<string>
   /** The latest input, output, start or state change of the session. */
   readonly lastActivityAt: (sessionId: SessionId) => number
@@ -65,12 +80,30 @@ export class ParkReadiness {
     if (sessionIds.length === 0) return out
     let inFlight: ReadonlySet<string> | undefined
     for (const sessionId of sessionIds) {
-      if (!this.observedIdle(sessionId)) continue
-      inFlight ??= this.deps.deliveriesInFlight()
-      if (inFlight.has(sessionId)) continue
+      const idle = this.deps.protocolDriven?.(sessionId)
+        ? this.reportedIdle(sessionId)
+        : this.observedIdle(sessionId)
+      if (!idle) continue
+      const held = this.deps.heldDeliveries?.(sessionId)
+      if (held) {
+        if (held.length > 0) continue
+      } else {
+        inFlight ??= this.deps.deliveriesInFlight()
+        if (inFlight.has(sessionId)) continue
+      }
       out.add(sessionId)
     }
     return out
+  }
+
+  private reportedIdle(sessionId: SessionId): boolean {
+    const state = this.deps.agentStateOf?.(sessionId)
+    if (!state || (state.phase !== 'idle' && state.phase !== 'ended')) return false
+    return (
+      state.nativeSubagentCount === 0 &&
+      (state.nativeSubagents ?? []).length === 0 &&
+      state.awaitingSubagents !== true
+    )
   }
 
   private observedIdle(sessionId: SessionId): boolean {

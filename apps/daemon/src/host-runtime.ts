@@ -2491,6 +2491,9 @@ export async function createDaemonHostRuntime(args: {
         ...(args.agentState ? { agentState: args.agentState } : {}),
         checkpointOf: (sessionId) => args.observationCheckpoints?.read(sessionId)?.checkpoint,
         deliveriesInFlight: args.deliveriesInFlight ?? (() => new Set<string>()),
+        heldDeliveries: (sessionId) => ctx.agentRuntime?.handleFor(sessionId)?.heldDeliveries?.(),
+        workBeyondTurn: async (sessionId) =>
+          await ctx.agentRuntime?.handleFor(sessionId)?.workBeyondTurn?.(),
         sample: () => ({
           hostname: hostname(),
           memory: sampleHostMemory(),

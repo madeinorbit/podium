@@ -128,12 +128,16 @@ function daemon(dir: string) {
     send: () => {},
     finishParked: async (id) => await hibernation.finishParked(id),
   })
+  const beyond = new Map<string, boolean>()
+  const asked: string[] = []
   const hibernation = createHibernation({
     settings,
     machineId: () => MACHINE,
     held,
     agentState: { current: (id) => states.get(id), onChange: () => () => {} },
-    checkpointOf: (id) => (states.has(id) ? fenced(id) : undefined),
+    // A protocol-driven session has no observer, so no checkpoint.
+    checkpointOf: (id) =>
+      states.has(id) && !store.read(id)?.requestedDriverId ? fenced(id) : undefined,
     deliveriesInFlight: () => reports.sessionsWithDeliveriesInFlight(),
     sample: () => {
       samples += 1
@@ -152,6 +156,10 @@ function daemon(dir: string) {
       conversations.looks += 1
       if (conversations.fail) throw new Error('EMFILE')
       return !conversations.gone.has(sessionId)
+    },
+    workBeyondTurn: async (id) => {
+      asked.push(id)
+      return beyond.get(id)
     },
     clientTerminals: {
       close: async () => {},
@@ -186,6 +194,10 @@ function daemon(dir: string) {
     unsent,
     /** Sessions whose transcript is gone (POD-9290), and how often one was looked for. */
     conversations,
+    /** What each protocol driver says of work beyond its turn; missing: it cannot tell. */
+    beyond,
+    /** Every such question asked. */
+    asked,
     close,
     samples: () => samples,
     reclaimed: () => reclaimed,
@@ -216,7 +228,7 @@ function daemon(dir: string) {
       await settings.idle()
     },
     /** A session started and bound. An agent gets a resume reference and an idle state. */
-    run(sessionId: SessionId, agentKind = 'claude-code') {
+    run(sessionId: SessionId, agentKind = 'claude-code', driverId?: string) {
       held.holdSpawn({
         type: 'spawn',
         sessionId,
@@ -224,6 +236,7 @@ function daemon(dir: string) {
         agentKind,
         cwd: '/w',
         geometry: { cols: 100, rows: 30 },
+        ...(driverId ? { requestedDriverId: driverId } : {}),
         ...(agentKind === 'shell' ? {} : { resume: { kind: 'claude-session', value: sessionId } }),
       } as unknown as SpawnControl)
       held.intercept({
@@ -357,6 +370,58 @@ describe("the daemon's hibernation", () => {
     await d.policy({ ...POLICY, maxIdleSessions: null, idleMinutes: 24 * 60, backstopMinutes: 60 })
     await vi.advanceTimersByTimeAsync(61 * 60_000)
     expect(d.ended).toEqual([kept])
+  })
+
+  describe('a session behind a protocol driver (POD-9322)', () => {
+    const id = asSessionId('chat')
+    /** Idle two minutes, never seen by an observer. */
+    const chat = async (driverId = 'claude-sdk') => {
+      const d = daemon(tempDir())
+      d.run(id, 'claude-code', driverId)
+      await d.facts(id)
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      return d
+    }
+
+    it('is parked once idle, with no checkpoint and no looks', async () => {
+      const d = await chat()
+      d.beyond.set(id, false)
+      await d.policy(POLICY)
+      await d.hibernation.pass()
+      expect(d.ended).toEqual([id])
+      expect(d.endReports()).toMatchObject([
+        { sessionId: id, end: { kind: 'parked', because: 'count' } },
+      ])
+    })
+
+    it('is left alone while it works beyond its turn, and asked again only later', async () => {
+      const d = await chat()
+      d.beyond.set(id, true)
+      await d.policy(POLICY)
+      await vi.advanceTimersByTimeAsync(4 * 60_000)
+      expect(d.ended).toEqual([])
+      expect(d.asked).toEqual([id])
+      d.beyond.set(id, false)
+      await vi.advanceTimersByTimeAsync(2 * 60_000)
+      expect(d.ended).toEqual([id])
+    })
+
+    it('is parked only after four quiet hours when its driver cannot tell', async () => {
+      const d = await chat('codex-app-server')
+      await d.policy(POLICY)
+      await vi.advanceTimersByTimeAsync(3 * 60 * 60_000)
+      expect(d.ended).toEqual([])
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(d.ended).toEqual([id])
+    })
+
+    it('that keeps no process between turns is not parked', async () => {
+      const d = await chat('headless')
+      d.beyond.set(id, false)
+      await d.policy(POLICY)
+      await d.hibernation.pass()
+      expect(d.ended).toEqual([])
+    })
   })
 
   it('protects a session whose parking facts have not arrived', async () => {

@@ -20,7 +20,8 @@
  *   process did not confirm its end, is finished from the process end on the next pass.
  * - With the link down it keeps working from the last policy and facts it stored.
  */
-import { driverFamilyForId } from '@podium/harness'
+import { canonicalDriverId, driverFamilyForId } from '@podium/harness'
+import { HEADLESS_DRIVER_ID } from '@podium/harness/driver/host'
 import { createLogger } from '@podium/logger'
 import { asSessionId, type HibernationPolicy, type ResumeRef, type SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
@@ -37,13 +38,21 @@ import type { HeldSessions } from '../held-sessions'
 import type { SessionActivityKeeper } from '../session-activity'
 import type { DaemonSettings } from '../settings'
 import { SessionActivity } from './activity'
-import { type DeciderSample, type DeciderSession, HibernationDecider } from './decider'
+import {
+  type DeciderSample,
+  type DeciderSession,
+  HibernationDecider,
+  UNKNOWN_PHASE_MIN_QUIET_MS,
+} from './decider'
 import { ParkReadiness } from './readiness'
 
 const log = createLogger('daemon:hibernation')
 
 /** How often the daemon samples while the policy is enabled. */
 export const HIBERNATION_SAMPLE_INTERVAL_MS = 5_000
+/** How long a session found at work beyond its turn is left alone before it is asked again: the
+ *  answer is read from up to 4 MiB of the engine's output, and a pass runs every 5 s. */
+export const WORK_BEYOND_TURN_RECHECK_MS = 5 * 60_000
 
 /**
  * How long a session found without its conversation is not looked at again, unless it worked
@@ -62,6 +71,13 @@ export interface HibernationDeps {
   readonly agentState?: Pick<AgentStateOwner, 'current' | 'onChange'>
   readonly checkpointOf: (sessionId: SessionId) => SessionObservationCheckpointV1 | null | undefined
   readonly deliveriesInFlight: () => ReadonlySet<string>
+  /** The rows the session's live delivery queue holds; undefined when it has no driver here. */
+  readonly heldDeliveries?: (sessionId: SessionId) => readonly string[] | undefined
+  /**
+   * Whether a protocol-driven session is at work although its turn ended (POD-9322): a background
+   * command or subagent. `undefined` when its driver cannot tell.
+   */
+  readonly workBeyondTurn?: (sessionId: SessionId) => Promise<boolean | undefined>
   /** The host numbers of one pass. */
   readonly sample: () => DeciderSample
   /** End the session's process; true once it is confirmed gone. */
@@ -113,6 +129,13 @@ export interface Hibernation {
   close(): void
 }
 
+/** The session runs behind a protocol driver that keeps its process between turns. */
+function protocolDriven(row: HeldSessionRecord | undefined): boolean {
+  const driverId = row?.boundDriverId ?? row?.requestedDriverId
+  if (!driverId || canonicalDriverId(driverId) === HEADLESS_DRIVER_ID) return false
+  return driverFamilyForId(driverId) === 'server'
+}
+
 export function createHibernation(deps: HibernationDeps): Hibernation {
   const now = deps.now ?? Date.now
   const intervalMs = deps.intervalMs ?? HIBERNATION_SAMPLE_INTERVAL_MS
@@ -129,11 +152,16 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
   const readiness = new ParkReadiness({
     agentKindOf: (sessionId) => rowOf(sessionId)?.agentKind,
     checkpointOf: deps.checkpointOf,
+    protocolDriven: (sessionId) => protocolDriven(rowOf(sessionId)),
+    agentStateOf: (sessionId) => deps.agentState?.current(sessionId),
+    ...(deps.heldDeliveries ? { heldDeliveries: deps.heldDeliveries } : {}),
     deliveriesInFlight: deps.deliveriesInFlight,
     lastActivityAt: (sessionId) =>
       activity.lastActivityAt(sessionId, rowOf(sessionId)?.lastActiveAt ?? 0),
     now,
   })
+  /** Sessions found at work beyond their turn, and when. */
+  const workingAt = new Map<SessionId, number>()
   let timer: ReturnType<typeof setInterval> | undefined
   let running: Promise<void> | undefined
   let capUnmet: number | undefined
@@ -194,6 +222,32 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
     return out
   }
 
+  /**
+   * Whether ending a protocol-driven session now could cut work its idle state does not show.
+   * Where the driver cannot tell, a session is spared until it has been quiet as long as one whose
+   * phase is unknown.
+   */
+  const mayStillWork = async (sessionId: SessionId): Promise<boolean> => {
+    if (!protocolDriven(rowOf(sessionId))) return false
+    const foundAt = workingAt.get(sessionId)
+    if (foundAt !== undefined && now() - foundAt < WORK_BEYOND_TURN_RECHECK_MS) return true
+    const works = await deps.workBeyondTurn?.(sessionId).catch(() => undefined)
+    if (works === undefined) {
+      const quietSince = activity.lastActivityAt(sessionId, rowOf(sessionId)?.lastActiveAt ?? 0)
+      return now() - quietSince < UNKNOWN_PHASE_MIN_QUIET_MS
+    }
+    if (works) {
+      if (foundAt === undefined) {
+        log.info('not parking a session: it works on after its turn ended', { sessionId })
+      }
+      workingAt.set(sessionId, now())
+      return true
+    }
+    workingAt.delete(sessionId)
+    // The read took a moment: a message may have come in meanwhile.
+    return !readiness.ready([sessionId]).has(sessionId)
+  }
+
   /** End the process of a `parking` session and report its end. */
   const finish = async (sessionId: SessionId): Promise<boolean> => {
     const ended = await deps.endProcess(sessionId).catch((err: unknown) => {
@@ -210,6 +264,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
     deps.held.finishParking(sessionId)
     activity.forget(sessionId)
     readiness.forget(sessionId)
+    workingAt.delete(sessionId)
     return true
   }
 
@@ -278,6 +333,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
         })
         return false
       }
+      if (await mayStillWork(sessionId)) return false
       return await act(sessionId, endOf('parked', because, detail))
     },
     retire: async (sessionId, because, detail) =>
@@ -306,6 +362,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
     activity.retain(ids)
     readiness.retain(ids)
     for (const id of unresumable.keys()) if (!ids.has(id)) unresumable.delete(id)
+    for (const id of workingAt.keys()) if (!ids.has(id)) workingAt.delete(id)
     // A park whose process end was not confirmed, or one a restart left: finish it first.
     for (const row of rows.values()) {
       if (row.state === 'parking') await finish(asSessionId(row.sessionId))

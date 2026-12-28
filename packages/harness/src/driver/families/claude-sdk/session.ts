@@ -266,6 +266,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
       })
     },
     releaseEngines: () => deps.engine.releaseEngines(),
+    workBeyondTurn: async (sessionId) => await deps.engine.workBeyondTurn?.(sessionId),
     ...(engineProcessFor ? { processFor: engineProcessFor } : {}),
     // THE SESSION FILE IS THE CONVERSATION (POD-6280): the Store's tail of it,
     // through the mapper reads use, so live items and read items are one item.
