@@ -238,7 +238,7 @@ export function sessionDeliverCommand(
       ...(body.held ? { held: body.held } : {}),
       ...(body.deliveryJournal ? { deliveryJournal: body.deliveryJournal } : {}),
       initialPrompt: body.initialPrompt === true,
-      text: decoded,
+      text: body.setupNotice ? [body.setupNotice, decoded].join('\n') : decoded,
       origin: body.origin,
       delivery: body.delivery,
       ...(attachments.length ? { attachments } : {}),

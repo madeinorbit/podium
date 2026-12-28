@@ -55,6 +55,7 @@ import {
   isMachineCommandEnded,
   jsonByteLength,
   MACHINE_COMMAND_JSON_MAX_BYTES,
+  ProjectHookBody,
   SESSION_RUN_IN_TURN,
   SessionRunCommandBody,
   type SessionRunCommandResult,
@@ -70,6 +71,7 @@ import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { chatIsLost } from '../cloud/continued-chat'
 import { isReturnWait } from '../cloud/return-refs'
+import { projectEnvironment, setupNotice } from '../cloud/project-environment'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
@@ -865,7 +867,7 @@ export class SessionRun {
   // ---- the start material ------------------------------------------------------------------------
 
   /**
-   * THE DAEMON'S SERVER CALL at process start. Answered only for an open `session.run` command
+   * THE DAEMON'S SERVER CALL at process start. Answered only for an open hook or `session.run` command
    * of the asking machine that names this session; the secret is resolved and attached as the
    * old wake did (every refusal `attachAccess` has, a link that is not encrypted included), and
    * the instructions are committed once the answer was sent.
@@ -888,14 +890,51 @@ export class SessionRun {
     }
     const row = await this.ports.store.machineCommands.get(msg.commandId)
     const command = row ? viewOfRow(row) : undefined
-    if (!command || command.kind !== SESSION_RUN_KIND) return await refuse('no such run command')
+    if (!command) return await refuse('no such run command')
     if (command.machineId !== machineId)
       return await refuse('the run command is not this machine’s')
     if (isMachineCommandEnded(command.state)) return await refuse('the run command has ended')
+    if (command.kind === 'cloud.projectSetup' || command.kind === 'cloud.projectResume') {
+      const body = ProjectHookBody.parse(command.body)
+      if (
+        !command.handedOver ||
+        !command.onBehalfOf ||
+        body.sessionId !== msg.sessionId ||
+        body.path !== msg.cwd
+      )
+        return await refuse('invalid sandbox command')
+      const projectEnv = await projectEnvironment(
+        this.ports.store,
+        machineId,
+        command.onBehalfOf,
+        body.path,
+        body.repoId,
+      ).catch(() => undefined)
+      if (!projectEnv) return await refuse('sandbox environment unavailable')
+      return await answer({
+        type: 'sessionStartMaterial',
+        requestId: msg.requestId,
+        ok: true,
+        projectEnv,
+      })
+    }
+    if (command.kind !== SESSION_RUN_KIND) return await refuse('no such run command')
     const parsed = SessionRunCommandBody.safeParse(command.body)
     if (!parsed.success || parsed.data.sessionId !== msg.sessionId) {
       return await refuse('the run command does not name this session')
     }
+    // A provider can interrupt a launch even before its run reaches the guest.
+    // Wait here, before issuing credentials, so older runs can never block delivery
+    // of the resume command behind them in the machine's numbered stream.
+    if (
+      (await this.ports.store.machineCommands.openOfKind(machineId, 'cloud.projectResume')).length
+    )
+      return await answer({
+        type: 'sessionStartMaterial',
+        requestId: msg.requestId,
+        ok: false,
+        projectResumePending: true,
+      })
     const sessionId = parsed.data.sessionId
     const first = parsed.data.wish.firstStart
     let committed: PreparedSessionInstructions | undefined
@@ -946,10 +985,26 @@ export class SessionRun {
                 delivery: { kind: 'home' as const, homeId: first.loginHome.homeId },
               }
             : access.access
+          // Bind values to the stored launch folder, never a path chosen by the daemon.
+          const projectEnv =
+            session.machineId === machineId
+              ? await projectEnvironment(
+                  this.ports.store,
+                  machineId,
+                  session.ownerUserId,
+                  session.cwd,
+                ).catch(() => undefined)
+              : undefined
+          const notice =
+            first?.initialPrompt && session.agentKind !== 'shell'
+              ? await setupNotice(this.ports.store, machineId, session.cwd)
+              : undefined
           await answer({
             type: 'sessionStartMaterial',
             requestId: msg.requestId,
             ok: true,
+            ...(projectEnv && Object.keys(projectEnv).length ? { projectEnv } : {}),
+            ...(notice ? { setupNotice: notice } : {}),
             ...(delivered ? { access: delivered } : {}),
             ...(prepared.instructions.length ? { instructions: prepared.instructions } : {}),
             // Built again for this process start (POD-7776): never stored, never replayed.

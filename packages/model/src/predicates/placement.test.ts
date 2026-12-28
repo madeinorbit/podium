@@ -108,6 +108,11 @@ describe('what a person sees while a sandbox starts', () => {
       facts({ power: 'provisioning', online: true }),
       'code',
     ],
+    [
+      'preparing',
+      facts({ online: true, codeOpen: false, setupOpen: true, loginOpen: true }),
+      'setup',
+    ],
     ['cloned', facts({ online: true, codeOpen: false, loginOpen: true }), 'signing-in'],
     ['signed in', facts({ online: true, codeOpen: false }), 'agent'],
     ['running', facts({ online: true, codeOpen: false, runOpen: false }), undefined],
@@ -127,7 +132,7 @@ describe('what a person sees while a sandbox starts', () => {
       ),
     ).toEqual({
       step: 'agent',
-      done: ['sandbox', 'connecting', 'code', 'signing-in'],
+      done: ['sandbox', 'connecting', 'code', 'setup', 'signing-in'],
       failure: 'Not signed in.',
     })
   })

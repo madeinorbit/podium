@@ -306,6 +306,9 @@ async function world() {
         const saved = await daemon.save.save(request, context, before)
         return { state: 'succeeded', result: { saved } }
       }
+      case 'cloud.projectSetup':
+      case 'cloud.projectResume':
+        return { state: 'succeeded', result: { ran: false, failed: false, log: '' } }
       case 'sandbox.restore':
         return await daemon.restore.run(SandboxRestoreCommandBody.parse(body), context)
       case 'repo.clone': {
@@ -337,6 +340,8 @@ async function world() {
   }
   const KINDS = [
     'cloud.prepareSleep',
+    'cloud.projectSetup',
+    'cloud.projectResume',
     'sandbox.restore',
     'repo.clone',
     'session.run',
@@ -700,6 +705,7 @@ it('ends with its task, saved first, and a message brings the work back', async 
   expect(w.ran.filter((kind) => kind !== 'cloud.prepareSleep')).toEqual([
     'repo.clone',
     'sandbox.restore',
+    'cloud.projectSetup',
     'session.run',
   ])
   expect((await w.issue(issueId)).worktreePath).toBe(worktree)

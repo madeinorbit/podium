@@ -24,6 +24,7 @@ import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { wakeOnUse } from './power'
+import { orderProjectResumes } from './project-hooks'
 import { newSandboxFailed, sandboxGone } from './return'
 import { failSandboxStarts } from './sandbox-starts'
 
@@ -202,6 +203,9 @@ async function stoppedByItself(store: SessionStore, row: CloudMachineRow): Promi
     (await store.sessions.sessionsOnMachine(machineId)).some(
       (session) => session.agentState?.phase === 'working',
     )
+  // Calculate busy before ordering resume. The hook itself is never a reason to wake.
+  if (row.purpose === 'sandbox')
+    await orderProjectResumes(store, machineId, row.createdByUserId, generation)
   log.info('a cloud machine stopped by itself', { machineId, busy })
   if (busy) await wakeOnUse(store, machineId)
 }
@@ -217,6 +221,7 @@ export async function revokeDeleted(store: SessionStore, machineId: MachineId): 
   )
   // Nothing more is brought to it, and a start that waited for a login there fails (POD-9336).
   await forgetSandboxLogins(store, machineId)
+  await store.settings.forgetProjects(machineId)
   await failLoginWaits(store, await loginWaitsOn(store, machineId), 'the sandbox is gone')
   if (outcome === 'revoked') log.info('cloud machine deleted and revoked', { machineId })
 }

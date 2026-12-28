@@ -426,7 +426,7 @@ export async function createMachineCommand(
     if (
       machine.cloud &&
       !NO_USE.has(input.kind) &&
-      !(input.kind === 'session.run' && opts.afterSleep)
+      !((input.kind === 'session.run' || input.kind === 'cloud.projectResume') && opts.afterSleep)
     )
       await wakeOnUse(store, input.machineId)
     await insertCommandFiles(store, id, input.files, now)

@@ -16,7 +16,8 @@
  *   ],
  */
 
-import { asSessionId, asUserId, sessionUserStateRowId } from '@podium/model'
+import { asMachineId, asSessionId, asUserId, sessionUserStateRowId } from '@podium/model'
+import { deriveRepoId } from '../repo-id'
 import type { StoredSurfaceRecords } from './api-process-proof/seed-records'
 
 /** What every case may name: rows the harness seeds before it copies the database. */
@@ -2255,6 +2256,19 @@ export const API_ALONE_INPUTS: Readonly<Record<string, readonly ApiAloneCase[]>>
   'trpc:settings.clearSecret': [
     { name: 'a key that is set', input: () => ({ key: 'integrations.linearApiKey' }) },
     { name: 'a key that is not set', input: () => ({ key: 'integrations.linearApiKey' }) },
+  ],
+  'trpc:credentials.projectEnvironment': [
+    ...(['personal', 'workspace'] as const).flatMap((scope) =>
+      ['test-value', null].map((secret) => ({
+        name: (secret === null ? 'remove ' : 'set ') + scope + ' project value',
+        input: ({ machineId }: ApiAloneFixtures) => ({
+          repoId: deriveRepoId({ machineId: asMachineId(machineId), path: '/srv/repo' }),
+          scope,
+          name: 'BUILD_CHANNEL',
+          secret,
+        }),
+      })),
+    ),
   ],
   // A credential that is not there: renamed, and shared with a person and with all members.
   'trpc:credentials.rename': [

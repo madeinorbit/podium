@@ -36,6 +36,8 @@ it('keeps elapsed time across the shared steps and retires when the agent runs',
   expect(screen.getByRole('status').textContent).toBe('Connecting')
   rerender(<SandboxStartLine line={startLine(awake, true, { ...session, startWait: 'cloning' })} />)
   expect(screen.getByRole('status').textContent).toBe('Getting the code')
+  rerender(<SandboxStartLine line={startLine(awake, true, { ...session, startWait: 'setup' })} />)
+  expect(screen.getByRole('status').textContent).toBe('Setting up')
   rerender(<SandboxStartLine line={startLine(awake, true, session)} />)
   expect(screen.getByRole('status').textContent).toBe('Starting Codex')
   rerender(<SandboxStartLine line={startLine(awake, true, { ...session, status: 'live' })} />)

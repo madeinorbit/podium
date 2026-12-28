@@ -3,6 +3,7 @@ import { derivedFamilyProcedures, type FamilyProcedures } from '../derived-famil
 import { memberMayManageMachine } from '../machine-queries/stored-access'
 import { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import { deletePreview } from './delete-preview'
+import { projectLog, projectNames } from './project-environment'
 import { CLOUD_QUERIES } from './queries'
 import { CloudService } from './service'
 
@@ -26,6 +27,14 @@ export const cloudFamilyProcedures = (): CloudProcedures =>
           state.principal?.kind === 'user' &&
           (await memberMayManageMachine(state.store, state.caller.userId, machineId))
             ? await deletePreview(state.store, state.services.machineQueries, machineId)
+            : null,
+        async (repoId) =>
+          state.principal?.kind === 'user'
+            ? projectNames(state.store, repoId, state.caller.userId)
+            : null,
+        async (id) =>
+          state.principal?.kind === 'user'
+            ? projectLog(state.store, state.caller.userId, id)
             : null,
       ),
     queries: CLOUD_QUERIES,

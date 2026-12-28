@@ -12,6 +12,8 @@ describe('cloud router', () => {
       name.startsWith('cloud.'),
     )
     expect(procedures.map(([name]) => name)).toEqual([
+      'cloud.projectEnvironment',
+      'cloud.projectLog',
       'cloud.capabilities',
       'cloud.deletePreview',
       'cloud.agentSetup',

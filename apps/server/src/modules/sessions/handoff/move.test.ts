@@ -21,7 +21,7 @@ import {
 } from '../../../test-support/session-move'
 import { commandEndedContext } from '../../machine-commands'
 import { loginWaitId } from '../../machines/sandbox-login-refs'
-import { failLoginWaits, holdRunForLogin, releaseLoginWaits } from '../login-start'
+import { failLoginWaits, holdRunForLogin, releaseStartWaits } from '../login-start'
 import { runCommandId } from '../run-command'
 import { createRunCommand } from '../run-request'
 import { cancelMove, moveLegId } from './move'
@@ -150,6 +150,10 @@ describe('a move between two machines', () => {
     await report(TGT, moveLegId(id, { leg: 'commit-target' }), { state: 'succeeded' })
     const launchId = runCommandId.forTransition(SESSION, `adopt:${id}:target-launch`)
     expect(await h.store.machineMoves.get(id)).toMatchObject({ outcome: 'done' })
+    const setup = (await row()).startWaitsOn
+    if (!setup?.startsWith('project-setup:')) throw new Error('move did not wait for project setup')
+    expect(await command(launchId)).toBeUndefined()
+    await report(TGT, setup, { state: 'succeeded', result: { ran: false, failed: false, log: '' } })
     const waiting = await row()
     expect(waiting).toMatchObject({
       machineId: TGT,
@@ -173,7 +177,7 @@ describe('a move between two machines', () => {
               }),
           }),
     )
-    await releaseLoginWaits(h.store, TGT, [await row()])
+    await releaseStartWaits(h.store, TGT, [await row()])
     const run = await command(runCommandId.fresh(SESSION, 'again'))
     expect((run?.body as SessionRunCommandBody).wish.adoptedBinding).toMatchObject({
       transferId: id,

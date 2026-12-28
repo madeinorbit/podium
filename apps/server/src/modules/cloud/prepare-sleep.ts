@@ -8,7 +8,11 @@ import { PrepareSleepBody } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { deleteCommandFiles } from '../machine-commands/command-files'
-import { createMachineCommand, MACHINE_COMMANDS_NUDGE } from '../machine-commands/commands'
+import {
+  cancelMachineCommand,
+  createMachineCommand,
+  MACHINE_COMMANDS_NUDGE,
+} from '../machine-commands/commands'
 import {
   defineCommandKind,
   type MachineCommandView,
@@ -17,6 +21,7 @@ import {
 import { nudgeMachine } from '../machine-nudges'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { type IdleSleepDue, idleStillCurrent } from './power'
+import { orderProjectResumes } from './project-hooks'
 import {
   recordSaves,
   SAVE_FILES,
@@ -97,6 +102,8 @@ async function keepUnreached(store: SessionStore, row: CloudMachineRow, now: num
     kind: 'prepared-sleep',
     ref: prepareId(machineId, generation),
   })
+  if (row.purpose === 'sandbox')
+    await orderProjectResumes(store, machineId, row.createdByUserId, generation)
   await scheduleCloudMachineJob(store, 'sleep', machineId, generation)
 }
 
@@ -165,6 +172,8 @@ export async function orderSleep(
     },
     { now },
   )
+  if (row.purpose === 'sandbox')
+    await orderProjectResumes(store, machineId, row.createdByUserId, generation)
   // Resume goes ahead of every send that can now arrive, in its session's
   // ordinary FIFO. The run uses the normal credential, folder and resume
   // checks at hand-over. If the daemon vetoes sleep, a live run only rebinds.
@@ -219,6 +228,8 @@ onCommandEnded(KIND, async (command, { store }) => {
     await scheduleCloudMachineJob(store, 'sleep', machineId, generation)
     return
   }
+  for (const resume of await store.machineCommands.openOfKind(machineId, 'cloud.projectResume'))
+    await cancelMachineCommand(store, resume.id)
   // The daemon did not commit to a stop. A racing wake needs no provider call.
   await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
   if (command.reason === 'save' || command.state === 'succeeded') {

@@ -1148,7 +1148,14 @@ export class SessionSpawn {
         // THE LOGIN IN A CLOUD SANDBOX (POD-9336), asked last: whatever else a start waits for asks
         // it itself (`placePlanned`). The run is created when the harness can start signed in.
         const hold =
-          waitsOn === undefined ? await loginHoldOf(this.ports.store, placed, machineId) : undefined
+          waitsOn === undefined
+            ? await loginHoldOf(
+                this.ports.store,
+                placed,
+                machineId,
+                workFolder?.repoPath ?? placed.cwd,
+              )
+            : undefined
         if (hold) {
           const plan = await repeatablePlan(this.ports.store, machineId, {
             plan: {

@@ -96,6 +96,8 @@ export const MACHINE_COMMAND_KINDS = [
   'session.interrupt',
   'cloud.prepareSleep',
   'sandbox.restore',
+  'cloud.projectSetup',
+  'cloud.projectResume',
   'session.park',
   'session.run',
   'worktree.free',
@@ -149,6 +151,25 @@ export const MACHINE_COMMAND_KINDS = [
   'issue.pr',
   'issue.merge',
 ] as const
+// The starting session carries setup progress. Its task links the project receipt and log.
+export const ProjectHookBody = z.object({
+  sessionId: SessionIdField,
+  repoId: RepoIdField,
+  path: z.string().min(1).max(4096),
+})
+export type ProjectHookBody = z.infer<typeof ProjectHookBody>
+export const ProjectHookReport = z.object({
+  ran: z.boolean(),
+  failed: z.boolean(),
+  log: z.string().max(8192),
+  logPath: z
+    .string()
+    .max(4096)
+    .regex(/^[^\r\n\0]+$/)
+    .optional(),
+})
+export type ProjectHookReport = z.infer<typeof ProjectHookReport>
+
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
 /**
@@ -536,6 +557,7 @@ export const SessionDeliverCommandBody = z.object({
   recovery: z.boolean().optional(),
   held: z.literal('durable').optional(),
   initialPrompt: z.boolean().optional(),
+  setupNotice: z.string().max(4200).optional(),
   deliveryJournal: z.string().min(1).max(512).optional(),
   attempts: z.number().int().nonnegative().optional(),
   attachments: z.array(RuntimeAttachmentRef).max(SESSION_DELIVER_ATTACHMENTS_MAX).optional(),

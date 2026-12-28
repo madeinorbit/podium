@@ -582,6 +582,7 @@ export const SessionMetaEntity = z.object({
       'branch-export',
       'branch-import',
       'worktree',
+      'setup',
       'signing-in',
       'sign-in',
       'sandbox',

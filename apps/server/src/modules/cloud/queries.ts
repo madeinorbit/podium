@@ -27,6 +27,12 @@ const query = <I extends z.ZodTypeAny, Out>(
 const noInput = z.object({}).passthrough().optional()
 
 export const CLOUD_QUERIES = {
+  projectEnvironment: query(z.object({ repoId: z.string().min(1).max(4096) }), (service, input) =>
+    service.projectEnvironment(input.repoId),
+  ),
+  projectLog: query(z.object({ sessionId: z.string().min(1).max(512) }), (service, input) =>
+    service.projectLog(input.sessionId),
+  ),
   /** Whether this workspace may have cloud machines (POD-8516): a control plane is configured
    *  and the plan names them. Answers `enabled: false` rather than failing, which lets the UI hide
    *  the cloud surface instead of erroring in it. */

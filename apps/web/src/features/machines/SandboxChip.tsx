@@ -5,12 +5,13 @@ import { here } from '@podium/client-graph/lookup'
 import { type Sandbox, sandboxes } from '@podium/client-graph/sandbox-view'
 import { asIssueId, type MachineId } from '@podium/model/browser'
 import { observer } from 'mobx-react-lite'
-import { useContext } from 'react'
+import { useContext, useEffect, useState } from 'react'
 import { usePoolMachines } from '@/app/header-data'
 import type { Trpc } from '@/app/trpc'
 import { useLoginTerminal } from '@/features/terminal/use-login-terminal'
 import { useSessionHandoff } from '@/lib/session-handoff'
 import { CloudContext } from './cloud-place'
+import { ProjectLog } from './ProjectLog'
 import {
   type DeletePreview,
   type SandboxActions,
@@ -131,15 +132,57 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
     },
   }
   return (
-    <SandboxControls
-      box={box}
-      session={session}
-      actions={actions}
-      line={line}
-      lineOnly={lineOnly}
-      signIn={session ? (label) => <SignIn session={session} label={label} /> : undefined}
-    />
+    <>
+      <SandboxControls
+        box={box}
+        session={session}
+        actions={actions}
+        line={line}
+        lineOnly={lineOnly}
+        signIn={session ? (label) => <SignIn session={session} label={label} /> : undefined}
+      />
+      {line && session && session.startWait !== 'setup' && (
+        <TaskProjectLog key={session.sessionId} session={session} box={box} />
+      )}
+    </>
   )
+})
+
+/** An owner-only answer. A start or wake can replace it while the task stays open. */
+const TaskProjectLog = observer(function TaskProjectLog({
+  session,
+  box,
+}: {
+  session: SessionModel
+  box: Sandbox
+}) {
+  const api = useRequestClient<Trpc>()
+  const [report, setReport] = useState<Awaited<ReturnType<Trpc['cloud']['projectLog']['query']>>>()
+  const id = session.sessionId
+  const revision = [
+    box.machine.id,
+    box.machine.cloud?.observedAt,
+    session.status,
+    session.startWait,
+  ].join('/')
+  useEffect(() => {
+    let current = revision
+    async function read() {
+      try {
+        const result = await api.cloud.projectLog.query({ sessionId: id })
+        if (current === revision) setReport(result)
+      } catch {
+        if (current === revision) setReport(null)
+      }
+    }
+    void read()
+    window.addEventListener('focus', read)
+    return () => {
+      current = ''
+      window.removeEventListener('focus', read)
+    }
+  }, [api, id, revision])
+  return report ? <ProjectLog {...report} /> : null
 })
 
 const SignIn = observer(function SignIn({

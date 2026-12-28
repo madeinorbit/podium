@@ -35,7 +35,7 @@ import type { SessionRow } from '../../store/types'
 import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import { MachineQueryRefused } from '../machine-queries/refusal'
-import { failLoginWaits, releaseLoginWaits, startsWaitingOn } from '../sessions/login-start'
+import { failLoginWaits, releaseStartWaits, startsWaitingOn } from '../sessions/login-start'
 import { copyIsGood, type LoginSource, loginSources } from './sandbox-login'
 import {
   loginWaitId,
@@ -184,7 +184,7 @@ export function defineSandboxLoginJob(
         })
       }
       const release = async (): Promise<void> =>
-        await releaseLoginWaits(store, target, await waiting())
+        await releaseStartWaits(store, target, await waiting())
 
       // A start that found the copy ended, while another run has just brought the next one.
       if (copyIsGood(payload, clock()) && (await waiting()).length > 0) {

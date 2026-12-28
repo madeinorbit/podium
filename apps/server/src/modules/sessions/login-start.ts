@@ -21,6 +21,7 @@ import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
+import { setupHoldOf } from '../cloud/project-hooks'
 import { isReturnWait, returnWaitOf } from '../cloud/return-refs'
 import { machineNameOf } from '../issues/issue-worktree-end'
 import { commandEndedContext, MachineCommandRefusedError } from '../machine-commands'
@@ -49,13 +50,17 @@ export type LoginHold =
 /** What `row`'s start must wait for on `machineId`; `undefined`: nothing, create the run. */
 export async function loginHoldOf(
   store: SessionStore,
-  row: Pick<SessionRow, 'agentKind' | 'ownerUserId' | 'credentialId'>,
+  row: Pick<SessionRow, 'agentKind' | 'ownerUserId' | 'credentialId' | 'id' | 'cwd'>,
   machineId: MachineId,
+  cwd = row.cwd,
 ): Promise<LoginHold | undefined> {
   // First its sandbox, with the work in it; the login is asked again when that is back.
   const back = await returnWaitOf(store, machineId)
   if (back !== undefined) return { waitsOn: back, back: machineId }
   if (!row.ownerUserId) return undefined
+  // A fresh start, a move, and a restored sandbox all pass this point once the code is ready.
+  const setup = await setupHoldOf(store, row, machineId, cwd)
+  if (setup) return setup
   const state = await sandboxLoginState(store, {
     machineId,
     harness: row.agentKind as AgentKind,
@@ -104,7 +109,12 @@ export async function holdRunForLogin(
   row: SessionRow,
   run: { readonly id: string; readonly wish: SessionRunWish },
 ): Promise<'held' | { readonly refused: string } | undefined> {
-  if (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)) return 'held'
+  if (
+    loginWaitOf(row.startWaitsOn) ||
+    row.startWaitsOn?.startsWith('project-setup:') ||
+    isReturnWait(row.startWaitsOn)
+  )
+    return 'held'
   if (row.startWaitsOn || !row.ownerUserId) return undefined
   const hold = await loginHoldOf(store, row, row.machineId)
   if (hold === undefined) return undefined
@@ -170,8 +180,8 @@ async function sessionWrite(
   await asSystemWrite(async () => await writer.commit({ write }))
 }
 
-/** The login is there: every start that waited on it gets its run. */
-export async function releaseLoginWaits(
+/** A setup or login finished. Continue each waiting start with its existing plan. */
+export async function releaseStartWaits(
   store: SessionStore,
   machineId: MachineId,
   rows: readonly SessionRow[],
@@ -179,7 +189,8 @@ export async function releaseLoginWaits(
 ): Promise<void> {
   if (rows.length === 0) return
   await sessionWrite(store, async (scope) => {
-    for (const row of rows) await releaseOne(store, scope, machineId, row, now, true)
+    for (const row of rows)
+      await releaseOne(store, scope, machineId, row, now, !!loginWaitOf(row.startWaitsOn))
   })
 }
 
@@ -339,7 +350,7 @@ export async function sandboxSignInReported(
   const signedIn = new Set(
     inventory.agents.filter((agent) => agent.login.state === 'in').map((agent) => agent.kind),
   )
-  await releaseLoginWaits(
+  await releaseStartWaits(
     store,
     machineId,
     rows.filter((row) => (signedIn as ReadonlySet<string>).has(row.agentKind)),

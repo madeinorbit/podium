@@ -2321,6 +2321,20 @@ type Output_cloud_agentSetup = (null) | ({
     servers: string[];
     version: number;
 });
+type Output_cloud_projectLog = (null) | ({
+    resume: undefined | {
+        failed: boolean;
+        log: string;
+        logPath?: string | undefined;
+        ran: boolean;
+    };
+    setup: {
+        failed: boolean;
+        log: string;
+        logPath?: string | undefined;
+        ran: boolean;
+    };
+});
 type Output_connect_check = ({
     detail: string;
     error: CheckError;
@@ -4840,7 +4854,7 @@ type Output_issues_get = (null) | ({
         spawnFailure?: string | undefined;
         spawnedBy?: string | undefined;
         startCloneId?: string | undefined;
-        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | "sandbox" | "sign-in" | "signing-in" | "worktree" | undefined;
+        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | "sandbox" | "setup" | "sign-in" | "signing-in" | "worktree" | undefined;
         status: "exited" | "hibernated" | "live" | "starting";
         stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
         stoppedAt?: string | undefined;
@@ -6970,6 +6984,23 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: (DeletePreview) | (null);
             meta: unknown;
         }>;
+        "projectEnvironment": TRPC.TRPCQueryProcedure<{
+            input: {
+                repoId: string;
+            };
+            output: (null) | ({
+                personal: string[];
+                workspace: string[];
+            });
+            meta: unknown;
+        }>;
+        "projectLog": TRPC.TRPCQueryProcedure<{
+            input: {
+                sessionId: string;
+            };
+            output: Output_cloud_projectLog;
+            meta: unknown;
+        }>;
         "settings": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 [k: string]: unknown;
@@ -7097,6 +7128,18 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
                 ok: true;
                 state: string;
             });
+            meta: unknown;
+        }>;
+        "projectEnvironment": TRPC.TRPCMutationProcedure<{
+            input: {
+                name: string;
+                repoId: string;
+                scope: "personal" | "workspace";
+                secret: null | string;
+            };
+            output: {
+                ok: boolean;
+            };
             meta: unknown;
         }>;
         "remove": TRPC.TRPCMutationProcedure<{

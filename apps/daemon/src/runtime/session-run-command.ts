@@ -52,6 +52,7 @@
  */
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import {
@@ -469,7 +470,12 @@ export async function runSessionRun(
   try {
     if (setup.sandboxSetupVersion)
       await deps.waitForSandboxSetup?.(setup.sandboxSetupVersion, signal)
-    material = await deps.startMaterial({ commandId: context.commandId, sessionId, cwd }, signal)
+    // Resume runs in a separate partition, including when a provider stopped
+    // the machine in the middle of this run. Re-request only while it is open.
+    do {
+      material = await deps.startMaterial({ commandId: context.commandId, sessionId, cwd }, signal)
+      if (material.projectResumePending) await delay(350, undefined, { signal })
+    } while (material.projectResumePending)
   } catch (error) {
     if (aborted()) return cancelled('start-material')
     return failedAt(
@@ -492,7 +498,10 @@ export async function runSessionRun(
     ...setup.spawn,
     cwd,
     ...(first?.loginHarness ? { loginHarness: first.loginHarness } : {}),
-    ...(first?.initialPrompt ? { initialPrompt: first.initialPrompt } : {}),
+    ...(first?.initialPrompt
+      ? { initialPrompt: [material.setupNotice, first.initialPrompt].filter(Boolean).join('\n') }
+      : {}),
+    ...(material.projectEnv ? { env: material.projectEnv } : {}),
     ...(material.access ? { access: material.access } : {}),
     ...(material.instructions?.length ? { instructions: material.instructions } : {}),
     // Built by the server for this start (POD-7776); never stored here, never replayed.

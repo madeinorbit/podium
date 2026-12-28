@@ -21,6 +21,7 @@ const DECLARED: readonly CredentialContractName[] = [
   'disallowMachine',
   'login',
   'placementRemoval',
+  'projectEnvironment',
   'remove',
   'rename',
   'renew',
@@ -59,7 +60,11 @@ describe('credential contracts', () => {
     expect(contract.visibility).toBe(name === 'login' ? 'owned-compute' : 'secret')
   })
 
-  it.each(['add', 'renew'] as const)('%s redacts the secret from logs', (name) => {
+  it.each([
+    'add',
+    'renew',
+    'projectEnvironment',
+  ] as const)('%s redacts the secret from logs', (name) => {
     const input =
       name === 'add'
         ? { type: 'anthropic.api-key', label: 'Work', secret: PLANT }
