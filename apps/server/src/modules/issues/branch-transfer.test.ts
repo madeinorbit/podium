@@ -302,7 +302,13 @@ describe('1: an issue started on a machine without its branch', () => {
     expect(JSON.parse(tips!.bodyJson ?? '{}')).toMatchObject({
       round: 1,
       repoPath: TARGET_REPO,
-      candidates: [`refs/heads/${PARENT}`, 'refs/heads/issue/1-planned'],
+      candidates: [
+        `refs/heads/${PARENT}`,
+        'refs/heads/issue/1-planned',
+        `refs/remotes/origin/${PARENT}`,
+        'refs/remotes/origin/issue/1-planned',
+        'refs/remotes/origin/HEAD',
+      ],
       transfer: {
         for: 'start',
         sessionId,
@@ -526,7 +532,14 @@ describe('5: a resume that fails missing-branch on a machine that is not the iss
     })
     expect((await getMachineCommand(r.store, branchLegId.tips(tid, 1)))?.body).toMatchObject({
       repoPath: TARGET_REPO,
-      candidates: [TIP, `refs/heads/${PARENT}`, 'refs/heads/issue/1-planned'],
+      candidates: [
+        TIP,
+        `refs/heads/${PARENT}`,
+        'refs/heads/issue/1-planned',
+        `refs/remotes/origin/${PARENT}`,
+        'refs/remotes/origin/issue/1-planned',
+        'refs/remotes/origin/HEAD',
+      ],
       transfer: {
         for: 'resume',
         issueId: id,

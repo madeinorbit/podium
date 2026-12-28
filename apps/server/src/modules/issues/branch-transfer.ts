@@ -124,12 +124,20 @@ const fileLegs = (transferId: string): string[] => [
 export const branchPartition = (machineId: MachineId | string, repoPath: string): string =>
   `branchxfer:${machineId}:${repoPath}`
 
-/** Round 1's candidates: the commit itself when it is an id, then the transfer's ref names. */
+/**
+ * Round 1's candidates: the commit itself when it is an id, the transfer's ref names, and the same
+ * names on the origin with its default branch. A fresh clone has only the origin's: without them
+ * it answers "nothing in common", and the whole history would be packed for a few new commits.
+ */
 export const tipsCandidates = (facts: BranchTransferFacts): string[] =>
   [
     ...new Set([
       ...(/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(facts.commit) ? [facts.commit] : []),
       ...facts.candidates,
+      ...facts.candidates
+        .filter((ref) => ref.startsWith('refs/heads/'))
+        .map((ref) => ref.replace('refs/heads/', 'refs/remotes/origin/')),
+      'refs/remotes/origin/HEAD',
     ]),
   ].slice(0, 8)
 
