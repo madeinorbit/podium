@@ -714,10 +714,10 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "a store's message ends for released rows, reached only with that store",
   ),
   nothing(
-    `${S}modules/interactions/answer-command.ts`,
+    `${S}modules/assistant-connections/hand-over-check.ts`,
     'replyChecks',
     WEAK_STORE,
-    "a store's check of an assistant's ordered answer, reached only with that store",
+    "a store's check of what an assistant asked of a machine, reached only with that store",
   ),
   nothing(
     `${S}modules/sessions/deliver-command.ts`,

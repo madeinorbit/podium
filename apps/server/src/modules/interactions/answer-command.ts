@@ -22,7 +22,7 @@
  * - `recheck: false`: the claim was authorised when it was made. The one exception is an answer an
  *   outside ASSISTANT gave (POD-9278, `connection` in the stored body): it can wait long for an
  *   offline machine, and its person may revoke the assistant meanwhile, so `prepare` asks its
- *   connection's check again at the hand-over ({@link bindReplyCheck}). While the memberships
+ *   connection's check again at the hand-over (`assistant-connections/hand-over-check.ts`). While the memberships
  *   cannot be read, the answer keeps waiting. The machine never sees the field.
  *
  * WHAT FOLLOWS THE END ({@link settleAnswer}), in the transaction that ended the command, as plain
@@ -59,8 +59,7 @@ import type {
 import { SessionAnswerCommandBody, SessionAnswerCommandResult } from '@podium/protocol/daemon'
 import type { SessionStore } from '../../store'
 import type { InteractionRow } from '../../store/interactions'
-import { MembershipUnavailable } from '../../store/users'
-import type { ConnectionReplyCheck } from '../assistant-connections/reply-check'
+import { connectionAtHandOver } from '../assistant-connections/hand-over-check'
 import { localRefreshOf } from '../local-refresh'
 import {
   type CommandEndedContext,
@@ -69,7 +68,6 @@ import {
   getMachineCommand,
   type MachineCommandView,
   onCommandEnded,
-  PrepareLater,
   PrepareRefusal,
 } from '../machine-commands'
 import type { InboxPrincipalReference } from '../sessions/inbox'
@@ -105,13 +103,6 @@ const StoredAnswerBody = SessionAnswerCommandBody.extend({
 })
 type StoredAnswerBody = SessionAnswerCommandBody & { connection?: AssistantConnectionId }
 
-const replyChecks = new WeakMap<SessionStore, ConnectionReplyCheck>()
-
-/** The check of an assistant's ordered answer, for `store`'s hand-overs in this process. */
-export function bindReplyCheck(store: SessionStore, check: ConnectionReplyCheck): void {
-  replyChecks.set(store, check)
-}
-
 // STATUS (docs/agents/command-status.md): the question row is this command's natural status
 // record. The claim writes it `ordered` (pending) and every end rewrites it, so the kind declares
 // no `status` and writes no effect record; a client app shows "Answer sent, waiting for
@@ -124,15 +115,9 @@ defineCommandKind<StoredAnswerBody>({
   prepare: async (command, store) => {
     const { connection, ...body } = StoredAnswerBody.parse(command.body)
     if (connection === undefined) return body
-    const check = replyChecks.get(store)
-    if (!check) throw new Error('this process holds no reply check for the workspace')
-    const allowed = await check(connection, {
+    const allowed = await connectionAtHandOver(store, connection, {
       kind: 'session',
       id: asSessionId(body.sessionId),
-    }).catch((error: unknown) => {
-      // No answer is no refusal (POD-9295): the command waits and is asked about again.
-      if (error instanceof MembershipUnavailable) throw new PrepareLater({ cause: error })
-      throw error
     })
     if (!allowed.ok) throw new PrepareRefusal(`${SENDER_REFUSED}${allowed.reason}`)
     return body

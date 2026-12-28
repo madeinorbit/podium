@@ -165,6 +165,56 @@ describe('issue.merge', () => {
     expect(git(repo, 'rev-parse', 'main')).toBe(git(worktree, 'rev-parse', 'HEAD'))
   })
 
+  it('expectedHead: a branch at another commit is head-moved, before the rebase; nothing changed', async () => {
+    const seen = commit(worktree, 'b.txt', 'two\n')
+    const tip = commit(worktree, 'd.txt', 'four\n')
+    const main = commit(repo, 'c.txt', 'three\n')
+    const { merge } = kinds()
+    const outcome = await merge.run(mergeBody({ autoRebase: true, expectedHead: seen }), context())
+    expect(outcome).toMatchObject({
+      state: 'failed',
+      reason: 'head-moved',
+      result: { rebased: false, head: tip },
+    })
+    expect([git(repo, 'rev-parse', 'main'), git(worktree, 'rev-parse', 'HEAD')]).toEqual([
+      main,
+      tip,
+    ])
+    // At that commit, named by its first characters, it is rebased and lands.
+    const landed = await merge.run(
+      mergeBody({ autoRebase: true, expectedHead: tip.slice(0, 7) }),
+      context(),
+    )
+    expect(landed).toMatchObject({ state: 'succeeded', result: { rebased: true } })
+    expect(git(repo, 'rev-parse', 'main')).toBe(git(worktree, 'rev-parse', 'HEAD'))
+  })
+
+  it('expectedHead: a commit added while the merge rebased is not merged unseen', async () => {
+    const seen = commit(worktree, 'b.txt', 'two\n')
+    const main = commit(repo, 'c.txt', 'three\n')
+    const { merge } = kinds({
+      git: async (argv, cwd) => {
+        // The first step after the rebase: an agent commits meanwhile.
+        if (argv[0] === 'symbolic-ref') commit(worktree, 'late.txt', 'late\n')
+        return await runGit(argv, cwd)
+      },
+    })
+    expect(
+      await merge.run(mergeBody({ autoRebase: true, expectedHead: seen }), context()),
+    ).toMatchObject({ state: 'failed', reason: 'head-moved', result: { rebased: true } })
+    expect(git(repo, 'rev-parse', 'main')).toBe(main)
+  })
+
+  it('takes the condition of an expectedHead it is going to check, and no other', async () => {
+    const { merge } = kinds()
+    const expectedHead = 'abcdef0'
+    const asks = async (condition: unknown, over = {}) =>
+      await merge.runIf?.(condition, mergeBody(over))
+    expect(await asks({ expectedHead }, { expectedHead })).toBe(true)
+    expect(await asks({ expectedHead })).toBe(false)
+    expect(await asks({ expectedHead, more: 1 }, { expectedHead })).toBe(false)
+  })
+
   it('9: works with a freed worktree, and skips the rebase', async () => {
     const tip = commit(worktree, 'b.txt', 'two\n')
     git(repo, 'worktree', 'remove', '--', worktree)
