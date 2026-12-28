@@ -606,6 +606,7 @@ export function wireBridge(
   // Terminal is the surface over the attachment just opened.
   const owned = ctx.sessions.ensure(sessionId)
   owned.label = durableLabel
+  const openedAt = Date.now()
   // The screen is held (not fed) here — see the Terminal contract. Feeding
   // stays in the fan-out below, unchanged.
   const terminal = Terminal.attach(
@@ -647,7 +648,7 @@ export function wireBridge(
         // must not clear its successor (the epoch on the session says the same).
         owned.dropTerminal(terminal)
         // A start that failed within seconds: its reason is on the last screen (POD-9360).
-        const failedStart = ctx.heldSessions?.failsItsStart(sessionId, code) === true
+        const failedStart = ctx.heldSessions?.failsItsStart(sessionId, code, openedAt) === true
         const lastScreen = failedStart ? owned.takeScreen() : undefined
         forgetSessionScreen(ctx, sessionId)
         // The end of the terminal ends a running command, and busy with it (POD-7679).
@@ -676,7 +677,10 @@ export function wireBridge(
           // on a missing dir). The hourly TTL sweep remains a backstop for edge cases.
           removeSessionUploads(sessionId, ctx.portableStateFence)
           removeSessionInstructions(ctx, sessionId)
-          if (failedStart) ctx.heldSessions?.startFailed(sessionId, code, words)
+          // Asked again: a new start may have been held while this one's end was looked at.
+          if (failedStart && ctx.heldSessions?.failsItsStart(sessionId, code, openedAt)) {
+            ctx.heldSessions.startFailed(sessionId, code, words)
+          }
           ctx.send({ type: 'agentExit', sessionId, code })
         })()
       },

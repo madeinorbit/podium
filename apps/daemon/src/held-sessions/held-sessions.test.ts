@@ -419,18 +419,20 @@ describe('a kill of the daemon around a start and around an exit', () => {
     start(SHELL, { agentKind: 'shell' })
     start(ENGINE, { agentKind: 'codex' })
     now += 6_000
-    expect(d.held.failsItsStart(AGENT, 1)).toBe(true)
+    expect(d.held.failsItsStart(AGENT, 1, 1_000_100)).toBe(true)
     // A clean end, a signal, and a shell the person looks at are ends like any other.
-    expect(d.held.failsItsStart(AGENT, 0)).toBe(false)
-    expect(d.held.failsItsStart(AGENT, 143)).toBe(false)
-    expect(d.held.failsItsStart(SHELL, 1)).toBe(false)
+    expect(d.held.failsItsStart(AGENT, 0, 1_000_100)).toBe(false)
+    expect(d.held.failsItsStart(AGENT, 143, 1_000_100)).toBe(false)
+    expect(d.held.failsItsStart(SHELL, 1, 1_000_100)).toBe(false)
+    // The process a restart replaced, whose exit comes after the new start was held.
+    expect(d.held.failsItsStart(AGENT, 1, 999_000)).toBe(false)
     d.held.startFailed(AGENT, 1, 'Error: 401')
     emit(d, { type: 'agentExit', sessionId: AGENT, code: 1 })
     d.held.startFailed(ENGINE, 2, undefined)
     emit(d, { type: 'agentExit', sessionId: ENGINE, code: 2 })
     now += 60_000
     d.held.holdReattach({ ...spawn(AGENT), type: 'reattach', createdAtMs: 1_000_000 } as never)
-    expect(d.held.failsItsStart(AGENT, 1)).toBe(false)
+    expect(d.held.failsItsStart(AGENT, 1, 1_000_100)).toBe(false)
     expect(endReports(d).map((report) => report.end)).toEqual([
       { kind: 'start-failed', message: 'Error: 401' },
       {

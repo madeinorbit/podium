@@ -123,15 +123,17 @@ export class HeldSessions {
   /**
    * Whether an exit with `code` now is the failure of the session's start (POD-9360): an agent's
    * own error within seconds of it. Never for a shell or a sign-in pane, whose person sees the
-   * terminal, nor for a session this daemon is parking.
+   * terminal, nor for a session this daemon is parking. `openedAtMs` is when the ended terminal
+   * was opened: one from before the start was the process a restart replaced.
    */
-  failsItsStart(sessionId: SessionId, code: number): boolean {
+  failsItsStart(sessionId: SessionId, code: number, openedAtMs: number): boolean {
     if (!isOwnFailure(code) || this.selfParked.has(sessionId)) return false
     const row = this.holding(sessionId)
     if (!row || row.agentKind === 'shell' || row.purpose === 'login') return false
     if (row.state !== 'starting' && row.state !== 'running') return false
-    const age = (this.deps.now ?? Date.now)() - (row.createdAtMs ?? 0)
-    return age >= 0 && age < START_FAILURE_WINDOW_MS
+    const startedAt = row.createdAtMs ?? 0
+    const age = (this.deps.now ?? Date.now)() - startedAt
+    return openedAtMs >= startedAt && age < START_FAILURE_WINDOW_MS
   }
 
   /** The exit frame that follows is a failed start, with what the program said. */
