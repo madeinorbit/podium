@@ -117,9 +117,17 @@ const log = createLogger('server:store')
 // statements that WRITE the `issues` table are the exception in placement, not
 // in kind: they are prepared inside their own method (see `issueWrites`).
 
+/** The stored revision, and what a write is compared with to see a pause or a move (POD-9292). */
 const issueRevision = prepared((db, t) =>
   db
-    .select({ revision: t.issues.revision })
+    .select({
+      revision: t.issues.revision,
+      parentId: t.issues.parentId,
+      stage: t.issues.stage,
+      closedReason: t.issues.closedReason,
+      archived: t.issues.archived,
+      deletedAt: t.issues.deletedAt,
+    })
     .from(t.issues)
     .where(inWorkspace(t.issues, eq(t.issues.id, param(t.issues.id, 'id'))))
     .prepare(),
@@ -132,6 +140,11 @@ const issueById = prepared((db, t) =>
     .where(inWorkspace(t.issues, eq(t.issues.id, param(t.issues.id, 'id'))))
     .prepare(),
 )
+
+/** Closed, archived or deleted: a home issue in that state pauses its assistant (POD-9275). */
+const isPaused = (
+  row: Pick<IssueRow, 'stage' | 'closedReason' | 'archived'> & { deletedAt?: string | null },
+): boolean => row.archived || row.deletedAt != null || isIssueClosed(row)
 
 /** Closed or deleted, by the same rule as `isIssueClosed`; a NULL id is skipped. */
 function closedOf(
@@ -1626,6 +1639,14 @@ function byRepoPathThenSeq<T extends { repoPath: string; seq: number }>(rows: It
 /** One row of the label vocabulary (POD-6106). `id` is server-local. */
 export type LabelRow = typeof labels.$inferSelect
 
+/** What {@link IssuesRepository.upsertIssue} reports of a write that changed the row (POD-9292). */
+export interface IssueReachHooks {
+  /** The issue was open and is now closed, archived or deleted. */
+  paused(issue: IssueId): Promise<void>
+  /** The issue left this parent. */
+  leftParent(parent: IssueId): Promise<void>
+}
+
 export class IssuesRepository {
   readonly panel: IssuePanelRepository
   readonly gitStates: IssueGitStatesRepository
@@ -1777,6 +1798,14 @@ export class IssuesRepository {
       repoPath: string,
       machineId?: MachineId | null,
     ) => string | Promise<string>,
+    /**
+     * What an issue's pause or move owes the assistants connected to the workspace, in the
+     * write's transaction (POD-9292, `assistant-connections/recheck-refs.ts`).
+     */
+    private readonly reach: IssueReachHooks = {
+      paused: async () => {},
+      leftParent: async () => {},
+    },
   ) {
     this.panel = new IssuePanelRepository(queries)
     this.gitStates = new IssueGitStatesRepository(queries)
@@ -2071,7 +2100,15 @@ export class IssuesRepository {
     )
     // On a skipped upsert, the draft returned to the caller carries the same
     // revision as the stored row.
-    if (written.changes === 0 && current) row.revision = current.revision ?? undefined
+    if (!current) return
+    if (written.changes === 0) {
+      row.revision = current.revision ?? undefined
+      return
+    }
+    if (!isPaused(current) && isPaused(row)) await this.reach.paused(row.id)
+    if (current.parentId !== null && current.parentId !== row.parentId) {
+      await this.reach.leftParent(current.parentId)
+    }
   }
 
   /**

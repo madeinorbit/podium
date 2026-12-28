@@ -1,10 +1,10 @@
 /**
  * WHAT A MACHINE HOLDS FROM AN ASSISTANT THAT MAY NO LONGER SEND IT: THE HANDLER (POD-9278).
  *
- * A reply to a busy agent waits on the agent's machine for its next turn. After a revoke or a
- * narrowed repository list this job asks the check of every apply (`reply-check.ts`) about each
- * reply of the connection that is with a machine and not typed yet, and retracts the refused
- * ones on the message's own retract path (`MessageDeliveryService.cancel`, POD-4776): the row is
+ * A reply to a busy agent waits on the agent's machine for its next turn. After a change that
+ * may take reach away (`recheck-refs.ts`) this job asks the check of every apply
+ * (`reply-check.ts`) about each reply of the connection that is with a machine and not typed
+ * yet, and retracts the refused ones on the message's own retract path (`MessageDeliveryService.cancel`, POD-4776): the row is
  * withdrawn, or a `session.retract` asks the machine, which says no only once typing began.
  *
  * A reply the server still holds needs no retract: its next attempt is refused by the same check

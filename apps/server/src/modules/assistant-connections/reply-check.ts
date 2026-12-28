@@ -10,17 +10,19 @@
  *    `connectionAtApply`): the send's own attempt, the delivery job, and the hand-over of the
  *    queued row to the machine;
  *  - the hand-over of a `session.answer` command that names a connection (`answer-command.ts`);
- *  - the job that withdraws what a machine already holds, after a revoke or a narrowed
- *    repository list (`recheck-job.ts`).
+ *  - the job that withdraws what a machine already holds, after a revoke, a narrowed
+ *    repository list, a paused home issue or a move out of its tree (`recheck-job.ts`).
  *
  * The decision is the one `reply` got when it was sent: the connection resolved now, then its
- * guard's write on the task as it stands now. For a session, that is the task it sits on.
+ * guard's write on the task as it stands now. For a session, that is the task it sits on. A
+ * reply to a task that was handed to a session is asked about both: that session types it.
  */
 import {
   type AssistantConnectionId,
   asIssueId,
   asSessionId,
   type IssueId,
+  isMessageHandedOn,
   type SessionId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
@@ -84,12 +86,15 @@ export function connectionReplyCheck(parts: ConnectionReplyParts): ConnectionRep
 /** The check of a stored message; `undefined` when no connection sent it. */
 export async function replyMessageDecision(
   check: ConnectionReplyCheck,
-  message: Pick<MessageRow, 'delegationRef' | 'toKind' | 'toId'>,
+  message: Pick<MessageRow, 'delegationRef' | 'toKind' | 'toId' | 'deliveryStatus' | 'deliveredTo'>,
 ): Promise<ReplyDecision | undefined> {
   const connection = connectionOfActor(message.delegationRef)
   if (connection === undefined) return undefined
   if (message.toKind === 'issue' && message.toId) {
-    return await check(connection, { kind: 'issue', id: asIssueId(message.toId) })
+    const task = await check(connection, { kind: 'issue', id: asIssueId(message.toId) })
+    if (!task.ok || !message.deliveredTo || !isMessageHandedOn(message.deliveryStatus)) return task
+    // The session it was handed to may have moved to another task since (POD-9292).
+    return await check(connection, { kind: 'session', id: asSessionId(message.deliveredTo) })
   }
   if (message.toKind === 'session' && message.toId) {
     return await check(connection, { kind: 'session', id: asSessionId(message.toId) })

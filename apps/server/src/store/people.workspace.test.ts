@@ -50,6 +50,7 @@ import {
   checkout,
   grant,
   idsFor,
+  insertIssue,
   insertOldSignIn,
   keyLeadsWithWorkspace,
   LATER,
@@ -416,11 +417,15 @@ describe('reads answer only their own workspace', () => {
     const [a, b] = await twoSeeded()
     for (const [store, tag] of pairs(a, b)) {
       const connections = store.assistantConnections
+      // The home issue's own row, which the walk up from a task reads.
+      await insertIssue(store, tag, SHARED.profile, { ...SHARED, issue: SHARED.home })
       const own = { id: SHARED.connection, clientName: `${tag} assistant` }
       expect(await connections.get(SHARED.connection)).toMatchObject(own)
       expect(await connections.liveOfClient(user(), SHARED.client)).toMatchObject(own)
       expect(await connections.liveOfMember(user())).toMatchObject([own])
       expect(await connections.liveHomesAmong([SHARED.home])).toEqual(new Set([SHARED.home]))
+      expect(await connections.liveOfHome(SHARED.home)).toEqual([SHARED.connection])
+      expect(await connections.liveAboveIssue(SHARED.home)).toEqual([SHARED.connection])
       expect(await connections.namesAmong([SHARED.connection])).toEqual(
         new Map([[SHARED.connection, own.clientName]]),
       )
@@ -442,6 +447,8 @@ describe('reads answer only their own workspace', () => {
     expect(await a.assistantConnections.setPolicy(policy)).toBe(false)
     expect(await a.assistantConnections.liveOfClient(user(), SHARED.client)).toBeUndefined()
     expect(await a.assistantConnections.liveHomesAmong([SHARED.home])).toEqual(new Set())
+    expect(await a.assistantConnections.liveOfHome(SHARED.home)).toEqual([])
+    expect(await a.assistantConnections.liveAboveIssue(SHARED.home)).toEqual([])
     // A task keeps naming the assistant that created it after the connection ended.
     expect((await a.assistantConnections.namesAmong([SHARED.connection])).size).toBe(1)
     expect(await rowsOf(a, 'b')).toEqual(before)

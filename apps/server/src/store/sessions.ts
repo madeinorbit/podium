@@ -1985,6 +1985,11 @@ export class SessionsRepository {
      * to deferred blob deletion, in the purge's transaction.
      */
     private readonly purgeChatPacks: (sessionId: SessionId) => void | Promise<void> = () => {},
+    /**
+     * What a session's move off its task owes the assistants connected to the workspace, in the
+     * write's transaction and before it (POD-9292, `assistant-connections/recheck-refs.ts`).
+     */
+    private readonly leavingTask: (sessionId: SessionId) => Promise<void> = async () => {},
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -2517,6 +2522,7 @@ export class SessionsRepository {
     }
     let saved: SessionSelect[] = []
     await this.writeSessionRows(async () => {
+      if (columns.issueId !== undefined) await this.leavingTask(id)
       saved = await updateSessionColumns(this.db, `${setKeys.join(',')}|${shapes.join(',')}`).all(
         params,
       )

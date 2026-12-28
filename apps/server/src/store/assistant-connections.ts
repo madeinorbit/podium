@@ -8,7 +8,7 @@
  * A row is read from the database at every question and nothing here is held between two of
  * them: an answer kept for a moment would keep a revoked assistant working for that moment.
  */
-import type { AssistantConnectionId, IssueId, RepoId, UserId } from '@podium/model'
+import type { AssistantConnectionId, IssueId, RepoId, SessionId, UserId } from '@podium/model'
 import { desc, eq, isNull, lt, or, sql } from 'drizzle-orm'
 import type { assistantConnections } from '../migrations/schema'
 import type { WorkspaceDb, WorkspaceQueries } from './executor/sync-drizzle'
@@ -22,6 +22,7 @@ import {
   preparedFamily,
   WORKSPACE,
 } from './executor/sync-drizzle'
+import { throughIndex } from './index-hints'
 
 const P = (name: string) => sql.placeholder(name)
 
@@ -85,10 +86,10 @@ const liveConnectionsOfMember = prepared((db, t) =>
     .prepare(),
 )
 
-/** Which of these issues are the home of a live connection. */
+/** The live connections whose home is one of these issues. */
 const liveHomes = preparedFamily((db, t, size: number) =>
   db
-    .select({ homeIssueId: t.assistantConnections.homeIssueId })
+    .select({ id: t.assistantConnections.id, homeIssueId: t.assistantConnections.homeIssueId })
     .from(t.assistantConnections)
     .where(
       inWorkspace(
@@ -99,6 +100,45 @@ const liveHomes = preparedFamily((db, t, size: number) =>
     )
     .prepare(),
 )
+
+/**
+ * The live connections whose home is a task or one above it (POD-9292). The walk starts at the
+ * task itself, or at the one a session sits on now, and passes tombstones, as the walk of the
+ * connection's guard does. UNION visits each task once even when parent links hold a cycle.
+ */
+const liveAbove = preparedFamily((db, t, from: 'issue' | 'session') => {
+  const issuesByKey = throughIndex(db, t.issues, 'sqlite_autoindex_issues_1')
+  const start =
+    from === 'issue'
+      ? sql`${param(t.issues.id, 'id')}`
+      : sql`(SELECT ${t.sessions.issueId} FROM ${t.sessions} WHERE ${inWorkspace(
+          t.sessions,
+          eq(t.sessions.id, param(t.sessions.id, 'id')),
+        )})`
+  return db
+    .select({ id: t.assistantConnections.id })
+    .from(t.assistantConnections)
+    .where(
+      inWorkspace(
+        t.assistantConnections,
+        sql`${t.assistantConnections.homeIssueId} IN (
+          WITH RECURSIVE task_path(id, parent_id) AS (
+            SELECT ${t.issues.id}, ${t.issues.parentId}
+            FROM ${issuesByKey}
+            WHERE ${inWorkspace(t.issues, sql`${t.issues.id} = ${start}`)}
+            UNION
+            SELECT ${t.issues.id}, ${t.issues.parentId}
+            FROM ${issuesByKey}
+            JOIN task_path ON ${t.issues.id} = task_path.parent_id
+            WHERE ${inWorkspace(t.issues)}
+          )
+          SELECT id FROM task_path
+        )`,
+        isNull(t.assistantConnections.revokedAt),
+      ),
+    )
+    .prepare()
+})
 
 /** The clients' names of these connections, ended ones included. */
 const connectionNames = preparedFamily((db, t, size: number) =>
@@ -243,6 +283,22 @@ export class AssistantConnectionsRepository {
     const size = inListSize(issueIds.length)
     const rows = await liveHomes(this.db, size).all(inListValues(issueIds, size))
     return new Set(rows.map((row) => row.homeIssueId))
+  }
+
+  /** The live connections whose home is this issue. */
+  async liveOfHome(issueId: IssueId): Promise<AssistantConnectionId[]> {
+    const rows = await liveHomes(this.db, 1).all(inListValues([issueId], 1))
+    return rows.map((row) => row.id)
+  }
+
+  /** The live connections that reach this issue: their home is it, or one above it. */
+  async liveAboveIssue(issueId: IssueId): Promise<AssistantConnectionId[]> {
+    return (await liveAbove(this.db, 'issue').all({ id: issueId })).map((row) => row.id)
+  }
+
+  /** The live connections that reach the task this session sits on now. */
+  async liveAboveSession(sessionId: SessionId): Promise<AssistantConnectionId[]> {
+    return (await liveAbove(this.db, 'session').all({ id: sessionId })).map((row) => row.id)
   }
 
   /** What each of these connections' assistants is called, ended connections included. */

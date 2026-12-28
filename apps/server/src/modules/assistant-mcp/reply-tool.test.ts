@@ -219,13 +219,23 @@ async function setup(opts: { offline?: boolean } = {}) {
     await connections.updatePolicy(admin, connection.id, { repos })
   /** The machine takes commands from now on. */
   const online = () => stateMachineCommandMark(o.reg, o.machineId, 0)
-  const recheck = async () =>
+  /** The check's job row, when something scheduled it. */
+  const recheckDue = async (id: AssistantConnectionId = connection.id) =>
+    (await o.store.database.jobs.get(
+      o.store.workspaceId,
+      ASSISTANT_CONNECTION_RECHECK.kind,
+      id,
+    )) !== undefined
+  /** The background worker's turn: run the check the change scheduled. It never schedules one. */
+  const recheck = async () => {
+    if (!(await recheckDue())) throw new Error('nothing scheduled the check')
     await runJobNow(o.store.database, kinds, {
       kind: ASSISTANT_CONNECTION_RECHECK.kind,
       workspace: o.store.workspaceId,
       key: connection.id,
       services: async () => services,
     })
+  }
   const kinds = createJobKinds()
   defineReplyRecheckJob(kinds)
   const task = await taskOf(connection.homeIssueId)
@@ -252,6 +262,7 @@ async function setup(opts: { offline?: boolean } = {}) {
     allow,
     online,
     recheck,
+    recheckDue,
     task,
   }
 }
@@ -603,20 +614,115 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
     })
   }
 
-  it('one the machine already holds for a busy agent is taken back by the job', async () => {
+  type Harness = Awaited<ReturnType<typeof setup>>
+  /** Two replies the machine holds for a busy agent: one to the task, one to its session. */
+  const held = async (h: Harness, task = h.task) => {
+    const sid = await h.seat(task.id)
+    const askId = await h.offer(sid)
+    const ids: string[] = []
+    for (const reply of [
+      { choice: { askId, option: 'Merge' } },
+      { text: 'Use Postgres instead.' },
+    ]) {
+      const { delivered } = await h.ok({ task: task.ref, ...reply })
+      await endDeliver(
+        h.o.reg,
+        h.o.machineId,
+        await nextDeliverCommand(h.o.daemon, sid, { after: ids.length }),
+      )
+      ids.push(delivered.messageId)
+    }
+    expect(await h.recheckDue()).toBe(false)
+    return { sid, ids }
+  }
+  const detach = async (h: Harness, sid: SessionId) =>
+    await h.o.call.issues.attachSession({
+      sessionId: sid,
+      newSpinoff: { title: 'Side work' },
+      confirmRehome: true,
+    })
+
+  const TAKES_BACK: ReadonlyArray<
+    readonly [string, (h: Harness, sid: SessionId) => Promise<unknown>]
+  > = [
+    ['a revoke', async (h) => await h.connections.revoke(h.admin, h.connection.id)],
+    ['a repository taken off the list', async (h) => await h.allow([await h.repoId('/r2')])],
+    [
+      'closing the home issue',
+      async (h) => await h.o.call.issues.close({ id: h.connection.homeIssueId }),
+    ],
+    [
+      'archiving the home issue',
+      async (h) => await h.o.call.issues.archive({ id: h.connection.homeIssueId }),
+    ],
+    [
+      'deleting the home issue',
+      async (h) => await h.o.call.issues.delete({ id: h.connection.homeIssueId }),
+    ],
+    [
+      'moving the task out from under the home issue',
+      async (h) => await h.o.call.issues.reparent({ id: h.task.id, parentId: null }),
+    ],
+    ['moving the session to a task outside', detach],
+  ]
+  for (const [change, make] of TAKES_BACK) {
+    it(`${change} takes back what the machine holds for a busy agent`, async () => {
+      const h = await setup()
+      const { sid, ids } = await held(h)
+      await make(h, sid)
+      await h.recheck()
+      await vi.waitFor(() => expect(retractCommandsSent(h.o.daemon, sid)).toHaveLength(ids.length))
+      for (const retract of retractCommandsSent(h.o.daemon, sid))
+        await endRetract(h.o.reg, h.o.machineId, retract, { withdrawn: true })
+      for (const id of ids)
+        await vi.waitFor(async () =>
+          expect((await h.message(id))?.deliveryStatus).toBe('cancelled'),
+        )
+    })
+  }
+
+  it('a parent task that leaves takes back the replies to the tasks under it', async () => {
     const h = await setup()
-    const sid = await h.seat(h.task.id)
-    const { delivered } = await h.ok({ task: h.task.ref, text: 'Use Postgres instead.' })
-    await endDeliver(h.o.reg, h.o.machineId, await nextDeliverCommand(h.o.daemon, sid))
-    await h.connections.revoke(h.admin, h.connection.id)
+    const { sid, ids } = await held(h, await h.taskOf(h.task.id, 'A task two levels down'))
+    await h.o.call.issues.reparent({ id: h.task.id, parentId: null })
     await h.recheck()
-    await vi.waitFor(() => expect(retractCommandsSent(h.o.daemon, sid)).toHaveLength(1))
-    const [retract] = retractCommandsSent(h.o.daemon, sid)
-    if (!retract) throw new Error('no retract')
-    await endRetract(h.o.reg, h.o.machineId, retract, { withdrawn: true })
-    await vi.waitFor(async () =>
-      expect((await h.message(delivered.messageId))?.deliveryStatus).toBe('cancelled'),
-    )
+    await vi.waitFor(() => expect(retractCommandsSent(h.o.daemon, sid)).toHaveLength(ids.length))
+  })
+
+  it('a move inside the list keeps the replies, and other work asks nothing', async () => {
+    const h = await setup()
+    const other = await h.taskOf(h.connection.homeIssueId, 'Another task')
+    const outside = await h.issue('Not the assistant’s')
+    const under = await h.issue('Under it', outside.id as IssueId)
+    const { sid, ids } = await held(h)
+    // A closed task, an edit, and a move elsewhere in the workspace take nothing away.
+    await h.o.call.issues.close({ id: other.id })
+    await h.o.call.issues.update({ id: h.task.id, patch: { title: 'Renamed' } })
+    await h.o.call.issues.reparent({ id: under.id, parentId: null })
+    await h.o.call.issues.close({ id: outside.id })
+    expect(await h.recheckDue()).toBe(false)
+    const parent = await h.taskOf(h.connection.homeIssueId, 'A parent')
+    await h.o.call.issues.reparent({ id: h.task.id, parentId: parent.id })
+    await h.recheck()
+    for (const id of ids) expect((await h.message(id))?.retractRequestedAt ?? null).toBeNull()
+    expect(retractCommandsSent(h.o.daemon, sid)).toEqual([])
+  })
+
+  it('a change that rolls back schedules nothing', async () => {
+    const h = await setup()
+    await held(h)
+    await expect(
+      h.o.store.transact(async () => {
+        await h.o.reg.issues.crud.close(
+          h.o.reg.issues.reports.store.serverWriter,
+          h.connection.homeIssueId,
+          'done',
+        )
+        expect(await h.recheckDue()).toBe(true)
+        throw new Error('rolled back')
+      }),
+    ).rejects.toThrow('rolled back')
+    expect(await h.recheckDue()).toBe(false)
   })
 
   it("leaves what it may still send, and the person's own messages, alone", async () => {
