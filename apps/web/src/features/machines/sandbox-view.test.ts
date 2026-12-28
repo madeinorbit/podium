@@ -7,6 +7,8 @@ import { sandboxes } from './sandbox-view'
 
 it('tracks tasks and agents independently through a move and a closure', () => {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+  const createdAt = '2026-03-19T13:00:00.000Z'
+  const lastActiveAt = '2026-03-19T14:00:00.000Z'
   const box = (id: string, owned = true) => ({
     kind: 'machine' as const,
     id,
@@ -16,7 +18,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
       owned,
       use: 'granted',
       sandbox: true,
-      cloud: { purpose: 'sandbox', powerDesired: 'awake', madeForIssueId: 'task' },
+      cloud: { purpose: 'sandbox', powerDesired: 'awake', madeForIssueId: 'task', createdAt },
     } as never,
   })
   const task = (id: string) => ({
@@ -45,7 +47,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
       box('another-member', false),
       task('task'),
       task('child'),
-      agent('worker', 'primary'),
+      agent('worker', 'primary', 'live', { lastActiveAt }),
       agent('reviewer', 'separate', 'starting'),
     ],
   })
@@ -56,6 +58,8 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   const own = view.at('separate')
   expect(view.named.map((m) => m.id)).toEqual(['primary', 'separate'])
   expect(primary?.tasks.map((t) => t.id)).toEqual(['task', 'child'])
+  expect(primary?.lastUsed).toBe(lastActiveAt)
+  expect(own?.lastUsed).toBe(createdAt)
   expect(primary?.agents.map((a) => a.sessionId)).toEqual(['worker'])
   expect(own?.agents.map((a) => a.sessionId)).toEqual(['reviewer'])
   const first = primary?.tasks[0]
@@ -82,7 +86,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   })
   try {
     pool.apply({ type: 'update', rows: [agent('reviewer', 'primary')] })
-    pool.apply({ type: 'update', rows: [agent('worker', 'primary', 'exited')] })
+    pool.apply({ type: 'update', rows: [agent('worker', 'primary', 'exited', { lastActiveAt })] })
     pool.apply({
       type: 'update',
       rows: [
@@ -93,6 +97,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
         },
       ],
     })
+    expect(primary?.lastUsed).toBe(lastActiveAt)
     expect(issues).not.toHaveBeenCalled()
     expect(sessions).not.toHaveBeenCalled()
     expect(primary?.shared).toBe(false)
