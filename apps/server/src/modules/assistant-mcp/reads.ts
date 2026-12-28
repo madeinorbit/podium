@@ -3,6 +3,8 @@ import { wordWantsAttention } from '@podium/model'
 import { type ConnectionCommandPrincipal, connectionActor } from '../../command-principal'
 import type { DataComposition } from '../../workspace-composition'
 import { readableRepos } from '../repos/readable'
+import { seatOf } from './seats'
+import { agentStateOf } from './start-options'
 import type { AssistantReads } from './tools'
 
 export function assistantReads(
@@ -35,25 +37,29 @@ export function assistantReads(
       )
       // What the list shows beside the word, each in one read for the whole page.
       const seatIds = found.flatMap(({ node }) => node.sessions.map((s) => s.sessionId))
-      const machineOf = new Map(
-        (await store.sessions.seatFacts('id', seatIds)).map((s) => [s.id, s.machineId]),
-      )
+      const seats = new Map((await store.sessions.seatFacts('id', seatIds)).map((s) => [s.id, s]))
       const offers = await store.sessions.offersOf(
         found
           .filter(({ node }) => wordWantsAttention(node.word))
           .flatMap(({ node }) => node.sessions.map((s) => s.sessionId)),
       )
       const machineIdsOf = ({ row, node }: (typeof found)[number]) => {
-        const seated = node.sessions.flatMap((s) => machineOf.get(s.sessionId) ?? [])
+        const seated = node.sessions.flatMap((s) => seats.get(s.sessionId)?.machineId ?? [])
         return [...new Set(seated.length > 0 ? seated : row.machineId ? [row.machineId] : [])]
       }
       const machines = await store.machines.getMachines([...new Set(found.flatMap(machineIdsOf))])
       const connected = await services.machines.connectedSet()
+      const agentStateIn = (node: (typeof found)[number]['node']): string | null => {
+        const lead = seatOf(node)
+        const seat = lead && seats.get(lead.sessionId)
+        return seat ? agentStateOf(seat.status, connected.has(seat.machineId)) : null
+      }
       return found.map(({ row, node, after }) => ({
         node,
         after,
         draft: row.draft === true,
         updatedAt: row.updatedAt,
+        agentState: agentStateIn(node),
         machines: machineIdsOf({ row, node, after }).flatMap((id) => {
           const name = machines.get(id)?.name
           return name === undefined ? [] : [{ name, online: connected.has(id) }]

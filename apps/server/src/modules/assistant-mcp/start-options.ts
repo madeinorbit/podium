@@ -31,6 +31,7 @@ import {
   preferredMachineChoices,
   type RepoId,
   structuralRejection,
+  TASK_WORD_LABEL,
 } from '@podium/model'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import { ModelValidationError } from '../../model-validation'
@@ -655,8 +656,8 @@ export interface SessionRunView extends RunView {
 
 const NULLABLE = { type: ['string', 'null'] } as const
 
-const STATE_WORDS =
-  'queued: its machine is offline, and it starts when that is back. starting. running. parked or stopped: it ran and does not now.'
+export const STATE_WORDS =
+  'queued: its machine is offline, and it starts when that is back. starting. running. unreachable: it ran, then its machine went offline. parked or stopped: it ran and does not now.'
 
 const RUN_PROPERTIES = {
   agent: { type: 'string', description: 'The coding agent’s id.' },
@@ -719,26 +720,27 @@ interface RunFacts {
 async function runViews(ctx: AssistantToolContext, runs: readonly RunFacts[]): Promise<RunView[]> {
   const ids = [...new Set(runs.flatMap((run) => (run.machineId ? [run.machineId] : [])))]
   if (runs.length === 0) return []
-  const { machines, settings } = ctx.services
-  const [facts, catalogs] = await Promise.all([
-    machines.factsSnapshot(),
-    settings.getModelCatalogs(ids),
+  const { machines } = ctx.services
+  const [fleet, names, connected] = await Promise.all([
+    readFleet(ctx),
+    machines.machineNames(ids),
+    machines.connectedSet(),
   ])
   return runs.map((run) => {
     const id = run.machineId ?? undefined
     const model = isAgentFieldSet(run.model) ? run.model : null
-    const known = id
-      ? catalogs.get(id)?.byAgent[run.agent]?.find((candidate) => candidate.value === model)
-      : undefined
+    // What the machine last reported, as list_options shows it; it stays known while offline.
+    const machine = fleet.machines.find((candidate) => candidate.id === id)
+    const known = machine?.models[run.agent]?.find((candidate) => candidate.value === model)
     return {
       agent: run.agent,
       agentName: agentName(run.agent),
       model,
       modelName: known ? spokenModel(known) : model,
       effort: isAgentFieldSet(run.effort) ? run.effort : null,
-      machine: id ? facts.name(id) : null,
-      machineOnline: id ? facts.online(id) : null,
-      signedIn: id ? facts.loginCondition(id, run.agent as AgentKind) !== 'logged-out' : null,
+      machine: id ? (names.get(id) ?? null) : null,
+      machineOnline: id ? connected.has(id) : null,
+      signedIn: machine?.agents.find((agent) => agent.kind === run.agent)?.signedIn ?? null,
     }
   })
 }
@@ -746,6 +748,7 @@ async function runViews(ctx: AssistantToolContext, runs: readonly RunFacts[]): P
 /** What `issues.get` says of a session, as far as it is read here. */
 interface LiveSession {
   readonly sessionId: string
+  readonly status?: string
   readonly machineId?: MachineId
   readonly agentState?: { readonly phase: string; readonly turnStartedAt?: string }
 }
@@ -772,12 +775,13 @@ export async function sessionRuns(
   return node.sessions.flatMap((session, index) => {
     const view = views[index]
     if (!view) return []
-    const state = AGENT_STATES[session.status] ?? session.status
-    const agent = live.get(session.sessionId)?.agentState
+    const row = live.get(session.sessionId)
+    const agent = row?.agentState
     return [
       {
         sessionId: session.sessionId,
-        state: state === 'starting' && view.machineOnline === false ? 'queued' : state,
+        // The row's own status: the deck shows both a start and a run as reconnecting.
+        state: agentStateOf(row?.status ?? session.status, view.machineOnline),
         turn: agent && IN_TURN.has(agent.phase) ? (agent.turnStartedAt ?? null) : null,
         ...view,
       },
@@ -814,14 +818,37 @@ export async function taskRun(
   return { run, state: run.machineOnline === false ? 'queued' : 'starting' }
 }
 
-/** What an agent is doing, for a reader who knows no session states. */
-const AGENT_STATES: Readonly<Record<string, string>> = {
-  live: 'running',
-  starting: 'starting',
-  reconnecting: 'running',
-  hibernated: 'parked',
-  exited: 'stopped',
+/**
+ * What an agent is doing, for a reader who knows no session states: from the status its row
+ * holds and whether its machine is linked now. Nothing on an offline machine reads as running.
+ */
+export function agentStateOf(status: string, machineOnline: boolean | null): string {
+  switch (status) {
+    case 'starting':
+      return machineOnline === false ? 'queued' : 'starting'
+    case 'live':
+      return machineOnline === false ? 'unreachable' : 'running'
+    // A status already shown for an offline machine, with no row at hand to say more.
+    case 'reconnecting':
+      return 'unreachable'
+    case 'hibernated':
+      return 'parked'
+    case 'exited':
+      return 'stopped'
+    default:
+      return status
+  }
 }
+
+/** The word a text line opens with: Podium's own, unless its agent only waits for a machine. */
+export const stateLabel = (wordLabel: string, agentState: string | null | undefined): string =>
+  wordLabel !== TASK_WORD_LABEL.working
+    ? wordLabel
+    : agentState === 'queued'
+      ? 'Queued'
+      : agentState === 'unreachable'
+        ? 'Unreachable'
+        : wordLabel
 
 /** start_task's `agentState`. */
 export const AGENT_STATE_SCHEMA = {
