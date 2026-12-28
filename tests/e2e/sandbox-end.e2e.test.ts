@@ -628,6 +628,19 @@ it('ends with its task, saved first, and a message brings the work back', async 
     saved: true,
   })
 
+  // Tidying up after the task wakes nothing.
+  await w.store.transact(
+    async () =>
+      await createMachineCommand(w.store, {
+        id: 'park:late',
+        machineId,
+        kind: 'session.park',
+        partition: `session:${sessionId}`,
+        body: { sessionId, durableLabel: 'late' },
+      }),
+  )
+  expect((await w.box(machineId)).powerDesired).toBe('asleep')
+
   w.clock.now += 3 * DAY - 1
   await w.judge(machineId)
   expect((await w.box(machineId)).powerDesired).toBe('asleep')

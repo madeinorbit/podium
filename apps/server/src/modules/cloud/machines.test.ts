@@ -368,11 +368,11 @@ describe('sleep and wake on use', () => {
       await store.transact(
         async () =>
           await createMachineCommand(store, {
-            id: `park:${sessionId}:1`,
-            kind: 'session.park',
+            id: `use:${sessionId}:1`,
+            kind: 'session.interrupt',
             machineId,
             partition: `session:${sessionId}`,
-            body: { sessionId, durableLabel: `podium-${sessionId}` },
+            body: { sessionId, waitMs: 1_000 },
           }),
       )
     const idle = async (settingRevision = 1) =>
@@ -452,7 +452,7 @@ describe('sleep and wake on use', () => {
       failureReason: expect.any(String),
     })
     for (const id of ['ses_a', 'ses_b']) {
-      expect(await store.machineCommands.get(`park:${id}:1`)).toMatchObject({ state: 'waiting' })
+      expect(await store.machineCommands.get(`use:${id}:1`)).toMatchObject({ state: 'waiting' })
     }
   })
 })
