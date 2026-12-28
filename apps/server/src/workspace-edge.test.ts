@@ -95,7 +95,10 @@ function samplePath(entry: EntryPoint): string {
 const ROUTED = WORKSPACE_ENTRY_POINTS.filter(
   (entry) => entry.transport === 'http' || entry.transport === 'socket',
 )
-const BOUND_ENTRIES = ROUTED.filter((entry) => entry.binding !== 'unbound')
+/** Bound by a selector. A `token` row reads none: its route names the workspace. */
+const BOUND_ENTRIES = ROUTED.filter(
+  (entry) => entry.binding !== 'unbound' && entry.binding !== 'token',
+)
 const HTTP_BOUND = BOUND_ENTRIES.filter((entry) => entry.transport === 'http')
 const SOCKETS = BOUND_ENTRIES.filter((entry) => entry.transport === 'socket')
 
@@ -1615,6 +1618,72 @@ describe('hosted edge, two workspaces in one database', () => {
       expect((await call('ws_b', SESSION_TOKEN.ws_b)).status).toBe(200)
       expect((await call('ws_a', SESSION_TOKEN.ws_b)).status).toBe(401)
     })
+  })
+})
+
+describe('a `token` entry point (POD-9276)', () => {
+  const served = (id: string): ServedWorkspace => ({
+    id: testWorkspaceId(id),
+    slug: null,
+    memberOfRequest: Object.assign(
+      async (): Promise<never> => {
+        throw new Error('the edge read a sign-in')
+      },
+      { factsOf: () => ({ scheme: 'https' as const, sameMachine: false, clientAddress: null }) },
+    ),
+  })
+  const naming = (workspaceId: WorkspaceId) => async () => ({
+    workspaceId,
+    refused: (code: string) => new Response(code, { status: 418 }),
+  })
+  const request = () =>
+    new Request(`${ORIGIN}/assistant/mcp?workspace=ws_other&workspace=ws_third`, {
+      method: 'POST',
+      headers: { 'Podium-Workspace-Id': 'ws_other', 'Podium-Workspace': 'other' },
+    })
+
+  it('binds the workspace the route names, and reads no selector and no sign-in', async () => {
+    const [mine, other] = [served('ws_mine'), served('ws_other')]
+    const edge = createWorkspaceEdge({
+      mode: 'hosted',
+      host: fixedHost([mine, other]),
+      tokenWorkspace: naming(mine.id),
+    })
+    const asked = request()
+    expect(await edge.bind(asked)).toMatchObject({ kind: 'bound', workspace: { id: mine.id } })
+    expect(boundWorkspaceOf(asked)).toBe(mine.id)
+  })
+
+  it('answers what the route answers, for a bad token and for a workspace not held', async () => {
+    const host = fixedHost([served('ws_mine')])
+    const refusing = createWorkspaceEdge({
+      mode: 'hosted',
+      host,
+      tokenWorkspace: async () => new Response('sign in', { status: 401 }),
+    })
+    const app = new Hono()
+    app.use('*', async (c, next) => await refusing.middleware(c, next))
+    app.all('*', (c) => c.text('reached'))
+    expect((await app.fetch(request())).status).toBe(401)
+    const gone = createWorkspaceEdge({
+      mode: 'hosted',
+      host,
+      tokenWorkspace: naming(testWorkspaceId('ws_gone')),
+    })
+    const answer = await gone.bind(request())
+    if (answer.kind !== 'answered' || !(answer.answer instanceof Response))
+      throw new Error('not answered by the route')
+    expect(await answer.answer.text()).toBe('workspace_not_served')
+  })
+
+  it('is not found on a server without the route, hosted or not', async () => {
+    for (const mode of ['hosted', 'self-hosted'] as const) {
+      const edge = createWorkspaceEdge({ mode, host: fixedHost([served('ws_mine')]) })
+      expect(await edge.bind(request())).toMatchObject({
+        kind: 'refused',
+        refusal: { status: 404, body: { error: 'not_found' } },
+      })
+    }
   })
 })
 

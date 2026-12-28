@@ -84,6 +84,7 @@ import { HTTPException } from 'hono/http-exception'
 import { registerAdminRoutes } from './admin-routes'
 import {
   AdmissionRefusals,
+  addressKey,
   admissionGuard,
   hostedCallerAddress,
   resolveRouterAddresses,
@@ -162,6 +163,7 @@ import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
 import { pluginAssistantConnections } from './modules/assistant-connections/platform-port'
+import { AssistantEndpoint } from './modules/assistant-mcp/route'
 import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
 import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
 import { registerMachineUploadRoute } from './modules/chat-history/upload-route'
@@ -1676,8 +1678,28 @@ async function bootServer(
   const factsOf = asMachineChild
     ? readRelayFacts
     : connectionFactsOf({ trustedProxyHops, hostMachine })
+  // THE ASSISTANT ENDPOINT (POD-9276, modules/assistant-mcp): in every hosted process with the
+  // `api` role, when a plugin names its address and sign-in server. Its token names the
+  // workspace, so the edge asks it before it binds the request.
+  const assistantConfig =
+    hosted && runs.api
+      ? (opts.plugins ?? []).find((plugin) => plugin.assistantEndpoint)?.assistantEndpoint
+      : undefined
+  const assistantEndpoint =
+    assistantConfig && admission
+      ? new AssistantEndpoint({
+          config: assistantConfig,
+          countedLimits: database.countedLimits,
+          callerAddress: (request) => addressKey(admission.addressOf(request)),
+          allowedOrigins,
+          version: appVersion,
+        })
+      : undefined
   const workspaceEdge = createWorkspaceEdge<DataComposition>({
     mode: capabilities.mode,
+    ...(assistantEndpoint
+      ? { tokenWorkspace: (request: Request) => assistantEndpoint.workspaceOfToken(request) }
+      : {}),
     ...(runs.api ? { httpRequests: workspaceLimits.httpRequests } : {}),
     pluginEntryPoints: (opts.plugins ?? []).flatMap((plugin) => plugin.entryPoints ?? []),
     // THE SLUG AT THE API EDGE (POD-9106): a hosted api process asks the hosted edition.
@@ -2539,6 +2561,11 @@ async function bootServer(
         await sessionOfActingOwner(workspaceOf<DataComposition>(request).store, token),
     },
   )
+  // Outside assistants, by an access token of the hosted sign-in server; never `/mcp`'s tools.
+  if (assistantEndpoint) {
+    assistantEndpoint.register(app)
+    started.add('assistant.endpoint')
+  }
   /**
    * The host-local first-run bootstrap, which acts as the earliest admin
    * before anyone can sign in. Never on a server whose mode has no default
