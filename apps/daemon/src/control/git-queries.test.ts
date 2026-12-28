@@ -69,6 +69,44 @@ describe('git reads on the daemon', () => {
     }
   })
 
+  it('answers what a branch changed since it left its parent, and one renamed file', async () => {
+    const cwd = await repo()
+    git(cwd, 'branch', '-M', 'main')
+    await writeFile(join(cwd, 'old.txt'), 'one\ntwo\nthree\nfour\nfive\n')
+    git(cwd, 'add', '.')
+    git(cwd, 'commit', '-qm', 'old')
+    git(cwd, 'checkout', '-qb', 'task')
+    git(cwd, 'mv', 'old.txt', 'new.txt')
+    await writeFile(join(cwd, 'new.txt'), 'one\ntwo\nthree\nfour\nFIVE\n')
+    git(cwd, 'commit', '-qam', 'task')
+    // The parent moves on; the task did not remove what it got.
+    git(cwd, 'checkout', '-q', 'main')
+    await writeFile(join(cwd, 'later.txt'), 'later\n')
+    git(cwd, 'add', '.')
+    git(cwd, 'commit', '-qm', 'later')
+    git(cwd, 'checkout', '-q', 'task')
+    // Uncommitted work counts in the checkout, and not in the branch.
+    await writeFile(join(cwd, 'sample.txt'), 'original\nmore\n')
+    const read = async (op: string, args: Record<string, string>) => {
+      const reply = await ask(K.gitRead.kind, { op, cwd, repoRoot: cwd, args })
+      return reply as { ok: true; answer: { ok: boolean; output: string } }
+    }
+    const checkout = (await read('changedFiles', { base: 'main' })).answer.output
+    expect(checkout).toContain('1\t1\t\0old.txt\0new.txt\0')
+    expect(checkout).toContain('1\t0\tsample.txt\0')
+    expect(checkout).not.toContain('later.txt')
+    const branch = (await read('changedFiles', { base: 'main', to: 'task' })).answer.output
+    expect(branch).toContain('new.txt')
+    expect(branch).not.toContain('sample.txt')
+    const patch = (
+      await read('changesDiff', { base: 'main', path: 'new.txt', oldPath: 'old.txt' })
+    ).answer.output
+    expect(patch).toContain('rename from old.txt')
+    expect(patch).toContain('+FIVE\n')
+    expect(patch).not.toContain('sample.txt')
+    expect((await read('changesDiff', { base: '--output=x' })).answer.ok).toBe(false)
+  })
+
   it('ranks paths on the machine, caps hits and never returns ignored paths', async () => {
     const cwd = await repo()
     await writeFile(join(cwd, 'ignored'), 'private')
