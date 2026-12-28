@@ -116,7 +116,7 @@ async function workspace(store: SessionStore, account: string) {
 }
 
 async function harness(rowAccountA: string | null = 'acct_a') {
-  const [storeA, storeB] = await openWorkspaceStores([A, B])
+  const [storeA, storeB] = await openWorkspaceStores([A, B], { path: ':memory:' })
   opened.push(storeA)
   await seed(storeA, rowAccountA)
   await seed(storeB, 'acct_b')
