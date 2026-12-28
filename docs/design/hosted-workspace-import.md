@@ -220,6 +220,8 @@ The rows are written with `HOSTED_RESETS`:
 
 - `users.account_id` is null. A member keeps no login id from the source; the platform binds
   hosted accounts.
+- `users.membership_version` is 0. The source counted its own membership changes; the platform
+  starts at 1, and a row with a higher number would ignore its changes, the owner's account first.
 - `machines.presence_source` is null.
 
 Every machine keeps its id and its ed25519 credential. Its daemon connects with only its server

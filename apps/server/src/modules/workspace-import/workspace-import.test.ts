@@ -21,6 +21,7 @@
 import { randomBytes } from 'node:crypto'
 import { type BlobStorage, blobKey } from '@podium/blob-store'
 import { MemoryBlobStorage } from '@podium/blob-store/memory'
+import { applyMembership } from '@podium/identity'
 import { asWorkspaceId, type WorkspaceId } from '@podium/model'
 import {
   MIN_ADMITTED_DAEMON_WIRE_VERSION,
@@ -127,8 +128,8 @@ async function sourceWorkspace(
   const store = await openStore('sqlite', SOURCE)
   const run = storeSql(store, 'sqlite')
   const member = (id: string, email: string | null, extra: Partial<Record<string, string>> = {}) =>
-    run.run(sql`INSERT INTO users (workspace_id, id, display_name, email, account_id, role, created_at, disabled_at, removed_at)
-      VALUES (${SOURCE}, ${id}, ${`Member ${id}`}, ${email}, ${`acct-${id}`}, ${extra.role ?? 'member'}, ${at}, ${extra.disabledAt ?? null}, ${extra.removedAt ?? null})`)
+    run.run(sql`INSERT INTO users (workspace_id, id, display_name, email, account_id, role, created_at, disabled_at, removed_at, membership_version)
+      VALUES (${SOURCE}, ${id}, ${`Member ${id}`}, ${email}, ${`acct-${id}`}, ${extra.role ?? 'member'}, ${at}, ${extra.disabledAt ?? null}, ${extra.removedAt ?? null}, ${7})`)
   await member('m-owner', 'owner@example.com', { role: 'admin' })
   await member('m-two', 'two@example.com')
   await member('m-three', 'three@example.com')
@@ -582,10 +583,11 @@ describe('the hosted import', () => {
     // The rows: the package's tables, under the grant's id; the source's login ids and machine
     // presence reset; the machine with its credential.
     const run = storeSql(hosted.target, engine)
-    const accounts = await run.all<{ id: string; account_id: string | null }>(
-      sql`SELECT id, account_id FROM users WHERE workspace_id = ${TARGET} ORDER BY id`,
+    const accounts = await run.all<{ id: string; account_id: string | null; version: number }>(
+      sql`SELECT id, account_id, membership_version AS version FROM users
+          WHERE workspace_id = ${TARGET} ORDER BY id`,
     )
-    expect(accounts.every((row) => row.account_id === null)).toBe(true)
+    expect(accounts.every((row) => row.account_id === null && Number(row.version) === 0)).toBe(true)
     const [machine] = await run.all<{ id: string; token_hash: string }>(
       sql`SELECT id, token_hash FROM machines WHERE workspace_id = ${TARGET}`,
     )
@@ -632,6 +634,20 @@ describe('the hosted import', () => {
     })
     await hosted.runImport()
     expect(await rowsOf(hosted.target, TARGET)).toEqual(rows)
+
+    // The platform's first membership change, version 1, writes the mover's account onto the row
+    // (POD-9311): the source's own count of changes must not hide it.
+    await applyMembership(workspace.users.memberRows, {
+      memberId: 'm-owner',
+      version: 1,
+      authorizationVersion: 0,
+      status: 'active',
+      role: 'admin',
+      accountId: 'acct-hosted-owner',
+      profile: { name: 'Owner', email: 'owner@example.com', image: null },
+      actor: { system: 'organisation' },
+    })
+    expect((await workspace.users.findMemberByAccount('acct-hosted-owner'))?.id).toBe('m-owner')
 
     // No secret in a job row or an answer.
     const jobs = await run.all<{ payload_json: string | null }>(

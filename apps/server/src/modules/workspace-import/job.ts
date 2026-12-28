@@ -19,8 +19,9 @@
  *   finished   only the spool is removed, if a crash left it.
  *   no grant   the platform already removed it: whatever the pools still hold goes.
  *
- * The rows are written with the hosted defaults (`HOSTED_RESETS`): a member keeps no login id of
- * the source (the platform binds hosted accounts), a machine no link of the source and no server
+ * The rows are written with the hosted defaults (`HOSTED_RESETS`): a member keeps no login id and
+ * no membership version of the source (the platform binds hosted accounts, and its membership
+ * changes write them onto the rows), a machine no link of the source and no server
  * role. Every machine keeps its id and credential, so its daemon connects with only its address and workspace
  * changed; the hosted hello answers it under the hosted update rules from the first frame.
  *
@@ -64,7 +65,9 @@ export { WORKSPACE_IMPORT }
 
 /** Columns the hosted import writes in place of the source's (see the module comment). */
 export const HOSTED_RESETS: ColumnResets = {
-  users: { account_id: null },
+  // The version is the source's count of membership changes. Kept, it hid the platform's own
+  // changes up to that number, the one that binds the mover's account first (POD-9311).
+  users: { account_id: null, membership_version: 0 },
   machines: {
     presence_source: null,
     service_assignment_json: withoutServer,

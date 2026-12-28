@@ -25,6 +25,7 @@ import {
   type MembershipStatus,
   type MembershipWithAccountRow,
   membershipsAbove,
+  membershipsOfWorkspace,
   stepRevision,
   updateMembership,
 } from './statements'
@@ -259,7 +260,35 @@ export function createMembershipEngine(runtime: Runtime): MembershipEngine {
       for (const version of actors.keys()) {
         if (version <= reached) actors.delete(version)
       }
-      return { applied }
+      return { applied: applied + (await linkAccounts(reached)) }
+    }
+
+    /**
+     * Give each active member row without an account the account of its active membership
+     * (POD-9311). A linked row is not listed again, so this happens once per member.
+     */
+    async function linkAccounts(reached: number): Promise<number> {
+      if (binding.sameDatabase) return 0
+      const { rows, cursor } = binding
+      const unlinked = new Set(await rows.unlinked?.())
+      if (unlinked.size === 0) return 0
+      let linked = 0
+      for (const row of await membershipsOfWorkspace(runtime.db()).run({ workspaceId })) {
+        if (row.status !== 'active' || row.accountId === null || !unlinked.has(row.memberId))
+          continue
+        const link = async () => {
+          // Another process applied a later change: this read may be older than the row.
+          if ((await cursor.read()) !== reached) return false
+          await applyMembership(
+            rows,
+            snapshotOf(row, profileOfJoined(row), { system: 'organisation' }),
+            { relink: true },
+          )
+          return true
+        }
+        if (await (cursor.transaction ? cursor.transaction(link) : link())) linked += 1
+      }
+      return linked
     }
 
     // One run is in flight in a process; a call during a run waits for it and

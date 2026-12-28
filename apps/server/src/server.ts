@@ -2328,7 +2328,7 @@ async function bootServer(
       identity: data.identity.workspace,
       memberOfRequest,
       controlPlaneAvailable: () => controlPlaneAvailable(readiness()),
-      memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
+      memberOfAccount: (accountId) => data.store.users.activeMemberOfAccount(accountId),
       allowedOrigins,
       mode: capabilities.mode,
       isLocalRequest: isHostLocal,
@@ -2413,7 +2413,7 @@ async function bootServer(
     return {
       identity: data.identity.workspace,
       memberOfRequest,
-      memberOfAccount: (accountId) => data.store.users.findMemberByAccount(accountId),
+      memberOfAccount: (accountId) => data.store.users.activeMemberOfAccount(accountId),
       allowedOrigins,
       mode: capabilities.mode,
       serverIdentity: () => ({

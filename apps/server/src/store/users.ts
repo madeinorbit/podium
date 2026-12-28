@@ -833,6 +833,10 @@ export class UsersRepository {
     write: (change) => this.writeMemberRow(change),
     exists: async (memberId) =>
       (await accountById(this.db).get({ id: asUserId(memberId) })) !== undefined,
+    unlinked: async () =>
+      (await this.listIncludingDisabled())
+        .filter((row) => row.accountId == null && row.disabledAt === null)
+        .map((row) => row.id),
   }
 
   /**
@@ -849,7 +853,9 @@ export class UsersRepository {
    * and deletes the member's incoming grants, as removing a member always did.
    *
    * `membership_version` makes it safe to apply a membership twice, or an
-   * older one after a newer one: such a change does nothing.
+   * older one after a newer one: such a change does nothing. `relink` is the one exception: the
+   * current membership of an active row that names no account, whose version can be another
+   * server's (POD-9311).
    */
   private async writeMemberRow(change: MemberWrite): Promise<void> {
     // A member's role and disabled state feed the machine access records: the
@@ -863,7 +869,9 @@ export class UsersRepository {
     await this.createOrJoinTransaction(async () => {
       const memberId = asUserId(change.memberId)
       const existing = await accountById(this.db).get({ id: memberId })
-      if (existing && change.version <= existing.membershipVersion) return
+      if (change.relink) {
+        if (!existing || existing.disabledAt !== null || existing.cloudAccountId !== null) return
+      } else if (existing && change.version <= existing.membershipVersion) return
       if (change.state === 'invited') {
         if (existing) {
           await stampMemberVersion(this.db).run({ id: memberId, version: change.version })
@@ -898,6 +906,8 @@ export class UsersRepository {
           else accountId = null
         }
       }
+      // Another active member holds the account: there is nothing to link.
+      if (change.relink && accountId === null) return
 
       if (!existing) {
         // No member exists before a membership is active.
