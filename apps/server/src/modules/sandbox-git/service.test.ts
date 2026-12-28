@@ -113,7 +113,7 @@ async function setPreference(user: UserId, on: boolean): Promise<void> {
 }
 
 beforeEach(async () => {
-  ;[store] = await openWorkspaceStores(['ws_sandbox_git'])
+  ;[store] = await openWorkspaceStores(['ws_sandbox_git'], { path: ':memory:' })
   logs = captureLogs()
   asked = []
   answers = new Map([[LAPTOP, () => ({ found: true, username: 'alice', password: MACHINE_TOKEN })]])
