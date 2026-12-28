@@ -1,4 +1,15 @@
-import { access, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises'
+import {
+  access,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { addSink, type LogRecord } from '@podium/logger'
@@ -10,7 +21,7 @@ import {
   asUserId,
   SOLE_USER_ID,
 } from '@podium/model'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 
 const SINGLE_OPERATOR = asUserId(SOLE_USER_ID)
 const serverDelegation = (
@@ -1111,6 +1122,102 @@ describe('connect inventory isolation', () => {
     store.confirmInventory(machine, undefined)
     expect(store.quarantinedCount).toBe(0)
     expect(store.isQuarantined(asSessionId('unknown'))).toBe(false)
+  })
+})
+
+describe('the inventory before every hello (POD-9290)', () => {
+  // The server ends a link with no hello after ten seconds. A machine with 6,366 binding files,
+  // 213 MB, read them one after another on every connect and missed that three times in a row.
+  async function storeOf(ids: string[]) {
+    const root = await tempRoot()
+    const store = await BindingStore.open({ dir: root })
+    for (const id of ids)
+      await store.ensureBinding({
+        sessionId: asSessionId(id),
+        agentKind: 'codex',
+        claimantMachineId: machine,
+        delegation: serverDelegation(id, alice),
+      })
+    return { store, receipts: join(root, 'receipts') }
+  }
+
+  it('reads several binding files at a time', async () => {
+    const ids = Array.from({ length: 100 }, (_, at) => `session-${at}`)
+    const { store, receipts } = await storeOf(ids)
+    const read = store.read.bind(store)
+    let now = 0
+    let most = 0
+    vi.spyOn(store, 'read').mockImplementation(async (id) => {
+      most = Math.max(most, ++now)
+      try {
+        return await read(id)
+      } finally {
+        now -= 1
+      }
+    })
+    expect(await store.inventory(receipts)).toEqual([...ids].sort())
+    expect(most).toBeGreaterThan(8)
+    expect(most).toBeLessThanOrEqual(32)
+  })
+
+  it('reads only the files that changed on a reconnect, and a malformed one every time', async () => {
+    const { store, receipts } = await storeOf(['same', 'changed', 'gone', 'broken'])
+    await writeFile(store.pathFor(asSessionId('broken')), '{')
+    await store.inventory(receipts)
+    const read = vi.spyOn(store, 'read')
+    await rm(store.pathFor(asSessionId('gone')))
+    const changed = store.pathFor(asSessionId('changed'))
+    await writeFile(changed, JSON.stringify(await store.read(asSessionId('changed'))))
+    read.mockClear()
+    expect(await store.inventory(receipts)).toEqual(['broken', 'changed', 'same'])
+    expect(read.mock.calls.map(([id]) => id).sort()).toEqual(['broken', 'changed'])
+  })
+
+  it('sees every kind of change between two connects, also with the same size and time', async () => {
+    const { store, receipts } = await storeOf(['kept', 'swapped', 'in-place', 'removed'])
+    const [swapped, inPlace] = [asSessionId('swapped'), asSessionId('in-place')]
+    expect(await store.inventory(receipts)).toEqual(['in-place', 'kept', 'removed', 'swapped'])
+    // Each names another session now: same length, and the old time put back.
+    for (const [id, other, byRename] of [
+      [swapped, 'swappex', true],
+      [inPlace, 'in-placx', false],
+    ] as const) {
+      const path = store.pathFor(id)
+      const before = await stat(path)
+      const text = (await readFile(path, 'utf8')).replace(
+        `"sessionId": "${id}"`,
+        `"sessionId": "${other}"`,
+      )
+      await writeFile(byRename ? `${path}.tmp` : path, text)
+      if (byRename) await rename(`${path}.tmp`, path)
+      await utimes(path, before.atime, before.mtime)
+      const after = await stat(path)
+      expect([after.size, after.mtime]).toEqual([before.size, before.mtime])
+    }
+    await rm(store.pathFor(asSessionId('removed')))
+    await store.ensureBinding({
+      sessionId: asSessionId('added'),
+      agentKind: 'codex',
+      claimantMachineId: machine,
+      delegation: serverDelegation('added', alice),
+    })
+    expect(await store.inventory(receipts)).toEqual(['added', 'in-place', 'kept', 'swapped'])
+    // The two that no longer hold their own binding are quarantined as malformed; the rest are not.
+    const fact = (id: string) => ({
+      owner: alice,
+      machineId: machine,
+      closed: false,
+      delegation: serverDelegation(id, alice),
+    })
+    store.confirmInventory(machine, {
+      added: fact('added'),
+      'in-place': fact('in-place'),
+      kept: fact('kept'),
+      swapped: fact('swapped'),
+    })
+    expect(
+      ['added', 'in-place', 'kept', 'swapped'].filter((id) => store.isQuarantined(asSessionId(id))),
+    ).toEqual(['in-place', 'swapped'])
   })
 })
 
