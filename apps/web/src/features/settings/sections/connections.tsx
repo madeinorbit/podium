@@ -316,7 +316,7 @@ const OpenConnection = observer(function OpenConnection({
               : `Tasks from ${name} are filed under this one. Close it to pause ${name}.`
           }
         >
-          {home && !home.ref ? (
+          {home && !home.title ? (
             <span className="settings-label text-muted-foreground">Not available</span>
           ) : (
             <Button

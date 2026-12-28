@@ -126,6 +126,8 @@ function sampledInput(name: string, fixtures: ApiAloneFixtures, forSync = false)
   if (extra && name === 'agentProfiles.show') return { ref: extra.records.profileId }
   if (extra && name === 'assistantConnections.update')
     return { id: extra.records.assistantConnectionId, repos: [] }
+  if (extra && name === 'assistantConnections.names')
+    return { ids: [extra.records.assistantConnectionId] }
   if (extra && name === 'assistantConnections.revoke')
     return { id: extra.records.assistantConnectionId }
   if (extra && name === 'credentials.rename')

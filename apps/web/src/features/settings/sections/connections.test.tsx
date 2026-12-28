@@ -7,7 +7,7 @@ import {
   asRepoId,
 } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import { makeIssue } from '@/lib/test-issue'
 import { cloudServer } from '@/test-support/auth-capabilities'
@@ -88,17 +88,7 @@ const detailOf = async (name: string) => {
   return within(await screen.findByRole('region', { name }))
 }
 
-beforeEach(() => {
-  vi.stubGlobal('matchMedia', () => ({
-    matches: false,
-    addEventListener: vi.fn(),
-    removeEventListener: vi.fn(),
-  }))
-})
-afterEach(() => {
-  cleanup()
-  vi.unstubAllGlobals()
-})
+afterEach(cleanup)
 
 describe('Settings → Connections', () => {
   it('gives the address to paste, also while nothing is connected', async () => {
