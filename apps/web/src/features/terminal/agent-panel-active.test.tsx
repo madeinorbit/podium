@@ -24,6 +24,10 @@ const requestControl = vi.fn()
 const terminalFocus = vi.fn()
 const terminalResize = vi.fn()
 const terminalRepaint = vi.fn()
+/** The mount's own input, which claims control first; the bare connection's never does. */
+const mountInput = vi.fn()
+const connectionInput = vi.fn()
+let dictate: ((text: string) => void) | undefined
 let attachedGeometry: { cols: number; rows: number } | undefined
 const desktopHooks = globalThis as {
   __PODIUM_FOCUS_SESSION_PROMPT__?: () => void
@@ -33,9 +37,10 @@ const desktopHooks = globalThis as {
 const mountSessionMock = vi.fn((_el: unknown, _opts: { active?: boolean }) => ({
   connection: {
     state: () => ({ role: 'controller', ...attachedGeometry }),
-    sendInput: vi.fn(),
+    sendInput: connectionInput,
     requestControl,
   },
+  sendInput: mountInput,
   view: {
     setFileLinks: vi.fn(),
     setAppearance: vi.fn(),
@@ -54,6 +59,18 @@ const mountSessionMock = vi.fn((_el: unknown, _opts: { active?: boolean }) => ({
   dispose,
 }))
 
+// The arrow key is a swipe gesture and dictation needs a microphone; the panel's part
+// is only what they fire into.
+vi.mock('@podium/terminal-client-react', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@podium/terminal-client-react')>()),
+  ArrowSwipeKey: ({ onFire }: { onFire: (key: 'ArrowUp') => void }) => (
+    <button type="button" data-testid="arrow-key" onClick={() => onFire('ArrowUp')} />
+  ),
+  useVoiceInput: (onText: (text: string) => void) => {
+    dictate = onText
+    return { supported: false, listening: false, toggle: vi.fn() }
+  },
+}))
 vi.mock('@podium/terminal-client/session-mount', () => ({
   mountSession: (el: unknown, opts: { active?: boolean }) => mountSessionMock(el, opts),
 }))
@@ -240,6 +257,20 @@ async function flush(): Promise<void> {
 }
 
 describe('AgentPanel active wiring', () => {
+  // POD-9258: the bare connection drops a spectator's input; the mount claims control first.
+  it('sends its keys and dictation through the mount, like typing', async () => {
+    await act(async () => renderPanel(<AgentPanel sessionId={asSessionId('s1')} active />))
+    await flush()
+    const click = (selector: string) =>
+      act(() => container.querySelector<HTMLButtonElement>(selector)?.click())
+    click('button[title^="Submit"]')
+    click('button[title^="Newline"]')
+    click('[data-testid="arrow-key"]')
+    act(() => dictate?.('hello'))
+    expect(connectionInput).not.toHaveBeenCalled()
+    expect(mountInput.mock.calls).toEqual([['\r'], ['\x1b\r'], ['\x1b[A'], ['hello ']])
+  })
+
   it('waits for the first live size after render before constructing the terminal', async () => {
     vi.useFakeTimers()
     const pool = paneFixture.hooks.useWorklistPool()!
