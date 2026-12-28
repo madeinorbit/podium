@@ -461,6 +461,8 @@ describe('list_tasks', () => {
     const { sessionId } = await h.o.reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
+      // As the app starts one: an agent with an owner and no task gets a draft.
+      ownerUserId: h.admin,
     })
     const issueId = (await h.o.store.sessions.getSession(sessionId))?.issueId ?? ''
     expect((await h.o.store.issues.getIssue(issueId))?.draft).toBe(true)
