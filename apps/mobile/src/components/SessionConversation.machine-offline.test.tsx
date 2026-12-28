@@ -49,7 +49,11 @@ vi.mock('./PullToRefreshBoundary', () => ({
 vi.mock('./SessionLifecycle', () => ({ MobileSessionLifecycle: () => null }))
 vi.mock('./TaskSheet', () => ({ TaskSheet: () => null }))
 vi.mock('./ArtifactViewer', () => ({ ArtifactViewer: () => null }))
-vi.mock('./Composer', () => ({ Composer: () => null }))
+vi.mock('./Composer', () => ({
+  Composer: ({ placeholder, sendDisabled }: { placeholder: string; sendDisabled: boolean }) => (
+    <input placeholder={placeholder} disabled={sendDisabled} />
+  ),
+}))
 vi.mock('./TranscriptList', () => ({
   TranscriptList: () => <div data-testid="transcript-list" />,
 }))
@@ -232,4 +236,23 @@ describe('phone offline machine label from session homes', () => {
     })
     expect(screen.getByTestId('machine-offline-banner').textContent).toContain('Replicated desk')
   })
+})
+
+it('keeps sending available while the sandbox sleeps and clears the machine warning', async () => {
+  const app = await renderLive(OFFLINE_SUPERVISOR)
+  await screen.findByTestId('machine-offline-banner')
+  act(() =>
+    app.replica.applySnapshot('cloudMachines', [
+      {
+        machineId: session.machineId,
+        purpose: 'sandbox',
+        size: 'medium',
+        powerDesired: 'asleep',
+        powerObserved: 'asleep',
+      } as never,
+    ]),
+  )
+  const composer = await screen.findByPlaceholderText<HTMLInputElement>('Message to wake it')
+  expect(composer.disabled).toBe(false)
+  expect(screen.queryByTestId('machine-offline-banner')).toBeNull()
 })

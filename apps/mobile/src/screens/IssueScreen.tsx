@@ -4,6 +4,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { issueRepoName } from '@podium/client-core/values'
 import { issueActivity } from '@podium/client-graph/issue-activity'
 import { LOADING } from '@podium/client-graph/loading'
+import { sandboxes } from '@podium/client-graph/sandbox-view'
 import { issueWrites } from '@podium/commands/issues-synced'
 import {
   type IssueCloseReason,
@@ -68,6 +69,7 @@ import {
 import { BootstrapCrossfade, DetailSkeleton } from '../components/LaunchPlaceholders'
 import { PressableScale } from '../components/PressableScale'
 import { ProblemPage } from '../components/ProblemPage'
+import { PendingSandboxes, useSandboxMenu } from '../components/SandboxControls'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { PriorityGlyph, StageGlyph } from '../components/StageGlyph'
 import { ErrorNote, ReferenceGroup } from '../components/task-detail/chrome'
@@ -309,6 +311,7 @@ const IssueContent = observer(function IssueContent({
   // The ••• menu's hooks run before any record read below: the issue observer
   // catches LOADING inside this render, so a hook after a read that can throw
   // would change the hook count between renders. The menu is cached by its key.
+  const sandbox = useSandboxMenu({ issueId: issue.id })
   const menuRun = useRef<Parameters<typeof issueMenuEntries>[1]['current']>(null as never)
   const menuCache = useRef<{ key: string; actions: readonly ScreenAction[] } | null>(null)
 
@@ -423,12 +426,19 @@ const IssueContent = observer(function IssueContent({
     snoozed: issue.deferred === true,
     branch: issue.branch ?? null,
     hasShell: shellHref !== null,
+    sandbox: sandbox.item && [
+      issue.machineId,
+      sandbox.item.label,
+      sandbox.item.hint,
+      sandbox.item.disabled,
+    ],
   })
   const menuTitle = issueDisplayRef(issue)
   const menuCacheKey = `${menuKey}\u0000${menuTitle}`
   if (menuCache.current?.key !== menuCacheKey) {
     const entries = issueMenuEntries(JSON.parse(menuKey) as IssueMenuFacts, menuRun, setSheet)
     const items = WEB ? sentenceCaseEntries(entries) : entries
+    if (sandbox.item && !issue.deletedAt) items.unshift(sandbox.item)
     menuCache.current = {
       key: menuCacheKey,
       actions: [{ label: 'More actions', icon: MoreHorizontal, items, menuTitle }],
@@ -548,6 +558,8 @@ const IssueContent = observer(function IssueContent({
           <DetailContent>
             <View style={styles.header} testID="issue-detail-header">
               <IssueTitle issue={issue} busy={busy} commands={commands} />
+              {sandbox.panel}
+              <PendingSandboxes issueId={issue.id} />
               <PropertyBar
                 issue={issue}
                 statusOnly
@@ -586,7 +598,11 @@ const IssueContent = observer(function IssueContent({
           />
           {failed ? (
             <DetailContent>
-              <FailedStart session={failed} onOpenSession={openSession} />
+              <FailedStart
+                session={failed}
+                onOpenSession={openSession}
+                reasonShown={!!pool && !!sandboxes(pool).at(failed.machineId)}
+              />
             </DetailContent>
           ) : null}
           {!seatsLoading && !proposed ? <IssueStartAction issue={issue} onStart={launch} /> : null}

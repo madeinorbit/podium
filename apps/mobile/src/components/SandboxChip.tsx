@@ -1,0 +1,324 @@
+import { sizeLabel } from '@podium/client-core/cloud-place'
+import { sessionDisplayName } from '@podium/client-core/values'
+import type { SessionModel } from '@podium/client-graph/models'
+import { type Sandbox, startLine } from '@podium/client-graph/sandbox-view'
+import { type MachineFacts, machineChoices, runAgent } from '@podium/model'
+import { observer } from 'mobx-react-lite'
+import { type Ref, useImperativeHandle, useState } from 'react'
+import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
+import { useClock } from '../lib/clock-hooks'
+import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
+import { BottomSheet } from './BottomSheet'
+import { Icon } from './Icon'
+import { ChevronDown, Cloud, Moon, Play, RefreshCw } from './icons'
+import { PressableScale } from './PressableScale'
+
+type Power = 'wake' | 'sleep' | 'retry'
+export type PowerHandle = (machine: string, action: Power) => void
+
+const powerLabels = {
+  sleep: { label: 'Put to sleep', icon: Moon },
+  wake: { label: 'Wake', icon: Play },
+  retry: { label: 'Retry', icon: RefreshCw },
+}
+
+export function powerChoice(box: Sandbox, session?: SessionModel) {
+  const cloud = box.machine.cloud
+  const progress = cloud && startLine(cloud, box.machine.online, session)
+  const action: Power =
+    progress?.failure || box.state === 'Failed'
+      ? 'retry'
+      : box.state === 'Asleep'
+        ? 'wake'
+        : 'sleep'
+  return {
+    action,
+    ...powerLabels[action],
+    disabled: action === 'sleep' && box.state !== 'Running',
+    progress,
+  }
+}
+
+function Elapsed({ since }: { since: string | null }) {
+  const now = useClock(1000)
+  const [first] = useState(now)
+  const elapsed = Math.max(0, Math.floor((now - (since ? Date.parse(since) : first)) / 1000))
+  return <Text style={styles.time}>{elapsed}s</Text>
+}
+
+function Link({
+  label,
+  disabled,
+  onPress,
+}: {
+  label: string
+  disabled?: boolean
+  onPress: () => void
+}) {
+  return (
+    <PressableScale
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      disabled={disabled}
+      onPress={onPress}
+      style={styles.link}
+    >
+      <Text style={[styles.action, disabled && styles.disabled]}>{label}</Text>
+    </PressableScale>
+  )
+}
+
+/** The chip and the header action enter the same sleep confirmation and
+ * report a refusal beside the sandbox that was asked to change. */
+export const SandboxChip = observer(function SandboxChip({
+  box,
+  session,
+  trigger,
+  power,
+  signIn,
+  move,
+  machines,
+}: {
+  box: Sandbox
+  session?: SessionModel
+  trigger?: Ref<PowerHandle>
+  power: (action: Power) => Promise<void>
+  signIn?: () => Promise<void>
+  move?: (machine: MachineFacts) => Promise<void>
+  machines: () => readonly MachineFacts[]
+}) {
+  const [sheet, setSheet] = useState<'details' | 'sleep' | 'move'>()
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const choice = powerChoice(box, session)
+  const run = async (send: () => Promise<void>) => {
+    if (busy) return
+    setSheet(undefined)
+    setBusy(true)
+    setError('')
+    try {
+      await send()
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    } finally {
+      setBusy(false)
+    }
+  }
+  const act = () => {
+    if (busy || choice.disabled) return
+    if (choice.action === 'sleep' && box.interruptedBySleep.length) setSheet('sleep')
+    else void run(() => power(choice.action))
+  }
+  useImperativeHandle(trigger, () => (machine, action) => {
+    // Menus snapshot their entries when opened. A seat can move meanwhile.
+    if (machine === box.machine.id && action === choice.action) act()
+  })
+  const cloud = box.machine.cloud
+  if (!cloud) return null
+  const label = ['Cloud', box.state, box.sharingLabel].filter(Boolean).join(' · ')
+  const line = choice.progress
+  const title =
+    sheet === 'sleep'
+      ? 'Put sandbox to sleep?'
+      : sheet === 'move'
+        ? 'Move to a machine'
+        : box.machine.name
+  return (
+    <View style={styles.wrap}>
+      <PressableScale
+        accessibilityRole="button"
+        accessibilityLabel={label}
+        accessibilityHint="Sandbox actions"
+        style={styles.target}
+        disabled={busy}
+        onPress={() => setSheet('details')}
+      >
+        <View style={styles.chip}>
+          <Icon
+            as={Cloud}
+            color={box.state === 'Failed' ? color.danger : color.textDim}
+            size={16}
+          />
+          <Text style={[styles.label, box.state === 'Failed' && styles.error]}>{label}</Text>
+          {busy ? (
+            <ActivityIndicator size="small" color={color.textDim} />
+          ) : (
+            <Icon as={ChevronDown} size={14} color={color.textDim} />
+          )}
+        </View>
+      </PressableScale>
+      {line &&
+        (line.needsSignIn && signIn ? (
+          <Link label={line.label} disabled={busy} onPress={() => void run(signIn)} />
+        ) : (
+          <View style={styles.progress} accessibilityLiveRegion="polite">
+            {line.since !== undefined && !line.failure ? (
+              <ActivityIndicator size="small" color={color.working} />
+            ) : null}
+            <Text style={styles.detail}>
+              {line.label}
+              {line.failure && <Text style={styles.error}> · {line.failure}</Text>}
+            </Text>
+            {line.since !== undefined && !line.failure && <Elapsed since={line.since} />}
+          </View>
+        ))}
+      {line?.failure ? (
+        <View style={styles.actions}>
+          <Link label="Retry" disabled={busy} onPress={act} />
+          {move && (
+            <Link
+              label="Run on a machine instead"
+              disabled={busy}
+              onPress={() => setSheet('move')}
+            />
+          )}
+        </View>
+      ) : null}
+      {error ? (
+        <Text accessibilityRole="alert" style={[styles.detail, styles.error]}>
+          {error}
+        </Text>
+      ) : null}
+      {sheet && (
+        <BottomSheet
+          visible
+          scrollable
+          onClose={() => setSheet(undefined)}
+          accessibilityLabel={title}
+          head={
+            <View style={styles.head}>
+              <Text style={styles.title}>{title}</Text>
+              <Link
+                label={sheet === 'details' ? 'Done' : 'Cancel'}
+                onPress={() => setSheet(undefined)}
+              />
+            </View>
+          }
+        >
+          <View style={styles.body}>
+            {sheet === 'move' && session && move ? (
+              <MoveChoices
+                session={session}
+                machines={machines()}
+                move={(m) => void run(() => move(m))}
+              />
+            ) : sheet === 'sleep' ? (
+              <>
+                <Text style={styles.detail}>
+                  Sleep pauses work in this sandbox. Writing a message or opening a terminal wakes
+                  it.
+                </Text>
+                {box.interruptedBySleep.map((agent) => (
+                  <Text key={agent.id} style={styles.detail}>
+                    {agent.agentKind === 'shell' ? 'Open terminal' : 'Working'} ·{' '}
+                    {sessionDisplayName(agent)}
+                  </Text>
+                ))}
+                <Link
+                  label="Put to sleep"
+                  disabled={busy || box.state !== 'Running'}
+                  onPress={() => void run(() => power('sleep'))}
+                />
+              </>
+            ) : (
+              <>
+                <Text style={styles.detail}>
+                  {label} · {sizeLabel[cloud.size]}
+                </Text>
+                <Link label={choice.label} disabled={busy || choice.disabled} onPress={act} />
+                {box.shared && (
+                  <>
+                    {box.tasks.map((task) => (
+                      <Text style={styles.detail} key={task.id}>
+                        Task · {task.title}
+                      </Text>
+                    ))}
+                    {box.agents.map((agent) => (
+                      <Text style={styles.detail} key={agent.id}>
+                        Agent · {sessionDisplayName(agent)}
+                      </Text>
+                    ))}
+                  </>
+                )}
+              </>
+            )}
+          </View>
+        </BottomSheet>
+      )}
+    </View>
+  )
+})
+
+function MoveChoices({
+  session,
+  machines,
+  move,
+}: {
+  session: SessionModel
+  machines: readonly MachineFacts[]
+  move: (machine: MachineFacts) => void
+}) {
+  const choices = machineChoices(machines, runAgent(session.agentKind)).filter(
+    (choice) => choice.listed,
+  )
+  return (
+    <>
+      <Text style={styles.detail}>Where should {sessionDisplayName(session)} run?</Text>
+      {choices.map(({ machine, rejection }) => (
+        <Link
+          key={machine.id}
+          label={machine.name}
+          disabled={!!rejection}
+          onPress={() => move(machine)}
+        />
+      ))}
+      {!choices.length && <Text style={styles.detail}>Pair a machine to run this agent.</Text>}
+    </>
+  )
+}
+
+const styles = StyleSheet.create({
+  wrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    columnGap: space.sm,
+    backgroundColor: color.bg,
+  },
+  target: { minHeight: 44, maxWidth: '100%', justifyContent: 'center' },
+  chip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    backgroundColor: color.surface,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: color.border,
+    paddingHorizontal: space.sm,
+    paddingVertical: 6,
+    borderRadius: radius.card,
+  },
+  label: { ...sans(500), fontSize: font.tiny, color: color.body, flexShrink: 1 },
+  time: { ...mono(400), fontSize: font.tiny, color: color.textDim },
+  progress: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 },
+  detail: {
+    ...sans(400),
+    fontSize: font.tiny,
+    color: color.textDim,
+    lineHeight: leading(font.tiny),
+    flexShrink: 1,
+  },
+  error: { color: color.danger },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
+  link: { minHeight: 44, justifyContent: 'center' },
+  action: { ...sans(600), fontSize: font.small, color: color.accentTint },
+  disabled: { color: color.textFaint },
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+    paddingHorizontal: space.lg,
+  },
+  title: { ...sans(600), fontSize: font.body, color: color.text, flexShrink: 1 },
+  body: { paddingHorizontal: space.lg, paddingBottom: space.lg, gap: space.sm },
+})

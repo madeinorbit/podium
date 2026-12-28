@@ -29,6 +29,7 @@ import {
 import { here } from '@podium/client-graph/lookup'
 import { currentMessageRecord, ingestMessageRecords } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
+import { sandboxes, startLine } from '@podium/client-graph/sandbox-view'
 import {
   asMutationId,
   asSessionId,
@@ -58,7 +59,7 @@ import { chatSendTransport } from '../lib/chat-send-transport'
 import { MobileChatViewModel } from '../lib/chat-view-model'
 import { interruptSession } from '../lib/interrupt-session'
 import { MobileConversation } from '../lib/mobile-conversation'
-import { color, font, leading, sans, space } from '../theme/theme'
+import { color } from '../theme/theme'
 import { type AskQuestionAnswer, AskQuestionCard } from './AskQuestionCard'
 import { Composer } from './Composer'
 import { ComposerModelLabel } from './ComposerModelLabel'
@@ -456,6 +457,11 @@ const SessionConversationBody = observer(function SessionConversationBody({
     else setPeekIssue(referencedIssue)
   }, [requestedRef, referencedIssue, onOpenTerminalRef])
   const machine = useSessionContextMachine(session.machineId)
+  const sandbox = pool && sandboxes(pool).at(session.machineId)
+  const sandboxLine =
+    sandbox?.machine.cloud &&
+    startLine(sandbox.machine.cloud, sandbox.machine.online, model.session)
+  const asleep = sandbox?.state === 'Asleep'
   const sessionId = session.sessionId
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.
@@ -477,9 +483,9 @@ const SessionConversationBody = observer(function SessionConversationBody({
   // never name the banner; an absent or empty home reads 'This machine'.
   // Unknown (no live row) reads as no banner — never a fabricated offline.
   const offlineMachineName = useMemo(() => {
-    if (!machine || !isMachineOfflineForLiveTerminal(machine)) return null
+    if (sandbox || !machine || !isMachineOfflineForLiveTerminal(machine)) return null
     return homeName || 'This machine'
-  }, [machine, homeName])
+  }, [machine, homeName, sandbox])
   const currentQuestion = useSessionContextQuestion(sessionId)
   const answerSession = useAnswerSession()
   /**
@@ -660,7 +666,9 @@ const SessionConversationBody = observer(function SessionConversationBody({
   const hasTranscript = session.transcriptAvailable ?? defaultChatCapable(session.agentKind)
   const composer = conversation.composer
   const readOnly = session.status === 'hibernated' || session.status === 'exited'
-  const composerHidden = session.status === 'exited' || (readOnly && !hasTranscript)
+  const wakingByMessage = asleep && composer.deliverable
+  const composerHidden =
+    !wakingByMessage && (session.status === 'exited' || (readOnly && !hasTranscript))
   if (composerHidden || Platform.OS === 'web' || composerHeight !== null)
     transcriptLayout.current = true
   // Resuming an exited session adds its composer without remounting the feed.
@@ -833,7 +841,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
       style={styles.flex}
       onLayout={(event) => setViewportHeight(event.nativeEvent.layout.height)}
     >
-      {!hasTranscript && !resumeFailed ? (
+      {!hasTranscript && !resumeFailed && !sandboxLine ? (
         <MobileSessionLifecycle
           installRecovery={<PhoneInstallCurrentHarness sessionId={session.sessionId} />}
           session={session}
@@ -849,16 +857,27 @@ const SessionConversationBody = observer(function SessionConversationBody({
           onDismiss={(id) => void store.dismissEffect(id)}
         />
       ) : null}
-      {transition && (
-        <MobileLifecycleTransition
-          sessionId={sessionId}
-          transition={transition}
-          onEndAnyway={(id) => void store.endSession(id, { force: true })}
-          onResume={(id) => void store.resurrectSession(id)}
-          onHibernate={(id) => void store.hibernateSession(id)}
-        />
-      )}
-      {readOnly && !hasTranscript ? null : (
+      {transition &&
+        !(
+          sandboxLine &&
+          [
+            'starting',
+            'waiting-for-machine',
+            'cloning',
+            'branch-transfer',
+            'signing-in',
+            'needs-sign-in',
+          ].includes(transition.kind)
+        ) && (
+          <MobileLifecycleTransition
+            sessionId={sessionId}
+            transition={transition}
+            onEndAnyway={(id) => void store.endSession(id, { force: true })}
+            onResume={(id) => void store.resurrectSession(id)}
+            onHibernate={(id) => void store.hibernateSession(id)}
+          />
+        )}
+      {readOnly && !hasTranscript && !wakingByMessage ? null : (
         <BootstrapCrossfade
           // Cached history is ready before the composer reports its height.
           // Keep that layout gate on the list alone, never on the skeleton.
@@ -928,7 +947,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
                   onSearchChange={searchTranscript}
                   onRefPress={setRequestedRef}
                   footer={
-                    readOnly && !resumeFailed ? (
+                    readOnly && !resumeFailed && !sandboxLine ? (
                       <>
                         {footerNode}
                         <MobileSessionLifecycle
@@ -1016,7 +1035,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
             placeholder={
               resumeTimedOut
                 ? 'Message the agent…'
-                : session.status === 'hibernated'
+                : wakingByMessage || session.status === 'hibernated'
                   ? 'Message to wake it'
                   : composer.placeholder
             }
