@@ -19,8 +19,8 @@
  * So the home carries the person's own value of each variable as
  * `PODIUM_PERSON_<variable>`, and a plugin Podium writes into the home's
  * config folder ({@link OPENCODE_HOME_PLUGIN}) sets them back for every
- * command the agent runs (OpenCode's `shell.env` hook: its shell tool and its
- * terminal). The MCP and LSP servers OpenCode starts itself still see the
+ * command the agent runs (OpenCode's shell hook). The MCP and LSP servers
+ * OpenCode starts itself still see the
  * home's folders.
  *
  * Conversations are not in either folder: a Podium session's conversation is
@@ -195,9 +195,8 @@ export function parseJsonc(text: string): unknown {
 
 /**
  * The plugin Podium writes into the home's config folder: the person's own
- * XDG folders back for every command the agent runs. OpenCode calls a
- * plugin's `shell.env` hook before its shell tool and its terminal start a
- * process, and merges the answer over its own environment (1.18 and later).
+ * XDG folders back for every command the agent runs. The same default export
+ * serves 2.x (setup, one mutable invocation) and 1.x (server, output.env).
  */
 export const OPENCODE_HOME_PLUGIN = {
   path: join(OPENCODE_HOME_CONFIG, 'plugins', 'podium-person-folders.js'),
@@ -205,14 +204,19 @@ export const OPENCODE_HOME_PLUGIN = {
 // point inside that home. The commands the agent runs get the person's own
 // folders back, so git, gh and every other tool read their usual settings.
 const NAMES = ${JSON.stringify(Object.keys(opencodeHomeFolders.variables))}
-export const PodiumPersonFolders = async () => ({
-  'shell.env': async (_input, output) => {
-    for (const name of NAMES) {
-      const value = process.env[${JSON.stringify(OPENCODE_PERSON_ENV_PREFIX)} + name]
-      if (value) output.env[name] = value
-    }
+function restore({ env }) {
+  for (const name of NAMES) {
+    const value = process.env[${JSON.stringify(OPENCODE_PERSON_ENV_PREFIX)} + name]
+    if (value) env[name] = value
+  }
+}
+export default {
+  id: 'podium.person-folders',
+  async setup({ shell }) {
+    await shell.hook('create.before', restore)
   },
-})
+  server: async () => ({ 'shell.env': async (_input, output) => restore(output) }),
+}
 `,
 } as const
 

@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { selectedRoot } from '../../manifest.js'
 import type { ModelChoice, ModelProbeContainment, ModelProbeScope } from '../../model-probe.js'
+import { opencodeV2 } from './version.js'
 
 /**
  * OpenCode's model-probe statement (POD-4737 D3): the probe argv plus the
@@ -11,6 +12,12 @@ import type { ModelChoice, ModelProbeContainment, ModelProbeScope } from '../../
 
 /** `opencode models` — one `provider/model` id per line. */
 export const opencodeModelProbeArgv = ['opencode', 'models', '--verbose'] as const
+
+// 2.x removed --verbose. Use a private server so the listing sees this account
+// and cannot leave a background service bound to the probe's temporary store.
+export function opencodeModelArgs(version: string | undefined): readonly string[] {
+  return opencodeV2(version) ? ['models', '--standalone'] : opencodeModelProbeArgv.slice(1)
+}
 
 /** opencode models → one `provider/model` id per line. */
 export function parseOpencodeModels(out: string): ModelChoice[] {
