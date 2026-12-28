@@ -31,7 +31,7 @@ pool.apply({
       id: 'demo',
       value: {
         ...resolveUserPreferences(
-          params.has('sandbox') ? { 'roles.coding.bringSandboxSetup': true } : undefined,
+          params.has('sandbox') ? { 'sandboxes.bringAgentSetup': true } : undefined,
           asUserId('demo'),
         ),
         id: 'demo',

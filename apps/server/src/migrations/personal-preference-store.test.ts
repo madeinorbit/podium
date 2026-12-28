@@ -114,6 +114,7 @@ const POST_MIGRATION_PERSONAL_KEYS = [
   'memory.budgetTokens',
   // POD-9341: git in the person's sandboxes may use their machines' logins.
   'sandboxes.useMachineGitLogins',
+  'sandboxes.bringAgentSetup',
 ] as const
 
 /** Lifted by the frozen SQL but since removed from the live shape. A stored row

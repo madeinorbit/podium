@@ -203,7 +203,7 @@ describe('the composed blob still parses exactly as before', () => {
       concertmaster: { activityLabels: true },
       timeZone: '',
       memory: { enabled: true, budgetTokens: 800 },
-      sandboxes: { useMachineGitLogins: false },
+      sandboxes: { useMachineGitLogins: false, bringAgentSetup: false },
     })
   })
 

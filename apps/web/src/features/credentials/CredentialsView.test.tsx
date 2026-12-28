@@ -87,7 +87,7 @@ function Page({
           descriptors={DESCRIPTORS}
           settings={{
             credentialDefaults: defaults as never,
-            sandboxes: { useMachineGitLogins: false },
+            sandboxes: { useMachineGitLogins: false, bringAgentSetup: false },
           }}
           patch={patch as never}
         />
@@ -232,7 +232,9 @@ describe('acceptance 2: adding by paste', () => {
       screen.getByRole('switch', { name: 'Use the git logins of my machines in my sandboxes' }),
     )
     await waitFor(() =>
-      expect(patch).toHaveBeenCalledWith({ sandboxes: { useMachineGitLogins: true } }),
+      expect(patch).toHaveBeenCalledWith({
+        sandboxes: { useMachineGitLogins: true, bringAgentSetup: false },
+      }),
     )
     fireEvent.click(screen.getByRole('button', { name: 'Add' }))
     fireEvent.click(flow().getByRole('button', { name: 'Git token' }))

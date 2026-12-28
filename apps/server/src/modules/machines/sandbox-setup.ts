@@ -6,7 +6,7 @@ import { deleteBlobsLater } from '../files/delete-blobs-later'
 import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 
-export const SANDBOX_SETUP_PREFERENCE = 'roles.coding.bringSandboxSetup'
+export const SANDBOX_SETUP_PREFERENCE = 'sandboxes.bringAgentSetup'
 export const SETUP_REFRESH: JobKindRef<undefined> = {
   kind: 'machines.setup-refresh',
   lane: 'worker',

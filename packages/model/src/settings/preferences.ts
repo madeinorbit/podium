@@ -108,8 +108,6 @@ export const CodingRole = RoleBackend.extend({
    *  off = no flags at all, the CLI's own theme behaviour is untouched. Podium
    *  never edits a user's global CLI config either way. */
   seedCliTheme: z.boolean().default(true),
-  /** A member must opt in before any personal file is read. */
-  bringSandboxSetup: z.boolean().optional(),
 })
 export type CodingRole = z.infer<typeof CodingRole>
 
@@ -196,6 +194,8 @@ export type ConcertmasterPreferences = z.infer<typeof ConcertmasterPreferences>
  */
 export const SandboxPreferences = z.object({
   useMachineGitLogins: z.boolean().default(false),
+  /** A member must opt in before any personal setup file is read. */
+  bringAgentSetup: z.boolean().default(false),
 })
 export type SandboxPreferences = z.infer<typeof SandboxPreferences>
 

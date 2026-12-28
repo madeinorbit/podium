@@ -111,11 +111,11 @@ describe('the classification is TOTAL over the split shapes', () => {
     // another, the person's memory switch and budget (POD-7746) two more, and the
     // server-health push switch (POD-7765) one more, and the Concertmaster ask
     // push switch (POD-8422) one more, and the switch for machines' git logins in sandboxes
-    // (POD-9341) one more. Removing the retired
+    // (POD-9341) and personal setup (POD-9347) two more. Removing the retired
     // notification route and token drops one personal leaf and one secret;
     // removing the repair role drops five personal leaves.
-    expect(SETTINGS_CLASSIFICATION.length).toBe(57)
-    expect(settingsPathsInTier('personal-preference').length).toBe(33)
+    expect(SETTINGS_CLASSIFICATION.length).toBe(58)
+    expect(settingsPathsInTier('personal-preference').length).toBe(34)
     expect(settingsPathsInTier('instance-preference').length).toBe(23)
     expect(settingsPathsInTier('server-secret').length).toBe(1)
     expect(classifySettingsPath('sidebar.groupByRepo')).toBeUndefined()

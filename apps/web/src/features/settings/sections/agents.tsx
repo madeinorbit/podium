@@ -105,8 +105,10 @@ export const AgentsSection = observer(function AgentsSection({ settings, patch }
             onChange={(seedCliTheme) => updateCoding({ seedCliTheme })}
           />
           <SandboxSetup
-            enabled={settings.roles.coding.bringSandboxSetup === true}
-            onChange={(bringSandboxSetup) => updateCoding({ bringSandboxSetup })}
+            enabled={settings.sandboxes.bringAgentSetup}
+            onChange={(bringAgentSetup) =>
+              patch({ sandboxes: { ...settings.sandboxes, bringAgentSetup } })
+            }
           />
           <SwitchRow
             setting="autoContinue.enabled"

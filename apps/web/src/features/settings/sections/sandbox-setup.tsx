@@ -16,7 +16,7 @@ export function SandboxSetup({
   return (
     <>
       <SwitchRow
-        setting="roles.coding.bringSandboxSetup"
+        setting="sandboxes.bringAgentSetup"
         label="Bring my agent setup to my sandboxes"
         description="Keep an encrypted copy in this workspace for when your computer is offline. Turning this off stops updates and removes the saved copy. Files already in sandboxes stay there."
         value={enabled}
