@@ -546,12 +546,15 @@ export class SessionStart {
     const task = input.issueId
       ? undefined
       : await this.startTask(this.ports.writer, {
-          // A start whose repository is still to be cloned names it by the checkout it was asked
-          // for: the machine has none to place the task's repository by.
-          cwd: input.clone ? asked.cwd : input.cwd,
+          cwd: input.cwd,
           agentKind,
           ownerUserId: input.ownerUserId,
-          machineId: input.clone ? input.clone.sourceRepo.machineId : machineId,
+          machineId,
+          // A sandbox has no checkout to place the task's repository by: the one it was asked for
+          // does, and the launch then moves the task to its sandbox (POD-9344).
+          ...(input.clone && (await this.ports.store.machines.getMachine(machineId))?.sandbox
+            ? { cwd: asked.cwd, machineId: input.clone.sourceRepo.machineId }
+            : {}),
         })
     if (task?.draft) onDraft(task.issueId)
     const issueId = input.issueId ?? task?.issueId
@@ -568,11 +571,16 @@ export class SessionStart {
     // (POD-7758).
     // A start that waits for its repository's clone queues it too: the run it plans is kept on
     // the row until the clone ends, and a person's text is never kept there (POD-8115).
+    // So does one that joins a task whose first start still waits for the code (POD-9344).
+    const joinsWaitingTask =
+      issueId !== undefined &&
+      (await this.spawner.waitingIssueStart({ issueId }, machineId)) !== undefined
     const useArgv =
       taskPrompt !== undefined &&
       !initialAttachments &&
       input.clone === undefined &&
       input.transfer === undefined &&
+      !joinsWaitingTask &&
       harnessSupportsInitialPrompt(agentKind) &&
       jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
@@ -751,8 +759,8 @@ export class SessionSpawn {
   }
 
   /** The run that makes the issue's worktree, while its start waits for the repository. */
-  private async waitingIssueStart(
-    row: Pick<SessionRow, 'id' | 'issueId'>,
+  async waitingIssueStart(
+    row: Pick<SessionRow, 'issueId'>,
     machineId: MachineId,
   ): Promise<string | undefined> {
     if (!row.issueId) return undefined
