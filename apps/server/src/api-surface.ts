@@ -517,8 +517,9 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['create', 'update', 'remove', 'setEnabled'], A],
   ]),
   ...procedures('cloud', [
-    // Read from the plan and the server's settings, no call to the cloud (POD-8516).
-    [['capabilities'], A],
+    // Capabilities use the plan and settings. The caller's setup report reads the
+    // saved workspace bundle. Neither read needs a live machine (POD-8516, POD-9347).
+    [['capabilities', 'agentSetup'], A],
   ]),
   // Checks on rows; the action is the live control kind `desktop.act` and the picture the link
   // holder's `desktop.frame`, both over the relay (POD-8123).
