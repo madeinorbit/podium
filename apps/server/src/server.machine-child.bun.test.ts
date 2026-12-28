@@ -27,7 +27,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { addSink, type LogRecord } from '@podium/logger'
-import { asMachineId } from '@podium/model'
+import { asMachineId, asUserId } from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   createHandshakeDialer,
@@ -37,6 +37,7 @@ import {
 import { saveConfig } from '@podium/runtime/config'
 import WebSocket from 'ws'
 import { RELAY_CLIENT_ADDRESS_HEADER, RELAY_SAME_MACHINE_HEADER } from './gateway/relay-facts'
+import { SessionRegistry } from './live/relay'
 import { machineChildCommand } from './machine-child'
 import { sha256 } from './modules/machines/enrollment'
 import { TransferJournal } from './modules/server-transfer/journal'
@@ -146,6 +147,8 @@ for (const engine of ['sqlite', 'pg'] as const) {
     let server: ServerHandle
     let pg: Awaited<ReturnType<typeof bunPgTestDatabase>> | undefined
     let previous: Map<string, string | undefined>
+    /** The counter is this test process's: the files the group ran before have built some. */
+    let constructedBefore = 0
     const origin = () => `http://127.0.0.1:${server.port}`
     const clientUrl = () => `ws://127.0.0.1:${server.port}/client?cap=${CAP_SYNC_HTTP_V1}`
     const headers = () => ({ ...TRPC_REQUEST_HEADERS, origin: origin() })
@@ -193,6 +196,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       if (engine === 'pg') pg = await bunPgTestDatabase()
       previous = setEnv(root, pg?.url)
       saveConfig({ mode: 'server', publicUrl: 'http://127.0.0.1:18787', updateChannel: 'dev' })
+      constructedBefore = SessionRegistry.constructed
       server = await boot()
     }, 180_000)
 
@@ -225,7 +229,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         components?: { machine?: { ready?: boolean } }
       }
       expect(version.process.liveHost).toBeNull()
-      expect(version.process.registriesConstructed).toBe(0)
+      expect(version.process.registriesConstructed - constructedBefore).toBe(0)
       expect(version.components?.machine?.ready).toBe(true)
     }, 60_000)
 
@@ -260,7 +264,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
         name: 'Development joiner',
         hostname: 'joiner.example.test',
         tokenHash: sha256(JOINER.token),
-        ownerUserId: admin.id,
+        ownerUserId: asUserId(admin.id),
         assignment: { server: false, agentExecution: true },
       })
       const socket = await dialDaemon()
@@ -287,10 +291,11 @@ for (const engine of ['sqlite', 'pg'] as const) {
       const answers = (await batch.json()) as { result?: unknown; error?: unknown }[]
       expect(answers.map((answer) => answer.error)).toEqual([undefined, undefined])
       // The child's private listener answers only those procedures.
-      const own = await server.machineChild?.fetch('/trpc/setup.info?input=%7B%7D', {
-        headers: TRPC_REQUEST_HEADERS,
-      })
+      const own = await server.machineChild?.fetch('/trpc/setup.info?input=%7B%7D')
       expect(own?.status).toBe(404)
+      const rollout = await server.machineChild?.fetch('/trpc/updates.fleet?input=%7B%7D')
+      expect(rollout).toBeDefined()
+      expect(rollout?.status).not.toBe(404)
     }, 60_000)
 
     it('answers /health and tRPC while the machine child is killed, restarts it, and a client reconnects', async () => {
@@ -665,7 +670,7 @@ globalThis.fetch = Object.assign(async (input, init) => {
         name: 'Development consumer',
         hostname: 'consumer.example.test',
         tokenHash: sha256(machineToken),
-        ownerUserId: admin.id,
+        ownerUserId: asUserId(admin.id),
         assignment: { server: false, agentExecution: true },
       })
       await store.machines.setMachineInventory(

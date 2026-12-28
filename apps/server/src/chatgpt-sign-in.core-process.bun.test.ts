@@ -115,8 +115,8 @@ const chatgptCredentials = async (cluster: Cluster, engine: Engine) =>
 const expireAttempts = async (cluster: Cluster, engine: Engine) => {
   const past = Date.now() - 1
   await withDatabase(cluster, engine, {
-    sqlite: (db) => db.run('UPDATE chatgpt_sign_in_attempts SET expires_at = ?', [past]),
-    pg: async (sql) => await sql`UPDATE chatgpt_sign_in_attempts SET expires_at = ${past}`,
+    sqlite: (db) => void db.run('UPDATE chatgpt_sign_in_attempts SET expires_at = ?', [past]),
+    pg: async (sql) => void (await sql`UPDATE chatgpt_sign_in_attempts SET expires_at = ${past}`),
   })
 }
 
@@ -125,9 +125,12 @@ const ageClaim = async (cluster: Cluster, engine: Engine, attemptId: string) => 
   const past = Date.now() - 2 * 60_000 - 1
   await withDatabase(cluster, engine, {
     sqlite: (db) =>
-      db.run('UPDATE chatgpt_sign_in_attempts SET claimed_at = ? WHERE id = ?', [past, attemptId]),
+      void db.run('UPDATE chatgpt_sign_in_attempts SET claimed_at = ? WHERE id = ?', [
+        past,
+        attemptId,
+      ]),
     pg: async (sql) =>
-      await sql`UPDATE chatgpt_sign_in_attempts SET claimed_at = ${past} WHERE id = ${attemptId}`,
+      void (await sql`UPDATE chatgpt_sign_in_attempts SET claimed_at = ${past} WHERE id = ${attemptId}`),
   })
 }
 

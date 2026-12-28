@@ -15,6 +15,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ensureInstanceStateIdentity } from '../packages/runtime/src/instance'
 import { prepareSetupEnrollment } from '../packages/runtime/src/setup-enrollment'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const allocated = new Set<number>()
@@ -67,7 +68,7 @@ it('keeps consolidated machine files independent across two named runtimes', asy
       delete env.NOTIFY_SOCKET
       delete env.ABDUCO_SOCKET_DIR
       const httpPort = port()
-      Object.assign(env, {
+      Object.assign(env, TEST_CONNECT_ENV, {
         PODIUM_INSTANCE: id,
         PODIUM_STATE_DIR: stateDir,
         PODIUM_AGENT_HOME: join(root, `${id}-agents`),

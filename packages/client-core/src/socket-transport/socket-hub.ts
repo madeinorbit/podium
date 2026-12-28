@@ -543,7 +543,7 @@ export class SocketHub {
     send: (msg) => this.sendRaw(this.encodeInput({ type: 'input', ...msg })),
     refused: (id) => {
       log.warn('terminal input could not be delivered', { sessionId: id })
-      this.connections.get(id)?._outcome('unreachable')
+      this.connections.get(id)?._inputRefused()
     },
   })
   /** Control messages issued while the socket is still CONNECTING (e.g. an eager
@@ -1902,7 +1902,10 @@ export class SocketHub {
       this.notifyConnections()
       this.emit('link', 'welcomed')
     },
-    terminalInputResult: (msg) => this.inputQueue.result(msg),
+    terminalInputResult: (msg) => {
+      if (msg.outcome === 'accepted') this.connections.get(msg.sessionId)?._reached()
+      this.inputQueue.result(msg)
+    },
     // POD-1081: attach/requestControl refusal. Unauthorized is sticky so we do
     // not retry a principal that cannot see the session or use its machine.
     terminalOutcome: (msg) => {
@@ -2177,6 +2180,13 @@ export class SessionConnection {
   private cb: SessionCallbacks
   private inputAttached = false
   private restoreControl = false
+  /**
+   * A claim for control is on its way and the server has not answered it
+   * (POD-9256). Input typed behind it is sent, not judged by the controller this
+   * client still knows: the server handles one socket's frames in order, so it
+   * settles the claim first and then accepts or rejects that input.
+   */
+  private claiming = false
   private controllerId: string | null = null
   private controllerIdentity: PresenceIdentity | null = null
   private outcome: TerminalOutcome | null = null
@@ -2238,6 +2248,7 @@ export class SessionConnection {
    * no watermark.
    */
   sendViewportRequest(request: ViewportStatement): void {
+    if (request.claimControl) this.noteClaim()
     this.hub._send({
       type: 'viewportRequest',
       sessionId: this.sessionId,
@@ -2250,7 +2261,13 @@ export class SessionConnection {
 
   /** Claim control without stating a box (the desktop's "take control"). */
   requestControl(): void {
+    this.noteClaim()
     this.hub._send({ type: 'requestControl', sessionId: this.sessionId })
+  }
+
+  /** The controller's own claim changes nothing, so the server never answers it. */
+  private noteClaim(): void {
+    if (this.state().role === 'spectator') this.claiming = true
   }
 
   redraw(): void {
@@ -2296,11 +2313,16 @@ export class SessionConnection {
       this.rows = msg.geometry.rows
       this.epoch = msg.epoch
       this.attachOutputSeen = msg.outputSeen !== false
+      if (this.controllerId === this.hub.clientId) this.claiming = false
+      // A claim older than this answer may never have been sent, or came too early to count.
+      const claimedEarly = this.claiming
       // Older servers need this reset; host pictures carry RIS in the stream.
       if (msg.resumed !== true) this.cb.onReset?.()
       this.emit()
       this.cb.onAttached?.()
-      if (this.restoreControl && this.controllerId === null) this.requestControl()
+      // Not a new claim: input replayed after a reconnect waits until control is confirmed.
+      if (claimedEarly || (this.restoreControl && this.controllerId === null))
+        this.hub._send({ type: 'requestControl', sessionId: this.sessionId })
       if (this._isInputSpectator()) this.hub._refuseInput(this.sessionId)
       this.hub._flushInput()
     },
@@ -2313,6 +2335,10 @@ export class SessionConnection {
       this.cols = msg.geometry.cols
       this.rows = msg.geometry.rows
       this.restoreControl = false
+      if (this.controllerId === this.hub.clientId) {
+        this.claiming = false
+        this._reached()
+      }
       if (this._isInputSpectator()) this.hub._refuseInput(this.sessionId)
       this.emit()
       this.hub._flushInput()
@@ -2325,12 +2351,14 @@ export class SessionConnection {
     agentExit: () => {
       this.hub._refuseInput(this.sessionId)
       this.inputAttached = false
+      this.claiming = false
       this.emit()
     },
   })
 
   private ingestOutput(epoch: number, bytes: Uint8Array): void {
     this.epoch = epoch
+    this._reached()
     if (this.echo.enabled()) this.echo.onOutput(interactionNow())
     // Latch before emit so the state accompanying the first real bytes is current.
     if (!this.frameSeen) this.frameSeen = drawsSomething(bytes)
@@ -2345,22 +2373,53 @@ export class SessionConnection {
     this.cb.onOutcome?.(outcome)
   }
 
-  /** @internal Hub-internal: connection/clientId changed → recompute role. */
+  /**
+   * @internal Input of this session was given up. Losing it because another
+   * device holds control says nothing about the terminal, and the role already
+   * says who drives. A refused claim, or a refusal of the controller's own
+   * input, means these bytes reached no terminal.
+   */
+  _inputRefused(): void {
+    const claimRefused = this.claiming
+    this.claiming = false
+    if (!claimRefused && this._isInputSpectator()) return
+    this._outcome('unreachable')
+  }
+
+  /** @internal The terminal answered, so an earlier 'unreachable' is over. The
+   *  server's own refusals ('unauthorized', 'unsupported') stay. */
+  _reached(): void {
+    if (this.outcome !== 'unreachable') return
+    this.outcome = null
+    this.emit()
+  }
+
+  /** @internal Another device drives, and this one has not asked to. */
   _isInputSpectator(): boolean {
     return (
-      this.inputAttached && this.controllerId !== null && this.controllerId !== this.hub.clientId
+      this.inputAttached &&
+      !this.claiming &&
+      this.controllerId !== null &&
+      this.controllerId !== this.hub.clientId
     )
   }
 
   _canSendInput(): boolean {
-    return this.inputAttached && this.hub.clientId !== '' && this.controllerId === this.hub.clientId
+    return (
+      this.inputAttached &&
+      this.hub.clientId !== '' &&
+      (this.claiming || this.controllerId === this.hub.clientId)
+    )
   }
 
+  /** @internal Hub-internal: connection/clientId changed → recompute role. */
   _notifyHubChange(): void {
     if (!this.hub.connected) {
       if (this.controllerId === this.hub.clientId && this.hub.clientId !== '')
         this.restoreControl = true
       this.inputAttached = false
+      // The answer died with the socket. Another device may drive by the time a new one opens.
+      this.claiming = false
     }
     this.emit()
   }

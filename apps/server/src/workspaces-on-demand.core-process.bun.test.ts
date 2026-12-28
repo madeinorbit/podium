@@ -80,11 +80,12 @@ import {
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { liveDial } from './test-support/live-dial'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
+import type { TestStoreEngine } from './test-support/pg-test-database'
 import { WORKSPACE_ID_HEADER } from './workspace-edge'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
 
-const ENGINES = ['sqlite', 'pg'] as const
+const ENGINES: TestStoreEngine[] = ['sqlite', 'pg']
 const A = 'ws_split_a'
 const B = 'ws_split_b'
 /** The api process and the machine process. */
@@ -113,7 +114,7 @@ async function until(
 
 /** P (api) and M (machine), hosted, with A and B provisioned and neither loaded. */
 async function split(
-  engine: (typeof ENGINES)[number],
+  engine: TestStoreEngine,
   idleDropMs = 60_000,
   roles: Readonly<Record<number, string>> = { [P]: 'api', [M]: 'machine' },
   extraEnv: Readonly<Record<string, string>> = {},
@@ -395,7 +396,7 @@ test.each(
       [B]: await clientIn(cluster, M, B, owners[B].cookie),
     }
     sockets.push(clients[A].socket, clients[B].socket)
-    for (const workspace of [A, B]) {
+    for (const workspace of [A, B] as const) {
       await clients[workspace].attach(sessions[workspace])
       await linked[workspace].link.waitFor(isPriorityFor(sessions[workspace]))
       print(linked[workspace], sessions[workspace], `printed in ${workspace}`)
@@ -413,7 +414,7 @@ test.each(
 
     // Through P: `/sync` of each workspace for its member; the other workspace's member is no
     // member here.
-    for (const workspace of [A, B]) {
+    for (const workspace of [A, B] as const) {
       const other = workspace === A ? owners[B] : owners[A]
       const own = cluster.routeIn(P, workspace, owners[workspace].cookie)
       const bootstrap = await fetch(`${own.httpUrl}/sync/bootstrap`, { headers: own.clientHeaders })
@@ -897,29 +898,38 @@ test.each(
 test.each(
   ENGINES,
 )("%s: a process whose key cannot open A's vault does not serve A; B is served (acceptance 6)", async (engine) => {
+  // A HALF-DONE OUTSIDE KEY ROTATION. P's key file already has the new key as `current` and the
+  // old one as `previous`; M's still has the old key alone. A hosted writer whose key does not
+  // open the install vault refuses its boot, so M must hold the old key to start at all: it opens
+  // the install and B, whose data key the old key wraps, and not A, whose data key the new one does.
   const dir = await mkdtemp(join(tmpdir(), 'podium-vault-'))
-  await writeFile(join(dir, 'other-vault.key'), `${randomBytes(32).toString('base64')}\n`, {
-    flag: 'wx',
-    mode: 0o600,
-  })
+  const [oldKey, newKey] = [randomBytes(32), randomBytes(32)].map((key) => key.toString('base64'))
+  const keyFile = { [P]: join(dir, 'p.key'), [M]: join(dir, 'm.key') }
+  for (const path of Object.values(keyFile))
+    await writeFile(path, `${oldKey}\n`, { flag: 'wx', mode: 0o600 })
   const env = {
     [ON_DEMAND_WORKSPACES_ENV]: `${A},${B}`,
     [ON_DEMAND_IDLE_DROP_MS_ENV]: '60000',
-    // Platform identity remains usable while this process cannot open A's
-    // workspace vault. A self-built identity would need the locked install key.
+    // Accounts are the platform's, as on hosted: neither process builds an identity of its own.
     [CORE_SHARED_IDENTITY_ENV]: '1',
   }
   const cluster = await startCoreTestCluster(engine, {
     postgresProcesses: 2,
     sqliteProcesses: 2,
     roles: { [P]: 'api', [M]: 'machine' },
-    // M has a key file of its own: it cannot unwrap the data key P stores for A.
-    env: { [P]: env, [M]: { ...env, PODIUM_VAULT_KEY_FILE: join(dir, 'other-vault.key') } },
+    env: {
+      [P]: { ...env, PODIUM_VAULT_KEY_FILE: keyFile[P] },
+      [M]: { ...env, PODIUM_VAULT_KEY_FILE: keyFile[M] },
+    },
   })
   const sockets: WebSocket[] = []
   try {
-    const ownerA = await memberIn(cluster, A, 'vault-a')
     const ownerB = await memberIn(cluster, B, 'vault-b')
+    await cluster.workspace(P, { op: 'sealSecret', workspaceId: B })
+    // A workspace's vault reads the key file when the workspace loads; P holds no A yet.
+    expect((await hostsOf(cluster, P)).data.ids).not.toContain(A)
+    await writeFile(keyFile[P], JSON.stringify({ current: newKey, previous: [oldKey] }))
+    const ownerA = await memberIn(cluster, A, 'vault-a')
     await cluster.workspace(P, { op: 'sealSecret', workspaceId: A })
     const refusal = await clientIn(cluster, M, A, ownerA.cookie).then(
       (client) => {

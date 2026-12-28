@@ -142,7 +142,8 @@ test('pg: no credential or transcript canary reaches any hosted process log', as
         direction: 'before',
         limit: 50,
       })
-      expect(reading.items).toContainEqual(line as never)
+      // A stored item carries its place in the chat and its revision.
+      expect(reading.items).toEqual([{ ...line, seq: 1, rev: 1 }] as never)
 
       await cluster.effectOnce(MACHINE, {
         op: 'seed',

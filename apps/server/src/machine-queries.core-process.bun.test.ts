@@ -36,7 +36,7 @@ import {
 import type { TestStoreEngine } from './test-support/pg-test-database'
 
 const listing = { path: '/home/ada', homePath: '/home/ada', parentPath: '/home', entries: [] }
-const githubStatus = { status: { state: 'ready', login: 'fixture-account' } }
+const githubStatus = { status: { state: 'ready' as const, login: 'fixture-account' } }
 const SECRET = 'core-test-internal-secret-0123456789abcdef'
 
 type Cluster = Awaited<ReturnType<typeof startCoreTestCluster>>
@@ -271,7 +271,7 @@ test('pg: an offline connect scan ends until attachment, then only the worker sc
       lastSeenAt: new Date(machine!.last_seen_at).toISOString(),
       deep: false,
     })
-    expect(await receipts()).toEqual([{ run_key: runKey }])
+    expect([...(await receipts())]).toEqual([{ run_key: runKey }])
     const scans = await results()
     expect(scans).toHaveLength(1)
     expect(scans[0]).toMatchObject({
@@ -442,8 +442,7 @@ test.each([
     // FILE QUERIES (POD-8024) through the relay. The asking process (the api one) removes forged
     // server fields and fills them from stored facts (`forMachine`); the link holder keeps them
     // and prepares nothing again, so the daemon gets exactly the prepared request.
-    // The repository row, written on the machine process: an api process answers `repos.add`
-    // with 503 until POD-8105.
+    // The repository row, written directly: `repos.add` has its own test below.
     await cluster.session(1, { op: 'addRepo', machineId, path: '/core-test' })
     await cluster.sessionRow(0, {
       op: 'seed',
@@ -757,9 +756,7 @@ test.each([
   }
 }, 120_000)
 
-// waits on POD-8105: repos.add and discovery scans answer 503 on an api-only process until
-// converted. POD-8105 un-skips this test; the test after it asserts the 503 meanwhile.
-test.skip.each([
+test.each([
   'sqlite',
   'pg',
 ] as const)('%s: checkout scans from the api reach the machine and worker process', async (engine) => {

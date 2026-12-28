@@ -53,6 +53,7 @@ const BOUNDS = { emptyData: 20, emptyLive: 42, idleMinute: 30 }
 const JOB_DELETE = /^\s*delete\s+from\s+"?jobs"?/i
 
 type Hold = { release(o?: { linger?: boolean }): void }
+type DataHold = Awaited<ReturnType<Awaited<ReturnType<typeof startServer>>['hosts']['data']['acquire']>>
 
 describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => {
   const prior = {
@@ -76,6 +77,8 @@ describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => 
     } else delete process.env[DATABASE_URL_ENV]
     const provisioning = await StoreDatabase.open(storeLocation(), null, { bootWorkspace: EMPTY })
     for (const id of [FULL, REPAIR]) await provisioning.provisionWorkspace(id)
+    // A hosted start refuses an install secret in plain text; SQLite's migrations mint one so.
+    await provisioning.sealInstallSecrets()
     await provisioning.close()
     // The start of an empty process: hosted, no workspace loaded. For the report only.
     const startedAt = performance.now()
@@ -203,7 +206,7 @@ describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => 
     const detach = probeStatements(server.database, (observation) => {
       keys.push(observation.key)
     })
-    const holds: { data?: Hold; live?: Hold } = {}
+    const holds: { data?: DataHold; live?: Hold } = {}
     try {
       holds.data = await server.hosts.data.acquire(REPAIR, 'request')
       holds.live = await liveHost().acquire(REPAIR, 'client-socket')
@@ -290,6 +293,14 @@ describe.each(['sqlite', 'pg'] as const)('the cost of a load (%s)', (engine) => 
     }
     // One warm-up load and drop: what a first load starts once per process is not a leak.
     await cycle(ids[0]!)
+    // The provisioning above signalled workspaces this process holds none of: the one receive
+    // window they share closes a second after it opened, and is no start size.
+    const windows = 'apps/server/src/store/workspace-wake-up.ts WakeUpHub.receiveWindows'
+    const windowsClosedBy = Date.now() + 10_000
+    while (sizesOf()[windows] !== 0) {
+      if (Date.now() > windowsClosedBy) throw new Error('the receive window stayed open')
+      await new Promise((resolve) => setTimeout(resolve, 20))
+    }
     const start = sizesOf()
     const started = performance.now()
     for (const id of ids.slice(1)) await cycle(id)

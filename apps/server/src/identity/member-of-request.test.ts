@@ -19,7 +19,7 @@ import { asUserId, newMemberId } from '@podium/model'
 import { httpsRequiredRefusal } from '@podium/protocol'
 import { hashPassword, isPasswordHash, verifyPasswordHash } from '@podium/runtime/auth-store'
 import { sql } from 'drizzle-orm'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import type { SessionStore } from '../store'
 import { openTestStore } from '../test-support/open-test-store'
@@ -63,6 +63,20 @@ describe('memberOfRequest', () => {
   let alice: string
   let bob: string
   let coreConfig: IdentityConfig
+
+  /**
+   * Makes the caller wait between two attempts, for the library alone: it reads
+   * `Date.now` and stops a source after three attempts in ten seconds.
+   */
+  const patiently = <A extends unknown[], R>(attempt: (...args: A) => R) => {
+    const real = Date.now.bind(Date)
+    let waited = 0
+    vi.spyOn(Date, 'now').mockImplementation(() => real() + waited)
+    return (...args: A): R => {
+      waited += 11_000
+      return attempt(...args)
+    }
+  }
 
   const signIn = async (email: string, password: string): Promise<IssuedSignIn> => {
     const issued = await workspace.core.signIn.password(
@@ -128,6 +142,7 @@ describe('memberOfRequest', () => {
   })
 
   afterEach(async () => {
+    vi.restoreAllMocks()
     await store.close()
     rmSync(dir, { recursive: true, force: true })
   })
@@ -203,7 +218,10 @@ describe('memberOfRequest', () => {
         now: () => now,
         readOnly: () => store.transferFenceActive,
       })
-      const identity = later.workspace('local', { rows: store.users.memberRows, sameDatabase: true })
+      const identity = later.workspace('local', {
+        rows: store.users.memberRows,
+        sameDatabase: true,
+      })
       const signInTable = storeSql(store).engine === 'pg' ? '"session"' : 'identity_session'
       const lastSeen = async () =>
         (
@@ -488,8 +506,6 @@ describe('memberOfRequest', () => {
       expect(answer).toEqual({ refused: 'invalid' })
       return hashingWork - before
     }
-    // The stand-in hash is made once, on first use.
-    await workOf('warm-up@example.test')
     const member = await workOf('bob@example.test')
     expect(member).toBeGreaterThan(0)
     await workspace.memberships.disable({ actor: { memberId: alice }, memberId: bob })
@@ -505,11 +521,12 @@ describe('memberOfRequest', () => {
     // table must deny nobody else (POD-6754 finding F1, review).
     const from = (clientAddress: string) =>
       ({ scheme: 'https', sameMachine: false, clientAddress }) as const
-    const attempt = (email: string, password: string, clientAddress: string) =>
+    const attempt = patiently((email: string, password: string, clientAddress: string) =>
       workspace.core.signIn.password(
         { email, password, device: { kind: 'browser' }, delivery: 'cookie' },
         from(clientAddress),
-      )
+      ),
+    )
     const answers = []
     for (let n = 0; n < 40; n += 1) {
       answers.push(await attempt(`made-up-${n}@example.test`, 'guess', '198.51.100.77'))
@@ -534,7 +551,7 @@ describe('memberOfRequest', () => {
     // Podium ends TLS itself and the peer is public: forwarding headers are the
     // client's own word, so the peer is budgeted (POD-6754 finding F1, review).
     const { factsOf } = resolver()
-    const attempt = (email: string, password: string, peer: string, spoofed: string) =>
+    const attempt = patiently((email: string, password: string, peer: string, spoofed: string) =>
       workspace.core.signIn.password(
         { email, password, device: { kind: 'browser' }, delivery: 'cookie' },
         factsOf(
@@ -544,7 +561,8 @@ describe('memberOfRequest', () => {
             peer,
           ),
         ),
-      )
+      ),
+    )
     const answers = []
     for (let n = 0; n < 31; n += 1) {
       answers.push(

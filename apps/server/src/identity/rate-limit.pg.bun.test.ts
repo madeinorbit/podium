@@ -116,14 +116,14 @@ test('concurrent sign-in requests recheck the allowance of an existing bucket', 
 test('simultaneous requests reset an expired bucket only once', async () => {
   const source = '198.51.100.43'
   expect(await attempt(0, source)).toBe(400)
-  await clients[0]`UPDATE rate_limit SET count = 3, last_request = ${Date.now() - 60_000}
+  await clients[0]!`UPDATE rate_limit SET count = 3, last_request = ${Date.now() - 60_000}
     WHERE key = ${`${source}|/sign-in/email`}`
   expectBudget(await Promise.all(Array.from({ length: 8 }, (_, n) => attempt(n, source))), 3)
 })
 
 test('a first bucket uses two statements regardless of unrelated bucket count', async () => {
   for (const count of [5, 200]) {
-    await clients[0]`INSERT INTO rate_limit (id, key, count, last_request)
+    await clients[0]!`INSERT INTO rate_limit (id, key, count, last_request)
       SELECT ${`unrelated-${count}-`} || n, ${`other-${count}-`} || n, 1, ${Date.now()}
       FROM generate_series(1, ${count}) AS n`
     const before = bucketStatements.length

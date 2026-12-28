@@ -436,6 +436,6 @@ async function checkScrape(ports: number[], port: number, publicOrigin: string) 
       'route',
       'level',
       'status',
-    ]).toContain(match[1])
+    ]).toContain(match[1] as string)
   }
 }

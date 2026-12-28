@@ -131,6 +131,8 @@ describe('one-time config settings import', () => {
     const raw = JSON.stringify({ mode: 'server', port: 19991 })
     writeFileSync(path, raw)
     vi.stubEnv('PODIUM_STATE_DIR', root)
+    // The tests' default (test-hermetic-connect.ts) would answer before the stored choice.
+    vi.stubEnv('PODIUM_CONNECT', undefined)
     let store = await openTestStore(join(root, 'podium.db'))
     try {
       const before = readFileSync(path, 'utf8')

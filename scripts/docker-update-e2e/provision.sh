@@ -62,4 +62,6 @@ rm -f /var/lib/dbus/machine-id
 # Explicit policy for every newly created sandbox, including systemd services.
 install -d -o podium -g podium /home/podium/.config/environment.d
 printf 'PODIUM_UPDATE_FEED_POLLING=off\n' >/home/podium/.config/environment.d/80-podium-update-feed.conf
-chown podium:podium /home/podium/.config/environment.d/80-podium-update-feed.conf
+# No sandbox registers with, or looks a server up at, the real Podium Connect.
+printf 'PODIUM_CONNECT=off\nPODIUM_CONNECT_URL=https://connect.invalid\n' >/home/podium/.config/environment.d/81-podium-connect.conf
+chown podium:podium /home/podium/.config/environment.d/8?-podium-*.conf

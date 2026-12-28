@@ -267,7 +267,7 @@ test.each(
     // ACCEPTANCE 10 and 13: commit-to-frame. The machine process's `/client`, with and without a
     // feed position in its hello, is welcomed without shape tokens and carries no saved data
     // (POD-7769 criteria 8 and 10). The API writer serves only HTTP requests.
-    const resume = (await feed.frame('feedResume')) as { feedId: string; epoch: string }
+    const resume = await feed.frame('feedResume')
     const requestSockets = [
       await openFeedClient(cluster.route(2).clientSocketUrl, cluster.route(2).clientHeaders),
       await openFeedClient(cluster.route(2).clientSocketUrl, cluster.route(2).clientHeaders, {
@@ -375,7 +375,7 @@ test.each(
     await cluster.start(1)
     const again = await Promise.all(
       clients.map(async (client, i) => {
-        const resume = resumes[i] as { feedId: string; epoch: string }
+        const resume = resumes[i]!
         return await openFeed(cluster, 1, {
           cursor: { feedId: resume.feedId, epoch: resume.epoch, seq: client.seq() },
         })
@@ -396,7 +396,7 @@ test.each(
         () => `${framesOf(client)}\n--- process 1 ---\n${cluster.output(1)}`,
       )
       const cursor = (clients[i] as FeedTestClient).seq()
-      const resume = resumes[i] as { feedId: string; epoch: string }
+      const resume = resumes[i]!
       const healed = await fetch(
         `${cluster.route(0).httpUrl}/sync/delta?feedId=${resume.feedId}&epoch=${resume.epoch}&from=${cursor}`,
         { headers: { ...cluster.route(0).clientHeaders, 'accept-encoding': 'identity' } },
@@ -615,7 +615,7 @@ test.each(
     const daemon = await enrollCoreTestMachine(cluster, 2)
     await cluster.syncStatements(1, true)
     const first = await openFeed(cluster, 1)
-    const resume = (await first.frame('feedResume')) as { feedId: string; epoch: string }
+    const resume = await first.frame('feedResume')
     await writeSession(cluster, 0, daemon.machineId)
     await until('a change', () => first.changes().length > 0)
     const held = first.seq()
@@ -647,8 +647,8 @@ test.each(
     const member = await cluster.addMember(0, { role: 'member', name: 'moved' })
     const headers = { ...cluster.route(1).clientHeaders, cookie: member.cookie }
     const before = await openFeed(cluster, 1, {}, headers)
-    const memberResume = (await before.frame('feedResume')) as { seq: number }
-    const memberSeq = Math.max(before.seq(), Number(memberResume.seq))
+    const memberResume = await before.frame('feedResume')
+    const memberSeq = Math.max(before.seq(), memberResume.seq)
     await before.close()
     const shared = await cluster.client(0).sync.submit.mutate({
       mutationId: asMutationId(mintDeviceId('mut_')),

@@ -9,7 +9,14 @@ import { expect, test } from 'bun:test'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { setTimeout as delay } from 'node:timers/promises'
-import { asMutationId, asUserId, mintDeviceId, noticeRowId } from '@podium/model'
+import {
+  asMutationId,
+  asSessionId,
+  asUserId,
+  mintDeviceId,
+  noticeRowId,
+  type SessionId,
+} from '@podium/model'
 import {
   CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
@@ -805,7 +812,7 @@ async function stopOnOfflineMachine(cluster: Cluster, via: number, workerOf: num
         op: 'create',
         machineId: daemon.machineId,
         agentKind: 'codex',
-      })) as { sessionId: string }
+      })) as { sessionId: SessionId }
     } catch {
       return undefined
     }
@@ -995,7 +1002,9 @@ test.each([
   try {
     const child = await until('the background worker is running', async () => {
       const status = (await cluster.jobDiagnostics(0)).backgroundWorker
-      return status?.state === 'running' ? status : undefined
+      return status?.state === 'running' && status.pid !== undefined
+        ? { pid: status.pid }
+        : undefined
     })
     const daemon = await enrollCoreTestMachine(cluster, 1)
     const device = await openDevice(cluster.route(2))
@@ -1056,7 +1065,7 @@ async function openAttentionDevice(route: CoreTestRoute) {
 
 async function attentionSession(cluster: Cluster, via: number) {
   const daemon = await enrollCoreTestMachine(cluster, via)
-  const sessionId = `attention-${randomUUID()}`
+  const sessionId = asSessionId(`attention-${randomUUID()}`)
   // This task observes a running agent. Starting a new process is a separate boundary.
   await cluster.sessionRow(via, {
     op: 'seed',
@@ -1086,7 +1095,7 @@ async function attentionSession(cluster: Cluster, via: number) {
         requestId: frame.requestId,
         sessions: [{ sessionId, durableLabel: `podium-${sessionId}`, state: 'running', bind }],
         otherDurableLabels: [],
-      } as DaemonMessage)
+      })
   })
   const reports = daemonReportHistory('core-test-daemon-db')
   await reports.attach({
@@ -1096,7 +1105,7 @@ async function attentionSession(cluster: Cluster, via: number) {
   })
   await reports.send(inventoryValueItems(fixtureInventory()))
   send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
-  send({ type: 'bind', sessionId, ...bind } as DaemonMessage)
+  send({ type: 'bind', sessionId, ...bind })
   let tick = 0
   const state = async (phase: 'working' | 'needs_user' | 'errored') => {
     const value = {

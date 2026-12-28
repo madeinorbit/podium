@@ -1,9 +1,10 @@
+import { describe, expect, it } from 'bun:test'
 import { execFileSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { delimiter, join, resolve, sep } from 'node:path'
-import { describe, expect, it } from 'bun:test'
-import { assertHermeticStateDir } from '../../../test-hermetic-state-guard'
+import { resolveConnectBaseUrl, resolveConnectEnabled } from '@podium/runtime/config'
 import { hermeticChildEnv } from '../../../test-hermetic-env'
+import { assertHermeticStateDir } from '../../../test-hermetic-state-guard'
 
 /**
  * Bun-runtime twin of packages/runtime/src/hermetic-env.test.ts: proves the hermetic harness
@@ -21,6 +22,9 @@ describe('hermetic bun test env', () => {
     expect(process.env.PODIUM_SESSION_ID).toBeUndefined()
     expect(process.env.PODIUM_PORT).toBeUndefined()
     expect(process.env.PODIUM_NO_RELAY).toBe('1')
+    // No test server registers with the real Podium Connect, and no test daemon asks it.
+    expect(resolveConnectEnabled({})).toBe(false)
+    expect(resolveConnectBaseUrl({})).toBe('https://connect.invalid')
     expect(process.env.PODIUM_STATE_DIR).toBeTruthy()
     // State root lives inside this file's tmp container (per-file mint layout).
     expect(process.env.TMPDIR).toBeTruthy()
@@ -50,6 +54,8 @@ describe('hermetic bun child env', () => {
       '  sessionId: process.env.PODIUM_SESSION_ID ?? null,',
       '  port: process.env.PODIUM_PORT ?? null,',
       '  noRelay: process.env.PODIUM_NO_RELAY ?? null,',
+      '  connect: process.env.PODIUM_CONNECT ?? null,',
+      '  connectUrl: process.env.PODIUM_CONNECT_URL ?? null,',
       '  stateDir: process.env.PODIUM_STATE_DIR ?? null,',
       '  tmpDir: process.env.TMPDIR ?? null,',
       '  path: process.env.PATH ?? null,',
@@ -66,9 +72,11 @@ describe('hermetic bun child env', () => {
       sessionId: null,
       port: null,
       noRelay: '1',
-      stateDir: env.PODIUM_STATE_DIR,
-      tmpDir: env.TMPDIR,
-      path: env.PATH,
+      connect: 'off',
+      connectUrl: 'https://connect.invalid',
+      stateDir: env.PODIUM_STATE_DIR as string,
+      tmpDir: env.TMPDIR as string,
+      path: env.PATH as string,
     })
   })
 })

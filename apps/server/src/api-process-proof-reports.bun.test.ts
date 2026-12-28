@@ -119,7 +119,12 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
     for (const workingMsTotal of [100, 200]) {
       const state = {
         sessionId: asSessionId('policy-session'),
-        state: { phase: 'working' as const, since: '2026-12-01T00:00:00.000Z', workingMsTotal },
+        state: {
+          phase: 'working' as const,
+          since: '2026-12-01T00:00:00.000Z',
+          workingMsTotal,
+          nativeSubagentCount: 0,
+        },
       }
       if (usingHarness) fake.save([{ kind: valueKind.kind, body: state }])
       else value.set(state)
@@ -136,6 +141,7 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
       phase: 'working',
       since: '2026-12-01T00:00:00.000Z',
       workingMsTotal: 200,
+      nativeSubagentCount: 0,
     })
     receive({ type: 'machineReportsSaved', epoch: 1, through: item.seq, refused: [] })
     expect(usingHarness ? fake.waiting : store.waiting().count).toBe(0)

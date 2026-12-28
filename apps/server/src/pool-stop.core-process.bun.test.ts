@@ -108,11 +108,7 @@ test('Sync: SIGTERM closes 200 feed sockets with 1012 over the window, at most a
     }
     const resumes = await Promise.all(
       clients.map(
-        async (client) =>
-          (await client.frame('feedResume')) as {
-            feedId: string
-            epoch: string
-          },
+        async (client) => await client.frame('feedResume'),
       ),
     )
     for (const client of clients) await client.frame('welcome')

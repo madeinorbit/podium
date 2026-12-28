@@ -6,6 +6,7 @@
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
+import { asSessionId } from '@podium/model'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -200,14 +201,13 @@ test.each([
   const cluster = await startCoreTestCluster(engine, {
     roles: { 0: 'api', 1: 'machine' },
     wakeUpPollMs: 250,
-    env: { PODIUM_DEVELOPMENT: '1' },
   })
   try {
     const api = 0
     const machine = 1
     const { code } = (await cluster.session(machine, { op: 'pairingCode' })) as { code: string }
     const daemon = await cluster.pairDaemon(machine, code)
-    const sessionId = 'session-park-failure'
+    const sessionId = asSessionId('session-park-failure')
     // A real resumable row; no session object is ever seeded in the api process.
     await cluster.sessionRow(machine, {
       op: 'seed',

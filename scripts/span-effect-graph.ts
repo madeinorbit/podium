@@ -508,13 +508,13 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/runtime.ts',
-    line: 96,
+    line: 112,
     why: "Runtime.transaction joins or delegates to the edition's database port. The server's createOrJoinTransaction binding is already a named opener; classifying this forwarding method as well would count the same span twice. POD-7947's change-notice import moves it from 90 to 91; the counted-limit and conflict-safe bucket imports move it to 96.",
   },
   {
     file: 'packages/identity/src/runtime.ts',
-    line: 253,
-    why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211; the counted-limit wiring and conflict-safe bucket adapter move it to 233. POD-9284's driver-code helper moves it to 253.",
+    line: 269,
+    why: "The implementation of Runtime.transaction joins the current async-local transaction or delegates to the edition's database port, binding the library adapter to that handle. It does not introduce an independent span. POD-7947's change notices move it from 201 to 211; the counted-limit wiring and conflict-safe bucket adapter move it to 233. POD-9284's driver-code helper is above it too.",
   },
   {
     file: 'packages/identity/src/types.ts',

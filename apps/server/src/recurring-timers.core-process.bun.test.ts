@@ -21,7 +21,7 @@ const kinds = [
 for (const engine of ['sqlite', 'pg'] as const)
   test(`converted timers run once across two worker processes on ${engine}`, async () => {
     const bucket = engine === 'pg' ? new S3Fake() : undefined
-    const sharedStorage = bucket
+    const sharedStorage: Record<string, string> = bucket
       ? {
           PODIUM_FILE_STORAGE_BACKEND: 's3',
           PODIUM_FILE_STORAGE_ENDPOINT: bucket.start(),

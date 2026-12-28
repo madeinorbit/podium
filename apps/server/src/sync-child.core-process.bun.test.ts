@@ -371,7 +371,7 @@ test.each(
 
     const again = await Promise.all(
       clients.map(async (client, i) => {
-        const resume = resumes[i] as { feedId: string; epoch: string }
+        const resume = resumes[i]!
         return await openFeed(cluster, {
           cursor: { feedId: resume.feedId, epoch: resume.epoch, seq: client.seq() },
         })
@@ -383,7 +383,7 @@ test.each(
     for (const [i, client] of again.entries()) {
       await until('the change written after the restart', () => sessionIdsOf(client).includes(live))
       const cursor = (clients[i] as FeedTestClient).seq()
-      const resume = resumes[i] as { feedId: string; epoch: string }
+      const resume = resumes[i]!
       const healed = await fetch(
         `${cluster.route(0).httpUrl}/sync/delta?feedId=${resume.feedId}&epoch=${resume.epoch}&from=${cursor}`,
         { headers: { ...cluster.route(0).clientHeaders, 'accept-encoding': 'identity' } },

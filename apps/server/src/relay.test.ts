@@ -1462,6 +1462,46 @@ describe('SessionRegistry', () => {
     })
   })
 
+  it('judges input sent right behind a viewport claim after that claim (POD-9256)', async () => {
+    const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
+    const daemon: ControlMessage[] = []
+    await attachHostDaemon(reg, (m) => daemon.push(m))
+    const s1 = (await reg.live.sessions.createSession({ agentKind: 'shell', cwd: '/a' })).sessionId
+    await reg.gateway.routeDaemonFrame(reg.sessionStore.hostMachine!.id, bind(s1))
+    const desk = attachTestClient(reg.clientGateway, sink().send)
+    await reg.clientGateway.routeClientFrame(desk, { type: 'attach', sessionId: s1 })
+    const c = sink()
+    const phone = attachTestClient(reg.clientGateway, c.send)
+    await reg.clientGateway.routeClientFrame(phone, { type: 'attach', sessionId: s1 })
+    expect(reg.live.sessions.sessions.get(s1)?.terminal.controllerId).toBe(desk)
+
+    // One tick, like the mount: neither frame waits for the other's answer.
+    await Promise.all([
+      reg.clientGateway.routeClientFrame(phone, {
+        type: 'viewportRequest',
+        sessionId: s1,
+        geometry: { cols: 65, rows: 40 },
+        visible: true,
+        mode: 'native',
+        claimControl: true,
+      }),
+      reg.clientGateway.routeClientFrame(phone, {
+        type: 'input',
+        sessionId: s1,
+        data: 'eA==',
+        input: { stream: 'phone', seq: 1 },
+      }),
+    ])
+    expect(daemon).toContainEqual(
+      expect.objectContaining({
+        type: 'input',
+        data: 'eA==',
+        input: { stream: 'phone', seq: 1, clientId: phone },
+      }),
+    )
+    expect(c.sent.filter((m) => m.type === 'terminalInputResult')).toEqual([])
+  })
+
   it('takeover on one session leaves another session epoch untouched', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     await attachHostDaemon(reg, () => {})

@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import {
   CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
-  type FeedDeltaMessage,
+  type FeedDeltaMessageLenient,
   type ServerMessage,
 } from '@podium/protocol'
 import {
@@ -23,6 +23,9 @@ import {
 } from './test-support/core-test-cluster'
 import { enrollCoreTestMachine } from './test-support/core-test-machine'
 import { liveDial } from './test-support/live-dial'
+
+/** A frame as a client app parses it: a record kind without an arm of its own arrives too. */
+type ReceivedFrame = Exclude<ServerMessage, { type: 'feedDelta' }> | FeedDeltaMessageLenient
 
 async function until(check: () => Promise<boolean>, ms = 30_000) {
   const end = Date.now() + ms
@@ -46,8 +49,8 @@ async function openDevice(route: CoreTestRoute, feed: CoreTestRoute) {
   }
   request.send(JSON.stringify(hello))
   const socket = new WebSocket(liveDial(feed.feedSocketUrl), { headers: feed.clientHeaders })
-  const frames: ServerMessage[] = []
-  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ServerMessage))
+  const frames: ReceivedFrame[] = []
+  socket.on('message', (raw) => frames.push(JSON.parse(raw.toString()) as ReceivedFrame))
   await once(socket, 'open')
   socket.send(JSON.stringify(hello))
   await until(async () => frames.some((frame) => frame.type === 'feedResume'))
@@ -133,7 +136,7 @@ test('hosted worker expires a message with no worker call to the serving process
     )
     await until(async () =>
       device.frames
-        .filter((frame): frame is FeedDeltaMessage => frame.type === 'feedDelta')
+        .filter((frame): frame is FeedDeltaMessageLenient => frame.type === 'feedDelta')
         .some((frame) =>
           frame.changes.some(
             (change) =>

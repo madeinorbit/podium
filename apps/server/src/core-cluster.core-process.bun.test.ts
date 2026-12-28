@@ -26,7 +26,11 @@ test.each([
   // A short poll, so the poll's healing of a dropped wake-up fits the test.
   // The writer relays `/feed` to its Sync child, as a self-hosted server does (POD-7769: no
   // process that writes serves saved data itself).
-  const cluster = await startCoreTestCluster(engine, { wakeUpPollMs: 250, syncChild: { 0: true } })
+  const cluster = await startCoreTestCluster(engine, {
+    selfHosted: true,
+    wakeUpPollMs: 250,
+    syncChild: { 0: true },
+  })
   try {
     const reader = cluster.size - 1
     const writerRoute = cluster.route(0)
@@ -52,6 +56,11 @@ test.each([
       (await cluster.client(reader).agentProfiles.list.query()).find(({ id }) => id === profile.id)
     expect(await readProfile()).toBeUndefined()
 
+    // `/feed` answers 503 until the writer's Sync child is ready (gateway/child-pipe.ts); a
+    // client app redials, this test waits.
+    const childDeadline = AbortSignal.timeout(20_000)
+    while (!(await cluster.syncChild(0)).component.ready)
+      await delay(20, undefined, { signal: childDeadline })
     const socket = new WebSocket(liveDial(writerRoute.feedSocketUrl), {
       headers: writerRoute.clientHeaders,
     })

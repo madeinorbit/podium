@@ -35,6 +35,7 @@ for (const engine of ['sqlite', 'pg'] as const) {
       expect(seen.counts).toEqual([1, 1])
       const answers = seen.answers as DockClaimAnswer[]
       const sessionId = answers[0]?.result.sessionId
+      if (sessionId === undefined) throw new Error('no dock claim was answered')
       expect(answers.map((answer) => answer.result.sessionId)).toEqual([sessionId, sessionId])
       expect(answers.map((answer) => answer.result.created).sort()).toEqual([false, true])
       expect(sessionId).toBeString()

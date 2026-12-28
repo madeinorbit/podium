@@ -14,6 +14,7 @@ import { hashPassword } from '../packages/runtime/src/auth-store'
 import { loadSupervisorState } from '../packages/runtime/src/machine-supervisor'
 import { applyLocalSetupDefault } from '../packages/runtime/src/setup'
 import { confirmSetupEnrollment } from '../packages/runtime/src/setup-enrollment'
+import { TEST_CONNECT_ENV } from '../test-hermetic-connect'
 
 const enabled = process.env.PODIUM_NATIVE_CLIENT_REGISTRATION === '1'
 const sha = (path: string) => createHash('sha256').update(readFileSync(path)).digest('hex')
@@ -233,7 +234,7 @@ const report = body => fetch('/probe', {method:'POST',body:JSON.stringify(body)}
       )
       for (const name of ['home', 'data', 'cache', 'config', 'runtime'])
         mkdirSync(join(root, name), { mode: 0o700 })
-      Object.assign(env, {
+      Object.assign(env, TEST_CONNECT_ENV, {
         HOME: join(root, 'home'),
         XDG_DATA_HOME: join(root, 'data'),
         XDG_CACHE_HOME: join(root, 'cache'),

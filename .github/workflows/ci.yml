@@ -490,7 +490,8 @@ jobs:
   # multi-instance). Together with unit-tests + typecheck above they are the
   # behavioral contract every rewrite phase must preserve — lane definitions live
   # in docs/agents/testing.md and the lane set in scripts/oracle.ts
-  # (`bun run oracle` runs all five locally; a drift guard keeps the two in sync).
+  # (`bun run oracle` runs all of these locally, and the Bun group, which CI does not run; a
+  # drift guard keeps the two in sync).
   #
   # This job is the BACKSTOP, not the gate: work lands here by local ff-merge under
   # the merge lock, so the gate is a green `bun run oracle` on the candidate sha

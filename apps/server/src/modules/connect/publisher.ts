@@ -12,6 +12,11 @@
  * a newer generation of this installation has published — a transfer target is
  * serving — so this process is the demoted source and its URL must not win.
  *
+ * `stop()` ends the run that is waiting on a read or a request, too: once that
+ * answers, the run sends, changes and arms nothing more. A read that throws (a
+ * busy database, an unreadable config) is a failure like any other: a warning
+ * and a retry.
+ *
  * Every `publicUrl` read goes through the injected reader, which resolves
  * env → config.json → default on each call, so a settings write is picked up
  * on the next tick with no hook into the settings path.
@@ -64,9 +69,13 @@ export class ConnectPublisher {
   #publishedUrl: string | undefined
   #publishedAt = 0
   #inFlight: Promise<void> | undefined
+  /** `#stops` as the run in flight began. */
+  #inFlightStops = 0
   /** A URL change arrived while a tick was running: run once more after it. */
   #rerun = false
   #republish = false
+  /** Raised by every {@link stop}: a run that began under an older value has ended. */
+  #stops = 0
   readonly #deps: PublisherDeps
   readonly #setTimer: (fn: () => void, ms: number) => unknown
   readonly #clearTimer: (handle: unknown) => void
@@ -87,10 +96,15 @@ export class ConnectPublisher {
   start(): void {
     if (this.#state === 'transferred') return
     this.#state = 'idle'
-    void this.#tick()
+    // The run a stop() ended may still wait for its answer. It is not joined: a new one
+    // follows it, so its late write cannot land after the new one's.
+    if (this.#inFlight && this.#inFlightStops !== this.#stops) this.#rerun = true
+    else void this.#tick()
   }
 
   stop(): void {
+    this.#stops++
+    this.#rerun = false
     this.#disarm()
     if (this.#state !== 'transferred') this.#state = 'stopped'
   }
@@ -165,6 +179,7 @@ export class ConnectPublisher {
 
   #tick(): Promise<void> {
     if (this.#inFlight) return this.#inFlight
+    this.#inFlightStops = this.#stops
     this.#inFlight = this.#run().finally(() => {
       this.#inFlight = undefined
       if (this.#rerun) {
@@ -176,13 +191,30 @@ export class ConnectPublisher {
     return this.#inFlight
   }
 
+  /** One run. Never rejects: nobody waits for a tick. */
   async #run(): Promise<void> {
+    const stops = this.#stops
+    const ended = () => this.#stops !== stops
+    try {
+      await this.#publishIfDue(ended)
+    } catch (error) {
+      if (ended() || this.#state === 'transferred') return
+      const message = error instanceof Error ? error.message : String(error)
+      this.#fail('connect: could not read what to publish, retrying', { kind: 'network', message })
+    }
+  }
+
+  /** `ended` is asked after every await: a stopped run goes no further. */
+  async #publishIfDue(ended: () => boolean): Promise<void> {
     if (this.#state === 'transferred' || this.#state === 'stopped') return
-    if (!(await this.#deps.enabled())) {
+    const enabled = await this.#deps.enabled()
+    if (ended()) return
+    if (!enabled) {
       // Off: clear what we published (once), then keep ticking so turning it
       // back on needs no restart either.
       if (this.#registered && this.#publishedUrl !== undefined) {
         const result = await this.#deps.client.clear()
+        if (ended()) return
         if (result.ok) {
           this.#publishedUrl = undefined
           this.#deps.log.info('connect: disabled, record cleared')
@@ -204,6 +236,7 @@ export class ConnectPublisher {
     if (!this.#registered) {
       this.#state = 'registering'
       const result = await this.#deps.client.register()
+      if (ended()) return
       if (!result.ok) return this.#fail('connect: registration failed, retrying', result.failure)
       this.#registered = true
     }
@@ -220,6 +253,7 @@ export class ConnectPublisher {
         endpoints: [{ url, priority: PUBLIC_URL_PRIORITY }],
       }
       const result = await this.#deps.client.publish(record)
+      if (ended()) return
       if (!result.ok) {
         if (result.failure.kind === 'http' && result.failure.code === 'GENERATION_BEHIND') {
           this.#state = 'transferred'
@@ -248,11 +282,20 @@ export class ConnectPublisher {
     this.#state = 'backoff'
     // While Connect still holds an OLD address, joined machines that lost this server
     // can only find it once a retry lands, so never wait longer than the normal tick.
-    const pending = this.#deps.publicUrl() !== this.#publishedUrl
+    const pending = this.#addressPending()
     const ceiling = pending ? TICK_MS : BACKOFF_MAX_MS
     const delay = Math.min(this.#backoffMs, ceiling)
     this.#deps.log.warn(message, { ...this.#fields(failure), retryInMs: delay })
     this.#arm(delay)
     this.#backoffMs = Math.min(this.#backoffMs * 2, BACKOFF_MAX_MS)
+  }
+
+  /** Whether Connect lacks the current address; an address that cannot be read counts as one. */
+  #addressPending(): boolean {
+    try {
+      return this.#deps.publicUrl() !== this.#publishedUrl
+    } catch {
+      return true
+    }
   }
 }
