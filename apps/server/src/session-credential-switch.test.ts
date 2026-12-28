@@ -778,6 +778,27 @@ describe('acceptance 7: a resume that cannot happen becomes a handoff', () => {
     expect(JSON.stringify(await switchEvents(f))).toContain(`from ${a} to ${b} (handoff`)
   })
 
+  it('a conversation that is gone takes the switch back: the old process runs on, nothing hands off (POD-9290)', async () => {
+    const f = await fixture()
+    const a = await f.key('anthropic.api-key', 'A')
+    const b = await f.key('anthropic.api-key', 'B')
+    const sessionId = await f.running('claude-code', a)
+    f.restarts.gone = () => 'The file of this chat is gone.'
+    const started = f.frames('spawn').length
+
+    await f.caller().sessions.switchCredential({ sessionId, credentialId: b, whenBusy: 'wait' })
+    await until(
+      async () => JSON.stringify(await switchEvents(f)).includes('(taken back)'),
+      'the switch to be taken back',
+    )
+    expect(await f.row(sessionId)).toMatchObject({ credentialId: a, status: 'live' })
+    expect((await f.row(sessionId))?.pendingConversationMoveJson).toBeUndefined()
+    expect(f.restarts.stops).toEqual([])
+    expect(f.frames('spawn')).toHaveLength(started)
+    const run = await f.store.machineCommands.get(restartsSent(f, sessionId).at(-1)!.id)
+    expect(run?.reason).toBe('The file of this chat is gone.')
+  })
+
   it('8: the new process does not come up: hand-off, with the daemon’s reason in the summary', async () => {
     const f = await fixture()
     const a = await f.key('anthropic.api-key', 'A')

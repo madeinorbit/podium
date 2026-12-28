@@ -34,6 +34,11 @@
  * switched session's conversation (a plan that names `fromAccount`, POD-8118) must be placed: a
  * failure ends the command. Every result from the stop on says `oldStopped: true`.
  *
+ * A CONVERSATION THAT IS GONE (POD-9290): Claude Code deletes a transcript some weeks after its
+ * last write. A start or restart that would resume it ends `failed` at `conversation` before
+ * anything is done, with the harness's words for a person. A restart then leaves the old process
+ * running (`oldStopped: false`): it may be all that still knows the conversation.
+ *
  * A cancel before the process start ends the command `cancelled`; after it, the start's outcome
  * is reported (the newer wish acts on the session the start leaves). A restart honours a cancel
  * only before its stop: once the old process is gone the new one is started, and the newer wish
@@ -60,7 +65,11 @@ import {
   type SessionStartMaterialMessage,
 } from '@podium/protocol/daemon'
 import type { HeldOutcome } from '../held-sessions'
-import type { ConversationPrepared, ConversationRequest } from '../homes/conversation'
+import type {
+  ConversationPrepared,
+  ConversationRequest,
+  ConversationSession,
+} from '../homes/conversation'
 import type {
   CommandCheckOutcome,
   CommandKindDefinition,
@@ -91,6 +100,11 @@ export interface SessionRunCommandDeps {
   placeConversation(
     request: ConversationRequest & { sessionId: SessionId },
   ): Promise<ConversationPrepared>
+  /**
+   * Why the session's conversation cannot be continued, in a person's words, when its file is in
+   * no home on this machine; undefined when it can, or when the harness is left to say so.
+   */
+  conversationGone(session: ConversationSession): Promise<string | undefined>
   /** The server call for the start material; answered after a reconnect if the link drops. */
   startMaterial(
     request: { commandId: string; sessionId: SessionId; cwd: string },
@@ -323,13 +337,32 @@ export async function runSessionRun(
   if (!setup) return failedAt('start', 'the run command carries no setup')
   const restart = body.wish.replace === true && !setup.attachOnly
   const result: Result = {}
+  if (!restart) {
+    const held = deps.holding(sessionId)
+    if (held) return await alreadyHeld(deps, sessionId, held)
+  }
+  const { agentKind, resume } = setup.spawn
+  if (resume && !setup.attachOnly) {
+    // A look that failed proves nothing: the start goes on, and the harness says what it finds.
+    const gone = await deps
+      .conversationGone({ sessionId, agentKind, cwd: setup.spawn.cwd, resume })
+      .catch((err: unknown) => {
+        log.warn('could not look for the conversation of a start', { sessionId, err })
+        return undefined
+      })
+    if (gone !== undefined) {
+      log.warn('not starting a session: its conversation is gone', { sessionId, restart })
+      if (!restart) return failedAt('conversation', gone)
+      // What the server makes of it depends on whether a process is left to protect.
+      const runs =
+        deps.holding(sessionId) !== undefined || (await deps.alive(sessionId).catch(() => true))
+      return failedAt('conversation', gone, { oldStopped: !runs })
+    }
+  }
   if (restart) {
     const refused = await stopOld(deps, sessionId, setup.spawn.durableLabel, context)
     if (refused) return refused
     result.oldStopped = true
-  } else {
-    const held = deps.holding(sessionId)
-    if (held) return await alreadyHeld(deps, sessionId, held)
   }
   if (setup.attachOnly) {
     return failedAt('start', 'this machine does not run the session')

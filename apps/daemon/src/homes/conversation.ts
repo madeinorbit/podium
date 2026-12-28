@@ -49,6 +49,7 @@ import {
   withHomeScope,
 } from '@podium/harness'
 import { createLogger } from '@podium/logger'
+import type { AgentKind, ResumeRef, SessionId } from '@podium/model'
 import {
   type ConversationPlacement,
   type ConversationPlan,
@@ -59,6 +60,7 @@ import {
 } from '@podium/protocol'
 import type { MachineHomeFacts } from '../control/access'
 import type { DaemonContext } from '../control/context'
+import { conversationResumable, type TranscriptAccountContext } from '../control/transcripts'
 import { managementHomeFacts, resolveManagementAccount } from '../harness-management'
 import { ownLoginInPodiumHome } from './own-login'
 import { type HarnessHome, isPodiumHome } from './registry'
@@ -298,4 +300,59 @@ export async function placeConversationHere(
     })
   }
   return result
+}
+
+/** A session whose conversation is looked for: its harness, folder and native id. */
+export interface ConversationSession {
+  readonly sessionId: SessionId
+  readonly agentKind: AgentKind
+  readonly cwd: string
+  readonly resume: ResumeRef
+}
+
+/**
+ * Whether a resume finds the session's conversation on this machine, in ANY home of its harness
+ * (POD-9290): a start places it from whichever home holds it. True for a harness that keeps no
+ * such file, and where this machine cannot tell.
+ *
+ * IT ASKS WHETHER THERE IS A FILE, NOT WHETHER THE FILE IS WHOLE. A session that goes on after
+ * Claude Code deleted its transcript might write a new one that holds only the newest messages: it
+ * would pass here, and a resume would forget the rest. None of 684 files on a machine in long use
+ * was like that (28 December 2026), so nothing checks for it. Such a file would show it: its first
+ * message names a predecessor (`parentUuid`) that is not in the file.
+ */
+export async function conversationOnDisk(
+  ctx: TranscriptAccountContext,
+  session: ConversationSession,
+): Promise<boolean> {
+  const manifest = manifestFor(session.agentKind)
+  const file = manifest ? declaredValue(manifest.conversationFile) : undefined
+  // Grok and Cursor name no file to move between homes; their transcript lookup says it.
+  if (!file) return await conversationResumable(ctx, session)
+  if (file.outsideHomes) return true
+  const account = await resolveManagementAccount(ctx, { wait: false })
+  if (!account) return true
+  const roots = rootsFor(session.agentKind, {
+    account: { home: account.home, env: account.machineEnv },
+    ...(ctx.homes ? { homes: ctx.homes } : {}),
+  })
+  for (const { stateDir } of roots) {
+    const { cwd, resume } = session
+    if (await file.locateInHome({ stateDir, cwd, resumeValue: resume.value })) return true
+  }
+  return false
+}
+
+/**
+ * Why this session's harness cannot go on with its conversation, in a person's words, or
+ * undefined when it can. Asked before anything ends the process that still knows it.
+ */
+export async function conversationGone(
+  ctx: TranscriptAccountContext,
+  session: ConversationSession,
+): Promise<string | undefined> {
+  const manifest = manifestFor(session.agentKind)
+  const whenGone = manifest ? declaredValue(manifest.conversationFile)?.whenGone : undefined
+  if (whenGone === undefined) return undefined
+  return (await conversationOnDisk(ctx, session)) ? undefined : whenGone
 }

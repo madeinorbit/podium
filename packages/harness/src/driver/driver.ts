@@ -146,6 +146,13 @@ export interface AgentSessionHandle {
   readOn?(start: ReadOnStart): Promise<ReadOnOutcome>
   /** Poll-free projection. `since` is EVENT-time, never observe-time. */
   state(): Promise<AgentRuntimeState>
+  /**
+   * WORK THAT GOES ON AFTER A TURN ENDED (POD-9322): a background command or subagent, or a run
+   * the program started itself, which {@link state} calls idle. Automatic parking asks before it
+   * ends the process. `undefined` when the driver could not find out; absent on a driver that
+   * cannot tell.
+   */
+  workBeyondTurn?(): Promise<boolean | undefined>
 
   // ---- Transcript (CORE) ----
   readonly transcript: {

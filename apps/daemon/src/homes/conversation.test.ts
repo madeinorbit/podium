@@ -18,9 +18,10 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { type AgentKind, asSessionId } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { prepareConversation } from './conversation'
+import { conversationGone, conversationOnDisk, prepareConversation } from './conversation'
 import { HomeRegistry } from './registry'
 
 const CRED_A = 'cred_0b6f6f5e-2d43-4f7a-9d55-6a1f7c3e0e11'
@@ -267,5 +268,31 @@ describe('prepareConversation', () => {
         account: CRED_B,
       }),
     ).toMatchObject({ ok: false })
+  })
+})
+
+describe('whether a session can be taken up again (POD-9290)', () => {
+  const session = (agentKind: AgentKind, kind: string, value: string) => ({
+    sessionId: asSessionId('to-resume'),
+    agentKind,
+    cwd: '/moved/here',
+    resume: { kind, value },
+  })
+  const claude = session('claude-code', 'claude-session', CLAUDE_ID)
+  const ctx = () => ({ homeDir: account.home, homes })
+
+  it('looks in every home of the harness, not only the person’s own folder', async () => {
+    expect(await conversationOnDisk(ctx(), claude)).toBe(false)
+    expect(await conversationGone(ctx(), claude)).toMatch(/^Claude has no saved file for this chat/)
+    const { home } = await homes.ensure(CRED_A, 'claude-code')
+    write(join(home.dir, 'projects', '-created-there', `${CLAUDE_ID}.jsonl`), '{}\n')
+    expect(await conversationOnDisk(ctx(), claude)).toBe(true)
+    expect(await conversationGone(ctx(), claude)).toBeUndefined()
+  })
+
+  it('leaves the word to a harness whose refusal was never seen', async () => {
+    const codex = session('codex', 'codex-thread', THREAD)
+    expect(await conversationOnDisk(ctx(), codex)).toBe(false)
+    expect(await conversationGone(ctx(), codex)).toBeUndefined()
   })
 })

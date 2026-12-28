@@ -642,9 +642,9 @@ const COMMIT_SITE_ROSTER: ReadonlyMap<string, RosterEntry> = new Map([
   [
     'apps/server/src/modules/sessions/switch-credential.ts',
     {
-      sites: 1,
+      sites: 2,
       disposition:
-        'Credential switch commits the session credential plan, switch event and restart or interrupt command rows together; no post-commit projection install.',
+        'Credential switch commits the session credential plan, switch event and restart or interrupt command rows together; taking a switch back commits the earlier credential, the cleared plan and its switch event together. No post-commit projection install.',
     },
   ],
   [

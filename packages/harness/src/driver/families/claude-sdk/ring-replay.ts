@@ -168,3 +168,48 @@ export function turnInPast(lines: readonly string[], opener: string): TurnInPast
     unanswered: [...waiting.values()].map((asked) => asked.text),
   }
 }
+
+/**
+ * Whether the CLI is at work although no turn of ours is open (POD-9322).
+ *
+ * A `result` ends the turn, not the work: a command or subagent started in the background runs
+ * on, and when one ends the CLI opens a turn of its own to tell the model (measured on 2.1.358).
+ * `background_tasks_changed` always carries the whole list, so the last one is what runs now. A
+ * run of the CLI's own begins with an `init` or a message and ends with a `result`; a message
+ * that names a parent tool call is a subagent's, whose task is on that list.
+ *
+ * `output` starts wherever the ring does. A task announced before that and still running is not
+ * seen, as a terminal session's background command is not.
+ */
+export function worksBeyondTurn(output: Buffer): boolean {
+  let tasks = 0
+  let running = false
+  for (const text of output.toString('utf8').split('\n')) {
+    if (!/"(background_tasks_changed|init|assistant|stream_event|result)"/.test(text)) continue
+    let line: {
+      type?: unknown
+      subtype?: unknown
+      tasks?: unknown
+      parent_tool_use_id?: unknown
+    }
+    try {
+      line = JSON.parse(text)
+    } catch {
+      continue // the ring began in the middle of this line, or it is not the CLI's
+    }
+    if (line.type === 'system' && line.subtype === 'background_tasks_changed') {
+      tasks = Array.isArray(line.tasks) ? line.tasks.length : 0
+    } else if (line.parent_tool_use_id) {
+      // A subagent's own message.
+    } else if (line.type === 'result') {
+      running = false
+    } else if (
+      line.type === 'assistant' ||
+      line.type === 'stream_event' ||
+      (line.type === 'system' && line.subtype === 'init')
+    ) {
+      running = true
+    }
+  }
+  return running || tasks > 0
+}

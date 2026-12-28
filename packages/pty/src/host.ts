@@ -854,6 +854,48 @@ async function hostProgramState(path: string): Promise<'running' | 'exited' | 'u
 }
 
 /**
+ * What the program under `label` wrote, as far back as the host's ring reaches, read beside
+ * whoever drives it: a reader connection, so the writer lease stays where it is. `undefined` when
+ * no host answers, or it did not hand the whole ring over within `timeoutMs`.
+ */
+export async function readHostOutput(
+  label: string,
+  env: NodeJS.ProcessEnv = process.env,
+  timeoutMs = 5000,
+): Promise<Buffer | undefined> {
+  const path = await liveHostSocket(label, env)
+  if (!path) return undefined
+  const c = connectHost(path, { mode: 'reader', fromSeq: 0n })
+  const chunks: Buffer[] = []
+  let end = 0n
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await new Promise<Buffer | undefined>((resolve, reject) => {
+      let until: bigint | undefined
+      const check = (): void => {
+        if (until !== undefined && end >= until) resolve(Buffer.concat(chunks))
+      }
+      timer = setTimeout(() => resolve(undefined), timeoutMs)
+      c.onData((seq, data) => {
+        chunks.push(Buffer.from(data))
+        end = seq + BigInt(data.length)
+        check()
+      })
+      c.onClose(() => resolve(undefined))
+      c.welcome.then((welcome) => {
+        until = welcome.seqHigh
+        check()
+      }, reject)
+    })
+  } catch {
+    return undefined
+  } finally {
+    clearTimeout(timer)
+    c.destroy()
+  }
+}
+
+/**
  * How long a spawn waits for a lingering host it told to end to give up the
  * label: the host's kill linger (1 s) plus its grace for a client that is not
  * reading (2 s), with margin.

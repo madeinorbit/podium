@@ -227,6 +227,25 @@ function inReadHome(
   }
 }
 
+/**
+ * Whether the harness could take this conversation up again after its process ended: the file its
+ * resume reads is on this machine. True for a harness that keeps no such file (a database, a
+ * store of its own), whose conversations this cannot judge.
+ *
+ * Claude Code deletes a transcript 30 days after its last write while the session goes on: from
+ * then on its process alone knows the conversation (POD-9290).
+ */
+export async function conversationResumable(
+  ctx: TranscriptAccountContext,
+  session: TranscriptReadAddress & { resume: { kind: string; value: string } },
+): Promise<boolean> {
+  const resolved = await grammarForRead(ctx, session)
+  if (!resolved) return true
+  const chainPaths = declaredValue(resolved.grammar.chainPaths)
+  if (!chainPaths) return true
+  return (await chainPaths(resolved.input)).length > 0
+}
+
 /** What a transcript-mirror read answers. */
 export interface TranscriptMirrorChunk {
   data: string

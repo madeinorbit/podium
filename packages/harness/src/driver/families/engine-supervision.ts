@@ -163,6 +163,9 @@ export interface EngineProcessOwner {
   }): Promise<EngineHold>
   /** A live host owns the label AND its program is still running. */
   engineAlive(label: string): Promise<boolean>
+  /** What the engine wrote, as far back as its host keeps it, read beside whoever drives it: no
+   *  attachment is taken. `undefined` when it cannot be read. */
+  readEngineOutput?(label: string): Promise<Buffer | undefined>
   /** Detach-or-terminate the engine's process (spec §4.8 step 6). With a
    *  `sessionId`, the session layer also removes the listener it minted. */
   destroyEngine(label: string, sessionId?: SessionId): Promise<void>

@@ -102,6 +102,8 @@ interface Fake {
   endConfirmed: boolean
   /** The transitions the session's binding recorded (a start records its own). */
   transitions: Set<string>
+  /** What is said of the session's conversation; undefined: its file is here (POD-9290). */
+  gone?: string
   /** The folders that exist on the machine; absent: every folder does. */
   existing?: Set<string>
 }
@@ -148,6 +150,7 @@ function fake(): Fake {
       )
       return { ok: true, placed: 'copied', droppedReasoning: false }
     },
+    conversationGone: async () => f.gone,
     inTurn: () => f.turn,
     alive: async () => f.alive,
     release: (id) => {
@@ -377,6 +380,30 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.starts).toHaveLength(1)
   })
 
+  it('a wake whose conversation is gone ends with the harness’s words, before anything is done (POD-9290)', async () => {
+    const f = fake()
+    f.gone = 'The file of this chat is gone.'
+    expect(await runSessionRun(f.deps, body({ workFolder: PLAN }), context())).toEqual({
+      state: 'failed',
+      reason: 'The file of this chat is gone.',
+      result: { step: 'conversation' },
+    })
+    expect(f.calls).toEqual([])
+    expect(f.starts).toEqual([])
+    // One that runs here is reported as such: it needs no file.
+    f.held.set(SID, { state: 'running', cwd: '/old' })
+    expect(await runSessionRun(f.deps, body(), context())).toMatchObject({ state: 'succeeded' })
+  })
+
+  it('a look for the conversation that fails does not stop the start', async () => {
+    const f = fake()
+    f.deps.conversationGone = async () => {
+      throw new Error('EMFILE')
+    }
+    expect(await runSessionRun(f.deps, body(), context())).toMatchObject({ state: 'succeeded' })
+    expect(f.starts).toHaveLength(1)
+  })
+
   it('an attach-only run for a session this daemon does not hold fails, starting nothing', async () => {
     const f = fake()
     expect(await runSessionRun(f.deps, body({ attachOnly: true }), context())).toMatchObject({
@@ -524,6 +551,28 @@ describe('a restart (POD-7759), on the daemon', () => {
     })
     expect(f.calls).toEqual([])
     expect(f.held.get(SID)).toEqual({ state: 'running', cwd: '/old' })
+  })
+
+  it('leaves the old process running when its conversation is gone, a switch too (POD-9290)', async () => {
+    for (const setup of [{}, { conversation: SWITCH_CONVERSATION }]) {
+      const f = fake()
+      oldProcess(f)
+      f.gone = 'The file of this chat is gone.'
+      expect(await runSessionRun(f.deps, restartBody(setup), context())).toEqual({
+        state: 'failed',
+        reason: 'The file of this chat is gone.',
+        result: { oldStopped: false, step: 'conversation' },
+      })
+      expect(f.calls).toEqual([])
+      expect(f.held.get(SID)).toEqual({ state: 'running', cwd: '/old' })
+    }
+    // With no process left there is nothing to protect, and the server is told so.
+    const ended = fake()
+    ended.gone = 'The file of this chat is gone.'
+    expect(await runSessionRun(ended.deps, restartBody(), context())).toMatchObject({
+      state: 'failed',
+      result: { oldStopped: true, step: 'conversation' },
+    })
   })
 
   it('7: a switch’s conversation that cannot be placed ends it failed after the stop, starting nothing', async () => {

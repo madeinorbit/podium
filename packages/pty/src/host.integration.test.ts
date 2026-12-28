@@ -32,6 +32,7 @@ import {
   hostSocketPath,
   killHostSession,
   listLiveHostLabels,
+  readHostOutput,
   spawnHostAgent,
   WriterLeaseRefusedError,
 } from './host.js'
@@ -601,6 +602,26 @@ describe.skipIf(!hostAvailable)('podium-host: SPEC-6 acceptance', () => {
     await expect(c.resize(10, 10)).rejects.toMatchObject({ code: HostErr.NO_PTY })
     await expect(c.size()).rejects.toMatchObject({ code: HostErr.NO_PTY })
     c.destroy()
+  }, 30_000)
+
+  it('8b. the output is read beside its writer, whose lease and stream stay as they were (POD-9322)', async () => {
+    const l = label('beside')
+    const sock = hostSocketPath(l)
+    expect(rawCreate(['--socket', sock, '--no-pty', '--', 'cat']).status).toBe(0)
+    const c = connectHost(sock, { mode: 'writer', fromSeq: 0n })
+    let out = ''
+    c.onData((_s, d) => {
+      out += d.toString()
+    })
+    expect((await c.welcome).lease).toBe(true)
+    expect((await readHostOutput(l))?.toString()).toBe('')
+    await c.write(Buffer.from('first\n'))
+    await waitFor(() => out === 'first\n', 'the first line')
+    expect((await readHostOutput(l))?.toString()).toBe('first\n')
+    await c.write(Buffer.from('second\n'))
+    await waitFor(() => out === 'first\nsecond\n', 'the writer to go on')
+    c.destroy()
+    expect(await readHostOutput(label('nobody'))).toBeUndefined()
   }, 30_000)
 
   it('9. a stale socket file is replaced by create; a live one makes create exit 3', async () => {
