@@ -50,7 +50,7 @@ import {
   durableProcessFor,
   WriterLeaseRefusedError,
 } from '@podium/process/durable'
-import type { AgentPicture } from '@podium/process/screen'
+import type { AgentPicture, TerminalScreen } from '@podium/process/screen'
 import { type ControlMessage, handoffTransitionId } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { measureTask } from '@podium/runtime/task-attribution'
@@ -92,6 +92,7 @@ import {
   sessionHarnessContextFor,
 } from '../session-harness-context.js'
 import type { ReattachControl, SpawnControl } from '../session-observers'
+import { lastWords } from '../held-sessions/start-failure'
 import {
   launchFoldersFor,
   launchPosturePart,
@@ -572,6 +573,22 @@ export function onSessionSize(
 }
 
 /**
+ * What the program left on its screen, and the end of that screen. Nothing when it ended inside
+ * its full-screen view: what is drawn there is its interface, not a reason.
+ */
+async function finalWords(screen: TerminalScreen): Promise<string | undefined> {
+  try {
+    await screen.flush()
+    if (screen.mode === 'alternate') return undefined
+    return lastWords(screen.lines(), screen.modelSize?.cols ?? Number.POSITIVE_INFINITY)
+  } catch {
+    return undefined
+  } finally {
+    screen.dispose()
+  }
+}
+
+/**
  * Attach a freshly spawned or reattached PTY to the daemon's plumbing. It
  * applies nothing and records nothing: the Terminal it builds states the
  * host's size through {@link onSessionSize} (once now, then on every RESIZED),
@@ -629,6 +646,9 @@ export function wireBridge(
         // slot only if it is still this one: a Terminal that lost the slot
         // must not clear its successor (the epoch on the session says the same).
         owned.dropTerminal(terminal)
+        // A start that failed within seconds: its reason is on the last screen (POD-9360).
+        const failedStart = ctx.heldSessions?.failsItsStart(sessionId, code) === true
+        const lastScreen = failedStart ? owned.takeScreen() : undefined
         forgetSessionScreen(ctx, sessionId)
         // The end of the terminal ends a running command, and busy with it (POD-7679).
         ctx.activity?.terminalEnded(sessionId)
@@ -646,6 +666,7 @@ export function wireBridge(
         // Only a vanished master is a real exit.
         const label = durableLabel
         void (async () => {
+          const words = lastScreen && (await finalWords(lastScreen))
           if (await durableProcessFor(ctx)?.has(label)) return
           // The agent has truly exited (master is gone). Uploads are one-shot prompt
           // inputs that were already consumed before the agent finished processing
@@ -655,6 +676,7 @@ export function wireBridge(
           // on a missing dir). The hourly TTL sweep remains a backstop for edge cases.
           removeSessionUploads(sessionId, ctx.portableStateFence)
           removeSessionInstructions(ctx, sessionId)
+          if (failedStart) ctx.heldSessions?.startFailed(sessionId, code, words)
           ctx.send({ type: 'agentExit', sessionId, code })
         })()
       },

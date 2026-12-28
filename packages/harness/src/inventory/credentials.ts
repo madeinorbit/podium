@@ -234,6 +234,12 @@ export interface CredentialHandlerPorts {
   ownLoginDir?(harness: string): Promise<string | undefined>
   /** The folder of a home Podium made (a login the person added), for a sandbox's copy. */
   homeLoginDir?(homeId: string): string | undefined
+  /**
+   * Let the installed harness renew its own login, where one of its read-only commands does that:
+   * the machine's own login, or the one in the home `homeId`. Settles when the command ended; a
+   * harness without such a command does nothing (POD-9360).
+   */
+  renewLogin?(harness: string, homeId?: string): Promise<void>
 }
 
 /**

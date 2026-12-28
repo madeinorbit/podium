@@ -26,7 +26,7 @@ import type { DaemonMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { OutputScheduler } from '../output-scheduler'
 import { testSessions } from '../session/testing.js'
-import { sessionScreenFor } from '../session-screens'
+import { sessionScreenFor, trackSessionSize } from '../session-screens'
 import { memoryMarkers, SessionAccessStore } from './access'
 import type { DaemonContext } from './context'
 import { relayClientFrame, sendBind, sessionHandlers, wireBridge } from './session'
@@ -198,6 +198,43 @@ describe('the item path', () => {
     host.picture('reset', '\x1bc\x1b[HPICTURE')
     expect(await screenText(w.ctx)).toContain('from the start')
     expect(await screenText(w.ctx)).not.toContain('PICTURE')
+  })
+})
+
+describe('a program that ends right after its start (POD-9360)', () => {
+  const run = async (output: string) => {
+    const w = world({ accepted: true })
+    const failed: (string | undefined)[] = []
+    Object.assign(w.ctx, {
+      heldSessions: {
+        failsItsStart: () => true,
+        startFailed: (_id: unknown, _code: number, words: string | undefined) => {
+          expect(w.order).not.toContain('agentExit')
+          failed.push(words)
+        },
+      },
+    })
+    const host = hostAttachment({ screen: true, atTail: false })
+    wireBridge(w.ctx, SESSION, host.attachment, 'codex', 'label')
+    trackSessionSize(w.ctx, SESSION, 80, 24)
+    host.data(output)
+    host.exit(1)
+    await vi.waitFor(() => expect(w.order).toContain('agentExit'))
+    expect(sessionScreenFor(w.ctx, SESSION)).toBeUndefined()
+    return failed
+  }
+
+  it('its last error is read off the screen, whole, before the exit goes out', async () => {
+    // As Codex 0.180.0 ends: out of its full-screen view, one line longer than the terminal.
+    const reason =
+      'Error: account/read failed: account/read failed: workspace routing discovery unauthorized (401) (code -32603)'
+    expect(
+      await run(`WARNING: a setting\r\n\x1b[?1049h\x1b[HAsk anything\x1b[?1049l${reason}\r\n`),
+    ).toEqual([reason])
+  })
+
+  it('what its full-screen view shows is not taken for a reason', async () => {
+    expect(await run('\x1b[?1049h\x1b[HAsk anything')).toEqual([undefined])
   })
 })
 

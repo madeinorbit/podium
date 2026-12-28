@@ -85,6 +85,7 @@ function daemon(
     labels?: string[]
     bindings?: string[]
     alive?: (id: SessionId) => boolean
+    now?: () => number
     recover?: (d: Daemon, msg: ReattachControl) => Promise<void>
     reports?: (reports: ReportStore) => ReportStore
     /** A park the previous daemon began, finished at start (POD-7681). */
@@ -144,6 +145,7 @@ function daemon(
       await recover(d, msg)
     },
     send,
+    ...(opts.now ? { now: opts.now } : {}),
     // As `picturesActive`: only a connected server can have accepted pictures.
     picturesActive: (id) => linked.up && d.screens.has(id),
     ...(opts.finishParked
@@ -404,6 +406,38 @@ describe('a kill of the daemon around a start and around an exit', () => {
     await d.held.recoverAll()
     expect(d.store.read(SHELL)).toBeUndefined()
     expect(endReports(d).map((report) => report.sessionId)).toEqual([SHELL])
+  })
+
+  it('an agent’s own error within seconds of its start is a failed start with its words', () => {
+    let now = 1_000_000
+    const d = daemon(tempDir(), { now: () => now })
+    const start = (id: SessionId, extra = {}) => {
+      d.held.holdSpawn(spawn(id, extra))
+      emit(d, bindFrame(id))
+    }
+    start(AGENT)
+    start(SHELL, { agentKind: 'shell' })
+    start(ENGINE, { agentKind: 'codex' })
+    now += 6_000
+    expect(d.held.failsItsStart(AGENT, 1)).toBe(true)
+    // A clean end, a signal, and a shell the person looks at are ends like any other.
+    expect(d.held.failsItsStart(AGENT, 0)).toBe(false)
+    expect(d.held.failsItsStart(AGENT, 143)).toBe(false)
+    expect(d.held.failsItsStart(SHELL, 1)).toBe(false)
+    d.held.startFailed(AGENT, 1, 'Error: 401')
+    emit(d, { type: 'agentExit', sessionId: AGENT, code: 1 })
+    d.held.startFailed(ENGINE, 2, undefined)
+    emit(d, { type: 'agentExit', sessionId: ENGINE, code: 2 })
+    now += 60_000
+    d.held.holdReattach({ ...spawn(AGENT), type: 'reattach', createdAtMs: 1_000_000 } as never)
+    expect(d.held.failsItsStart(AGENT, 1)).toBe(false)
+    expect(endReports(d).map((report) => report.end)).toEqual([
+      { kind: 'start-failed', message: 'Error: 401' },
+      {
+        kind: 'start-failed',
+        message: 'it ended with code 2 right after its start and said nothing',
+      },
+    ])
   })
 
   it('an exit that committed is reported exactly once, however often its frame comes', () => {

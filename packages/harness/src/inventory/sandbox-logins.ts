@@ -33,7 +33,7 @@ export const SANDBOX_TOKEN_MIN_LEFT_MS = 10 * 60_000
 export type SandboxLoginUnavailable =
   /** No login here, or one of another account. */
   | 'no-login'
-  /** The access token has ended (or almost): the harness renews it when it is next used here. */
+  /** The access token has ended (or almost), and the harness did not renew it when asked to. */
   | 'expired'
   /** The login holds nothing a sandbox may have (only logins that renew themselves). */
   | 'nothing-to-copy'
@@ -79,6 +79,25 @@ export async function handleSandboxLoginExport(
   ) {
     return { unavailable: 'no-login' }
   }
+  const answer = await copyOf(found, copy, input.kind, home, options, now)
+  if (!('unavailable' in answer) || answer.unavailable !== 'expired' || !ports.renewLogin) {
+    return answer
+  }
+  // The person's own harness renews its login, in its own file (POD-9360); Podium never does.
+  // Whatever comes of that, the file is read again and says it.
+  await ports.renewLogin(found.harness, input.homeId).catch(() => {})
+  return await copyOf(found, copy, input.kind, home, options, now)
+}
+
+/** The login as the file holds it now, as a sandbox may have it. */
+async function copyOf(
+  found: NonNullable<ReturnType<typeof layoutFor>>,
+  copy: NonNullable<ReturnType<typeof harnessSandboxCopy>>,
+  kind: PortableCredentialKind,
+  home: string,
+  options: PortableCredentialOptions,
+  now: number,
+): Promise<{ bundle: SandboxLoginBundle } | { unavailable: SandboxLoginUnavailable }> {
   const read = await credentialStore(found.section, found.file, home, options).read()
   if (read.state === 'absent') return { unavailable: 'no-login' }
   if (read.state === 'unavailable') throw new Error(`credential store unavailable: ${read.reason}`)
@@ -97,7 +116,7 @@ export async function handleSandboxLoginExport(
     const account = await accountOf(copy.account, home, options)
     return {
       bundle: {
-        kind: input.kind,
+        kind,
         contentBase64: Buffer.from(projected.contents, 'utf8').toString('base64'),
         ...(account ? { accountBase64: account } : {}),
         ...(projected.expiresAt !== undefined ? { expiresAt: projected.expiresAt } : {}),

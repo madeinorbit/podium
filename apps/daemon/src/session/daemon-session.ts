@@ -375,6 +375,13 @@ export class DaemonSession {
     return live
   }
 
+  /** Give the screen to a caller that reads and disposes it after the terminal is gone. */
+  takeScreen(): TerminalScreen | undefined {
+    const screen = this.screenState
+    this.screenState = undefined
+    return screen
+  }
+
   /**
    * The terminal went away with the program (bridge-exit path): the screen
    * died with it. A restart rebuilds approximately. Parked sessions keep

@@ -50,7 +50,8 @@ const codex = (end = END) =>
   JSON.stringify({
     auth_mode: 'chatgpt',
     tokens: {
-      id_token: jwt({ email: 'person@example.com' }),
+      // Ended long ago, as on a real machine: Codex renews only when the access token needs it.
+      id_token: jwt({ email: 'person@example.com', exp: Math.floor(NOW / 1000) - 8 * 86_400 }),
       access_token: jwt({ exp: Math.floor(end / 1000), marker: 'FAKE-codex-access' }),
       refresh_token: REFRESH,
       account_id: 'acct-1',
@@ -224,7 +225,31 @@ describe('what the sandbox holds', () => {
     expect(copy).toMatchObject({
       auth_mode: 'chatgptAuthTokens',
       tokens: { refresh_token: '', account_id: 'acct-1' },
+      // Without it Codex sends no login at all, and still calls itself signed in (POD-9360).
+      last_refresh: '2026-12-01T00:00:00.000Z',
     })
+  })
+
+  it('a Codex login whose file names no last refresh still gets one', async () => {
+    const { last_refresh: _, ...file } = JSON.parse(codex())
+    file.tokens.access_token = jwt({ exp: Math.floor(END / 1000), iat: 1_798_000_000 })
+    await put('person', '.codex/auth.json', JSON.stringify(file))
+    expect(JSON.parse(everythingIn(await exported('codex'))).last_refresh).toBe(
+      new Date(1_798_000_000_000).toISOString(),
+    )
+  })
+
+  it('a copy Codex would not send is no login, and the next copy replaces it', async () => {
+    await signIn('codex')
+    const bundle = await exported('codex')
+    const { last_refresh: _, ...before } = JSON.parse(everythingIn(bundle))
+    await put('sandbox', '.codex/auth.json', JSON.stringify(before))
+    const login = () => AGENT_MANIFESTS.codex.inventory.detectLogin(join(root, 'sandbox'), {}).state
+    expect(login()).toBe('out')
+    expect(await handleSandboxLoginInstall(ports('sandbox'), { bundle })).toEqual({
+      installed: true,
+    })
+    expect(login()).toBe('in')
   })
 
   it('keys join what was signed in to in the sandbox', async () => {
@@ -236,6 +261,34 @@ describe('what the sandbox holds', () => {
       ...own,
       zen: { type: 'api', key: 'FAKE-opencode-key' },
     })
+  })
+})
+
+describe('a token about to end', () => {
+  it('is renewed by the person’s own harness first, and said to be ended when that fails', async () => {
+    await put('person', '.codex/auth.json', codex(NOW - 60_000))
+    const asked: string[] = []
+    const ask = async (renews: () => Promise<void>) =>
+      await handleSandboxLoginExport(
+        {
+          ...ports('person'),
+          renewLogin: async (harness) => {
+            asked.push(harness)
+            await renews()
+          },
+        },
+        { kind: 'codex' },
+      )
+    expect(
+      await ask(async () => {
+        throw new Error('the harness could not')
+      }),
+    ).toEqual({ unavailable: 'expired' })
+    const answer = await ask(async () => await put('person', '.codex/auth.json', codex()))
+    expect(answer).toMatchObject({ bundle: { expiresAt: Math.floor(END / 1000) * 1000 } })
+    // A token with time left is not touched.
+    await ask(async () => {})
+    expect(asked).toEqual(['codex', 'codex'])
   })
 })
 
