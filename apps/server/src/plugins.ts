@@ -352,8 +352,8 @@ export interface WorkspaceLimits {
   readonly upgradeUrl?: string
   /**
    * The plan's cloud machines (design record docs/design/cloud-machines.md 5.10). Absent: the
-   * plan has none, and `cloud.capabilities` answers disabled. Only its presence is read so far;
-   * the counts are enforced by the limits task (POD-8523).
+   * plan has none, and `cloud.capabilities` answers disabled. The worker checks sizes
+   * and both awake counts when admitting a create or wake (cloud-sandboxes.md 3.12).
    */
   readonly cloudMachines?: {
     readonly perMember: number

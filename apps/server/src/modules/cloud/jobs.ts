@@ -1,19 +1,21 @@
 /**
  * THE CLOUD MACHINE JOBS: THE HANDLERS (POD-8516; design record docs/design/cloud-machines.md
  * 5.5). Scheduled by the cloud commands (`machines.ts`, `jobs-refs.ts`), run by the background
- * worker. No polling: the control plane reports each operation's end on
+ * worker. The control plane reports each operation's end on
  * `POST /internal/cloud-machines/operation-ended` (`operation-ended-route.ts`), and the reconcile
  * job corrects what a lost report left behind.
  *
  * A LIFECYCLE JOB (`cloud-machine-create`, `-wake`, `-sleep`, `-delete`):
  *  1. reads its row, and returns done if `power_desired` or the generation moved on, or if this
  *     generation's operation is already stored (a run again after a crash);
- *  2. otherwise calls the control plane ONCE, outside any transaction (10 s timeout,
+ *  2. admits a queued create or wake under the workspace lock before calling the provider.
+ *     While waiting, the job is due again in 30 seconds or when another machine frees a place.
+ *  3. requests the operation outside any transaction (10 s timeout,
  *     `Idempotency-Key <machineId>:<kind>:<generation>`, the workspace as tenant). A machine with
  *     no runtime yet is created (by `create`, or by a `wake` after a failed create); a `create`
- *     asked for again (`cloud.retry`) deletes the runtime that never enrolled first; a `sleep` or
+ *     asked for again after a failure discards the runtime that never enrolled first. A `sleep` or
  *     `delete` of a machine with no runtime needs no call;
- *  3. stores what the call answered in one short transaction with the job's finish: the runtime
+ *  4. stores what the call answered in one short transaction with the job's finish: the runtime
  *     id, the operation, and the state it runs in (an operation that already ended is applied at
  *     once). A create whose machine is no longer wanted awake schedules the job of the current
  *     wish in that transaction, so the runtime it made is slept or deleted.
@@ -27,7 +29,7 @@
  * cloud machine): lists the workspace's runtimes once and corrects `power_observed` both ways; a
  * runtime the control plane does not know fails its machine ("machine lost"); an operation past
  * its deadline (create 10 minutes, the others 5) fails its machine. A control plane that cannot be
- * reached marks nothing failed.
+ * reached marks nothing failed. A sandbox still failed after one day is scheduled for deletion.
  */
 import { createLogger } from '@podium/logger'
 import {
