@@ -85,7 +85,6 @@ export type RuntimeEventGateResult =
         | 'session-not-running'
         | 'invalid-event-time'
         | 'stale-observer-generation'
-        | 'observer-generation-jump'
         | 'state-owned-by-daemon'
         | 'cursor-not-after-checkpoint'
         | 'unproven-segment-rotation'
@@ -317,7 +316,7 @@ export function isBatchableRuntimeEvent(event: RuntimeEvent): boolean {
  * A FINISHED CONVERSATION ITEM IS NEVER LOST TO A TURN RULE (POD-9053).
  *
  * The turn rules (`turn-epoch-regressed`, `terminal-epoch-closed`, `turn-epoch-jump`, a stale
- * or jumping observer generation) order a session's turn lifecycle. A complete item is not on
+ * observer generation) order a session's turn lifecycle. A complete item is not on
  * that lifecycle: it is the record the agent already wrote, and a rejected event is
  * acknowledged and deleted from the daemon's outbox. So a complete item passes those rules: it
  * stores its item and moves the cursor, and the checkpoint's turn epoch and generation take the
@@ -939,12 +938,12 @@ export class RuntimeEventGate {
       return { kind: 'rejected', reason: 'stale-observer-generation' }
     }
 
+    // ANY NEWER GENERATION REPLACES THE CHECKPOINT'S (POD-9264). The daemon that holds the
+    // session counts it on by itself at each restart, and the server when it orders a run, so
+    // several may pass without one accepted event between them. A gap is no lost edge.
     const replacing = event.observerGeneration > current.observerGeneration
-    if (replacing && event.observerGeneration !== current.observerGeneration + 1 && !item) {
-      return { kind: 'rejected', reason: 'observer-generation-jump' }
-    }
 
-    // THE FIRST EVENT OF THE IMMEDIATELY SUCCEEDING GENERATION RE-SEEDS THE CHECKPOINT. Its
+    // THE FIRST EVENT OF A NEWER GENERATION RE-SEEDS THE CHECKPOINT. Its
     // daemon-local sequence may restart at one; provider evidence may not go backwards. Until
     // POD-7682 only a bootstrap state snapshot could do this, and a replacement stream had to
     // open with one; state change events no longer reach the server (the daemon owns the

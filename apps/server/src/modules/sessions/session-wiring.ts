@@ -987,7 +987,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         const lease = await store.observationCheckpoints.get(sessionId)
         if (
           lease &&
-          (snapshot.observerGeneration !== lease.observationGeneration ||
+          (snapshot.observerGeneration < lease.observationGeneration ||
             snapshot.binding.bindingVersion !== lease.bindingVersion)
         )
           return
@@ -1037,7 +1037,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       const lease = await store.observationCheckpoints.get(sessionId)
       if (
         lease &&
-        (lease.observationGeneration !== event.observerGeneration ||
+        (lease.observationGeneration > event.observerGeneration ||
           lease.bindingVersion !== event.bindingVersion)
       )
         return
