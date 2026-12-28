@@ -38,6 +38,7 @@ import {
 import type { WorkspaceLimitsOf } from '../../plan-limits'
 import type { SessionStore } from '../../store'
 import { type MachineLimit, requireMachineRoom } from '../machines/machine-limit'
+import { setupSandboxCreated } from '../machines/sandbox-setup'
 import {
   type CloudLifecycleKind,
   scheduleCloudMachineJob,
@@ -174,6 +175,7 @@ export class CloudMachineService {
     plan: CloudMachinePlan,
   ): Promise<void> {
     await this.insert(owner, { ...input, purpose: 'sandbox' }, plan)
+    await setupSandboxCreated(this.deps.store, owner)
   }
 
   private async insert(

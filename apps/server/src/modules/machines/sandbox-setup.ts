@@ -42,6 +42,12 @@ export async function forgetSandboxSetup(store: SessionStore, owner: UserId) {
   await store.settings.saveSandboxSetup(owner, { version: ref.version + 1 })
 }
 
+// A first sandbox, or a new one after a quiet week, starts the checks
+// alongside provisioning even if the member already has a saved copy.
+export async function setupSandboxCreated(store: SessionStore, owner: UserId) {
+  if (await setupEnabled(store, owner)) await schedule(store, SETUP_REFRESH, owner)
+}
+
 /** In the same transaction as the member's own preference edit. */
 export async function sandboxSetupChanged(store: SessionStore, owner: UserId) {
   if (await setupEnabled(store, owner)) await schedule(store, SETUP_REFRESH, owner)

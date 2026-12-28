@@ -267,8 +267,10 @@ travel. A server with an embedded secret is listed as **needs its secret**. The 
 the outgoing text for secrets and leaves out a file on a match. The sandbox checks again.
 Limits are 128 KiB per file, 512 files and 2 MiB per bundle.
 
-The worker checks on connection and every five minutes. It prefers the previous source while
-online, among the member's own non-cloud machines. One encrypted, versioned copy per member lives
+Opting in or connecting a computer triggers one check. The worker checks every five minutes
+only while the member has a sandbox or had one in the last seven days. Creating a sandbox
+restarts those checks. The worker prefers the previous source while online, among the member's
+own non-cloud machines. One encrypted, versioned copy per member lives
 in the workspace's file storage. The workspace vault holds its key. A sandbox can therefore wake
 while that computer is off. On connection and before launch the worker checks the sandbox's
 receipt and sends a newer version. A start waits at most two seconds for setup. A late copy is

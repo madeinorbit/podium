@@ -27,7 +27,7 @@ import type {
   MachineId,
   UserId,
 } from '@podium/model'
-import { asc, eq, isNull, sql } from 'drizzle-orm'
+import { asc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import type { CloudMachineRow } from './cloud-machine-row'
@@ -119,6 +119,27 @@ const byMachines = preparedFamily((db, t, size: number) =>
     .select(COLUMNS(t))
     .from(t.cloudMachines)
     .where(inWorkspace(t.cloudMachines, inListOf(t.cloudMachines.machineId, size)))
+    .prepare(),
+)
+
+// Deleted cloud rows remain after custody is revoked. The last observation
+// marks when the sandbox went away, including one created long before then.
+const recentSandbox = prepared((db, t) =>
+  db
+    .select({ machineId: t.cloudMachines.machineId })
+    .from(t.cloudMachines)
+    .where(
+      inWorkspace(
+        t.cloudMachines,
+        eq(t.cloudMachines.createdByUserId, param(t.cloudMachines.createdByUserId, 'userId')),
+        eq(t.cloudMachines.purpose, 'sandbox'),
+        or(
+          ne(t.cloudMachines.powerObserved, 'deleted'),
+          gt(t.cloudMachines.observedAt, param(t.cloudMachines.observedAt, 'since')),
+        ),
+      ),
+    )
+    .limit(1)
     .prepare(),
 )
 
@@ -301,6 +322,10 @@ export class CloudMachinesRepository {
       )
     }
     return out
+  }
+
+  async hasRecentSandbox(userId: UserId, since: string): Promise<boolean> {
+    return !!(await recentSandbox(this.db).get({ userId, since }))
   }
 
   async all(): Promise<CloudMachineRow[]> {

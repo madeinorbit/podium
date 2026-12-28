@@ -8,6 +8,7 @@ import {
 import { expect, it } from 'vitest'
 import { testRunner } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
+import { CloudMachineService } from '../cloud/machines'
 import { bindFileJobStorage } from '../files/job-storage'
 import { createJobKinds } from '../jobs/kinds'
 import type { MachineQueryService } from '../machine-queries/service'
@@ -143,6 +144,79 @@ it('requires opt-in, keeps an encrypted snapshot while offline and installs a ne
     installed = 0
     await install()
     expect(received).toHaveLength(2)
+  } finally {
+    await runner.close(0)
+    await store.close()
+  }
+})
+
+it('polls only for an opted-in member with an existing or recently deleted sandbox', async () => {
+  const store = await openTestStore(':memory:')
+  const owner = await firstAdminMemberId(store)
+  const kinds = createJobKinds()
+  defineSandboxSetupJobs(kinds)
+  const runner = testRunner({
+    database: store.database,
+    kinds,
+    lane: 'worker',
+    holder: 'setup-worker',
+    machineQueries: () => ({
+      ask: async () => {
+        throw new Error('no connected machine')
+      },
+    }),
+  })
+  const pending = () => store.database.jobs.get(store.workspaceId, SETUP_REFRESH.kind, owner)
+  const run = async () => {
+    expect(await runner.runNow(SETUP_REFRESH.kind, store.workspaceId, owner)).toBeDefined()
+    return await pending()
+  }
+  const cloud = new CloudMachineService({
+    store,
+    cloudConfigured: true,
+    hosted: false,
+    now: Date.now,
+  })
+  const machineId = asMachineId('shared-setup-test')
+  try {
+    const plan = await cloud.plan()
+    await store.transact(async () => {
+      await cloud.createMachine(owner, { name: 'Regular machine', size: 'medium' }, plan)
+      await store.settings.userPreferences.set(
+        owner,
+        SANDBOX_SETUP_PREFERENCE,
+        true,
+        new Date().toISOString(),
+      )
+      await sandboxSetupChanged(store, owner)
+    })
+    // Opting in can snapshot once, but a regular machine cannot start polling.
+    expect(await run()).toBeUndefined()
+    const start = Date.now()
+    await store.transact(async () => {
+      await cloud.createSandbox(
+        owner,
+        {
+          machineId,
+          name: 'Sandbox',
+          size: 'medium',
+          provider: null,
+          madeForIssueId: null,
+        },
+        plan,
+      )
+    })
+    expect((await run())?.dueAt).toBeGreaterThanOrEqual(start + 5 * 60_000)
+    for (const days of [6, 8]) {
+      await store.cloudMachines.observe(machineId, {
+        powerObserved: 'deleted',
+        observedAt: new Date(start - days * 86_400_000).toISOString(),
+        failureCode: null,
+        failureReason: null,
+      })
+      await sandboxSetupChanged(store, owner)
+      expect(!!(await run())).toBe(days === 6)
+    }
   } finally {
     await runner.close(0)
     await store.close()

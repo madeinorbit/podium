@@ -9,7 +9,7 @@ import type { SandboxSetupRef } from '../../store/settings'
 import { deleteBlobsLater } from '../files/delete-blobs-later'
 import { fileJobStorage } from '../files/job-storage'
 import { putUpload, storedByteUploads } from '../files/stored-bytes'
-import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
+import { type JobKinds, type JobOutcome, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 import { SETUP_INSTALL, SETUP_REFRESH, setupEnabled, setupKey } from './sandbox-setup'
 import { binding, readSandboxSetup } from './sandbox-setup-storage'
@@ -17,7 +17,17 @@ import './login-queries'
 
 type Run = JobRunContext<undefined>
 type Queries = NonNullable<Run['machineQueries']>
-const AGAIN = { again: { delayMs: 5 * 60_000 } }
+const WEEK = 7 * 24 * 60 * 60_000
+
+// An opt-in or a connection can take one snapshot before the first sandbox,
+// so the computer can go offline. Only poll while this member has a sandbox
+// or had one within seven days of the next check. No workspace-wide timer.
+async function nextRefresh(store: SessionStore, owner: UserId): Promise<JobOutcome> {
+  const at = Date.now() + 5 * 60_000
+  return (await store.cloudMachines.hasRecentSandbox(owner, new Date(at - WEEK).toISOString()))
+    ? { again: { at } }
+    : 'done'
+}
 
 async function ownMachine(store: SessionStore, id: MachineId, owner: UserId) {
   const machine = await store.machines.getMachine(id)
@@ -65,11 +75,12 @@ async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
   if (!(await setupEnabled(store, owner))) return 'done' as const
   const before = await store.settings.sandboxSetup(owner)
   const copy = await collect(store, queries, owner, before)
-  if (!copy) return AGAIN
+  if (!copy) return await nextRefresh(store, owner)
   const { source, bundle } = copy
   const text = JSON.stringify(bundle)
   const digest = createHash('sha256').update(text).digest('hex')
-  if (before.saved?.digest === digest && store.vault.canOpen(before.saved.keyId)) return AGAIN
+  if (before.saved?.digest === digest && store.vault.canOpen(before.saved.keyId))
+    return await nextRefresh(store, owner)
   const version = before.version + 1
   const storage = fileJobStorage(store.database)
   return await storage.fence.runWriter(async () => {
@@ -95,6 +106,7 @@ async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
         Buffer.from(envelopeOf(sealed)),
         { ifAbsent: true },
       )
+      const next = await nextRefresh(store, owner)
       return await ctx.commit(async () => {
         const current = await store.settings.sandboxSetup(owner)
         if (
@@ -130,7 +142,7 @@ async function refresh(ctx: Run, store: SessionStore, queries: Queries) {
             })
           }
         }
-      }, AGAIN)
+      }, next)
     } finally {
       bytes.fill(0)
     }
