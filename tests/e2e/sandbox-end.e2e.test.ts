@@ -541,7 +541,9 @@ async function world() {
     capability: principal.capability,
     principal,
   })
-  const say = async (sessionId: SessionId, text: string) =>
+  const say = async (sessionId: SessionId, text: string) => {
+    const queued = async () => (await store.sync.listQueuedMessages(sessionId)).length
+    const before = await queued()
     expect(
       await client.sessions.sendText({
         sessionId,
@@ -549,6 +551,9 @@ async function world() {
         mutationId: mintDeviceId('msg_') as never,
       }),
     ).toMatchObject({ ok: true })
+    // The answer comes before the message is in the agent's queue.
+    await vi.waitFor(async () => expect(await queued()).toBe(before + 1))
+  }
   const issue = async (id: IssueId) => {
     const row = await store.issues.getIssue(id)
     if (!row) throw new Error('no issue')
@@ -846,7 +851,7 @@ it('says why it cannot come back, and tries again with the next message', async 
   await w.settle()
   const waiting = await w.store.sessions.getSession(sessionId)
   expect(waiting?.startWaitsOn ?? null).toBeNull()
-  expect(waiting?.lifecycleFailure).toContain('No room')
+  expect(waiting?.lifecycle?.failure?.reason).toContain('No room')
   w.cloud.full(false)
   await w.say(sessionId, 'And now?')
   await w.settle()
