@@ -82,6 +82,7 @@ import { AutomationsService } from './modules/automations/service'
 import { scanCheckouts } from './modules/checkouts/query'
 import { CloudMachineService } from './modules/cloud/machines'
 import { SandboxPlacement } from './modules/cloud/placement'
+import { type CloudSettings, cloudSettings } from './modules/cloud/settings'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import {
@@ -418,6 +419,7 @@ export interface ApiServiceMembers {
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
+  readonly cloudSettings: (user: UserId | undefined) => Promise<CloudSettings>
   /** Which sandbox a start in the cloud uses (POD-9344). */
   readonly sandboxes: SandboxPlacement
   readonly memoryPrompt: MemoryPrompt
@@ -578,7 +580,9 @@ export interface ApiServiceParts {
   /** Until when connected assistants stay signed in (POD-9279); absent: nobody can say. */
   readonly assistantSignIns?: SignInStatesOf
   /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
-  readonly cloud?: Pick<CloudRuntimeProvider, 'configured'>
+  readonly cloud?: Pick<CloudRuntimeProvider, 'configured'> &
+    Partial<Pick<CloudRuntimeProvider, 'capabilities'>>
+  readonly githubApp?: boolean
   /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
   readonly credentialProviderFetch?: FetchLike
   /** Bounded-wait seams of `podium mail` (tests). */
@@ -2271,6 +2275,16 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     assistantConnections,
     personMemory,
     cloudMachines,
+    cloudSettings: (user) =>
+      cloudSettings(
+        {
+          cloud: parts.cloud,
+          githubApp: parts.githubApp ?? false,
+          workspaceLimits: parts.workspaceLimits,
+          isAdmin: async (id) => (await store.users.roleOf(id)) === 'admin',
+        },
+        user,
+      ),
     sandboxes,
     memoryPrompt,
     memory,

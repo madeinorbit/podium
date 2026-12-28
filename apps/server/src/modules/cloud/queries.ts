@@ -1,5 +1,5 @@
 /**
- * Cloud availability and the caller’s personal setup report. A cloud machine's state is its synced `cloudMachine` record
+ * THE CLOUD QUERIES. A cloud machine's state is its synced `cloudMachine` record
  * (POD-8516), so there is no runtime read.
  *
  * A table rather than read contracts: a `visibility` class describes what a
@@ -31,6 +31,7 @@ export const CLOUD_QUERIES = {
    *  the cloud surface instead of erroring in it. */
   capabilities: query(noInput, async (service) => await service.capabilities()),
   agentSetup: query(noInput, async (service) => await service.agentSetup()),
+  settings: query(noInput, async (service) => await service.settings()),
 } as const
 
 export type CloudQueryName = keyof typeof CLOUD_QUERIES

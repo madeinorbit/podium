@@ -111,6 +111,7 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'agentProfiles.export': none('shared deployment profiles'),
   'cloud.capabilities': none('provider capabilities'),
   'cloud.agentSetup': callerKeyed("only the caller's own file names and omissions"),
+  'cloud.settings': none('git issuer and admin-only provider status and limits'),
   'layout.get': callerKeyed("the caller's own layout snapshot (layoutAuthzDepsOf -> layoutActor)"),
   'updates.checkSpace': none('machine space limits for machines the caller may see'),
   'updates.proposal': none('the development release proposal, admin-only'),

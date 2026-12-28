@@ -224,6 +224,7 @@ async function composeDataIn(process: DataProcess, id: WorkspaceId): Promise<Dat
       ...(process.machineQueryPipe ? { machineQueryPipe: process.machineQueryPipe } : {}),
       ...(process.pairingCodes ? { pairingCodes: process.pairingCodes } : {}),
       workspaceLimits: limits,
+      githubApp: process.options.plugins?.some((plugin) => !!plugin.githubInstallation) ?? false,
       ...(assistantSignIns ? { assistantSignIns } : {}),
       ...(process.cloud ? { cloud: process.cloud } : {}),
       hostMachine: store.hostMachine,

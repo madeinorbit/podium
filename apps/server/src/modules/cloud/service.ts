@@ -12,11 +12,13 @@
 
 import type { sandboxSetupReport } from '../machines/sandbox-setup-storage'
 import type { CloudMachineService } from './machines'
+import type { CloudSettings } from './settings'
 
 export class CloudService {
   constructor(
     private readonly cloudMachines: Pick<CloudMachineService, 'capabilities'>,
     readonly agentSetup: () => ReturnType<typeof sandboxSetupReport>,
+    readonly settings: () => Promise<CloudSettings>,
   ) {}
 
   /** Whether this workspace may have cloud machines, and their sizes (POD-8516). */

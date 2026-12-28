@@ -10,10 +10,16 @@ export const cloudFamilyProcedures = (): CloudProcedures =>
   derivedFamilyProcedures({
     family: 'cloud',
     service: (state) =>
-      new CloudService(state.services.cloudMachines, async () =>
-        state.principal?.kind === 'user'
-          ? sandboxSetupReport(state.store, state.caller.userId)
-          : null,
+      new CloudService(
+        state.services.cloudMachines,
+        async () =>
+          state.principal?.kind === 'user'
+            ? sandboxSetupReport(state.store, state.caller.userId)
+            : null,
+        () =>
+          state.services.cloudSettings(
+            state.principal?.kind === 'user' ? state.caller.userId : undefined,
+          ),
       ),
     queries: CLOUD_QUERIES,
   })
