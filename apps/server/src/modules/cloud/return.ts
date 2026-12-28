@@ -407,6 +407,9 @@ async function finishReturn(store: SessionStore, machineId: MachineId): Promise<
   await setState(store, machineId, null)
   await markLostChats(store, machineId)
   await scheduleReturnTold(store, machineId)
+  // What the agents with sandboxes of their own saved meanwhile finds the repository again.
+  const { bringAgentBranches } = await import('./agent-branches')
+  for (const { id } of await store.issues.placedOn(machineId)) await bringAgentBranches(store, id)
   const { releaseReturnWaits } = await import('../sessions/login-start')
   await releaseReturnWaits(store, machineId, await waitsOn(store, machineId))
 }

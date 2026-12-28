@@ -13,6 +13,7 @@ describe('cloud router', () => {
     )
     expect(procedures.map(([name]) => name)).toEqual([
       'cloud.capabilities',
+      'cloud.deletePreview',
       'cloud.agentSetup',
       'cloud.settings',
     ])

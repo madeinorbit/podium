@@ -48,6 +48,7 @@ import {
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
+import { judgeSandbox } from './end'
 import {
   CLOUD_MACHINE_JOBS,
   CLOUD_MACHINE_RECONCILE,
@@ -55,7 +56,6 @@ import {
   type CloudLifecycleKind,
   scheduleCloudMachineJob,
 } from './jobs-refs'
-import { judgeSandbox } from './end'
 import {
   deadlineMs,
   failureObservation,
