@@ -452,6 +452,39 @@ describe('a kill of the daemon around a start and around an exit', () => {
   })
 })
 
+describe('the ends the server has not saved yet (POD-9264)', () => {
+  it('are named in the list until the server saved them', async () => {
+    const dir = tempDir()
+    threeRunning(dir)
+    const d = daemon(dir, { linked: false })
+    emit(d, { type: 'agentExit', sessionId: SHELL, code: 7 })
+    const list = async () => await d.held.list('request-1')
+    expect((await list()).sessions.map((entry) => entry.sessionId).sort()).toEqual(
+      [AGENT, ENGINE].sort(),
+    )
+    expect((await list()).endsWaiting).toEqual([SHELL])
+    // Sent but not confirmed: still on its way.
+    d.linked.up = true
+    d.reportSender.linkUp()
+    d.reportSender.onResume({
+      type: 'machineReportsResume',
+      epoch: 1,
+      through: 0,
+      kinds: Object.keys(MACHINE_REPORT_KINDS),
+    })
+    expect((await list()).endsWaiting).toEqual([SHELL])
+    const batch = d.sent.findLast((message) => message.type === 'machineReports')
+    if (batch?.type !== 'machineReports') throw new Error('no batch went out')
+    d.reportSender.onSaved({
+      type: 'machineReportsSaved',
+      epoch: batch.epoch,
+      through: batch.items.at(-1)!.seq,
+      refused: [],
+    })
+    expect(await list()).not.toHaveProperty('endsWaiting')
+  })
+})
+
 describe('a recovery that must start a process without its credential', () => {
   it('waits in recovering, starts nothing, and continues when the credential arrives', async () => {
     const dir = tempDir()

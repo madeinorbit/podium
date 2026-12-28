@@ -103,12 +103,14 @@ async function answer(
   requestId: string | undefined,
   sessions: HeldSessionEntry[],
   otherDurableLabels: string[] = [],
+  endsWaiting?: SessionId[],
 ): Promise<void> {
   const message: MachineSessionsHeldMessage = {
     type: 'machineSessionsHeld',
     requestId: requestId!,
     sessions,
     otherDurableLabels,
+    ...(endsWaiting ? { endsWaiting } : {}),
   }
   await f.reg.gateway.routeDaemonFrame(f.machine, message as never)
 }
@@ -398,6 +400,32 @@ describe('an end after the daemon restarted', () => {
     await ends({ kind: 'recovery-failed', reason: 'session not found' }, 2)
     expect(await status()).toBe('exited')
     expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it.each([
+    'the list first',
+    'the end first',
+  ] as const)('an end stored while the link was down keeps its exit code and its flag: %s (POD-9264)', async (order) => {
+    const { f, sessionId, status, ends } = await pickedUp('claude-code')
+    f.reg.gateway.detachDaemon(f.machine)
+    const { requestId } = await connect(f, { runSessionRuns: false })
+    const steps = [
+      // The daemon no longer holds it, and says that its end is on the way.
+      () => answer(f, requestId, [], [], [sessionId]),
+      () => ends({ kind: 'exited', code: 7, turnHadEnded: true }, 2),
+    ]
+    if (order === 'the end first') steps.reverse()
+    for (const step of steps) await step()
+    expect(await status()).toBe('exited')
+    const row = await f.store.sessions.getSession(sessionId)
+    expect(row).toMatchObject({ exitCode: 7 })
+    expect(row?.spawnFailure ?? null).toBeNull()
+    const events = (await f.store.events.listEventsSince(0, { kinds: ['session.exited'] })).filter(
+      (event) => event.subject === sessionId,
+    )
+    expect(events.map((event) => event.payload)).toEqual([
+      { code: 7, terminalFenceReported: true },
+    ])
   })
 
   it.each([
