@@ -11,6 +11,7 @@ import {
 import { effectivePanelMode, type PanelMode } from '@podium/client-core/ui-state'
 import type { MobxPool } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
+import { startLine } from '@podium/client-graph/sandbox-view'
 import { paneHandingOffTo } from '@podium/client-graph/session-pane'
 import { observe, reaction } from 'mobx'
 import { readSessions } from '@/app/command-launch-readers'
@@ -25,7 +26,6 @@ import {
 import { SessionCredentialChip } from '@/features/credentials/session/SessionCredentialChip'
 import { SessionCredentialNotice } from '@/features/credentials/session/SessionCredentialNotice'
 import { SandboxChip, useSandbox } from '@/features/machines/SandboxChip'
-import { startLine } from '@/features/machines/sandbox-view'
 import { InstallCurrentHarness } from './InstallCurrentHarness'
 import { SessionLoginBar } from './SessionLoginBar'
 

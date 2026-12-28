@@ -5,6 +5,11 @@
   "license": "Apache-2.0",
   "type": "module",
   "exports": {
+    "./cloud-place": {
+      "@podium/source": "./src/cloud-place.ts",
+      "types": "./src/cloud-place.ts",
+      "import": "./src/cloud-place.ts"
+    },
     "./workspace-capacity": {
       "@podium/source": "./src/workspace-capacity.ts",
       "types": "./src/workspace-capacity.ts",

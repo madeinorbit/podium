@@ -1,48 +1,18 @@
+import {
+  type CloudCapabilities,
+  cloudPicker,
+  type LastPlace,
+  lastPlace,
+} from '@podium/client-core/cloud-place'
 import { useCommands, useRequestClient } from '@podium/client-core/react'
 import type { MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
-import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
-import { sandboxLoginSentence } from '@podium/model'
-import {
-  type AgentKind,
-  asIssueId,
-  CLOUD_PLACE,
-  type CloudMachineSize,
-  type CloudPlace,
-  DEFAULT_CLOUD_SIZE,
-  harnessRejection,
-  type SandboxChoiceOffer,
-} from '@podium/model/browser'
+import { type AgentKind, asIssueId, CLOUD_PLACE, type CloudPlace } from '@podium/model/browser'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
 import { usePersistedUiState } from '@/lib/use-persisted-ui-state'
 
-export interface CloudCapabilities {
-  enabled: boolean
-  sizes: readonly CloudMachineSize[]
-  reason?: string
-  sandboxChoices?: readonly SandboxChoiceOffer[]
-  harnesses?: readonly string[]
-  image?: { harnesses: readonly string[] }
-}
-interface LastPlace {
-  machineId?: string
-  size?: CloudMachineSize
-  defaultSize?: CloudMachineSize
-}
-function lastPlace(raw: string | null): LastPlace {
-  try {
-    const value = JSON.parse(raw ?? '{}')
-    return {
-      machineId: typeof value?.machineId === 'string' ? value.machineId : undefined,
-      size: value?.size,
-      defaultSize: value?.defaultSize,
-    }
-  } catch {
-    return {}
-  }
-}
 export const CloudContext = createContext<{
   pool?: MobxPool | null
   start?: (id: string, agent: AgentKind, place: CloudPlace) => Promise<boolean>
@@ -109,52 +79,22 @@ export function CloudPlaces({ children }: { children: ReactNode }) {
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>
 }
 
-export function cloudSupports(plan: CloudCapabilities, kind: string): boolean {
-  const harnesses = plan.image?.harnesses ?? plan.harnesses
-  return (
-    kind === 'shell' ||
-    ((!harnesses || harnesses.includes(kind)) &&
-      !harnessRejection({ id: CLOUD_PLACE, online: false, sandbox: true }, kind))
-  )
-}
-
 /** Cloud is a place, never a placeholder MachineId. Only size and the place
  * travel between tasks. Sharing is always scoped to this particular start. */
 export function useCloudPicker() {
   const { capabilities: plan, last, remember, pool, start } = useContext(CloudContext)
   const [choice, setChoice] = useState<CloudPlace>()
-  const size = [choice?.size, last.defaultSize, last.size, DEFAULT_CLOUD_SIZE, plan?.sizes[0]].find(
-    (s): s is CloudMachineSize => !!s && !!plan?.sizes.includes(s),
-  )
-  const enabled = !!plan?.enabled && !!size
-  const reason = plan?.reason || (plan?.enabled && !size ? 'No sizes available' : undefined)
-  const place = { ...choice, size }
+  const picker = cloudPicker(plan, last, choice)
   return {
+    ...picker,
     pool,
     start,
-    enabled,
-    reason,
-    visible: enabled || !!reason,
-    sizes: plan?.sizes ?? [],
-    offers: (choice: SandboxChoiceOffer) =>
-      enabled && (plan?.sandboxChoices?.includes(choice) ?? choice === 'task'),
-    place,
-    preferred: enabled ? last.machineId : undefined,
-    supports: (kind: string) => !!plan && enabled && cloudSupports(plan, kind),
-    status: (kind: string) => {
-      if (plan && !cloudSupports(plan, kind)) return { hidden: true }
-      // A new sandbox has no connected machine to serve descriptors yet.
-      const descriptor = BUNDLED_DESCRIPTORS.find((item) => item.kind === kind)
-      return descriptor?.sandboxLogin
-        ? { description: sandboxLoginSentence(descriptor.sandboxLogin, descriptor.label) }
-        : {}
-    },
     select: (next: CloudPlace) => {
       setChoice(next)
-      remember({ ...last, machineId: CLOUD_PLACE, size: next.size ?? size })
+      remember({ ...last, machineId: CLOUD_PLACE, size: next.size ?? picker.place.size })
     },
     machine: (machineId: string) => {
-      if (enabled) remember({ ...last, machineId, size })
+      if (picker.enabled) remember({ ...last, machineId, size: picker.place.size })
     },
   }
 }

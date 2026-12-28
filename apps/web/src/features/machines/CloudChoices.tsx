@@ -1,10 +1,6 @@
-import { here } from '@podium/client-graph/lookup'
-import {
-  CLOUD_MACHINE_SIZES,
-  type CloudMachineSize,
-  type CloudPlace,
-  type SandboxChoice,
-} from '@podium/model/browser'
+import { resources, sizeLabel } from '@podium/client-core/cloud-place'
+import { sandboxOptions } from '@podium/client-graph/sandbox-view'
+import { CLOUD_MACHINE_SIZES, type CloudPlace } from '@podium/model/browser'
 import { Check, Cloud } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import type { ReactNode } from 'react'
@@ -19,15 +15,8 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { MENU_HINT } from '@/lib/menu-surface'
 import type { CloudPicker } from './cloud-place'
-import { sandboxes } from './sandbox-view'
 
-export const sizeLabel: Record<CloudMachineSize, string> = {
-  small: 'Small',
-  medium: 'Medium',
-  large: 'Large',
-}
-const cpu: Record<CloudMachineSize, number> = { small: 2, medium: 4, large: 8 }
-const resources = (size: CloudMachineSize) => `${cpu[size]} vCPU · ${cpu[size] * 2} GB`
+export { sizeLabel } from '@podium/client-core/cloud-place'
 
 interface Choices {
   picker: CloudPicker
@@ -116,25 +105,8 @@ const SandboxOptions = observer(function SandboxOptions({
   parentId,
   adding,
 }: Choices & { place: CloudPlace; onSelect: (place: CloudPlace) => void }) {
-  const pool = picker.pool
-  const choices =
-    (adding || parentId) && picker.offers('named') && pool ? sandboxes(pool) : undefined
-  const parent =
-    parentId && picker.offers('parent') && pool ? here(pool.model('issue', parentId)) : undefined
-  const options: { value: SandboxChoice; label: string }[] = [
-    ...(picker.offers('task')
-      ? [{ value: 'task' as const, label: adding ? 'This task’s sandbox' : 'Its own' }]
-      : []),
-    ...(adding && picker.offers('own') ? [{ value: 'own' as const, label: 'Its own' }] : []),
-    ...(parent ? [{ value: 'parent' as const, label: `Shared with ${parent.title}` }] : []),
-  ]
-  const named = choices?.named ?? []
-  const selected = options.find((option) => option.value === (place.sandbox ?? 'task'))
-  const joined = named.find((machine) => machine.id === place.sandbox)
-  const selectedLabel = joined ? `Join ${joined.name}` : (selected?.label ?? 'Choose sandbox')
-  const size = place.size ?? picker.place.size
-  const existing =
-    (adding && selected?.value === 'task') || selected?.value === 'parent' || !!joined
+  const { choices, options, named, selected, joined, selectedLabel, size, existing } =
+    sandboxOptions(picker, picker.pool, place, adding, parentId)
   return (
     <>
       {size && !existing && (

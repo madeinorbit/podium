@@ -1,9 +1,9 @@
 import '@podium/client-graph/synced-models'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
+import { sandboxes } from '@podium/client-graph/sandbox-view'
 import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
-import { sandboxes } from './sandbox-view'
 
 it('tracks tasks and agents independently through a move and a closure', () => {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))

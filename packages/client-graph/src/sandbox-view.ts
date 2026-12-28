@@ -1,17 +1,22 @@
+import type { CloudPickerPlan } from '@podium/client-core/cloud-place'
 import { panelLabel } from '@podium/client-core/values'
-import type { IssueModel, MachineModel, MobxPool, SessionModel } from '@podium/client-graph'
-import { here } from '@podium/client-graph/lookup'
 import { companion, lazy } from '@podium/mobx-helpers'
 import {
   type CloudMachineWire,
+  type CloudPlace,
   isFinished,
+  type SandboxChoice,
   sandboxStartProgress,
   sandboxStepLabel,
 } from '@podium/model/browser'
+import { submitNow } from '@podium/protocol'
 import { compareShallow } from 'mobx'
+import { here } from './lookup'
+import type { IssueModel, MachineModel, SessionModel } from './models'
+import type { MobxPool } from './pool'
 
 export function sandboxes(pool: MobxPool) {
-  return pool.sources.view('web.sandboxes', () => new Sandboxes(pool))
+  return pool.sources.view('sandboxes', () => new Sandboxes(pool))
 }
 
 /** The working set, grouped once while visible. Never infer occupancy from
@@ -87,6 +92,31 @@ export class Sandbox {
     const [agent] = this.agents
     if (this.count === 2 && task && agent) return agent.issueId !== task.id
     return this.count > 1
+  }
+  @lazy get sharingLabel() {
+    return this.shared ? `Shared by ${this.count}` : undefined
+  }
+  /** Retry a failed agent on its existing sandbox. Only a failed sandbox
+   * itself needs a retry through the cloud service. */
+  async power(
+    api: Parameters<typeof submitNow>[0],
+    action: 'sleep' | 'wake' | 'retry' | 'delete',
+    session: SessionModel | undefined,
+    resume: (id: SessionModel['sessionId']) => Promise<{ ok: boolean; reason?: string }>,
+  ) {
+    if (action === 'retry' && this.state !== 'Failed' && session) {
+      const result = await resume(session.sessionId)
+      if (!result.ok) throw new Error(result.reason ?? 'The agent could not restart.')
+      return
+    }
+    await submitNow(
+      api,
+      `cloud.${action}`,
+      { machineId: this.machine.id },
+      {
+        confirmed: action === 'sleep' || action === 'delete',
+      },
+    )
   }
 }
 
@@ -187,4 +217,34 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
         : null
       : (session?.createdAt ?? cloud.createdAt),
   }
+}
+
+/** A new top-level task has only a size. Sharing becomes a choice when
+ * starting a sub-task or adding an agent to a task. */
+export function sandboxOptions(
+  picker: CloudPickerPlan,
+  pool: MobxPool | null | undefined,
+  place: CloudPlace,
+  adding?: boolean,
+  parentId?: string | null,
+) {
+  const choices =
+    (adding || parentId) && picker.offers('named') && pool ? sandboxes(pool) : undefined
+  const parent =
+    parentId && picker.offers('parent') && pool ? here(pool.model('issue', parentId)) : undefined
+  const options: { value: SandboxChoice; label: string }[] = [
+    ...(picker.offers('task')
+      ? [{ value: 'task' as const, label: adding ? 'This task’s sandbox' : 'Its own' }]
+      : []),
+    ...(adding && picker.offers('own') ? [{ value: 'own' as const, label: 'Its own' }] : []),
+    ...(parent ? [{ value: 'parent' as const, label: `Shared with ${parent.title}` }] : []),
+  ]
+  const named = choices?.named ?? []
+  const selected = options.find((option) => option.value === (place.sandbox ?? 'task'))
+  const joined = named.find((machine) => machine.id === place.sandbox)
+  const selectedLabel = joined ? `Join ${joined.name}` : (selected?.label ?? 'Choose sandbox')
+  const size = place.size ?? picker.place.size
+  const existing =
+    (adding && selected?.value === 'task') || selected?.value === 'parent' || !!joined
+  return { choices, options, named, selected, joined, selectedLabel, size, existing }
 }

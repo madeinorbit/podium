@@ -1,5 +1,6 @@
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
+import { type Sandbox, startLine } from '@podium/client-graph/sandbox-view'
 import { type MachineFacts, machineChoices, runAgent } from '@podium/model/browser'
 import {
   ChevronDown,
@@ -33,7 +34,6 @@ import { cn } from '@/lib/utils'
 import { sizeLabel } from './CloudChoices'
 import { machineOptionLabel } from './machine-choices'
 import { SandboxStartLine } from './SandboxStartLine'
-import { type Sandbox, startLine } from './sandbox-view'
 
 export const SandboxMark = observer(function SandboxMark({
   box,
@@ -42,7 +42,7 @@ export const SandboxMark = observer(function SandboxMark({
   box: Sandbox
   compact?: boolean
 }) {
-  const shared = box.shared ? `Shared by ${box.count}` : undefined
+  const shared = box.sharingLabel
   return (
     <span
       className={cn(

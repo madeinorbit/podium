@@ -1,8 +1,8 @@
+import { powerLabel, type StartSession, startLine } from '@podium/client-graph/sandbox-view'
 import { asMachineId, asUserId, type CloudMachineWire } from '@podium/model/browser'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { SandboxStartLine } from './SandboxStartLine'
-import { powerLabel, type StartSession, startLine } from './sandbox-view'
 
 vi.mock('@/lib/clock-hooks', () => ({ useClock: () => Date.parse('2026-01-01T10:00:12Z') }))
 afterEach(cleanup)
