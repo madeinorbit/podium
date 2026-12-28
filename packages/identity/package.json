@@ -41,11 +41,15 @@
     "typecheck": "bun ../../scripts/typecheck-project.ts"
   },
   "dependencies": {
+    "@better-auth/cimd": "1.7.16",
     "@better-auth/core": "1.7.16",
     "@better-auth/drizzle-adapter": "1.7.16",
+    "@better-auth/mcp": "1.7.16",
+    "@better-auth/oauth-provider": "1.7.16",
     "@podium/model": "workspace:*",
     "better-auth": "1.7.16",
-    "drizzle-orm": "1.0.0-rc.4"
+    "drizzle-orm": "1.0.0-rc.4",
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "vitest": "5.0.0-beta.6"

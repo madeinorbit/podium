@@ -12,6 +12,7 @@
  * a case changes Bob, and the other way round.
  */
 import { randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createAuthEndpoint } from '@better-auth/core/api'
 import { runWithTransaction } from '@better-auth/core/context'
 import { buildIdentity } from '../core'
 import { saveCode } from '../expiry'
@@ -718,6 +719,55 @@ export function identitySuite(runner: SuiteRunner, harness: SuiteHarness): Ident
           expect((await core.accounts.byEmail(newEmail))?.id).toBe(carol.id)
           expect(await core.accounts.isEmailVerified(carol.id)).toBe(true)
           expect(await resolved(carolSignIn)).toBe(carol.id)
+        })
+
+        it('only the extension routes named in ownTransactions run outside the wrapping transaction', async () => {
+          const { libraryRoutes } = runtime.config
+          if (!libraryRoutes) throw new Error('Missing cloud library routes')
+          const mounted = (ownTransactions?: string[]) =>
+            buildIdentity({
+              ...runtime.config,
+              libraryRoutes: {
+                ...libraryRoutes,
+                extensions: [
+                  {
+                    id: 'suite-routes',
+                    endpoints: {
+                      named: createAuthEndpoint('/suite/named', { method: 'GET' }, async (ctx) =>
+                        ctx.json({ wrapped: identity.runtime.inTransaction() }),
+                      ),
+                      other: createAuthEndpoint('/suite/other', { method: 'GET' }, async (ctx) =>
+                        ctx.json({ wrapped: identity.runtime.inTransaction() }),
+                      ),
+                    },
+                  },
+                ],
+                ...(ownTransactions ? { ownTransactions } : {}),
+              },
+            })
+          let identity = await mounted()
+          const wrapped = async (path: string) => {
+            if (!identity.core.libraryHandler) throw new Error('Missing cloud library routes')
+            const response = await identity.core.libraryHandler(
+              new Request(`https://api.podium.test/platform/auth${path}`),
+              https(),
+            )
+            return ((await response.json()) as { wrapped: boolean }).wrapped
+          }
+          expect(await wrapped('/suite/named')).toBe(true)
+
+          identity = await mounted(['/suite/named'])
+          expect(await wrapped('/suite/named')).toBe(false)
+          expect(await wrapped('/suite/other')).toBe(true)
+
+          // The library's own routes lock the account in that transaction, and a
+          // misspelled path would silently stay wrapped. Neither may be named.
+          for (const path of ['/change-password', '/suite/missing']) {
+            const refusal = await mounted([path]).catch((error: Error) => error.message)
+            expect(refusal).toBe(
+              `identity: ownTransactions names ${path}, which no extension declares`,
+            )
+          }
         })
       }
 
