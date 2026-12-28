@@ -73,6 +73,29 @@ packed is a choice at every start:
   included (branch transfer, POD-8071). When the agent settles or its sandbox ends, its commits are
   brought back to the task's worktree as that branch. Podium never merges them by itself: the
   task's agent or the person does, and both are told the branch name.
+
+As built (POD-9345; `modules/cloud/placement.ts`, `own-checkout.ts`, `agent-branches.ts`):
+
+- The short agent name is the agent's name or program and four characters of its session's id
+  (`issue/12-login--codex-3f2a`), so two agents of one program never meet.
+- A task's own start with `own` makes the task's worktree in a sandbox that no parent shares; the
+  agents added later get their own. There is nobody yet to keep the first agent apart from, and
+  its work has to be on the task's branch.
+- An agent added in the cloud to a task whose work is on a machine always gets its own: the task
+  has no sandbox to join.
+- The commits are first saved in Podium, at every settle, and then put on the branch in the task's
+  repository. While the task has no worktree or its machine is away, the save waits there. One
+  save per agent, replaced only by a newer whole one (`holdCommandFile`, which the saves of 3.10
+  can use).
+- A branch of that name that somebody else moved or checked out is left alone; the commits get
+  `<branch>-2`. The row `agent_branches` holds where the checkout is and what the task has.
+- The person reads one comment per agent on the task, kept up to date. The agent that asked gets a
+  message at its next turn, else the last agent in the task's worktree.
+- `parent` finds the nearest task above that has a sandbox; else the sandbox is made for the task
+  that said it (without one, the direct parent), and that task joins it when it starts in the
+  cloud. A task above in another member's sandbox is a refusal, not a second sandbox.
+- More than 2, 4 or 8 agents in a small, medium or large sandbox start with a warning on the task.
+- The member's default is their preference `sandboxes.sandbox`. It never refuses a start.
 - **One member per sandbox, always.** Another member's agent on a shared task gets a sandbox of that
   member, by the same rules as `own`: credentials in a sandbox are readable by every agent in it.
   `parent` and a named sandbox are refused across members with that sentence.

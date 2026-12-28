@@ -141,6 +141,11 @@ export async function applyIssueWorktreeEnd(
   }
   const applied = await store.issues.applyWorktreeEnd(asIssueId(write.issueId), columns, input.now)
   if (applied.kind === 'absent') return { absent: true, movedOn: [] }
+  if (end.kind === 'made') {
+    // What the task's agents saved in sandboxes of their own has a repository to go to (POD-9345).
+    const { bringAgentBranches } = await import('../cloud/agent-branches')
+    await bringAgentBranches(store, write.issueId)
+  }
   if (
     end.kind === 'made' &&
     end.fallbackBranch !== undefined &&

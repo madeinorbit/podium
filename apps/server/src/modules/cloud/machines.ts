@@ -82,8 +82,8 @@ export interface CloudMachineCapabilities {
   readonly sandboxChoices: readonly SandboxChoiceOffer[]
 }
 
-/** `own` and `parent` refuse until they are built (`placement.ts`). */
-export const SANDBOX_CHOICES_NOW: readonly SandboxChoiceOffer[] = ['task', 'named']
+/** Every choice of cloud-sandboxes.md 3.1 (`placement.ts`). */
+export const SANDBOX_CHOICES_NOW: readonly SandboxChoiceOffer[] = ['task', 'own', 'parent', 'named']
 
 /** The plan's answers, read before the transaction. */
 export interface CloudMachinePlan {

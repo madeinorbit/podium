@@ -164,7 +164,11 @@ async function waitingRow(
 
 /** Why a leg ended other than as the next step needs, as a person reads it. */
 async function reasonOf(store: SessionStore, command: MachineCommandView): Promise<string> {
-  const machine = await machineNameOf(store, command.machineId)
+  const facts = factsOf(command)
+  const machine =
+    facts?.sourceMember !== undefined && command.machineId === facts.sourceMachineId
+      ? "the task's machine"
+      : await machineNameOf(store, command.machineId)
   switch (command.state) {
     case 'expired':
       return `${machine} did not connect in time`
@@ -200,6 +204,12 @@ async function createLeg(
   onBehalfOf: UserId | null,
   leg: LegInput,
 ): Promise<{ readonly id: string } | { readonly refused: string }> {
+  // Another member's machine sends for that member; every other leg is the starter's (POD-9345).
+  if (facts.sourceMember !== undefined) {
+    onBehalfOf = (
+      leg.machineId === facts.sourceMachineId ? facts.sourceMember : facts.member
+    ) as UserId
+  }
   try {
     const created = await createMachineCommand(store, {
       id: leg.id,
@@ -560,6 +570,8 @@ export interface StartTransfer {
   readonly candidates: readonly string[]
   readonly targetRepoPath?: string
   readonly startByMs?: number
+  /** The source is another member's machine: whose (POD-9345, `cloud/own-checkout.ts`). */
+  readonly sourceMember?: string
 }
 
 /** What opening a transfer did: the command the row waits on, or why it could not. */
@@ -584,7 +596,10 @@ export async function openBranchTransfer(
     readonly run: number
   },
 ): Promise<OpenedTransfer> {
-  let facts = input.facts
+  let facts: BranchTransferFacts =
+    input.facts.sourceMember !== undefined && input.onBehalfOf !== null
+      ? { ...input.facts, member: input.onBehalfOf }
+      : input.facts
   if (facts.targetRepoPath === undefined) {
     if (!input.sourceRepo || input.onBehalfOf === null) {
       return { refused: 'missing-repository', message: 'The repository is not on that machine' }

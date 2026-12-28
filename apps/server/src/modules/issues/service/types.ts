@@ -263,6 +263,8 @@ export interface IssueDeps {
     transfer?: import('../branch-transfer').StartTransfer
     /** The repository is cloned onto the machine first, from its origin (POD-9344). */
     clone?: import('../../sessions/clone-start').StartClone
+    /** The session works on this branch of its own, beside the issue's (POD-9345). */
+    ownBranch?: string
   }): Promise<SpawnedSessionResult>
   /**
    * Read-only git questions in issue workflows, including parent-branch detection. This port
@@ -562,6 +564,7 @@ export type IssuePatch = Partial<
     | 'agentProfileId'
     | 'machineId'
     | 'cloudPlace'
+    | 'subtaskSandbox'
     | 'archived'
     | 'priority'
     | 'type'

@@ -568,12 +568,17 @@ export class SessionRun {
       // its folder now: it starts there again.
       let cwd = fresh.cwd
       let workFolder: SessionRunSetup['workFolder']
+      let ownBranch = false
       if (!wish.adoptedBinding && !wish.replace) {
         if (!this.issues) throw new Error('the session run has no issue workflow bound')
-        const where = await this.ports.workspace.resumeWorkFolder(fresh, this.issues)
+        const where = await this.ports.workspace.resumeWorkFolder(
+          { sessionId, ...fresh },
+          this.issues,
+        )
         if (!where.ok) throw new PrepareRefusal('work-folder-unavailable')
         cwd = where.cwd
         workFolder = where.plan
+        ownBranch = where.ownBranch === true
       }
       // A FOLDER THAT MAY BE GONE (POD-8837): where the daemon starts the session instead.
       const fallbackFolders = wish.adoptedBinding
@@ -581,8 +586,9 @@ export class SessionRun {
         : (await this.ports.workspace.fallbackFolders(fresh)).filter((folder) => folder !== cwd)
       // The issue as it is now (POD-8068): the run's end writes its worktree columns from this,
       // each only while it still holds what it holds now.
+      // An agent's own checkout is never the issue's (POD-9345).
       let issueWorktree: SessionRunSetup['issueWorktree']
-      if (workFolder) {
+      if (workFolder && !ownBranch) {
         const issue = await readIssue(this.ports.store.issues, workFolder.issueId)
         if (issue) {
           const columns = issueWorktreeColumnsOf(issue)

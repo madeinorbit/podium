@@ -58,6 +58,7 @@ import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import type { EffectRow } from '../../store/effects'
 import type { UsersRepository } from '../../store/users'
+import { codeSourceOf, type OwnCheckout, planOwnCheckout } from '../cloud/own-checkout'
 import type { PreparedSandbox } from '../cloud/placement'
 import { sandboxFailureSentence } from '../cloud/sandbox-starts'
 import { credentialRefusalIn } from '../credentials/refusal-error'
@@ -160,14 +161,19 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
     if (!writer) return refused(NO_LONGER_ALLOWED)
     const issue =
       input.issueId === undefined ? undefined : await services.issues.reports.getMeta(input.issueId)
-    const repo = (await store.repos.listRepos())
-      .filter((candidate) => isMachinePathWithinRoot(candidate.path, input.cwd))
-      .sort((a, b) => b.path.length - a.path.length)[0]
+    const repo = issue
+      ? await codeSourceOf(store, issue)
+      : (await store.repos.listRepos())
+          .filter((candidate) => isMachinePathWithinRoot(candidate.path, input.cwd))
+          .sort((a, b) => b.path.length - a.path.length)[0]
     const { cloud, ...rest } = input
+    const owner = asUserId(input.spawnAgent?.ownerUserId ?? writer.id)
     let sandbox: PreparedSandbox
+    let own: OwnCheckout | undefined
     try {
       sandbox = await services.sandboxes.place({
-        owner: asUserId(input.spawnAgent?.ownerUserId ?? writer.id),
+        by: 'agent',
+        owner,
         place: cloud ?? {},
         ...(input.agentKind === undefined ? {} : { agent: input.agentKind }),
         repo: repo ?? { originUrl: null, repoId: null },
@@ -179,18 +185,28 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
                 ref: await services.issues.reports.niceRef(issue),
                 machineId: issue.machineId ?? null,
                 place: issue.cloudPlace ?? null,
-                hasWorktree: issue.worktreePath !== null,
+                started: issue.worktreePath !== null || issue.branch !== null,
               },
             }
           : {}),
       })
+      if (sandbox.own && issue) {
+        own = await planOwnCheckout(store, {
+          issue,
+          sandboxId: sandbox.machineId,
+          owner,
+          sessionId,
+          agent: input.spawnAgent?.name ?? input.agentKind ?? 'agent',
+          connected: new Set(await store.machineLinks.machineIds()),
+        })
+      }
     } catch (error) {
       return launchFailed(error)
     }
     let outcome: EffectOutcome
     try {
       if (sandbox.isNew) await store.transact(async () => await sandbox.create())
-      outcome = await run(record, { ...rest, machineId: sandbox.machineId })
+      outcome = await run(record, { ...rest, machineId: sandbox.machineId }, own)
     } catch (error) {
       outcome = launchFailed(error)
     }
@@ -198,6 +214,24 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       if (sandbox.isNew) await services.sandboxes.discard(sandbox.machineId)
       return outcome
     }
+    if (sandbox.warning !== undefined) {
+      const { warning } = sandbox
+      if (issue) {
+        await asSystemWrite(
+          async () =>
+            await services.issues.gitWorkflow.noteCrowded(issue.id, {
+              machineId: sandbox.machineId,
+              warning,
+            }),
+        )
+      }
+      outcome = {
+        ...outcome,
+        result: { ...(outcome.result as object), warning: sandbox.warning },
+      }
+    }
+    // An agent beside its task never moves the task.
+    if (own !== undefined) return outcome
     // The task is in this sandbox from now on: the next agent on it finds it there.
     const row = await store.sessions.getSession(sessionId)
     const task = row?.issueId ? await store.issues.getIssue(row.issueId) : undefined
@@ -216,6 +250,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
   const run = async (
     record: EffectRow,
     input: SessionLaunchInput & { machineId?: MachineId | undefined },
+    own?: OwnCheckout,
   ): Promise<EffectOutcome> => {
     const sessionId = record.target.id as SessionId
     if (await sessionExists(sessionId)) {
@@ -241,7 +276,7 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
       try {
         return {
           status: 'succeeded',
-          result: await spawnAgentNow(parts(), sessionId, input, input.spawnAgent),
+          result: await spawnAgentNow(parts(), sessionId, input, input.spawnAgent, own),
         }
       } catch (error) {
         return launchFailed(error)
@@ -282,10 +317,11 @@ export function registerSessionLaunchEffect(deps: SessionLaunchEffectDeps): void
         sessionId,
         ...(draftArtifacts !== undefined ? { draftArtifacts } : {}),
       })
-      const result: SessionSpawnResult = await createSessionNow(ctx, {
-        ...parsed,
-        machineId: input.machineId,
-      })
+      const result: SessionSpawnResult = await createSessionNow(
+        ctx,
+        { ...parsed, machineId: input.machineId },
+        own,
+      )
       // Attached to the draft now: the held copies have done their job.
       for (const held of draftArtifactUploads ?? []) {
         await deps.services.pendingUploads.discard(held.uploadId, asUserId(writer.id))
@@ -416,6 +452,8 @@ async function spawnAgentNow(
   sessionId: SessionId,
   input: SessionLaunchInput & { machineId?: MachineId | undefined },
   spawn: NonNullable<SessionLaunchInput['spawnAgent']>,
+  /** The agent's own checkout beside its task's worktree (POD-9345). */
+  own?: OwnCheckout,
 ): Promise<SessionSpawnResult> {
   const issue = spawn.issueSession
   return await live.sessions.createSession({
@@ -433,7 +471,9 @@ async function spawnAgentNow(
     spawnedBy: spawn.spawnedBy,
     ...(input.machineId !== undefined ? { machineId: input.machineId } : {}),
     // An agent spawned into a sandbox that may not have the repository yet (POD-9344).
-    ...(issue === undefined && (await services.sandboxes.isSandbox(input.machineId))
+    ...(issue === undefined &&
+    own === undefined &&
+    (await services.sandboxes.isSandbox(input.machineId))
       ? { planTarget: true as const }
       : {}),
     ...(spawn.name !== undefined ? { name: spawn.name } : {}),
@@ -449,6 +489,7 @@ async function spawnAgentNow(
           ...(issue.workFolder !== undefined ? { workFolder: issue.workFolder } : {}),
           ...(issue.issueWorktree !== undefined ? { issueWorktree: issue.issueWorktree } : {}),
           ...(issue.clone !== undefined ? { clone: issue.clone } : {}),
+          ...(issue.ownBranch !== undefined ? { ownBranch: issue.ownBranch } : {}),
           ...(issue.transfer !== undefined
             ? {
                 transfer: {
@@ -462,6 +503,7 @@ async function spawnAgentNow(
             : {}),
         }
       : {}),
+    ...own,
     // A WAKE'S SPAWN (POD-8388): the message that woke it is the session's first turn, queued in
     // the start's own commit with the row and its run, as a spawn's task is. One it cannot take
     // fails the start, and with it the message.

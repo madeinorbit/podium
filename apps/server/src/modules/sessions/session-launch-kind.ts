@@ -73,9 +73,12 @@ const IssueSessionLaunch = z
         candidates: z.array(z.string().max(4096)).max(4096),
         targetRepoPath: z.string().min(1).max(4096).optional(),
         startByMs: z.number().optional(),
+        sourceMember: z.string().min(1).max(256).optional(),
       })
       .strict()
       .optional(),
+    /** The session works on this branch of its own (POD-9345). */
+    ownBranch: z.string().min(1).max(1024).optional(),
   })
   .strict()
 

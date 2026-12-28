@@ -1134,6 +1134,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           ...(o.transfer
             ? { transfer: { ...o.transfer, candidates: [...o.transfer.candidates] } }
             : {}),
+          ...(o.ownBranch ? { ownBranch: o.ownBranch } : {}),
         },
       })
       return {
@@ -1783,6 +1784,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
       principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
       connectedMachines: async () => await machines.connectedSet(),
+      isSandbox: async (machineId) => await sandboxes.isSandbox(machineId),
       // A session's mail is its own owner's (POD-6284): the row, not its task.
       sessionOwnerUserId: async (sessionId) =>
         (await store.sessions.getSession(sessionId))?.ownerUserId,

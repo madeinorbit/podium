@@ -379,6 +379,10 @@ export async function freeWorktreesAfterSessionGone(
   store: SessionStore,
   session: { readonly machineId: MachineId; readonly cwd: string },
 ): Promise<void> {
+  // An agent with a branch of its own has settled for good (POD-9345). Loaded when first needed:
+  // that module brings the branch transfer, and with it the session start's, along.
+  const { saveBranchesOfGoneSession } = await import('../cloud/agent-branches')
+  await saveBranchesOfGoneSession(store, session)
   const owners = await store.issues.worktreeOwnerCandidates([session.cwd])
   for (const owner of owners) {
     if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue
