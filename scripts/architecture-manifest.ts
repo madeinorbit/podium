@@ -528,7 +528,7 @@ export const MANIFEST: Readonly<Record<string, WorkspaceTags>> = {
   // accounts, password sign-in, device sign-ins, one-time codes and the
   // capability list, one implementation for the self-hosted server (SQLite)
   // and the cloud (Postgres). NODE-ONLY: it hashes and signs with node:crypto
-  // and holds a database handle. It reaches the model leaf and nothing else,
+  // and holds a database handle. It reaches the model leaf and the OAuth plugins,
   // and never an app, so podium-cloud can depend on it.
   'packages/identity': {
     layer: 2,
