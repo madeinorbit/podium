@@ -171,6 +171,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "the plugins told of an ended assistant connection, one database's wiring; holds services, no rows",
   ),
   nothing(
+    `${S}modules/assistant-mcp/wait-tool.ts`,
+    'waiting',
+    'workspace id',
+    "how many of this process's requests wait for tasks, per workspace; an entry goes with its last wait",
+  ),
+  nothing(
     `${S}modules/workspace-import/job.ts`,
     'parts',
     'a StoreDatabase, weakly',

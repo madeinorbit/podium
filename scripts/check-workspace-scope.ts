@@ -88,6 +88,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     reason: 'a logger by namespace; its records name the workspace from the call context',
   },
   { name: 'query', reason: 'a tRPC query definition' },
+  { name: 'mergeTool', reason: 'an assistant tool definition with its wait bound' },
   { name: 'mutation', reason: 'a tRPC mutation definition' },
   { name: 'RegExp', reason: 'a regular expression' },
   { name: 'Symbol', reason: 'a unique symbol' },
@@ -137,6 +138,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'pathsInSettingsTier', reason: 'the settings paths of a tier, from the settings schema' },
   { name: 'granteeColumnOf', reason: 'a constant column value of a grant subject' },
   { name: 'defineMachine', reason: 'a state machine: its states and edges' },
+  { name: 'asIssueId', reason: 'a branded constant id' },
   { name: 'asWorkspaceId', reason: 'a branded constant id' },
   // Command, query and procedure definitions.
   { name: 'defineCommands', reason: 'a command namespace: its definitions' },
@@ -204,6 +206,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
   { name: 'defineHousekeepingJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineIdentityChangeJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineIdentityExpiryJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
+  { name: 'defineLiftHomeTasksJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineLoginCopyJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineMachineCommandSweepJobs', reason: 'job kinds, registered in `jobKinds` (listed)' },
   { name: 'defineMachineDiagnosticJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
