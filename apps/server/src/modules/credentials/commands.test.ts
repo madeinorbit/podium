@@ -316,6 +316,13 @@ describe('acceptance 1: who may run which command', () => {
       workspace: [],
       personal: [],
     })
+    await expect(
+      owner.credentials.projectEnvironment({ ...input, scope: 'personal', secret: null }),
+    ).resolves.toEqual({ ok: true })
+    await expect(owner.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: [],
+    })
   })
 
   it('credentials.list shows each person what they may see, with their access', async () => {

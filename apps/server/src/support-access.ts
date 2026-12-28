@@ -134,6 +134,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   // Queries that read a credential or a secret, or act beyond reading the workspace's records.
   ['assistantConnections.list', 'deny'], // connected assistants; a support member has none
   ['cloud.agentSetup', 'deny'],
+  ['cloud.settings', 'deny'],
   ['cloud.projectEnvironment', 'deny'],
   ['cloud.projectLog', 'deny'],
   ['connect.check', 'deny'], // reaches out from the server
@@ -327,7 +328,7 @@ export const SUPPORT_COMMAND_RULES: ReadonlyMap<string, SupportRule> = new Map<s
     ...writes('approvals', ['request']),
     ...writes('automations', ['create', 'remove', 'setEnabled', 'update']),
     // Cloud machine lifecycle commands change compute and are never support reads.
-    ...writes('cloud', ['createMachine', 'delete', 'sleep', 'wake']),
+    ...writes('cloud', ['createMachine', 'delete', 'retry', 'setSleepAfter', 'sleep', 'wake']),
     ...writes('concertmaster', [
       'ack',
       'ask',
