@@ -72,7 +72,6 @@ import { answerCommandFileWrite } from '../../apps/server/src/modules/machine-co
 import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
 import { appRouter } from '../../apps/server/src/router'
 import { memberFacts } from '../../apps/server/src/store/fixtures/test-support'
-import { permissiveFixturePrincipal } from '../../apps/server/src/test-support/capabilities'
 import { reportInventoryToServer } from '../../apps/server/src/test-support/daemon-inventory'
 import { runJobNow } from '../../apps/server/src/test-support/jobs'
 import { requestPartsOf } from '../../apps/server/src/test-support/request-parts'
@@ -475,14 +474,14 @@ async function world() {
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, issueId, {
       stage: 'done',
     })
-  const { capability } = userCommandPrincipal(store.workspaceId, alice, 'admin')
+  const principal = userCommandPrincipal(store.workspaceId, alice, 'admin')
   /** The person's client app. */
   const client = appRouter.createCaller({
     ...requestPartsOf(registry),
     repos: registry.services.repos,
     boundWorkspace: store.workspaceId,
-    capability,
-    principal: permissiveFixturePrincipal(store.workspaceId, capability),
+    capability: principal.capability,
+    principal,
   })
   const say = async (sessionId: SessionId, text: string) =>
     expect(
