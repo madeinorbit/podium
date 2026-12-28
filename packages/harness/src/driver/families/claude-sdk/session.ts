@@ -183,6 +183,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
         }
       : {}),
     startTurn: (input) => deps.engine.startTurn(input),
+    rejoinTurn: async (input) => deps.engine.rejoinTurn?.(input),
     requestNative: (sessionId, operation, options) => {
       const engine = deps.engine as ClaudeEngineHost & Pick<ClaudeSdkRuntimeHost, 'requestNative'>
       return (
@@ -517,6 +518,9 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
       )
       pump(sessionId)
       reportResumeRef(sessionId, handle)
+      // A turn the CLI kept running through the restart is still this session's.
+      const openTurn = entry.stream?.openTurn
+      if (openTurn) await contractRuntime.rejoinOpenTurn(sessionId, openTurn)
       return handle
     },
 
