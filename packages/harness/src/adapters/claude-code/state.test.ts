@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   CLAUDE_AUTO_MODE_PROMPT,
   CLAUDE_FOLDER_TRUST_SUMMARY,
+  CLAUDE_RESUME_SUMMARY,
   CLAUDE_TRANSCRIPT_DISABLED,
   classifyClaudeScreen,
 } from './state.js'
@@ -31,7 +32,74 @@ const FOLDER_TRUST_SCREEN_NUMBERED = [
   ' Enter to confirm · Esc to exit',
 ]
 
+/** Claude Code 2.1.358's folder-trust dialog, captured from the real CLI at 67
+ *  columns (POD-9245): a new question, the same rows. */
+const FOLDER_TRUST_SCREEN_2_1_358 = [
+  '───────────────────────────────────────────────────────────────────',
+  ' Trust this folder?',
+  ' /home/user/sbx/repos/demo',
+  ' Files here can run code without asking. Learn more',
+  ' ❯ No, exit',
+  '   Yes, I trust this folder',
+  ' enter to confirm · esc to cancel',
+]
+
+const RULE = '─'.repeat(67)
+/** The resume question. Its row texts are 2.1.358's own; the layout around them
+ *  is the other dialogs' (POD-9245: not captured from a running CLI). */
+const RESUME_SUMMARY_SCREEN = [
+  RULE,
+  ' Resuming the full session uses a lot of your usage limits.',
+  ' ❯ Resume from summary (instant, recommended)',
+  '   Resume full session as-is',
+  "   Don't ask me again",
+  ' enter to confirm · esc to cancel',
+]
+
 describe('Claude terminal screen classifier', () => {
+  describe('an open dialog (POD-9245)', () => {
+    it.each([
+      ['the folder-trust question of 2.1.358', FOLDER_TRUST_SCREEN_2_1_358, CLAUDE_FOLDER_TRUST_SUMMARY],
+      ['the resume question', RESUME_SUMMARY_SCREEN, CLAUDE_RESUME_SUMMARY],
+      [
+        'the usage-limit resume question',
+        [RULE, ' Resume this conversation?', ' ❯ Resume', '   Start a new conversation', ' enter to confirm · esc to cancel'],
+        CLAUDE_RESUME_SUMMARY,
+      ],
+    ] as const)('reports %s as a wait, without options', (_label, screen, summary) => {
+      const observation = classifyClaudeScreen(screen)
+      expect(observation.interactionVisible).toBe(true)
+      expect(observation.dialogOpen).toBe(true)
+      expect(observation.events).toEqual([
+        { kind: 'needs_user', need: 'question', summary, source: 'classifier', confidence: 0.3 },
+      ])
+    })
+
+    it('sees a dialog whose wording it does not know', () => {
+      const observation = classifyClaudeScreen([
+        '● Noted.',
+        RULE,
+        ' A question no version has asked yet',
+        ' ❯ The first choice',
+        '   The other choice',
+        ' enter to confirm · esc to cancel',
+      ])
+      expect(observation.dialogOpen).toBe(true)
+      expect(observation.events).toEqual([])
+    })
+
+    it.each([
+      ['an empty input box', ['❯ an earlier prompt', '● Resume from summary', RULE, '❯ ', RULE, '  ⏵⏵ auto mode on']],
+      ['a draft', [RULE, '❯ enter to confirm', RULE, '  ⏵⏵ auto mode on']],
+      ['a half-painted screen without a box', ['❯ an earlier prompt', '● Resume full session as-is']],
+      ['a blank screen', ['', '']],
+    ] as const)('does not take %s for one', (_label, screen) => {
+      const observation = classifyClaudeScreen(screen)
+      expect(observation.dialogOpen).toBe(false)
+      expect(observation.events).toEqual([])
+    })
+  })
+
   describe('the auto-mode default offer', () => {
     /** Claude Code 2.1.281's auto-mode default offer, as the daemon's VT buffer
      *  renders it at 120 columns (captured from the real CLI). Unnumbered:

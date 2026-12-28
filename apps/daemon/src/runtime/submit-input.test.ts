@@ -31,7 +31,11 @@ describe('submit recovery input evidence', () => {
       await expect(host.readInput?.(sessionId)).resolves.toBe('retained text')
       paint('')
       await expect(host.readInput?.(sessionId)).resolves.toBe('')
+      await expect(host.dialogOpen?.(sessionId)).resolves.toBe(false)
+      screen.write(Buffer.from(`\x1b[2J\x1b[H${'─'.repeat(80)}\r\n Trust this folder?\r\n ❯ No, exit\r\n   Yes, I trust this folder\r\n enter to confirm · esc to cancel`))
+      await expect(host.dialogOpen?.(sessionId)).resolves.toBe(true)
       observers.clearSession(sessionId)
+      await expect(host.dialogOpen?.(sessionId)).resolves.toBe(false)
       await expect(host.readInput?.(sessionId)).resolves.toBeUndefined()
     } finally { observers.disposeObservers(); screen.dispose() }
   })
