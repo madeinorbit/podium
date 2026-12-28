@@ -335,7 +335,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
           at,
           provenance: 'live',
           cursor: { segmentId: 'segment', components: { seq: 3 } },
-          observerGeneration: 3,
+          observerGeneration: 0,
           turnEpoch: 1,
         },
       })
@@ -374,7 +374,7 @@ describe('coarse runtime events across a daemon disconnect', () => {
         {
           deliveryId: 'rejected-generation',
           outcome: 'rejected',
-          rejectionReason: 'observer-generation-jump',
+          rejectionReason: 'stale-observer-generation',
         },
         {
           deliveryId: 'rejected-purged-session',
