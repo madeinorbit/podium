@@ -45,6 +45,21 @@ export type CloudPlace = z.infer<typeof CloudPlace>
 /** The size a sandbox gets when nobody chose one. */
 export const DEFAULT_CLOUD_SIZE: CloudMachineSize = 'medium'
 
+/**
+ * THE AGENTS OF THE SANDBOX IMAGE, by harness kind. The image recipe installs this list
+ * (podium-cloud `sandbox-image/provision.sh`), and a sandbox whose daemon has not reported yet is
+ * judged by it (`harnessRejection`): it has no inventory of its own.
+ */
+export const SANDBOX_IMAGE_HARNESSES = [
+  'claude-code',
+  'codex',
+  'opencode',
+  'pi',
+  'grok',
+  'cursor',
+  'antigravity',
+] as const satisfies readonly HarnessAgent[]
+
 /** A machine of the workspace, or the cloud. */
 export const PlacementField = z.union([z.literal(CLOUD_PLACE), MachineIdField])
 export type Placement = z.infer<typeof PlacementField>

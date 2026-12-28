@@ -352,6 +352,7 @@ export type MachineCapabilityFacts = Pick<
   | 'revokedAt'
   | 'supersededBy'
   | 'daemonReadiness'
+  | 'sandbox'
 >
 
 export interface MachineFactsSnapshot {

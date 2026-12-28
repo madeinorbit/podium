@@ -235,6 +235,7 @@ const schema = {
       revokedAt: { type: 'isoDate', optional: true, nullable: true, source: machineAccess() },
       supersededBy: { type: 'id', optional: true, nullable: true, source: machineAccess() },
       podiumManaged: { type: 'boolean', optional: true, source: machineAccess() },
+      sandbox: { type: 'boolean', optional: true, source: machineAccess() },
       hostsServer: { type: 'boolean', optional: true, source: machineAccess() },
       serverMoveSupported: { type: 'boolean', optional: true, source: machineAccess() },
       // Services and transport. `services`, presence and availability are the

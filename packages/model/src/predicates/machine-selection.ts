@@ -15,6 +15,8 @@
  * 4, its `use` decision) as INPUT and stay pure; they never resolve a principal,
  * and no type in this file grows an owner field.
  */
+
+import { SANDBOX_IMAGE_HARNESSES } from '../entities/cloud-machine'
 import {
   type AgentProbeError,
   type MachineComponent,
@@ -58,6 +60,11 @@ export interface SelectableMachine {
    * never touch an inventory.
    */
   use?: MachineUseDecision
+  /**
+   * A sandbox a start made (docs/design/cloud-sandboxes.md 3.1). It is never offered where a
+   * machine is chosen and never picked implicitly: a start reaches it through its task or by id.
+   */
+  sandbox?: boolean
 }
 export interface RecentSession {
   machineId?: MachineId
@@ -120,9 +127,11 @@ function selectionRank(
   )
 }
 
-/** Presentation only: retain distinct online identities, hide stale offline names. */
+/** Presentation only: retain distinct online identities, hide stale offline names and sandboxes. */
 export function preferredMachineChoices<M extends SelectableMachine>(machines: M[]): M[] {
-  const live = machines.filter((machine) => !machine.revokedAt && !machine.supersededBy)
+  const live = machines.filter(
+    (machine) => !machine.revokedAt && !machine.supersededBy && machine.sandbox !== true,
+  )
   const onlineNames = new Set(
     live.filter((machine) => machine.online && machine.name).map((machine) => machine.name),
   )
@@ -279,12 +288,21 @@ export function agentCapabilityRejection<M extends HandoffMachine>(
   if (machine.revokedAt || machine.supersededBy || machine.use === 'denied') return 'unauthorized'
   const structural = structuralRejection(machine)
   if (structural !== undefined) return structural
+  if (awaitsFirstReport(machine)) return harnessRejection(machine, agentKind)
   if (machinePresence(machine) === 'Reconnecting') return 'reconnecting'
   if (machinePresence(machine) === 'Offline' || machine.availability?.daemon !== true)
     return 'offline'
   const execution = agentExecutionRejection(machine)
   if (execution !== undefined) return execution
   return harnessRejection(machine, agentKind)
+}
+
+/**
+ * A sandbox whose daemon never reported: it is being made, and work for it waits in rows. It is
+ * judged by the sandbox image, not by presence or an inventory (design 3.3).
+ */
+export function awaitsFirstReport<M extends HandoffMachine>(machine: M): boolean {
+  return machine.sandbox === true && machine.inventory === undefined
 }
 
 /**
@@ -334,7 +352,12 @@ export function harnessRejection<M extends HandoffMachine>(
   agentKind: string,
 ): 'inventory-unavailable' | 'harness-probe-timed-out' | 'harness-missing' | undefined {
   if (agentKind === 'shell') return undefined
-  if (!machine.inventory) return 'inventory-unavailable'
+  if (!machine.inventory) {
+    if (!awaitsFirstReport(machine)) return 'inventory-unavailable'
+    return SANDBOX_IMAGE_HARNESSES.some((kind) => kind === agentKind)
+      ? undefined
+      : 'harness-missing'
+  }
   const harness = machine.inventory.agents.find((agent) => agent.kind === agentKind)
   if (harness?.installed === null) return 'harness-probe-timed-out'
   if (harness?.installed !== true) return 'harness-missing'

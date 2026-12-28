@@ -375,6 +375,8 @@ export async function sessionProjectionPass(
 /** What a start waits on, by the kind of the command its row names. */
 function startWaitOf(commandId: string): SessionMeta['startWait'] {
   if (isCloneOfStart(commandId)) return 'cloning'
+  // The run of the task's first start, which makes the worktree this session joins (POD-9344).
+  if (commandId.startsWith('session-run:')) return 'worktree'
   const leg = branchStepOf(commandId)
   return leg ? (`branch-${leg}` as const) : undefined
 }

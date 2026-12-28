@@ -42,6 +42,7 @@ import { memberMachineUseFailure } from '../../machine-queries/stored-access'
 import { ensureRepoOnMachine, type SourceRepo } from '../../repos/ensure-on-machine'
 import { SESSION_DELIVER_KIND } from '../deliver-command'
 import { sessionPartition } from '../park-command'
+import { restartablePlan, restartPlannedStart } from '../planned-restart'
 import { advanceMove, newMoveId, showMove } from './move'
 import { decideEnd } from './move-table'
 import { HANDOFF_UNKNOWN_SESSION } from './ports'
@@ -60,6 +61,8 @@ export type MoveOpening =
   | { readonly kind: 'opened'; readonly move: MachineMoveRow }
   /** Another open move of the session to the same machine: the asker follows that one. */
   | { readonly kind: 'joined'; readonly move: MachineMoveRow }
+  /** The session's first start never ran: it starts on the target instead; nothing to carry. */
+  | { readonly kind: 'started-there' }
 
 const refuse = (message: string): never => {
   throw new TRPCError({ code: 'PRECONDITION_FAILED', message })
@@ -128,6 +131,30 @@ export async function openMove(
     const already = await store.machineMoves.openOf(row.id)
     if (already?.effectId === input.effectId) return { kind: 'opened', move: already }
     if (row.machineId === input.targetMachineId) refuse('session is already on that machine')
+    // A START THAT NEVER RAN (POD-9344) has no conversation and no worktree to carry: it is asked
+    // for again on the target. The harness is the target's to have, not a package's to hold.
+    if (restartablePlan(row) !== undefined) {
+      const failure = await memberMachineUseFailure(store, member, input.targetMachineId)
+      if (failure !== undefined) throw machineUseRefusal(failure, input.targetMachineId)
+      return await asSystemWrite(
+        async () =>
+          (
+            await ctx.ledger.writes.system('sessions.lifecycle').commit({
+              write: async (scope: WriteScope): Promise<MoveOpening> => {
+                const refused = await restartPlannedStart(
+                  store,
+                  scope,
+                  row,
+                  input.targetMachineId,
+                  new Date(now).toISOString(),
+                )
+                if (refused !== undefined) refuse(refused.refused)
+                return { kind: 'started-there' }
+              },
+            })
+          ).result,
+      )
+    }
     // Asked of the capability table and of the package format's own list of kinds.
     if (
       !harnessSupportsHandoff(row.agentKind) ||

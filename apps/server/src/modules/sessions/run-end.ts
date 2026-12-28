@@ -44,7 +44,7 @@
  * process, the background worker) leaves the row right, and client apps read it through Sync.
  */
 import { createLogger, describeError } from '@podium/logger'
-import type { IssueId, SessionId } from '@podium/model'
+import { asIssueId, type IssueId, type SessionId } from '@podium/model'
 import { sessionRunStatus } from '@podium/protocol/command-status'
 import {
   type IssueWorktreeWrite,
@@ -295,13 +295,32 @@ async function writeEnd(
   if (issueWrite) {
     const repoPath =
       body.wish.firstStart?.workFolder?.repoPath ?? body.setup?.workFolder?.repoPath ?? ''
+    const end = worktreeEndOf(command, result, repoPath)
     await applyIssueWorktreeEnd(store, {
       command,
       write: issueWrite,
-      end: worktreeEndOf(command, result, repoPath),
+      end,
       otherOpenSessions: await otherOpenSessions(store, issueWrite.issueId, sessionId),
       now,
     })
+    if (issueWrite.issueStart === true && end.kind !== 'unknown') {
+      // The sessions that joined the task while its first start waited for the code (POD-9344).
+      const { continueAfterIssueRun } = await import('./clone-start')
+      await continueAfterIssueRun(
+        store,
+        scope,
+        {
+          id: sessionId,
+          issueId: asIssueId(issueWrite.issueId),
+          machineId: command.machineId,
+        },
+        command.id,
+        end.kind === 'made'
+          ? { worktreePath: end.path, repoPath: end.repoPath }
+          : { failed: failure ?? "Couldn't start: the task's worktree was not made" },
+        now,
+      )
+    }
   }
   if (!row || row.deletedAt) return false
   await settlePlacedMove(store, scope, row, command, body)

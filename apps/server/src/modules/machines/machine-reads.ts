@@ -191,7 +191,11 @@ export abstract class MachineReads {
   async defaultMachine(): Promise<MachineId> {
     const presence = await this.presenceNow()
     const target = (await this.machineRecords()).find(
-      (m) => !m.revokedAt && m.serviceAssignment.agentExecution && presence.daemon(m.id),
+      (m) =>
+        !m.revokedAt &&
+        m.sandbox !== true &&
+        m.serviceAssignment.agentExecution &&
+        presence.daemon(m.id),
     )
     if (!target)
       throw new TRPCError({
@@ -230,7 +234,8 @@ export abstract class MachineReads {
     // path must not OFFER a machine the principal cannot use, and an implicit
     // pick offers one without asking. Decorated rows make the existing
     // capability predicate refuse them for us, in the same branch as offline.
-    const machines = await this.listMachines(use)
+    // A sandbox serves the tasks it was made for or was named by: never an implicit pick.
+    const machines = (await this.listMachines(use)).filter((machine) => machine.sandbox !== true)
     const selected = machines.find((machine) => machine.id === legacy)
     if (selected && agentCapabilityRejectionForSelection(selected, agentKind) === undefined)
       return legacy
@@ -523,7 +528,10 @@ export abstract class MachineReads {
   /** Pick an online machine reporting the repo, or refuse through defaultMachine. */
   async pickMachineForRepo(_originUrl: string | undefined, cwd: string): Promise<MachineId> {
     const presence = await this.presenceNow()
-    const online = presence.linkedIds()
+    const sandboxes = new Set(
+      (await this.machineRecords()).filter((m) => m.sandbox === true).map((m) => m.id),
+    )
+    const online = presence.linkedIds().filter((id) => !sandboxes.has(id))
     // A removed repo would make a retained positive unsafe. Resolve per pick;
     // absent repos and machines that disconnected during the read do not match.
     const reposByMachine = await this.reposByMachine()
@@ -606,6 +614,7 @@ export abstract class MachineReads {
       online: !m.revokedAt && presence.online(m),
       revokedAt: m.revokedAt,
       supersededBy: m.supersededBy,
+      ...(m.sandbox ? { sandbox: true as const } : {}),
       ...(services ? { services } : {}),
       // POD-2700: the durable structural axis, `SEE`-visible beside `online`.
       // Omitted when the row has NOT been evaluated, which is how a reader

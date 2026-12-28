@@ -25,8 +25,14 @@
  *
  * Nothing here throws for an expected case (POD-8058 rule 3b).
  */
-import type { MachineId, SessionId } from '@podium/model'
-import { joinMachinePath, type UserId } from '@podium/model'
+import {
+  asIssueId,
+  joinMachinePath,
+  type MachineId,
+  machinePathsEqual,
+  type SessionId,
+  type UserId,
+} from '@podium/model'
 import { BranchTransferFacts, SessionRunCommandBody } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import { z } from 'zod'
@@ -34,7 +40,7 @@ import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import type { SessionColumnPatch } from '../../store/sessions'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
-import { machineNameOf } from '../issues/issue-worktree-end'
+import { applyIssueWorktreeEnd, machineNameOf } from '../issues/issue-worktree-end'
 import {
   type CommandEndedContext,
   cancelMachineCommand,
@@ -75,6 +81,23 @@ export const PlannedStart = z.object({
    * that goes on to the first leg (the legs carry them in their bodies).
    */
   transfer: BranchTransferFacts.optional(),
+  /** The repository the start's machine lacks, for a start asked for again (POD-9344). */
+  sourceRepo: z
+    .object({
+      machineId: z.string().min(1).max(512),
+      path: z.string().min(1).max(4096),
+      originUrl: z.string().max(4096).nullable(),
+      repoId: z.string().max(512).nullable(),
+      prefix: z.string().max(256).nullable(),
+    })
+    .optional(),
+  /**
+   * The start waits for the run that makes its issue's worktree (POD-9344): that run's id. The
+   * session joined a task whose first agent still waits for the code.
+   */
+  afterRun: z.string().min(1).max(512).optional(),
+  /** How often this start was asked for again (`planned-restart.ts`). */
+  attempt: z.number().int().nonnegative().optional(),
 })
 export type PlannedStart = z.infer<typeof PlannedStart>
 
@@ -150,17 +173,22 @@ async function writeAfterClone(
   // Gone, or it waits on something else now (a stop or a delete ended the wait): nothing to do.
   if (!row || row.deletedAt || row.startWaitsOn !== command.id) return
   const waiting = { startWaitsOn: command.id, machineId: command.machineId }
-  const plan = plannedStartOf(row)
   const fail = async (reason: string): Promise<void> => {
     const machine = await machineNameOf(store, command.machineId)
-    await writeFailure(store, scope, row, cloneFailureSentence(machine, reason), now, waiting)
+    await failWaitingStart(store, scope, row, cloneFailureSentence(machine, reason), now, waiting)
   }
   if ('failed' in outcome) return await fail(outcome.failed)
-  if (!plan) return await fail('the planned start does not read')
+  const read = plannedStartOf(row)
+  if (!read) return await fail('the planned start does not read')
+  // An issue's start: its worktree is under the cloned repository (POD-9344).
+  const plan = await rehomePlan(store, read, outcome.repoPath, now)
+  const folder = plan.run.wish.firstStart?.workFolder
   const cwd =
-    plan.cwdSuffix.length > 0
-      ? joinMachinePath(outcome.repoPath, ...plan.cwdSuffix)
-      : outcome.repoPath
+    folder !== undefined
+      ? folder.path
+      : plan.cwdSuffix.length > 0
+        ? joinMachinePath(outcome.repoPath, ...plan.cwdSuffix)
+        : outcome.repoPath
   const placed = await store.sessions.updateColumns(
     scope,
     sessionId,
@@ -217,11 +245,15 @@ export async function writeFailure(
   failure: string,
   now: string,
   condition: Parameters<SessionStore['sessions']['updateColumns']>[3],
+  keepPlan = false,
 ): Promise<void> {
   const written = await store.sessions.updateColumns(
     scope,
     row.id,
-    failedStartColumns(row, failure, now),
+    {
+      ...failedStartColumns(row, failure, now),
+      ...(keepPlan ? { startRunJson: row.startRunJson ?? null } : {}),
+    },
     condition,
   )
   if (written.kind !== 'updated') return
@@ -232,6 +264,162 @@ export async function writeFailure(
     subject: row.id,
     payload: { code: -1, ...(row.spawnedBy ? { spawnedBy: row.spawnedBy } : {}) },
   })
+}
+
+/**
+ * The planned run moved to the repository's real path on the target, and the issue's columns the
+ * start wrote with it (`repoPath`, `worktreePath`), each only while it still holds the start's
+ * value. Unchanged when the start already planned that path.
+ */
+export async function rehomePlan(
+  store: SessionStore,
+  plan: PlannedStart,
+  repoPath: string,
+  now: string,
+): Promise<PlannedStart> {
+  const folder = plan.run.wish.firstStart?.workFolder
+  const written = plan.run.wish.issueWorktree
+  if (!folder || machinePathsEqual(folder.repoPath, repoPath)) return plan
+  const path = worktreePathFor(repoPath, folder.branch)
+  if (written) {
+    await store.issues.applyWorktreeEnd(
+      asIssueId(written.issueId),
+      {
+        repoPath: { wrote: written.wrote.repoPath, to: repoPath },
+        worktreePath: { wrote: written.wrote.worktreePath, to: path },
+      },
+      now,
+    )
+  }
+  const firstStart = plan.run.wish.firstStart
+  return {
+    ...plan,
+    run: {
+      ...plan.run,
+      wish: {
+        ...plan.run.wish,
+        ...(firstStart
+          ? { firstStart: { ...firstStart, workFolder: { ...folder, repoPath, path } } }
+          : {}),
+        ...(written
+          ? {
+              issueWorktree: {
+                ...written,
+                wrote: { ...written.wrote, repoPath, worktreePath: path },
+              },
+            }
+          : {}),
+      },
+    },
+  }
+}
+
+/** An issue's worktree under a repository: `<repo>/.worktrees/<branch with / as ->`. */
+export function worktreePathFor(repoPath: string, branch: string): string {
+  return joinMachinePath(repoPath, '.worktrees', branch.replace(/\//g, '-'))
+}
+
+/**
+ * A START THAT WAITED FAILED, in the transaction that ended what it waited on: the failure on the
+ * row, the issue put back as one whose work folder was never reached, and the same failure for the
+ * sessions that joined the task meanwhile and waited for this start's worktree.
+ */
+export async function failWaitingStart(
+  store: SessionStore,
+  scope: WriteScope,
+  row: SessionRow,
+  failure: string,
+  now: string,
+  condition: Parameters<SessionStore['sessions']['updateColumns']>[3],
+  /** Keep the plan on the row: the start can be asked for again (`planned-restart.ts`). */
+  keepPlan = false,
+): Promise<void> {
+  const plan = plannedStartOf(row)
+  await writeFailure(store, scope, row, failure, now, condition, keepPlan)
+  const issueWorktree = plan?.run.wish.issueWorktree
+  if (issueWorktree) {
+    await applyIssueWorktreeEnd(store, {
+      command: { id: plan.runId, machineId: row.machineId },
+      write: issueWorktree,
+      end: { kind: 'not-reached' },
+      otherOpenSessions: false,
+      now,
+    })
+  }
+  if (plan)
+    await continueAfterIssueRun(store, scope, row, plan.runId, { failed: failure }, now, keepPlan)
+}
+
+/**
+ * THE RUN THAT MAKES AN ISSUE'S WORKTREE ENDED, or never will run: the sessions of the issue that
+ * wait for it (`PlannedStart.afterRun`) start in the worktree, or fail with its sentence. In the
+ * ending transaction, rows only.
+ */
+export async function continueAfterIssueRun(
+  store: SessionStore,
+  scope: WriteScope,
+  of: Pick<SessionRow, 'id' | 'issueId' | 'machineId'>,
+  runId: string,
+  outcome:
+    | { readonly worktreePath: string; readonly repoPath: string }
+    | { readonly failed: string },
+  now: string,
+  keepPlan = false,
+): Promise<void> {
+  if (!of.issueId) return
+  const waiting = (await store.sessions.findSessionsByIssueIds([of.issueId])).filter(
+    (row) => !row.deletedAt && row.startWaitsOn === runId && row.id !== of.id,
+  )
+  for (const row of waiting) {
+    const condition = { startWaitsOn: runId, machineId: row.machineId }
+    const plan = plannedStartOf(row)
+    if ('failed' in outcome || !plan) {
+      const failure =
+        'failed' in outcome ? outcome.failed : "Couldn't start: the plan does not read"
+      await writeFailure(store, scope, row, failure, now, condition, keepPlan)
+      continue
+    }
+    const first = plan.run.wish.firstStart
+    const folder = first?.workFolder
+    const run: SessionRunCommandBody =
+      first && folder
+        ? {
+            ...plan.run,
+            wish: {
+              ...plan.run.wish,
+              firstStart: {
+                ...first,
+                workFolder: { ...folder, repoPath: outcome.repoPath, path: outcome.worktreePath },
+              },
+            },
+          }
+        : plan.run
+    // The columns it would write are the ones the first start's end just wrote.
+    const { issueWorktree: _written, ...wish } = run.wish
+    const placed = await store.sessions.updateColumns(
+      scope,
+      row.id,
+      { cwd: outcome.worktreePath, startWaitsOn: null, startRunJson: null },
+      condition,
+    )
+    if (placed.kind !== 'updated') continue
+    const refusal = await createPlannedRun(store, row.machineId, row.id, {
+      ...plan,
+      run: { ...run, wish },
+    })
+    if (refusal === undefined) await ensureDeliverCommands(store, row.id)
+    else {
+      const machine = await machineNameOf(store, row.machineId)
+      await writeFailure(
+        store,
+        scope,
+        placed.row,
+        `Couldn't start on ${machine}: ${refusal}`,
+        now,
+        { machineId: row.machineId, status: 'starting' },
+      )
+    }
+  }
 }
 
 /**

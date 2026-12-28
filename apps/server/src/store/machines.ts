@@ -163,7 +163,10 @@ type MachineSelect = Pick<
   | 'podiumManaged'
   | 'updateChannelOverride'
   | 'componentsJson'
->
+> & {
+  /** `cloud_machines.purpose` of a cloud machine; null for any other. */
+  readonly cloudPurpose: string | null
+}
 
 /** The columns every machine read projects — the same list, spelled once. */
 const MACHINE_COLUMNS = (t: StoreTables) => ({
@@ -189,6 +192,13 @@ const MACHINE_COLUMNS = (t: StoreTables) => ({
   podiumManaged: t.machines.podiumManaged,
   updateChannelOverride: t.machines.updateChannelOverride,
   componentsJson: t.machines.componentsJson,
+  // Written once with the cloud row, never changed. The names are spelled out: in a select from
+  // one table a column chunk loses its table, and the condition would compare a column to itself.
+  cloudPurpose: sql<
+    string | null
+  >`(SELECT "cloud"."purpose" FROM "cloud_machines" "cloud" WHERE "cloud"."workspace_id" = "machines"."workspace_id" AND "cloud"."machine_id" = "machines"."id")`.as(
+    'cloud_purpose',
+  ),
 })
 
 export function machineRecordFromRow(r: MachineSelect): MachineRecord {
@@ -207,6 +217,7 @@ export function machineRecordFromRow(r: MachineSelect): MachineRecord {
     createdAt: r.createdAt,
     lastSeenAt: r.lastSeenAt,
     podiumManaged: r.podiumManaged,
+    ...(r.cloudPurpose === 'sandbox' ? { sandbox: true as const } : {}),
     // POD-1882: null is MEANINGFUL — no per-machine pin, so this machine follows
     // the fleet default. `catch(null)` keeps an unreadable value reading as "not
     // pinned" rather than inventing a channel for it.

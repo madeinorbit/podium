@@ -12,6 +12,7 @@ import {
   type AgentCapabilityRejection,
   type AgentLoginCondition,
   agentExecutionRejection,
+  awaitsFirstReport,
   type HandoffMachine,
   harnessRejection,
   type SelectableMachine,
@@ -109,6 +110,11 @@ export function machineRejection<M extends HandoffMachine>(
 ): MachineRejection | undefined {
   const structural = structuralEligibility(machine, requirement)
   if (structural !== undefined) return structural
+  if (awaitsFirstReport(machine) && requirement.need !== 'run-server') {
+    return requirement.need === 'run-agent'
+      ? harnessRejection(machine, requirement.agentKind)
+      : undefined
+  }
   if (machinePresence(machine) === 'Reconnecting') return 'reconnecting'
   if (machinePresence(machine) === 'Offline' || machine.availability?.daemon !== true)
     return 'offline'

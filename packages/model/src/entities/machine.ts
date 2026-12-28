@@ -627,6 +627,8 @@ export const MachineWire = z.object({
   /** Whether this machine was paired as a Podium-managed host. */ podiumManaged: z
     .boolean()
     .optional(),
+  /** A sandbox a start made, never offered as a machine (POD-9344). */
+  sandbox: z.literal(true).optional(),
   /** SEE: compatibility projection of desired assignment; never attachment evidence. */
   components: z.array(MachineComponent).optional(),
   /** `USE` — see {@link Inventory}. */

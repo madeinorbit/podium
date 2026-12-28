@@ -37,12 +37,14 @@
 
 import {
   asUserId,
+  CLOUD_PLACE,
   type EffectTarget,
   IssueBoardStage,
   type IssueId,
   type MachineId,
   NewIssueId,
   NewSessionId,
+  type Placement,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
@@ -86,7 +88,7 @@ export const IssueStartInput = (defOf('create').input as unknown as z.AnyZodObje
   .extend({ sessionId: NewSessionId, stage: IssueBoardStage.optional() })
 export type IssueStartInput = z.infer<typeof IssueStartInput> & {
   readonly sessionId: string
-  readonly machineId?: MachineId
+  readonly machineId?: Placement
   readonly stage?: IssueBoardStage
 }
 
@@ -168,7 +170,11 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     }
     const caller = await writerOf(record)
     if (!caller) return failed('refused', NO_LONGER_ALLOWED)
-    if (create.machineId !== undefined && !(await mayUse(caller, create.machineId))) {
+    if (
+      create.machineId !== undefined &&
+      create.machineId !== CLOUD_PLACE &&
+      !(await mayUse(caller, create.machineId))
+    ) {
       return failed('refused', NO_LONGER_ALLOWED)
     }
     // The target check refused an existing id at create; one here is a race
@@ -240,6 +246,8 @@ export function registerIssueStartEffect(deps: IssueStartEffectDeps): void {
     // does when it names none: the start's placement asks the daemon. Never asked in the request.
     ready: (_record, input) => {
       const machines = deps.live().machines
+      // The cloud needs no machine: its sandbox is made by the start (POD-9344).
+      if (input.machineId === CLOUD_PLACE) return true
       return input.machineId !== undefined
         ? machines.linkedHere(input.machineId)
         : machines.linkedHereIds().length > 0

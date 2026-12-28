@@ -81,6 +81,7 @@ import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/
 import { AutomationsService } from './modules/automations/service'
 import { scanCheckouts } from './modules/checkouts/query'
 import { CloudMachineService } from './modules/cloud/machines'
+import { SandboxPlacement } from './modules/cloud/placement'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import {
@@ -417,6 +418,8 @@ export interface ApiServiceMembers {
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
+  /** Which sandbox a start in the cloud uses (POD-9344). */
+  readonly sandboxes: SandboxPlacement
   readonly memoryPrompt: MemoryPrompt
   readonly memory: MemoryService
   /**
@@ -860,9 +863,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const cloudMachines = new CloudMachineService({
     store,
     cloudConfigured: parts.cloud?.configured === true,
+    hosted: parts.capabilities.mode === 'hosted',
     workspaceLimits: parts.workspaceLimits,
     now,
   })
+  const sandboxes = new SandboxPlacement({ store, cloudMachines })
   const memoryPrompt = new MemoryPrompt({
     memory: personMemory,
     isConcertmaster,
@@ -1086,6 +1091,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     machineName: async (machineId) =>
       (await store.machines.getMachine(machineId))?.name ?? machineId,
     connectedMachines: async () => await machines.connectedSet(),
+    sandboxes,
     getSettings: async (forUser) =>
       forUser ? await store.settings.getSettingsFor(forUser) : await store.settings.getSettings(),
     // AN ISSUE'S SESSION IS A LAUNCH RECORD (POD-8400), written in the start's or add-session's
@@ -1120,6 +1126,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           },
           ...(o.workFolder ? { workFolder: o.workFolder } : {}),
           ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
+          ...(o.clone ? { clone: { ...o.clone, cwdSuffix: [...o.clone.cwdSuffix] } } : {}),
           ...(o.transfer
             ? { transfer: { ...o.transfer, candidates: [...o.transfer.candidates] } }
             : {}),
@@ -2264,6 +2271,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     assistantConnections,
     personMemory,
     cloudMachines,
+    sandboxes,
     memoryPrompt,
     memory,
     costs,

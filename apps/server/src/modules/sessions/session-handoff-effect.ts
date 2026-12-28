@@ -187,7 +187,7 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
       }
       const agent = agentOf(ctx.record)
       try {
-        await openMove(deps.store, {
+        const opened = await openMove(deps.store, {
           sessionId: ctx.record.target.id as SessionId,
           targetMachineId: ctx.input.machineId,
           effectId: ctx.record.id,
@@ -196,6 +196,10 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
             accountableMember: onBehalfOfUser(caller.principal),
           },
         })
+        if (opened.kind === 'started-there') {
+          const row = await deps.store.sessions.getSession(ctx.record.target.id as SessionId)
+          return { status: 'succeeded', result: { ok: true, newCwd: row?.cwd ?? '' } }
+        }
         // The move's legs settle the record from here.
         return { status: 'running' }
       } catch (error) {

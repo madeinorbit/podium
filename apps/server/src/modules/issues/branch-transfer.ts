@@ -100,13 +100,15 @@ import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import { ensureRepoOnMachine, type SourceRepo } from '../repos/ensure-on-machine'
 import {
   createPlannedRun,
+  failWaitingStart,
   type PlannedStart,
   plannedStartOf,
+  rehomePlan,
   writeFailure,
 } from '../sessions/clone-start'
 import { ensureDeliverCommands } from '../sessions/deliver-command'
 import { branchLegId, branchLegOf, resumeTransferId } from './branch-transfer-ids'
-import { applyIssueWorktreeEnd, machineNameOf } from './issue-worktree-end'
+import { machineNameOf } from './issue-worktree-end'
 
 const log = createLogger('server:branch-transfer')
 
@@ -295,25 +297,14 @@ export async function finish(
   if (!row) return
   const target = facts.targetMachineId as MachineId
   const waiting = { startWaitsOn: endedId, machineId: target }
-  const failWith = async (reason: string, plan?: PlannedStart): Promise<void> => {
+  const failWith = async (reason: string): Promise<void> => {
     const machine = await machineNameOf(store, target)
-    await writeFailure(store, scope, row, branchFailureSentence(machine, reason), now, waiting)
-    const issueWorktree = plan?.run.wish.issueWorktree
-    if (issueWorktree) {
-      // The issue's start is put back as a start whose work folder was never reached.
-      await applyIssueWorktreeEnd(store, {
-        command: { id: endedId, machineId: target },
-        write: issueWorktree,
-        end: { kind: 'not-reached' },
-        otherOpenSessions: false,
-        now,
-      })
-    }
+    await failWaitingStart(store, scope, row, branchFailureSentence(machine, reason), now, waiting)
   }
   switch (facts.for) {
     case 'start': {
       const plan = plannedStartOf(row)
-      if ('failed' in outcome) return await failWith(outcome.failed, plan)
+      if ('failed' in outcome) return await failWith(outcome.failed)
       if (!plan) return await failWith('the planned start does not read')
       const folder = plan.run.wish.firstStart?.workFolder
       const run: SessionRunCommandBody = {
@@ -579,59 +570,6 @@ export async function continueTransferAfterClone(
     )
     if (placed.kind !== 'updated') await cancelMachineCommand(store, created.id)
   })
-}
-
-/**
- * The planned run moved to the repository's real path on the target, and the issue's columns the
- * start wrote with it (`repoPath`, `worktreePath`), each only while it still holds the start's
- * value. Unchanged when the start already planned that path.
- */
-async function rehomePlan(
-  store: SessionStore,
-  plan: PlannedStart,
-  repoPath: string,
-  now: string,
-): Promise<PlannedStart> {
-  const folder = plan.run.wish.firstStart?.workFolder
-  const written = plan.run.wish.issueWorktree
-  if (!folder || machinePathsEqual(folder.repoPath, repoPath)) return plan
-  const path = worktreePathFor(repoPath, folder.branch)
-  if (written) {
-    await store.issues.applyWorktreeEnd(
-      asIssueId(written.issueId),
-      {
-        repoPath: { wrote: written.wrote.repoPath, to: repoPath },
-        worktreePath: { wrote: written.wrote.worktreePath, to: path },
-      },
-      now,
-    )
-  }
-  const firstStart = plan.run.wish.firstStart
-  return {
-    ...plan,
-    run: {
-      ...plan.run,
-      wish: {
-        ...plan.run.wish,
-        ...(firstStart
-          ? { firstStart: { ...firstStart, workFolder: { ...folder, repoPath, path } } }
-          : {}),
-        ...(written
-          ? {
-              issueWorktree: {
-                ...written,
-                wrote: { ...written.wrote, repoPath, worktreePath: path },
-              },
-            }
-          : {}),
-      },
-    },
-  }
-}
-
-/** An issue's worktree under a repository: `<repo>/.worktrees/<branch with / as ->`. */
-export function worktreePathFor(repoPath: string, branch: string): string {
-  return joinMachinePath(repoPath, '.worktrees', branch.replace(/\//g, '-'))
 }
 
 // ---- the openers -------------------------------------------------------------------------------

@@ -245,12 +245,24 @@ export const cloudDeleteContract = powerContract(
   'Final: once asked, sleep and wake are refused, and a second delete answers the first',
 )
 
+export const cloudRetryContract = powerContract(
+  'cloud.retry',
+  powerPolicy(
+    'Asks for a failed cloud machine again, under the same machine id: a sandbox that never ran is ' +
+      'made again and the starts that waited for it start again; one that ran before is woken ' +
+      '(docs/design/cloud-sandboxes.md 4). `manage` on the machine; no confirmation, as for wake.',
+    'none',
+  ),
+  'One retry per failure: a machine that has not failed refuses, so a second one finds nothing to do',
+)
+
 /** The cloud machine commands on the sync write entry point, by wire name. */
 export const CLOUD_MACHINE_SYNC_COMMANDS = [
   'cloud.createMachine',
   'cloud.sleep',
   'cloud.wake',
   'cloud.delete',
+  'cloud.retry',
 ] as const
 
 /** The cloud machine commands (POD-8516), on `sync.submit`. */
@@ -259,4 +271,5 @@ export const CLOUD_MACHINE_CONTRACTS = {
   sleep: cloudSleepContract,
   wake: cloudWakeContract,
   delete: cloudDeleteContract,
+  retry: cloudRetryContract,
 } as const

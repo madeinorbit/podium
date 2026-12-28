@@ -22,9 +22,13 @@
 import { randomUUID } from 'node:crypto'
 import {
   asMachineId,
+  CLOUD_MACHINE_SIZES,
   type CloudMachinePowerDesired,
+  type CloudMachinePurpose,
   type CloudMachineSize,
+  type IssueId,
   type MachineId,
+  SANDBOX_IMAGE_HARNESSES,
   type UserId,
 } from '@podium/model'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
@@ -35,6 +39,7 @@ import {
   scheduleCloudMachineJob,
   scheduleCloudReconcile,
 } from './jobs-refs'
+import { restartSandboxStarts } from './sandbox-starts'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
 export const CLOUD_MACHINE_UNKNOWN = 'unknown cloud machine'
@@ -42,6 +47,8 @@ export const CLOUD_MACHINE_UNKNOWN = 'unknown cloud machine'
 export const CLOUD_MACHINES_UNAVAILABLE = 'Cloud machines are not available in this workspace.'
 
 export const CLOUD_MACHINE_DELETED = 'This cloud machine is deleted.'
+
+export const CLOUD_MACHINE_NOT_FAILED = 'This sandbox has not failed; there is nothing to retry.'
 
 /** A refusal the sync write entry point answers with its kind and words. */
 export class CloudMachineRefusal extends Error {
@@ -58,6 +65,8 @@ export class CloudMachineRefusal extends Error {
 export interface CloudMachineCapabilities {
   readonly enabled: boolean
   readonly sizes: readonly CloudMachineSize[]
+  /** The agents of the sandbox image: what the cloud can run before any sandbox reported. */
+  readonly harnesses: readonly string[]
 }
 
 /** The plan's answers, read before the transaction. */
@@ -70,7 +79,9 @@ export interface CloudMachineServiceDeps {
   readonly store: SessionStore
   /** Whether this server has a control plane (`CloudRuntimeProvider.configured`). */
   readonly cloudConfigured: boolean
-  /** The workspace's plan; absent: no plan, and no cloud machines. */
+  /** A hosted server: a workspace whose plan names no cloud machines has none (design 5.10). */
+  readonly hosted: boolean
+  /** The workspace's plan; absent, or no plan to read: this server's own default (every size). */
   readonly workspaceLimits?: WorkspaceLimitsOf | undefined
   readonly now: () => number
 }
@@ -87,7 +98,8 @@ export class CloudMachineService {
 
   /**
    * Whether this workspace may have cloud machines: a control plane is configured AND the plan
-   * names cloud machines (design 5.10). No call to the control plane.
+   * names cloud machines (design 5.10). A server no plan limits (self-hosted with a control plane
+   * of its own) has them in every size. No call to the control plane.
    */
   async capabilities(): Promise<CloudMachineCapabilities> {
     return (await this.plan()).capabilities
@@ -95,11 +107,18 @@ export class CloudMachineService {
 
   /** The plan's answers; call it before the command's transaction opens. */
   async plan(): Promise<CloudMachinePlan> {
-    const limits = this.deps.cloudConfigured ? await this.deps.workspaceLimits?.() : undefined
-    const cloud = limits?.cloudMachines
+    const { cloudConfigured } = this.deps
+    const limits = cloudConfigured ? ((await this.deps.workspaceLimits?.()) ?? null) : null
+    const sizes = !cloudConfigured
+      ? undefined
+      : limits === null && !this.deps.hosted
+        ? CLOUD_MACHINE_SIZES
+        : limits?.cloudMachines?.sizes
     return {
       capabilities:
-        cloud === undefined ? { enabled: false, sizes: [] } : { enabled: true, sizes: cloud.sizes },
+        sizes === undefined
+          ? { enabled: false, sizes: [], harnesses: [] }
+          : { enabled: true, sizes, harnesses: SANDBOX_IMAGE_HARNESSES },
       machineLimit:
         limits?.machines === undefined
           ? undefined
@@ -116,20 +135,58 @@ export class CloudMachineService {
     input: { readonly name: string; readonly size: CloudMachineSize },
     plan: CloudMachinePlan,
   ): Promise<{ machineId: MachineId }> {
+    const machineId = asMachineId(randomUUID())
+    await this.insert(
+      caller,
+      { ...input, machineId, purpose: 'machine', provider: null, madeForIssueId: null },
+      plan,
+    )
+    return { machineId }
+  }
+
+  /**
+   * A sandbox of `owner`'s for a start (docs/design/cloud-sandboxes.md 3.3), in the start's own
+   * transaction: the same rows as a named cloud machine, under the id the start planned with.
+   */
+  async createSandbox(
+    owner: UserId,
+    input: {
+      readonly machineId: MachineId
+      readonly name: string
+      readonly size: CloudMachineSize
+      readonly provider: string | null
+      readonly madeForIssueId: IssueId | null
+    },
+    plan: CloudMachinePlan,
+  ): Promise<void> {
+    await this.insert(owner, { ...input, purpose: 'sandbox' }, plan)
+  }
+
+  private async insert(
+    owner: UserId,
+    input: {
+      readonly machineId: MachineId
+      readonly name: string
+      readonly size: CloudMachineSize
+      readonly purpose: CloudMachinePurpose
+      readonly provider: string | null
+      readonly madeForIssueId: IssueId | null
+    },
+    plan: CloudMachinePlan,
+  ): Promise<void> {
     if (!plan.capabilities.enabled) {
       throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)
     }
     const { store } = this.deps
     await requireMachineRoom({ deps: { store } }, plan.machineLimit)
-    const machineId = asMachineId(randomUUID())
-    const createdAt = new Date(this.deps.now()).toISOString()
+    const { machineId } = input
     const enrolled = await store.machines.enrollMachine({
       id: machineId,
       name: input.name,
       hostname: '',
       tokenHash: '',
       credentialKind: 'pending',
-      ownerUserId: caller,
+      ownerUserId: owner,
       podiumManaged: true,
       assignment: { server: false, agentExecution: true },
       assignmentEvidence: { version: 1, source: 'cloud-create', requestId: machineId },
@@ -137,16 +194,49 @@ export class CloudMachineService {
     if (!enrolled) throw new Error(`cloud machine ${machineId}: its id is already registered`)
     await store.cloudMachines.insert({
       machineId,
-      madeForIssueId: null,
-      purpose: 'machine',
-      provider: null,
+      madeForIssueId: input.madeForIssueId,
+      purpose: input.purpose,
+      provider: input.provider,
       size: input.size,
-      createdByUserId: caller,
-      createdAt,
+      createdByUserId: owner,
+      createdAt: new Date(this.deps.now()).toISOString(),
     })
     await scheduleCloudMachineJob(store, 'create', machineId, 1)
     await scheduleCloudReconcile(store)
-    return { machineId }
+  }
+
+  /**
+   * `cloud.retry`: a failed cloud machine is asked for again, in the caller's transaction. One that
+   * never enrolled is made again under the same machine id, and the starts that failed with it
+   * start again; one that ran before is woken.
+   */
+  async retry(
+    machineId: MachineId,
+    plan: CloudMachinePlan,
+  ): Promise<{ machineId: MachineId; generation: number }> {
+    const { store } = this.deps
+    const row = await store.cloudMachines.get(machineId)
+    if (row === undefined) throw new CloudMachineRefusal('target-not-found', CLOUD_MACHINE_UNKNOWN)
+    if (row.powerDesired === 'deleted')
+      throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_DELETED)
+    if (row.powerObserved !== 'failed')
+      throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_NOT_FAILED)
+    if (!(await store.machines.awaitsEnrollment(machineId)))
+      return await this.setPower(machineId, 'awake', plan)
+    if (!plan.capabilities.enabled)
+      throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)
+    const generation = await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
+    if (generation === undefined) throw new Error(`cloud machine ${machineId}: generation moved`)
+    const now = this.deps.now()
+    await store.cloudMachines.observe(machineId, {
+      powerObserved: 'provisioning',
+      observedAt: new Date(now).toISOString(),
+      failureCode: null,
+      failureReason: null,
+    })
+    await scheduleCloudMachineJob(store, 'create', machineId, generation)
+    await restartSandboxStarts(store, machineId, now)
+    return { machineId, generation }
   }
 
   /**

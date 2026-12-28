@@ -92,6 +92,8 @@ type CallOutcome =
       readonly runtimeId: string
       /** The provider of a runtime this call made. */
       readonly provider?: string
+      /** The failed runtime the new one takes the place of (`cloud.retry`). */
+      readonly replaces?: string
       readonly operation: CloudOperation
     }
   | { readonly kind: 'no-runtime' }
@@ -123,6 +125,31 @@ async function issueLabel(store: SessionStore, issueId: IssueId): Promise<{ issu
   return { issue: prefix === null ? `#${issue.seq}` : formatIssueRef(prefix, issue.seq) }
 }
 
+/** The provider the member asked for: a runtime that was made wrote its own over it. */
+async function askedProvider(store: SessionStore, row: CloudMachineRow): Promise<string | null> {
+  if (row.madeForIssueId === null) return null
+  return (await store.issues.getIssue(row.madeForIssueId))?.cloudPlace?.provider ?? null
+}
+
+/** Ask for a runtime that never became a machine to be deleted; one that is gone is success. */
+async function discardRuntime(
+  provider: CloudRuntimeProvider,
+  tenantId: string,
+  row: CloudMachineRow,
+  runtimeRef: string,
+): Promise<void> {
+  try {
+    await provider.requestOperation(
+      runtimeRef,
+      { tenantId, kind: 'delete' },
+      `${row.machineId}:discard:${row.generation}`,
+    )
+  } catch (error) {
+    // Still busy (409), or the cloud does not answer: the job runs again.
+    if (!(error instanceof CloudControlPlaneError && error.status === 404)) throw error
+  }
+}
+
 /** The one call of a lifecycle job; refusals that end the generation are answered, not thrown. */
 async function callControlPlane(
   provider: CloudRuntimeProvider,
@@ -132,9 +159,18 @@ async function callControlPlane(
 ): Promise<CallOutcome> {
   const tenantId = store.workspaceId
   try {
-    if (row.runtimeRef === null) {
+    // A sandbox asked for again before it ever enrolled: a new runtime takes the failed one's place.
+    const replaces =
+      kind === 'create' &&
+      row.runtimeRef !== null &&
+      (await store.machines.awaitsEnrollment(row.machineId))
+        ? row.runtimeRef
+        : undefined
+    if (replaces !== undefined) await discardRuntime(provider, tenantId, row, replaces)
+    if (row.runtimeRef === null || replaces !== undefined) {
       if (kind === 'sleep' || kind === 'delete') return { kind: 'no-runtime' }
       const machine = await store.machines.getMachine(row.machineId)
+      const asked = replaces === undefined ? row.provider : await askedProvider(store, row)
       const created = await provider.createMachine(
         {
           tenantId,
@@ -143,7 +179,7 @@ async function callControlPlane(
           size: row.size,
           displayName: machine?.name ?? row.machineId,
           purpose: row.purpose,
-          ...(row.provider === null ? {} : { provider: row.provider }),
+          ...(asked === null ? {} : { provider: asked }),
           labels: row.madeForIssueId === null ? {} : await issueLabel(store, row.madeForIssueId),
         },
         `${row.machineId}:create:${row.generation}`,
@@ -152,6 +188,7 @@ async function callControlPlane(
         kind: 'operation',
         runtimeId: created.runtime.id,
         provider: created.runtime.provider,
+        ...(replaces === undefined ? {} : { replaces }),
         operation: created.operation,
       }
     }
@@ -199,7 +236,9 @@ async function storeOutcome(
   const row = await store.cloudMachines.get(machineId)
   if (row === undefined) return
   if (outcome.kind === 'operation') {
-    const newRuntime = row.runtimeRef === null
+    if (outcome.replaces !== undefined)
+      await store.cloudMachines.clearRuntimeRef(machineId, outcome.replaces)
+    const newRuntime = row.runtimeRef === null || row.runtimeRef === outcome.replaces
     if (newRuntime)
       await store.cloudMachines.setRuntimeRef(machineId, outcome.runtimeId, outcome.provider)
     if (!current(row, kind, generation)) {

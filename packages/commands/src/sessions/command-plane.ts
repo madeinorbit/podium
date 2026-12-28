@@ -54,11 +54,13 @@
 
 import {
   AgentKind,
+  CloudPlace,
   ConversationIdField,
   CredentialIdField,
   IssueIdField,
   MachineIdField,
   MessageId,
+  PlacementField,
   ResumeRef,
   SessionIdField,
 } from '@podium/model'
@@ -193,7 +195,10 @@ const createInput = z.object({
   agentKind: agentKind.optional(),
   cwd: z.string().max(4096),
   title: z.string().max(4096).optional(),
-  machineId: MachineIdField.optional(),
+  /** Where it runs: a machine's id, or `cloud` (docs/design/cloud-sandboxes.md 3.2). */
+  machineId: PlacementField.optional(),
+  /** With `cloud`: which sandbox, its size, its provider. */
+  cloud: CloudPlace.optional(),
   issueId: IssueIdField.optional(),
   workflowRevisionId: z.string().max(4096).optional(),
   /** First user prompt for a fresh session. Argv-capable harnesses (claude/codex/

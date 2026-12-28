@@ -18,6 +18,7 @@ import type { SessionStore } from '../../store'
 import type { CloudMachineObservation, CloudMachineRow } from '../../store/cloud-machines'
 import { endCommandsOfDeletedMachine } from '../machine-commands'
 import { revokeMachineRows } from '../machines/revoke'
+import { failSandboxStarts } from './sandbox-starts'
 
 const log = createLogger('server:cloud')
 
@@ -110,6 +111,19 @@ export async function observeCloudMachine(
 ): Promise<boolean> {
   const changed = changes(row, observation)
   if (changed) await store.cloudMachines.observe(row.machineId, observation)
+  if (
+    changed &&
+    observation.powerObserved === 'failed' &&
+    (await store.machines.awaitsEnrollment(row.machineId))
+  ) {
+    // It never ran, so nothing that waits for it will: the starts say why, with a way out.
+    await failSandboxStarts(
+      store,
+      row.machineId,
+      observation.failureReason ?? 'The sandbox could not be started.',
+      Date.parse(observation.observedAt),
+    )
+  }
   if (observation.powerObserved === 'deleted') await revokeDeleted(store, row.machineId)
   return changed
 }

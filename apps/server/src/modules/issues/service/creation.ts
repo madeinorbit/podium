@@ -108,6 +108,7 @@ export async function createIssueRow(
     defaultEffort: input.defaultEffort || CELL.defaultEffort,
     ...(agentProfileId ? { agentProfileId } : {}),
     ...(input.machineId != null ? { machineId: input.machineId } : {}),
+    ...(input.cloudPlace ? { cloudPlace: input.cloudPlace } : {}),
     ...(input.linear?.id != null ? { linearId: input.linear.id } : {}),
     ...(input.linear?.identifier != null ? { linearIdentifier: input.linear.identifier } : {}),
     ...(input.linear?.url != null ? { linearUrl: input.linear.url } : {}),

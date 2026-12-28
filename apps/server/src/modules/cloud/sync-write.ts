@@ -149,4 +149,14 @@ export function registerCloudMachineCommands(
   power(CLOUD_MACHINE_CONTRACTS.sleep, 'asleep')
   power(CLOUD_MACHINE_CONTRACTS.wake, 'awake')
   power(CLOUD_MACHINE_CONTRACTS.delete, 'deleted')
+
+  registry.register({
+    contract: CLOUD_MACHINE_CONTRACTS.retry,
+    target: async (input, { principal }) => await powerTarget(input, principal),
+    handle: async (_ctx, input) =>
+      await refusing(
+        async () =>
+          await deps.cloudMachines().retry(asMachineId(input.machineId), await planOf(input)),
+      ),
+  })
 }

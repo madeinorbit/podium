@@ -26,7 +26,7 @@ import {
   readCommand,
   repeatUntilAnswered,
 } from '@podium/issue-client'
-import type { IssueId, SessionId } from '@podium/model'
+import { CLOUD_PLACE, cloudPlaceFromFlags, type IssueId, type SessionId } from '@podium/model'
 import { resolveAgentRelay } from '@podium/runtime/config'
 import { flagTable } from './argv'
 import { MailCliError, MESSAGING_GLOBAL_FLAGS, parseMailArgs } from './mail-cli'
@@ -74,6 +74,8 @@ function helpText(): string {
     '        [--title "…"] [--harness <claude-code|codex|grok|opencode|cursor>]',
     '        [--profile <name>] [--worktree] [--model M] [--effort E] [--force-unknown-model]',
     '        [--credential <label | id | none>] [--workflow-run-id X] [--workflow-step-id Y]',
+    '        [--machine cloud [--sandbox task|own|parent|<id>] [--size small|medium|large]',
+    '        [--provider <id>]]',
     '      Spawn a full Podium agent session on an issue; the prompt is its first',
     '      turn and you become its parent (interrupt + wake rights). An issue is',
     '      never created implicitly — --new is the explicit create path.',
@@ -92,6 +94,8 @@ function helpText(): string {
     "      for the harness's own login on the machine. Without it the person's",
     '      default for that harness applies. An unknown or ambiguous label is',
     '      refused before anything starts.',
+    "      --machine cloud runs the child in a cloud sandbox: the task's own by default",
+    '      (one is made when it has none), or the one --sandbox names.',
     '      Agents get 10 spawns per target issue per UTC day; the output shows',
     '      how many are used. A refusal starts nothing and exits 1 with the reason',
     "      on stderr (--json: ok:false on stdout). Check each spawn's exit status.",
@@ -128,6 +132,10 @@ const AGENT_FLAGS = flagTable(MESSAGING_GLOBAL_FLAGS, {
       'effort',
       'profile',
       'credential',
+      'machine',
+      'sandbox',
+      'size',
+      'provider',
       'workflow-run-id',
       'workflow-step-id',
     ],
@@ -155,6 +163,13 @@ export async function runAgentCli(argv: string[], client: AgentClient): Promise<
       if (typeof args.issue !== 'string' && typeof args.new !== 'string') {
         throw new MailCliError('spawn needs --issue <ref> or --new "title"')
       }
+      // A child runs where its task is; the cloud is the one place it may be sent to by name.
+      if (args.machine !== undefined && args.machine !== CLOUD_PLACE) {
+        throw new MailCliError(
+          'spawn takes --machine cloud only; a child runs on the machine its issue is on',
+        )
+      }
+      const cloud = cloudPlaceFromFlags(args)
       // One id for every attempt (POD-4763): a rerun after a relay timeout
       // answers with the child the first attempt started, not a second child.
       const request = {
@@ -177,6 +192,7 @@ export async function runAgentCli(argv: string[], client: AgentClient): Promise<
           : {}),
         ...(typeof args.profile === 'string' ? { agentProfile: args.profile } : {}),
         ...(typeof args.credential === 'string' ? { credential: args.credential } : {}),
+        ...(cloud ? { cloud } : {}),
       }
       const r = (await repeatUntilAnswered(() => client.messages.spawnAgent.mutate(request))) as {
         ok: boolean

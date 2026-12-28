@@ -1323,6 +1323,17 @@ export class IssueCrudModule {
     if (patch.machineId != null && patch.machineId !== row.machineId) {
       await this.store.d.requireIssueHomeMachine?.(patch.machineId)
     }
+    // The cloud is a wish for the next start (POD-9344): work that is on a machine moves with its
+    // session, never by a change of this field.
+    if (patch.cloudPlace && row.worktreePath && row.machineId !== null) {
+      if (!(await this.store.d.sandboxes?.isSandbox(row.machineId))) {
+        throw new IssueRefusal(
+          "this task's work is on a machine already; move its session instead of changing its place",
+        )
+      }
+      // Already in a sandbox: the place is what it was, and the sandbox stays its home.
+      delete patch.machineId
+    }
     if (
       patch.worktreePath &&
       (

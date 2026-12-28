@@ -86,6 +86,7 @@ export async function storedMachineRecordFacts(
         revokedAt: m.revokedAt,
         supersededBy: m.supersededBy ?? null,
         ...(m.podiumManaged === false ? { podiumManaged: false } : {}),
+        ...(m.sandbox ? { sandbox: true as const } : {}),
         hostsServer: serverMoveAvailable && m.serviceAssignment.server,
         serverMoveSupported:
           serverMoveAvailable &&

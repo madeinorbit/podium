@@ -302,6 +302,8 @@ export interface MachineRecord {
   createdAt: string
   lastSeenAt: string
   /** Whether onboarding marked this host as Podium-managed. */ podiumManaged: boolean
+  /** A sandbox a start made (`cloud_machines.purpose`): never offered or picked as a machine. */
+  sandbox?: true
   /** Parsed machines.inventory_json (#222); absent until the daemon reports
    *  (or when the stored blob fails to parse — defensive). */
   inventory?: import('@podium/model').Inventory
