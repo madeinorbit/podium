@@ -14,8 +14,10 @@
  *      has no PTY, and the server says so with `terminalOutcome: unsupported`.
  *      The attach is never confirmed, so the ready backstop used to clear
  *      "Attaching terminal…" over a grid that stays black forever.) A refused
- *      attach (`unauthorized`, `unreachable`) is just as final for this mount and
- *      gets its own sentence; no wait below can end it.
+ *      attach (`unauthorized`) is just as final for this mount and gets its own
+ *      sentence; no wait below can end it. `unreachable` is input the terminal
+ *      did not take; client-core takes it back once the terminal answers again
+ *      (POD-9256).
  *   0. Machine offline          → "<machine> is offline. No live terminal until
  *      it reconnects." (POD-7760: a running session whose machine is known and
  *      offline gets no picture and no output, so every wait below would wait
@@ -30,12 +32,12 @@
  *      is a fact, not a guess from an empty screen [POD-385])
  *   5. Otherwise                → nothing; the terminal is the affordance.
  */
-/** The server's refusal of this attach (client-core `TerminalOutcome`), or
- *  `unsupported` when the session row already says it has no terminal. */
+/** This terminal's refusal (client-core `TerminalOutcome`), or `unsupported`
+ *  when the session row already says it has no terminal. */
 export type TerminalRefusal = 'unsupported' | 'unauthorized' | 'unreachable'
 
 export interface TerminalStatusInput {
-  /** Why this terminal will never attach; null/undefined while it still may. */
+  /** Why this terminal takes no input; null/undefined while it does or still may. */
   refusal?: TerminalRefusal | null
   /** The offline machine's name, for a running session; null when it is online or unknown. */
   offlineMachine?: string | null

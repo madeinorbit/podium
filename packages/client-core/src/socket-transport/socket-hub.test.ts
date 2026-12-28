@@ -1893,3 +1893,131 @@ it('keeps receipt input through reconnect until the new attached controller ackn
   expect(sockets[1]!.parsed().filter((msg) => msg.type === 'input')).toHaveLength(1)
   hub.dispose()
 })
+
+/**
+ * TYPING INTO A TERMINAL ANOTHER DEVICE CONTROLS (POD-9256).
+ *
+ * The mount claims control and types in the same tick. The hub used to judge the
+ * input by the controller it still knew, dropped it and called the terminal
+ * unreachable for good, while the server was granting the claim.
+ */
+describe('input typed behind a control claim (POD-9256)', () => {
+  const id = asSessionId('s1')
+  const geometry = { cols: 65, rows: 40 }
+  const claim = { geometry, visible: true, mode: 'native' as const, claimControl: true }
+  const inputs = (socket: FakeSocket) => socket.parsed().filter((msg) => msg.type === 'input')
+  const control = (socket: FakeSocket, controllerId: string | null) =>
+    socket.recv({ type: 'controllerChanged', sessionId: id, controllerId, geometry })
+  const answer = (socket: FakeSocket, outcome: 'accepted' | 'rejected') =>
+    socket.recv({
+      type: 'terminalInputResult',
+      sessionId: id,
+      input: inputs(socket).at(-1)!.input as { stream: string; seq: number },
+      outcome,
+    })
+  const spectating = () => {
+    const { sock, hub } = setup()
+    hub.connect()
+    sock.open()
+    sock.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0' })
+    const outcomes: string[] = []
+    const conn = hub.attach(id, { onOutcome: (outcome) => outcomes.push(outcome) })
+    inputAttached(sock, 'other')
+    return { sock, hub, conn, outcomes }
+  }
+
+  it.each([
+    'viewportRequest',
+    'requestControl',
+  ] as const)('sends the input right behind a %s claim and never calls the terminal unreachable', (kind) => {
+    const { sock, hub, conn, outcomes } = spectating()
+    if (kind === 'viewportRequest') conn.sendViewportRequest(claim)
+    else conn.requestControl()
+    conn.sendInput('ls\r')
+    const types = sock.parsed().map((msg) => msg.type)
+    expect(types.indexOf('input')).toBeGreaterThan(types.indexOf(kind))
+    control(sock, 'c0')
+    answer(sock, 'accepted')
+    expect(inputs(sock)).toHaveLength(1)
+    expect(conn.state()).toMatchObject({ role: 'controller', outcome: null })
+    expect(outcomes).toEqual([])
+    hub.dispose()
+  })
+
+  it('keeps input typed before the attach is answered, and claims again behind it', () => {
+    const { sock, hub } = setup()
+    hub.connect()
+    sock.open()
+    sock.recv({ type: 'welcome', kindTokens: {}, clientId: 'c0' })
+    const conn = hub.attach(id)
+    conn.sendViewportRequest(claim)
+    conn.sendInput('ls\r')
+    expect(inputs(sock)).toHaveLength(0)
+    inputAttached(sock, 'other')
+    const types = sock.parsed().map((msg) => msg.type)
+    expect(types.slice(-2)).toEqual(['requestControl', 'input'])
+    expect(conn.state().outcome).toBeNull()
+    hub.dispose()
+  })
+
+  it('drops input without a claim, and input another device overtook, as a spectator only', () => {
+    const { sock, hub, conn } = spectating()
+    conn.sendInput('x')
+    expect(inputs(sock)).toHaveLength(0)
+    expect(conn.state()).toMatchObject({ role: 'spectator', outcome: null })
+
+    conn.requestControl()
+    control(sock, 'c0')
+    conn.sendInput('y')
+    control(sock, 'other')
+    answer(sock, 'rejected')
+    expect(conn.state()).toMatchObject({ role: 'spectator', outcome: null })
+    hub.dispose()
+  })
+
+  it('says so when the server refuses the claim and the input behind it', () => {
+    const { sock, hub, conn, outcomes } = spectating()
+    conn.sendViewportRequest(claim)
+    conn.sendInput('x')
+    answer(sock, 'rejected')
+    expect(outcomes).toEqual(['unreachable'])
+    expect(conn.state().outcome).toBe('unreachable')
+    // The claim is spent: nothing more is sent on its strength.
+    conn.sendInput('y')
+    expect(inputs(sock)).toHaveLength(1)
+    hub.dispose()
+  })
+
+  it.each([
+    'output',
+    'control',
+    'an accepted input',
+  ] as const)('a terminal that refused input is reachable again on %s', (proof) => {
+    const { sock, hub, conn } = spectating()
+    control(sock, 'c0')
+    conn.sendInput('x')
+    answer(sock, 'rejected')
+    expect(conn.state().outcome).toBe('unreachable')
+    if (proof === 'output')
+      sock.recv({ type: 'outputFrame', sessionId: id, seq: 1, epoch: 1, data: b64('$ ') })
+    else if (proof === 'control') control(sock, 'c0')
+    else {
+      conn.sendInput('y')
+      answer(sock, 'accepted')
+    }
+    expect(conn.state().outcome).toBeNull()
+    hub.dispose()
+  })
+
+  it.each([
+    'unauthorized',
+    'unsupported',
+  ] as const)('output never clears the server refusal %s', (outcome) => {
+    const { sock, hub, conn } = spectating()
+    sock.recv({ type: 'terminalOutcome', sessionId: id, outcome })
+    sock.recv({ type: 'outputFrame', sessionId: id, seq: 1, epoch: 1, data: b64('$ ') })
+    control(sock, 'other')
+    expect(conn.state().outcome).toBe(outcome)
+    hub.dispose()
+  })
+})

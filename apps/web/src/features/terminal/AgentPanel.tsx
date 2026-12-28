@@ -662,7 +662,7 @@ export const AgentPanel = observer(function AgentPanel({
 
   // Native-mode dictation: transcribed speech types straight into the PTY as
   // keystrokes — no auto-submit, so the user can edit before hitting Enter.
-  const voice = useVoiceInput((text) => mountedRef.current?.connection.sendInput(`${text} `))
+  const voice = useVoiceInput((text) => mountedRef.current?.sendInput(`${text} `))
 
   // File links share the conversation's stream and frozen items with chat.
   useEffect(() => {
@@ -727,7 +727,7 @@ export const AgentPanel = observer(function AgentPanel({
   }, [referenceStages, mountedRef, resolveReferenceStatus])
 
   const sendKey = (key: SpecialKey): void => {
-    mountedRef.current?.connection.sendInput(keySequence(key))
+    mountedRef.current?.sendInput(keySequence(key))
   }
 
   // `relative` anchors the handover veil below the header (the terminal surface
@@ -1373,7 +1373,7 @@ export const AgentPanel = observer(function AgentPanel({
               type="button"
               className="key-act key-submit"
               title="Submit — send the prompt (Enter)"
-              onClick={() => mountedRef.current?.connection.sendInput('\r')}
+              onClick={() => mountedRef.current?.sendInput('\r')}
             >
               ⏎ Submit
             </button>
@@ -1382,7 +1382,7 @@ export const AgentPanel = observer(function AgentPanel({
               type="button"
               className="key-act"
               title="Newline — insert a line break without submitting (Option+Enter)"
-              onClick={() => mountedRef.current?.connection.sendInput('\x1b\r')}
+              onClick={() => mountedRef.current?.sendInput('\x1b\r')}
             >
               Newline
             </button>
