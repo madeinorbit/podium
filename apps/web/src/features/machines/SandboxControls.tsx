@@ -2,7 +2,7 @@ import { sandboxMoveChoices, sandboxSleepWarning } from '@podium/client-core/clo
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
 import type { Sandbox } from '@podium/client-graph/sandbox-view'
-import type { MachineFacts } from '@podium/model/browser'
+import { type MachineFacts, sandboxNotices } from '@podium/model/browser'
 import {
   ChevronDown,
   Cloud,
@@ -128,6 +128,11 @@ export const SandboxControls = observer(function SandboxControls({
               <span className="truncate">{box.machine.name}</span>
               <span>{sizeLabel[cloud.size]}</span>
             </p>
+            {sandboxNotices(cloud, Date.now()).map((notice) => (
+              <p key={notice} className="break-words px-2 pb-1 text-xs text-foreground/80">
+                {notice}
+              </p>
+            ))}
             {box.count > 1 && (
               <div className="max-h-44 overflow-y-auto px-2 pb-1 text-xs text-foreground/80">
                 <p className="mb-1 font-medium">{box.occupancy}</p>

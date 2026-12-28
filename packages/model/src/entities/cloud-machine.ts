@@ -157,6 +157,17 @@ export function sandboxDeleteShown(
   return at
 }
 
+/** What a person should know of a sandbox's saved work and its end, in one line each. */
+export function sandboxNotices(cloud: CloudMachineWire, now: number): string[] {
+  const at = sandboxDeleteShown(cloud, now)
+  const day = at && new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+  return [
+    ...(cloud.failureCode === 'save-failed' && cloud.failureReason ? [cloud.failureReason] : []),
+    ...(cloud.saveProblem && cloud.saveProblem !== cloud.failureReason ? [cloud.saveProblem] : []),
+    ...(day ? [`Deleted on ${day} unless it is used. Its work stays saved.`] : []),
+  ]
+}
+
 /** Read by machine and session views. A live daemon wins over a late provider observation. */
 export function cloudSleepState(
   cloud: Pick<CloudMachineWire, 'powerDesired' | 'powerObserved'> | null | undefined,
