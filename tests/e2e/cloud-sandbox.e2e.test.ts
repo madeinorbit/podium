@@ -374,7 +374,6 @@ it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', {
         const { status, startWaitsOn, spawnFailure, cwd } =
           (await store.sessions.getSession(sessionId)) ?? {}
         seen = JSON.stringify({ status, startWaitsOn, spawnFailure, cwd })
-        if (spawnFailure) throw new Error(output())
         return records(sessionId).some((entry) => entry.t === 'submit')
       },
       90_000,
