@@ -47,7 +47,3 @@ export function useCloudPicker(choice?: CloudPlace) {
     },
   }
 }
-
-export function cloudCaption(picker: ReturnType<typeof useCloudPicker>, sharing = false) {
-  return picker.reason ?? (!sharing ? 'Own sandbox' : undefined)
-}

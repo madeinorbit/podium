@@ -80,3 +80,14 @@ export function cloudPicker(plan?: CloudCapabilities, last: LastPlace = {}, choi
 }
 
 export type CloudPickerPlan = ReturnType<typeof cloudPicker>
+
+export type SubtaskPlace = 'task' | 'parent' | null
+export const subtaskOptions = [
+  { value: 'task', label: 'Their own sandboxes' },
+  { value: 'parent', label: 'This sandbox' },
+  { value: 'auto', label: 'Inherit' },
+]
+
+export function cloudCaption(picker: CloudPickerPlan, sharing = false) {
+  return picker.reason ?? (!sharing ? 'Own sandbox' : undefined)
+}

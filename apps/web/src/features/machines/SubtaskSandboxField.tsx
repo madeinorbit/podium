@@ -1,7 +1,8 @@
+import { subtaskOptions as options, type SubtaskPlace } from '@podium/client-core/cloud-place'
 import { ChevronDown } from 'lucide-react'
 import { PropertyMenu } from '@/lib/PropertyMenu'
 
-export type SubtaskPlace = 'task' | 'parent' | null
+export type { SubtaskPlace } from '@podium/client-core/cloud-place'
 
 export function SubtaskSandboxField({
   value,
@@ -15,11 +16,6 @@ export function SubtaskSandboxField({
   onSelect: (value: SubtaskPlace) => void
 }) {
   const selected = value ?? 'auto'
-  const options = [
-    { value: 'task', label: 'Their own sandboxes' },
-    { value: 'parent', label: 'This sandbox' },
-    { value: 'auto', label: 'Inherit' },
-  ]
   return (
     <div className="flex flex-wrap items-center gap-2 text-xs text-text-dim">
       Sub-tasks run in

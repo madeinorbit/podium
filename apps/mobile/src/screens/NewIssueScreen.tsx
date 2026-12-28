@@ -14,7 +14,7 @@ import {
   readLastLaunchPicks,
   rememberLaunchPick,
 } from '@podium/client-core/agent-models'
-import { resources, sizeLabel } from '@podium/client-core/cloud-place'
+import { cloudCaption, resources, sizeLabel } from '@podium/client-core/cloud-place'
 import {
   clearFirstTaskDraft,
   type FirstTaskDraft,
@@ -79,7 +79,7 @@ import { useMobilePool, useMobilePoolProjection } from '../client/mobile-pool'
 import { useMyCodingHarness } from '../client/my-preferences'
 import type { MobileTrpc } from '../client/trpc'
 import { useAgentSetupPicker } from '../client/use-agent-setup-picker'
-import { cloudCaption, useCloudPicker } from '../client/use-cloud-picker'
+import { useCloudPicker } from '../client/use-cloud-picker'
 import { installingAgentsHint } from '../components/AgentSetupPickerEntry'
 import { PhoneAgentSetupSheet } from '../components/AgentSetupSheet'
 import { AddProjectSheet } from '../components/compose/AddProjectSheet'
@@ -305,7 +305,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
   }, [addedRepo, addedPath])
   const status = newTaskSubmitState({
     busy,
-    draftLoading: draftLoading || catalogLoading,
+    draftLoading: draftLoading || catalogLoading || (cloud && !picker.enabled),
     hasProject: !!selectedRepo,
     hasMachine: !!placeId,
     hasCheckout: !!checkout,
@@ -487,7 +487,7 @@ export const NewIssueScreen = observer(function NewIssueScreen() {
           startNow: false,
           launch: { defaultModel: AUTO, defaultEffort: AUTO, machineId: null },
         }),
-        ...(cloud && picker.enabled ? { machineId: CLOUD_PLACE, cloud: picker.place } : {}),
+        ...(cloud ? { machineId: CLOUD_PLACE, cloud: picker.place } : {}),
         id: asIssueId(reserved.createIssueId),
         mutationId: asMutationId(reserved.createMutationId),
       })

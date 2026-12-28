@@ -10,7 +10,7 @@ import {
   issueAgentKind,
   issueAgentLabel,
 } from '@podium/client-core/agent-models'
-import { resources, sizeLabel } from '@podium/client-core/cloud-place'
+import { cloudCaption, resources, sizeLabel } from '@podium/client-core/cloud-place'
 import { useHarnessDescriptors, useModelCatalogState } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { sandboxes, sandboxOptions } from '@podium/client-graph/sandbox-view'
@@ -29,7 +29,7 @@ import { useLayoutEffect, useMemo, useState } from 'react'
 import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import type { MobileTrpc } from '../client/trpc'
 import { useAgentSetupPicker } from '../client/use-agent-setup-picker'
-import { cloudCaption, useCloudPicker } from '../client/use-cloud-picker'
+import { useCloudPicker } from '../client/use-cloud-picker'
 import { useLaunchInputs } from '../client/use-launch-inputs'
 import {
   autoLaunchMachineOption,

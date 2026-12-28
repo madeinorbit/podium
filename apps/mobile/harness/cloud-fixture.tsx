@@ -105,9 +105,6 @@ export const useCloudPicker = (place?: CloudPlace) => ({
   pool,
   remember: () => {},
 })
-export const cloudCaption = (_picker: unknown, sharing: boolean) =>
-  sharing ? undefined : 'Own sandbox'
-
 // Stand-ins for native drag geometry, dictation and send animations.
 export function BottomSheet({
   visible,
