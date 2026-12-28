@@ -110,7 +110,7 @@ const AGENT_SENDER = {
 
 describe('POD-5284: stopping an unresumable session settles its dispatched mail', () => {
   it('a dispatched wake message to a no-resume session fails on parent stop', async () => {
-    const { reg, store } = await makeRegistry()
+    const { reg, store, toDaemon } = await makeRegistry()
     const { sessionId } = await reg.live.sessions.createSession({
       agentKind: 'claude-code',
       cwd: '/r',
@@ -134,6 +134,7 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     expect(before?.deliveredTo).toBe(sessionId)
     const queuedBefore = await store.sync.listQueuedMessages(asSessionId(sessionId))
     expect(queuedBefore.map((q) => q.sourceMessageId)).toContain(sent.message.id)
+    await vi.waitFor(() => expect(durableSends(toDaemon, sessionId)).toHaveLength(1))
 
     const stopped = await reg.live.issueSessionLifecycle.stopSession({ sessionId })
     expect(stopped.ok).toBe(true)
@@ -148,6 +149,17 @@ describe('POD-5284: stopping an unresumable session settles its dispatched mail'
     expect(after?.deliveryStatus).toBe('failed')
     const queuedAfter = await store.sync.listQueuedMessages(asSessionId(sessionId))
     expect(queuedAfter.map((q) => q.sourceMessageId)).not.toContain(sent.message.id)
+    // The machine that held it is told to drop it (POD-9301): a wake may still take the park
+    // back, and the agent's queue would type a message that failed.
+    await vi.waitFor(() =>
+      expect(toDaemon).toContainEqual(
+        expect.objectContaining({
+          type: 'machineCommand',
+          kind: 'session.custody',
+          body: { sessionId, release: true, rowIds: [sent.message.id] },
+        }),
+      ),
+    )
   })
 
   it('a hibernated session keeps its dispatched mail, and resume re-forwards it as a recovery', async () => {

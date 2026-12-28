@@ -9,15 +9,21 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import {
   type AssistantConnectionId,
   asSessionId,
+  asUserId,
   firstAdminMemberId,
   type IssueId,
+  newMemberId,
   type RepoId,
   type SessionId,
+  type UserId,
 } from '@podium/model'
+import type { MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
+import { memberFacts } from '../../store/fixtures/test-support'
 import { bindMembershipSource } from '../../test-support/fixture-memberships'
 import { runJobNow } from '../../test-support/jobs'
+import { reportToServer } from '../../test-support/machine-reports'
 import { sessionColumns } from '../../test-support/session-columns'
 import {
   deliverCommandsSent,
@@ -691,6 +697,18 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
       confirmRehome: true,
     })
 
+  const addMember = async (h: Harness): Promise<UserId> => {
+    const id = asUserId(newMemberId())
+    await memberFacts(h.o.store).create({
+      id,
+      displayName: 'Robin',
+      role: 'member',
+      createdAt: '2026-12-01T00:00:00.000Z',
+      disabledAt: null,
+    })
+    return id
+  }
+
   const TAKES_BACK: ReadonlyArray<
     readonly [string, (h: Harness, sid: SessionId) => Promise<unknown>]
   > = [
@@ -701,8 +719,13 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
       async (h) => await h.o.call.issues.close({ id: h.connection.homeIssueId }),
     ],
     [
-      'archiving the home issue',
-      async (h) => await h.o.call.issues.archive({ id: h.connection.homeIssueId }),
+      // Archiving parks the archiver's own agents only: this one keeps running.
+      'another member archiving the home issue',
+      async (h) => {
+        const { attention, reports } = h.o.reg.issues
+        const robin = await addMember(h)
+        await attention.archive(reports.store.serverWriter, h.connection.homeIssueId, robin)
+      },
     ],
     [
       'deleting the home issue',
@@ -737,6 +760,125 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
         )
     })
   }
+
+  /**
+   * ARCHIVING THE HOME ISSUE dismisses every task under it and parks the archiver's agents, so
+   * the archive itself ends the replies a machine holds (POD-5284, POD-9031); the check only
+   * comes after it. What matters is that no reply comes back with the agent.
+   */
+  describe('archiving the home issue parks the agent, and its held replies end with it', () => {
+    /** The commands of `kind` the machine was handed for the session, in order. */
+    const sent = (h: Harness, sid: SessionId, kind: string): MachineCommandMessage[] =>
+      h.o.daemon.filter(
+        (frame): frame is MachineCommandMessage =>
+          frame.type === 'machineCommand' &&
+          frame.kind === kind &&
+          (frame.body as { sessionId?: string }).sessionId === sid,
+      )
+    const handed = async (h: Harness, sid: SessionId, kind: string) => {
+      await vi.waitFor(() => expect(sent(h, sid, kind)).not.toEqual([]))
+      return sent(h, sid, kind)[0] as MachineCommandMessage
+    }
+    const end = async (h: Harness, command: MachineCommandMessage, over: object) =>
+      await reportToServer(h.o.reg, h.o.machineId, 'machineCommandResult', {
+        epoch: command.epoch,
+        id: command.id,
+        ...over,
+      } as never)
+    const statuses = async (h: Harness, ids: readonly string[]) =>
+      await Promise.all(ids.map(async (id) => (await h.message(id))?.deliveryStatus))
+    const queued = async (h: Harness, sid: SessionId) =>
+      await h.o.store.sync.listQueuedMessages(sid)
+    const archive = async (h: Harness) =>
+      await h.o.call.issues.archive({ id: h.connection.homeIssueId })
+    /** The person takes the issues and the session out of the archive, and wakes the agent. */
+    const bringBack = async (h: Harness, sid: SessionId) => {
+      for (const id of [h.connection.homeIssueId, h.task.id])
+        await h.o.call.issues.update({ id, patch: { archived: false } })
+      await h.o.call.sessions.setArchived({ sessionId: sid, archived: false })
+      return await h.o.call.sessions.resurrect({ sessionId: sid })
+    }
+    /** Nothing is left to hand over, also when the retry job asks, and nothing more went out. */
+    const neverAgain = async (h: Harness, sid: SessionId, ids: readonly string[]) => {
+      expect(await queued(h, sid)).toEqual([])
+      expect(await ensureDeliverCommands(h.o.store, sid, { retry: true })).toBeUndefined()
+      await h.o.reg.machineCommands.settled()
+      expect(deliverCommandsSent(h.o.daemon, sid)).toHaveLength(ids.length)
+      expect(await statuses(h, ids)).toEqual(ids.map(() => 'failed'))
+    }
+
+    for (const [conversation, when] of [
+      ['known', 'after'],
+      ['known', 'before'],
+      ['not known yet', 'after'],
+      ['not known yet', 'before'],
+    ] as const) {
+      it(`conversation ${conversation}, woken ${when} its machine stopped it: the machine gives them up first`, async () => {
+        const h = await setup()
+        const { sid, ids } = await held(h)
+        if (conversation === 'known') {
+          await h.o.reg.gateway.routeDaemonFrame(h.o.machineId, {
+            type: 'sessionResumeRef',
+            sessionId: sid,
+            resume: { kind: 'claude-session', value: `native-${sid}` },
+          })
+          await vi.waitFor(async () =>
+            expect((await h.o.store.sessions.getSession(sid))?.resumeValue).toBe(`native-${sid}`),
+          )
+        }
+        await archive(h)
+        // The archive's own transaction: no hand-over takes them again. They end now, or, for an
+        // agent with a conversation, once the machine said whether typing began.
+        const rows = await queued(h, sid)
+        if (conversation === 'known') {
+          expect(rows.map((row) => row.id).sort()).toEqual([...ids].sort())
+          expect(rows.every((row) => row.failureReportedAt !== null)).toBe(true)
+        } else {
+          expect(rows).toEqual([])
+          expect(await statuses(h, ids)).toEqual(['failed', 'failed'])
+        }
+        await h.recheck()
+
+        const park = await handed(h, sid, 'session.park')
+        if (when === 'before') {
+          // The wake takes the park back: the process lives on, with the queue that holds them.
+          expect(await bringBack(h, sid)).toMatchObject({ ok: true })
+          await vi.waitFor(() =>
+            expect(h.o.daemon).toContainEqual({ type: 'machineCommandCancel', id: park.id }),
+          )
+          await end(h, park, { state: 'cancelled' })
+        } else await end(h, park, { state: 'succeeded', result: { wasRunning: true } })
+        // The release stands. A machine takes a waiting row out of a live queue before it answers
+        // (`apps/daemon/src/runtime/deliver-command.test.ts`): it holds none, and typed none.
+        const release = await handed(h, sid, 'session.custody')
+        expect(release.body).toMatchObject({ release: true })
+        expect([...((release.body as { rowIds?: string[] }).rowIds ?? [])].sort()).toEqual(
+          [...ids].sort(),
+        )
+        await end(h, release, { state: 'succeeded', result: { held: [], started: [] } })
+        await vi.waitFor(async () => expect(await statuses(h, ids)).toEqual(['failed', 'failed']))
+        for (const retract of retractCommandsSent(h.o.daemon, sid))
+          await endRetract(h.o.reg, h.o.machineId, retract, { failed: 'not_running' })
+        if (when === 'after') expect(await bringBack(h, sid)).toMatchObject({ ok: true })
+
+        // The run comes after the release in the session's order, so no process has them.
+        await vi.waitFor(() => expect(sent(h, sid, 'session.run')).toHaveLength(2))
+        expect(sent(h, sid, 'session.run')[1]?.seq).toBeGreaterThan(release.seq)
+        await h.o.reg.gateway.routeDaemonFrame(h.o.machineId, {
+          type: 'bind',
+          sessionId: sid,
+          cmd: 'claude',
+          cwd: '/r',
+          agentKind: 'claude-code',
+          geometry: { cols: 80, rows: 24 },
+        })
+        await vi.waitFor(async () =>
+          expect((await h.o.store.sessions.getSession(sid))?.status).toBe('live'),
+        )
+        await neverAgain(h, sid, ids)
+      })
+    }
+  })
 
   it('a parent task that leaves takes back the replies to the tasks under it', async () => {
     const h = await setup()

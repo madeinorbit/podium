@@ -15,7 +15,7 @@ import {
   type RepoId,
   type UserId,
 } from '@podium/model'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { MembershipUnavailable } from '../../store/users'
@@ -72,6 +72,24 @@ async function harness(now: () => number = Date.now) {
       startNow: false,
       ...over,
     })
+  /** A task the fixture's machine can start: it runs Claude Code, and the checkout is there. */
+  const startable = async (principal: ConnectionCommandPrincipal): Promise<IssueId> => {
+    const { id } = await task(principal)
+    await o.store.machines.setMachineInventory(
+      o.machineId,
+      JSON.stringify(
+        fixtureInventory({
+          runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
+        }),
+      ),
+    )
+    // The fixture's machine makes no worktree, so the task has its own already.
+    await o.reg.issues.crud.update(o.reg.issues.reports.store.serverWriter, id, {
+      worktreePath: '/r/.worktrees/dark-mode',
+      branch: 'issue/dark-mode',
+    })
+    return id
+  }
   const issueBy = async (owner: UserId, title: string, parentId?: IssueId) =>
     await o.reg.issues.crud.create(o.reg.issues.reports.store.serverWriter, {
       repoPath: '/r',
@@ -80,7 +98,7 @@ async function harness(now: () => number = Date.now) {
       ownerUserId: owner,
       ...(parentId ? { parentId } : {}),
     })
-  return { o, connections, admin, connect, principalOf, as, run, repoId, task, issueBy }
+  return { o, connections, admin, connect, principalOf, as, run, repoId, task, startable, issueBy }
 }
 
 async function addMember(o: Oracle, name = 'Robin'): Promise<UserId> {
@@ -305,20 +323,7 @@ describe('its own tasks', () => {
     const h = await harness()
     const connection = await h.connect()
     const principal = await h.principalOf(connection.id)
-    const { id } = await h.task(principal)
-    await h.o.store.machines.setMachineInventory(
-      h.o.machineId,
-      JSON.stringify(
-        fixtureInventory({
-          runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
-        }),
-      ),
-    )
-    // The fixture's machine makes no worktree, so the task has its own already.
-    await h.o.reg.issues.crud.update(h.o.reg.issues.reports.store.serverWriter, id, {
-      worktreePath: '/r/.worktrees/dark-mode',
-      branch: 'issue/dark-mode',
-    })
+    const id = await h.startable(principal)
     const task = { id, ...(await h.run(h.as(principal), 'start', { id })) }
     const record = await h.o.store.effects.get(task.effectId)
     expect(record).toMatchObject({
@@ -546,17 +551,18 @@ describe('work that runs later', () => {
     expect(await writer()).toBeUndefined()
   })
 
-  for (const [then, status] of [
-    ['is refused when the membership has ended', 'failed'],
-    ['runs when the member is still active', 'succeeded'],
+  for (const [then, status, code] of [
+    ['is refused when the membership has ended', 'failed', 'refused'],
+    ['runs when the member is still active', 'succeeded', undefined],
   ] as const) {
     it(`a stored start waits while the memberships cannot be read, then ${then} (POD-9295)`, async () => {
       const h = await harness()
       const source = bindMembershipSource(h.o.store.users)
       const connection = await h.connect()
       const principal = await h.principalOf(connection.id)
+      const id = await h.startable(principal)
       source.unavailable = true
-      const task = await h.task(principal, { startNow: true })
+      const task = await h.run(h.as(principal), 'start', { id })
       const record = async () => await h.o.store.effects.get(task.effectId)
       const { runner } = h.o.reg.live.effects
       await runner.sweep()
@@ -566,8 +572,10 @@ describe('work that runs later', () => {
       source.unavailable = false
       if (status === 'failed') source.ended.add(h.admin)
       await runner.sweep()
-      await vi.waitFor(async () => expect((await record())?.status).toBe(status))
-      expect((await record())?.attempts).toBe(1)
+      await runner.idle()
+      const ended = await record()
+      expect([ended?.status, ended?.error?.code]).toEqual([status, code])
+      expect(ended?.attempts).toBe(1)
     })
   }
 })
