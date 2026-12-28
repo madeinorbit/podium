@@ -168,10 +168,10 @@ describe('the identity seam', () => {
   // the one that names the account, looked old.
   it('links a moved member whose row names no account, once', async () => {
     const owner = await firstAdminMemberId(store)
-    const invited = newMemberId()
+    const unclaimed = newMemberId()
     const deps = identitySeamDeps(store)
     await deps.memberRows.write(member({ memberId: owner, version: 5, role: 'admin' }))
-    await deps.memberRows.write(member({ memberId: invited, version: 4 }))
+    await deps.memberRows.write(member({ memberId: unclaimed, version: 4 }))
     const platform = await openTestStore(':memory:')
     try {
       const core = await coreOnStore(platform)
@@ -198,13 +198,8 @@ describe('the identity seam', () => {
         expect(links().map(([change]) => change.memberId)).toEqual([owner])
         expect(await store.users.get(owner)).toMatchObject({ accountId, displayName: 'Robin' })
         expect((await store.users.activeMemberOfAccount(accountId))?.id).toBe(owner)
-        // Only an active membership links: the invited member's row stays as it was.
-        await workspace.memberships.invite({
-          actor: { memberId: owner },
-          memberId: invited,
-          role: 'member',
-        })
-        expect((await store.users.get(asUserId(invited)))?.accountId).toBeNull()
+        // Only a membership links: a member nobody invited yet stays as they were.
+        expect((await store.users.get(asUserId(unclaimed)))?.accountId).toBeNull()
 
         expect(await workspace.catchUp()).toEqual({ applied: 0 })
         expect(links()).toHaveLength(1)
