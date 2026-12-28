@@ -88,6 +88,7 @@ export function registerCloudMachineCommands(
   const powerTarget = async (
     input: { machineId: string },
     principal: CommandPrincipal,
+    readPlan = true,
   ): Promise<SyncWriteTarget> => {
     const machineId = asMachineId(input.machineId)
     const store = deps.store()
@@ -101,7 +102,7 @@ export function registerCloudMachineCommands(
     const authz = await fleetAuthzDepsFromRows(store, principal, role)
     const refusal = await machineRefusal(machineId, 'manage', authz)
     if (refusal === undefined) {
-      await planOf(input)
+      if (readPlan) await planOf(input)
       return NO_TARGET
     }
     return refusal.code === 'NOT_FOUND'
@@ -173,7 +174,8 @@ export function registerCloudMachineCommands(
 
   registry.register({
     contract: CLOUD_MACHINE_CONTRACTS.cancelStart,
-    target: async (input, { principal }) => await powerTarget(input, principal),
+    // A plan outage must not strand someone in the queue.
+    target: async (input, { principal }) => await powerTarget(input, principal, false),
     handle: async (ctx, input) =>
       await refusing(
         async () =>

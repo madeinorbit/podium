@@ -355,9 +355,15 @@ describe('a start in the cloud', () => {
       SANDBOX_OF_ANOTHER_MEMBER,
     )
     const joined = await w.file({ sandbox: machineId })
-    await w.start(joined)
+    const joinedSession = await w.start(joined)
     expect(await w.sandboxOf(joined)).toBe(machineId)
     expect(await w.store.cloudMachines.all()).toHaveLength(1)
+    const ticket = await w.store.cloudMachines.get(machineId)
+    expect(
+      await w.submit(w.alice, 'cloud.cancelStart', { machineId, sessionId: joinedSession }),
+    ).toMatchObject({ outcome: 'applied' })
+    expect(await w.store.cloudMachines.get(machineId)).toEqual(ticket)
+    expect(await w.store.machineCommands.openOfKind(machineId, 'repo.clone')).toHaveLength(1)
   })
 
   it('warns on the task when more agents share a sandbox than its size runs well', async () => {

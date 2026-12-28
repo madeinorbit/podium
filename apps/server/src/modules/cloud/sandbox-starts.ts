@@ -164,18 +164,18 @@ export async function withdrawStart(
   const { endStartWait, plannedStartOf } = await import('../sessions/clone-start')
   const { restartPlannedStart } = await import('../sessions/planned-restart')
   const at = new Date(now).toISOString()
-  const waiting = sessions.filter(waitsForMachine)
+  const starting = sessions.filter((row) => row.status === 'starting')
   const plan = session && plannedStartOf(session)
   // Moving a helper also moves the start whose worktree it needs.
   const leader =
     target && plan?.afterRun
-      ? waiting.find((row) => plannedStartOf(row)?.runId === plan.afterRun)
+      ? starting.find((row) => plannedStartOf(row)?.runId === plan.afterRun)
       : session
   if (target && !leader) return stale
   if (leader && waitsForMachine(leader)) {
     const start = plannedStartOf(leader)
     if (!start) return stale
-    const group = [leader, ...waiting.filter((row) => row.startWaitsOn === start.runId)]
+    const group = [leader, ...starting.filter((row) => row.startWaitsOn === start.runId)]
     for (const row of group) {
       if (!(await endStartWait(store, scope, row.id, at, !!target))) return stale
       const member = plannedStartOf(row)
@@ -198,7 +198,7 @@ export async function withdrawStart(
         if (failure) return failure.refused
       }
     }
-    if (waiting.length > group.length) return
+    if (starting.length > group.length) return
   } else if (session?.status === 'starting' && capacityWait.kind === 'wake') {
     const direct = target && (await unsentFirstStart(store, session))
     if (target && !direct) return stale
@@ -219,8 +219,8 @@ export async function withdrawStart(
       )
       if (failure) return failure.refused
     }
-    if (waiting.length) return
-  } else if (target || waiting.length) {
+    if (starting.length > 1) return
+  } else if (target || starting.length) {
     return stale
   }
   // An unmade sandbox has no disk. A wake always retains the existing one.
