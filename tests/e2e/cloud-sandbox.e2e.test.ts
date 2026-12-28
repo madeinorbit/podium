@@ -173,7 +173,7 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
   const state = join(box, 'state')
   const records = (
     sessionId: string,
-  ): Array<{ t: string; nativeId: string; prompt?: string; cwd?: string }> => {
+  ): Array<{ t: string; nativeId: string; event?: string; prompt?: string; cwd?: string }> => {
     const path = join(box, 'records', `${sessionId}.jsonl`)
     return existsSync(path)
       ? readFileSync(path, 'utf8')
@@ -560,7 +560,10 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     await waitFor(
       async () =>
         Boolean(
-          (await store.sessions.getSession(sessionId))?.resumeValue &&
+          [sessionId, second].every((id) =>
+            records(id).some((e) => e.t === 'hook' && e.event === 'Stop'),
+          ) &&
+            (await store.sessions.getSession(sessionId))?.resumeValue &&
             (await store.sessions.getSession(second))?.resumeValue &&
             !(await store.machineCommands.hasOpen(machineId)),
         ),
@@ -577,7 +580,9 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
           {},
         )
         seen = JSON.stringify(check)
-        return !check.working && !check.terminalOpen
+        return (
+          !check.working && !check.terminalOpen && !(await store.machineCommands.hasOpen(machineId))
+        )
       },
       30_000,
       'the daemon sees an idle guest',
@@ -622,8 +627,23 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     }
     const requested = async (kind: string) => {
       const row = await store.cloudMachines.get(machineId)
-      seen = JSON.stringify([row?.operationKind, row?.powerObserved, row?.failureCode])
-      return row?.operationKind === kind
+      if (row?.operationKind === kind) return true
+      const job = await store.database.jobs.get(
+        store.workspaceId,
+        `cloud-machine-${kind}`,
+        machineId,
+      )
+      seen = JSON.stringify({
+        desired: row?.powerDesired,
+        observed: row?.powerObserved,
+        failure: row?.failureCode,
+        generation: row?.generation,
+        operation: row?.operationKind,
+        attempt: job?.attempt,
+        retry: Boolean(job?.lastError),
+        commands: (await store.machineCommands.waitingAbove(machineId, 0, 8)).map((r) => r.kind),
+      })
+      return false
     }
     await waitFor(() => requested('sleep'), 45_000, 'clean stop before sleep', output)
     for (const id of [sessionId, second]) {
@@ -646,7 +666,19 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
       const delivered = () =>
         records(id).filter((e) => e.t === 'submit' && e.prompt?.includes('After sleep'))
       await waitFor(
-        async () => delivered().length > 0 && !(await store.machineCommands.hasOpen(machineId)),
+        async () => {
+          const session = await store.sessions.getSession(id)
+          seen = JSON.stringify({
+            status: session?.status,
+            wait: session?.startWaitsOn?.split(':')[0],
+            boots: records(id).filter((e) => e.t === 'boot').length,
+            delivered: delivered().length,
+            commands: (await store.machineCommands.waitingAbove(machineId, 0, 8)).map(
+              (r) => r.kind,
+            ),
+          })
+          return delivered().length > 0 && !(await store.machineCommands.hasOpen(machineId))
+        },
         90_000,
         'both messages reach the resumed agents',
         output,
