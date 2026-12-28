@@ -17,7 +17,7 @@ import {
   SandboxControls,
   SandboxMark,
 } from './SandboxControls'
-import { type Sandbox, sandboxes, startLine } from './sandbox-view'
+import { type Sandbox, sandboxes } from './sandbox-view'
 
 interface Address {
   issueId?: string
@@ -45,9 +45,12 @@ export const SandboxChip = observer(function SandboxChip(props: Address) {
   const { pool } = useContext(CloudContext)
   if (!box || !pool) return null
   if (props.compact) return <SandboxMark box={box} compact />
+  const task = props.issueId && here(pool.model('issue', props.issueId))
   const session = props.sessionId
     ? here(pool.model('session', props.sessionId))
-    : box.agentFor(props.issueId)
+    : task
+      ? sandboxes(pool).task(task).lead
+      : undefined
   return <ConnectedSandbox box={box} session={session} {...props} />
 })
 
@@ -58,18 +61,7 @@ export const TaskSandboxes = observer(function TaskSandboxes({ issueId }: { issu
   if (!pool || !sandboxes(pool).machines.length) return null
   const task = here(pool.model('issue', issueId))
   if (!task) return null
-  const primary = sandboxes(pool).at(task.machineId)
-  const lead = primary?.agentFor(issueId)
-  const pending = task.sessions.ready.filter((agent) => {
-    if (
-      agent === lead ||
-      agent.archived ||
-      (agent.status !== 'starting' && !agent.startWait && !agent.spawnFailure)
-    )
-      return false
-    const box = sandboxes(pool).at(agent.machineId)
-    return box?.machine.cloud && !!startLine(box.machine.cloud, box.machine.online, agent)
-  })
+  const { primary, lead, pending } = sandboxes(pool).task(task)
   if (!primary && !pending.length) return null
   return (
     <div className="flex min-w-0 flex-col gap-1">

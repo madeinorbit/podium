@@ -497,11 +497,27 @@ function link<K extends RecordKind>(kind: K, field: RecordLinkField<K>) {
 }
 
 /**
- * A machine's relations, declared once: the boot schema carries them so the effect's link has
+ * A machine's relations, declared once: the boot schema carries them so each link has
  * its inverse from the start, and the deferred machine declaration (`synced-models.ts`) reuses
  * them when it replaces the identity-only entry.
  */
 export const MACHINE_RELATIONS = {
+  issues: hasMany({
+    to: 'issue',
+    inverse: 'machine',
+    lazy: true,
+    why: 'The tasks placed on this machine, including those sharing a sandbox.',
+    readsPolicy:
+      'The sandbox roster shows open tasks from the sidebar policy. No history or task bodies are needed.',
+  }),
+  sessions: hasMany({
+    to: 'session',
+    inverse: 'machine',
+    lazy: true,
+    why: 'The agents and terminals on this machine, independent of their task placement.',
+    readsPolicy:
+      'The sandbox roster shows open sessions from the active session policy. A server delete preview supplies its own authoritative list.',
+  }),
   effects: hasMany({
     to: 'effect',
     inverse: 'machine',
@@ -829,6 +845,13 @@ const DECLARED = defineSchema({
       ...ISSUE_PAGE_FIELDS,
     },
     relations: {
+      machine: belongsTo({
+        to: 'machine',
+        ...link('issueProjection', 'machineId'),
+        inverse: 'issues',
+        lazy: false,
+        why: 'The machine assigned to this task.',
+      }),
       briefRecords: hasMany({
         to: 'issueBrief',
         inverse: 'issue',
@@ -1262,6 +1285,14 @@ const DECLARED = defineSchema({
       ...ISSUE_PAGE_SESSION_FIELDS,
     },
     relations: {
+      machine: belongsTo({
+        to: 'machine',
+        ...link('session', 'machineId'),
+        inverse: 'sessions',
+        lazy: false,
+        uncollapsed: true,
+        why: 'Each session occupies its own machine, even when the sidebar collapses a resumed pair.',
+      }),
       bornIssue: belongsTo({
         to: 'issue',
         ...link('session', 'refIssueId'),

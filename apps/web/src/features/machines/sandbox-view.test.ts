@@ -2,7 +2,7 @@ import '@podium/client-graph/synced-models'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { autorun } from 'mobx'
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import { sandboxes } from './sandbox-view'
 
 it('tracks tasks and agents independently through a move and a closure', () => {
@@ -46,9 +46,11 @@ it('tracks tasks and agents independently through a move and a closure', () => {
       task('task'),
       task('child'),
       agent('worker', 'primary'),
-      agent('reviewer', 'separate'),
+      agent('reviewer', 'separate', 'starting'),
     ],
   })
+  const issues = vi.spyOn(pool.tables.issue, 'keys')
+  const sessions = vi.spyOn(pool.tables.session, 'keys')
   const view = sandboxes(pool)
   const primary = view.at('primary')
   const own = view.at('separate')
@@ -56,6 +58,11 @@ it('tracks tasks and agents independently through a move and a closure', () => {
   expect(primary?.tasks.map((t) => t.id)).toEqual(['task', 'child'])
   expect(primary?.agents.map((a) => a.sessionId)).toEqual(['worker'])
   expect(own?.agents.map((a) => a.sessionId)).toEqual(['reviewer'])
+  const first = primary?.tasks[0]
+  if (!first) throw new Error('Missing primary task')
+  const placement = view.task(first)
+  expect(placement.lead?.sessionId).toBe('worker')
+  expect(placement.pending.map((agent) => agent.sessionId)).toEqual(['reviewer'])
   expect(primary?.shared).toBe(true)
   expect(own?.shared).toBe(false)
   expect(primary?.interruptedBySleep).toEqual([])
@@ -66,6 +73,7 @@ it('tracks tasks and agents independently through a move and a closure', () => {
       agent('reviewer', 'separate', 'live', { agentKind: 'shell' }),
     ],
   })
+  expect(placement.pending).toEqual([])
   expect(primary?.interruptedBySleep.map((agent) => agent.sessionId)).toEqual(['worker'])
   expect(own?.interruptedBySleep.map((agent) => agent.sessionId)).toEqual(['reviewer'])
   const seen: number[][] = []
@@ -85,6 +93,8 @@ it('tracks tasks and agents independently through a move and a closure', () => {
         },
       ],
     })
+    expect(issues).not.toHaveBeenCalled()
+    expect(sessions).not.toHaveBeenCalled()
     expect(primary?.shared).toBe(false)
     expect(seen).toEqual([
       [3, 1],
