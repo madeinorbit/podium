@@ -643,6 +643,7 @@ describe('a real daemon restart re-adopts headless engines (POD-4433)', () => {
           archiveTranscript: async () => {
             throw new Error('no archive in the survival probe')
           },
+          expectedPath: () => '/nonexistent/session.jsonl',
           readFileBytes: async () => new Uint8Array(),
         },
       })

@@ -127,6 +127,7 @@ function claudeWorld(journalled?: ClaudeEngineJournalEntry) {
     transcript: {
       readHistory: host([]).readHistory,
       archiveTranscript: async () => ({ path: '/tmp/archive.jsonl' }),
+      expectedPath: () => '/tmp/archive.jsonl',
       readFileBytes: async () => new Uint8Array(),
     },
   } as unknown as Parameters<typeof createClaudeSdkSessionRuntime>[0])

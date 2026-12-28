@@ -186,7 +186,7 @@ import { createFrameGuard, type FrameGuard } from './frame-guards'
 import { createFrameSink } from './frame-sink'
 import { createGrantRunner } from './grant-apply'
 import { exportConversationViaDriver } from './handoff-driver-bridge'
-import { sweepHandoffStage, transcriptForExport } from './handoff-package'
+import { sweepHandoffStage, transcriptExpectedAt, transcriptForExport } from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
 import { withHarnessVersionReporting } from './harness-version-reporting'
@@ -2023,6 +2023,9 @@ export async function createDaemonHostRuntime(args: {
     transcript: {
       readHistory: contractHost.readHistory,
       archiveTranscript: contractHost.archiveTranscript,
+      // The home the archive searches.
+      expectedPath: (input) =>
+        transcriptExpectedAt({ ...input, home: ctx.homeDir ?? process.env.HOME ?? '' }),
       readFileBytes: (path) => contractHost.readArchiveBytes(path),
     },
   })

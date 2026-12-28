@@ -18,6 +18,7 @@ import { LineDecoder } from '../../jsonl-stream.js'
 import type { HarnessAccountScope } from '../../manifest.js'
 import { withEventTime } from '../../observer.js'
 import { locatePiSessionFile, piSessionDir, piSessionIdFromPath } from '../../pi/paths.js'
+import { searchIsDue } from '../../search-backoff.js'
 import { type StatTick, scheduleStatPoll } from '../../transcript-types.js'
 
 const POLL_MS = 700
@@ -228,6 +229,7 @@ export function observePiState(opts: {
   let attached: { sessionId: string; path: string } | undefined
   let tail: PiStateObserver | undefined
   let locating = false
+  let looks = 0
 
   const attach = (sessionId: string, path: string): void => {
     if (stopped || attached?.path === path) return
@@ -247,6 +249,7 @@ export function observePiState(opts: {
           sessionId: opts.resumeValue,
           homeDir: opts.homeDir,
           ...(opts.pathHint ? { pathHint: opts.pathHint } : {}),
+          expectedOnly: !searchIsDue(looks++),
         })
         if (path) attach(opts.resumeValue, path)
         return

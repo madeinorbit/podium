@@ -130,6 +130,19 @@ describe('grok current-authority lookup lifecycle', () => {
     expect(statTick.watchers.size).toBe(0)
   })
 
+  it('searches less and less often for an authority that never appears (POD-9290)', async () => {
+    mocked.locate.mockResolvedValue(null)
+    const statTick = new ManualStatTick()
+    const { observation } = start(statTick)
+    // An hour of the shared 700 ms tick.
+    for (let tick = 0; tick < 5_143; tick++) {
+      for (const watcher of statTick.watchers) watcher()
+      await settle()
+    }
+    expect(mocked.locate.mock.calls.length).toBeLessThan(200)
+    observation.stop()
+  })
+
   it('fences the replaced session and resolves the replacement only once', async () => {
     const pendingA = deferred<string | null>()
     const pendingB = deferred<string | null>()

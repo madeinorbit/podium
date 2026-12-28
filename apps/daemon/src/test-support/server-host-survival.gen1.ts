@@ -206,6 +206,7 @@ const claudeRuntime = createClaudeSdkSessionRuntime({ stageAttachment: stageRunt
     archiveTranscript: async () => {
       throw new Error('no archive in the survival probe')
     },
+    expectedPath: () => '/nonexistent/session.jsonl',
     readFileBytes: async () => new Uint8Array(),
   },
 })

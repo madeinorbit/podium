@@ -90,6 +90,8 @@ export async function locatePiSessionFile(opts: {
   /** The account env (POD-6534): its Pi selectors relocate the sessions root. */
   env?: PiEnvironment
   pathHint?: string
+  /** Look only where the hint and the cwd put it, not in every bucket. */
+  expectedOnly?: boolean
 }): Promise<string | undefined> {
   if (opts.pathHint && piSessionIdFromPath(opts.pathHint) === opts.sessionId) {
     const hinted = await sessionFileIn(join(opts.pathHint, '..'), opts.sessionId)
@@ -97,7 +99,7 @@ export async function locatePiSessionFile(opts: {
   }
   const env = opts.env ?? {}
   const direct = await sessionFileIn(piSessionDir(opts.cwd, opts.homeDir, env), opts.sessionId)
-  if (direct) return direct
+  if (direct || opts.expectedOnly) return direct
   const root = piSessionsRoot(opts.homeDir, env)
   let buckets: string[]
   try {

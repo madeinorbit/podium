@@ -139,6 +139,30 @@ describe('observePiState', () => {
     }
   })
 
+  it('finds a file that appears late in the bucket of another folder (POD-9290)', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'podium-pi-state-'))
+    const id = '1f5c1f2e-0b43-4a0e-9b0a-3f0c5f8f7c11'
+    const moved = piSessionDir('/work/created-here', home)
+    await mkdir(moved, { recursive: true })
+    const sessions: string[] = []
+    const obs = observePiState({
+      cwd: '/work/now-here',
+      resumeValue: id,
+      homeDir: home,
+      pollMs: 5,
+      onSession: (sessionId) => sessions.push(sessionId),
+      onEvents: () => {},
+    })
+    try {
+      await new Promise((resolve) => setTimeout(resolve, 60))
+      expect(sessions).toEqual([])
+      await writeFile(join(moved, `2026-09-02T09-48-46-898Z_${id}.jsonl`), '{"type":"session"}\n')
+      await waitFor(() => sessions.length === 1)
+    } finally {
+      obs.stop()
+    }
+  })
+
   it('without an id, binds the newest session file created after spawn', async () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-pi-state-'))
     const cwd = '/work/pi'
