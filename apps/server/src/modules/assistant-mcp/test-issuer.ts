@@ -18,7 +18,7 @@ export const TEST_CLIENT = {
   clientName: 'ChatGPT',
 }
 
-interface SigningKey {
+export interface SigningKey {
   readonly kid: string
   readonly privateKey: CryptoKey
   readonly publicJwk: JWK
