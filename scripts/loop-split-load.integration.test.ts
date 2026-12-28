@@ -105,7 +105,10 @@ describe('loop split representative load', () => {
       }
       registry.live.sessions.flushBroadcasts()
       expect(await registry.live.sessions.readSessionFacts()).toHaveLength(SESSION_COUNT)
-      expect(await registry.services.issues.reports.list()).toHaveLength(ISSUE_COUNT)
+      // A listing answers the newest 100 unless its caller asks for more (POD-9010).
+      expect(
+        await registry.services.issues.reports.list(undefined, undefined, undefined, ISSUE_COUNT),
+      ).toHaveLength(ISSUE_COUNT)
 
       const clients: Array<{
         id: string
