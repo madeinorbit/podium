@@ -9,7 +9,7 @@
  * the changes an agent would.
  */
 import { execFileSync } from 'node:child_process'
-import { createHash } from 'node:crypto'
+import { createHash, randomBytes } from 'node:crypto'
 import {
   existsSync,
   mkdirSync,
@@ -225,6 +225,8 @@ async function world() {
   const files = storage.forWorkspace(store.workspaceId)
   /** The conversations a harness keeps in files; empty: it keeps none. */
   const chats = { kept: false }
+  /** The largest file of a save. */
+  const limit = { bytes: 64 * 1024 * 1024 }
   const daemonOf = (machineId: MachineId) => {
     const stateDir = join(root, machineId, 'state')
     const conversations = {
@@ -236,7 +238,11 @@ async function world() {
     }
     return {
       stateDir,
-      save: createSandboxSave({ stageDir: () => join(root, machineId, 'stage'), conversations }),
+      save: createSandboxSave({
+        stageDir: () => join(root, machineId, 'stage'),
+        conversations,
+        maxBytes: limit.bytes,
+      }),
       restore: sandboxRestoreKind({ conversations }),
     }
   }
@@ -526,7 +532,7 @@ async function world() {
     }
   }
   return {
-    ...{ root, store, registry, cloud, clock, chats, ran, alice, laptop, bare },
+    ...{ root, store, registry, cloud, clock, chats, limit, ran, alice, laptop, bare },
     ...{
       client,
       settle,
@@ -706,6 +712,35 @@ it('is not deleted when nobody can say that its work was saved', async () => {
   await ask(true)
   await w.settle()
   expect(w.cloud.calls).toEqual(['create', 'delete'])
+}, 60_000)
+
+it('is not deleted with a branch in it that is too large to save', async () => {
+  const w = await world()
+  const { issueId, machineId, worktree } = await w.task()
+  w.limit.bytes = 2_000
+  writeFileSync(join(worktree, 'page.txt'), randomBytes(20_000).toString('hex'))
+  git(worktree, 'commit', '-q', '-am', 'too much')
+  await w.close(issueId)
+  await w.settle()
+  await w.judge(machineId)
+  await w.settle()
+  expect(await w.box(machineId)).toMatchObject({
+    powerObserved: 'asleep',
+    workSaved: false,
+    saveProblem: expect.stringContaining('too large to save'),
+  })
+  // Never by itself, and a person's delete says why not.
+  w.clock.now += 30 * DAY
+  await w.judge(machineId)
+  expect(await w.box(machineId)).toMatchObject({ powerDesired: 'asleep', deleteAt: null })
+  expect(await w.client.cloud.deletePreview({ machineId })).toMatchObject({ saved: false })
+  const { cloudMachines } = w.registry.services
+  const plan = await cloudMachines.plan()
+  await w.store.transact(async () => await cloudMachines.setPower(machineId, 'deleted', plan))
+  await w.settle()
+  expect(w.cloud.calls).not.toContain('delete')
+  expect(existsSync(worktree)).toBe(true)
+  expect((await w.box(machineId)).failureReason).toContain('too large to save')
 }, 60_000)
 
 it('a sandbox its provider lost comes back from its last save, with the conversation', async () => {

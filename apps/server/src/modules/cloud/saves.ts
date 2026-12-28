@@ -234,7 +234,8 @@ export async function recordSaves(
     before.filter((row) => row.kind === 'work' && row.present && !seen.has(row.id)),
   )
   await store.cloudMachines.setEnd(machineId, {
-    workSaved: true,
+    // Not with something in it that no save holds: a delete then looks again, and says so.
+    workSaved: !unsavedWork(next),
     savedAt: new Date(now).toISOString(),
     saveProblem: saveProblemOf(next),
   })
