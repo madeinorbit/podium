@@ -31810,38 +31810,38 @@
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities",
       "rule": "reader-summary",
-      "tokens": "7366882592802b15fb6a08b11ac724da348d94e015b02dfa281af7d46cf6e6f8",
+      "tokens": "15eadde998a7e60e9033eaab4e630c7b8e2ca92cbfeabff32154be23dfcc64ea",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "4eba5731edf893e7b952425d60f9874faca00b3b0d5c1599ca7394229df21649",
+      "fingerprint": "e33f13aa9ff7141575882aa338a3b435cb907531f1697958969c023abb06c49c",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID. POD-9335 checks sleep state on the same machine record when deciding whether to show an offline alert.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
       "file": "packages/client-graph/src/header-entities.ts",
       "holder": "headerEntities/view:callback/view",
       "rule": "reader-summary",
-      "tokens": "ede54de192083cceae1543b9775f40d7ddc356e85399504691298937efb699e4",
+      "tokens": "2ffd1cb535c95eb4da686157de273f5c6f677cb3179b606594aee0ddbb8a9594",
       "gate": [],
       "origin": [
         "476a4c6ba0b104e23dcfaa9ca70c159377836a1c7d4e54db7c120e98f72f6d89",
         "cadc566af21b67f23d0f5de0834255cdda8495bf99c77bd863dfe1f5f7ed76d3"
       ],
-      "fingerprint": "1f89534bab18b565c7caa6c3ddc7d0ab8086766500058d3966f2afb7c6cf1f24",
+      "fingerprint": "602c4b83ffaf99d4533b21286d6e8381ad17ae7a77e1793f158c03d9ea5f8c81",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
       "trigger": "A machine or checkout record change, or the first read of my fleet",
       "bound": "One instance's machines (my fleet: the machine records with my access row) and the registered repositories derived from its checkout records: tens per instance, never sessions or issues",
-      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID.",
+      "reason": "Machines and checkouts are synced records (POD-6644); online and load are LiveStore conditions read per machine model. The collection is the fleet or the repository list, derived once per record change. POD-8250 removes retired branches without changing this retained scan's classification. POD-9331 excludes sandbox rows when seeding the fleet. Subsequent machine writes update the affected ID. POD-9335 checks sleep state on the same machine record when deciding whether to show an offline alert.",
       "guard": "header-source.test.ts, header-point-questions.test.ts, header-idle-cap.test.ts, settings-demand.test.ts, synced-record-models.test.ts"
     },
     {
