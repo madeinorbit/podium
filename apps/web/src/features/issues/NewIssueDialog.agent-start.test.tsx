@@ -441,3 +441,24 @@ it('offers Cloud first and starts there with the chosen size and an image harnes
   await waitFor(() => expect(started()?.target).toMatchObject({ cloud: { size: 'large' } }))
   expect(started()?.target).not.toHaveProperty('machineId')
 })
+
+it('starts from Cloud settings with its default size without replacing the last machine', async () => {
+  const remember = vi.fn()
+  render(
+    <CloudContext.Provider
+      value={{
+        last: { machineId: 'mine', size: 'small', defaultSize: 'large' },
+        remember,
+        capabilities: { enabled: true, sizes: ['small', 'medium', 'large'] },
+      }}
+    >
+      <NewIssueDialog initialCloud onClose={vi.fn()} />
+    </CloudContext.Provider>,
+  )
+  expect(screen.getByRole('button', { name: 'Machine' }).textContent).toContain('Cloud · Large')
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Run in a sandbox' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(started()?.target).toMatchObject({ cloud: { size: 'large' } }))
+  expect(started()?.target).not.toHaveProperty('machineId')
+  expect(remember).not.toHaveBeenCalled()
+})
