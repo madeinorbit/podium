@@ -58,13 +58,7 @@
  * throws for an expected case (rule 3b).
  */
 import { createLogger } from '@podium/logger'
-import {
-  joinMachinePath,
-  type MachineId,
-  machinePathsEqual,
-  type SessionId,
-  type UserId,
-} from '@podium/model'
+import type { MachineId, SessionId, UserId } from '@podium/model'
 import {
   BRANCH_BUNDLE_FILE,
   BRANCH_BUNDLE_MAX_BYTES,
@@ -103,7 +97,6 @@ import {
   plannedStartOf,
   rehomePlan,
   startPlanned,
-  writeFailure,
 } from '../sessions/clone-start'
 import { branchLegId, branchLegOf, resumeTransferId } from './branch-transfer-ids'
 import { machineNameOf } from './issue-worktree-end'
