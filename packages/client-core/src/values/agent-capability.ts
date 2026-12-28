@@ -14,6 +14,8 @@ export const SIGNED_OUT_HINT = 'signed out'
 export interface AgentRowStatus {
   reason?: string
   hint?: string
+  /** Detail that stays visible on touch screens, including how Cloud signs in. */
+  description?: string
   warning?: string
   /** Missing harnesses belong in Set up agents, rather than in launch menus. */
   hidden?: boolean

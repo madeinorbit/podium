@@ -50,7 +50,14 @@ export function CapabilityAgentMenu({
   return (
     <DropdownMenu modal={false} open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger render={trigger} {...typing} />
-      <DropdownMenuContent align={align} className="w-56">
+      <DropdownMenuContent
+        align={align}
+        className={
+          visibleOptions.some((option) => option.status.description)
+            ? 'w-72 max-w-[calc(100vw-24px)]'
+            : 'w-56'
+        }
+      >
         {visibleOptions.map((option) => (
           <CapabilityAgentItem
             key={option.value}

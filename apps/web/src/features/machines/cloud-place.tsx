@@ -1,6 +1,8 @@
 import { useCommands, useRequestClient } from '@podium/client-core/react'
 import type { MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
+import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
+import { sandboxLoginSentence } from '@podium/model'
 import {
   type AgentKind,
   asIssueId,
@@ -134,7 +136,14 @@ export function useCloudPicker() {
     place,
     preferred: enabled ? last.machineId : undefined,
     supports: (kind: string) => !!plan && enabled && cloudSupports(plan, kind),
-    status: (kind: string) => (plan && !cloudSupports(plan, kind) ? { hidden: true } : {}),
+    status: (kind: string) => {
+      if (plan && !cloudSupports(plan, kind)) return { hidden: true }
+      // A new sandbox has no connected machine to serve descriptors yet.
+      const descriptor = BUNDLED_DESCRIPTORS.find((item) => item.kind === kind)
+      return descriptor?.sandboxLogin
+        ? { description: sandboxLoginSentence(descriptor.sandboxLogin, descriptor.label) }
+        : {}
+    },
     select: (next: CloudPlace) => {
       setChoice(next)
       remember({ machineId: CLOUD_PLACE, size: next.size ?? size })

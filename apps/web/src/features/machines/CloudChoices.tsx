@@ -92,7 +92,7 @@ export const CloudChoices = observer(function CloudChoices({
       {agents ? (
         <DropdownMenuSub>
           <DropdownMenuSubTrigger>{label}</DropdownMenuSubTrigger>
-          <DropdownMenuSubContent className="w-56">
+          <DropdownMenuSubContent className="w-72 max-w-[calc(100vw-24px)]">
             {options}
             <DropdownMenuSeparator />
             {agents}
