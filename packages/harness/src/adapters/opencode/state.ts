@@ -69,7 +69,29 @@ export interface OpencodeStateObserver {
   stop(): void
 }
 
+// 2.6.7 paints a composer before it has loaded the agent and model. Enter
+// then does nothing, or opens "Connect an integration". The metadata row
+// immediately above the bottom border goes from empty to "No provider
+// selected" to the actual model. Hold delivery on those first two screens.
+// Unknown layouts (including older releases) keep the normal quiet gate.
+function inputBlocked(lines: readonly string[]): boolean {
+  if (lines.every((line) => !line.trim())) return true
+  const bottom = lines.findLastIndex((line) => /^\s*╹▀+/u.test(line))
+  if (bottom > 0) {
+    const metadata = lines[bottom - 1]?.trim()
+    if (
+      metadata === '┃' ||
+      (metadata?.startsWith('┃') && /No provider selected|Connect a provider/u.test(metadata))
+    )
+      return true
+  }
+  return lines.some((line) => /^\s*Connect an integration(?:\s+esc)?\s*$/u.test(line))
+}
+
 export const opencodeStateProvider: AgentStateProvider = {
+  // The screen gates typing only. Native SQLite rows remain the sole source
+  // of lifecycle events and delivery proof.
+  screen: (lines) => ({ events: [], dialogOpen: inputBlocked(lines) }),
   instrumentation() {
     return { args: [] }
   },
@@ -337,14 +359,19 @@ export function observeOpencodeState(opts: {
             rowEvents.push({ kind: 'prompt_submitted' })
           } else if (partType === 'text' || partType === 'tool')
             rowEvents.push({ kind: 'activity' })
-          else if (partType === 'step-finish') {
+          else if (partType === 'idle' || partType === 'step-finish') {
             turnAwaitingTerminal = false
-            rowEvents.push({
-              kind: 'turn_completed',
-              verdict: rt.classifyOpencodeIdleText(
-                lastAssistantText(rt, handle, attached.id)?.text,
-              ),
-            })
+            if (messageInfo?.outcome === 'failed') {
+              rowEvents.push({ kind: 'turn_failed', errorClass: 'opencode', retryable: false })
+            } else if (messageInfo?.outcome === 'interrupted') {
+              rowEvents.push({ kind: 'turn_completed', verdict: { kind: 'interrupted' } })
+            } else
+              rowEvents.push({
+                kind: 'turn_completed',
+                verdict: rt.classifyOpencodeIdleText(
+                  lastAssistantText(rt, handle, attached.id)?.text,
+                ),
+              })
           }
           events.push(...withEventTime(rowEvents, at))
         }

@@ -10,10 +10,14 @@ describe('OpenCode 2 model catalog', () => {
     const models = await probeAgentModels('opencode', { contexts: { opencode: context }, exec })
     expect(exec).toHaveBeenCalledWith(
       [context.installation.executable, 'models', '--standalone'],
-      8000, expect.anything(), expect.any(String), undefined,
+      8000,
+      expect.anything(),
+      expect.any(String),
+      undefined,
     )
     expect(models.map((model) => model.value)).toEqual([
-      'opencode/big-pickle', 'opencode/deepseek-v4.1-flash-free',
+      'opencode/big-pickle',
+      'opencode/deepseek-v4.1-flash-free',
     ])
   })
 

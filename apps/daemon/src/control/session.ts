@@ -2151,7 +2151,7 @@ type ServerDriverProbeVerdict =
   | { drivable: true; diagnostic?: HarnessVersionDiagnostic }
   | {
       drivable: false
-      reason: 'unsupported' | 'unprobeable'
+      reason: 'unsupported' | 'unprobeable' | 'incompatible-api'
       diagnostic: { title: string; body: string }
     }
 
@@ -2304,7 +2304,7 @@ export async function launchServerDriverSession(
    * `namedHere` is this driver's own id, so `namedProbe` is this driver's own
    * probe.
    */
-  if (namedProbe !== undefined && !namedProbe.drivable && namedProbe.reason === 'unprobeable') {
+  if (namedProbe !== undefined && !namedProbe.drivable) {
     ctx.send({
       type: 'spawnError',
       sessionId: msg.sessionId,

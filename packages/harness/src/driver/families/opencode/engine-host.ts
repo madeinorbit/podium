@@ -100,7 +100,7 @@ import type {
   OpencodeRuntimeHost,
   OpencodeServerEndpoint,
 } from './runtime.js'
-import type { OpencodeVersionDiagnostic } from './version.js'
+import { gateOpencodeVersion, type OpencodeVersionDiagnostic } from './version.js'
 
 const log = createLogger('harness:opencode-engine-host')
 
@@ -223,7 +223,7 @@ export type OpencodeProbeVerdict =
   | { drivable: true; reason?: 'unprobeable'; diagnostic?: OpencodeVersionDiagnostic }
   | {
       drivable: false
-      reason: 'unsupported' | 'unprobeable'
+      reason: 'unsupported' | 'unprobeable' | 'incompatible-api'
       diagnostic: OpencodeVersionDiagnostic
     }
 
@@ -236,10 +236,15 @@ export type OpencodeProbeVerdict =
 export function evaluateOpencodeVersionProbe(output: string, ok: boolean): OpencodeProbeVerdict {
   const observed = ok ? output : ''
   const status = gateHarnessVersion(OPENCODE_VERSION_POLICY, observed)
-  const diagnostic = harnessVersionDiagnostic('opencode', OPENCODE_VERSION_POLICY, observed)
-  if (status === 'too-old' && diagnostic) {
-    return { drivable: false, reason: 'unsupported', diagnostic }
+  const refusal = gateOpencodeVersion(observed)
+  if (refusal) {
+    return {
+      drivable: false,
+      reason: status === 'too-old' ? 'unsupported' : 'incompatible-api',
+      diagnostic: refusal,
+    }
   }
+  const diagnostic = harnessVersionDiagnostic('opencode', OPENCODE_VERSION_POLICY, observed)
   return {
     drivable: true,
     ...(status === 'unparseable' ? { reason: 'unprobeable' as const } : {}),
@@ -544,7 +549,7 @@ export function createOpencodeEngineHost(deps: OpencodeEngineHostDeps): Opencode
     label: string,
     session: EngineAttachment,
   ): Promise<HeldEngine | undefined> {
-    let welcome
+    let welcome: Awaited<EngineAttachment['ready']>
     try {
       welcome = await session.ready
     } catch (err) {
