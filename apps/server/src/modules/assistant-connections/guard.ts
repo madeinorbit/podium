@@ -61,6 +61,7 @@ export const CONNECTION_REPLY = 'reply'
  */
 export const CONNECTION_WRITES: ReadonlySet<string> = new Set([
   'start',
+  'addSession',
   'stop',
   'close',
   'addComment',
@@ -120,9 +121,9 @@ export async function guardConnectionCommand(
     return
   }
   await requireMember(principal, access, name, def.action, targetId)
-  // Starting a closed issue reopens it, which is the person's to do. A start's run asks here
+  // Starting a closed issue, or an agent on it, reopens it, which is the person's to do. A start's run asks here
   // again, so one that waited for its machine cannot bring back a task stopped meanwhile.
-  if (name === 'start' && isIssueClosed(row)) {
+  if ((name === 'start' || name === 'addSession') && isIssueClosed(row)) {
     throw refuse('this task is closed; the person can reopen it in Podium')
   }
 }

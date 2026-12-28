@@ -52,7 +52,6 @@ import {
 import { formatPodiumLink, type PendingInteractionWire } from '@podium/protocol'
 import { TRPCError } from '@trpc/server'
 import { CLIENT_REFUSAL, clientRefusalCode, type RefusalCode } from '../../client-refusal'
-import type { FiledIssue } from '../../store/issues'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName } from '../assistant-connections/repo-names'
 import { unsupportedAnswerReason } from '../interactions/service'
@@ -538,7 +537,7 @@ async function fileByInstructions(
   const instructions = normalized(text)
   const since = ctx.now() - RETRY_WINDOW_MS
   const answersRetry = (
-    task: Pick<FiledIssue, 'stage' | 'closedReason' | 'createdAt'> | undefined,
+    task: { stage: string; closedReason?: string | null; createdAt: string } | undefined,
   ): boolean => task !== undefined && !isIssueClosed(task) && Date.parse(task.createdAt) >= since
   const newest = (await ctx.reads.filedIn(repoId)).find(
     (task) => normalized(task.brief ?? '') === instructions,

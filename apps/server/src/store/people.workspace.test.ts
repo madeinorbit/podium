@@ -672,7 +672,14 @@ describe('writes in one workspace leave the other unchanged', () => {
     expect(await a.agentProfiles.delete(O.profile)).toBe(false)
 
     // Assistant connections.
-    const policy = { id: O.connection, memberId: O.user(), repos: [], agentProfileId: null }
+    const policy = {
+      id: O.connection,
+      memberId: O.user(),
+      repos: [],
+      agentProfileId: null,
+      allTasks: true,
+      pausedAt: AT,
+    }
     expect(await a.assistantConnections.setPolicy(policy)).toBe(false)
     expect(await a.assistantConnections.end(O.connection, LATER)).toBe(false)
     await a.assistantConnections.noteUse(O.connection, LATER, AT)

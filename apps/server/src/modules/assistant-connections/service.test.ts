@@ -34,10 +34,11 @@ import { disposeOracles, makeOracle, type Oracle } from '../sessions/oracle-supp
 import { ASSISTANT_CONNECTION_ENDED } from './ended-refs'
 import { LIFT_HOME_TASKS } from './legacy-home'
 import { defineLiftHomeTasksJob } from './legacy-home-job'
-import { LAST_USED_EVERY_MS } from './service'
+import { type AssistantConnectionService, LAST_USED_EVERY_MS } from './service'
 
 afterEach(() => disposeOracles())
 
+type Client = Parameters<AssistantConnectionService['connect']>[1]
 const CHATGPT = {
   clientId: 'https://chatgpt.example/client.json',
   clientName: 'ChatGPT',
@@ -53,7 +54,7 @@ async function harness(now: () => number = Date.now) {
   await o.store.repos.addRepo('/r2', o.machineId)
   const connections = o.reg.services.assistantConnections
   const admin = firstAdminMemberId()
-  const connect = async (member: UserId = admin, client = CHATGPT) => {
+  const connect = async (member: UserId = admin, client: Client = CHATGPT) => {
     const outcome = await connections.connect(member, client)
     if (!outcome.ok) throw new Error(`refused: ${outcome.reason}`)
     return outcome.connection
@@ -508,7 +509,6 @@ describe('nothing else', () => {
     for (const [proc, input] of [
       ['update', { id: task.id, patch: { title: 'renamed' } }],
       ['reparent', { id: task.id, parentId: null }],
-      ['addSession', { id: task.id }],
       ['delete', { id: task.id }],
       ['share', { id: task.id }],
     ] as const) {

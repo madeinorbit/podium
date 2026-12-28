@@ -314,8 +314,8 @@ const OpenConnection = observer(function OpenConnection({
           label="Tasks"
           description={
             connection.allTasks
-              ? `${name} can see and steer your tasks in this workspace, and read their conversations and code changes.`
-              : `${name} can see and steer only the tasks it started.`
+              ? `${name} can see and steer your tasks in this workspace, and read their conversations, code changes and attached files.`
+              : `${name} can see and steer only the tasks it started. It does not read conversations, code changes or files.`
           }
           value={connection.allTasks ? 'all' : 'own'}
           options={[

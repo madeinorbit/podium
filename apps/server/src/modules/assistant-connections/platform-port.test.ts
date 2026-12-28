@@ -12,7 +12,6 @@ import {
   type WorkspaceId,
 } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { composeWorkspaceLedger } from '../../ledger-composition'
 import type { SessionStore } from '../../store'
 import { MembershipUnavailable, memberRowsAsMemberships } from '../../store/users'
 import { runJobNow } from '../../test-support/jobs'
@@ -90,9 +89,6 @@ async function workspace(store: SessionStore, account: string) {
   const services = {
     assistantConnections: new AssistantConnectionService({
       store,
-      writer: composeWorkspaceLedger(store, { now: Date.now }).ledger.writes.system(
-        'issues.server',
-      ),
       now: Date.now,
     }),
   }
@@ -169,6 +165,25 @@ describe('the platform port', () => {
     expect(h.holds.open).toBe(0)
   })
 
+  it('reaches all of the person’s tasks only when the consent page said so', async () => {
+    const h = await harness()
+    const reachOf = async (allTasks?: boolean) => {
+      const clientId = `client-${allTasks}`
+      const claims = { workspaceId: A, accountId: 'acct_a', clientId, clientName: 'C' }
+      const made = await h.port.connect({
+        ...claims,
+        ...(allTasks === undefined ? {} : { allTasks }),
+      })
+      if (!made.ok) throw new Error(made.reason)
+      return (await h.a.services.assistantConnections.get(made.connectionId))?.allTasks
+    }
+    expect([await reachOf(), await reachOf(false), await reachOf(true)]).toEqual([
+      false,
+      false,
+      true,
+    ])
+  })
+
   it('takes the account, never the member id, and makes nobody a member', async () => {
     const h = await harness()
     const before = (await h.a.data.store.users.listIncludingDisabled()).length
@@ -209,9 +224,9 @@ describe('the platform port', () => {
       await h.port.connect({ workspaceId: A, accountId: 'acct_stranger', ...CLIENT }),
     ).toMatchObject({ ok: false, reason: 'not-a-member' })
     expect(await h.live(A, id, 'acct_stranger')).toBe(false)
-    expect(await principalOfToken(h.a.data, { ...claims, accountId: 'acct_stranger' })).toMatchObject(
-      { ok: false },
-    )
+    expect(
+      await principalOfToken(h.a.data, { ...claims, accountId: 'acct_stranger' }),
+    ).toMatchObject({ ok: false })
     h.a.source.unavailable = true
     await expect(
       h.port.connect({ workspaceId: A, accountId: 'acct_a', ...CLIENT }),

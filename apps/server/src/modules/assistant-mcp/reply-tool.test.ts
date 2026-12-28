@@ -77,7 +77,7 @@ async function setup(opts: { offline?: boolean } = {}) {
   const { services } = o.reg
   const connections = services.assistantConnections
   const admin = firstAdminMemberId()
-  const connect = async (client = CHATGPT) => {
+  const connect = async (client: Parameters<typeof connections.connect>[1] = CHATGPT) => {
     const outcome = await connections.connect(admin, client)
     if (!outcome.ok) throw new Error(outcome.message)
     return outcome.connection

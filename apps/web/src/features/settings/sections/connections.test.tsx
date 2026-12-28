@@ -182,7 +182,7 @@ describe('Settings → Connections', () => {
     open(api)
     const detail = await detailOf('ChatGPT')
     const id = asAssistantConnectionId('acn-ChatGPT')
-    expect(detail.getByText(/only the tasks it started\.$/)).toBeTruthy()
+    expect(detail.getByText(/only the tasks it started\./)).toBeTruthy()
     fireEvent.click(detail.getByRole('button', { name: 'All my tasks' }))
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, allTasks: true }))
     expect(await detail.findByText(/see and steer your tasks in this workspace/)).toBeTruthy()
