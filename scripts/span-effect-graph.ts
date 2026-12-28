@@ -1927,6 +1927,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'the second in-process liveness read, added by POD-3807 so a WAITER is judged by whether it can take a grant rather than merely by existing. Same shape and same answer as `sessionAlive` above: it asks the live session registry a question and returns a boolean. It writes nothing and nothing outside the process can tell it was called.',
   },
+  'apps/server/src/modules/assistant-connections/service.ts#AssistantConnectionDeps.now': {
+    kind: 'contained',
+    why: 'a clock read',
+  },
   'apps/server/src/modules/issues/service/creation.ts#IssueCreationDeps.now': {
     kind: 'contained',
     why: "The shared issue creator's injected clock (POD-8006): IssueStore.now or the wall clock returns an ISO timestamp and has no outside effect.",
