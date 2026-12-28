@@ -93,7 +93,8 @@ function Harness() {
 }
 createRoot(document.getElementById('root')!).render(
   <ServerCapabilitiesContext.Provider value={hosted ? cloudServer : legacyServerCapabilities}>
-    {params.get('page') === 'cloud' ? (
+    {params.get('page') === 'cloud' ||
+    (params.get('page') === 'projects' && params.has('sandbox')) ? (
       <CloudPlaces>
         <Harness />
       </CloudPlaces>

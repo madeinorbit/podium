@@ -115,6 +115,7 @@ const setupInfo = {
   }),
 }
 const answers: Record<string, unknown> = {
+  'cloud.capabilities.query': { enabled: params.has('sandbox'), sizes: ['medium'] },
   'cloud.projectEnvironment.query': { personal: ['PREVIEW_KEY'], workspace: ['PACKAGE_TOKEN'] },
   'cloud.agentSetup.query': {
     version: 3,

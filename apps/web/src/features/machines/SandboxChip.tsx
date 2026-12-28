@@ -168,8 +168,12 @@ const TaskProjectLog = observer(function TaskProjectLog({
   useEffect(() => {
     let current = revision
     async function read() {
-      const result = await api.cloud.projectLog.query({ sessionId: id }).catch(() => null)
-      if (current === revision) setReport(result)
+      try {
+        const result = await api.cloud.projectLog.query({ sessionId: id })
+        if (current === revision) setReport(result)
+      } catch {
+        if (current === revision) setReport(null)
+      }
     }
     void read()
     window.addEventListener('focus', read)
