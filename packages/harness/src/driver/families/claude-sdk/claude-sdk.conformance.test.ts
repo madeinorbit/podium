@@ -120,7 +120,7 @@ function makeWorld(): {
       const feeds = fileFeeds.get(resumeValue) ?? new Set()
       feeds.add(onItems)
       fileFeeds.set(resumeValue, feeds)
-      return () => feeds.delete(onItems)
+      return { stop: () => void feeds.delete(onItems), look() {} }
     },
     async readTranscript({ resumeValue, range }) {
       return pageHistory(conversations.get(resumeValue) ?? [], resumeValue, range)

@@ -19,6 +19,7 @@ import {
   supported,
   unsupported,
 } from '../../manifest.js'
+import { searchIsDue } from '../../search-backoff.js'
 import { GROK_ACP_VERSION_POLICY, harnessVersionFloor } from '../../version-policy.js'
 import { grokCatalog } from './catalog.js'
 import { grokContext } from './context.js'
@@ -459,12 +460,16 @@ export const grokManifest: AgentManifest = {
           let lookupRequested = false
           let authorityResolved = false
           let tailedPath = derived.updatesPath
+          let looks = 0
           const locateAuthority = (): void => {
             if (stopped || generation !== authorityGeneration || authorityResolved) return
             if (lookupInFlight) {
               lookupRequested = true
               return
             }
+            // Its folder is not known, so every look is a search; a Grok that never writes there
+            // would be searched for as long as it runs.
+            if (!searchIsDue(looks++)) return
             lookupInFlight = true
             void locateGrokTranscript({
               cwd: input.cwd,

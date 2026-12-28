@@ -63,6 +63,7 @@ export function claudeLife(stateDir: string, context: HarnessContext) {
       archiveTranscript: async () => {
         throw new Error('no archive in this rig')
       },
+      expectedPath: () => '/nonexistent/session.jsonl',
       readFileBytes: async () => new Uint8Array(),
     },
   })

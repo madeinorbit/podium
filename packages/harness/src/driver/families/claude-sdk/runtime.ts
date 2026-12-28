@@ -214,6 +214,13 @@ export interface ClaudeSdkRejoinedTurn extends ClaudeSdkTurnHandle {
   begin(): void
 }
 
+/** A session file being followed, or looked for: {@link ClaudeSdkRuntimeHost.watchTranscript}. */
+export interface ClaudeSdkTranscriptWatch {
+  stop(): void
+  /** A turn started or ended: a file that was missing may be there now. */
+  look(): void
+}
+
 /** Process and native-transcript operations owned by the daemon. */
 export interface ClaudeSdkRuntimeHost {
   requestNative?(
@@ -293,16 +300,27 @@ export interface ClaudeSdkRuntimeHost {
    * disagreed the chat kept both, and every Claude SDK reply showed twice. One
    * reader means one identity, by construction (ADR 10 Decision B). Absent
    * (tests that never read a file): the conversation has no live items.
+   *
+   * The file may be missing: a new conversation's is written by its first turn, and Claude Code
+   * deletes one after 30 days (`cleanupPeriodDays`) while its session lives on. Only a turn
+   * writes it, so the driver says when one starts and ends (`look`) and whether one runs
+   * (`turnOpen`); a host never searches for the file of an idle session (POD-9290).
    */
   watchTranscript?(
-    input: { sessionId: SessionId; workdir: string; resumeValue: string; from: 'start' | 'end' },
+    input: {
+      sessionId: SessionId
+      workdir: string
+      resumeValue: string
+      from: 'start' | 'end'
+      turnOpen(): boolean
+    },
     onItems: (items: readonly TranscriptItem[]) => void,
     onContextPayload?: (
       payload: unknown,
       source: { at?: string; cursor: ProviderCursor; provenance: ObservationProvenance },
     ) => void,
     onContextReset?: () => void,
-  ): () => void
+  ): ClaudeSdkTranscriptWatch
   readTranscript(input: {
     sessionId: SessionId
     workdir: string
@@ -414,7 +432,7 @@ interface SessionCore {
   recordWaiters: Map<string, Array<() => void>>
   /** The conversation the file tail follows, and how to stop it. */
   watchedResume?: string
-  stopWatch?: () => void
+  watch?: ClaudeSdkTranscriptWatch
   heldMessages: Set<HeldMessage>
   receiptTimer?: ReturnType<typeof setTimeout>
   receiptReading: boolean
@@ -794,21 +812,32 @@ export function createClaudeSdkRuntime(
     }
   }
 
-  /** Tail the conversation's file, once per conversation the core is on. */
+  /**
+   * Tail the conversation's file, once per conversation the core is on. Called as a turn starts,
+   * is taken up again, takes a steered line and ends: a file that was missing can be there then.
+   */
   function watchFile(core: SessionCore, from: 'start' | 'end'): void {
     const resumeValue = core.binding.resume?.value
     if (!host.watchTranscript || core.disposed || !resumeValue) return
     if (
       core.watchedResume === resumeValue &&
       core.watchedObserverGeneration === core.observerGeneration
-    )
+    ) {
+      core.watch?.look()
       return
-    core.stopWatch?.()
+    }
+    core.watch?.stop()
     core.watchedResume = resumeValue
     const generation = core.observerGeneration
     core.watchedObserverGeneration = generation
-    core.stopWatch = host.watchTranscript(
-      { sessionId: core.sessionId, workdir: core.spec.workdir, resumeValue, from },
+    core.watch = host.watchTranscript(
+      {
+        sessionId: core.sessionId,
+        workdir: core.spec.workdir,
+        resumeValue,
+        from,
+        turnOpen: () => core.turnOpen,
+      },
       (items) => {
         if (core.disposed || core.watchedResume !== resumeValue) return
         emitFileItems(core, items)
@@ -835,8 +864,8 @@ export function createClaudeSdkRuntime(
   }
 
   function unwatchFile(core: SessionCore): void {
-    core.stopWatch?.()
-    core.stopWatch = undefined
+    core.watch?.stop()
+    core.watch = undefined
     core.watchedResume = undefined
     for (const waiting of core.recordWaiters.values()) for (const wake of waiting) wake()
     core.recordWaiters.clear()
@@ -1436,6 +1465,8 @@ export function createClaudeSdkRuntime(
     core.active = rejoined
     core.turnOpen = true
     core.turnLine = open.line
+    // The turn ran on without a daemon: its file may be there now.
+    watchFile(core, 'end')
     core.partialItemId = `claude-sdk-${core.sessionId}-${epoch}`
     const since = open.startedAt ?? host.now()
     foldState(core, {
@@ -1498,6 +1529,7 @@ export function createClaudeSdkRuntime(
     } else {
       watchReceipt(core, userItemId, options, child.exited)
     }
+    watchFile(core, 'end')
     return {
       outcome: 'accepted',
       turnEpoch: epoch,
