@@ -1,0 +1,110 @@
+/** Run on an agent VM with the focused validation wrapper. */
+import { existsSync, mkdirSync } from 'node:fs'
+import { homedir } from 'node:os'
+import { resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium, expect } from '@playwright/test'
+import { createServer } from 'vite'
+
+const output = resolve(process.argv[2] ?? '.artifacts/cloud')
+mkdirSync(output, { recursive: true })
+const web = fileURLToPath(new URL('..', import.meta.url))
+const env = { ...process.env }
+const deps = resolve(homedir(), '.cache/podium-chromium-deps/root/usr/lib/x86_64-linux-gnu')
+if (existsSync(deps)) env.LD_LIBRARY_PATH = [deps, env.LD_LIBRARY_PATH].filter(Boolean).join(':')
+const browser = await chromium.launch({ env, args: ['--disable-dev-shm-usage', '--no-sandbox'] })
+const server = await createServer({
+  configFile: resolve(web, 'vite.harness.config.ts'),
+  optimizeDeps: { entries: ['harness/cloud.html'] },
+  server: { host: '127.0.0.1', port: 0, strictPort: false, proxy: {} },
+})
+try {
+  await server.listen()
+  const url = 'http://127.0.0.1:' + server.httpServer.address().port + '/harness/cloud.html'
+  for (const width of [1024, 390])
+    for (const theme of ['light', 'dark']) {
+      const page = await browser.newPage({
+        viewport: { width, height: 844 },
+        serviceWorkers: 'block',
+        reducedMotion: 'reduce',
+      })
+      page.setDefaultTimeout(7500)
+      page.on('pageerror', (error) => console.error(error.message))
+      page.on('console', (message) => {
+        if (message.type() === 'error') console.error(message.text().slice(0, 350))
+      })
+      const shot = async (name) => {
+        await page.waitForTimeout(200)
+        await page.screenshot({
+          path: resolve(output, [width, theme, name].join('-') + '.png'),
+          fullPage: true,
+          animations: 'disabled',
+        })
+      }
+      const button = (name) => page.getByRole('button', { name, exact: true })
+      const item = (name) => page.getByRole('menuitem', { name })
+      const dismissOverlay = async () => {
+        for (
+          let depth = 0;
+          depth < 3 &&
+          (await page.locator('[role="menu"]:visible,[role="dialog"]:visible').count());
+          depth++
+        ) {
+          await page.keyboard.press('Escape')
+          await page.waitForTimeout(220)
+        }
+      }
+      await page.goto(url + '?theme=' + theme)
+      await page.getByText('Starting Codex').waitFor({ timeout: 60000 })
+      await page.evaluate(() => document.fonts.ready)
+      await expect(page.getByText('Shared by 4', { exact: false })).toBeVisible()
+      await expect(page.getByText('Signing in')).toBeVisible()
+      await shot('steps')
+      for (const [name, option, file] of [
+        ['New task', /Size, Medium/, 'size'],
+        ['Add agent', /Sandbox, This task/, 'add-agent'],
+        ['Sub-task', /Sandbox, Its own/, 'subtask'],
+        ['Plan', null, 'disabled'],
+      ]) {
+        await button(name).focus()
+        await page.keyboard.press('Enter')
+        await item(/^Cloud/).waitFor()
+        if (option) {
+          await item(option).focus()
+          await page.keyboard.press('ArrowRight')
+          await expect(page.getByRole('menu')).toHaveCount(2)
+        }
+        await shot(file)
+        await dismissOverlay()
+      }
+      const menu = async (row) =>
+        page
+          .locator('[data-state="' + row + '"]')
+          .getByRole('button')
+          .first()
+          .click()
+      await menu('Sleeping')
+      await item('Wake').waitFor()
+      await shot('wake')
+      await dismissOverlay()
+      for (const [label, file] of [
+        ['Put to sleep', 'sleep'],
+        ['Move to a machine', 'move'],
+        ['Delete sandbox', 'delete'],
+      ]) {
+        await menu('Shared sandbox')
+        await item(label).waitFor()
+        if (file === 'sleep') await shot('shared-menu')
+        await item(label).click()
+        await page.getByRole('dialog').waitFor()
+        if (file === 'delete') await expect(button('Delete sandbox')).toBeEnabled()
+        await shot(file)
+        await dismissOverlay()
+      }
+      await page.close()
+      console.log('Captured', width, theme)
+    }
+} finally {
+  await browser.close()
+  await server.close()
+}

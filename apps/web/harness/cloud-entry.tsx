@@ -1,0 +1,196 @@
+/** Real picker, sandbox controls, progress and power readings on fixed local records.
+ * No cloud service, worktree or agent is started by the harness. */
+import '@podium/client-graph/synced-models'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { liveFixture } from '@podium/client-graph/live-fixture'
+import { requireHere } from '@podium/client-graph/lookup'
+import { MobxPool } from '@podium/client-graph/pool'
+import type { CloudMachinePowerObserved, CloudPlace, MachineFacts } from '@podium/model/browser'
+import { useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { CloudChoices } from '@/features/machines/CloudChoices'
+import type { CloudPicker } from '@/features/machines/cloud-place'
+import { type SandboxActions, SandboxControls } from '@/features/machines/SandboxControls'
+import { sandboxes } from '@/features/machines/sandbox-view'
+import '@/index.css'
+import '@/styles.css'
+
+const params = new URLSearchParams(location.search)
+document.documentElement.setAttribute('data-theme', 'podium')
+document.documentElement.classList.toggle('dark', params.get('theme') !== 'light')
+const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
+const live = liveFixture(pool)
+const tasks = ['Export invoices', 'Test the PDF layout']
+const agents = ['Add the export action', 'Check page breaks']
+const createdAt = new Date(Date.now() - 12000).toISOString()
+const cases: [string, CloudMachinePowerObserved, boolean, string?][] = [
+  ['Shared sandbox', 'awake', true],
+  ['Starting sandbox', 'provisioning', false],
+  ['Connecting', 'awake', false],
+  ['Getting the code', 'awake', true, 'cloning'],
+  ['Signing in', 'awake', true, 'login'],
+  ['Starting an agent', 'awake', true],
+  ['Sleeping', 'asleep', false],
+  ['Waking', 'waking', false],
+  ['Failed', 'failed', false],
+]
+const rows = cases.map(([label, observed, online, wait], n) => {
+  const id = 'box-' + n
+  const machine = {
+    id,
+    name: n === 0 ? 'Invoices' : label,
+    owned: n === 0,
+    sandbox: true,
+    use: 'granted',
+    loggedOutHarnesses: [],
+    cloud: {
+      machineId: id,
+      size: 'medium',
+      purpose: 'sandbox',
+      powerDesired: observed === 'asleep' ? 'asleep' : 'awake',
+      powerObserved: observed,
+      failureReason: observed === 'failed' ? 'There’s no capacity available.' : null,
+      createdAt,
+      observedAt: createdAt,
+    },
+  }
+  const sessionId = 'agent-' + n
+  const session = {
+    sessionId,
+    machineId: id,
+    name: agents[0],
+    issueId: 'parent',
+    createdAt,
+    agentKind: 'codex',
+    status: n === 0 ? 'live' : 'starting',
+    startWait: wait,
+  }
+  pool.apply({
+    type: 'update',
+    rows: [
+      { kind: 'machine', id, value: machine as never },
+      { kind: 'session', id: sessionId, value: session as never },
+      ...(n === 0
+        ? [
+            ...tasks.map((title, index) => ({
+              kind: 'issue' as const,
+              id: index ? 'child' : 'parent',
+              value: {
+                id: index ? 'child' : 'parent',
+                title,
+                stage: 'in_progress',
+                machineId: id,
+              } as never,
+            })),
+            {
+              kind: 'session' as const,
+              id: 'second',
+              value: {
+                ...session,
+                issueId: 'child',
+                name: agents[1],
+                sessionId: 'second',
+              } as never,
+            },
+          ]
+        : []),
+    ],
+  })
+  live.condition(id, {
+    online,
+    since: null,
+    lastSeenAt: createdAt,
+    availability: { epoch: 'fixture', daemon: online, supervisor: true, server: false },
+  })
+  const box = sandboxes(pool).at(id)
+  if (!box) throw new Error('No sandbox in the fixture')
+  return { label, box, session: requireHere(pool.model('session', sessionId)) }
+})
+const actions: SandboxActions = {
+  power: async () => {},
+  terminal: () => {},
+  move: () => {},
+  machines: [
+    {
+      id: 'desk',
+      online: true,
+      name: 'Laptop',
+      use: 'granted',
+      serviceAssignment: { agentExecution: true, server: false },
+      inventory: { agents: [{ kind: 'codex', installed: true }] },
+    } as unknown as MachineFacts,
+  ],
+  preview: async () => ({
+    tasks,
+    agents,
+    work: ['2 commits on invoice-export', '1 changed file in the PDF layout'],
+    saved: true,
+  }),
+}
+function Picker({
+  name,
+  adding,
+  parentId,
+  disabled,
+}: {
+  name: string
+  adding?: boolean
+  parentId?: string
+  disabled?: boolean
+}) {
+  const [place, select] = useState<CloudPlace>({ size: 'medium' })
+  const picker: CloudPicker = {
+    place,
+    pool,
+    start: undefined,
+    visible: true,
+    enabled: !disabled,
+    preferred: undefined,
+    reason: disabled ? 'Upgrade to use Cloud' : undefined,
+    sizes: ['small', 'medium', 'large'],
+    select,
+    supports: () => true,
+    status: () => ({}),
+    machine: () => {},
+  }
+  return (
+    <DropdownMenu modal={false}>
+      <DropdownMenuTrigger render={<Button size="sm" variant="outline" />}>
+        {name}
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-60">
+        <CloudChoices picker={picker} onSelect={select} adding={adding} parentId={parentId} />
+        <DropdownMenuItem>Laptop</DropdownMenuItem>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+function Fixture() {
+  return (
+    <main className="mx-auto max-w-3xl p-4 text-foreground sm:p-8">
+      <h1 className="mb-3 text-lg font-semibold">Export invoices</h1>
+      <div className="mb-5 flex flex-wrap items-center gap-2">
+        <Picker name="New task" />
+        <Picker name="Add agent" adding />
+        <Picker name="Sub-task" parentId="parent" />
+        <Picker name="Plan" disabled />
+      </div>
+      <section className="divide-y divide-border rounded-lg border border-border bg-card px-3">
+        {rows.map(({ label, box, session }) => (
+          <div key={label} data-state={label} className="min-w-0 py-3">
+            <SandboxControls box={box} session={session} line actions={actions} />
+          </div>
+        ))}
+      </section>
+    </main>
+  )
+}
+const root = document.getElementById('root')
+if (root) createRoot(root).render(<Fixture />)
