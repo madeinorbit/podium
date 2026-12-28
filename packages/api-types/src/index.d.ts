@@ -4781,7 +4781,7 @@ type Output_issues_get = (null) | ({
         sessionId: string & z.BRAND<"SessionId">;
         spawnFailure?: string | undefined;
         spawnedBy?: string | undefined;
-        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | "worktree" | undefined;
+        startWait?: "branch-export" | "branch-import" | "branch-tips" | "cloning" | "sign-in" | "signing-in" | "worktree" | undefined;
         status: "exited" | "hibernated" | "live" | "starting";
         stopReason?: "exited" | "forced" | "oom" | "parent" | "self" | undefined;
         stoppedAt?: string | undefined;
