@@ -4,12 +4,14 @@ import { useEffect, useState } from 'react'
 import { AppState } from 'react-native'
 import { usePersistedUiState } from '../hooks/usePersistedUiState'
 import { useTrpc } from './hooks'
+import { useMobilePool } from './mobile-pool'
 import { useProjectionFocus } from './projection-focus'
 
 /** One answer per visible launcher. A plan change takes effect on return
  * to the page. A missing answer never blocks the person's own machines. */
 export function useCloudPicker(choice?: CloudPlace) {
   const client = useTrpc()
+  const pool = useMobilePool()
   const focused = useProjectionFocus()
   const [capabilities, setCapabilities] = useState<CloudCapabilities>()
   const [last, remember] = usePersistedUiState('podium.launch.place', lastPlace, JSON.stringify)
@@ -37,6 +39,7 @@ export function useCloudPicker(choice?: CloudPlace) {
   const picker = cloudPicker(capabilities, last, choice)
   return {
     ...picker,
+    pool,
     last,
     remember(machineId: string, size = picker.place.size) {
       // Only a place and its size travel from one launch to the next.

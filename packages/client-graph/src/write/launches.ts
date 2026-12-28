@@ -359,6 +359,8 @@ export class PoolLaunches {
       effectId: `eff_${randomUUID()}`,
       sessionId,
       target: args.target,
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.effort ? { effort: args.effort } : {}),
       agentKind: args.agentKind,
       ...(args.issueId !== undefined ? { issueId: args.issueId } : {}),
       ...(args.requestedDriverId !== undefined

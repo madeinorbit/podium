@@ -12,6 +12,8 @@ const api = vi.hoisted(() => ({
   },
 }))
 // The spawn is the task's effect record (POD-6526): begin or add, never the routes.
+const launch = vi.hoisted(() => vi.fn(() => ({ settled: Promise.resolve(true) })))
+const update = vi.hoisted(() => vi.fn(async () => {}))
 const startIssueSession = vi.hoisted(() =>
   vi.fn((_args: unknown) => ({ settled: Promise.resolve(true) })),
 )
@@ -19,7 +21,7 @@ const startIssueSession = vi.hoisted(() =>
 vi.mock('../client/my-preferences', () => ({ useMyCodingHarness: () => 'codex' }))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
-  useCommands: () => ({ sessions: { startIssueSession } }),
+  useCommands: () => ({ sessions: { startIssueSession, launch }, issues: { update } }),
 }))
 vi.mock('react-native-safe-area-context', () => ({
   useSafeAreaInsets: () => ({ top: 0, bottom: 0, left: 0, right: 0 }),
@@ -57,6 +59,18 @@ vi.mock('./LaunchConfigurationFields', () => ({
     return createElement(
       'div',
       null,
+      createElement(
+        'button',
+        {
+          type: 'button',
+          onClick: () =>
+            onPlan({
+              configuration: value,
+              cloud: { size: 'small', sandbox: 'own' },
+            } as LaunchPlan),
+        },
+        'Choose Cloud',
+      ),
       createElement('span', null, `${value.modelPick} / ${value.effort}`),
       createElement(
         'button',
@@ -167,4 +181,35 @@ it('keeps untouched launch values live, drops edits on reopen and saves only tou
   expect(api.issues.update.mutate.mock.invocationCallOrder[0]).toBeLessThan(
     startIssueSession.mock.invocationCallOrder[0]!,
   )
+})
+
+it('starts an additional cloud agent without changing the task placement', async () => {
+  const issue = {
+    id: 'iss_task',
+    title: 'Export invoices',
+    repoPath: '/repo',
+    worktreePath: '/repo/task',
+    defaultAgent: 'codex',
+    defaultModel: 'auto',
+    defaultEffort: 'high',
+    machineId: 'other',
+  }
+  render(<ConfiguredIssueLaunchSheet issue={issue as never} adding onClose={vi.fn()} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Choose Cloud' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Start agent' }))
+  await waitFor(() =>
+    expect(launch).toHaveBeenCalledWith({
+      issueId: issue.id,
+      agentKind: 'codex',
+      effort: 'high',
+      target: {
+        path: issue.worktreePath,
+        repoPath: issue.repoPath,
+        cloud: { size: 'small', sandbox: 'own' },
+      },
+    }),
+  )
+  expect(update).not.toHaveBeenCalled()
+  expect(api.issues.update.mutate).not.toHaveBeenCalled()
+  expect(startIssueSession).not.toHaveBeenCalled()
 })

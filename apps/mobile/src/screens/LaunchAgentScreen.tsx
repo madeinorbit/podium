@@ -2,13 +2,14 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { HeaderHeightContext } from 'expo-router/react-navigation'
 import { use } from 'react'
 import { Platform } from 'react-native'
+import { issueObserver } from '../client/issue-observer'
 import { useIssueModel, useIssueReading } from '../client/use-issue-model'
 import { ConfiguredIssueLaunchSheet } from '../components/ConfiguredIssueLaunchSheet'
 import { ProblemPage } from '../components/ProblemPage'
 import { Screen } from '../components/Screen'
 
 /** The task to launch comes from the route; the page under the sheet keeps it loaded. */
-export function LaunchAgentScreen() {
+export const LaunchAgentScreen = issueObserver(function LaunchAgentScreen() {
   const params = useLocalSearchParams<{ issueId: string | string[] }>()
   const raw = Array.isArray(params.issueId) ? params.issueId[0] : params.issueId
   const id = raw ? decodeURIComponent(raw) : undefined
@@ -39,8 +40,9 @@ export function LaunchAgentScreen() {
   return (
     <ConfiguredIssueLaunchSheet
       issue={issue ?? null}
+      adding={issue?.workBegun}
       onClose={close}
       topInset={Platform.OS === 'ios' ? headerHeight : 0}
     />
   )
-}
+})

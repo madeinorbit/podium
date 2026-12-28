@@ -10,9 +10,15 @@ import {
   issueAgentKind,
   issueAgentLabel,
 } from '@podium/client-core/agent-models'
+import { resources, sizeLabel } from '@podium/client-core/cloud-place'
 import { useHarnessDescriptors, useModelCatalogState } from '@podium/client-core/react'
+import type { IssueViewModel } from '@podium/client-core/replica'
+import { sandboxes, sandboxOptions } from '@podium/client-graph/sandbox-view'
 import {
   agentCapabilityRejection,
+  CLOUD_MACHINE_SIZES,
+  CLOUD_PLACE,
+  type CloudPlace,
   isMachineOfflineForLiveTerminal,
   type MachineId,
   machinePresence,
@@ -23,6 +29,7 @@ import { useLayoutEffect, useMemo, useState } from 'react'
 import { Platform, StyleSheet, Text, useWindowDimensions, View } from 'react-native'
 import type { MobileTrpc } from '../client/trpc'
 import { useAgentSetupPicker } from '../client/use-agent-setup-picker'
+import { cloudCaption, useCloudPicker } from '../client/use-cloud-picker'
 import { useLaunchInputs } from '../client/use-launch-inputs'
 import {
   autoLaunchMachineOption,
@@ -51,11 +58,15 @@ import { Attention, OpensMenu } from './compose/compose-symbols'
 import { launchRefusal } from './compose/launch-refusal'
 import { Icon } from './Icon'
 import { InsetGroup, insetRow } from './InsetGroup'
+import { Cloud } from './icons'
 import { PressableScale } from './PressableScale'
 
 const WEB = Platform.OS === 'web'
 
-type Picker = 'agent' | 'model' | 'effort' | 'machine'
+export interface AgentLaunchPlan extends LaunchPlan {
+  cloud?: CloudPlace
+}
+type Picker = 'agent' | 'model' | 'effort' | 'machine' | 'size' | 'sandbox'
 /** A picker value with the caption its native menu row shows beneath it. */
 type CaptionedOption = NativePickerOption & { caption?: string }
 
@@ -66,13 +77,17 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   value,
   onChange,
   onPlan,
+  issue,
+  adding,
   allowInheritedAgent = false,
   header,
 }: {
   repoPath: string
   value: LaunchConfiguration
   onChange: (value: LaunchConfiguration) => void
-  onPlan?: (plan: LaunchPlan) => void
+  onPlan?: (plan: AgentLaunchPlan) => void
+  issue?: IssueViewModel
+  adding?: boolean
   allowInheritedAgent?: boolean
   /** Section header above the rows: the task being launched. */
   header?: string
@@ -85,19 +100,41 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   const store = useLaunchInputs(repoPath)
   const [setupMachineId, setSetupMachineId] = useState<string | null>(null)
   const [chooseSetupMachine, setChooseSetupMachine] = useState(false)
+  // Unedited placement follows the task. Null is an explicit switch away
+  // from Cloud, including clearing a saved cloud wish back to Auto.
+  const [choice, setChoice] = useState<CloudPlace | null>()
+  const picker = useCloudPicker(
+    choice === undefined ? (issue?.cloudPlace ?? undefined) : (choice ?? undefined),
+  )
+  const taskBox = picker.pool && sandboxes(picker.pool).at(issue?.machineId)
+  const cloud = choice === undefined ? !!(issue?.cloudPlace || taskBox) : choice !== null
+  const selectedId = cloud ? CLOUD_PLACE : value.machineId
+  const sharing = sandboxOptions(picker, picker.pool, picker.place, adding, issue?.parentId)
+  const pickCloud = (place: CloudPlace) => {
+    setChoice(place)
+    picker.remember(CLOUD_PLACE, place.size)
+  }
+  const pickMachine = (id: string) => {
+    if (id === CLOUD_PLACE) return pickCloud(picker.place)
+    setChoice(null)
+    picker.remember(id)
+    onChange(selectLaunchMachine(value, id))
+  }
   const repo = store.repo
   const machines = (() => (repo ? machinesForRepoOrClone(repo, store.machines) : []))()
   // An unpinned launch is validated by the server's own authority/default
   // catalog. Never substitute the first eligible repo machine: it may expose a
   // different harness or model set than the host that validates the spawn.
   const { catalog, status: catalogStatus } = useModelCatalogState(
-    value.machineId ? (value.machineId as MachineId) : undefined,
+    !cloud && value.machineId ? (value.machineId as MachineId) : undefined,
+    cloud ? value.agentKind : undefined,
   )
   // Served harness descriptors for the launch target (POD-4475): harness
   // names render from the report, bundled copy offline.
-  const { served } = useHarnessDescriptors<MobileTrpc>(
-    value.machineId ? (value.machineId as MachineId) : undefined,
+  const descriptors = useHarnessDescriptors<MobileTrpc>(
+    !cloud && value.machineId ? (value.machineId as MachineId) : undefined,
   )
+  const served = cloud ? undefined : descriptors.served
   const machineOptions = (() => {
     const explicit = machines.map((machine) => {
       const rejection = agentCapabilityRejection(machine, value.agentKind)
@@ -118,22 +155,43 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
         ...(reason ? { reason } : {}),
       }
     })
+    const auto = autoLaunchMachineOption(explicit, issueAgentLabel(value.agentKind, served))
+    const supported = picker.supports(value.agentKind)
     return [
-      autoLaunchMachineOption(explicit, issueAgentLabel(value.agentKind, served)),
+      ...(picker.visible || cloud
+        ? [
+            {
+              value: CLOUD_PLACE,
+              label: 'Cloud',
+              disabled: !picker.enabled,
+              reason: picker.reason ?? (!picker.enabled ? 'Cloud is unavailable.' : undefined),
+            },
+          ]
+        : []),
+      auto.disabled && supported ? { value: '', label: 'Auto' } : auto,
       ...explicit,
     ]
   })()
   // Read live machine facts on every render: pool models keep their identity
   // when availability or permission changes. Only the resulting scalar plan
   // is memoized, so publishing it cannot feed back into another parent render.
-  const { configuration, refusal } = normalizeLaunchConfiguration(
-    value,
+  const { configuration, refusal: machineRefusal } = normalizeLaunchConfiguration(
+    { ...value, machineId: selectedId },
     catalog,
     machineOptions,
     catalogStatus,
   )
-  const { inheritAgent, agentKind, modelPick, effort, machineId } = configuration
-  const plan = useMemo<LaunchPlan>(
+  const { inheritAgent, agentKind, modelPick, effort } = configuration
+  const { machineId } = value
+  const { size, sandbox, provider } = picker.place
+  const refusal =
+    machineRefusal ??
+    (cloud && !picker.supports(agentKind)
+      ? 'Choose an agent available in Cloud.'
+      : cloud && !sharing.selected && !sharing.joined
+        ? 'Choose a sandbox available in Cloud.'
+        : undefined)
+  const plan = useMemo<AgentLaunchPlan>(
     () => ({
       configuration: {
         ...(inheritAgent === undefined ? {} : { inheritAgent }),
@@ -142,9 +200,21 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
         effort,
         machineId,
       },
+      ...(cloud ? { cloud: { size, sandbox, provider } } : {}),
       ...(refusal ? { refusal } : {}),
     }),
-    [inheritAgent, agentKind, modelPick, effort, machineId, refusal],
+    [
+      inheritAgent,
+      agentKind,
+      modelPick,
+      effort,
+      machineId,
+      refusal,
+      cloud,
+      size,
+      sandbox,
+      provider,
+    ],
   )
   // Commit the validity plan before the parent paints an enabled submit button.
   // A machine can go offline while this sheet is open; a passive effect would
@@ -160,18 +230,26 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   // launch, or that it can. Auto names what it will do.
   const captionedMachineOptions: CaptionedOption[] = machineOptions.map((option) => ({
     ...option,
-    caption: option.reason ?? (option.value === '' ? 'Any available machine' : 'Available'),
+    caption:
+      option.reason ??
+      (option.value === CLOUD_PLACE
+        ? cloudCaption(picker, !!(adding || issue?.parentId))
+        : option.value === ''
+          ? 'Any available machine'
+          : 'Available'),
   }))
   const displayedMachineOptions: CaptionedOption[] =
-    value.machineId && !machineOptions.some((option) => option.value === value.machineId)
+    !cloud && value.machineId && !machineOptions.some((option) => option.value === value.machineId)
       ? [
           ...captionedMachineOptions,
           { value: value.machineId, label: 'Unavailable machine', disabled: true },
         ]
       : captionedMachineOptions
-  const targetMachines = value.machineId
-    ? machines.filter((machine) => machine.id === value.machineId)
-    : machines
+  const targetMachines = cloud
+    ? []
+    : value.machineId
+      ? machines.filter((machine) => machine.id === value.machineId)
+      : machines
   const setupMachines = targetMachines.filter((machine) => machine.use !== 'denied')
   const setupViews = useAgentSetupPicker(targetMachines.map((machine) => machine.id))
   const setupHint = installingAgentsHint(setupViews)
@@ -182,7 +260,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   const refused = launchRefusal({
     refusal: plan.refusal ?? '',
     agentLabel: issueAgentLabel(effective.agentKind, served),
-    picked: value.machineId !== '',
+    picked: selectedId !== '',
     anyMachineWorks: machineOptions.some((option) => option.value === '' && !option.disabled),
     machines: machines.map((machine) => ({
       name: machine.name,
@@ -195,16 +273,30 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
     ...(allowInheritedAgent ? [{ value: '', label: 'Auto' }] : []),
     ...agentDescriptors(served).flatMap((descriptor) => {
       const kind = issueAgentKind(descriptor.kind)
+      if (cloud)
+        return kind && picker.supports(kind)
+          ? [
+              {
+                value: kind,
+                label: descriptor.label,
+                caption: picker.status(kind).description,
+              },
+            ]
+          : []
       return kind && pickerHarnessStartable(setupViews, kind)
         ? [{ value: descriptor.kind, label: descriptor.label }]
         : []
     }),
-    {
-      value: SET_UP_AGENTS,
-      label: 'Set up agents…',
-      ...(setupHint ? { caption: setupHint } : {}),
-      disabled: setupMachines.length === 0,
-    },
+    ...(cloud
+      ? []
+      : [
+          {
+            value: SET_UP_AGENTS,
+            label: 'Set up agents…',
+            ...(setupHint ? { caption: setupHint } : {}),
+            disabled: setupMachines.length === 0,
+          },
+        ]),
   ]
   const liveModels = catalog[effective.agentKind]
   const modelOptions = useMemo<NativePickerOption[]>(() => {
@@ -274,14 +366,58 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
     {
       key: 'machine',
       label: 'Machine',
-      selected: value.machineId,
+      selected: selectedId,
       options: displayedMachineOptions,
       valueLabel:
-        displayedMachineOptions.find((option) => option.value === value.machineId)?.label ?? 'Auto',
-      select: (machineId) => onChange(selectLaunchMachine(value, machineId)),
+        displayedMachineOptions.find((option) => option.value === selectedId)?.label ?? 'Auto',
+      select: pickMachine,
     },
   ]
 
+  if (cloud && size && !sharing.existing)
+    rows.push({
+      key: 'size',
+      label: 'Size',
+      selected: size,
+      valueLabel: `${sizeLabel[size]} · ${resources(size)}`,
+      options: CLOUD_MACHINE_SIZES.map((key) => ({
+        value: key,
+        label: sizeLabel[key],
+        caption: resources(key),
+        disabled: !picker.sizes.includes(key),
+      })),
+      select: (id) => {
+        const size = CLOUD_MACHINE_SIZES.find((key) => key === id)
+        if (size) pickCloud({ ...picker.place, size })
+      },
+    })
+  if (
+    cloud &&
+    (sharing.options.length > 1 ||
+      sharing.named.length ||
+      (!sharing.selected && sharing.options.length))
+  ) {
+    const choices = [
+      ...sharing.options,
+      ...sharing.named.map((machine) => ({
+        value: machine.id,
+        label: `Join ${machine.name}`,
+        caption: sharing.choices?.at(machine.id)?.state,
+      })),
+    ]
+    rows.push({
+      key: 'sandbox',
+      label: 'Sandbox',
+      selected: sandbox ?? 'task',
+      valueLabel: sharing.selectedLabel,
+      options: choices,
+      select: (id) => {
+        const option = choices.find((item) => item.value === id)
+        if (option) pickCloud({ ...picker.place, sandbox: option.value })
+      },
+    })
+  }
+  const login = cloud ? picker.status(agentKind).description : undefined
   return (
     <>
       <InsetGroup
@@ -295,7 +431,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
                 {refused.action === 'any-machine' ? (
                   <PressableScale
                     accessibilityRole="button"
-                    onPress={() => onChange(selectLaunchMachine(value, ''))}
+                    onPress={() => pickMachine('')}
                     style={({ pressed }) => [styles.refusalAction, pressed && styles.dimmed]}
                   >
                     <Text style={styles.refusalActionText}>Use any machine</Text>
@@ -315,6 +451,8 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
             <Text accessibilityLiveRegion="polite" style={insetRow.footerError}>
               {plan.refusal}
             </Text>
+          ) : login ? (
+            <Text style={styles.login}>{login}</Text>
           ) : undefined
         }
       >
@@ -328,6 +466,9 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
             <>
               <Text style={insetRow.label}>{row.label}</Text>
               <View style={[insetRow.trail, stacked && styles.stackedTrail]}>
+                {row.key === 'machine' && cloud ? (
+                  <Icon as={Cloud} size={16 * fontScale} color={color.textDim} />
+                ) : null}
                 {row.agent ? (
                   <AgentMark kind={row.agent} size={16 * fontScale} ink={color.textDim} />
                 ) : null}
@@ -361,6 +502,7 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
               style={styles.menu}
               items={row.options.map((option) => ({
                 id: option.value,
+                symbol: row.key === 'machine' && option.value === CLOUD_PLACE ? 'cloud' : undefined,
                 label: option.group ? `${option.group} · ${option.label}` : option.label,
                 ...(option.caption ? { subtitle: option.caption } : {}),
                 selected: option.value === SET_UP_AGENTS ? false : option.value === row.selected,
@@ -424,6 +566,14 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
 })
 
 const styles = StyleSheet.create({
+  login: {
+    ...sans(400),
+    fontSize: font.small,
+    lineHeight: leading(font.small),
+    color: color.textDim,
+    paddingHorizontal: 12,
+    paddingTop: 10,
+  },
   menu: { alignSelf: 'stretch', minHeight: 44 },
   stackedRow: { flexDirection: 'column', alignItems: 'stretch', gap: 4 },
   stackedTrail: { marginLeft: 0, alignSelf: 'stretch' },
