@@ -22,19 +22,15 @@ export function stopping(row: CloudMachineRow): boolean {
 }
 
 export function wakeRefusal(row: CloudMachineRow, limits: WorkspaceLimits['cloudMachines'] | null) {
-  if (limits !== undefined && (!limits || !limits.sizes.includes(row.size)))
+  if (limits !== undefined && !limits?.sizes.includes(row.size))
     return 'This plan does not allow this sandbox size.'
 }
 
 export async function wantAwake(store: SessionStore, row: CloudMachineRow): Promise<number> {
   const { machineId } = row
-  if (
-    row.powerDesired === 'awake' &&
-    (row.capacityWait ||
-      stopping(row) ||
-      row.powerObserved === 'waking' ||
-      row.powerObserved === 'asleep')
-  )
+  // Repeated wakes must not release an existing reservation, even while
+  // a create's HTTP answer has not been stored yet.
+  if (row.powerDesired === 'awake' && (row.capacityWait || row.powerObserved !== 'failed'))
     return row.generation
   const generation = await store.cloudMachines.setDesired(
     machineId,
@@ -44,7 +40,8 @@ export async function wantAwake(store: SessionStore, row: CloudMachineRow): Prom
   )
   if (generation === undefined) throw new Error('Cloud machine generation moved during wake')
   // A committed stop releases the wake when the provider confirms sleep.
-  if (!stopping(row)) await queueStart(store, 'wake', machineId, generation)
+  if (!stopping(row) && row.powerObserved !== 'awake')
+    await queueStart(store, row.runtimeRef ? 'wake' : 'create', machineId, generation)
   return generation
 }
 

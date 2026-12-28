@@ -45,7 +45,7 @@ import { nudgeMachine } from '../machine-nudges'
 import { defineMachineSetting, MACHINE_SETTINGS_NUDGE } from '../machine-settings'
 import { type MachineLimit, requireMachineRoom } from '../machines/machine-limit'
 import { setupSandboxCreated } from '../machines/sandbox-setup'
-import { queueStart } from './capacity'
+import { advanceQueue, queueStart } from './capacity'
 import {
   type CloudLifecycleKind,
   scheduleCloudMachineJob,
@@ -354,6 +354,16 @@ export class CloudMachineService {
       const refusal = wakeRefusal(row, plan.cloudLimits)
       if (refusal) throw new CloudMachineRefusal('conflict', refusal)
       return { machineId, generation: await wantAwake(store, row) }
+    }
+    if (
+      desired === 'asleep' &&
+      row.capacityWait?.kind === 'wake' &&
+      row.powerObserved === 'asleep'
+    ) {
+      const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
+      if (!generation) throw new Error('Cloud machine generation moved during sleep')
+      await advanceQueue(store)
+      return { machineId, generation }
     }
     if (desired === 'asleep' && (stopping(row) || row.powerObserved === 'asleep'))
       return { machineId, generation: row.generation }

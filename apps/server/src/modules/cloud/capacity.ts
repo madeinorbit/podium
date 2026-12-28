@@ -53,6 +53,8 @@ export async function waitForProvider(
     row.startOrder,
   )
   await scheduleCloudMachineJob(store, kind, id, generation, undefined, undefined, CAPACITY_CHECK_MS)
+  // Other members can still make progress on a different provider.
+  await advanceQueue(store)
 }
 
 /** A provider that explicitly reports no room need not create and discard
@@ -133,7 +135,8 @@ export async function admitStart(
 ): Promise<boolean> {
   const { machineId, generation, capacityWait: before } = row
   if (!before) return true
-  const { members, awake, next } = queue(await store.cloudMachines.places(), limits, machineId)
+  const places = await store.cloudMachines.places()
+  const { members, awake, next } = queue(places, limits, machineId)
   const member = members.get(row.createdByUserId)?.awake ?? 0
   let wait: CloudCapacityWait | undefined
   if (full) wait = { kind, reason: 'provider' }
@@ -158,5 +161,15 @@ export async function admitStart(
     failureCode: null,
     failureReason: null,
   })
+  // More than one place may have opened, and the next job may already
+  // have run out of order. Bring just the next eligible one forward.
+  if (!limits || awake + 1 < limits.awakePerWorkspace) {
+    const admitted = places.map((place) =>
+      place.machineId === machineId
+        ? { ...place, capacityWait: null, powerObserved: 'waking' as const }
+        : place,
+    )
+    await expedite(store, queue(admitted, limits).next)
+  }
   return true
 }
