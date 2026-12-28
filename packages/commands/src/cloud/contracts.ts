@@ -244,15 +244,19 @@ export const cloudWakeContract = powerContract(
   'The latest wish wins: a new generation, and the pending sleep of an older one does nothing',
 )
 
-export const cloudDeleteContract = powerContract(
-  'cloud.delete',
-  powerPolicy(
-    'Deletes a cloud machine and its disk, then removes the machine from the workspace as ' +
-      'Remove machine does. `manage` on the machine; confirmed, since nothing on it survives.',
-    'confirm',
+export const cloudDeleteContract = {
+  ...powerContract(
+    'cloud.delete',
+    powerPolicy(
+      'Deletes a cloud machine and its disk, then removes the machine from the workspace as ' +
+        'Remove machine does. A sandbox first saves what no origin has (docs/design/' +
+        'cloud-sandboxes.md 3.10); `withoutSaving` skips that. `manage` on the machine; confirmed.',
+      'confirm',
+    ),
+    'Final: once asked, sleep and wake are refused, and a second delete answers the first',
   ),
-  'Final: once asked, sleep and wake are refused, and a second delete answers the first',
-)
+  input: cloudMachineIdInput.extend({ withoutSaving: z.boolean().optional() }),
+}
 
 export const cloudRetryContract = powerContract(
   'cloud.retry',

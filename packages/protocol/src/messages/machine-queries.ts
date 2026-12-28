@@ -347,6 +347,26 @@ export const MACHINE_QUERY_KINDS = {
     timeoutMs: 10_000,
     askedBy: ['member', 'server'],
   }),
+  /** What a sandbox holds that no origin has (POD-9333), for the person about to delete it. */
+  cloudUnsavedWork: machineQueryKind({
+    kind: 'cloud.unsavedWork',
+    request: z.object({ repos: z.array(z.string().min(1).max(4096)).max(60) }),
+    answer: z.object({
+      work: boundedArray(
+        z.object({
+          repoPath: z.string().max(4096),
+          worktreePath: z.string().max(4096).optional(),
+          branch: z.string().max(512).optional(),
+          commits: z.number().int().nonnegative(),
+          files: z.number().int().nonnegative(),
+          stashes: z.number().int().nonnegative(),
+        }),
+        WIRE_ANSWER_LIST_MAX,
+      ),
+    }),
+    timeoutMs: 20_000,
+    askedBy: ['server'],
+  }),
   loginExport: machineQueryKind({
     kind: 'login.export',
     request: LoginExportRequest,

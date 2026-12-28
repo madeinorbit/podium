@@ -380,6 +380,46 @@ unpushed commits and uncommitted changes of every worktree in it, one save per b
 branch-transfer mechanism of POD-8071). A delete waits for a saved or clean state; if the sandbox is
 lost, the save of its last sleep is used. The transcript is already in Podium.
 
+**As built** (POD-9333). The save is part of the clean stop (`cloud.prepareSleep`): the daemon looks
+at every repository whole, before the sessions stop and once more after it, and sends only what the
+server does not have. A save that fails keeps the sandbox up.
+
+| Saved | As |
+| --- | --- |
+| commits no origin has, of every local branch and a detached HEAD | a git pack against the origin's default branch, never against the task's own branch there: that one may be moved or deleted after a merge |
+| files not committed, untracked ones too, deleted ones as deleted | one marked commit on top; they come back not committed, as they were |
+| the stash | its commits, stored again in order |
+| each conversation | the harness's own file and the files beside it (Claude Code, Codex, Pi) |
+
+- One save per branch, at most 64 MB. Above that the largest files that are not committed are left
+  out **by name**, like files git cannot read and a repository inside the worktree. A branch whose
+  commits alone are larger keeps its save before, and that sandbox is never deleted by itself.
+  Ignored files are not saved.
+- `saveProblem`, `savedAt` and `deleteAt` are on the synced `cloudMachine` record;
+  `cloud.deletePreview` names tasks, agents and unsaved work before a delete.
+- **A delete** of a sandbox that ran since its last save stops it cleanly first, waking it when it
+  went to sleep without a save. One that does not answer for ten minutes goes with its last save
+  when a person asked for the delete. Podium's own delete is then given up: the sandbox sleeps on,
+  says why, and is tried again a day later.
+  When the save fails, the sandbox is kept and says why; `cloud.delete` with `withoutSaving` skips it.
+- **The return keeps the machine's identity.** While a task or a session could come back to it, a
+  deleted sandbox stays its member's machine, without a key, a runtime or a place in the plan's
+  machine count, so its chats can still be read, renamed and written to. The next use wakes it like
+  a sleeping one, and no task, session or save has to be moved. When nothing is left that could come
+  back, the machine is revoked and the saves go.
+  The clone, the saves and the conversations go in before any run is created. The task gets one
+  comment that says from when the work is and what is not in it.
+- A session whose harness keeps no file of its conversation (OpenCode, Grok, Cursor, Antigravity)
+  goes on in a new one. It is given the end of the old one and `podium session read` for the rest.
+- A sandbox its provider lost counts as deleted, and comes back the same way.
+- Until the work is back, a move of the chat and an agent with a checkout of its own are refused with
+  the way out: write to the task's agent first.
+- Tidying up after a task (parking, removing a session, freeing a worktree) wakes no sandbox. A
+  worktree in a sandbox nobody uses is not removed before the sandbox.
+- When the last agent and task moved away, nothing can come back to it, and it is deleted at once.
+- Code: `apps/daemon/src/sandbox-work/`, and `saves.ts`, `end.ts` and `return.ts` in
+  `apps/server/src/modules/cloud/`.
+
 ### 3.11 Project setup
 
 A project can carry `.podium/setup` (run once after the clone, 20 min limit) and `.podium/resume`

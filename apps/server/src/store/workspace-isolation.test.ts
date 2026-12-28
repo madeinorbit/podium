@@ -864,6 +864,21 @@ const remainingGroup: Group = {
       },
       remaining.SEEN,
     )
+    await store.sandboxSaves.put({
+      id: 'isolation',
+      machineId: remaining.COMMAND_MACHINE,
+      kind: 'conversation',
+      sessionId: MOVE_SESSION,
+      repoPath: null,
+      worktreePath: null,
+      branch: null,
+      mark: tag,
+      factsJson: '{}',
+      sizeBytes: 1,
+      savedAt: remaining.SEEN,
+      present: true,
+      problem: null,
+    })
     await store.machineMoves.insertOrOpen({
       id: MOVE_ID,
       sessionId: MOVE_SESSION,
@@ -892,6 +907,18 @@ const remainingGroup: Group = {
         if (!own) throw new Error('the isolation branch is missing')
         await store.agentBranches.write(own, { savedTip: 'isolated' }, remaining.SEEN + 1)
         await store.agentBranches.delete(MOVE_SESSION)
+      },
+    },
+    sandboxSaves: {
+      read: async ({ store }) => ({
+        machine: await store.sandboxSaves.ofMachine(remaining.COMMAND_MACHINE),
+        conversation: await store.sandboxSaves.conversationOf(MOVE_SESSION),
+      }),
+      write: async ({ store }) => {
+        const [save] = await store.sandboxSaves.ofMachine(remaining.COMMAND_MACHINE)
+        if (!save) throw new Error('the isolation save is missing')
+        await store.sandboxSaves.put({ ...save, mark: 'isolated' })
+        await store.sandboxSaves.delete(save.id)
       },
     },
     machineMoves: {

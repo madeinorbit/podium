@@ -76,6 +76,7 @@ export type FreeIfUnused =
   | 'no-machine'
   | 'repo-root'
   | 'in-use'
+  | 'sandbox'
   | 'parking'
   | 'starting'
   | 'open'
@@ -95,6 +96,8 @@ const NOT_NOW: Readonly<Record<NotNow, string>> = {
     'The issue records no machine for its worktree, so Podium cannot remove it. Remove the folder by hand.',
   'repo-root': 'The worktree is the repository’s own folder; it is never removed.',
   'in-use': 'A session is still running in the worktree. End it, then remove the worktree again.',
+  sandbox:
+    'Nothing uses its sandbox any more, so the sandbox is deleted with this worktree in it. Its work stays saved.',
   parking: 'A session in the worktree is being stopped. Try again once it has stopped.',
   starting:
     'The worktree, or a session in it, is being started. Try again once it has started or ended.',
@@ -292,6 +295,9 @@ export async function freeWorktreeIfUnused(
   return await store.transact(async (): Promise<FreeIfUnused> => {
     const planned = await planFree(store, issueId, opts)
     if (typeof planned === 'string') return planned
+    // A sandbox goes with its last user, and comes back whole if the task does (POD-9333): its
+    // folder is not removed before, and a sleeping one is not woken for it.
+    if (await sandboxKeepsFolders(store, planned.machineId)) return 'sandbox'
     try {
       await createMachineCommand(store, {
         kind: WORKTREE_FREE_KIND,
@@ -313,6 +319,17 @@ export async function freeWorktreeIfUnused(
     }
     return 'stored'
   })
+}
+
+async function sandboxKeepsFolders(store: SessionStore, machineId: MachineId): Promise<boolean> {
+  const cloud = await store.cloudMachines.get(machineId)
+  if (cloud?.purpose !== 'sandbox') return false
+  const { askSandboxEnd } = await import('../cloud/end-refs')
+  await askSandboxEnd(store, machineId)
+  if (cloud.powerDesired !== 'awake') return true
+  const { useOf } = await import('../cloud/end')
+  const { tasks, sessions } = await useOf(store, machineId)
+  return tasks.length + sessions.length === 0
 }
 
 /** A refused follow-up still has a visible result, in its flow's transaction. */
@@ -383,6 +400,8 @@ export async function freeWorktreesAfterSessionGone(
   // that module brings the branch transfer, and with it the session start's, along.
   const { saveBranchesOfGoneSession } = await import('../cloud/agent-branches')
   await saveBranchesOfGoneSession(store, session)
+  const { askSandboxEnd } = await import('../cloud/end-refs')
+  await askSandboxEnd(store, session.machineId)
   const owners = await store.issues.worktreeOwnerCandidates([session.cwd])
   for (const owner of owners) {
     if (!owner.worktreePath || !isMemberCwd(owner.worktreePath, session.cwd)) continue

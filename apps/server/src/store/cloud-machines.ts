@@ -67,6 +67,17 @@ export interface CloudMachineObservation {
   readonly failureReason: string | null
 }
 
+const endOf = (row: CloudMachineRow) => ({
+  workSaved: row.workSaved,
+  savedAt: row.savedAt,
+  saveProblem: row.saveProblem,
+  unusedSince: row.unusedSince,
+  deleteAt: row.deleteAt,
+  deleteUnsaved: row.deleteUnsaved,
+  returnJson: row.returnJson,
+})
+export type CloudMachineEndChange = Partial<ReturnType<typeof endOf>>
+
 const COLUMNS = (t: StoreTables) => ({
   machineId: t.cloudMachines.machineId,
   madeForIssueId: t.cloudMachines.madeForIssueId,
@@ -83,6 +94,13 @@ const COLUMNS = (t: StoreTables) => ({
   failureCode: t.cloudMachines.failureCode,
   failureReason: t.cloudMachines.failureReason,
   sleepAfterMinutes: t.cloudMachines.sleepAfterMinutes,
+  workSaved: t.cloudMachines.workSaved,
+  savedAt: t.cloudMachines.savedAt,
+  saveProblem: t.cloudMachines.saveProblem,
+  unusedSince: t.cloudMachines.unusedSince,
+  deleteAt: t.cloudMachines.deleteAt,
+  deleteUnsaved: t.cloudMachines.deleteUnsaved,
+  returnJson: t.cloudMachines.returnJson,
   createdByUserId: t.cloudMachines.createdByUserId,
   createdAt: t.cloudMachines.createdAt,
 })
@@ -198,6 +216,13 @@ const insertRow = prepared((db, t) =>
       observedAt: sql.placeholder('createdAt'),
       failureCode: null,
       failureReason: null,
+      workSaved: false,
+      savedAt: null,
+      saveProblem: null,
+      unusedSince: null,
+      deleteAt: null,
+      deleteUnsaved: false,
+      returnJson: null,
       createdByUserId: sql.placeholder('createdByUserId'),
       createdAt: sql.placeholder('createdAt'),
     }),
@@ -300,6 +325,29 @@ const setSleepAfter = prepared((db, t) =>
   ).prepare(),
 )
 
+/** The save, the end and the return of a sandbox (POD-9333): written whole, over the row as read. */
+const setEnd = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.cloudMachines)
+      .set({
+        workSaved: sql.placeholder('workSaved'),
+        savedAt: sql.placeholder('savedAt'),
+        saveProblem: sql.placeholder('saveProblem'),
+        unusedSince: sql.placeholder('unusedSince'),
+        deleteAt: sql.placeholder('deleteAt'),
+        deleteUnsaved: sql.placeholder('deleteUnsaved'),
+        returnJson: sql.placeholder('returnJson'),
+      })
+      .where(
+        inWorkspace(
+          t.cloudMachines,
+          eq(t.cloudMachines.machineId, param(t.cloudMachines.machineId, 'machineId')),
+        ),
+      ),
+  ).prepare(),
+)
+
 const setObserved = prepared((db, t) =>
   captureWrite(
     db
@@ -369,6 +417,15 @@ export class CloudMachinesRepository {
     return out
   }
 
+  /** Write `change` over the row as it is now, in the caller's transaction; the row after it. */
+  async setEnd(machineId: MachineId, change: CloudMachineEndChange): Promise<void> {
+    const row = await this.get(machineId)
+    if (row === undefined) return
+    const next = { ...endOf(row), ...change }
+    if (JSON.stringify(next) === JSON.stringify(endOf(row))) return
+    await this.write(async () => await setEnd(this.db).run({ machineId, ...next }))
+  }
+
   async hasRecentSandbox(userId: UserId, since: string): Promise<boolean> {
     return !!(await recentSandbox(this.db).get({ userId, since }))
   }
@@ -402,6 +459,8 @@ export class CloudMachinesRepository {
           operationKind: preserve?.operationKind ?? null,
         }),
     )
+    // It may run again from here on: what it writes then is in no save (POD-9333).
+    if (rows[0] && powerDesired === 'awake') await this.setEnd(machineId, { workSaved: false })
     return rows[0]?.generation
   }
 
@@ -451,6 +510,15 @@ export class CloudMachinesRepository {
   }
 
   async observe(machineId: MachineId, observation: CloudMachineObservation): Promise<boolean> {
+    const before = await this.get(machineId)
+    const { powerObserved } = observation
+    // Running again, whoever started it: the save is older than what it does now (POD-9333).
+    if (
+      before?.workSaved &&
+      before.powerObserved !== powerObserved &&
+      (powerObserved === 'awake' || powerObserved === 'waking' || powerObserved === 'restoring')
+    )
+      await this.setEnd(machineId, { workSaved: false })
     const rows = await this.write(
       async () => await setObserved(this.db).all({ machineId, ...observation }),
     )

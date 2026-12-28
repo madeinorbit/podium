@@ -282,6 +282,21 @@ export async function endCommandsOfDeletedMachine(
 }
 
 /**
+ * What is no use of a sandbox: its own stop, and the tidying after a session or a task ended, which
+ * waits for the next use or goes with the sandbox (POD-9333). Nothing of that wakes one.
+ */
+const NO_USE: ReadonlySet<string> = new Set([
+  'cloud.prepareSleep',
+  'session.park',
+  'session.remove',
+  'worktree.free',
+])
+
+/** A deleted sandbox takes no command: only a use brings it back (`cloud/return.ts`, POD-9333). */
+const isGone = async (store: SessionStore, machineId: MachineId): Promise<boolean> =>
+  (await store.cloudMachines.get(machineId))?.powerObserved === 'deleted'
+
+/**
  * Create a command, in the caller's transaction (or in one of its own), so the command exists
  * exactly when the thing it serves was stored. The same id again returns the existing command
  * and does nothing else.
@@ -368,7 +383,11 @@ export async function createMachineCommand(
       )
     }
     const machine = await store.machines.commandTarget(input.machineId)
-    if (!machine || machine.revokedAt) {
+    if (
+      !machine ||
+      machine.revokedAt ||
+      (machine.cloud && (await isGone(store, input.machineId)))
+    ) {
       throw new MachineCommandRefusedError(
         'machine-unknown',
         `machine ${input.machineId} is not in this workspace`,
@@ -406,7 +425,7 @@ export async function createMachineCommand(
     })
     if (
       machine.cloud &&
-      input.kind !== 'cloud.prepareSleep' &&
+      !NO_USE.has(input.kind) &&
       !(input.kind === 'session.run' && opts.afterSleep)
     )
       await wakeOnUse(store, input.machineId)

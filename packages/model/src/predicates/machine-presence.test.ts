@@ -52,6 +52,10 @@ it('a stopped guest and a pending wake are never an offline alert', () => {
   expect(cloudSleepState(asleep, false)).toBe('asleep')
   expect(cloudSleepState(waking, false)).toBe('waking')
   expect(cloudSleepState(waking, true)).toBeUndefined()
+  // A deleted one comes back with the next use; one on its way out does not wait for anybody.
+  const gone = { powerDesired: 'deleted', powerObserved: 'deleted' } as const
+  expect(cloudSleepState(gone, false)).toBe('asleep')
+  expect(cloudSleepState({ ...gone, powerObserved: 'deleting' }, false)).toBeUndefined()
   for (const cloud of [asleep, waking]) {
     expect(isMachineOfflineForLiveTerminal({ online: false, cloud })).toBe(false)
     expect(

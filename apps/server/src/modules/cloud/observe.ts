@@ -24,6 +24,7 @@ import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { wakeOnUse } from './power'
+import { newSandboxFailed, sandboxGone } from './return'
 import { failSandboxStarts } from './sandbox-starts'
 
 const log = createLogger('server:cloud')
@@ -113,8 +114,30 @@ export function changes(row: CloudMachineRow, observation: CloudMachineObservati
 export async function observeCloudMachine(
   store: SessionStore,
   row: CloudMachineRow,
-  observation: CloudMachineObservation,
+  seen: CloudMachineObservation,
 ): Promise<boolean> {
+  let observation = seen
+  if (
+    seen.failureCode === 'platform-lost' &&
+    row.purpose === 'sandbox' &&
+    !(await store.machines.awaitsEnrollment(row.machineId))
+  ) {
+    // Its disk is gone, whoever deleted it: what is saved of it is what comes back (POD-9333).
+    await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+    observation = {
+      powerObserved: 'deleted',
+      observedAt: seen.observedAt,
+      failureCode: null,
+      failureReason: null,
+    }
+  }
+  // Deleted by its provider, not by Podium: nothing waits for it to wake.
+  if (
+    observation.powerObserved === 'deleted' &&
+    row.powerDesired !== 'deleted' &&
+    observation === seen
+  )
+    await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
   const changed = changes(row, observation)
   if (changed) await store.cloudMachines.observe(row.machineId, observation)
   if (
@@ -144,6 +167,11 @@ export async function observeCloudMachine(
     (await store.machines.awaitsEnrollment(row.machineId))
   ) {
     // It never ran, so nothing that waits for it will: the starts say why, with a way out.
+    await newSandboxFailed(
+      store,
+      row.machineId,
+      observation.failureReason ?? 'the sandbox could not be started',
+    )
     await failSandboxStarts(
       store,
       row.machineId,
@@ -151,7 +179,12 @@ export async function observeCloudMachine(
       Date.parse(observation.observedAt),
     )
   }
-  if (observation.powerObserved === 'deleted') await revokeDeleted(store, row.machineId)
+  if (observation.powerObserved === 'deleted') {
+    if (changed) {
+      await revokeDeleted(store, row.machineId)
+      await sandboxGone(store, row.machineId, Date.parse(observation.observedAt))
+    }
+  }
   return changed
 }
 
@@ -174,7 +207,7 @@ async function stoppedByItself(store: SessionStore, row: CloudMachineRow): Promi
 }
 
 /** Revoke a deleted cloud machine; a machine already revoked or gone is success. */
-async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
+export async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
   const outcome = await store.grants.machineRecordWrites.compare(
     async () =>
       await revokeMachineRows(store, machineId, {

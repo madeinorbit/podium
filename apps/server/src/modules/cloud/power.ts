@@ -15,6 +15,7 @@ export function stopping(row: CloudMachineRow): boolean {
   return (
     row.operationKind === 'preparing-sleep' ||
     row.operationKind === 'prepared-sleep' ||
+    row.operationKind === 'preparing-end' ||
     (row.operationKind === 'sleep' && row.powerObserved === 'sleeping')
   )
 }

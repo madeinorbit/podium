@@ -420,8 +420,14 @@ export class MachineCommandService {
           MACHINE_COMMAND_SEND_WINDOW,
         )
         const cloud = rows.length > 0 ? await this.store.cloudMachines.get(machineId) : undefined
+        // The stop before a delete goes behind what was sent before it, and nothing behind it.
+        const last =
+          cloud?.operationKind === 'preparing-end' && cloud.operationRef
+            ? await this.store.machineCommands.get(cloud.operationRef)
+            : undefined
         const heldForWake =
           cloud &&
+          !last &&
           (stopping(cloud) ||
             cloud.powerObserved === 'asleep' ||
             cloud.powerObserved === 'sleeping')
@@ -431,6 +437,7 @@ export class MachineCommandService {
         for (const row of rows) {
           // Keep the command sequence intact. A new send belongs to the next boot.
           if (heldForWake && row.id !== cloud?.operationRef) break
+          if (last && row.seq > last.seq) break
           if (row.afterSeq !== null) {
             if (mode === 'resend') out.push(row)
             continue

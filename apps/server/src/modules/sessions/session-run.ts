@@ -67,6 +67,8 @@ import {
 import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
+import { chatIsLost } from '../cloud/continued-chat'
+import { isReturnWait } from '../cloud/return-refs'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
@@ -347,7 +349,8 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
-    if (parked(status) && loginWaitOf(row.startWaitsOn)) return { ok: true, requested: true }
+    if (parked(status) && (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)))
+      return { ok: true, requested: true }
     if (parked(status) || restart) {
       const resolved = await this.credentialFor(
         session,
@@ -381,7 +384,8 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
-    if (parked(status) && session.agentKind !== 'shell') {
+    if (parked(status)) {
+      // A SANDBOX THAT IS GONE comes back with its work first (POD-9333).
       // A SANDBOX'S LOGIN MAY HAVE ENDED WHILE IT SLEPT (POD-9336): the run waits for the next one.
       const { result: hold } = await this.ports.writer.commit({
         write: async (scope) => await holdRunForLogin(this.ports.store, scope, row, { id, wish }),
@@ -614,6 +618,8 @@ export class SessionRun {
               ...(move?.modelProvider ? { modelProvider: move.modelProvider } : {}),
             }
           : undefined
+      // Its own conversation went with a sandbox (POD-9333): it goes on in a new one.
+      const resume = (await chatIsLost(this.ports.store, row)) ? undefined : session.resume
       const observationLease = await this.ports.observerIdentity.fence(session)
       const setup: SessionRunSetup = {
         ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
@@ -652,7 +658,7 @@ export class SessionRun {
           ...(session.workingMsTotal !== undefined
             ? { workingMsTotal: session.workingMsTotal }
             : {}),
-          ...(session.resume ? { resume: session.resume } : {}),
+          ...(resume ? { resume } : {}),
           ...(session.lifecycleDriverRequest()
             ? { requestedDriverId: session.lifecycleDriverRequest() }
             : {}),
@@ -668,7 +674,7 @@ export class SessionRun {
         ...(workFolder ? { workFolder } : {}),
         ...(fallbackFolders.length ? { fallbackFolders } : {}),
         ...(issueWorktree ? { issueWorktree } : {}),
-        ...(conversation ? { conversation } : {}),
+        ...(conversation && resume ? { conversation } : {}),
         priorStatus: status,
         ...(selection?.forced ? { forcedModel: selection.model } : {}),
       }

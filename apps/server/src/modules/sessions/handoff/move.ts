@@ -81,6 +81,7 @@ import type { SessionStore } from '../../../store'
 import type { MachineMoveRow, MoveChange } from '../../../store/machine-moves'
 import type { SessionRow } from '../../../store/types'
 import { agentCheckoutMade, bringAgentBranches } from '../../cloud/agent-branches'
+import { askSandboxEnd } from '../../cloud/end-refs'
 import { machineNameOf } from '../../issues/issue-worktree-end'
 import { freeWorktreeIfUnused } from '../../issues/worktree-free-command'
 import {
@@ -856,6 +857,8 @@ async function rehome(
       ...(issueId ? { issueId } : {}),
     },
   })
+  // The last agent that leaves a sandbox takes it along (POD-9333).
+  await askSandboxEnd(store, move.sourceMachineId)
   if (kept) return transition
   const refusal = await createLaunch(store, scope, move, 'target', cwd ?? undefined)
   if (refusal === undefined) return transition

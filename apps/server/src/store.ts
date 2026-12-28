@@ -154,6 +154,7 @@ import { QuotaHistoryRepository } from './store/quota-history'
 import { ReadWatermarksRepository } from './store/read-watermarks'
 import { normalizeRepoPath, ReposRepository } from './store/repos'
 import { runtimeCommandAge } from './store/runtime-health-reads'
+import { SandboxSavesRepository } from './store/sandbox-saves'
 import { SavedReadingsRepository } from './store/saved-readings'
 import {
   InstallSecrets,
@@ -1651,6 +1652,8 @@ export class SessionStore {
   readonly machineMoves: MachineMovesRepository
   /** Agents with a branch of their own (POD-9345). */
   readonly agentBranches: AgentBranchesRepository
+  /** What is saved of the sandboxes (POD-9333). */
+  readonly sandboxSaves: SandboxSavesRepository
   readonly machineReports: MachineReportsRepository
   /** The last-known values of live readings, outside the change log (POD-8050). */
   readonly savedReadings: SavedReadingsRepository
@@ -1897,6 +1900,7 @@ export class SessionStore {
     this.machineCommandFiles = new MachineCommandFilesRepository(this.queries)
     this.machineMoves = new MachineMovesRepository(this.queries)
     this.agentBranches = new AgentBranchesRepository(this.queries)
+    this.sandboxSaves = new SandboxSavesRepository(this.queries)
     this.machineReports = new MachineReportsRepository(this.queries)
     this.savedReadings = new SavedReadingsRepository(this.queries)
     this.gitWatch = new GitWatchRepository(this.queries)

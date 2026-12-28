@@ -13,6 +13,7 @@ import { harnessCapabilitiesFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
+import { isReturnWait } from '../cloud/return-refs'
 import { branchStepOf } from '../issues/branch-transfer-ids'
 import { readIssue, readIssues } from '../issues/issue-reader'
 import { effectIdOfCommand } from '../machine-commands'
@@ -381,6 +382,7 @@ function startWaitOf(commandId: string): SessionMeta['startWait'] {
   if (commandId.startsWith('session-run:')) return 'worktree'
   const login = loginWaitOf(commandId)
   if (login) return login === 'copy' ? 'signing-in' : 'sign-in'
+  if (isReturnWait(commandId)) return 'sandbox'
   const leg = branchStepOf(commandId)
   return leg ? (`branch-${leg}` as const) : undefined
 }

@@ -127,18 +127,56 @@ export const CloudMachineWire = z.object({
   failureReason: z.string().nullable(),
   /** 0 keeps the sandbox awake while in use by an open task. */
   sleepAfterMinutes: z.number().int().nonnegative(),
+  /** When its work was last saved in Podium (ISO); absent: never yet. */
+  savedAt: z.string().optional(),
+  /** What the last save could not hold, as a person reads it: files left out, a branch too large. */
+  saveProblem: z.string().optional(),
+  /** When it is deleted by itself unless somebody uses it before (ISO). Its work is saved first.
+   *  Shown in the last {@link SANDBOX_DELETE_SHOWN_DAYS} days. */
+  deleteAt: z.string().optional(),
+  /** It takes over from a deleted sandbox, whose saved work is being put into it. */
+  returning: z.literal(true).optional(),
   createdByUserId: UserIdField,
   createdAt: z.string(),
 })
 export type CloudMachineWire = z.infer<typeof CloudMachineWire>
+
+/** A sandbox nobody uses is deleted after this long (docs/design/cloud-sandboxes.md 3.10). */
+export const SANDBOX_UNUSED_DAYS = 3
+/** One that sleeps is deleted after this long, used or not. */
+export const SANDBOX_ASLEEP_DAYS = 14
+export const SANDBOX_DELETE_SHOWN_DAYS = 3
+
+/** The date a person sees on a sandbox about to be deleted; undefined: not yet, or never. */
+export function sandboxDeleteShown(
+  cloud: Pick<CloudMachineWire, 'deleteAt'> | null | undefined,
+  now: number,
+): string | undefined {
+  const at = cloud?.deleteAt
+  if (!at || Date.parse(at) - now > SANDBOX_DELETE_SHOWN_DAYS * 86_400_000) return undefined
+  return at
+}
+
+/** What a person should know of a sandbox's saved work and its end, in one line each. */
+export function sandboxNotices(cloud: CloudMachineWire, now: number): string[] {
+  const at = sandboxDeleteShown(cloud, now)
+  const day = at && new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
+  return [
+    ...(cloud.failureCode === 'save-failed' && cloud.failureReason ? [cloud.failureReason] : []),
+    ...(cloud.saveProblem && cloud.saveProblem !== cloud.failureReason ? [cloud.saveProblem] : []),
+    ...(day ? [`Deleted on ${day} unless it is used. Its work stays saved.`] : []),
+  ]
+}
 
 /** Read by machine and session views. A live daemon wins over a late provider observation. */
 export function cloudSleepState(
   cloud: Pick<CloudMachineWire, 'powerDesired' | 'powerObserved'> | null | undefined,
   online: boolean | undefined,
 ): 'sleeping' | 'asleep' | 'waking' | undefined {
-  if (!cloud || online || cloud.powerDesired === 'deleted' || cloud.powerObserved === 'failed')
-    return
+  if (!cloud || online || cloud.powerObserved === 'failed') return
+  // Still somebody's machine: its work is saved, and the next use brings it back (POD-9333).
+  if (cloud.powerObserved === 'deleted') return 'asleep'
+  if (cloud.powerDesired === 'deleted') return
   if (cloud.powerDesired === 'asleep')
     return cloud.powerObserved === 'asleep' ? 'asleep' : 'sleeping'
   if (['sleeping', 'asleep', 'waking'].includes(cloud.powerObserved)) return 'waking'

@@ -95,6 +95,7 @@ export const MACHINE_COMMAND_KINDS = [
   'test.probe',
   'session.interrupt',
   'cloud.prepareSleep',
+  'sandbox.restore',
   'session.park',
   'session.run',
   'worktree.free',
@@ -148,14 +149,6 @@ export const MACHINE_COMMAND_KINDS = [
   'issue.pr',
   'issue.merge',
 ] as const
-export const PrepareSleepBody = z.object({
-  generation: z.number().int().positive(),
-  /** Present only for an idle sleep. */
-  idle: z
-    .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
-    .optional(),
-})
-
 export type MachineCommandKind = (typeof MACHINE_COMMAND_KINDS)[number]
 
 /**
@@ -1431,6 +1424,173 @@ export const BranchImportCommandResult = z.object({
   branch: BranchRev.optional(),
 })
 export type BranchImportCommandResult = z.infer<typeof BranchImportCommandResult>
+
+/**
+ * SAVING A SANDBOX'S WORK, AND BRINGING IT BACK (POD-9333; docs/design/cloud-sandboxes.md 3.10).
+ *
+ * THE SAVE is the result of `cloud.prepareSleep`, one entry per branch, worktree or stash with
+ * something in it, and one per conversation. The commits no origin has, plus ONE marked commit of
+ * the files that were not committed (`wip`, its parent is `tip`), are a git pack cut against
+ * `basis`, as `branch.export` writes one: the command file `work-<n>`. A conversation is the
+ * harness's own files as the archive `conversation-<n>`. An entry with no `file` has nothing to
+ * save: the origin has `tip`; with `unchanged`, the server has it already.
+ *
+ * THE RESTORE (`sandbox.restore`) runs in the new sandbox: per repository, the packs
+ * are added, each branch is put at its `tip`, each worktree made at its path, and the files of
+ * `wip` are laid over it, not committed, as they were.
+ */
+/** The most repositories, conversations and known marks a save request names. */
+export const SANDBOX_SAVE_MAX = { repos: 60, conversations: 100, known: 200, entries: 80 } as const
+/** The numbered files of a save: `work-1`, `conversation-1`, … */
+export const SANDBOX_WORK_FILE = 'work'
+export const SANDBOX_CONVERSATION_FILE = 'conversation'
+/** How many left-out files an entry names; `leftOutCount` counts them all. */
+export const SANDBOX_LEFT_OUT_NAMED = 10
+export const SANDBOX_RESTORE_LIMIT_MS = 20 * 60_000
+
+export const SandboxConversation = z.object({
+  sessionId: z.string().min(1).max(512),
+  agentKind: z.string().min(1).max(64),
+  cwd: BranchPath,
+  resumeValue: z.string().min(1).max(512),
+})
+export type SandboxConversation = z.infer<typeof SandboxConversation>
+
+export const SandboxSaveRequest = z.object({
+  /** Folders in the repositories to look at: a repository is looked at once, whole. */
+  repos: z.array(BranchPath).max(SANDBOX_SAVE_MAX.repos),
+  conversations: z.array(SandboxConversation).max(SANDBOX_SAVE_MAX.conversations),
+  /** The marks of the saves the server holds. */
+  known: z.array(z.string().max(64)).max(SANDBOX_SAVE_MAX.known),
+})
+export type SandboxSaveRequest = z.infer<typeof SandboxSaveRequest>
+
+/**
+ * A SANDBOX STOPS (docs/design/cloud-sandboxes.md 3.9 and 3.10): the daemon first saves what no
+ * origin has, then parks its sessions, and looks again for what they wrote meanwhile. A save that
+ * fails leaves the sandbox up. `save` is added at the hand-over, from the rows of that moment.
+ */
+export const PrepareSleepBody = z.object({
+  generation: z.number().int().positive(),
+  /** Present only for an idle sleep. */
+  idle: z
+    .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
+    .optional(),
+  /** The sandbox is deleted after this stop: because a person said so, or by itself. */
+  end: z.enum(['asked', 'by-itself']).optional(),
+  save: SandboxSaveRequest.optional(),
+})
+export type PrepareSleepBody = z.infer<typeof PrepareSleepBody>
+
+const SaveFile = {
+  /** The command file with it; absent: nothing to save, `unchanged`, or `problem`. */
+  file: z.string().max(64).optional(),
+  sizeBytes: z.number().int().nonnegative().optional(),
+  /** The server has this one: its mark was in `known`. */
+  unchanged: z.literal(true).optional(),
+  /** Why it could not be saved: the save before stays. */
+  problem: z.enum(['too-large']).optional(),
+  /** What the save holds, by content. */
+  mark: z.string().min(1).max(64),
+}
+
+export const SavedWork = z.object({
+  ...SaveFile,
+  repoPath: BranchPath,
+  /** The address of its origin, never with a user or password in it. */
+  origin: z.string().max(2048).optional(),
+  /** Absent: the branch is checked out nowhere. */
+  worktreePath: BranchPath.optional(),
+  /** Absent: a detached HEAD, or a stash. */
+  branch: BranchRev.optional(),
+  /** Null: a repository with no commit yet. */
+  tip: BranchSha.nullable(),
+  wip: BranchSha.optional(),
+  /** `git stash list`, newest first. */
+  stash: z.array(BranchSha).max(50).optional(),
+  /** Commits the pack leans on. */
+  basis: z.array(BranchSha).max(64),
+  /** Commits no origin has, and files not committed. */
+  commits: z.number().int().nonnegative(),
+  files: z.number().int().nonnegative(),
+  leftOut: z.array(z.string().max(300)).max(SANDBOX_LEFT_OUT_NAMED).optional(),
+  leftOutCount: z.number().int().positive().optional(),
+})
+export type SavedWork = z.infer<typeof SavedWork>
+
+export const SavedConversation = z.object({ ...SaveFile, sessionId: z.string().min(1).max(512) })
+export type SavedConversation = z.infer<typeof SavedConversation>
+
+export const SandboxSaveResult = z.object({
+  work: z.array(SavedWork).max(SANDBOX_SAVE_MAX.entries),
+  conversations: z.array(SavedConversation).max(SANDBOX_SAVE_MAX.conversations),
+})
+export type SandboxSaveResult = z.infer<typeof SandboxSaveResult>
+
+/** What `cloud.prepareSleep` answers when it succeeded. */
+export const PrepareSleepResult = z.object({ saved: SandboxSaveResult.optional() })
+export type PrepareSleepResult = z.infer<typeof PrepareSleepResult>
+
+export const RestoreWork = SavedWork.pick({
+  file: true,
+  worktreePath: true,
+  branch: true,
+  tip: true,
+  wip: true,
+  stash: true,
+  basis: true,
+}).extend({ id: z.string().min(1).max(256) })
+export type RestoreWork = z.infer<typeof RestoreWork>
+
+export const SandboxRestoreCommandBody = z.object({
+  /** Absent: only conversations. */
+  repo: z
+    .object({
+      /** The clone here, and where it was in the sandbox before. */
+      path: BranchPath,
+      was: BranchPath,
+      /** Podium did not clone it: make it here first, from its origin if it had one. */
+      make: z.object({ origin: z.string().max(2048).optional() }).optional(),
+      work: z.array(RestoreWork).max(SANDBOX_SAVE_MAX.entries),
+    })
+    .optional(),
+  conversations: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(256),
+        file: z.string().max(64),
+        agentKind: z.string().min(1).max(64),
+      }),
+    )
+    .max(SANDBOX_SAVE_MAX.conversations),
+})
+export type SandboxRestoreCommandBody = z.infer<typeof SandboxRestoreCommandBody>
+
+export const SANDBOX_RESTORE_REASONS = [
+  'missing-base',
+  'missing-commit',
+  'missing-repository',
+  'path-in-use',
+  'repo-busy',
+  'git-locked',
+  'timed-out',
+  'restore-failed',
+] as const
+export type SandboxRestoreReason = (typeof SANDBOX_RESTORE_REASONS)[number]
+
+export const SandboxRestoreCommandResult = z.object({
+  /** What came back, by id. A run after a failure leaves these as they are. */
+  done: z.array(z.string().max(256)).max(2 * SANDBOX_SAVE_MAX.conversations),
+  /** A branch that got another name, because the origin's clone has its name elsewhere. */
+  renamed: z
+    .array(z.object({ id: z.string().max(256), branch: BranchRev }))
+    .max(SANDBOX_SAVE_MAX.entries)
+    .optional(),
+  /** The entry a failure is about. */
+  failedId: z.string().max(256).optional(),
+  error: z.string().max(2000).optional(),
+})
+export type SandboxRestoreCommandResult = z.infer<typeof SandboxRestoreCommandResult>
 
 /**
  * MOVING A SESSION TO ANOTHER MACHINE (POD-8072): five kinds, each one leg on one side, created

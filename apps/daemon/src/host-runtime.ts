@@ -192,7 +192,12 @@ import { createFrameGuard, type FrameGuard } from './frame-guards'
 import { createFrameSink } from './frame-sink'
 import { createGrantRunner } from './grant-apply'
 import { exportConversationViaDriver } from './handoff-driver-bridge'
-import { sweepHandoffStage, transcriptExpectedAt, transcriptForExport } from './handoff-package'
+import {
+  stageDirFor,
+  sweepHandoffStage,
+  transcriptExpectedAt,
+  transcriptForExport,
+} from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
 import { withHarnessVersionReporting } from './harness-version-reporting'
@@ -201,7 +206,12 @@ import { createHibernation, type Hibernation } from './hibernation'
 import { endSessionProcess } from './hibernation/end-process'
 import { probeCodexLaunchHookTrust } from './homes/codex-hook-probe'
 import { CodexHookTrust } from './homes/codex-hook-trust'
-import { conversationGone, conversationOnDisk, placeConversationHere } from './homes/conversation'
+import {
+  conversationGone,
+  conversationHomes,
+  conversationOnDisk,
+  placeConversationHere,
+} from './homes/conversation'
 import { snapshotHomeFacts } from './homes/own-login'
 import { PodiumHomes, personFolderOf } from './homes/podium-home'
 import { homeQuotaReader } from './homes/probes'
@@ -283,6 +293,8 @@ import { worktreeFreeCommand } from './runtime/worktree-free-command'
 import { worktreeRemoveCommand } from './runtime/worktree-remove-command'
 import { SandboxGitCalls } from './sandbox-git/calls'
 import { SandboxGit, useSandboxGit } from './sandbox-git/sandbox-git'
+import { sandboxRestoreKind } from './sandbox-work/restore'
+import { createSandboxSave } from './sandbox-work/save'
 import { createSessionClientScope } from './session/clients.js'
 import { driverSlotsOver } from './session/driver-slots.js'
 import { createSessionEngineScope } from './session/engines.js'
@@ -2545,6 +2557,8 @@ export async function createDaemonHostRuntime(args: {
       ctx.hibernation = hibernation
       const { machineCommands, machineCommandKinds, discoveryReports, heldSessionStore } = args
       if (machineCommands && machineCommandKinds && discoveryReports) {
+        const conversations = conversationHomes(ctx)
+        machineCommandKinds.register('sandbox.restore', sandboxRestoreKind({ conversations }))
         cloudSleep = createCloudSleep({
           machineId,
           settings: args.machineSettings,
@@ -2579,6 +2593,7 @@ export async function createDaemonHostRuntime(args: {
           },
           report: (idle) => discoveryReports.kinds.idleSleepDue.report(idle),
           stop: () => held.stopForSleep((id, label) => endSessionProcess(ctx, id, label)),
+          save: createSandboxSave({ stageDir: () => stageDirFor(homedir()), conversations }).save,
         })
         forgetSleepListener = args.agentState?.onChange((_id, state, replayed) => {
           if (

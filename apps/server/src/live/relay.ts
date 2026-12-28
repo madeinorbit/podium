@@ -103,6 +103,7 @@ import { EventBus, type EventMap } from '../modules/bus'
 import { chatHistoryLinkHandlers } from '../modules/chat-history/link-handlers'
 import { ChatHistoryService } from '../modules/chat-history/service'
 import { CheckoutsService } from '../modules/checkouts/service'
+import { continuedChat } from '../modules/cloud/continued-chat'
 import { ConcertmasterAttention } from '../modules/concertmaster/attention'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { ConcertmasterService } from '../modules/concertmaster/service'
@@ -3139,6 +3140,14 @@ export class SessionRegistry {
       prepare: async ({ sessionId }) => {
         const rules = await concertmaster.rulesFor(sessionId)
         return rules === null ? null : { content: rules }
+      },
+    })
+    // A session whose conversation went with its sandbox (POD-9333).
+    sessionInstructions.register({
+      source: 'podium:continued',
+      prepare: async ({ sessionId }) => {
+        const content = await continuedChat(this.store, sessionId)
+        return content ? { content } : null
       },
     })
     // The memory section (POD-7747, design §7.1): what the session knows about its

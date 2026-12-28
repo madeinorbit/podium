@@ -70,14 +70,35 @@ export interface CommandFileDeclaration {
   ) => Promise<CommandFileSource | undefined>
   /** When the rows of a staged file go. Default `command-end`. */
   readonly removeAt?: CommandFileRemoval
+  /** Any number of files, `<name>-1`, `<name>-2`, …: what a sandbox's save holds (POD-9333). */
+  readonly numbered?: true
 }
 
 /** The files a kind declares, by name. */
 export interface CommandFilesDeclaration {
   readonly in?: Readonly<Record<string, CommandFileDeclaration>>
   readonly out?: Readonly<
-    Record<string, { readonly maxBytes: number; readonly removeAt: CommandFileRemoval }>
+    Record<
+      string,
+      {
+        readonly maxBytes: number
+        readonly removeAt: CommandFileRemoval
+        readonly numbered?: true
+      }
+    >
   >
+}
+
+/** The declaration a file of this name has: by its own name, or as one of a numbered kind. */
+export function declarationOf<D extends { readonly numbered?: true }>(
+  declared: Readonly<Record<string, D>> | undefined,
+  name: string,
+): D | undefined {
+  if (declared === undefined) return undefined
+  if (Object.hasOwn(declared, name)) return declared[name]?.numbered ? undefined : declared[name]
+  const kind = /^(.+)-[1-9]\d{0,3}$/.exec(name)?.[1]
+  const of = kind !== undefined && Object.hasOwn(declared, kind) ? declared[kind] : undefined
+  return of?.numbered ? of : undefined
 }
 
 /** Bytes staged in file storage, to be named by a command at its creation. */
@@ -167,7 +188,7 @@ export function commandFilesProblem(
   files: Readonly<Record<string, StagedFile>> | undefined,
 ): { readonly refusal: 'invalid-body' | 'body-too-large'; readonly why: string } | undefined {
   for (const [name, file] of Object.entries(files ?? {})) {
-    const declaration = declared?.in?.[name]
+    const declaration = declarationOf(declared?.in, name)
     if (declaration === undefined || declaration.from !== undefined) {
       return { refusal: 'invalid-body', why: `the kind declares no staged file '${name}'` }
     }
@@ -287,6 +308,8 @@ function removedAtCommandEnd(kinds: MachineCommandKinds, kind: string): string[]
   return Object.entries({ ...kinds.get(kind)?.files?.in, ...kinds.get(kind)?.files?.out })
     .filter(
       ([, file]) =>
+        // A numbered file goes with its flow, which knows how many there are.
+        !file.numbered &&
         !('from' in file && file.from !== undefined) &&
         (file.removeAt ?? 'command-end') === 'command-end',
     )
@@ -314,7 +337,8 @@ export async function commandFilesEnded(
   for (const row of rows) {
     // Failed/cancelled/incomplete exports cannot leave readable partial work. A successful
     // flow-end file is kept for the next command; flow closure already fenced late writers.
-    for (const name of Object.keys(kinds.get(row.kind)?.files?.out ?? {})) {
+    for (const [name, { numbered }] of Object.entries(kinds.get(row.kind)?.files?.out ?? {})) {
+      if (numbered) continue
       const file = await store.machineCommandFiles.get(row.id, name)
       if (
         row.state !== 'succeeded' ||
@@ -349,8 +373,7 @@ export function declaredCommandFile(
   kind: MachineCommandKind | string,
   name: string,
 ): CommandFileDeclaration | undefined {
-  const declared = kinds.get(kind)?.files?.in
-  return declared !== undefined && Object.hasOwn(declared, name) ? declared[name] : undefined
+  return declarationOf(kinds.get(kind)?.files?.in, name)
 }
 
 /** Object address of one part, shared by writes, ranged reads and removal. */

@@ -1952,12 +1952,13 @@
       "wire": {
         "epoch": 1,
         "id": "id",
-        "stage": "stage"
+        "stage": "stage",
+        "percent": 1
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\"}"
+      "encoded": "{\"epoch\":1,\"id\":\"id\",\"stage\":\"stage\",\"percent\":1}"
     },
     {
       "schema": "MachineCommandReportedEnd",
@@ -2419,12 +2420,77 @@
         "idle": {
           "idleSince": "2026-01-02T03:04:05.000Z",
           "settingRevision": 1
+        },
+        "end": "asked",
+        "save": {
+          "repos": ["save.repos[0]"],
+          "conversations": [
+            {
+              "sessionId": "save.conversations[0].sessionId",
+              "agentKind": "save.conversations[0].agentKind",
+              "cwd": "save.conversations[0].cwd",
+              "resumeValue": "save.conversations[0].resumeValue"
+            }
+          ],
+          "known": ["save.known[0]"]
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"generation\":1,\"idle\":{\"idleSince\":\"2026-01-02T03:04:05.000Z\",\"settingRevision\":1}}"
+      "encoded": "{\"generation\":1,\"idle\":{\"idleSince\":\"2026-01-02T03:04:05.000Z\",\"settingRevision\":1},\"end\":\"asked\",\"save\":{\"repos\":[\"save.repos[0]\"],\"conversations\":[{\"sessionId\":\"save.conversations[0].sessionId\",\"agentKind\":\"save.conversations[0].agentKind\",\"cwd\":\"save.conversations[0].cwd\",\"resumeValue\":\"save.conversations[0].resumeValue\"}],\"known\":[\"save.known[0]\"]}}"
+    },
+    {
+      "schema": "PrepareSleepResult",
+      "variant": "minimal",
+      "wire": {},
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{}"
+    },
+    {
+      "schema": "PrepareSleepResult",
+      "variant": "full",
+      "wire": {
+        "saved": {
+          "work": [
+            {
+              "file": "saved.work[0].file",
+              "sizeBytes": 1,
+              "unchanged": true,
+              "problem": "too-large",
+              "mark": "saved.work[0].mark",
+              "repoPath": "saved.work[0].repoPath",
+              "origin": "saved.work[0].origin",
+              "worktreePath": "saved.work[0].worktreePath",
+              "branch": "saved.work[0].branch",
+              "tip": "0123456789abcdef0123456789abcdef01234567",
+              "wip": "0123456789abcdef0123456789abcdef01234567",
+              "stash": ["0123456789abcdef0123456789abcdef01234567"],
+              "basis": ["0123456789abcdef0123456789abcdef01234567"],
+              "commits": 1,
+              "files": 1,
+              "leftOut": ["saved.work[0].leftOut[0]"],
+              "leftOutCount": 1
+            }
+          ],
+          "conversations": [
+            {
+              "file": "saved.conversations[0].file",
+              "sizeBytes": 1,
+              "unchanged": true,
+              "problem": "too-large",
+              "mark": "saved.conversations[0].mark",
+              "sessionId": "saved.conversations[0].sessionId"
+            }
+          ]
+        }
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"saved\":{\"work\":[{\"file\":\"saved.work[0].file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"saved.work[0].mark\",\"repoPath\":\"saved.work[0].repoPath\",\"origin\":\"saved.work[0].origin\",\"worktreePath\":\"saved.work[0].worktreePath\",\"branch\":\"saved.work[0].branch\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"wip\":\"0123456789abcdef0123456789abcdef01234567\",\"stash\":[\"0123456789abcdef0123456789abcdef01234567\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"commits\":1,\"files\":1,\"leftOut\":[\"saved.work[0].leftOut[0]\"],\"leftOutCount\":1}],\"conversations\":[{\"file\":\"saved.conversations[0].file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"saved.conversations[0].mark\",\"sessionId\":\"saved.conversations[0].sessionId\"}]}}"
     },
     {
       "schema": "RepoCloneCommandBody",
@@ -2536,6 +2602,299 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"machineId\":\"machineId\",\"parentPath\":\"parentPath\",\"name\":\"name\"}"
+    },
+    {
+      "schema": "RestoreWork",
+      "variant": "minimal",
+      "wire": {
+        "tip": null,
+        "basis": [],
+        "id": "id"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"tip\":null,\"basis\":[],\"id\":\"id\"}"
+    },
+    {
+      "schema": "RestoreWork",
+      "variant": "full",
+      "wire": {
+        "file": "file",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "wip": "0123456789abcdef0123456789abcdef01234567",
+        "stash": ["0123456789abcdef0123456789abcdef01234567"],
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "id": "id"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"file\":\"file\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"wip\":\"0123456789abcdef0123456789abcdef01234567\",\"stash\":[\"0123456789abcdef0123456789abcdef01234567\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"id\":\"id\"}"
+    },
+    {
+      "schema": "SandboxConversation",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "agentKind",
+        "cwd": "cwd",
+        "resumeValue": "resumeValue"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"agentKind\",\"cwd\":\"cwd\",\"resumeValue\":\"resumeValue\"}"
+    },
+    {
+      "schema": "SandboxConversation",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "agentKind": "agentKind",
+        "cwd": "cwd",
+        "resumeValue": "resumeValue"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"agentKind\":\"agentKind\",\"cwd\":\"cwd\",\"resumeValue\":\"resumeValue\"}"
+    },
+    {
+      "schema": "SandboxRestoreCommandBody",
+      "variant": "minimal",
+      "wire": {
+        "conversations": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"conversations\":[]}"
+    },
+    {
+      "schema": "SandboxRestoreCommandBody",
+      "variant": "full",
+      "wire": {
+        "repo": {
+          "path": "repo.path",
+          "was": "repo.was",
+          "make": {
+            "origin": "repo.make.origin"
+          },
+          "work": [
+            {
+              "file": "repo.work[0].file",
+              "worktreePath": "repo.work[0].worktreePath",
+              "branch": "repo.work[0].branch",
+              "tip": "0123456789abcdef0123456789abcdef01234567",
+              "wip": "0123456789abcdef0123456789abcdef01234567",
+              "stash": ["0123456789abcdef0123456789abcdef01234567"],
+              "basis": ["0123456789abcdef0123456789abcdef01234567"],
+              "id": "repo.work[0].id"
+            }
+          ]
+        },
+        "conversations": [
+          {
+            "id": "conversations[0].id",
+            "file": "conversations[0].file",
+            "agentKind": "conversations[0].agentKind"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repo\":{\"path\":\"repo.path\",\"was\":\"repo.was\",\"make\":{\"origin\":\"repo.make.origin\"},\"work\":[{\"file\":\"repo.work[0].file\",\"worktreePath\":\"repo.work[0].worktreePath\",\"branch\":\"repo.work[0].branch\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"wip\":\"0123456789abcdef0123456789abcdef01234567\",\"stash\":[\"0123456789abcdef0123456789abcdef01234567\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"id\":\"repo.work[0].id\"}]},\"conversations\":[{\"id\":\"conversations[0].id\",\"file\":\"conversations[0].file\",\"agentKind\":\"conversations[0].agentKind\"}]}"
+    },
+    {
+      "schema": "SandboxRestoreCommandResult",
+      "variant": "minimal",
+      "wire": {
+        "done": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"done\":[]}"
+    },
+    {
+      "schema": "SandboxRestoreCommandResult",
+      "variant": "full",
+      "wire": {
+        "done": ["done[0]"],
+        "renamed": [
+          {
+            "id": "renamed[0].id",
+            "branch": "renamed[0].branch"
+          }
+        ],
+        "failedId": "failedId",
+        "error": "error"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"done\":[\"done[0]\"],\"renamed\":[{\"id\":\"renamed[0].id\",\"branch\":\"renamed[0].branch\"}],\"failedId\":\"failedId\",\"error\":\"error\"}"
+    },
+    {
+      "schema": "SandboxSaveRequest",
+      "variant": "minimal",
+      "wire": {
+        "repos": [],
+        "conversations": [],
+        "known": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repos\":[],\"conversations\":[],\"known\":[]}"
+    },
+    {
+      "schema": "SandboxSaveRequest",
+      "variant": "full",
+      "wire": {
+        "repos": ["repos[0]"],
+        "conversations": [
+          {
+            "sessionId": "conversations[0].sessionId",
+            "agentKind": "conversations[0].agentKind",
+            "cwd": "conversations[0].cwd",
+            "resumeValue": "conversations[0].resumeValue"
+          }
+        ],
+        "known": ["known[0]"]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"repos\":[\"repos[0]\"],\"conversations\":[{\"sessionId\":\"conversations[0].sessionId\",\"agentKind\":\"conversations[0].agentKind\",\"cwd\":\"conversations[0].cwd\",\"resumeValue\":\"conversations[0].resumeValue\"}],\"known\":[\"known[0]\"]}"
+    },
+    {
+      "schema": "SandboxSaveResult",
+      "variant": "minimal",
+      "wire": {
+        "work": [],
+        "conversations": []
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"work\":[],\"conversations\":[]}"
+    },
+    {
+      "schema": "SandboxSaveResult",
+      "variant": "full",
+      "wire": {
+        "work": [
+          {
+            "file": "work[0].file",
+            "sizeBytes": 1,
+            "unchanged": true,
+            "problem": "too-large",
+            "mark": "work[0].mark",
+            "repoPath": "work[0].repoPath",
+            "origin": "work[0].origin",
+            "worktreePath": "work[0].worktreePath",
+            "branch": "work[0].branch",
+            "tip": "0123456789abcdef0123456789abcdef01234567",
+            "wip": "0123456789abcdef0123456789abcdef01234567",
+            "stash": ["0123456789abcdef0123456789abcdef01234567"],
+            "basis": ["0123456789abcdef0123456789abcdef01234567"],
+            "commits": 1,
+            "files": 1,
+            "leftOut": ["work[0].leftOut[0]"],
+            "leftOutCount": 1
+          }
+        ],
+        "conversations": [
+          {
+            "file": "conversations[0].file",
+            "sizeBytes": 1,
+            "unchanged": true,
+            "problem": "too-large",
+            "mark": "conversations[0].mark",
+            "sessionId": "conversations[0].sessionId"
+          }
+        ]
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"work\":[{\"file\":\"work[0].file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"work[0].mark\",\"repoPath\":\"work[0].repoPath\",\"origin\":\"work[0].origin\",\"worktreePath\":\"work[0].worktreePath\",\"branch\":\"work[0].branch\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"wip\":\"0123456789abcdef0123456789abcdef01234567\",\"stash\":[\"0123456789abcdef0123456789abcdef01234567\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"commits\":1,\"files\":1,\"leftOut\":[\"work[0].leftOut[0]\"],\"leftOutCount\":1}],\"conversations\":[{\"file\":\"conversations[0].file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"conversations[0].mark\",\"sessionId\":\"conversations[0].sessionId\"}]}"
+    },
+    {
+      "schema": "SavedConversation",
+      "variant": "minimal",
+      "wire": {
+        "mark": "mark",
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"mark\":\"mark\",\"sessionId\":\"sessionId\"}"
+    },
+    {
+      "schema": "SavedConversation",
+      "variant": "full",
+      "wire": {
+        "file": "file",
+        "sizeBytes": 1,
+        "unchanged": true,
+        "problem": "too-large",
+        "mark": "mark",
+        "sessionId": "sessionId"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"file\":\"file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"mark\",\"sessionId\":\"sessionId\"}"
+    },
+    {
+      "schema": "SavedWork",
+      "variant": "minimal",
+      "wire": {
+        "mark": "mark",
+        "repoPath": "repoPath",
+        "tip": null,
+        "basis": [],
+        "commits": 1,
+        "files": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"mark\":\"mark\",\"repoPath\":\"repoPath\",\"tip\":null,\"basis\":[],\"commits\":1,\"files\":1}"
+    },
+    {
+      "schema": "SavedWork",
+      "variant": "full",
+      "wire": {
+        "file": "file",
+        "sizeBytes": 1,
+        "unchanged": true,
+        "problem": "too-large",
+        "mark": "mark",
+        "repoPath": "repoPath",
+        "origin": "origin",
+        "worktreePath": "worktreePath",
+        "branch": "branch",
+        "tip": "0123456789abcdef0123456789abcdef01234567",
+        "wip": "0123456789abcdef0123456789abcdef01234567",
+        "stash": ["0123456789abcdef0123456789abcdef01234567"],
+        "basis": ["0123456789abcdef0123456789abcdef01234567"],
+        "commits": 1,
+        "files": 1,
+        "leftOut": ["leftOut[0]"],
+        "leftOutCount": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"file\":\"file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"mark\",\"repoPath\":\"repoPath\",\"origin\":\"origin\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"wip\":\"0123456789abcdef0123456789abcdef01234567\",\"stash\":[\"0123456789abcdef0123456789abcdef01234567\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"commits\":1,\"files\":1,\"leftOut\":[\"leftOut[0]\"],\"leftOutCount\":1}"
     },
     {
       "schema": "SessionAnswerCommandBody",

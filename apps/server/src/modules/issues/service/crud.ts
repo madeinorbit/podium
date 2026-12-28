@@ -33,6 +33,7 @@ import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
+import { askSandboxEnd } from '../../cloud/end-refs'
 import {
   chatUploadsAtRest,
   claimChatUploads,
@@ -1426,6 +1427,8 @@ export class IssueCrudModule {
           const closedBy = opts?.caller ?? committed.ownerUserId
           if (!wasClosed && this.store.isClosed(committed) && closedBy)
             await this.onIssueClosed?.({ writer, issueId: committed.id, closedBy })
+          if (wasClosed !== this.store.isClosed(committed))
+            await askSandboxEnd(this.store.deps.store, committed.machineId)
           if (wasClosed && !this.store.isClosed(committed))
             await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {

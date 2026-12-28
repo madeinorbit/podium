@@ -7,7 +7,7 @@ import {
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
 import type { Sandbox } from '@podium/client-graph/sandbox-view'
-import { type MachineFacts, machineOptionLabel } from '@podium/model'
+import { type MachineFacts, machineOptionLabel, sandboxNotices } from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { type Ref, useImperativeHandle, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
@@ -234,6 +234,11 @@ export const SandboxChip = observer(function SandboxChip({
                 <Text style={styles.detail}>
                   {label} · {sizeLabel[cloud.size]}
                 </Text>
+                {sandboxNotices(cloud, Date.now()).map((notice) => (
+                  <Text key={notice} style={styles.detail}>
+                    {notice}
+                  </Text>
+                ))}
                 <Link label={choice.label} disabled={busy || choice.disabled} onPress={act} />
                 {box.shared && (
                   <>

@@ -196,7 +196,7 @@ export async function placeBranch(
 }
 
 /** Run git with `stdin` from a file (or text) and `stdout` to a file (or kept); its result. */
-function gitPiped(
+export function gitPiped(
   repoPath: string,
   argv: readonly string[],
   io: { readonly stdin: string | { readonly path: string }; readonly stdoutPath?: string },

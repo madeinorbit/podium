@@ -39,6 +39,8 @@ export type SessionTransition =
       readonly machine?: string
       readonly waiting?: true
     }
+  /** Its sandbox was deleted: a new one is made with the saved work (POD-9333). */
+  | { readonly kind: 'restoring-sandbox' }
   /** A cloud sandbox gets the owner's login before the agent starts (POD-9336). */
   | { readonly kind: 'signing-in' }
   /** Nobody is signed in to the agent in its sandbox (POD-9336): the owner's sign-in on the
@@ -106,6 +108,7 @@ export function sessionTransition(
       ? { kind: 'needs-sign-in', harness: agentLabel(session.agentKind) }
       : { kind: 'needs-sign-in' }
   }
+  if (session?.startWait === 'sandbox') return { kind: 'restoring-sandbox' }
   if (session?.startWait === 'signing-in' && machineOnline !== false) return { kind: 'signing-in' }
   if (
     session?.status === 'starting' &&
@@ -169,6 +172,8 @@ export function sessionTransitionLabel(t: SessionTransition): string {
             : `Sending the branch to ${target}`
       return `${text}…${t.waiting ? ` waiting for ${target}.` : ''} Stop or delete the session to cancel.`
     }
+    case 'restoring-sandbox':
+      return 'Bringing back its sandbox and the saved work…'
     case 'signing-in':
       return 'Signing in…'
     case 'needs-sign-in':
