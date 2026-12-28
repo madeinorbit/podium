@@ -807,61 +807,61 @@ describe('a reply that waits is checked again (POD-6337, POD-6339)', () => {
       expect(await statuses(h, ids)).toEqual(ids.map(() => 'failed'))
     }
 
-    it('an agent without a conversation to resume: they fail at once, and it cannot be woken', async () => {
-      const h = await setup()
-      const { sid, ids } = await held(h)
-      await archive(h)
-      expect(await statuses(h, ids)).toEqual(['failed', 'failed'])
-      expect(await queued(h, sid)).toEqual([])
-      await h.recheck()
-      // The park ends the process, and the queue it held them in.
-      await handed(h, sid, 'session.park')
-      expect(await bringBack(h, sid)).toMatchObject({ ok: false, reason: 'no resume ref' })
-      expect(sent(h, sid, 'session.run')).toHaveLength(1)
-      await neverAgain(h, sid, ids)
-      expect(retractCommandsSent(h.o.daemon, sid)).toEqual([])
-    })
-
-    for (const when of ['after', 'before'] as const) {
-      it(`an agent that can be woken, woken ${when} its machine stopped it: the machine gives them up first`, async () => {
+    for (const [conversation, when] of [
+      ['known', 'after'],
+      ['known', 'before'],
+      ['not known yet', 'after'],
+      ['not known yet', 'before'],
+    ] as const) {
+      it(`conversation ${conversation}, woken ${when} its machine stopped it: the machine gives them up first`, async () => {
         const h = await setup()
         const { sid, ids } = await held(h)
-        await h.o.reg.gateway.routeDaemonFrame(h.o.machineId, {
-          type: 'sessionResumeRef',
-          sessionId: sid,
-          resume: { kind: 'claude-session', value: `native-${sid}` },
-        })
-        await vi.waitFor(async () =>
-          expect((await h.o.store.sessions.getSession(sid))?.resumeValue).toBe(`native-${sid}`),
-        )
+        if (conversation === 'known') {
+          await h.o.reg.gateway.routeDaemonFrame(h.o.machineId, {
+            type: 'sessionResumeRef',
+            sessionId: sid,
+            resume: { kind: 'claude-session', value: `native-${sid}` },
+          })
+          await vi.waitFor(async () =>
+            expect((await h.o.store.sessions.getSession(sid))?.resumeValue).toBe(`native-${sid}`),
+          )
+        }
         await archive(h)
-        expect((await h.o.store.sessions.getSession(sid))?.status).toBe('hibernated')
-        // From the archive's own transaction: marked, so no hand-over takes them again.
+        // The archive's own transaction: no hand-over takes them again. They end now, or, for an
+        // agent with a conversation, once the machine said whether typing began.
         const rows = await queued(h, sid)
-        expect(rows.map((row) => row.id).sort()).toEqual([...ids].sort())
-        expect(rows.every((row) => row.failureReportedAt !== null)).toBe(true)
+        if (conversation === 'known') {
+          expect(rows.map((row) => row.id).sort()).toEqual([...ids].sort())
+          expect(rows.every((row) => row.failureReportedAt !== null)).toBe(true)
+        } else {
+          expect(rows).toEqual([])
+          expect(await statuses(h, ids)).toEqual(['failed', 'failed'])
+        }
         await h.recheck()
 
         const park = await handed(h, sid, 'session.park')
+        if (when === 'before') {
+          // The wake takes the park back: the process lives on, with the queue that holds them.
+          expect(await bringBack(h, sid)).toMatchObject({ ok: true })
+          await vi.waitFor(() =>
+            expect(h.o.daemon).toContainEqual({ type: 'machineCommandCancel', id: park.id }),
+          )
+          await end(h, park, { state: 'cancelled' })
+        } else await end(h, park, { state: 'succeeded', result: { wasRunning: true } })
+        // The release stands. A machine takes a waiting row out of a live queue before it answers
+        // (`apps/daemon/src/runtime/deliver-command.test.ts`): it holds none, and typed none.
         const release = await handed(h, sid, 'session.custody')
         expect(release.body).toMatchObject({ release: true })
         expect([...((release.body as { rowIds?: string[] }).rowIds ?? [])].sort()).toEqual(
           [...ids].sort(),
         )
-        if (when === 'before') {
-          // The wake takes the park back, never the release: the process and its queue live on.
-          expect(await bringBack(h, sid)).toMatchObject({ ok: true })
-          await end(h, park, { state: 'cancelled' })
-        } else await end(h, park, { state: 'succeeded', result: { wasRunning: true } })
-        // A machine takes a waiting row out of a live queue before it answers
-        // (`apps/daemon/src/runtime/deliver-command.test.ts`): it holds none, and typed none.
         await end(h, release, { state: 'succeeded', result: { held: [], started: [] } })
         await vi.waitFor(async () => expect(await statuses(h, ids)).toEqual(['failed', 'failed']))
         for (const retract of retractCommandsSent(h.o.daemon, sid))
           await endRetract(h.o.reg, h.o.machineId, retract, { failed: 'not_running' })
         if (when === 'after') expect(await bringBack(h, sid)).toMatchObject({ ok: true })
 
-        // The run comes after the release in the session's order, so no new process has them.
+        // The run comes after the release in the session's order, so no process has them.
         await vi.waitFor(() => expect(sent(h, sid, 'session.run')).toHaveLength(2))
         expect(sent(h, sid, 'session.run')[1]?.seq).toBeGreaterThan(release.seq)
         await h.o.reg.gateway.routeDaemonFrame(h.o.machineId, {
