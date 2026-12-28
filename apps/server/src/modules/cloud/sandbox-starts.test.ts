@@ -1,0 +1,315 @@
+/**
+ * A TASK STARTED IN THE CLOUD, ON ROWS (POD-9344; docs/design/cloud-sandboxes.md 3.1 to 3.3 and 4),
+ * through a registry's real entry points with a control plane that is only told: which sandbox a
+ * start uses, what a failed sandbox leaves, and the two ways on from there. The whole path with a
+ * real daemon is `tests/e2e/cloud-sandbox.e2e.test.ts`.
+ */
+import { CLOUD_MACHINE_CONTRACTS } from '@podium/commands'
+import {
+  asMachineId,
+  asUserId,
+  type CloudPlace,
+  type IssueId,
+  type MachineId,
+  mintDeviceId,
+  type SessionId,
+  type UserId,
+} from '@podium/model'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { userCommandPrincipal } from '../../command-principal'
+import { SessionRegistry } from '../../live/relay'
+import type { WorkspaceLimits } from '../../plugins'
+import { memberFacts } from '../../store/fixtures/test-support'
+import { openWorkspaceStores } from '../../test-support/workspace-stores'
+import { NO_ORIGIN_TEXT } from '../repos/ensure-on-machine'
+import { envelope } from '../sync-write/outbox-test-support'
+import { observeCloudMachine } from './observe'
+import { SANDBOX_CHOICE_NOT_YET, SANDBOX_OF_ANOTHER_MEMBER, sandboxLacksAgent } from './placement'
+
+const AT = '2026-12-28T10:00:00.000Z'
+const ORIGIN = 'https://git.example.com/team/shared.git'
+const REPO = '/home/person/shared'
+const NO_ROOM = 'There is no room for another sandbox now.'
+
+const open: { close(): Promise<void> }[] = []
+afterEach(async () => {
+  for (const each of open.splice(0)) await each.close()
+})
+
+async function world(options: { limits?: WorkspaceLimits | null; origin?: string } = {}) {
+  const [store] = await openWorkspaceStores(['ws_sandbox_starts'], { path: ':memory:' })
+  const member = async (id: string, role: 'admin' | 'member'): Promise<UserId> => {
+    const user = asUserId(id)
+    await memberFacts(store).create({
+      id: user,
+      displayName: id,
+      email: null,
+      role,
+      createdAt: AT,
+      disabledAt: null,
+    })
+    return user
+  }
+  const alice =
+    (await store.users.earliestAdmin())?.id ?? (await member('usr_alice_sandbox', 'admin'))
+  const bob = await member('usr_bob_sandbox', 'member')
+  const laptop = asMachineId('laptop')
+  await store.machines.enrollMachine({
+    id: laptop,
+    name: 'Laptop',
+    hostname: 'laptop',
+    tokenHash: 'x',
+    ownerUserId: asUserId(alice),
+    podiumManaged: true,
+    assignment: { server: false, agentExecution: true },
+    assignmentEvidence: { version: 1, source: 'test', requestId: 'laptop' },
+  })
+  await store.repos.addRepo(REPO, laptop, options.origin ?? ORIGIN)
+  const registry = await SessionRegistry.create(store, undefined, {
+    instanceId: 'default',
+    cloud: { configured: true },
+    ...(options.limits === undefined
+      ? {}
+      : { workspaceLimits: async () => options.limits ?? null }),
+  })
+  open.push({ close: async () => await store.close() })
+  const submit = async (user: UserId, command: string, input: unknown, version = 1) =>
+    (
+      await registry.services.syncWrite.submitDetailed(
+        envelope(command, input, `mut_${crypto.randomUUID()}`, { version }),
+        userCommandPrincipal(store.workspaceId, user, user === alice ? 'admin' : 'member'),
+        'trpc',
+      )
+    ).reply
+  const file = async (place?: CloudPlace, fields: Record<string, unknown> = {}) => {
+    const issue = await registry.issues.crud.create(registry.issues.reports.store.serverWriter, {
+      repoPath: REPO,
+      title: 'Fix the login page',
+      description: 'Make it work.',
+      startNow: false,
+      defaultAgent: 'claude-code',
+      ownerUserId: asUserId(alice),
+      ...(place ? { cloudPlace: place } : {}),
+      ...fields,
+    })
+    return issue.id as IssueId
+  }
+  const start = async (issueId: IssueId, user: UserId = asUserId(alice)) => {
+    const sessionId = crypto.randomUUID() as SessionId
+    await registry.issues.gitWorkflow.start(issueId, undefined, { sessionId, ownerUserId: user })
+    await waiting(sessionId)
+    return sessionId
+  }
+  /** The start's launch record became the session's row, which waits. */
+  const waiting = async (sessionId: SessionId) =>
+    await vi.waitFor(
+      async () => {
+        const row = await store.sessions.getSession(sessionId)
+        expect(row?.startWaitsOn).toBeTruthy()
+        return row
+      },
+      { timeout: 10_000 },
+    )
+  const sandboxOf = async (issueId: IssueId) =>
+    asMachineId((await store.issues.getIssue(issueId))?.machineId ?? '')
+  const fail = async (machineId: MachineId) =>
+    await store.transact(async () => {
+      const row = await store.cloudMachines.get(machineId)
+      if (!row) throw new Error('no sandbox')
+      await observeCloudMachine(store, row, {
+        powerObserved: 'failed',
+        observedAt: AT,
+        failureCode: 'no-capacity',
+        failureReason: NO_ROOM,
+      })
+    })
+  return {
+    store,
+    registry,
+    alice: asUserId(alice),
+    bob,
+    laptop,
+    submit,
+    file,
+    start,
+    waiting,
+    sandboxOf,
+    fail,
+  }
+}
+
+describe('a start in the cloud', () => {
+  it('makes one sandbox for the task, and the next agent on it waits for the same worktree', async () => {
+    const w = await world()
+    const issueId = await w.file({ size: 'large', provider: 'boat' })
+    const first = await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+
+    expect(await w.store.cloudMachines.get(machineId)).toMatchObject({
+      purpose: 'sandbox',
+      madeForIssueId: issueId,
+      size: 'large',
+      provider: 'boat',
+      powerObserved: 'provisioning',
+    })
+    const [clone] = await w.store.machineCommands.openOfKind(machineId, 'repo.clone')
+    expect((await w.store.sessions.getSession(first))?.startWaitsOn).toBe(clone?.id)
+    // Nothing for it may expire while the sandbox is being made.
+    expect((await w.store.machineCommands.get(clone?.id ?? ''))?.startBy ?? null).toBeNull()
+
+    const second = crypto.randomUUID() as SessionId
+    await w.registry.issues.gitWorkflow.addSession(issueId, 'codex', { sessionId: second })
+    const row = await w.waiting(second)
+    expect(row).toMatchObject({
+      machineId,
+      startWaitsOn: `session-run:${first}:first-start`,
+    })
+    expect(await w.store.cloudMachines.all()).toHaveLength(1)
+  })
+
+  it('stores the wish of a task that has not started, and a machine chosen later replaces it', async () => {
+    const w = await world()
+    const issueId = await w.file()
+    const update = async (patch: Record<string, unknown>) =>
+      expect(await w.submit(w.alice, 'issues.update', { id: issueId, patch })).toMatchObject({
+        outcome: 'applied',
+      })
+    await update({ machineId: 'cloud', cloud: { size: 'small' } })
+    expect(await w.store.issues.getIssue(issueId)).toMatchObject({
+      machineId: null,
+      cloudPlace: { size: 'small' },
+    })
+    expect(await w.store.cloudMachines.all()).toEqual([])
+    await update({ machineId: w.laptop })
+    expect(await w.store.issues.getIssue(issueId)).toMatchObject({
+      machineId: w.laptop,
+      cloudPlace: null,
+    })
+  })
+
+  it('refuses, writing nothing, what no sandbox can do', async () => {
+    const w = await world()
+    const refusal = async (issueId: IssueId, user = w.alice) => {
+      const error = await w.registry.issues.gitWorkflow
+        .start(issueId, undefined, { ownerUserId: user })
+        .catch((caught: unknown) => caught)
+      return error instanceof Error ? error.message : 'started'
+    }
+    expect(await refusal(await w.file({ sandbox: 'own' }))).toBe(SANDBOX_CHOICE_NOT_YET.own)
+    expect(await refusal(await w.file({ sandbox: 'parent' }))).toBe(SANDBOX_CHOICE_NOT_YET.parent)
+    expect(await refusal(await w.file({}, { defaultAgent: 'hermes' }))).toBe(
+      sandboxLacksAgent('hermes'),
+    )
+    expect(await w.store.cloudMachines.all()).toEqual([])
+
+    // A named sandbox takes another task of the same member, never another member's.
+    const issueId = await w.file({})
+    await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+    expect(await refusal(await w.file({ sandbox: machineId }, { ownerUserId: w.bob }), w.bob)).toBe(
+      SANDBOX_OF_ANOTHER_MEMBER,
+    )
+    const joined = await w.file({ sandbox: machineId })
+    await w.start(joined)
+    expect(await w.sandboxOf(joined)).toBe(machineId)
+    expect(await w.store.cloudMachines.all()).toHaveLength(1)
+  })
+
+  it('refuses a repository without an origin in the words a machine gets', async () => {
+    const w = await world({ origin: '' })
+    const issueId = await w.file({})
+    await expect(
+      w.registry.issues.gitWorkflow.start(issueId, undefined, { ownerUserId: w.alice }),
+    ).rejects.toThrow(NO_ORIGIN_TEXT)
+    expect(await w.store.issues.getIssue(issueId)).toMatchObject({ machineId: null, branch: null })
+  })
+
+  it('is there for a server no plan limits, and not for a plan that does not name it', async () => {
+    const free = await world()
+    expect(await free.registry.services.cloudMachines.capabilities()).toMatchObject({
+      enabled: true,
+      sizes: ['small', 'medium', 'large'],
+    })
+    const limited = await world({ limits: { machines: 3 } })
+    expect((await limited.registry.services.cloudMachines.capabilities()).enabled).toBe(false)
+  })
+})
+
+describe('a sandbox that could not be made', () => {
+  it('fails the starts in it with its own sentence, and a retry starts the same sessions again', async () => {
+    const w = await world()
+    const issueId = await w.file({})
+    const first = await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+    const second = crypto.randomUUID() as SessionId
+    await w.registry.issues.gitWorkflow.addSession(issueId, 'codex', { sessionId: second })
+    await w.waiting(second)
+
+    await w.fail(machineId)
+    for (const id of [first, second]) {
+      expect(await w.store.sessions.getSession(id)).toMatchObject({
+        status: 'exited',
+        spawnFailure: `Couldn't start: ${NO_ROOM}`,
+      })
+    }
+    // The task is as before its start, and nothing waits for a machine that will never come.
+    expect(await w.store.issues.getIssue(issueId)).toMatchObject({
+      machineId: null,
+      worktreePath: null,
+      branch: null,
+      cloudPlace: {},
+    })
+    expect(await w.store.machineCommands.openOfKind(machineId, 'repo.clone')).toEqual([])
+
+    const retry = async () =>
+      await w.submit(w.alice, 'cloud.retry', { machineId }, CLOUD_MACHINE_CONTRACTS.retry.version)
+    expect(await retry()).toMatchObject({ outcome: 'applied', result: { generation: 2 } })
+    expect(await w.store.cloudMachines.get(machineId)).toMatchObject({
+      powerObserved: 'provisioning',
+      failureReason: null,
+    })
+    const [clone] = await w.store.machineCommands.openOfKind(machineId, 'repo.clone')
+    expect(await w.store.sessions.getSession(first)).toMatchObject({
+      status: 'starting',
+      machineId,
+      startWaitsOn: clone?.id,
+    })
+    expect(await w.store.sessions.getSession(second)).toMatchObject({
+      status: 'starting',
+      startWaitsOn: `session-run:${first}:first-start`,
+    })
+    expect(await w.store.issues.getIssue(issueId)).toMatchObject({
+      machineId,
+      stage: 'in_progress',
+    })
+    // It has not failed now: a second retry has nothing to do.
+    expect((await retry()).outcome).not.toBe('applied')
+  })
+
+  it('lets the start run on a machine instead, as the same session', async () => {
+    const w = await world()
+    const issueId = await w.file({})
+    const sessionId = await w.start(issueId)
+    const machineId = await w.sandboxOf(issueId)
+    await w.fail(machineId)
+
+    const { openMove } = await import('../sessions/handoff/move-open')
+    expect(
+      await openMove(w.store, {
+        sessionId,
+        targetMachineId: w.laptop,
+        effectId: mintDeviceId('eff_'),
+        asker: { requestedBy: `user:${w.alice}`, accountableMember: w.alice },
+      }),
+    ).toEqual({ kind: 'started-there' })
+
+    const row = await w.store.sessions.getSession(sessionId)
+    const issue = await w.store.issues.getIssue(issueId)
+    expect(row).toMatchObject({ status: 'starting', machineId: w.laptop })
+    expect(row?.startWaitsOn ?? null).toBeNull()
+    expect(issue).toMatchObject({ machineId: w.laptop, repoPath: REPO })
+    expect(row?.cwd).toBe(issue?.worktreePath)
+    const [run] = await w.store.machineCommands.openOfKind(w.laptop, 'session.run')
+    expect(run?.id).toBe(`session-run:${sessionId}:first-start`)
+  })
+})

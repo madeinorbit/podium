@@ -1,0 +1,402 @@
+/**
+ * "RUN THIS TASK IN THE CLOUD", ONCE, ALL THE WAY (POD-9344; docs/design/cloud-sandboxes.md 3.3 and
+ * 3.5): a real server with its background worker, a fake control plane over HTTP, and in place of
+ * a virtual machine an empty home directory in which the real CLI enrolls and a real daemon runs.
+ *
+ * The person's own machine is offline the whole time. The task, its sandbox and its session exist
+ * at once and wait; the sandbox enrolls through the control plane's exec; its daemon connects,
+ * clones the repository from its origin, makes the task's worktree, and the agent gets its prompt.
+ * A second agent on the task runs in the same sandbox and the same worktree.
+ */
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { createServer, type IncomingMessage } from 'node:http'
+import { join } from 'node:path'
+import {
+  asMachineId,
+  CLOUD_PLACE,
+  type IssueId,
+  type MachineId,
+  mintDeviceId,
+  preferredMachineChoices,
+  type SessionId,
+  sandboxStartProgress,
+} from '@podium/model'
+import { wireSchemaDigest } from '@podium/protocol'
+import { type loadConfig, saveConfig } from '@podium/runtime/config'
+import {
+  createMachineSupervisorConnection,
+  loadSupervisorState,
+} from '@podium/runtime/machine-supervisor'
+import { afterAll, expect, it } from 'vitest'
+import { userCommandPrincipal } from '../../apps/server/src/command-principal'
+import { startServer } from '../../apps/server/src/test-support/enrolled-server'
+import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
+import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
+import { freePort, waitFor } from './delivery/world'
+import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
+
+const ISOLATION_PORT = 9944
+process.env.PODIUM_DEVELOPMENT = '1'
+const harness = applyHarnessEnv(ISOLATION_PORT)
+afterAll(() => reapHarnessSessions(ISOLATION_PORT))
+
+const ROOT = join(import.meta.dirname, '..', '..')
+const ORIGIN = 'https://git.example.com/team/shared.git'
+const CALLBACK_TOKEN = 'callback-token'
+
+const git = (cwd: string, ...args: string[]): string =>
+  execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim()
+
+const bodyOf = async (request: IncomingMessage): Promise<Record<string, unknown>> => {
+  const chunks: Buffer[] = []
+  for await (const chunk of request) chunks.push(chunk as Buffer)
+  return chunks.length === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString('utf8'))
+}
+
+/** The control plane's surface Podium uses, with one runtime. */
+async function fakeControlPlane() {
+  const creates: Record<string, unknown>[] = []
+  const at = new Date().toISOString()
+  const operation = { id: 'op-1', runtimeId: 'rt-1', kind: 'create', error: null, createdAt: at }
+  const state = { value: 'provisioning' }
+  const runtime = () => ({
+    id: 'rt-1',
+    tenantId: creates[0]?.tenantId,
+    ownerId: creates[0]?.ownerId,
+    podiumMachineId: creates[0]?.podiumMachineId,
+    size: creates[0]?.size,
+    provider: 'cloudkin',
+    imageVersion: '1',
+    state: state.value,
+    failure: null,
+    operation: { ...operation, status: 'running', finishedAt: null },
+    createdAt: at,
+  })
+  const server = createServer(async (request, response) => {
+    const body = await bodyOf(request)
+    const answer = (status: number, value: unknown) => {
+      response.writeHead(status, { 'content-type': 'application/json' })
+      response.end(JSON.stringify(value))
+    }
+    if (request.headers.authorization !== 'Bearer internal-token')
+      return answer(401, { error: 'unauthorized' })
+    if (request.method === 'POST' && request.url === '/v1/cloud-machines') {
+      creates.push(body)
+      return answer(202, { runtime: runtime(), operation: runtime().operation })
+    }
+    if (request.method === 'GET' && request.url?.startsWith('/v1/runtimes?'))
+      return answer(200, { runtimes: creates.length > 0 ? [runtime()] : [] })
+    return answer(404, { error: 'not_found' })
+  })
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('no address')
+  return {
+    url: `http://127.0.0.1:${address.port}`,
+    creates,
+    awake: () => {
+      state.value = 'awake'
+    },
+    close: () => server.close(),
+  }
+}
+
+it('starts a task in a sandbox: rows, enrollment, clone, worktree, agent', async () => {
+  const cloud = await fakeControlPlane()
+  const port = await freePort()
+  const serverHttp = `http://127.0.0.1:${port}`
+  Object.assign(process.env, {
+    PODIUM_CLOUD_PROVIDER: 'hosted',
+    PODIUM_CLOUD_API_URL: cloud.url,
+    PODIUM_CLOUD_INTERNAL_TOKEN: 'internal-token',
+    PODIUM_CLOUD_CALLBACK_TOKEN: CALLBACK_TOKEN,
+    PODIUM_PUBLIC_URL: serverHttp,
+  })
+  saveConfig({ mode: 'all-in-one' })
+  const server = await startServer({ port, syncChild: 'off', backgroundWorker: 'inline' })
+  const { sessionStore: store, live, services } = server.registry
+  const processes: DaemonProcessHandle[] = []
+  let supervisor: ReturnType<typeof createMachineSupervisorConnection> | undefined
+  const runRoot = mkdtempSync(join(harness.base, 'cloud-'))
+  const box = join(runRoot, 'box')
+  const state = join(box, 'state')
+  const records = (sessionId: string): Array<{ t: string; prompt?: string; cwd?: string }> => {
+    const path = join(box, 'records', `${sessionId}.jsonl`)
+    return existsSync(path)
+      ? readFileSync(path, 'utf8')
+          .trim()
+          .split('\n')
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+      : []
+  }
+
+  try {
+    // The origin, and the person's checkout of it on a machine that is not connected.
+    const bare = join(runRoot, 'shared.git')
+    const seed = join(runRoot, 'seed')
+    mkdirSync(seed)
+    git(seed, 'init', '-q', '-b', 'main')
+    git(seed, 'config', 'user.name', 'Test')
+    git(seed, 'config', 'user.email', 'person@example.com')
+    writeFileSync(join(seed, 'README.md'), 'shared\n')
+    git(seed, 'add', '.')
+    git(seed, 'commit', '-q', '-m', 'base')
+    execFileSync('git', ['clone', '-q', '--bare', seed, bare])
+    const laptop = store.hostMachine?.id as MachineId
+    const admin = (await store.users.activeAdminIds()).values().next().value
+    if (admin === undefined) throw new Error('no admin')
+    await store.machines.setMachineOwner(laptop, admin)
+    await store.repos.addRepo('/home/person/shared', laptop, ORIGIN)
+
+    // ---- the person asks for it, as the new-task dialog does ----
+    const issueId = mintDeviceId('iss_') as IssueId
+    const sessionId = crypto.randomUUID() as SessionId
+    const reply = await services.syncWrite.submit(
+      {
+        mutationId: `mut_${crypto.randomUUID()}` as never,
+        command: 'effects.create',
+        version: 1,
+        input: {
+          id: mintDeviceId('eff_'),
+          kind: 'issue.start',
+          target: { kind: 'issue', id: issueId },
+          input: {
+            repoPath: '/home/person/shared',
+            title: 'Fix the login page',
+            description: 'Make the login page work.',
+            defaultAgent: 'claude-code',
+            machineId: CLOUD_PLACE,
+            cloud: { size: 'small' },
+            sessionId,
+          },
+        },
+      },
+      userCommandPrincipal(store.workspaceId, admin, 'admin'),
+      'trpc',
+    )
+    expect(reply.outcome, JSON.stringify(reply)).toBe('applied')
+
+    // ---- everything exists and waits, before any sandbox does ----
+    await waitFor(
+      async () => (await store.sessions.getSession(sessionId))?.startWaitsOn != null,
+      20_000,
+      'the session waits for its code',
+      () => server.registry.toString(),
+    )
+    const issue = await store.issues.getIssue(issueId)
+    const machineId = asMachineId(issue?.machineId ?? '')
+    const row = await store.cloudMachines.get(machineId)
+    expect(row).toMatchObject({
+      purpose: 'sandbox',
+      madeForIssueId: issueId,
+      size: 'small',
+      powerDesired: 'awake',
+      powerObserved: 'provisioning',
+    })
+    expect(await store.machines.awaitsEnrollment(machineId)).toBe(true)
+    expect(await store.machines.custodian(machineId)).toBe(admin)
+    expect(await store.sessions.getSession(sessionId)).toMatchObject({
+      status: 'starting',
+      machineId,
+      issueId,
+    })
+    const progress = async (online: boolean) => {
+      const cloudRow = await store.cloudMachines.get(machineId)
+      const session = await store.sessions.getSession(sessionId)
+      if (!cloudRow || !session) throw new Error('rows are gone')
+      return sandboxStartProgress({
+        cloud: cloudRow,
+        online,
+        codeOpen: Boolean(session.startWaitsOn),
+        loginOpen: false,
+        runOpen: session.status === 'starting',
+        ...(session.spawnFailure ? { startFailure: session.spawnFailure } : {}),
+      })
+    }
+    expect((await progress(false)).step).toBe('sandbox')
+    // Never offered as a machine, nor picked as one.
+    expect(
+      preferredMachineChoices(await live.machines.listMachines()).map((machine) => machine.id),
+    ).not.toContain(machineId)
+
+    // ---- the control plane makes the sandbox and enrolls it through exec ----
+    await waitFor(() => cloud.creates.length === 1, 30_000, 'the create job called the cloud')
+    expect(cloud.creates[0]).toMatchObject({
+      tenantId: store.workspaceId,
+      ownerId: admin,
+      podiumMachineId: machineId,
+      size: 'small',
+      purpose: 'sandbox',
+    })
+    await waitFor(
+      async () => (await store.cloudMachines.get(machineId))?.runtimeRef === 'rt-1',
+      10_000,
+      'the runtime is stored',
+    )
+    for (const folder of ['records', 'bin']) mkdirSync(join(box, folder), { recursive: true })
+    writeFileSync(join(box, 'fake-claude.cjs'), FAKE_CLAUDE_SOURCE)
+    writeFileSync(
+      join(box, 'bin', 'claude'),
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(join(box, 'fake-claude.cjs'))} "$@"\n`,
+      { mode: 0o755 },
+    )
+    // The origin's address leads to the local bare repository.
+    writeFileSync(
+      join(box, '.gitconfig'),
+      `[url "${bare}"]\n\tinsteadOf = ${ORIGIN}\n[user]\n\tname = Test\n\temail = person@example.com\n`,
+    )
+    const boxEnv = {
+      ...harness.env,
+      HOME: box,
+      PATH: `${join(box, 'bin')}:${harness.env.PATH ?? ''}`,
+      PODIUM_DEVELOPMENT: '1',
+      PODIUM_STATE_DIR: state,
+      PODIUM_NO_SCOPE: '1',
+    }
+    const podium = (args: string[], input?: string): string =>
+      execFileSync(
+        process.execPath,
+        ['--conditions=@podium/source', join(ROOT, 'apps/cli/src/cli.ts'), ...args],
+        { cwd: box, env: boxEnv, encoding: 'utf8', ...(input === undefined ? {} : { input }) },
+      )
+    const key = podium(['machine-key']).trim()
+    expect(key).toMatch(/^ed25519:[A-Za-z0-9_-]{43}$/)
+    const enrolled = await fetch(`${serverHttp}/internal/cloud-machines/enroll`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
+      body: JSON.stringify({
+        workspaceId: store.workspaceId,
+        runtimeRef: 'rt-1',
+        machinePublicKey: key,
+      }),
+    })
+    expect(enrolled.status).toBe(200)
+    podium(['join-config', '-'], ((await enrolled.json()) as { join: string }).join)
+
+    const config = JSON.parse(readFileSync(join(state, 'config.json'), 'utf8')) as ReturnType<
+      typeof loadConfig
+    >
+    const supervisorState = loadSupervisorState(state)
+    expect(supervisorState.machineId).toBe(machineId)
+    let up = false
+    supervisor = createMachineSupervisorConnection({
+      liveDirectory: true,
+      serverUrl: config.serverUrl as string,
+      stateDir: state,
+      state: supervisorState,
+      pairCode: config.pairCode as string,
+      name: 'sandbox',
+      build: {
+        appVersion: 'fixture',
+        wireSchemaDigest: wireSchemaDigest(),
+        supervisorGeneration: 1,
+      },
+      deliveryCaps: [],
+      report: () => ({
+        server: { policy: 'disabled', state: 'stopped', observedAt: new Date().toISOString() },
+        agentExecution: {
+          policy: 'enabled',
+          state: up ? 'available' : 'starting',
+          observedAt: new Date().toISOString(),
+        },
+      }),
+      onGrant: () => {},
+    })
+    supervisor.start()
+    expect(await supervisor.waitUntilConnected(15_000)).toBe(true)
+    expect(await store.machines.awaitsEnrollment(machineId)).toBe(false)
+    const hookPort = await freePort()
+    processes.push(
+      await startDaemonProcess({
+        dir: join(box, 'process'),
+        inheritEnv: false,
+        env: {
+          ...boxEnv,
+          ABDUCO_SOCKET_DIR: join(box, 'sockets'),
+          PODIUM_HOST_SOCKET_DIR: join(runRoot, 's'),
+          PODIUM_TEST_DELIVERY_DIR: join(box, 'records'),
+          PODIUM_TEST_DELIVERY_HOOK_PORT: String(hookPort),
+          PODIUM_TEST_DELIVERY_HOME: box,
+        },
+        options: {
+          serverUrl: config.serverUrl as string,
+          machineId,
+          identityDir: state,
+          backend: 'host',
+          discovery: {
+            background: false,
+            homeDir: box,
+            cachePath: join(state, 'discovery.db'),
+          },
+          metrics: { background: false },
+          harnessUpdates: false,
+          hooks: { port: hookPort, settingsDir: join(box, 'hooks') },
+          agentRelay: { port: 0 },
+        },
+        readyTimeoutMs: 60_000,
+      }),
+    )
+    up = true
+    supervisor.report()
+    cloud.awake()
+    const ended = await fetch(`${serverHttp}/internal/cloud-machines/operation-ended`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
+      body: JSON.stringify({
+        workspaceId: store.workspaceId,
+        runtimeRef: 'rt-1',
+        operationId: 'op-1',
+        kind: 'create',
+        status: 'succeeded',
+        state: 'awake',
+        failure: null,
+      }),
+    })
+    expect(ended.status).toBe(204)
+
+    // ---- the code, the worktree, the agent with its prompt ----
+    const output = () => processes[0]?.output(8000) ?? ''
+    await waitFor(
+      () => records(sessionId).some((entry) => entry.t === 'submit'),
+      90_000,
+      'the agent got its first prompt',
+      output,
+    )
+    const running = await store.sessions.getSession(sessionId)
+    const task = await store.issues.getIssue(issueId)
+    expect(running).toMatchObject({ status: 'live', machineId })
+    expect(running?.startWaitsOn ?? null).toBeNull()
+    expect(task).toMatchObject({ machineId, stage: 'in_progress', cloudPlace: { size: 'small' } })
+    expect(task?.worktreePendingSince ?? null).toBeNull()
+    const worktree = task?.worktreePath ?? ''
+    expect(worktree.startsWith(box)).toBe(true)
+    expect(running?.cwd).toBe(worktree)
+    expect(git(worktree, 'branch', '--show-current')).toBe(task?.branch)
+    expect(readFileSync(join(worktree, 'README.md'), 'utf8')).toBe('shared\n')
+    expect(git(worktree, 'remote', 'get-url', 'origin')).toContain('shared.git')
+    expect(records(sessionId).find((entry) => entry.t === 'submit')?.prompt).toContain(
+      'Make the login page work.',
+    )
+    expect((await progress(true)).step).toBeUndefined()
+    expect((await store.cloudMachines.get(machineId))?.provider).toBe('cloudkin')
+
+    // ---- a second agent on the task: the same sandbox, the same worktree ----
+    const second = crypto.randomUUID() as SessionId
+    await services.issues.gitWorkflow.addSession(issueId, 'claude-code', { sessionId: second })
+    await waitFor(
+      async () => (await store.sessions.getSession(second))?.status === 'live',
+      60_000,
+      'the second agent runs',
+      output,
+    )
+    expect(await store.sessions.getSession(second)).toMatchObject({ machineId, cwd: worktree })
+    expect((await store.cloudMachines.all()).map((each) => each.machineId)).toEqual([machineId])
+  } finally {
+    supervisor?.close()
+    for (const process of processes) await process.stop()
+    await server.close()
+    cloud.close()
+  }
+}, 240_000)
