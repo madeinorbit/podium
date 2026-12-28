@@ -28,6 +28,7 @@ import { testRunner } from '../../test-support/jobs'
 import { endCommandAsMachine } from '../../test-support/machine-command-end'
 import { openTestStore } from '../../test-support/open-test-store'
 import { firstStartRunId } from '../../test-support/session-run'
+import { failSandboxStarts } from '../cloud/sandbox-starts'
 import { createJobKinds } from '../jobs/kinds'
 import type { MachineQueryService } from '../machine-queries/service'
 import { LoginPropagationService } from '../machines/login-propagation'
@@ -339,6 +340,29 @@ describe('a start in a sandbox', () => {
       cwd: REPO,
     })
     expect(await runOf(r.store, id)).toMatchObject({ machineId: LAPTOP, state: 'waiting' })
+  })
+
+  it('a sandbox that fails while a start waits for its login ends that wait with its sentence', async () => {
+    const r = await rig()
+    const id = await r.start()
+    await failSandboxStarts(r.store, SANDBOX, 'No room for another sandbox.', Date.now())
+    const failed = await rowOf(r.store, id)
+    expect(failed).toMatchObject({
+      status: 'exited',
+      spawnFailure: "Couldn't start: No room for another sandbox.",
+    })
+    expect(failed.startWaitsOn ?? null).toBeNull()
+    // A copy that lands late finds nobody waiting; asked for again, the start waits for it again.
+    await r.put(LAPTOP, '.codex/auth.json', codexLogin(END))
+    expect(
+      await r.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id }),
+    ).toMatchObject({ ok: true })
+    expect(await rowOf(r.store, id)).toMatchObject({
+      status: 'starting',
+      startWaitsOn: loginWaitId('copy', SANDBOX, 'codex'),
+    })
+    await r.bring()
+    expect(await runOf(r.store, id)).toMatchObject({ state: 'waiting' })
   })
 
   it('a sandbox that is not connected keeps the start waiting until it connects', async () => {
