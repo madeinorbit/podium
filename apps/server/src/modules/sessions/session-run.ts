@@ -68,7 +68,6 @@ import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { chatIsLost } from '../cloud/continued-chat'
-import { reviveSandbox } from '../cloud/return'
 import { isReturnWait } from '../cloud/return-refs'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
@@ -290,10 +289,6 @@ export class SessionRun {
    * command is created in one transaction; an open run of the session is answered instead.
    */
   async request(input: RunRequest): Promise<RunAnswer> {
-    // A deleted sandbox comes back for whoever may use it (POD-9333): asked before anything reads
-    // the machine. Whether this caller may is judged below, as for any sleeping sandbox.
-    const asked = await this.ports.store.sessions.getSession(input.sessionId)
-    if (asked && !asked.archived) await reviveSandbox(this.ports.store, asked.machineId)
     // A parked session need not be in this process's memory: the lease restores it from its row.
     return await this.withSession(input.sessionId, 'session-run.request', async (session) => {
       if (!session) return { ok: false, reason: 'unknown session' }

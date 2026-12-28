@@ -338,7 +338,16 @@ const liveMachineCount = prepared((db, t) =>
   db
     .select({ count: sql<number>`count(*)`.mapWith(Number) })
     .from(t.machines)
-    .where(inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy)))
+    .where(
+      inWorkspace(
+        t.machines,
+        isNull(t.machines.revokedAt),
+        isNull(t.machines.supersededBy),
+        // A deleted sandbox is only the place its work comes back to (POD-9333).
+        // The names are spelled out, as in `cloudPurpose` below.
+        sql`NOT EXISTS (SELECT 1 FROM "cloud_machines" "gone" WHERE "gone"."workspace_id" = "machines"."workspace_id" AND "gone"."machine_id" = "machines"."id" AND "gone"."power_observed" = 'deleted')`,
+      ),
+    )
     .prepare(),
 )
 
@@ -1806,8 +1815,8 @@ export class MachinesRepository {
   }
 
   /**
-   * A deleted sandbox is wanted again (POD-9333): the same machine, held by `owner`, waiting for
-   * the daemon of a new sandbox. False when it is not revoked, or was replaced.
+   * A deleted sandbox work can come back to (POD-9333): the machine just revoked is `owner`'s
+   * again, with no key, waiting for the daemon of a new sandbox. False when it is not revoked.
    */
   async reviveSandboxMachine(id: MachineId, owner: UserId): Promise<boolean> {
     const [facts, machine] = [await helloFactsOf(this.db).get({ id }), await this.getMachine(id)]

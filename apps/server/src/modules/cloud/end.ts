@@ -81,11 +81,23 @@ export async function deleteSandbox(store: SessionStore, row: CloudMachineRow): 
     await scheduleCloudMachineJob(store, 'delete', row.machineId, generation)
 }
 
+/** Nobody can come back to a deleted sandbox: its saves go, and the machine with them. */
+async function forget(store: SessionStore, machineId: MachineId): Promise<void> {
+  await letGoOf(store, await store.sandboxSaves.ofMachine(machineId))
+  // Loaded when first needed: that module loads this one.
+  const { revokeDeleted } = await import('./observe')
+  await revokeDeleted(store, machineId)
+}
+
 /** A member left (docs/design/cloud-sandboxes.md 3.10): their sandboxes go with their saves, and
  *  nothing is saved first. In the removal's transaction. */
 export async function endSandboxesOf(store: SessionStore, member: UserId): Promise<void> {
   for (const row of await store.cloudMachines.all()) {
     if (row.createdByUserId !== member || row.purpose !== 'sandbox') continue
+    if (row.powerObserved === 'deleted') {
+      await forget(store, row.machineId)
+      continue
+    }
     await letGoOf(store, await store.sandboxSaves.ofMachine(row.machineId))
     if (row.powerDesired === 'deleted' && row.operationKind !== 'preparing-end') continue
     await store.cloudMachines.setEnd(row.machineId, { deleteUnsaved: true })
@@ -104,8 +116,7 @@ export async function judgeSandbox(
   const { empty, tasks, sessions } = await useOf(store, machineId)
   if (row.powerDesired === 'deleted') {
     // Its saves wait for whoever comes back. When nobody can, they go.
-    if (row.powerObserved === 'deleted' && empty)
-      await letGoOf(store, await store.sandboxSaves.ofMachine(machineId))
+    if (row.powerObserved === 'deleted' && empty) await forget(store, machineId)
     return
   }
   // A command on its way is a use, whatever the rows say a moment later. One that sleeps has none:

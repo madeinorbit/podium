@@ -281,6 +281,10 @@ export async function endCommandsOfDeletedMachine(
   await announceEnded(commandEndedContext(store), [...unsent, ...sent], kinds)
 }
 
+/** A deleted sandbox takes no command: only a use brings it back (`cloud/return.ts`, POD-9333). */
+const isGone = async (store: SessionStore, machineId: MachineId): Promise<boolean> =>
+  (await store.cloudMachines.get(machineId))?.powerObserved === 'deleted'
+
 /**
  * Create a command, in the caller's transaction (or in one of its own), so the command exists
  * exactly when the thing it serves was stored. The same id again returns the existing command
@@ -368,7 +372,11 @@ export async function createMachineCommand(
       )
     }
     const machine = await store.machines.commandTarget(input.machineId)
-    if (!machine || machine.revokedAt) {
+    if (
+      !machine ||
+      machine.revokedAt ||
+      (machine.cloud && (await isGone(store, input.machineId)))
+    ) {
       throw new MachineCommandRefusedError(
         'machine-unknown',
         `machine ${input.machineId} is not in this workspace`,

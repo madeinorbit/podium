@@ -37,7 +37,6 @@ import { driverFamilyForId } from '../../harness-manifest'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionRow, SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
-import { reviveSandbox } from '../cloud/return'
 import { resolveSessionAccess } from '../credentials/access'
 import { commandEndedContext } from '../machine-commands'
 import type { MessageWriter } from '../messages/writer'
@@ -165,8 +164,6 @@ export async function sendTurnOnRows(
   const parked = isParked(row.status)
   const archived = archivedSessionSendReason(row)
   if (archived) return { ok: false, reason: archived }
-  // Its sandbox was deleted: it comes back, asleep, before anything asks who may use it (POD-9333).
-  if (parked) await reviveSandbox(store, row.machineId)
   const issueId = row.issueId ?? undefined
   const attachments = await attachmentsBelonging(input, (_sessionId, uploadId) =>
     issueId ? parts.chatUploadOwner(issueId, uploadId) : undefined,

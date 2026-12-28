@@ -181,8 +181,10 @@ export async function observeCloudMachine(
     )
   }
   if (observation.powerObserved === 'deleted') {
-    await revokeDeleted(store, row.machineId)
-    if (changed) await sandboxGone(store, row.machineId, Date.parse(observation.observedAt))
+    if (changed) {
+      await revokeDeleted(store, row.machineId)
+      await sandboxGone(store, row.machineId, Date.parse(observation.observedAt))
+    }
   }
   return changed
 }
@@ -206,7 +208,7 @@ async function stoppedByItself(store: SessionStore, row: CloudMachineRow): Promi
 }
 
 /** Revoke a deleted cloud machine; a machine already revoked or gone is success. */
-async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
+export async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
   const outcome = await store.grants.machineRecordWrites.compare(
     async () =>
       await revokeMachineRows(store, machineId, {

@@ -326,7 +326,14 @@ async function world() {
         return { state: 'succeeded' }
     }
   }
-  const KINDS = ['cloud.prepareSleep', 'sandbox.restore', 'repo.clone', 'session.run'] as const
+  const KINDS = [
+    'cloud.prepareSleep',
+    'sandbox.restore',
+    'repo.clone',
+    'session.run',
+    'session.park',
+    'worktree.free',
+  ] as const
   /** The kinds of the commands that ran, in order. */
   const ran: string[] = []
   const step = async (only: readonly string[] = KINDS): Promise<boolean> => {
@@ -462,6 +469,40 @@ async function world() {
     await registry.issues.gitWorkflow.start(issueId, undefined, { sessionId, onBehalfOf: alice })
     await vi.waitFor(async () => expect(await store.sessions.getSession(sessionId)).toBeDefined())
     return sessionId
+  }
+  /** "Open terminal" in the task's sandbox, as a client app asks for it. */
+  const add = async (issueId: IssueId, cwd: string) => {
+    const sessionId = crypto.randomUUID() as SessionId
+    const id = mintDeviceId('eff_')
+    const { machineId } = await issue(issueId)
+    const { reply } = await registry.services.syncWrite.submitDetailed(
+      envelope(
+        'effects.create',
+        {
+          id,
+          kind: 'session.launch',
+          target: { kind: 'session', id: sessionId },
+          input: { cwd, agentKind: 'shell', issueId, machineId },
+        },
+        `mut_${crypto.randomUUID()}`,
+        { version: 1 },
+      ),
+      userCommandPrincipal(store.workspaceId, alice, 'admin'),
+      'trpc',
+    )
+    expect(reply).toMatchObject({ outcome: 'applied' })
+    return await vi.waitFor(
+      async () => {
+        const [row, effect] = [
+          await store.sessions.getSession(sessionId),
+          await store.effects.get(id),
+        ]
+        expect(effect?.error ?? null).toBeNull()
+        if (!row) throw new Error('the terminal has no row yet')
+        return row
+      },
+      { timeout: 10_000 },
+    )
   }
   const sessions = async (write: (scope: WriteScope) => Promise<unknown>) =>
     await asSystemWrite(
@@ -766,9 +807,11 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
     })
   })
   expect((await w.box(machineId)).powerObserved).toBe('deleted')
-  // A new agent on the task brings it back as a message does.
-  await w.start(issueId)
+  // A new agent, or a terminal, on the task brings it back as a message does.
+  const terminal = await w.add(issueId, worktree)
+  expect(terminal.startWaitsOn).toContain('sandbox-return')
   await w.settle()
+  expect((await w.store.sessions.getSession(terminal.id))?.startWaitsOn ?? null).toBeNull()
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(saved)
   expect(readFileSync(join(w.daemonOf(machineId).stateDir, talk), 'utf8')).toContain('hello')
   expect(await continuedChat(w.store, sessionId)).toBeNull()

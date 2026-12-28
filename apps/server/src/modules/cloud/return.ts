@@ -4,9 +4,11 @@
  * files that were not committed and the conversations as they were.
  *
  * THE MACHINE IS THE SAME ONE to Podium. Its tasks, sessions, branches and saves name it, so
- * nothing is moved: {@link reviveSandbox} puts its row back as a sandbox that sleeps and has no
- * runtime, held by its member. That costs nothing and makes nothing. What wakes any sleeping
- * sandbox wakes this one, and the wake job, finding no runtime, asks for a new one.
+ * nothing is moved. While work could come back to it, a deleted sandbox stays its member's
+ * machine, without a key and without a runtime ({@link sandboxGone}): its chats can be read,
+ * renamed and written to, and it takes no command. The first use puts it back as a sandbox that
+ * sleeps ({@link reviveSandbox}) and wakes it like any other; the wake job finds no runtime and
+ * asks for a new one.
  *
  * THE STEPS follow the new runtime, rows only, each made by the end of the one before:
  *
@@ -65,6 +67,7 @@ import {
 import { createRepoCloneCommand, managedDestination } from '../repos/clone-command'
 import { type CloneOutcome, cloneEffectId } from '../repos/clone-follow-ups'
 import { cloneRefusalOf } from '../repos/ensure-on-machine'
+import { useOf } from './end'
 import { scheduleCloudMachineJob, scheduleCloudReconcile } from './jobs-refs'
 import { wakeOnUse } from './power'
 import { isReturnWait, type ReturnState, returnStateOf, returnWaitId } from './return-refs'
@@ -93,8 +96,8 @@ const setState = async (
 // ---- the row -----------------------------------------------------------------------------------
 
 /**
- * Put a deleted sandbox back as one that sleeps, so that whoever may use it can use it. True when
- * it did. Nothing for any other machine, one still being deleted, or one whose member left.
+ * Put a deleted sandbox back as one that sleeps and has no runtime, so that the use that follows
+ * wakes it. True when it did. Nothing for any other machine, or one still being deleted.
  */
 export async function reviveSandbox(
   store: SessionStore,
@@ -105,9 +108,8 @@ export async function reviveSandbox(
   if (before?.purpose !== 'sandbox' || before.powerObserved !== 'deleted') return false
   return await store.transact(async () => {
     const row = await store.cloudMachines.get(machineId)
-    if (row?.powerObserved !== 'deleted' || !(await store.users.get(row.createdByUserId)))
+    if (row?.powerObserved !== 'deleted' || !(await store.machines.awaitsEnrollment(machineId)))
       return false
-    if (!(await store.machines.reviveSandboxMachine(machineId, row.createdByUserId))) return false
     if (row.runtimeRef !== null)
       await store.cloudMachines.clearRuntimeRef(machineId, row.runtimeRef)
     await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
@@ -164,15 +166,19 @@ async function askAgain(store: SessionStore, row: CloudMachineRow): Promise<void
 }
 
 /**
- * THE SANDBOX IS GONE, in the transaction that saw it: what ran in it is parked, and it comes back
- * at once when a run or a message waits for it.
+ * THE SANDBOX IS GONE, in the transaction that saw it and revoked its machine. Nobody could come
+ * back to it: that is all. Else the machine is its member's again, waiting for a daemon; what ran
+ * in it is parked; and it comes back at once when a run or a message waits for it.
  */
 export async function sandboxGone(
   store: SessionStore,
   machineId: MachineId,
   now: number,
 ): Promise<void> {
-  if ((await store.cloudMachines.get(machineId))?.purpose !== 'sandbox') return
+  const box = await store.cloudMachines.get(machineId)
+  if (box?.purpose !== 'sandbox' || !(await store.users.get(box.createdByUserId))) return
+  if ((await useOf(store, machineId)).empty) return
+  await store.machines.reviveSandboxMachine(machineId, box.createdByUserId)
   const rows = (await store.sessions.sessionsOnMachine(machineId)).filter((row) => !row.deletedAt)
   const running = rows.filter((row) => row.status === 'live')
   const waiting: SessionRow[] = []

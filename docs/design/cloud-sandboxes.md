@@ -400,8 +400,11 @@ server does not have. A save that fails keeps the sandbox up.
 - **A delete** of a sandbox that ran since its last save stops it cleanly first, waking it when it
   went to sleep without a save. One that does not answer for ten minutes goes with its last save.
   When the save fails, the sandbox is kept and says why; `cloud.delete` with `withoutSaving` skips it.
-- **The return keeps the machine's identity.** The deleted row becomes a sleeping sandbox with no
-  runtime, and the next use wakes it like any other, so no task, session or save has to be moved.
+- **The return keeps the machine's identity.** While a task or a session could come back to it, a
+  deleted sandbox stays its member's machine, without a key, a runtime or a place in the plan's
+  machine count, so its chats can still be read, renamed and written to. The next use wakes it like
+  a sleeping one, and no task, session or save has to be moved. When nothing is left that could come
+  back, the machine is revoked and the saves go.
   The clone, the saves and the conversations go in before any run is created. The task gets one
   comment that says from when the work is and what is not in it.
 - A session whose harness keeps no file of its conversation (OpenCode, Grok, Cursor, Antigravity)
