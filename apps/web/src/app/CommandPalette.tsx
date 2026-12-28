@@ -27,6 +27,7 @@ import {
   Brain,
   CalendarClock,
   Clipboard,
+  Cloud,
   FolderPlus,
   GitBranch,
   LayoutPanelLeft,
@@ -52,6 +53,12 @@ import { openAddProject } from '@/app/desktop-menu'
 import { IssueReference } from '@/components/IssueReference'
 import { ScreenRefreshMark } from '@/components/ScreenRefreshMark'
 import { Dialog, DialogContent, DialogTitle } from '@/components/ui/dialog'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { STAGE_LABELS } from '@/features/issues/issue-card'
 import {
   IssueCloseDialog,
@@ -61,6 +68,8 @@ import {
 import { paletteIssueMenuData } from '@/features/issues/issue-menu-palette'
 import { issueMenuPaletteCommands } from '@/features/issues/issue-menu-palette-commands'
 import { NewIssueDialog } from '@/features/issues/NewIssueDialog'
+import { CloudChoices } from '@/features/machines/CloudChoices'
+import { useCloudPicker } from '@/features/machines/cloud-place'
 import { useAdminSections } from '@/features/settings/admin-viewer'
 import { SETTINGS_TABS } from '@/features/settings/page-definitions'
 import { adminSectionOf, pageServed } from '@/features/settings/surfaces'
@@ -281,6 +290,8 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     spawnDraftAgent,
     startIssueSession,
   } = useCommandLaunchActions()
+  const cloud = useCloudPicker()
+  const [pickedCloud, setPickedCloud] = useState<boolean>()
   const handOff = useSessionHandoff()
   const repoViews = data.repoViews
   const workflowsEnabled = useFeature('workflows')
@@ -319,6 +330,11 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
   const defaultAgent: AgentKind = agentSetting
     ? resolveDefaultAgent(agentSetting, [])
     : openedDefaultAgent
+  const inCloud = cloud.supports(defaultAgent) && (pickedCloud ?? cloud.preferred === 'cloud')
+  const launchTarget = (target: SpawnTarget): SpawnTarget =>
+    inCloud
+      ? { path: target.path, repoPath: target.repoPath, repoId: target.repoId, cloud: cloud.place }
+      : target
   /** Close the palette, then run — optimistic close; errors toast downstream. */
   const execute = (run: () => void | Promise<void>): void => {
     onClose()
@@ -640,12 +656,15 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
       add({
         id: `action:new-agent:${target.path}`,
         group: 'action',
-        label: `New ${panelLabel(defaultAgent)} agent in ${machinePathBasename(target.path)}`,
+        label: `New ${panelLabel(defaultAgent)} agent in ${machinePathBasename(target.path)}${inCloud ? ' · Cloud' : ''}`,
         keywords: ['session', 'spawn', 'start', 'new agent'],
         icon: agentIconFor(defaultAgent) ?? Bot,
         run: () => {
           // Optimistic (#119): the store paints the row instantly; navigate now.
-          const { sessionId, issueId } = spawnDraftAgent({ target, agentKind: defaultAgent })
+          const { sessionId, issueId } = spawnDraftAgent({
+            target: launchTarget(target),
+            agentKind: defaultAgent,
+          })
           openSession(sessionId, target.path, issueId)
         },
       })
@@ -785,7 +804,7 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
     const text = query.trim()
     execute(() => {
       const { sessionId, issueId } = spawnDraftAgent({
-        target,
+        target: launchTarget(target),
         agentKind: defaultAgent,
         firstPrompt: text || undefined,
       })
@@ -884,6 +903,32 @@ const PaletteDialogBody = observer(function PaletteDialogBody({
               onKeyDown={onInputKeyDown}
               className="cmdk-input"
             />
+            {cloud.visible && spawnTargets.length > 0 && (
+              <DropdownMenu modal={false}>
+                <DropdownMenuTrigger
+                  className="flex items-center gap-1 text-xs text-text-dim"
+                  aria-label="New agent machine"
+                >
+                  <Cloud size={13} aria-hidden="true" />
+                  {inCloud ? 'Cloud' : 'Auto'}
+                </DropdownMenuTrigger>
+                <DropdownMenuContent className="w-60">
+                  <CloudChoices
+                    picker={cloud}
+                    value={inCloud ? cloud.place : undefined}
+                    onSelect={() => setPickedCloud(true)}
+                  />
+                  <DropdownMenuItem
+                    onClick={() => {
+                      cloud.machine('')
+                      setPickedCloud(false)
+                    }}
+                  >
+                    Auto
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
             {searching && <WorkingMark size={15} className="cmdk-field-spinner" />}
           </div>
           <div

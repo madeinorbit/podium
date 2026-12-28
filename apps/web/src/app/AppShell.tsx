@@ -20,6 +20,7 @@ import { TooltipProvider } from '@/components/ui/tooltip'
 import { WaitingForServer } from '@/components/WaitingForServer'
 import { chordLabel } from '@/features/chat/use-composer-chord'
 import { DockIssueProvider } from '@/features/issues/dock-issue'
+import { CloudPlaces } from '@/features/machines/cloud-place'
 import { AdminViewerContext, useAdminSections } from '@/features/settings/admin-viewer'
 import {
   hasActivationState,
@@ -513,7 +514,9 @@ export function AppShell({
                     {/* Above both TopBar and the view outlet: the command bar's centre
                   is a portal target the active mode fills (POD-365). */}
                     <ToolbarSlotProvider>
-                      <AppBody syncProgress={kernel.assembly.progress} />
+                      <CloudPlaces>
+                        <AppBody syncProgress={kernel.assembly.progress} />
+                      </CloudPlaces>
                     </ToolbarSlotProvider>
                   </ConfirmProvider>
                 </DensityProvider>

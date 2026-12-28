@@ -52,6 +52,8 @@ import { IssueStatusPicker } from '@/features/issues/IssueStatusPicker'
 import { STAGE_LABELS } from '@/features/issues/issue-card'
 import { queuedTitleEdit } from '@/features/issues/issue-text-save'
 import { useIssueStatusApply } from '@/features/issues/use-issue-status-apply'
+import { CloudChoices } from '@/features/machines/CloudChoices'
+import { useCloudPicker } from '@/features/machines/cloud-place'
 import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
 import { FLIGHT_DECK_ANCHOR } from '@/features/worklist/first-send-tip'
 import type { OpenedOn } from '@/features/worklist/use-inline-rename'
@@ -98,7 +100,10 @@ type MissionAgentMenuProps = {
   defaultAgent: string
   repoPath: string
   machineId?: MachineId | null
-  onAdd: (agentKind?: IssueAgentKind) => Promise<unknown>
+  onAdd: (
+    agentKind?: IssueAgentKind,
+    cloud?: import('@podium/model/browser').CloudPlace,
+  ) => Promise<unknown>
   poolHosts: ReturnType<typeof machineViewsFromWire>
 }
 
@@ -113,6 +118,7 @@ function MissionAgentMenuContent({
   machineId,
 }: MissionAgentMenuProps & { hosts: ReturnType<typeof machineViewsFromWire> }): JSX.Element {
   const [busy, setBusy] = useState(false)
+  const cloud = useCloudPicker()
   const options = issueAgentOptions(defaultAgent)
   // The issue's pin wins. Otherwise use its existing eligible host order;
   // changing machine in the panel drops this issue-bound handback.
@@ -135,9 +141,13 @@ function MissionAgentMenuContent({
           hosts.map((view) => candidateFromAvailability(view.machine, view.availability, kind)),
           label,
         )
-  const add = (agentKind: string): void => {
+  const add = (agentKind: string, inCloud = false): void => {
+    if (inCloud) cloud.select(cloud.place)
     setBusy(true)
-    void onAdd((agentKind || undefined) as IssueAgentKind | undefined)
+    void onAdd(
+      (agentKind || undefined) as IssueAgentKind | undefined,
+      inCloud ? cloud.place : undefined,
+    )
       .catch((error: unknown) =>
         toast.error(error instanceof Error ? error.message : 'Could not add agent'),
       )
@@ -162,6 +172,23 @@ function MissionAgentMenuContent({
         }
       />
       <DropdownMenuContent align="end" className="w-56">
+        <CloudChoices
+          picker={cloud}
+          adding
+          onSelect={() => {}}
+          agents={options.map((option) => {
+            const kind = issueDefaultAgentKind(option.value || defaultAgent)
+            return (
+              <CapabilityAgentItem
+                key={kind}
+                icon={option.icon}
+                label={`Add ${option.label}`}
+                status={cloud.status(kind)}
+                onSelect={() => add(kind, true)}
+              />
+            )
+          })}
+        />
         {options.map((option) => (
           <CapabilityAgentItem
             key={option.value || 'default'}
@@ -1018,7 +1045,10 @@ const DeckGaugeRow = observer(function DeckGaugeRow({
   onAdd,
 }: {
   screen: MissionScreen
-  onAdd: (agentKind?: IssueAgentKind) => Promise<void>
+  onAdd: (
+    agentKind?: IssueAgentKind,
+    cloud?: import('@podium/model/browser').CloudPlace,
+  ) => Promise<void>
 }): JSX.Element {
   const target = screen.rootAgentTarget
   return (
@@ -1417,13 +1447,22 @@ export const FlightDeckContent = observer(function FlightDeckContent({
   )
 
   const rootFinished = screen.rootFinished
-  const addMissionAgent = async (agentKind?: IssueAgentKind): Promise<void> => {
+  const cloudPicker = useCloudPicker()
+  const addMissionAgent = async (
+    agentKind?: IssueAgentKind,
+    cloud?: import('@podium/model/browser').CloudPlace,
+  ): Promise<void> => {
     const existingSessionIds = source
       .attached(rootId)
       .filter((session) => !(session as SessionModel).archived)
       .map((session) => session.sessionId)
     // One more agent, or the first when the mission was never started: an
     // effect record, painted on the issue on the press (POD-6526).
+    if (cloud && agentKind) {
+      if (await cloudPicker.start?.(rootId, agentKind, cloud))
+        await focusIssueSession(asIssueId(rootId), { excludeSessionIds: existingSessionIds })
+      return
+    }
     const started = startIssueSession({
       issueId: asIssueId(rootId),
       ...(agentKind ? { agentKind } : {}),

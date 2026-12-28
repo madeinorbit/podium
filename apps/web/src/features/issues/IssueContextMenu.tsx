@@ -20,16 +20,24 @@ import {
   snoozeUntil1h,
 } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
-import { Check, ChevronRight } from 'lucide-react'
+import { Check, ChevronRight, Cloud } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { Fragment, type JSX, type ReactNode, useCallback, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { CloudChoices } from '@/features/machines/CloudChoices'
+import { useCloudPicker } from '@/features/machines/cloud-place'
 import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
+import { CapabilityAgentItem } from '@/lib/agent-capability'
 import { useConfirm } from '@/lib/hooks/use-confirm'
-import { issueAgentIcon, issueDefaultAgentKind } from '@/lib/issue-agents'
+import { issueAgentIcon, issueAgentOptions, issueDefaultAgentKind } from '@/lib/issue-agents'
 import {
   MENU_EMPTY,
   MENU_HEADER,
@@ -755,10 +763,48 @@ function IssueAgentSubmenu({
   onSelect: (value: string) => void
   onOpenSetup: () => void
 }): JSX.Element {
+  const cloud = useCloudPicker()
   const fleet = useAgentFleet(data.first)
   const options = entry.options({ ...data, agentMachines: fleet.machines })
   return (
     <>
+      {cloud.visible && (
+        <DropdownMenu modal={false}>
+          <DropdownMenuTrigger className={MENU_ITEM}>
+            <Cloud size={14} aria-hidden="true" />
+            Cloud
+          </DropdownMenuTrigger>
+          <DropdownMenuContent className="w-60">
+            <CloudChoices
+              picker={cloud}
+              adding={!isIssueStartable(data.first)}
+              parentId={data.first.parentId}
+              onSelect={() => {}}
+              agents={issueAgentOptions(data.first.defaultAgent).map((option) => {
+                const kind = issueDefaultAgentKind(
+                  option.value || data.first.defaultAgent,
+                  data.codingHarness,
+                )
+                return (
+                  <CapabilityAgentItem
+                    key={kind}
+                    icon={option.icon}
+                    status={cloud.status(kind)}
+                    label={option.label}
+                    onSelect={() => {
+                      cloud.select(cloud.place)
+                      onOpenSetup()
+                      void cloud
+                        .start?.(data.first.id, kind, cloud.place)
+                        .catch((error) => toast.error(String(error)))
+                    }}
+                  />
+                )
+              })}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
       {options.map((option) => (
         <button
           data-pressable

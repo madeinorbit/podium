@@ -9,6 +9,10 @@ import {
   selectedFirstTaskRepository,
 } from '@podium/client-core/new-task'
 import { useFirstTaskRepositoryPicker } from '@podium/client-core/react'
+import { CLOUD_PLACE } from '@podium/model/browser'
+import { Cloud } from 'lucide-react'
+import { CloudChoices } from '@/features/machines/CloudChoices'
+import { useCloudPicker } from '@/features/machines/cloud-place'
 
 export { COORDINATOR_PROMPT, countWords } from '@podium/client-core/new-task'
 export { useFirstTaskRepositoryPicker } from '@podium/client-core/react'
@@ -249,12 +253,13 @@ export function ColdStartComposer({
   // is usable, or when nothing on the list is; a pick made in THIS box wins
   // outright, offline or not, so the picker never undoes the operator's click.
   const [pickedMachineId, setPickedMachineId] = useState<string>()
-  const selectedMachine = selectedFirstTaskMachine(
-    targetMachines,
-    draft.machineId,
-    pickedMachineId,
-    machines,
-  )
+  const picker = useCloudPicker()
+  const preference = pickedMachineId ?? picker.preferred ?? draft.machineId
+  const cloud = picker.enabled && preference === CLOUD_PLACE
+  const selectedMachine = cloud
+    ? undefined
+    : selectedFirstTaskMachine(targetMachines, preference, pickedMachineId, machines)
+  const placeId = cloud ? CLOUD_PLACE : selectedMachine?.id
   const selectedCheckout = selectedRepo
     ? checkoutForMachine(repos, selectedRepo, selectedMachine?.id, draft.repoPath)
     : undefined
@@ -272,20 +277,24 @@ export function ColdStartComposer({
     preferred: defaultAgent,
     candidates: ISSUE_AGENT_KINDS,
     readiness: (candidate) =>
-      activationAgentReadiness(
+      cloud
+        ? { state: picker.supports(candidate) ? 'ready' : 'missing' }
+        : activationAgentReadiness(
+            selectedCheckout,
+            selectedMachine ? [selectedMachine] : machines,
+            candidate,
+          ),
+  })
+  const readiness = cloud
+    ? { state: picker.supports(agent) ? ('ready' as const) : ('missing' as const) }
+    : activationAgentReadiness(
         selectedCheckout,
         selectedMachine ? [selectedMachine] : machines,
-        candidate,
-      ),
-  })
-  const readiness = activationAgentReadiness(
-    selectedCheckout,
-    selectedMachine ? [selectedMachine] : machines,
-    agent,
-  )
+        agent,
+      )
   // What the selected machine reported for this harness; `undefined` until the
   // list arrives, or if it never does. See `draftForReportedModels`.
-  const reportedModels = useModelCatalog(selectedMachine?.id)[agent]
+  const reportedModels = useModelCatalog(selectedMachine?.id, cloud ? agent : undefined)[agent]
   const availableHeadedDriver = runtimeDriversEnabled
     ? terminalRuntimeDriver(selectedMachine, agent)
     : undefined
@@ -364,10 +373,14 @@ export function ColdStartComposer({
         value: kind,
         label,
         icon: issueAgentIcon(kind, 13),
-        status: hosts.length > 0 ? agentFleetStatus(candidates, label) : {},
+        status: cloud
+          ? picker.status(kind)
+          : hosts.length > 0
+            ? agentFleetStatus(candidates, label)
+            : {},
       }
     })
-  }, [authorized, selectedMachine])
+  }, [authorized, selectedMachine, cloud, picker])
 
   /** The home composer has no issue yet. Picked files are held on the server
    *  (POD-2148); `sessions.create` claims them into the new draft, and its
@@ -444,7 +457,7 @@ export function ColdStartComposer({
     if (!selectedRepo || draftLoading) return
     const aliases = [selectedRepo.path, ...(selectedRepo.machines ?? []).map(({ path }) => path)]
     const repoChanged = !aliases.includes(draft.repoPath)
-    const machineChanged = selectedMachine && draft.machineId !== selectedMachine.id
+    const machineChanged = placeId && draft.machineId !== placeId
     /**
      * NOT BEFORE THE SETTINGS LAND (POD-1469).
      *
@@ -465,7 +478,7 @@ export function ColdStartComposer({
     let next = {
       ...draft,
       repoPath: repoChanged ? selectedRepo.path : draft.repoPath,
-      machineId: selectedMachine?.id ?? '',
+      machineId: placeId ?? '',
       ...(agentChanged ? { agent } : {}),
     }
     // Wait for the default harness before restoring a pair. A launch that owns
@@ -474,10 +487,10 @@ export function ColdStartComposer({
       !busy &&
       !draft.pendingIssueId &&
       !draft.createIssueId &&
-      selectedMachine &&
+      placeId &&
       (draft.agent || agentSetting !== undefined)
     ) {
-      const context = { machineId: selectedMachine.id, harness: agent }
+      const context = { machineId: placeId, harness: agent }
       next = draftForLaunchContext(next, previousLaunchContext.current, context, lastLaunchPicks)
       previousLaunchContext.current = context
       next = draftForReportedModels(next, reportedModels) ?? next
@@ -499,7 +512,7 @@ export function ColdStartComposer({
     draftLoading,
     lastLaunchPicks,
     reportedModels,
-    selectedMachine,
+    placeId,
     selectedRepo,
     setDraft,
   ])
@@ -527,6 +540,8 @@ export function ColdStartComposer({
 
   const selectMachine = (machineId: string): void => {
     setError(null)
+    if (machineId !== CLOUD_PLACE) picker.machine(machineId)
+    setPickedRunMode(undefined)
     setPickedMachineId(machineId)
     setDraft(withoutCreateReservation({ ...draft, machineId }))
   }
@@ -549,9 +564,8 @@ export function ColdStartComposer({
    * column fills with `Untitled task`.
    */
   const startWithoutPrompt = (): void => {
-    if (busy || !selectedRepo || !selectedCheckout || !selectedMachine || machineDenied || !ready)
-      return
-    const machineId = asMachineId(selectedMachine.id)
+    if (busy || !selectedRepo || !selectedCheckout || !placeId || machineDenied || !ready) return
+    const placement = cloud ? { cloud: picker.place } : { machineId: asMachineId(placeId) }
     // The CHECKOUT's path, not the project's: a repo present on more than one
     // host has a different path on each, and the vessel has to land in the one
     // that exists on the machine the operator picked.
@@ -559,7 +573,7 @@ export function ColdStartComposer({
       target: {
         path: selectedCheckout.path,
         repoPath: selectedCheckout.path,
-        machineId,
+        ...placement,
         ...(selectedRepo.repoId !== undefined ? { repoId: selectedRepo.repoId } : {}),
       },
       agentKind: agent,
@@ -587,7 +601,7 @@ export function ColdStartComposer({
       attachments.uploading ||
       !selectedRepo ||
       !selectedCheckout ||
-      !selectedMachine ||
+      !placeId ||
       machineDenied ||
       !ready ||
       (!draft.pendingIssueId && !prompt)
@@ -656,7 +670,7 @@ export function ColdStartComposer({
           target: {
             path: selectedCheckout.path,
             repoPath: selectedCheckout.path,
-            machineId: asMachineId(selectedMachine.id),
+            ...(cloud ? { cloud: picker.place } : { machineId: asMachineId(placeId) }),
             ...(selectedRepo.repoId !== undefined ? { repoId: selectedRepo.repoId } : {}),
           },
           title: promptTitle(prompt),
@@ -733,7 +747,7 @@ export function ColdStartComposer({
         target: {
           path: selectedCheckout.path,
           repoPath: selectedCheckout.path,
-          machineId: asMachineId(selectedMachine.id),
+          ...(cloud ? { cloud: picker.place } : { machineId: asMachineId(placeId) }),
           ...(selectedRepo.repoId !== undefined ? { repoId: selectedRepo.repoId } : {}),
         },
         firstPrompt: [prompt, brief].filter(Boolean).join('\n\n'),
@@ -782,7 +796,7 @@ export function ColdStartComposer({
     attachments.uploading ||
     !selectedRepo ||
     !selectedCheckout ||
-    !selectedMachine ||
+    !placeId ||
     machineDenied ||
     !ready ||
     runMode.unavailable ||
@@ -794,7 +808,7 @@ export function ColdStartComposer({
    *  starts a bare session. */
   const launch = (): void => {
     if (launchBlocked) return
-    rememberLaunchPick(uiState, { machineId: selectedMachine!.id, harness: agent }, draft)
+    rememberLaunchPick(uiState, { machineId: placeId!, harness: agent }, draft)
     // The new task gets the room, as it did when New task folded the deck.
     uiState.set(FLIGHT_DECK_COLUMN_MODE_KEY, 'folded')
     if (draft.pendingIssueId || hasPrompt) void start()
@@ -829,7 +843,7 @@ export function ColdStartComposer({
     readiness,
     agentLabel: issueAgentLabel(agent),
     projectLabel: selectedRepo ? repoLabel(selectedRepo) : 'This project',
-    machineLabel: selectedMachine?.name ?? 'this machine',
+    machineLabel: cloud ? 'Cloud' : (selectedMachine?.name ?? 'this machine'),
   })
 
   /**
@@ -997,6 +1011,7 @@ export function ColdStartComposer({
                   variant="inline"
                   allowFreeText={false}
                   agentKind={agent}
+                  cloud={cloud}
                   machineId={selectedMachine?.id}
                   value={draft.model}
                   className="h-7 px-1 text-text-faint hover:text-text-strong"
@@ -1017,6 +1032,7 @@ export function ColdStartComposer({
                 <EffortPicker
                   variant="inline"
                   agentKind={agent}
+                  cloud={cloud}
                   machineId={selectedMachine?.id}
                   model={draft.model}
                   value={draft.effort}
@@ -1046,11 +1062,22 @@ export function ColdStartComposer({
               )}
               <PropertyMenu
                 typeahead
+                leading={
+                  <CloudChoices
+                    picker={picker}
+                    value={cloud ? picker.place : undefined}
+                    onSelect={() => selectMachine(CLOUD_PLACE)}
+                  />
+                }
                 trigger={
                   <button type="button" data-pressable className={chip}>
-                    <Monitor size={13} className="flex-none text-text-dim" aria-hidden="true" />
+                    {cloud ? (
+                      <Cloud size={13} aria-hidden="true" />
+                    ) : (
+                      <Monitor size={13} className="flex-none text-text-dim" aria-hidden="true" />
+                    )}
                     <span className="min-w-0 truncate">
-                      {selectedMachine?.name ?? 'Choose machine'}
+                      {cloud ? 'Cloud' : (selectedMachine?.name ?? 'Choose machine')}
                     </span>
                   </button>
                 }
@@ -1064,11 +1091,11 @@ export function ColdStartComposer({
                         : ` (${machinePresence(machine).toLowerCase()})`
                   }`,
                 }))}
-                selectedValue={selectedMachine?.id}
+                selectedValue={placeId}
                 placeholder="Choose a machine…"
                 onSelect={selectMachine}
               />
-              {selectedMachine ? (
+              {placeId ? (
                 <CredentialPicker
                   {...credentialInput}
                   onPick={setCredentialPick}

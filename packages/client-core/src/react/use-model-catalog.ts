@@ -14,7 +14,10 @@ const EMPTY_CATALOG: ModelCatalog = {}
 /** The saved machine report, shared by every picker through the client store.
  * Sync updates mounted web, desktop and phone pickers; opening one never asks a machine.
  * An unchanged report remains valid regardless of age or whether the machine is online. */
-export function useModelCatalogState(machineId?: MachineId): ModelCatalogState {
+export function useModelCatalogState(
+  machineId?: MachineId,
+  cloudAgent?: string,
+): ModelCatalogState {
   const replica = useReplica()
   const subscribe = useCallback(
     (changed: () => void) => {
@@ -29,11 +32,22 @@ export function useModelCatalogState(machineId?: MachineId): ModelCatalogState {
   )
   const read = useCallback(() => {
     const rows = replica.rows('machineAccess')
+    // Cloud starts before the sandbox has reported a catalog. Prefer the
+    // person's newest usable report for this harness, including offline ones.
+    if (cloudAgent) {
+      let latest: (typeof rows)[number] | undefined
+      for (const row of rows) {
+        if (row.use !== 'granted' || !row.machineModels?.byAgent[cloudAgent]?.length) continue
+        if (!latest || row.machineModels.fetchedAt > (latest.machineModels?.fetchedAt ?? 0))
+          latest = row
+      }
+      return latest ?? (replica.getCursor() === null ? undefined : null)
+    }
     const access = machineId
       ? rows.find((row) => row.machineId === machineId)
       : rows.find((row) => row.hostsServer === true)
     return access ?? (replica.getCursor() === null ? undefined : null)
-  }, [machineId, replica])
+  }, [machineId, replica, cloudAgent])
   const access = useSyncExternalStore(subscribe, read)
   const snapshot = access?.machineModels
   return {
@@ -42,6 +56,6 @@ export function useModelCatalogState(machineId?: MachineId): ModelCatalogState {
   }
 }
 
-export function useModelCatalog(machineId?: MachineId): ModelCatalog {
-  return useModelCatalogState(machineId).catalog
+export function useModelCatalog(machineId?: MachineId, cloudAgent?: string): ModelCatalog {
+  return useModelCatalogState(machineId, cloudAgent).catalog
 }

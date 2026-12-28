@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { InputHTMLAttributes } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CloudContext } from '@/features/machines/cloud-place'
 import { makeIssue } from '@/lib/test-issue'
 import { modelCatalogFixture } from '@/test-support/model-catalog-mock'
 import '@/test-support/mock-core-store-handle'
@@ -399,4 +400,36 @@ it('offers no Use option in the new-issue launch menu', async () => {
     target: { value: 'my-custom-model' },
   })
   expect(screen.queryByRole('menuitem', { name: /Use / })).toBeNull()
+})
+
+it('offers Cloud first and starts there with the chosen size and an image harness', async () => {
+  const remember = vi.fn()
+  render(
+    <CloudContext.Provider
+      value={{
+        last: {},
+        remember,
+        capabilities: {
+          enabled: true,
+          sizes: ['small', 'medium', 'large'],
+          image: { harnesses: ['codex'] },
+        },
+      }}
+    >
+      <NewIssueDialog onClose={vi.fn()} />
+    </CloudContext.Provider>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Machine' }))
+  const cloud = await screen.findByRole('menuitem', { name: /^Cloud/ })
+  expect(screen.getAllByRole('menuitem')[0]).toBe(cloud)
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Size, Medium/ }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: /Large.*8 vCPU.*16 GB/ }))
+  expect(remember).toHaveBeenCalledWith({ machineId: 'cloud', size: 'large' })
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+  fireEvent.click(screen.getByRole('button', { name: 'Agent' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Codex' }))
+  fireEvent.change(screen.getByLabelText('Title'), { target: { value: 'Check the build' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+  await waitFor(() => expect(started()?.target).toMatchObject({ cloud: { size: 'large' } }))
+  expect(started()?.target).not.toHaveProperty('machineId')
 })

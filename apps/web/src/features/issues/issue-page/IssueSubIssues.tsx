@@ -36,6 +36,7 @@ import type { JSX } from 'react'
 import type { IssueViewModel } from '@/app/store'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { SubtaskSandbox } from '@/features/machines/SubtaskSandbox'
 import { cn } from '@/lib/utils'
 import { NotAvailable } from '../BodyPending'
 import { IssueStatusPicker } from '../IssueStatusPicker'
@@ -184,6 +185,7 @@ export const IssueSubIssues = observer(function IssueSubIssues({
           heading's `n/m` is where the done COUNT is answered; the list itself
           answers what the children are. */}
       {unavailable && <NotAvailable what="sub-tasks" />}
+      {subIssues.length > 0 && <SubtaskSandbox issue={issue} disabled={busy} />}
       {subIssues.map((child) => (
         <SubTaskRow
           key={child.id}
