@@ -103,6 +103,9 @@ export function demoTrpc(): Trpc {
       interrupt: { mutate: async () => ({ ok: true }) },
     },
     issues: {
+      comments: { query: async () => [] },
+      events: { query: async () => [] },
+      mailInbox: { mutate: async () => [] },
       promote: { mutate: async () => ({}) },
       start: { mutate: async () => ({}) },
       close: { mutate: async () => ({}) },

@@ -236,6 +236,7 @@ async function workspaceShots(url) {
               )
               .first()
               .waitFor()
+            await expect(task.getByText(/Could not load earlier activity/)).toHaveCount(0)
             await capture(scene)
           }
         } catch (error) {
