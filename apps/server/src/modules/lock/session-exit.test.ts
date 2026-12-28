@@ -2,7 +2,9 @@ import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
 import { attachHostDaemon } from '../../test-support/host-daemon'
+import { reportToServer } from '../../test-support/machine-reports'
 import { expectReactionsSettle } from '../../test-support/reactions'
+import { runEnded } from '../../test-support/session-run'
 
 /**
  * The session-exit → lock auto-release seam: `session.exited`
@@ -120,6 +122,24 @@ describe('session.exited → lock auto-release wiring', () => {
     expect(
       (await reg.services.locks.status({ repoPath: REPO, name: 'held-by-survivor' }))[0]?.queue,
     ).toEqual([])
+    await reg.dispose()
+  })
+
+  it('a shell that ends after its daemon restarted releases its lock (POD-9287)', async () => {
+    const reg = await regWithDaemon()
+    const cwd = `${REPO}/.worktrees/shell`
+    const { sessionId } = await reg.live.sessions.createSession({ agentKind: 'shell', cwd })
+    const machine = reg.sessionStore.hostMachine!.id
+    await reg.gateway.routeDaemonFrame(machine, { ...bind(sessionId, cwd), agentKind: 'shell' })
+    await runEnded(reg, sessionId)
+    await acquireAs(reg, sessionId, 'held-by-shell')
+    // The restarted daemon picked it up under a generation of its own and names it in the end.
+    await reportToServer(reg, machine, 'sessionEnded', {
+      sessionId,
+      observerGeneration: 2,
+      end: { kind: 'exited', code: 0 },
+    })
+    await vi.waitFor(async () => expect(await lockNames(reg)).toEqual([]))
     await reg.dispose()
   })
 

@@ -336,6 +336,141 @@ describe('a durable end report', () => {
 })
 
 /**
+ * AN END AFTER THE MACHINE'S DAEMON RESTARTED (POD-9287). The restarted daemon gives every session
+ * it picks up a new observer generation and names it in the end. The server mints a lease only for
+ * the harnesses whose turns it orders; for the others the number is no fence.
+ */
+describe('an end after the daemon restarted', () => {
+  type Kind = 'shell' | 'pi' | 'opencode' | 'cursor' | 'claude-code'
+
+  /** A session that ran before the daemon restarted, listed again under generation 2. */
+  async function pickedUp(agentKind: Kind, state: 'running' | 'recovering' = 'running') {
+    const f = await server()
+    const first = await connect(f, { runSessionRuns: false })
+    const cwd = `/r/${agentKind}`
+    const { sessionId } = await f.reg.live.sessions.createSession({ agentKind, cwd })
+    await nextRunCommand(first.sent, sessionId)
+    const bind = { cwd, ...BIND, agentKind }
+    await f.reg.gateway.routeDaemonFrame(f.machine, { type: 'bind', sessionId, ...bind } as never)
+    await endFirstStart(f.reg, f.machine, first.sent, sessionId)
+    const { durableLabel } = f.reg.live.sessions.sessions.get(sessionId)!
+    f.reg.gateway.detachDaemon(f.machine)
+    const second = await connect(f, { runSessionRuns: false })
+    await answer(f, second.requestId, [
+      {
+        sessionId,
+        durableLabel,
+        state,
+        observerGeneration: 2,
+        ...(state === 'running' ? { bind } : {}),
+      } as HeldSessionEntry,
+    ])
+    const status = async () => (await f.store.sessions.getSession(sessionId))?.status
+    expect(await status()).toBe('live')
+    const ends = (end: object, observerGeneration?: number) =>
+      reportToServer(f.reg, f.machine, 'sessionEnded', {
+        sessionId,
+        ...(observerGeneration !== undefined ? { observerGeneration } : {}),
+        end,
+      } as never)
+    return { f, sessionId, sent: second.sent, status, ends }
+  }
+  const EXITED = { kind: 'exited', code: 0 }
+
+  it.each([
+    'shell',
+    'pi',
+    'opencode',
+    'cursor',
+    'claude-code',
+  ] as const)('%s: the row ends at once, with one exit event', async (agentKind) => {
+    const { f, sessionId, status, ends } = await pickedUp(agentKind)
+    await ends(EXITED, 2)
+    expect(await status()).toBe('exited')
+    expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it.each([
+    'shell',
+    'claude-code',
+  ] as const)('%s: a program that ended while no daemon ran ends the row with the reason', async (agentKind) => {
+    const { f, sessionId, status, ends } = await pickedUp(agentKind, 'recovering')
+    await ends({ kind: 'recovery-failed', reason: 'session not found' }, 2)
+    expect(await status()).toBe('exited')
+    expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it.each([
+    'shell',
+    'claude-code',
+  ] as const)('%s: an end that overtakes the list the daemon sent before it is not undone by the list', async (agentKind) => {
+    const { f, sessionId, status, ends } = await pickedUp(agentKind)
+    const s = f.reg.live.sessions.sessions.get(sessionId)!
+    // Another command line than the row's: the listed bind is written, not only compared.
+    const entry = {
+      ...running(f, sessionId),
+      durableLabel: s.durableLabel,
+      observerGeneration: 3,
+      bind: { cwd: s.cwd, ...BIND, agentKind, cmd: 'attach again' },
+    } as HeldSessionEntry
+    f.reg.gateway.detachDaemon(f.machine)
+    const { requestId } = await connect(f, { runSessionRuns: false })
+    // The list is being applied: it stands at its first statement until the end was saved.
+    const { observationCheckpoints } = f.store
+    const raise = observationCheckpoints.raiseGenerations.bind(observationCheckpoints)
+    let go = (): void => {}
+    const held = new Promise<void>((resolve) => {
+      go = resolve
+    })
+    const spy = vi
+      .spyOn(observationCheckpoints, 'raiseGenerations')
+      .mockImplementationOnce(async (entries) => {
+        await held
+        return await raise(entries)
+      })
+    const applied = answer(f, requestId, [entry])
+    await vi.waitFor(() => expect(spy).toHaveBeenCalled())
+    await ends(EXITED, 3)
+    go()
+    await applied
+    expect(await status()).toBe('exited')
+    expect(await exits(f, sessionId)).toBe(1)
+  })
+
+  it('refuses the end an earlier daemon stated for a session a lease fences', async () => {
+    const { f, sessionId, status, ends } = await pickedUp('claude-code')
+    await ends(EXITED, 1)
+    expect(await status()).toBe('live')
+    expect(await exits(f, sessionId)).toBe(0)
+  })
+
+  it.each([
+    ['shell', EXITED],
+    ['claude-code', EXITED],
+    ['shell', { kind: 'recovery-failed', reason: 'session not found' }],
+    ['claude-code', { kind: 'recovery-failed', reason: 'session not found' }],
+    ['shell', { kind: 'parked', because: 'memory' }],
+    ['shell', { kind: 'retired', because: 'untouched' }],
+  ] as const)('%s started again: the old process’s end %o does not end the new start; the new one’s does', async (agentKind, end) => {
+    const { f, sessionId, sent, status, ends } = await pickedUp(agentKind)
+    await f.reg.live.issueSessionLifecycle.resurrectSession({ sessionId, replace: true })
+    const command = await nextRunCommand(sent, sessionId)
+    expect(await status()).toBe('starting')
+    // Stored before the daemon read the command, so it is ahead of the run's own reports.
+    await ends(end, 2)
+    expect(await status()).toBe('starting')
+    expect(await exits(f, sessionId)).toBe(0)
+
+    const { epoch, id } = command
+    await reportToServer(f.reg, f.machine, 'machineCommandStarted', { epoch, id } as never)
+    const lease = await f.store.observationCheckpoints.get(sessionId)
+    await ends(EXITED, lease?.observationGeneration)
+    expect(await status()).toBe('exited')
+    expect(await exits(f, sessionId)).toBe(1)
+  })
+})
+
+/**
  * THE DAEMON'S OWN PARKS (POD-7681; design D10). The daemon decided and ended the process; the
  * server applies the report: `parked` hibernates the row, `retired` removes it as a kill does.
  * Neither sends the machine anything, and both drop the session's parking facts.
