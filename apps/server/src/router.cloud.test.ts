@@ -30,7 +30,11 @@ describe('cloud router', () => {
         principal: permissiveFixturePrincipal(registry.workspaceId, operator),
       })
 
-      await expect(call.cloud.capabilities()).resolves.toEqual({ enabled: false, sizes: [] })
+      await expect(call.cloud.capabilities()).resolves.toMatchObject({
+        enabled: false,
+        sizes: [],
+        sandboxChoices: [],
+      })
     } finally {
       await registry.dispose()
     }
