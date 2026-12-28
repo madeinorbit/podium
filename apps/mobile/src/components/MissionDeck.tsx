@@ -173,11 +173,7 @@ export const MissionDeck = observer(function MissionDeck({
           <DeckGauge vitals={vitals} />
           <View style={stackedVitals ? styles.vitalsStacked : styles.vitalsRow}>
             <View style={styles.vitalsText} testID="deck-vitals-text">
-              <DeckVitalsLine
-                vitals={vitals}
-                numberOfLines={stackedVitals ? undefined : 1}
-                showUpNext={!compactVitals}
-              />
+              <DeckVitalsLine vitals={vitals} showUpNext={!compactVitals} />
             </View>
             {acceptedTree?.filterable ? <DoneToggle full={full} /> : null}
           </View>
@@ -444,6 +440,7 @@ const DeckRows = observer(function DeckRows({
   onAction: ReturnType<typeof useIssueRowActions>['onAction']
   onStatus: ReturnType<typeof useIssueRowActions>['onStatus']
 }) {
+  const prime = new Set(rowIds.slice(0, ROW_WINDOW_SIZE))
   const blocks: { phase: FullDeckTask | null; tasks: FullDeckTask[]; phaseStart: boolean }[] = []
   for (const id of rowIds) {
     const task = full.task(id)
@@ -491,6 +488,7 @@ const DeckRows = observer(function DeckRows({
               {tasks.map((task, row) => (
                 <TaskRows
                   key={task.id}
+                  primeMenu={prime.has(task.id)}
                   task={task}
                   phase={phase}
                   first={row === 0 && leadingSeats.length === 0}
@@ -513,6 +511,7 @@ const DeckRows = observer(function DeckRows({
 /** Each task owns its handlers and menu. Count/crew updates above it cannot
  * replace every row's props and redraw all native context menus. */
 const TaskRows = observer(function TaskRows({
+  primeMenu,
   task,
   phase,
   first,
@@ -523,6 +522,7 @@ const TaskRows = observer(function TaskRows({
   onAction,
   onStatus,
 }: {
+  primeMenu: boolean
   task: FullDeckTask
   phase: FullDeckTask | null
   first: boolean
@@ -546,7 +546,13 @@ const TaskRows = observer(function TaskRows({
   // the long press there). Elsewhere the long press opens the sheet by id, so
   // a drawn row must not build the task's whole issue model (POD-9075: about
   // 28 MiB of phone web heap for the 1,286-task deck).
-  const issue = DECK_ROW_MENU_AHEAD ? task.deck.screen.reader.issue(task.id) : undefined
+  // Keep the native labels and disclosure buttons for every row, but build
+  // expensive menus only for the first window and appearing SwiftUI cells.
+  const [appeared, setAppeared] = useState(false)
+  const issue =
+    DECK_ROW_MENU_AHEAD && (primeMenu || appeared)
+      ? task.deck.screen.reader.issue(task.id)
+      : undefined
   const menu = useMemo<DeckTaskRowProps['menu']>(
     () =>
       issue && issue !== LOADING
@@ -567,6 +573,7 @@ const TaskRows = observer(function TaskRows({
           first={first}
           onPress={onPress}
           onLongPress={onLongPress}
+          onAppearance={setAppeared}
           menu={menu}
         />
       </DeckRow>
@@ -631,8 +638,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    columnGap: space.md,
-    rowGap: space.xs,
+    gap: space.xs,
   },
   vitalsStacked: { alignItems: 'flex-start', gap: space.xs },
   // Content-sized basis, so the row wraps the toggle before shrinking the text.

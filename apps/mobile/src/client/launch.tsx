@@ -20,6 +20,7 @@ import {
   type LaunchSplashStatusSource,
   LaunchTransitionProvider,
 } from './launch-ready'
+import { LaunchSplashVisible } from './workspace-loading'
 
 // The route-ready signal lives in `./launch-ready`, which does NOT import
 // expo-router — see the note there. Re-exported so existing importers of
@@ -147,7 +148,11 @@ export function LaunchBoundary({
               The reveal is carried entirely by the OPAQUE splash overlay
               fading out above the already-final content — visually the same
               crossfade, structurally inert. */}
-            <View style={styles.content}>{children}</View>
+            <View style={styles.content}>
+              <LaunchSplashVisible.Provider value={showSplash}>
+                {children}
+              </LaunchSplashVisible.Provider>
+            </View>
             {showSplash ? (
               <Animated.View
                 // On iOS this is the INITIAL native prop. Changing auto -> none

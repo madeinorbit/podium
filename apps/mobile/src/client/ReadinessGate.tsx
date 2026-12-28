@@ -16,6 +16,7 @@ import { createPlatformConnectivity } from './platform-connectivity'
 import { fetchServerReadiness, ReadinessAnswerError, readinessRecheckDelayMs } from './readiness'
 import { useOptionalServerProfile } from './server-profile-context'
 import { readServerConfig, setServerLogScope } from './trpc'
+import { WorkspaceLoading } from './workspace-loading'
 
 /** `offline`: no answer, and the device holds data it may open (POD-7176). */
 type GateState = 'checking' | 'unreachable' | 'offline' | ServerReadiness
@@ -186,7 +187,7 @@ export function ReadinessGate({ children }: { children: ReactNode }) {
   }, [awaitingNetwork, config.httpOrigin])
 
   const retry = useCallback(() => setAttempt((value) => value + 1), [])
-  if (state === 'checking') return null
+  if (state === 'checking') return <WorkspaceLoading />
   if (state === 'offline' || serverProfile?.activation === 'offline-cache') {
     return (
       <ServerCapabilitiesContext.Provider value={offlineServerCapabilities}>

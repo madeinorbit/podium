@@ -1,9 +1,11 @@
+import { useEffect } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { Text } from 'react-native'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { LaunchBoundary } from './launch'
+import { LaunchBoundary, useLaunchReadySignal } from './launch'
 import { MobileSyncBoundary } from './MobileSyncBoundary'
 import { MobileSyncProgressStore } from './mobile-sync-progress'
+import { WorkspaceLoading } from './workspace-loading'
 
 vi.mock('expo-router', () => ({
   SplashScreen: {
@@ -57,6 +59,52 @@ describe('cold sync progress on the launch splash', () => {
       </LaunchBoundary>,
     )
   }
+
+  it('keeps progress visible after Welcome has retired the launch overlay', async () => {
+    function Welcome() {
+      const ready = useLaunchReadySignal()
+      useEffect(() => ready(), [ready])
+      return <Text>Welcome</Text>
+    }
+    root.render(
+      <LaunchBoundary fontsReady>
+        <Welcome />
+      </LaunchBoundary>,
+    )
+    await vi.waitFor(() => expect(host.textContent).toBe('Welcome'))
+    root.render(
+      <LaunchBoundary fontsReady>
+        <WorkspaceLoading />
+      </LaunchBoundary>,
+    )
+    await splash(host, 'CONNECTING...')
+
+    const store = new MobileSyncProgressStore()
+    store.begin('cold')
+    root.render(
+      <LaunchBoundary fontsReady>
+        <MobileSyncBoundary store={store}>
+          <Text>Work</Text>
+        </MobileSyncBoundary>
+      </LaunchBoundary>,
+    )
+    store.beginAttempt()
+    store.noteMeta(4_800)
+    store.noteReceived(1_200)
+    await splash(host, '1,200 of 4,800 items')
+    await bar(host, '25%')
+    expect(host.querySelectorAll('[data-testid="boot-splash"]')).toHaveLength(1)
+    store.noteSaving()
+    await splash(host, 'SAVING WORKSPACE...')
+    store.noteEvent({
+      type: 'bootstrap-installed',
+      cause: 'cold-start',
+      snapshotSeq: 1,
+      entityCount: 4_800,
+      bufferedFramesApplied: 0,
+    })
+    await vi.waitFor(() => expect(host.textContent).toBe('Work'))
+  })
 
   // React allows 50 nested updates. The per-tick pushed status passed 45
   // frames and threw on the 51st, so 45 is the control both designs pass;

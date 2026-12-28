@@ -19,6 +19,8 @@ import {
   listRowInsets,
   listRowSeparator,
   monospacedDigit,
+  onAppear,
+  onDisappear,
   onLongPressGesture,
   padding,
   shapes,
@@ -97,6 +99,7 @@ export const DeckTaskRow = observer(function DeckTaskRow({
   first,
   onPress,
   onLongPress,
+  onAppearance,
   menu,
 }: DeckTaskRowProps) {
   // A cold row's facts are still loading: draw its place, not a throw.
@@ -184,6 +187,8 @@ export const DeckTaskRow = observer(function DeckTaskRow({
       spacing={0}
       modifiers={[
         frame({ maxWidth: Infinity, alignment: 'leading' }),
+        onAppear(() => onAppearance?.(true)),
+        onDisappear(() => onAppearance?.(false)),
         // The 44pt disclosure target includes its own 12pt trailing glyph inset.
         rowInsets(foldable ? 0 : 12),
         separatorAt(step, first, foldable ? 0 : 12),

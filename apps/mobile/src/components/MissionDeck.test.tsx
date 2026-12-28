@@ -681,10 +681,10 @@ it.each([
     if (!(text instanceof HTMLElement)) throw new Error('Missing vitals text')
     expect(nativeShrink.get('deck-vitals-text')).toBe(1)
     expect(getComputedStyle(word).flexShrink).toBe('1')
-    expect(getComputedStyle(text).whiteSpace).toBe(scale === 1 ? 'nowrap' : 'pre-wrap')
+    expect(getComputedStyle(text).whiteSpace).toBe('pre-wrap')
     expect(getComputedStyle(screen.getByTestId('deck-filter-done')).flexShrink).toBe('0')
-    expect(column.textContent).toContain('1 needs you')
-    expect(column.textContent).toContain('1 working')
+    expect(column.textContent).toContain(scale === 1 ? '1\u00a0needs\u00a0you' : '1 needs you')
+    expect(column.textContent).toContain(scale === 1 ? '1\u00a0working' : '1 working')
     expect(column.textContent?.includes('up next')).toBe(scale > 1)
     expect(column.textContent).toMatch(/\d+\/\d+/)
   } finally {

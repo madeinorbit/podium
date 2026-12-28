@@ -744,7 +744,9 @@ const ConnectedDeviceRow = observer(function ConnectedDeviceRow({
     <View style={styles.tallRow}>
       <View style={styles.serverDetails}>
         <Text style={styles.rowTitle} numberOfLines={1}>
-          {device.deviceName}
+          {/^Podium\/\S+\s+CFNetwork\//i.test(device.deviceName)
+            ? 'Podium for iOS'
+            : device.deviceName}
         </Text>
         <ConnectedDeviceActivity device={device} />
       </View>
@@ -763,14 +765,15 @@ const ConnectedDeviceActivity = observer(function ConnectedDeviceActivity({
     0,
     !device.current && !!device.lastSeenAt,
   )
+  const platform = devicePlatformLabel(device.platform)
   const activity = device.current
-    ? 'This device · active now'
+    ? 'Active now'
     : device.lastSeenAt
       ? `Active ${relativeTime(device.lastSeenAt, now)}`
       : 'No activity reported'
   return (
     <Text style={styles.rowDetail} numberOfLines={1}>
-      {devicePlatformLabel(device.platform)} · {activity}
+      {platform === 'Unknown' ? activity : `${platform} · ${activity}`}
     </Text>
   )
 })

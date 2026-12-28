@@ -123,6 +123,7 @@ import {
   saveServerProfiles,
 } from './server-profiles'
 import { envServer, sameSiteBuildServer, setActiveServerRuntime } from './trpc'
+import { WorkspaceLoading } from './workspace-loading'
 
 const followLog = createLogger('mobile:server-follow')
 const pairingLog = createLogger('mobile:pairing')
@@ -1666,7 +1667,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       </LaunchReadyView>
     )
   }
-  if (!ready && !setupOpen) return null
+  if (!ready && !setupOpen) return <WorkspaceLoading />
   if (cloudMove && !setupOpen) {
     const { notice } = cloudMove
     return (
@@ -1835,7 +1836,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
   // `ready` also lets gate-owned fallback effects run with a saved profile but
   // no activated runtime. Keep readiness, auth and route readers unmounted
   // until that runtime is available, including while switching profiles.
-  if (Platform.OS !== 'web' && !credentialReleased) return null
+  if (Platform.OS !== 'web' && !credentialReleased) return <WorkspaceLoading />
   return (
     <ServerProfileContext.Provider value={context}>
       <View style={styles.fill} key={context?.runtimeKey}>

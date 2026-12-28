@@ -94,8 +94,7 @@ it.each([
 
 it('never says "not found" while the mission is on its way; says it once the opening settles without one', () => {
   const view = render(<MissionScreen />)
-  // Loading: nothing answers "not found". (dev/tf shows no skeleton while the
-  // mission is on its way, so upstream's "Loading task detail" check is gone.)
+  expect(view.getByLabelText('Mission: Loading…')).toBeTruthy()
   expect(view.container.textContent).not.toContain('Mission not found')
 
   // The lookup settled and the selection names no mission: now it is the answer.

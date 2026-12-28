@@ -29,6 +29,7 @@ import { discardRefusedMember, refusedPrincipal } from './refused-member'
 import { useServerProfile } from './server-profile-context'
 import { clearSignedOutNotice, signedOutNotice } from './signed-out-notice'
 import { mobileWorkspace } from './workspace-access'
+import { WorkspaceLoading } from './workspace-loading'
 
 const log = createLogger('mobile:auth-gate')
 
@@ -181,7 +182,8 @@ export function AuthGate({ children }: { children: ReactNode }) {
         <WorkspaceNotice notice={notice} workspace={workspaceSlug ?? workspaceId} />
       </LaunchReadyView>
     )
-  if (invitationTarget || state === 'checking') return null
+  if (invitationTarget) return null
+  if (state === 'checking') return <WorkspaceLoading />
   if (state === 'failed' && failure) {
     return (
       <LaunchReadyView screen="boot-trouble">

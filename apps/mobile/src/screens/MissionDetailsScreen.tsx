@@ -92,7 +92,7 @@ export const MissionDetailsScreen = observer(function MissionDetailsScreen() {
     <Screen
       grouped
       title={root?.title ?? 'Flight deck'}
-      subtitle="Flight deck"
+      subtitle={root ? 'Flight deck' : undefined}
       underHeader
       refreshing={screen?.refreshing ?? false}
       onBack={() => (router.canGoBack() ? router.back() : router.replace('/work'))}

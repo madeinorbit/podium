@@ -291,6 +291,16 @@ it('hosted phone settings keep workspace devices and machine status without host
       lastSeenAt: null,
       platform: 'linux',
     },
+    {
+      id: 'phone',
+      kind: 'phone',
+      deviceName: 'Podium/1 CFNetwork/1 Darwin/1',
+      current: true,
+      createdAt: '2026-01-01',
+      expiresAt: '2099-01-01',
+      lastSeenAt: null,
+      platform: 'unknown',
+    },
   ]
   const { view } = await mount(
     8,
@@ -306,6 +316,9 @@ it('hosted phone settings keep workspace devices and machine status without host
   expect(view.container.textContent).toContain('Podium Cloud')
   expect(view.getByText('Manage organisations')).toBeTruthy()
   expect(view.getByText('Visible fleet')).toBeTruthy()
+  expect(view.getByText('Podium for iOS')).toBeTruthy()
+  expect(view.getByText('Active now')).toBeTruthy()
+  expect(view.container.textContent).not.toMatch(/Unknown ·|CFNetwork/)
   expect(view.container.textContent).not.toMatch(
     /Server build|Host recovery|network, host|your server/i,
   )

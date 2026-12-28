@@ -86,7 +86,6 @@ export const MissionScreen = observer(function MissionScreen() {
   // on the same deck the sidebar would have given you.
   const { screen, resolved } = useMissionOpening(selectedId)
   const ready = resolved && screen?.ready === true
-  const offline = !ready && pool?.collections.reading(LOADING) === 'offline'
   // biome-ignore lint/correctness/useExhaustiveDependencies: a navigation starts a new screen opening
   const noteReadiness = useMemo(() => createScreenReadinessDiagnostic('flight-deck'), [selectedId])
   const refreshing = screen?.refreshing === true
@@ -421,9 +420,9 @@ export const MissionScreen = observer(function MissionScreen() {
         )
       ) : resolved ? (
         <MissionNotFound />
-      ) : offline ? (
+      ) : (
         <BodyPending label="Mission" />
-      ) : null}
+      )}
 
       <TaskSheet
         pool={pool}

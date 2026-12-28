@@ -131,6 +131,7 @@ import {
 import type { MobileShell, NoticeTone } from './shell'
 import { useShellNoticeChannel } from './shell-notice-channel'
 import { MobileShellSurface, useShellErrorChannel } from './shell-surface'
+import { WorkspaceLoading } from './workspace-loading'
 import { watchWorkspaceResume } from './workspace-refresh'
 
 const log = createLogger('mobile:replica')
@@ -1071,14 +1072,9 @@ function LiveProvider({ children }: { children: ReactNode }) {
       </LaunchReadyView>
     )
   }
-  // LaunchBoundary stays mounted above auth + replica assembly. A null subtree
-  // here leaves that one branded transition in place instead of remounting it.
   if (!assembly || !openedReplica) {
-    // The first attempt is covered by LaunchBoundary's one branded splash.
-    // A retry starts only after that boundary has intentionally retired it to
-    // show BootTroubleScreen, so it needs its own visible loading surface rather
-    // than dropping the user onto an empty root while storage reopens.
-    return bootAttempt === 0 ? null : (
+    if (bootAttempt === 0) return <WorkspaceLoading />
+    return (
       <LaunchReadyView>
         <BootSplash label="RETRYING" />
       </LaunchReadyView>
