@@ -27,12 +27,11 @@
 
 import { createHash } from 'node:crypto'
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import { asIssueId } from '@podium/model'
+import { asIssueId, isIssueClosed } from '@podium/model'
 import { type AnswerOutcome, assistantSteering } from './steering'
 import {
   askRefusalOf,
   asksOf,
-  isClosed,
   issueUrl,
   literal,
   quoted,
@@ -489,7 +488,7 @@ async function steer(
       "Pass text (new instructions) or choice (an answer to one of get_task's asks).",
     )
   }
-  if (isClosed(report)) {
+  if (isIssueClosed(report)) {
     throw new ToolRefusal(
       `${report.displayRef} is closed; there is nothing to steer. Start a new task instead.`,
     )

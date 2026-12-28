@@ -34,6 +34,7 @@ import {
   type IssueDeckNode,
   type IssuePanelArtifact,
   type IssueReport,
+  isIssueClosed,
   issueLanding,
   type MachineId,
   type RepoId,
@@ -109,9 +110,6 @@ async function command<T>(ctx: AssistantToolContext, proc: string, input: unknow
 
 export const issueUrl = (ctx: AssistantToolContext, ref: string): string =>
   formatPodiumLink(ctx.origin, { kind: 'issue', issue: ref })
-
-export const isClosed = (report: { stage: string; closedReason?: string | null }): boolean =>
-  report.stage === 'done' || report.closedReason != null
 
 // ---------------------------------------------------------------------------
 // The deck: Podium's word, stage and order
@@ -250,7 +248,7 @@ export async function asksOf(
   node: IssueDeckNode,
 ): Promise<AskView[]> {
   const asks: AskView[] = []
-  if (isClosed(report)) return asks
+  if (isIssueClosed(report)) return asks
   // The deck's seats: the sessions whose asks make the task's word.
   const seated = node.sessions.map((s) => s.sessionId)
   // The question is answered into the session that asked it, so it is this
@@ -604,7 +602,7 @@ async function fileByInstructions(
   const instructions = normalized(text)
   const since = ctx.now() - RETRY_WINDOW_MS
   const answersRetry = (task: IssueReport | undefined): boolean =>
-    task !== undefined && !isClosed(task) && Date.parse(task.createdAt) >= since
+    task !== undefined && !isIssueClosed(task) && Date.parse(task.createdAt) >= since
   const newest = await newestAlike(ctx, repoId, instructions)
   if (newest && answersRetry(newest)) return newest.id
   let after = newest?.id ?? ''
@@ -633,7 +631,7 @@ async function ensureStarted(ctx: AssistantToolContext, taskId: string): Promise
       'the task of this request was deleted or moved in Podium; a new requestId files another',
     )
   }
-  if (isClosed(task) || task.worktreePath || (task.sessions ?? []).length > 0) return
+  if (isIssueClosed(task) || task.worktreePath || (task.sessions ?? []).length > 0) return
   for (let attempt = 1; ; attempt++) {
     const record = derivedUuid('assistant-start', ctx.connection.id, task.id, attempt)
     const before = await ctx.services.effects.get(`eff_${record}`)
@@ -1156,7 +1154,7 @@ const stopTask: AssistantTool = {
   },
   async run(args, ctx) {
     const report = await readTask(ctx, String(args.task ?? ''))
-    const alreadyClosed = isClosed(report)
+    const alreadyClosed = isIssueClosed(report)
     let closeReason = report.closedReason ?? null
     if (!alreadyClosed) {
       // Podium's close path: the close parks the member's sessions on the issue in its own
