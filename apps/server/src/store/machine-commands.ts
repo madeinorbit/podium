@@ -822,15 +822,15 @@ export class MachineCommandsRepository {
     return row ? toRow(row) : undefined
   }
 
+  async hasOpen(machineId: MachineId): Promise<boolean> {
+    return (await anyOpen(this.db).get({ machineId })) !== undefined
+  }
+
   /**
    * The commands of `kind` on the machine that have not ended (POD-7756: a session's parks), with
    * their body's JSON text (POD-7880: an access stop says what it is for) and whether their cancel
    * was asked for.
    */
-  async hasOpen(machineId: MachineId): Promise<boolean> {
-    return (await anyOpen(this.db).get({ machineId })) !== undefined
-  }
-
   async openOfKind(
     machineId: MachineId,
     kind: string,

@@ -1681,11 +1681,12 @@ export class SessionModel extends EntityModel {
    * not reconnecting, so an app started offline never shows a stale answer.
    */
   @lazy get reconnecting(): boolean {
-    if (this.cloudSleepState) return false
     const machineId = this.machineId
-    return isSessionReconnecting(
-      this.status,
-      machineId ? this.host.live?.onlineOf(machineId) : undefined,
+    return (
+      isSessionReconnecting(
+        this.status,
+        machineId ? this.host.live?.onlineOf(machineId) : undefined,
+      ) && !this.cloudSleepState
     )
   }
 
