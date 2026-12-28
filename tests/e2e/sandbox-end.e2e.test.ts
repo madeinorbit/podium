@@ -48,11 +48,12 @@ import { ensureWorkFolder } from '../../apps/daemon/src/runtime/work-folder'
 import { workFolderPlanOf } from '../../apps/daemon/src/runtime/worktree-ensure-command'
 import { sandboxRestoreKind } from '../../apps/daemon/src/sandbox-work/restore'
 import { createSandboxSave } from '../../apps/daemon/src/sandbox-work/save'
-import type {
-  CloudOperation,
-  CloudOperationKind,
-  CloudRuntime,
-  CloudRuntimeProvider,
+import {
+  CloudControlPlaneError,
+  type CloudOperation,
+  type CloudOperationKind,
+  type CloudRuntime,
+  type CloudRuntimeProvider,
 } from '../../apps/server/src/cloud-runtime'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { SessionRegistry } from '../../apps/server/src/live/relay'
@@ -106,6 +107,7 @@ function controlPlane(gone: (machineId: string) => void) {
   const calls: string[] = []
   const runtimes = new Map<string, CloudRuntime>()
   let n = 0
+  let noRoom = false
   const ended = (runtimeId: string, kind: CloudOperationKind): CloudOperation => ({
     id: `op-${++n}`,
     runtimeId,
@@ -124,6 +126,7 @@ function controlPlane(gone: (machineId: string) => void) {
       image: { harnesses: [] },
     }),
     createMachine: async (request) => {
+      if (noRoom) throw new CloudControlPlaneError(429, 'quota_exceeded', 'No room for it now.')
       calls.push('create')
       const runtime: CloudRuntime = {
         id: `rt-${++n}`,
@@ -153,7 +156,10 @@ function controlPlane(gone: (machineId: string) => void) {
     listRuntimes: async () => [...runtimes.values()],
     getOperation: async () => null,
   }
-  return { provider, calls, runtimes }
+  const full = (value: boolean) => {
+    noRoom = value
+  }
+  return { provider, calls, runtimes, full }
 }
 
 async function world() {
@@ -731,6 +737,32 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(saved)
   expect(readFileSync(join(w.daemonOf(machineId).stateDir, talk), 'utf8')).toContain('hello')
   expect(await continuedChat(w.store, sessionId)).toBeNull()
+}, 60_000)
+
+it('says why it cannot come back, and tries again with the next message', async () => {
+  const w = await world()
+  const { sessionId, machineId, worktree } = await w.task()
+  const tip = commit(worktree, 'kept')
+  const { cloudMachines } = w.registry.services
+  const plan = await cloudMachines.plan()
+  await w.store.transact(async () => await cloudMachines.setPower(machineId, 'deleted', plan))
+  await w.settle()
+  expect((await w.box(machineId)).powerObserved).toBe('deleted')
+  w.cloud.full(true)
+  await w.say(sessionId, 'Go on.')
+  await w.settle()
+  const waiting = await w.store.sessions.getSession(sessionId)
+  expect(waiting?.startWaitsOn ?? null).toBeNull()
+  expect(waiting?.lifecycleFailure).toContain('No room')
+  w.cloud.full(false)
+  await w.say(sessionId, 'And now?')
+  await w.settle()
+  expect(git(worktree, 'rev-parse', 'HEAD')).toBe(tip)
+  // Both messages wait for the agent, in order.
+  expect(await w.store.sync.listQueuedMessages(sessionId)).toMatchObject([
+    { text: 'Go on.' },
+    { text: 'And now?' },
+  ])
 }, 60_000)
 
 it('is deleted at once when its last task and agent moved away', async () => {

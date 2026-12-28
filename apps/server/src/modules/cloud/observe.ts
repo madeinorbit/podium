@@ -25,6 +25,7 @@ import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { wakeOnUse } from './power'
 import { sandboxGone } from './return'
+import { newSandboxFailed, sandboxGone } from './return'
 import { failSandboxStarts } from './sandbox-starts'
 
 const log = createLogger('server:cloud')
@@ -167,6 +168,11 @@ export async function observeCloudMachine(
     (await store.machines.awaitsEnrollment(row.machineId))
   ) {
     // It never ran, so nothing that waits for it will: the starts say why, with a way out.
+    await newSandboxFailed(
+      store,
+      row.machineId,
+      observation.failureReason ?? 'the sandbox could not be started',
+    )
     await failSandboxStarts(
       store,
       row.machineId,

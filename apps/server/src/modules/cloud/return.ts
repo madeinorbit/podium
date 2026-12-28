@@ -140,10 +140,10 @@ export async function wantReturn(store: SessionStore, machineId: MachineId): Pro
   await reviveSandbox(store, machineId)
   const now = await store.cloudMachines.get(machineId)
   const state = now && returnStateOf(now)
-  if (state?.failed && now?.runtimeRef) {
+  if (now && state?.failed) {
     if (now.powerObserved === 'failed' && (await store.machines.awaitsEnrollment(machineId)))
       return await askAgain(store, now)
-    await beginReturn(store, machineId)
+    if (now.runtimeRef) await beginReturn(store, machineId)
   }
   await wakeOnUse(store, machineId)
 }
@@ -482,6 +482,17 @@ async function markLostChats(store: SessionStore, machineId: MachineId): Promise
       problem: 'lost',
     })
   }
+}
+
+/** The new sandbox could not be made: what waits for it says why. Nothing for any other. */
+export async function newSandboxFailed(
+  store: SessionStore,
+  machineId: MachineId,
+  reason: string,
+): Promise<void> {
+  const row = await store.cloudMachines.get(machineId)
+  const state = row && returnStateOf(row)
+  if (state) await failReturn(store, machineId, state, reason)
 }
 
 /** A step failed: the runs that waited say why, and the next use tries again. */
