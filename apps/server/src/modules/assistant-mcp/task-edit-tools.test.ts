@@ -160,7 +160,7 @@ describe('merge_task', () => {
       worktreePath: WORKTREE,
       branch: 'issue/dark-mode',
       parentBranch: 'main',
-      autoRebase: false,
+      autoRebase: true,
       expectedHead: SHA,
     })
     expect(command.runIf).toEqual({ expectedHead: SHA })
@@ -293,7 +293,7 @@ describe('merge_task', () => {
         principal,
         'trpc',
       )
-      expect(reply.outcome).toBe('refused')
+      expect(reply).toMatchObject({ outcome: 'rejected', refusal: { kind: 'unauthorized' } })
     }
   })
 })
@@ -359,7 +359,9 @@ describe('update_task', () => {
 
   it('leaves proposals, decisions and every other field to the person', async () => {
     const h = await setup()
-    const proposal = await h.task({ branch: false, stage: 'proposed' })
+    const proposal = await h.task({ branch: false })
+    const { crud, reports } = h.o.reg.issues
+    await crud.update(reports.store.serverWriter, proposal.id, { stage: 'proposed' })
     await expect(h.call(UPDATE_TOOL, { task: proposal.ref, stage: 'planning' })).rejects.toThrow(
       /is a proposal/,
     )
