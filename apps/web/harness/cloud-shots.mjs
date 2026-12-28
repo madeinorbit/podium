@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import { createServer } from 'vite'
 
+const workspace = process.argv.includes('--workspace')
 const output = resolve(process.argv[2] ?? '.artifacts/cloud')
 mkdirSync(output, { recursive: true })
 const web = fileURLToPath(new URL('..', import.meta.url))
@@ -15,113 +16,209 @@ if (existsSync(deps)) env.LD_LIBRARY_PATH = [deps, env.LD_LIBRARY_PATH].filter(B
 const browser = await chromium.launch({ env, args: ['--disable-dev-shm-usage', '--no-sandbox'] })
 const server = await createServer({
   configFile: resolve(web, 'vite.harness.config.ts'),
-  optimizeDeps: { entries: ['harness/cloud.html'] },
+  optimizeDeps: { entries: [workspace ? 'harness/cloud-workspace.html' : 'harness/cloud.html'] },
   server: { host: '127.0.0.1', port: 0, strictPort: false, proxy: {} },
 })
 try {
   await server.listen()
   const url = 'http://127.0.0.1:' + server.httpServer.address().port + '/harness/cloud.html'
-  for (const width of [1024, 390])
-    for (const theme of ['light', 'dark']) {
-      const page = await browser.newPage({
-        viewport: { width, height: 844 },
-        serviceWorkers: 'block',
-        reducedMotion: 'reduce',
-      })
-      page.setDefaultTimeout(7500)
-      page.on('pageerror', (error) => console.error(error.message))
-      page.on('console', (message) => {
-        if (message.type() === 'error') console.error(message.text().slice(0, 350))
-      })
-      const shot = async (name) => {
-        await page.waitForTimeout(200)
-        await page.screenshot({
-          path: resolve(output, [width, theme, name].join('-') + '.png'),
-          fullPage: true,
-          animations: 'disabled',
+  if (workspace) {
+    await workspaceShots(url.replace('/cloud.html', '/cloud-workspace.html'))
+  } else
+    for (const width of [1024, 390])
+      for (const theme of ['light', 'dark']) {
+        const page = await browser.newPage({
+          viewport: { width, height: 844 },
+          serviceWorkers: 'block',
+          reducedMotion: 'reduce',
         })
-      }
-      const button = (name) => page.getByRole('button', { name, exact: true })
-      const item = (name) => page.getByRole('menuitem', { name })
-      const dismissOverlay = async () => {
-        for (
-          let depth = 0;
-          depth < 3 &&
-          (await page.locator('[role="menu"]:visible,[role="dialog"]:visible').count());
-          depth++
-        ) {
-          await page.keyboard.press('Escape')
-          await page.waitForTimeout(220)
+        page.setDefaultTimeout(7500)
+        page.on('pageerror', (error) => console.error(error.message))
+        page.on('console', (message) => {
+          if (message.type() === 'error') console.error(message.text().slice(0, 350))
+        })
+        const shot = async (name) => {
+          await page.waitForTimeout(200)
+          await page.screenshot({
+            path: resolve(output, [width, theme, name].join('-') + '.png'),
+            fullPage: true,
+            animations: 'disabled',
+          })
         }
-      }
-      await page.goto(url + '?theme=' + theme)
-      await page.getByText('Starting Codex').waitFor({ timeout: 60000 })
-      await page.evaluate(() => document.fonts.ready)
-      await expect(page.getByText('Shared by 4', { exact: false })).toBeVisible()
-      await expect(page.getByText('Signing in')).toBeVisible()
-      await shot('steps')
-      for (const [name, option, file] of [
-        ['New task', /Size, Medium/, 'size'],
-        ['Add agent', /Sandbox, This task/, 'add-agent'],
-        ['Sub-task', /Sandbox, Its own/, 'subtask'],
-        ['Plan', null, 'disabled'],
-      ]) {
-        await button(name).focus()
-        await page.keyboard.press('Enter')
-        await item(/^Cloud/).waitFor()
-        if (file === 'size') await expect(item(/^Sandbox,/)).toHaveCount(0)
-        if (option) {
-          await item(option).focus()
-          await page.keyboard.press('ArrowRight')
-          await expect(page.getByRole('menu')).toHaveCount(2)
+        const button = (name) => page.getByRole('button', { name, exact: true })
+        const item = (name) => page.getByRole('menuitem', { name })
+        const dismissOverlay = async () => {
+          for (
+            let depth = 0;
+            depth < 3 &&
+            (await page.locator('[role="menu"]:visible,[role="dialog"]:visible').count());
+            depth++
+          ) {
+            await page.keyboard.press('Escape')
+            await page.waitForTimeout(220)
+          }
         }
-        if (file === 'add-agent' || file === 'subtask') {
-          await expect(page.getByText('Another sandbox')).toBeVisible()
-          await expect(item(/Join Invoices.*Running/)).toBeVisible()
+        await page.goto(url + '?theme=' + theme)
+        await page.getByText('Starting Codex').waitFor({ timeout: 60000 })
+        await page.evaluate(() => document.fonts.ready)
+        await expect(page.getByText('Shared by 4', { exact: false })).toBeVisible()
+        await expect(page.getByText('Signing in')).toBeVisible()
+        await shot('steps')
+        for (const [name, option, file] of [
+          ['New task', /Size, Medium/, 'size'],
+          ['Add agent', /Sandbox, This task/, 'add-agent'],
+          ['Sub-task', /Sandbox, Its own/, 'subtask'],
+          ['Plan', null, 'disabled'],
+        ]) {
+          await button(name).focus()
+          await page.keyboard.press('Enter')
+          await item(/^Cloud/).waitFor()
+          if (file === 'size') await expect(item(/^Sandbox,/)).toHaveCount(0)
+          if (option) {
+            await item(option).focus()
+            await page.keyboard.press('ArrowRight')
+            await expect(page.getByRole('menu')).toHaveCount(2)
+          }
+          if (file === 'add-agent' || file === 'subtask') {
+            await expect(page.getByText('Another sandbox')).toBeVisible()
+            await expect(item(/Join Invoices.*Running/)).toBeVisible()
+          }
+          await shot(file)
+          await dismissOverlay()
         }
-        await shot(file)
+        await button('Sub-tasks run in').click()
+        await item('Their own sandboxes').waitFor()
+        await shot('subtask-setting')
         await dismissOverlay()
-      }
-      await button('Sub-tasks run in').click()
-      await item('Their own sandboxes').waitFor()
-      await shot('subtask-setting')
-      await dismissOverlay()
-      const menu = async (row) =>
-        page
-          .locator('[data-state="' + row + '"]')
-          .getByRole('button')
-          .first()
-          .click()
-      await menu('Sleeping')
-      await item('Wake').waitFor()
-      await shot('wake')
-      await dismissOverlay()
-      for (const [label, file] of [
-        ['Put to sleep', 'sleep'],
-        ['Move to a machine', 'move'],
-        ['Delete sandbox', 'delete'],
-      ]) {
-        await menu('Shared sandbox')
-        await item(label).waitFor()
-        if (file === 'sleep') {
-          await expect(page.getByText('2 tasks · 2 agents')).toBeVisible()
-          await shot('shared-menu')
-        }
-        await item(label).click()
-        await page.getByRole('dialog').waitFor()
-        if (file === 'sleep') {
-          await expect(page.getByText('Working · Add the export action')).toBeVisible()
-          await expect(page.getByText('Working · Check page breaks')).toHaveCount(0)
-        }
-        if (file === 'delete') await expect(button('Delete sandbox')).toBeEnabled()
-        if (file === 'move') await expect(button('Laptop')).toBeEnabled()
-        await shot(file)
+        const menu = async (row) =>
+          page
+            .locator('[data-state="' + row + '"]')
+            .getByRole('button')
+            .first()
+            .click()
+        await menu('Sleeping')
+        await item('Wake').waitFor()
+        await shot('wake')
         await dismissOverlay()
+        for (const [label, file] of [
+          ['Put to sleep', 'sleep'],
+          ['Move to a machine', 'move'],
+          ['Delete sandbox', 'delete'],
+        ]) {
+          await menu('Shared sandbox')
+          await item(label).waitFor()
+          if (file === 'sleep') {
+            await expect(page.getByText('2 tasks · 2 agents')).toBeVisible()
+            await shot('shared-menu')
+          }
+          await item(label).click()
+          await page.getByRole('dialog').waitFor()
+          if (file === 'sleep') {
+            await expect(page.getByText('Working · Add the export action')).toBeVisible()
+            await expect(page.getByText('Working · Check page breaks')).toHaveCount(0)
+          }
+          if (file === 'delete') await expect(button('Delete sandbox')).toBeEnabled()
+          if (file === 'move') await expect(button('Laptop')).toBeEnabled()
+          await shot(file)
+          await dismissOverlay()
+        }
+        await page.close()
+        console.log('Captured', width, theme)
       }
-      await page.close()
-      console.log('Captured', width, theme)
-    }
 } finally {
   await browser.close()
   await server.close()
+}
+
+async function workspaceShots(url) {
+  const failed = []
+  for (const width of [1366, 390])
+    for (const theme of ['light', 'dark']) {
+      const page = await browser.newPage({
+        viewport: { width, height: width === 390 ? 844 : 864 },
+        serviceWorkers: 'block',
+        reducedMotion: 'reduce',
+      })
+      page.on('pageerror', (error) =>
+        console.error('workspace error', error.message.slice(0, 320), error.stack?.slice(0, 280)),
+      )
+      page.on('console', (message) => {
+        if (message.type() === 'error') console.error(message.text().slice(0, 210))
+      })
+      page.setDefaultTimeout(7500)
+      const capture = async (file) => {
+        await page.evaluate(() => document.fonts.ready)
+        await page.waitForTimeout(300)
+        await page.screenshot({
+          path: resolve(output, [width, theme, file].join('-') + '.png'),
+          animations: 'disabled',
+        })
+        console.log('Captured', width, theme, file)
+      }
+      for (const scene of ['starting', 'failed', 'sleeping', 'composer', 'list', 'dialog']) {
+        try {
+          await page.goto(url + '?demo=1&scene=' + scene + '&theme=' + theme)
+          await page
+            .locator('[data-scene]')
+            .first()
+            .waitFor({ timeout: scene === 'starting' ? 45000 : 10000 })
+          if (scene === 'dialog') {
+            const dialog = page.getByRole('dialog')
+            await dialog.getByLabel('Title', { exact: true }).fill('Check the PDF layout')
+            await dialog
+              .getByLabel('Description', { exact: true })
+              .fill('Test page breaks on invoices with 50 or more line items.')
+            const machine = dialog.getByRole('button', { name: 'Machine', exact: true })
+            await machine.click()
+            await page.getByRole('menuitem', { name: /^Cloud/ }).click()
+            await expect(machine).toHaveText('Cloud')
+            await capture('new-task')
+            await machine.click()
+            await expect(page.getByRole('menuitem', { name: /Sandbox,/ })).toHaveCount(0)
+            await page.getByRole('menuitem', { name: /Size, Medium/ }).click()
+            await page.getByRole('menuitem', { name: /Large.*8 vCPU/ }).click()
+            await expect(machine).toHaveText('Cloud · Large')
+            await capture('choose-size')
+            await page.keyboard.press('Escape')
+            await page.waitForTimeout(180)
+            if (await page.getByRole('menu').count()) await page.keyboard.press('Escape')
+            await capture('new-task-large')
+          } else if (scene === 'composer') {
+            await page.getByText('Asleep · wakes when you write').first().waitFor()
+            const composer = page.locator('textarea:visible').last()
+            await expect(composer).toBeEnabled()
+            await composer.fill('Can you check the mobile layout too?')
+            await capture('sleeping-composer')
+          } else if (scene === 'list') {
+            const list = page.getByTestId('work-scroll')
+            await list.getByText('Export invoices', { exact: true }).first().waitFor()
+            await list
+              .getByText(/Cloud · Starting/)
+              .first()
+              .waitFor()
+            await capture('mixed-tasks')
+          } else {
+            const task = page.getByTestId('issue-page')
+            await task
+              .getByText(
+                scene === 'starting'
+                  ? 'Starting sandbox'
+                  : scene === 'failed'
+                    ? /No sandbox is free right now/
+                    : /Asleep · wakes/,
+              )
+              .first()
+              .waitFor()
+            await capture(scene)
+          }
+        } catch (error) {
+          console.error('Scene failed', width, theme, scene, error.message.slice(0, 420))
+          await capture(scene + '-error')
+          failed.push(scene)
+          if (failed.length === 1 && !(await page.locator('[data-scene]').count())) throw error
+        }
+      }
+      await page.close()
+      if (failed.length) throw new Error('Review failed scenes ' + failed.join(', '))
+    }
 }
