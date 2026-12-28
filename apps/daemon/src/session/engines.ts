@@ -319,6 +319,11 @@ export class SessionEngineScope implements EngineProcessOwner {
     return engineAdapter(this.durable, label).has(label)
   }
 
+  /** What the engine wrote, read without an attachment. */
+  async readEngineOutput(label: string): Promise<Buffer | undefined> {
+    return await engineAdapter(this.durable, label).readOutput?.(label)
+  }
+
   /** Detach-or-terminate the engine's process (spec §4.8 step 6), then remove
    *  the listener this layer minted for it. */
   async destroyEngine(label: string, sessionId?: SessionId): Promise<void> {
@@ -356,6 +361,7 @@ export class SessionEngineScope implements EngineProcessOwner {
     }
     return {
       startEngine: (req) => scope.startEngine(req),
+      readEngineOutput: (label) => scope.readEngineOutput(label),
       async reattachEngine(input) {
         const hold = await scope.reattachEngine(input)
         if (input.sessionId === undefined) return hold

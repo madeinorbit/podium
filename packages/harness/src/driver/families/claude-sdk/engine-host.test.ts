@@ -392,6 +392,48 @@ describe('the claude stream engine host', () => {
     host.releaseEngines()
   })
 
+  it('does not end an engine for a model change when its conversation is gone (POD-9290)', async () => {
+    const attachment = fakeAttachment({ childPid: 4242 })
+    const destroyed: string[] = []
+    const ports = fakePorts({ spawn: attachment, destroyed })
+    const gone = 'The file of this chat is gone.'
+    const host = createClaudeEngineHost(
+      hostDeps(ports, journalStore(), { conversationGone: async () => gone }),
+    )
+    const users = () => attachment.writes.filter((line) => JSON.parse(line).type === 'user').length
+    const input = turnInput('first', 'conversation-1')
+    const model = { model: 'opus', effort: 'high' }
+    const first = host.startTurn({ ...input, spec: { ...input.spec, model } })
+    await vi.waitFor(() => expect(attachment.writes.length).toBeGreaterThan(0))
+    answerHandshake(attachment, 'conversation-1')
+    await vi.waitFor(() => expect(users()).toBe(1))
+    endTurn(attachment)
+    await first.done
+
+    // The message itself names another model: refused with the reason, and never sent.
+    const next = { ...input, newConversation: false, spec: { ...input.spec, model } }
+    const asked = host.startTurn({
+      ...next,
+      turn: { ...input.turn, overrides: { supported: true, value: { model: 'sonnet' } } },
+    })
+    asked.done.catch(() => {})
+    const refusal = await asked.accepted.then(
+      () => undefined,
+      (error: Error) => error,
+    )
+    expect(refusal?.message).toBe(gone)
+    expect(wasNeverSent(refusal)).toBe(true)
+
+    // A policy saved before is not worth the conversation: the message goes to the same engine.
+    const kept = host.startTurn({ ...next, spec: { ...input.spec, model: { model: 'sonnet' } } })
+    await vi.waitFor(() => expect(users()).toBe(2))
+    endTurn(attachment)
+    await kept.done
+    expect(ports.spawned).toHaveLength(1)
+    expect(destroyed).toEqual([])
+    host.releaseEngines()
+  })
+
   it('never launches an engine for an opaque native read and observes across turns', async () => {
     const attachment = fakeAttachment()
     const ports = fakePorts({ spawn: attachment })
@@ -881,5 +923,42 @@ describe('attachments on the user line (POD-6093)', () => {
       { type: 'text', text: '/staged/a3.svg\nsee' },
     ])
     expect(read).not.toHaveBeenCalled()
+  })
+})
+
+describe('work beyond a turn (POD-9322)', () => {
+  const SESSION = 'sess-beyond' as SessionId
+  const host = (alive: boolean, output: Buffer | undefined) => {
+    const read: string[] = []
+    const ports = fakePorts({ engineAlive: alive })
+    ports.engines.readEngineOutput = async (label) => {
+      read.push(label)
+      return output
+    }
+    const deps = hostDeps(ports, journalStore())
+    deps.engines = { ...deps.engines, readEngineOutput: ports.engines.readEngineOutput } as never
+    return { read, engine: createClaudeEngineHost(deps) }
+  }
+  const tasks = (n: number) =>
+    Buffer.from(
+      `${JSON.stringify({ type: 'result' })}\n${JSON.stringify({
+        type: 'system',
+        subtype: 'background_tasks_changed',
+        tasks: Array.from({ length: n }, (_, i) => ({ task_id: `t${i}` })),
+      })}\n`,
+    )
+
+  it('is read from the output of the engine under the session label, attached or not', async () => {
+    const busy = host(true, tasks(1))
+    expect(await busy.engine.workBeyondTurn?.(SESSION)).toBe(true)
+    expect(busy.read).toEqual([`podium-cl-${SESSION}`])
+    expect(await host(true, tasks(0)).engine.workBeyondTurn?.(SESSION)).toBe(false)
+  })
+
+  it('is none without an engine, and unknown when the output cannot be read', async () => {
+    const gone = host(false, tasks(1))
+    expect(await gone.engine.workBeyondTurn?.(SESSION)).toBe(false)
+    expect(gone.read).toEqual([])
+    expect(await host(true, undefined).engine.workBeyondTurn?.(SESSION)).toBeUndefined()
   })
 })

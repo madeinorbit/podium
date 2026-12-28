@@ -146,6 +146,8 @@ export interface ClaudeSdkSessionDeps extends ServerSessionFramePorts {
   /** Podium's annotation log (POD-6258): where items the CLI never writes to
    *  its JSONL are kept, for the daemon's read layer to weave back in. */
   annotations?: Pick<TranscriptAnnotationStore, 'append'>
+  /** See `ClaudeSdkRuntimeHost.conversationGone`. */
+  conversationGone?: ClaudeSdkRuntimeHost['conversationGone']
   transcript: {
     readHistory(
       session: {
@@ -249,6 +251,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
     ...(deps.askUserGate ? { askUserGate: deps.askUserGate } : {}),
     ...(deps.isSessionWorktree ? { isSessionWorktree: deps.isSessionWorktree } : {}),
     stopEngine: (sessionId, retire) => deps.engine.stopEngine(sessionId, retire),
+    ...(deps.conversationGone ? { conversationGone: deps.conversationGone } : {}),
     recordModelPolicy(sessionId, policy) {
       const entry = deps.engine.bindings.recorded(sessionId)
       if (!entry) return
@@ -263,6 +266,7 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
       })
     },
     releaseEngines: () => deps.engine.releaseEngines(),
+    workBeyondTurn: async (sessionId) => await deps.engine.workBeyondTurn?.(sessionId),
     ...(engineProcessFor ? { processFor: engineProcessFor } : {}),
     // THE SESSION FILE IS THE CONVERSATION (POD-6280): the Store's tail of it,
     // through the mapper reads use, so live items and read items are one item.

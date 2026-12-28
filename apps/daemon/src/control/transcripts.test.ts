@@ -1,10 +1,11 @@
 import { mkdir, mkdtemp, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asSessionId } from '@podium/model'
+import { type AgentKind, asSessionId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import {
   checkTranscriptPaths,
+  conversationResumable,
   readTranscriptMirror,
   sourceForRead,
   type TranscriptArchiveContext,
@@ -55,6 +56,24 @@ describe('retained native archive boundary', () => {
         hasMore: false,
       }),
     )
+  })
+
+  it('says whether a parked session could take its conversation up again (POD-9290)', async () => {
+    const session = (agentKind: AgentKind, kind: string, value: string) => ({
+      sessionId: asSessionId('to-park'),
+      agentKind,
+      cwd: '/moved/workspace',
+      resume: { kind, value },
+    })
+    const claude = session('claude-code', 'claude-session', 'external')
+    expect(await conversationResumable(ctx, claude)).toBe(true)
+    await rm(path)
+    expect(await conversationResumable(ctx, claude)).toBe(false)
+    expect(await conversationResumable(ctx, session('codex', 'codex-thread', 'gone'))).toBe(false)
+    expect(await conversationResumable(ctx, session('grok', 'grok-session', 'gone'))).toBe(false)
+    expect(await conversationResumable(ctx, session('pi', 'pi-session', 'gone'))).toBe(false)
+    // OpenCode keeps its conversations in a store of its own: there is no file to miss.
+    expect(await conversationResumable(ctx, session('opencode', 'opencode-session', 'x'))).toBe(true)
   })
 
   it('mirrors byte ranges with the native inode, including EOF identity', async () => {

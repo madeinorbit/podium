@@ -462,26 +462,29 @@ export class HibernationDecider {
     const ready = this.ports.readyToPark(
       gated.filter((session) => session.agentKind !== 'shell').map((s) => s.sessionId),
     )
-    const target = gated
+    const targets = gated
       .filter((session) => session.agentKind === 'shell' || ready.has(session.sessionId))
-      .sort((a, b) => quietSinceMs(a) - quietSinceMs(b))[0]
-    if (!target) return
-    if (target.agentKind === 'shell') {
-      const decision = this.decideForShell(target, idleShellMinutes, backstopMinutes, now)
-      if (decision.verdict === 'keep') return
-      if (!(await this.actOnShell(target, decision, failed))) return
-      log.info('idle backstop reached — retiring a shell session', {
+      .sort((a, b) => quietSinceMs(a) - quietSinceMs(b))
+    for (const target of targets) {
+      if (target.agentKind === 'shell') {
+        const decision = this.decideForShell(target, idleShellMinutes, backstopMinutes, now)
+        if (decision.verdict === 'keep') return
+        if (!(await this.actOnShell(target, decision, failed))) return
+        log.info('idle backstop reached — retiring a shell session', {
+          backstopMinutes,
+          sessionId: target.sessionId,
+          reason: decision.reason,
+        })
+        return
+      }
+      // One that must keep running does not hold back the next: it is the oldest at every pass.
+      if (!(await this.tryHibernateCandidate(target, 'backstop', failed))) continue
+      log.info('idle backstop reached — parking a session', {
         backstopMinutes,
         sessionId: target.sessionId,
-        reason: decision.reason,
       })
       return
     }
-    if (!(await this.tryHibernateCandidate(target, 'backstop', failed))) return
-    log.info('idle backstop reached — parking a session', {
-      backstopMinutes,
-      sessionId: target.sessionId,
-    })
   }
 
   /**
