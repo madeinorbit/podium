@@ -1,0 +1,1 @@
+ALTER TABLE "assistant_connections" ADD COLUMN "nickname" text COLLATE "C";

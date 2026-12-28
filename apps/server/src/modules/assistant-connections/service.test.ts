@@ -181,6 +181,36 @@ describe('connecting', () => {
     const unnamed = await h.connect(h.admin, { clientId: 'client-unnamed', clientName: '  ' })
     expect(unnamed.clientName).toBe('client-unnamed')
   })
+
+  it('its person’s name for it is what it is called; the registered one stays', async () => {
+    const h = await harness()
+    const { id } = await h.connect(h.admin, {
+      ...CHATGPT,
+      clientName: 'Cursor',
+      name: ' Grok\nbot ',
+    })
+    const named = async () => (await h.connections.namesOf([id])).get(id)
+    expect(await named()).toBe('Grok bot')
+    expect(await h.connections.get(id)).toMatchObject({
+      clientName: 'Cursor',
+      nickname: 'Grok bot',
+    })
+    // Signing in again keeps it, unless the consent page gave another.
+    await h.connect()
+    expect(await named()).toBe('Grok bot')
+    await h.connect(h.admin, { ...CHATGPT, name: 'Phone bot' })
+    expect(await named()).toBe('Phone bot')
+    await h.connections.updatePolicy(h.admin, id, { paused: true })
+    expect(await h.connections.resolvePrincipal(id)).toMatchObject({
+      message: expect.stringMatching(/^Phone bot is paused/),
+    })
+    // Blank, or the registered name typed again, is no name of its own.
+    for (const name of ['  ', 'Cursor', null]) {
+      await h.connections.updatePolicy(h.admin, id, { name: 'Phone bot' })
+      expect((await h.connections.updatePolicy(h.admin, id, { name })).nickname).toBeNull()
+      expect(await named()).toBe('Cursor')
+    }
+  })
 })
 
 describe('who may act now', () => {
@@ -453,8 +483,14 @@ describe('nothing else', () => {
     await h.o.call.issues.reparent({ id: own.id, parentId: outside[0]?.id ?? null })
     expect((await h.run(h.as(principal), 'get', { id: own.id })).id).toBe(own.id)
 
-    // Signing in again, also under the wider question, is not the switch; Settings is.
-    expect((await h.connect(h.admin, { ...NARROW, allTasks: true })).allTasks).toBe(false)
+    // Signing in again widens nothing; the person's choice does, in Settings or at the consent.
+    expect((await h.connect(h.admin, NARROW)).allTasks).toBe(false)
+    expect((await h.connect(h.admin, { ...NARROW, allTasks: true })).allTasks).toBe(true)
+    expect((await h.connect(h.admin, NARROW)).allTasks).toBe(true)
+    expect(await h.connect(h.admin, { ...NARROW, allTasks: false })).toMatchObject({
+      id: narrow.id,
+      allTasks: false,
+    })
     await h.connections.updatePolicy(h.admin, narrow.id, { allTasks: true })
     const wide = await h.principalOf(narrow.id)
     for (const { id } of outside) expect((await h.run(h.as(wide), 'get', { id })).id).toBe(id)
@@ -518,7 +554,9 @@ describe('nothing else', () => {
     const principal = await h.principalOf((await h.connect()).id)
     const task = await h.task(principal)
     for (const [proc, input] of [
-      ['update', { id: task.id, patch: { title: 'renamed' } }],
+      // Its edits are the fields of `update_task`; the rest of the patch is not reached.
+      ['update', { id: task.id, patch: { title: 'renamed', archived: true } }],
+      ['action', { id: task.id, kind: 'merge' }],
       ['reparent', { id: task.id, parentId: null }],
       ['delete', { id: task.id }],
       ['share', { id: task.id }],
@@ -623,6 +661,7 @@ describe('the repositories it may use', () => {
     await h.o.store.assistantConnections.setPolicy({
       id: connection.id,
       memberId: h.admin,
+      nickname: null,
       repos: [{ not: 'an id' } as never],
       agentProfileId: null,
       allTasks: false,

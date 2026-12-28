@@ -420,6 +420,15 @@ export const IssuePrCommandBody = z.object({
 })
 export type IssuePrCommandBody = z.infer<typeof IssuePrCommandBody>
 
+/** A commit as a caller names it: whole, or its first 7 characters and more, in lower case. */
+export const CommitNameField = z.string().regex(/^[0-9a-f]{7,64}$/)
+
+/**
+ * `expectedHead`: the commit the caller looked at (POD-9320). A branch at any other commit is
+ * `head-moved` and nothing is rebased or merged. The command carries the same value as its
+ * `run_if` ({@link IssueMergeRunIf}), so a daemon that does not know the field refuses the
+ * command instead of merging unchecked.
+ */
 export const IssueMergeCommandBody = z.object({
   issueId: z.string().min(1).max(512),
   repoPath: z.string().min(1).max(4096),
@@ -428,15 +437,21 @@ export const IssueMergeCommandBody = z.object({
   branch: z.string().min(1).max(1024),
   parentBranch: z.string().min(1).max(1024),
   autoRebase: z.boolean(),
+  expectedHead: CommitNameField.optional(),
 })
 export type IssueMergeCommandBody = z.infer<typeof IssueMergeCommandBody>
+
+/** The condition of a merge that names a commit: "only if you can check this". */
+export const IssueMergeRunIf = z.object({ expectedHead: CommitNameField }).strict()
+export type IssueMergeRunIf = z.infer<typeof IssueMergeRunIf>
 
 /** The most bytes of git output an issue git result keeps (the last 32 KB, `truncated`). */
 export const ISSUE_GIT_OUTPUT_MAX_BYTES = 32 * 1024
 
 /**
  * What an issue git command reports, succeeded or failed. `output` is git's (or the GitHub
- * CLI's) words, cut to their last 32 KB. `head`: the rebased branch's commit. `prUrl`: the pull
+ * CLI's) words, cut to their last 32 KB. `head`: the rebased branch's commit, or
+ * on `head-moved` the commit the branch is at. `prUrl`: the pull
  * request, `prExisted` when it was there already. `landedSha`: the commit the parent branch now
  * holds; `alreadyLanded` when the branch was in the parent before the merge. `rebased` and
  * `rebaseSkipped`: whether the merge rebased first, and why not. `currentBranch`: the branch the

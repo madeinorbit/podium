@@ -40,6 +40,11 @@ const ConnectionId = z.string().max(64).pipe(AssistantConnectionIdField)
 export const assistantConnectionUpdateInput = z.object({
   id: ConnectionId,
   /**
+   * What the person calls it, shown wherever the assistant is named; `null` or blank = the name
+   * it registered with. Omit to keep it.
+   */
+  name: z.string().max(100).nullable().optional(),
+  /**
    * The repo allowlist, by repository id; `null` = every repo of the workspace. Omit to keep
    * it. Ids and not paths: one repository has a different path on each machine.
    */
@@ -81,8 +86,8 @@ const REDACTION: RedactionPolicy = {
   inputPaths: [],
   outputPaths: [],
   note:
-    'Nothing redacted. The input is a connection id, repository ids, a profile name and two flags; the output is ' +
-    'the connection row (client name, policy, dates). No token or credential is stored on ' +
+    'Nothing redacted. The input is a connection id, a name, repository ids, a profile name and two flags; the output is ' +
+    'the connection row (names, policy, dates). No token or credential is stored on ' +
     'the row, so none can be returned.',
 }
 

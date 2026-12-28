@@ -26,6 +26,7 @@ import {
   AssistantConnectionNotFound,
   type AssistantConnectionRecord,
   type AssistantConnectionService,
+  connectionName,
 } from './service'
 import type { SignInState } from './sign-ins'
 
@@ -49,6 +50,9 @@ export interface AssistantConnectionState {
 export interface AssistantConnectionView {
   readonly id: AssistantConnectionId
   readonly clientId: string
+  /** What to call it: its person's name for it, else the registered one. */
+  readonly name: string
+  /** The name the client registered with, shown beside a name of the person's own. */
   readonly clientName: string
   readonly repos: readonly RepoId[] | null
   readonly agentProfileId: string | null
@@ -79,6 +83,7 @@ export interface AssistantRepoChoice {
 export const connectionView = (row: AssistantConnectionRecord): AssistantConnectionView => ({
   id: row.id,
   clientId: row.clientId,
+  name: connectionName(row),
   clientName: row.clientName,
   repos: row.repos,
   agentProfileId: row.agentProfileId,
@@ -150,6 +155,7 @@ export async function updateConnection(
   }
   const row = await state.connections
     .updatePolicy(state.member, input.id, {
+      ...(input.name === undefined ? {} : { name: input.name }),
       ...(input.repos === undefined ? {} : { repos: input.repos }),
       ...(agentProfileId === undefined ? {} : { agentProfileId }),
       ...(input.allTasks === undefined ? {} : { allTasks: input.allTasks }),

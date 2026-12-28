@@ -319,6 +319,7 @@ describe('current state and recovery', () => {
       memberId: MEMBER,
       clientId: 'https://assistant.example/client.json',
       clientName: 'ChatGPT',
+      nickname: null,
       repos: null,
       agentProfileId: null,
       createdAt: '2026-12-01T00:00:00.000Z',

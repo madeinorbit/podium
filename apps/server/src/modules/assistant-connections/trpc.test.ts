@@ -27,6 +27,7 @@ describe('assistantConnections', () => {
       {
         id: h.connection.id,
         clientId: 'client-chatgpt',
+        name: 'ChatGPT',
         clientName: 'ChatGPT',
         repos: null,
         agentProfileId: null,
@@ -67,6 +68,18 @@ describe('assistantConnections', () => {
     })
     expect(await h.api.update({ id, paused: true })).toMatchObject({ allTasks: true, paused: true })
     expect((await h.api.list()).connections[0]).toMatchObject({ allTasks: true, paused: true })
+  })
+
+  it('update names it, and the registered name stays beside it', async () => {
+    const h = await harness()
+    const { id } = h.connection
+    expect(await h.api.update({ id, name: 'Grok bot' })).toMatchObject({
+      name: 'Grok bot',
+      clientName: 'ChatGPT',
+    })
+    expect((await h.api.list()).connections[0]).toMatchObject({ name: 'Grok bot' })
+    expect(await h.api.names({ ids: [id] })).toEqual([{ id, name: 'Grok bot' }])
+    expect(await h.api.update({ id, name: null })).toMatchObject({ name: 'ChatGPT' })
   })
 
   it('names tells what an assistant is called, also after its connection ended', async () => {

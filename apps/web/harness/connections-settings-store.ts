@@ -38,6 +38,7 @@ export function useWorklistPoolProjection<T>(read: (pool: MobxPool) => T): T {
 const connection = (name: string, over: Partial<Connection>): Connection => ({
   id: asAssistantConnectionId(`acn-${name}`),
   clientId: `https://${name.toLowerCase()}.example/client.json`,
+  name,
   clientName: name,
   repos: null,
   agentProfileId: null,
@@ -57,7 +58,8 @@ const CONNECTIONS: readonly Connection[] = [
     agentProfileId: 'profile-review',
     signIn: { state: 'active', until: at(24 * DAY) },
   }),
-  connection('Grok', {
+  connection('Grok bot', {
+    clientName: 'Cursor',
     lastUsedAt: at(-3 * DAY),
     paused: true,
     allTasks: false,
@@ -76,10 +78,11 @@ export function fakeConnections(empty: boolean): ConnectionsApi {
   return {
     list: async () => ({ connections: [...rows], repos: REPOS }),
     profiles: async () => PROFILES,
-    update: async ({ id, repos, agentProfile, allTasks, paused }) => {
+    update: async ({ id, name, repos, agentProfile, allTasks, paused }) => {
       const row = find(id)
       const next: Connection = {
         ...row,
+        ...(name === undefined ? {} : { name: name?.trim() || row.clientName }),
         ...(repos === undefined ? {} : { repos: repos && [...repos] }),
         ...(agentProfile === undefined ? {} : { agentProfileId: agentProfile }),
         ...(allTasks === undefined ? {} : { allTasks }),

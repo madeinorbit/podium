@@ -9,6 +9,13 @@
  *
  * - WHO MAY: the issue's write scope, as the issue command `action` checks it, at creation.
  *   Nothing is checked again at the hand-over (`recheck` is not set): today's rule, kept.
+ * - AN OUTSIDE ASSISTANT may ask for a merge, and for nothing else here (POD-9320): its
+ *   connection's guard decides `merge` on the task at creation, the record names the connection,
+ *   and it is asked again at the hand-over, so a merge that waited for its machine is not sent for
+ *   an assistant revoked or paused meanwhile.
+ * - ONLY IF THE BRANCH IS STILL AT A COMMIT: a merge may name the commit the caller looked at
+ *   (`expectedHead`). The machine checks it, holding the repository's lock. The command's `run_if`
+ *   says so too, which a daemon that cannot check refuses.
  * - PARTITION `repo:<machine>:<repository path>`: two git actions of one repository move the
  *   same refs, so they run one after the other; other git work of the repository is kept apart
  *   by the daemon's repository lock.
@@ -25,12 +32,20 @@
  *   the job that closes the issue (`finish-landing-job.ts`). The close writes session rows and
  *   announces itself, which an ending transaction may not.
  */
-import { asIssueId, type EffectTarget, type IssueId, type MachineId } from '@podium/model'
+import {
+  AssistantConnectionId,
+  asIssueId,
+  type EffectTarget,
+  type IssueId,
+  type MachineId,
+} from '@podium/model'
 import type { SyncSubmitRefusal } from '@podium/protocol'
 import { issueMergeStatus, issuePrStatus, issueRebaseStatus } from '@podium/protocol/command-status'
 import {
+  CommitNameField,
   IssueGitCommandResult,
   IssueMergeCommandBody,
+  type IssueMergeRunIf,
   IssuePrCommandBody,
   IssueRebaseCommandBody,
   type MachineCommandKind,
@@ -40,6 +55,8 @@ import type { CommandPrincipal } from '../../command-principal'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { IssueRow, SessionStore } from '../../store'
 import type { WorktreeEndWrite } from '../../store/issues'
+import { CONNECTION_MERGE } from '../assistant-connections/guard'
+import { connectionAtHandOver } from '../assistant-connections/hand-over-check'
 import {
   type CommandEndedContext,
   type CommandRequestContext,
@@ -47,6 +64,7 @@ import {
   defineCommandKind,
   type MachineCommandView,
   onCommandEnded,
+  PrepareRefusal,
   type RequestAnswered,
   type RequestedCommand,
 } from '../machine-commands'
@@ -77,6 +95,16 @@ export const issueGitPartition = (machineId: MachineId, repoPath: string): strin
 /** The client's input: the issue is the target, so there is nothing else. */
 const NoInput = z.object({}).strict()
 
+/** A merge's: the commit the caller looked at, when the branch must still be there. */
+const MergeInput = z.object({ expectedHead: CommitNameField.optional() }).strict()
+export type IssueMergeInput = z.infer<typeof MergeInput>
+
+/** The body as the server stores it: the machine's, and the assistant that asked, if one did. */
+const StoredMergeBody = IssueMergeCommandBody.extend({
+  connection: AssistantConnectionId.optional(),
+})
+type StoredMergeBody = z.infer<typeof StoredMergeBody>
+
 function actionDef(): AnyIssueCommandDef {
   const def = (issueRegistry.defs as Record<string, AnyIssueCommandDef>).action
   if (def === undefined) throw new Error('issue git commands: no issue command named action')
@@ -92,6 +120,19 @@ async function allowed(
   if (principal.kind === 'system' || target.kind !== 'issue') return undefined
   const caller: IssueCaller = { capability: principal.capability, principal }
   return await issueTarget(context.services, actionDef(), { id: target.id }, caller)
+}
+
+/** The same for a merge, which a connection's guard knows under a name of its own. */
+async function mayMerge(
+  target: EffectTarget,
+  principal: CommandPrincipal,
+  context: CommandRequestContext,
+) {
+  if (principal.kind !== 'connection') return await allowed(target, principal, context)
+  if (target.kind !== 'issue') return undefined
+  const caller: IssueCaller = { capability: principal.capability, principal }
+  const input = { id: target.id }
+  return await issueTarget(context.services, actionDef(), input, caller, CONNECTION_MERGE)
 }
 
 const conflict = (message: string): SyncSubmitRefusal => ({ kind: 'conflict', message })
@@ -183,46 +224,77 @@ defineCommandKind<IssuePrCommandBody>({
   },
 })
 
-defineCommandKind<IssueMergeCommandBody>({
+/** The merge a person or their assistant asks for, read from the rows now. */
+async function mergeOf(
+  store: SessionStore,
+  target: EffectTarget,
+  now: number,
+  { expectedHead }: IssueMergeInput,
+  connection: AssistantConnectionId | undefined,
+): Promise<Planned<StoredMergeBody>> {
+  const started = await startedIssue(store, target)
+  if (isRefusal(started)) return started
+  const { issue, machineId } = started
+  if (issue.landedAt) {
+    // Landed already: answered without the machine, and its close asked for again.
+    if (awaitsLandingClose(issue)) await scheduleFinishLanding(store, issue.id)
+    return {
+      machineId,
+      answered: {
+        output: 'already landed',
+        alreadyLanded: true,
+        ...(issue.landedSha ? { landedSha: issue.landedSha } : {}),
+      } satisfies IssueGitCommandResult,
+    }
+  }
+  const settings = await store.settings.getSettings()
+  const worktreePath =
+    issue.worktreePath && !issue.worktreePendingSince ? issue.worktreePath : undefined
+  return {
+    machineId,
+    partition: issueGitPartition(machineId, issue.repoPath),
+    startBy: now + ISSUE_GIT_START_BY_MS,
+    body: {
+      issueId: issue.id,
+      repoPath: issue.repoPath,
+      ...(worktreePath ? { worktreePath } : {}),
+      branch: issue.branch!,
+      parentBranch: issue.parentBranch,
+      autoRebase: settings.gitWorkflow.autoRebaseBeforeMerge === true,
+      ...(expectedHead ? { expectedHead } : {}),
+      ...(connection ? { connection } : {}),
+    },
+    ...(expectedHead ? { runIf: { expectedHead } satisfies IssueMergeRunIf } : {}),
+  }
+}
+
+defineCommandKind<StoredMergeBody>({
   kind: ISSUE_GIT_KIND.merge,
-  schema: IssueMergeCommandBody,
+  schema: StoredMergeBody,
+  prepare: async (command, store) => {
+    const { connection, ...body } = StoredMergeBody.parse(command.body)
+    if (connection === undefined) return body
+    const task = { kind: 'issue', id: asIssueId(body.issueId) } as const
+    if ((await connectionAtHandOver(store, connection, task)).ok) return body
+    throw new PrepareRefusal('assistant-refused')
+  },
   status: {
     view: issueMergeStatus,
     about,
     supersede: true,
-    request: request<IssueMergeCommandBody>(async (store, target, now) => {
-      const started = await startedIssue(store, target)
-      if (isRefusal(started)) return started
-      const { issue, machineId } = started
-      if (issue.landedAt) {
-        // Landed already: answered without the machine, and its close asked for again.
-        if (awaitsLandingClose(issue)) await scheduleFinishLanding(store, issue.id)
-        return {
-          machineId,
-          answered: {
-            output: 'already landed',
-            alreadyLanded: true,
-            ...(issue.landedSha ? { landedSha: issue.landedSha } : {}),
-          } satisfies IssueGitCommandResult,
-        }
-      }
-      const settings = await store.settings.getSettings()
-      const worktreePath =
-        issue.worktreePath && !issue.worktreePendingSince ? issue.worktreePath : undefined
-      return {
-        machineId,
-        partition: issueGitPartition(machineId, issue.repoPath),
-        startBy: now + ISSUE_GIT_START_BY_MS,
-        body: {
-          issueId: issue.id,
-          repoPath: issue.repoPath,
-          ...(worktreePath ? { worktreePath } : {}),
-          branch: issue.branch!,
-          parentBranch: issue.parentBranch,
-          autoRebase: settings.gitWorkflow.autoRebaseBeforeMerge === true,
-        },
-      }
-    }),
+    request: {
+      servesConnections: true,
+      input: MergeInput,
+      allowed: mayMerge,
+      build: async (input, target, principal, context) =>
+        await mergeOf(
+          context.store,
+          target,
+          context.now,
+          input,
+          principal.kind === 'connection' ? principal.connectionId : undefined,
+        ),
+    } satisfies CommandStatusRequest<StoredMergeBody, IssueMergeInput>,
   },
 })
 

@@ -425,6 +425,7 @@ export async function seed(store: Store, tag: Tag, ids: Ids = SHARED): Promise<v
     createdAt: at,
     lastUsedAt: null,
     revokedAt: null,
+    nickname: null,
     allTasks: false,
     pausedAt: null,
     legacyHome: ids.home,

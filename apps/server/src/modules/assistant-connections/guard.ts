@@ -52,12 +52,27 @@ export const CONNECTION_READS: ReadonlySet<string> = new Set([
 /** The name of an assistant's reply to a task; no issue command has it. */
 export const CONNECTION_REPLY = 'reply'
 
+/** The name of landing a task's branch; the merge record's own check asks it (POD-9320). */
+export const CONNECTION_MERGE = 'merge'
+
+/**
+ * What an assistant's `update` may change: the fields `update_task` offers. The patch holds more
+ * (the machine, the parent, the archive, the owner), and none of it is reached this way.
+ */
+export const CONNECTION_UPDATE_FIELDS: ReadonlySet<string> = new Set([
+  'title',
+  'description',
+  'priority',
+  'stage',
+])
+
 /**
  * Writes on one task. `create` is decided on its own. `addComment`: why a task was
  * stopped, for the person (`stop_task`); it appends, signed as the connection's. `reply` is no
  * issue command: a reply goes out on the member's own paths (mail, the saved answer), so it is
  * decided here as the write on the task it is, before the member acts and again at delivery
- * (POD-9278).
+ * (POD-9278). `merge` is no issue command either: `action`, which also rebases and opens pull
+ * requests, stays refused.
  */
 export const CONNECTION_WRITES: ReadonlySet<string> = new Set([
   'start',
@@ -65,7 +80,10 @@ export const CONNECTION_WRITES: ReadonlySet<string> = new Set([
   'stop',
   'close',
   'addComment',
+  'update',
+  'setLabels',
   CONNECTION_REPLY,
+  CONNECTION_MERGE,
 ])
 
 /** What the guard reads of a command's definition. */
@@ -112,6 +130,11 @@ export async function guardConnectionCommand(
     return
   }
 
+  if (name === 'update') {
+    const patch = (input.patch ?? {}) as Record<string, unknown>
+    const other = Object.keys(patch).find((key) => !CONNECTION_UPDATE_FIELDS.has(key))
+    if (other !== undefined) throw refuse(`an assistant connection may not change '${other}'`)
+  }
   const ref = reads ? text(input.id) : def.target?.(input)
   if (ref === undefined) throw refuse(`'${name}' needs the id of a task`)
   const targetId = await resolved(principal, access, ref)

@@ -254,6 +254,7 @@ export const assistantConnections = pgTable(
     pausedAt: isoTimestamp('paused_at').$type<SqliteRow<'assistantConnections'>['pausedAt']>(),
     homeRetiredAt:
       isoTimestamp('home_retired_at').$type<SqliteRow<'assistantConnections'>['homeRetiredAt']>(),
+    nickname: textC('nickname').$type<SqliteRow<'assistantConnections'>['nickname']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'assistantConnections'>['workspaceId']>(),

@@ -99,6 +99,9 @@ export const issueMergeStatus = defineCommandStatus<
   | 'root-not-on-parent'
   | 'not-fast-forward'
   | 'not-done'
+  | 'head-moved'
+  | 'run-if-unsupported'
+  | 'assistant-refused'
   | keyof typeof SHARED_REASONS
 >({
   kind: 'issue.merge',
@@ -127,6 +130,13 @@ export const issueMergeStatus = defineCommandStatus<
       'The branch is not on top of its parent branch, so nothing was merged. Rebase, then merge again.',
     'not-done':
       '{machine} restarted during the merge before it finished; nothing was merged. Try again.',
+    'head-moved':
+      'The branch is not at the commit that was looked at any more, so nothing was merged. Look at it again, then merge.',
+    // A daemon from before `expectedHead`.
+    'run-if-unsupported':
+      'Podium on {machine} is too old to check the commit first, so nothing was merged. Update Podium there, then try again.',
+    'assistant-refused':
+      'The assistant that asked for this may not use the task any more, so nothing was merged.',
     ...SHARED_REASONS,
   },
 })

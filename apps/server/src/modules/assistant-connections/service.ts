@@ -9,7 +9,7 @@
  * Connecting files no issue and needs no repository.
  *
  * `allTasks` IS WHAT THE PERSON WAS ASKED. True only when the consent said that the assistant
- * sees and steers their tasks, or when they said so in Settings. Otherwise the connection
+ * sees and steers their tasks and they allowed it, or when they said so in Settings. Otherwise the connection
  * reaches the tasks it started.
  *
  * A PAUSE is the member's switch in Settings (`pausedAt`). Paused,
@@ -22,6 +22,9 @@
  * membership is read where it is kept, not only from the workspace's row, which follows it by
  * background jobs on hosted Podium (POD-9295). A membership that cannot be read now throws
  * (`MembershipUnavailable`): work that waits tries again, a request answers "try again".
+ *
+ * ITS NAME is the member's to choose (POD-9320): a client may register as something its person
+ * does not recognise. The registered name stays beside it, since it says who really connected.
  *
  * A REVOKE HAS TWO STEPS. The row's end refuses every later call. The platform's refresh
  * tokens for it are then deleted by the job the revoke schedules in its own transaction
@@ -40,13 +43,13 @@ import {
   userCommandPrincipal,
 } from '../../command-principal'
 import type { SessionStore } from '../../store'
-import type { AssistantConnectionRecord } from '../../store/assistant-connections'
+import { type AssistantConnectionRecord, connectionName } from '../../store/assistant-connections'
 import { endConnection } from './ending'
 import { legacyHomePauses } from './legacy-home'
 import { scheduleReplyRecheck } from './recheck-refs'
 import type { SignInState, SignInStatesOf } from './sign-ins'
 
-export type { AssistantConnectionRecord } from '../../store/assistant-connections'
+export { type AssistantConnectionRecord, connectionName } from '../../store/assistant-connections'
 
 /** Why a connection may not act now. Each has its own words for the person. */
 export type ConnectionRefusalReason =
@@ -100,8 +103,8 @@ export interface AssistantConnectionDeps {
 /** "Last used" moves at most this often: an assistant polls, and each move is a write. */
 export const LAST_USED_EVERY_MS = 60_000
 
-/** The longest client name kept: tasks and Settings show it, and the client chose it. */
-const CLIENT_NAME_MAX = 100
+/** The longest name kept, the client's and the member's: tasks and Settings show it. */
+const NAME_MAX = 100
 
 export const REVOKED_REFUSAL: ConnectionRefusal = {
   ok: false,
@@ -121,10 +124,17 @@ const paused = (name: string): ConnectionRefusal => ({
   message: `${name} is paused in Podium. Resume it in Podium Settings › Connections to let it work again.`,
 })
 
+const nameLine = (name: string): string =>
+  name.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim()
+
 /** The client's name on one line, or its id when it gave none. */
-function displayName(clientName: string, clientId: string): string {
-  const name = clientName.replace(/\s+/g, ' ').trim() || clientId
-  return name.slice(0, CLIENT_NAME_MAX)
+const displayName = (clientName: string, clientId: string): string =>
+  nameLine(clientName) || nameLine(clientId)
+
+/** The member's own name for it; `null` when it is blank or only repeats the registered one. */
+function ownName(name: string | null, clientName: string): string | null {
+  const line = nameLine(name ?? '')
+  return line === '' || line === clientName ? null : line
 }
 
 export class AssistantConnectionService {
@@ -142,15 +152,21 @@ export class AssistantConnectionService {
    * The member allowed this client: their live connection of it, made when there is none.
    *
    * The read that decides and the row are ONE write transaction of the workspace, so two
-   * consents at once, in any two processes, end with one connection. A paused connection stays
-   * paused and keeps its reach: signing in again changes neither.
+   * consents at once, in any two processes, end with one connection. A connection that is live
+   * already keeps its reach and its name, unless this consent gives them; a paused one stays
+   * paused.
    */
   async connect(
     member: UserId,
     client: {
       readonly clientId: string
       readonly clientName: string
-      /** The consent said it sees and steers the member's tasks. Absent: only those it starts. */
+      /** What the person called it on the consent page. Absent: they changed nothing there. */
+      readonly name?: string
+      /**
+       * What the person chose on the consent page: all their tasks, or only those it starts.
+       * Absent, nobody was asked: a new connection gets only those, a live one keeps what it has.
+       */
       readonly allTasks?: boolean
     },
   ): Promise<ConnectOutcome> {
@@ -165,12 +181,24 @@ export class AssistantConnectionService {
         }
       }
       const live = await this.rows.liveOfClient(member, client.clientId)
-      if (live) return { ok: true, connection: live, created: false }
+      if (live) {
+        const { name, allTasks } = client
+        const connection =
+          name === undefined && allTasks === undefined
+            ? live
+            : await this.updatePolicy(member, live.id, {
+                ...(name === undefined ? {} : { name }),
+                ...(allTasks === undefined ? {} : { allTasks }),
+              })
+        return { ok: true, connection, created: false }
+      }
+      const clientName = displayName(client.clientName, client.clientId)
       const connection: AssistantConnectionRecord = {
         id: newAssistantConnectionId(this.deps.now()),
         memberId: member,
         clientId: client.clientId,
-        clientName: displayName(client.clientName, client.clientId),
+        clientName,
+        nickname: ownName(client.name ?? null, clientName),
         repos: null,
         agentProfileId: null,
         createdAt: this.at(),
@@ -200,6 +228,11 @@ export class AssistantConnectionService {
     )
   }
 
+  /** The member's live connection of this client. Read now; it writes nothing. */
+  async liveOf(member: UserId, clientId: string): Promise<AssistantConnectionRecord | undefined> {
+    return await this.rows.liveOfClient(member, clientId)
+  }
+
   /** The member's live connections, newest first. */
   async list(member: UserId): Promise<AssistantConnectionRecord[]> {
     return await this.rows.liveOfMember(member)
@@ -220,11 +253,13 @@ export class AssistantConnectionService {
     return await this.rows.namesAmong(ids)
   }
 
-  /** Change the policy of the member's own live connection. An absent field is kept. */
+  /** Change the name or policy of the member's own live connection. An absent field is kept. */
   async updatePolicy(
     member: UserId,
     id: AssistantConnectionId,
     change: {
+      /** What the member calls it; `null` or blank: the name it registered with. */
+      readonly name?: string | null
       readonly repos?: readonly RepoId[] | null
       readonly agentProfileId?: string | null
       readonly allTasks?: boolean
@@ -233,6 +268,8 @@ export class AssistantConnectionService {
   ): Promise<AssistantConnectionRecord> {
     return await this.deps.store.transact(async () => {
       const row = await this.owned(member, id)
+      const nickname =
+        change.name === undefined ? row.nickname : ownName(change.name, row.clientName)
       const repos =
         change.repos === undefined
           ? row.repos
@@ -248,12 +285,13 @@ export class AssistantConnectionService {
           : change.paused
             ? (row.pausedAt ?? this.at())
             : null
-      const policy = { id, memberId: member, repos, agentProfileId, allTasks, pausedAt }
-      if (!(await this.rows.setPolicy(policy))) throw new AssistantConnectionNotFound(id)
+      const changed = { nickname, repos, agentProfileId, allTasks, pausedAt }
+      if (!(await this.rows.setPolicy({ id, memberId: member, ...changed })))
+        throw new AssistantConnectionNotFound(id)
       // A machine may already hold a reply the assistant may no longer send (POD-9278).
       if (change.repos !== undefined || change.allTasks === false || change.paused === true)
         await scheduleReplyRecheck(this.deps.store, id)
-      return { ...row, repos, agentProfileId, allTasks, pausedAt }
+      return { ...row, ...changed }
     })
   }
 
@@ -293,7 +331,7 @@ export class AssistantConnectionService {
     const row = await this.rows.get(id)
     if (!row || row.revokedAt !== null) return REVOKED_REFUSAL
     if (caller && caller.clientId !== row.clientId) return REVOKED_REFUSAL
-    const name = row.clientName
+    const name = connectionName(row)
     const account = await store.users.get(row.memberId)
     if (!account || account.role === 'support') return memberGone(name)
     const activeAccount = await store.users.accountOfActiveMember(row.memberId)
