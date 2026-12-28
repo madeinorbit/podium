@@ -96,6 +96,8 @@ async function setup() {
           { kind: 'claude-code', installed: true, login: { state: 'in' } },
           { kind: 'codex', installed: true, login: { state: 'out' } },
         ],
+        // Without this report a start is refused, online or not (`requestedTerminalDriver`).
+        runtimeDrivers: [{ harness: 'claude-code', id: 'claude-pty', family: 'terminal' }],
       }),
     ),
   )
@@ -486,23 +488,15 @@ describe('starting a task that is already filed', () => {
 })
 
 describe('a start that fails', () => {
-  it('says why instead of "starting", and without a path', async () => {
+  it('says why instead of "starting", with the machine’s name and no path', async () => {
     const h = await setup()
-    const filed = await h.o.call.issues.create({
-      repoPath: '/Users/robin/app',
-      machineId: MAC,
-      title: 'Filed for the Mac',
-      startNow: false,
+    // Codex is on the Mac, but the Mac never reported a terminal driver for it.
+    const { data, text } = await h.start({ agent: 'Codex', machine: 'Mac' })
+    expect(data).toMatchObject({
+      agentState: 'failed',
+      failure: 'machine Robins MacBook has no advertised terminal runtime driver for codex',
     })
-    await seedRows(
-      h.store,
-      async () =>
-        await h.store.machines.setServiceAssignment(MAC, { server: false, agentExecution: false }),
-    )
-    const { data, text } = await h.call('start_task', { task: filed.id })
-    expect(data.agentState).toBe('failed')
-    expect(data.failure).toContain('Robins MacBook')
     expect(text).toContain('its agent did not start')
-    expect(`${text}${JSON.stringify(data)}`).not.toContain('/Users/')
+    expect(`${text}${JSON.stringify(data)}`).not.toMatch(/\/Users\/|m-mac/)
   })
 })

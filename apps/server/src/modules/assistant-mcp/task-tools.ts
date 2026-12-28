@@ -1024,12 +1024,16 @@ const startTask: AssistantTool = {
   async run(args, ctx) {
     const { taskId, start } =
       args.task === undefined ? await startNew(ctx, args) : await startFiled(ctx, args)
-    const failure = await startFailure(ctx, start)
+    const reason = await startFailure(ctx, start)
     const state = await taskState(ctx, taskId)
     // As the task has it: a repeated request answers with what the first one chose.
     const filed = await taskNow(ctx, taskId)
     const running = filed ? await taskRun(ctx, filed, state.node) : null
     const runsWith = running?.run ?? null
+    const failure =
+      reason && filed?.machineId && runsWith?.machine
+        ? reason.replaceAll(filed.machineId, oneLine(runsWith.machine))
+        : reason
     const line = {
       task: state.node.displayRef,
       url: issueUrl(ctx, state.node.displayRef),
