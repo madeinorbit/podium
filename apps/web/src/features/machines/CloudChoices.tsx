@@ -122,7 +122,9 @@ const SandboxOptions = observer(function SandboxOptions({
   const parent =
     parentId && picker.offers('parent') && pool ? here(pool.model('issue', parentId)) : undefined
   const options: { value: SandboxChoice; label: string }[] = [
-    { value: 'task', label: adding ? 'This task’s sandbox' : 'Its own' },
+    ...(picker.offers('task')
+      ? [{ value: 'task' as const, label: adding ? 'This task’s sandbox' : 'Its own' }]
+      : []),
     ...(adding && picker.offers('own') ? [{ value: 'own' as const, label: 'Its own' }] : []),
     ...(parent ? [{ value: 'parent' as const, label: `Shared with ${parent.title}` }] : []),
   ]

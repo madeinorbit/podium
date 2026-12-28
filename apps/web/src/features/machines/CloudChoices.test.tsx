@@ -26,7 +26,7 @@ function Menu({ adding }: { adding: boolean }) {
   )
 }
 
-async function open(adding: boolean, sandboxChoices: SandboxChoiceOffer[]) {
+async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[]) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
   pool.apply({
     type: 'update',
@@ -63,6 +63,16 @@ async function open(adding: boolean, sandboxChoices: SandboxChoiceOffer[]) {
 it('keeps new top-level tasks to a size even when a named sandbox exists', async () => {
   await open(false, ['task', 'own', 'parent', 'named'])
   expect(screen.getByRole('menuitem', { name: /Size, Medium/ })).toBeTruthy()
+  expect(screen.queryByRole('menuitem', { name: /Sandbox,/ })).toBeNull()
+})
+
+it.each([
+  { choices: undefined },
+  { choices: ['task'] as SandboxChoiceOffer[] },
+])('hides sharing for an agent when only task placement is available ($choices)', async ({
+  choices,
+}) => {
+  await open(true, choices)
   expect(screen.queryByRole('menuitem', { name: /Sandbox,/ })).toBeNull()
 })
 
