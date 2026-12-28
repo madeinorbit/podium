@@ -164,7 +164,9 @@ it('opens a cloud task from the empty state and keeps consent with the member’
     sandboxes: expect.objectContaining({ useMachineGitLogins: true }),
   })
   fireEvent.click(screen.getByRole('combobox', { name: 'Default size' }))
-  fireEvent.click(await screen.findByRole('option', { name: 'Small' }))
+  const small = await screen.findByRole('option', { name: 'Small' })
+  fireEvent.pointerDown(small, { pointerType: 'mouse', button: 0 })
+  fireEvent.click(small)
   expect(remember).toHaveBeenCalledWith({ machineId: 'laptop', defaultSize: 'small' })
   fireEvent.click(screen.getByRole('button', { name: 'New task in the cloud' }))
   expect(screen.getByText('Cloud selected')).toBeTruthy()

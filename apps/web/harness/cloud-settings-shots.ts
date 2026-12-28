@@ -70,6 +70,12 @@ try {
           const overflow = await pane.evaluate(
             (element) => element.scrollWidth - element.clientWidth,
           )
+          if (
+            expand &&
+            (await pane.evaluate((element) => element.scrollHeight - element.clientHeight > 1))
+          ) {
+            throw new Error(`${state} did not fit vertically`)
+          }
           if (overflow > 1) throw new Error(`${state} overflows horizontally by ${overflow}px`)
           if (errors.length) throw new Error(errors.join('\n'))
           await page.screenshot({
@@ -105,6 +111,16 @@ try {
             throw new Error('Provider details visible to member')
           await shot(state, true)
           if (state !== 'admin') continue
+          for (const [label, action, shotName] of [
+            [/Cloud · Asleep/, 'Wake', 'wake'],
+            [/Cloud · Starting/, 'Put to sleep', 'starting'],
+            [/Cloud · Failed/, 'Retry', 'failed'],
+          ] as const) {
+            await page.getByRole('button', { name: label }).click()
+            await page.getByRole('menuitem', { name: action }).waitFor()
+            await shot(shotName)
+            await page.keyboard.press('Escape')
+          }
           await page.getByRole('button', { name: /Cloud · Running/ }).click()
           await page.getByRole('menuitem', { name: 'Put to sleep' }).waitFor()
           await shot('menu')
@@ -112,6 +128,10 @@ try {
           await page.getByText('Podium has saved this work.').waitFor()
           await shot('delete')
           await page.getByRole('button', { name: 'Cancel', exact: true }).click()
+          await page.getByRole('button', { name: /Sleep time for Rebuild/ }).click()
+          await page.getByRole('switch', { name: /Stay awake/ }).waitFor()
+          await shot('stay-awake')
+          await page.locator('.settings-flow-back').click()
           await page.getByRole('button', { name: /Sleep time for Export/ }).click()
           await page.getByText('Sleep when idle for', { exact: true }).waitFor()
           await shot('sleep')
