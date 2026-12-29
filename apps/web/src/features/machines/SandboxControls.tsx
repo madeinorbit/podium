@@ -58,7 +58,9 @@ export const SandboxMark = observer(function SandboxMark({
         compact && 'ml-1 align-middle',
         box.state === 'Failed' && 'text-destructive',
       )}
-      title={[box.machine.name, shared, box.saveFailure, box.workNotice].filter(Boolean).join(' · ')}
+      title={[box.machine.name, shared, box.saveFailure, box.workNotice]
+        .filter(Boolean)
+        .join(' · ')}
     >
       <Cloud size={13} aria-hidden="true" />
       Cloud · {box.state}

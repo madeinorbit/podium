@@ -240,9 +240,7 @@ export async function recordSaves(
   // An oversized branch can keep its previous pack. Match the return comment's
   // oldest work date, and don't date a failed first attempt as a saved copy.
   const workSaved = !unsavedWork(next)
-  const held = next.filter(
-    (row) => row.kind === 'work' && (!row.problem || row.sizeBytes !== null),
-  )
+  const held = next.filter((row) => row.kind === 'work' && (!row.problem || row.sizeBytes !== null))
   await store.cloudMachines.setEnd(machineId, {
     workSaved,
     savedAt:

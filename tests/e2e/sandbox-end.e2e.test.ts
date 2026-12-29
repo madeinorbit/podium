@@ -967,7 +967,10 @@ it('neither stays nor comes back for an agent whose start failed', async () => {
     })
   })
   await w.settle()
-  expect(await w.box(machineId)).toMatchObject({ powerObserved: 'deleted', powerDesired: 'deleted' })
+  expect(await w.box(machineId)).toMatchObject({
+    powerObserved: 'deleted',
+    powerDesired: 'deleted',
+  })
 }, 60_000)
 
 it('says why it cannot come back, and tries again with the next message', async () => {
