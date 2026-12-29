@@ -136,6 +136,20 @@ describe('registerPhoneServiceWorker', () => {
     target.dispatch('visibilitychange')
     expect(page.location.reload).toHaveBeenCalledOnce()
   })
+
+  it('a refresh keeps the worker that another tab already brought', async () => {
+    const reg = registration({ active: worker('activated') })
+    const sw = container(worker('activated'), reg)
+    const visibility = { ...events(), visibilityState: 'visible' }
+    const page = env(sw, { visibility: visibility as unknown as Document })
+    await registerPhoneServiceWorker(page)
+    sw.dispatch('controllerchange')
+    await settled()
+    await refreshPhoneBuild(page)
+    expect(page.location.reload).toHaveBeenCalledOnce()
+    expect(reg.unregister).not.toHaveBeenCalled()
+  })
+
   it('registers /mobile/sw.js for the /mobile scope, revalidating the script every time', async () => {
     const reg = registration()
     const sw = container(null, reg)

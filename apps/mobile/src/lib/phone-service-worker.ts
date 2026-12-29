@@ -210,7 +210,10 @@ export async function refreshPhoneBuild(
 ): Promise<ReloadHandshakeResult | undefined> {
   if (!env) return undefined
   const { container, location } = env
-  if (!container) {
+  // Another tab already brought the new worker, and this page put off its own
+  // reload. The handshake would find no replacement and remove that worker.
+  const takenOver = cancelTakeover !== undefined && !held?.waiting && !held?.installing
+  if (!container || takenOver) {
     reloadOnce(location, reason)
     return undefined
   }

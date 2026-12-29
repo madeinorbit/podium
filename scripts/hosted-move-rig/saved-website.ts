@@ -824,7 +824,7 @@ async function desktopSite(): Promise<void> {
       await page.goto(APP + web(team.slug))
       const build = await buildOf(page)
       expect(build === versionOf('newer'), `build ${build}`)
-      await shows(page, team.title, 30_000)
+      // This browser is signed out by now (the half-typed sign-in): the build is what counts.
       await sleep(8_000)
       expect(!(await page.getByTestId('wire-skew-banner').isVisible()), 'a needless notice')
       expect(loads.length <= 2, `loads ${loads}`)
