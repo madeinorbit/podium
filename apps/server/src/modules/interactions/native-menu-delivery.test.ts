@@ -132,7 +132,7 @@ describe('deliverToNativeMenu', () => {
     const rec = recorder()
     const out = await deliverToNativeMenu(
       {
-        getState: () => menuUp({ state: 'idle', need: undefined, idle: { kind: 'question' } }),
+        getState: () => menuUp({ state: 'idle', need: undefined, outcome: 'done' }),
         answer: rec.answer,
       },
       {

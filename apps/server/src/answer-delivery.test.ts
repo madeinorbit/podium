@@ -1,5 +1,6 @@
 import type { TranscriptItem } from '@podium/model'
 import {
+  type AgentState,
   actorAgent,
   actorSystem,
   actorUser,
