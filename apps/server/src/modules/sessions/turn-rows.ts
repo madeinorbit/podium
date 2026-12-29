@@ -52,6 +52,7 @@ import {
 } from './inbox'
 import { storedCredentialOf } from './launch-config'
 import { holdRunForLogin } from './login-start'
+import { PlannedRestartRefused, restartablePlan, restartPlannedStart } from './planned-restart'
 import { authorizeQueuedInput, type QueuedInputAuthzPorts } from './queued-input-authz'
 import { enqueueWithRetry } from './queued-input-retry'
 import { inboxRowOf } from './queued-row'
@@ -215,9 +216,12 @@ export async function sendTurnOnRows(
   // ONE ADMISSION ACROSS PROCESSES (POD-7808): check the durable row under the workspace's
   // write lock, then save its admission event, hand-off and enqueue together. A repeat asks
   // for the existing turn's delivery without clearing another offer or appending another event.
+  // Its first start never ran: there is nothing to resume, so the message asks for it again below.
+  const neverRan = restartablePlan(row) !== undefined
   const admitted = await store.transact(async () => {
     const rows = await store.sync.listQueuedMessages(sessionId)
     if (rows.some((entry) => entry.id === queuedRow.id)) {
+      if (neverRan) return true
       if (parked) await wakeForQueuedRow(parts, row, principal, undefined)
       else await ensureDeliverCommands(store, sessionId)
       return true
@@ -233,7 +237,8 @@ export async function sendTurnOnRows(
       kind: 'text',
       clearOffer: origin === 'human' || origin === 'controller',
     })
-    if (parked) await wakeForQueuedRow(parts, row, principal, queuedRow)
+    if (neverRan) await enqueueWithRetry(store, queuedRow)
+    else if (parked) await wakeForQueuedRow(parts, row, principal, queuedRow)
     else {
       await enqueueWithRetry(store, queuedRow)
       await ensureDeliverCommands(store, sessionId)
@@ -338,6 +343,51 @@ export async function withdrawReadTurnOnRows(
     if ((await store.sync.listQueuedMessages(sessionId)).length === 0)
       await store.messages.clearTurnHop(sessionId)
   })
+}
+
+/**
+ * A MESSAGE TO AN AGENT WHOSE FIRST START FAILED asks for that start again, with its code and its
+ * first prompt, as Retry does; a plain run would put it on the machine without them. In its own
+ * transaction: a start that cannot be repeated writes nothing, and the message stays queued.
+ */
+async function startAgainForQueuedRow(
+  parts: TurnRowParts,
+  row: SessionRow,
+  principal: InboxPrincipalReference,
+): Promise<void> {
+  const { store } = parts
+  const sessionId = row.id
+  if (process.env.PODIUM_REHEARSAL === '1') return
+  const authorized = await authorizeQueuedInput(parts.authz, {
+    sessionId,
+    principal,
+    sourceMessageId: null,
+  })
+  if (!authorized.ok) return await parts.onWakeUnavailable(sessionId, `refused: ${authorized.reason}`)
+  // Its sandbox was never there: only a new one helps (`cloud.retry`).
+  if (await store.machines.awaitsEnrollment(row.machineId))
+    return await parts.onWakeUnavailable(
+      sessionId,
+      row.spawnFailure ?? 'its first start never ran',
+    )
+  try {
+    await asSystemWrite(
+      async () =>
+        await commandEndedContext(store)
+          .ledger.writes.system('sessions.lifecycle')
+          .commit({
+            write: async (scope) => {
+              const now = await store.sessions.getSession(sessionId)
+              if (!now || restartablePlan(now) === undefined) return
+              const refused = await restartPlannedStart(store, scope, now, now.machineId)
+              if (refused) throw new PlannedRestartRefused(refused.refused)
+            },
+          }),
+    )
+  } catch (error) {
+    if (!(error instanceof PlannedRestartRefused)) throw error
+    await parts.onWakeUnavailable(sessionId, error.message)
+  }
 }
 
 /**
