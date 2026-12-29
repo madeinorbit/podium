@@ -6168,6 +6168,7 @@ type Output_sessions_contextRead = ({
                 integrity?: string | undefined;
                 pathHint?: string | undefined;
                 predecessorSegmentId?: string | undefined;
+                providerSessionId?: string | undefined;
                 segmentId: string;
             };
             observerGeneration: number;
