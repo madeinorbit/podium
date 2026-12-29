@@ -19,6 +19,7 @@ import { unixSocketPathFits } from '@podium/runtime/unix-socket'
 import type { PtyProcess } from './backends/types.js'
 import { HOST_UNAVAILABLE, resolveHostBin } from './host-bin.js'
 import { connectWindowsHost } from './host-windows-transport.js'
+import { createStatusObserver, type StatusRecord } from './osc-status.js'
 import {
   applySessionsSliceBudget,
   canScopeMaster,
@@ -86,7 +87,7 @@ export const HostFrame = {
 export const HostPictureReason = { RESET: 0, CUT: 1 } as const
 
 /** WELCOME's trailing features byte (the Rust host; the C host sends none). */
-export const HostFeature = { SCREEN: 1 } as const
+export const HostFeature = { SCREEN: 1, STATUS: 2 } as const
 
 /**
  * ERR codes. INPUT_FULL comes only from the Rust host (POD-4791): it caps the
@@ -598,6 +599,12 @@ export class HostConnection {
   /** The host's WELCOME announced the screen: it answers {@link requestPicture}. */
   get keepsScreen(): boolean {
     return this.welcomed?.screen === true
+  }
+
+  /** Historical REPLAY bytes are for rendering. They cannot change current
+   * status. Older hosts have no retained status even if they keep a screen. */
+  get carriesStatus(): boolean {
+    return !this.replaying && ((this.welcomed?.features ?? 0) & HostFeature.STATUS) !== 0
   }
 
   /**
@@ -1127,6 +1134,7 @@ export interface HostDurableAttachment extends DurableAttachment {
   readonly attachedAtTail: boolean
   /** The current observed OSC title on subscription, then each change. */
   onTitle(cb: (title: string) => void): () => void
+  onStatus(cb: (record: StatusRecord) => void): () => void
   onPicture(cb: (picture: AgentPicture) => void): () => void
   keepsScreen(): boolean
   requestPicture(): boolean
@@ -1159,11 +1167,17 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
   let exitCb: ((e: { exitCode: number; signal?: number }) => void) | undefined
   let disposed = false
   const pictureCbs = new Set<(picture: AgentPicture) => void>()
+  const status = createStatusObserver()
+  conn.onGap(status.gap)
 
   // ONE ORDERED READ (POD-4912): DATA goes through the PtyProcess view to
   // `wrapPty`'s frame fan-out, pictures to their own subscribers, both from
   // this one callback — so the host's order is the order everyone sees.
   conn.onItem((item) => {
+    if (disposed) return
+    if (conn.carriesStatus) {
+      status.feed(item.kind === 'data' ? item.data : item.bytes, item.kind === 'picture')
+    }
     if (item.kind === 'data') {
       dataCb?.(item.data)
       return
@@ -1176,7 +1190,10 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
     }
     for (const cb of [...pictureCbs]) cb(picture)
   })
-  conn.onExit((code, signal) => exitCb?.({ exitCode: code, ...(signal ? { signal } : {}) }))
+  conn.onExit((code, signal) => {
+    status.promptOrExit()
+    exitCb?.({ exitCode: code, ...(signal ? { signal } : {}) })
+  })
   conn.onClose((err) => {
     // A connection lost while the child is alive is not an exit; the daemon's
     // reattach path resumes from `connection.lastSeq`. Only surface the drop.
@@ -1283,6 +1300,7 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
     ...base,
     ready,
     connection: conn,
+    onStatus: (cb) => (disposed ? () => {} : status.subscribe(cb)),
     onTitle(cb) {
       if (disposed) return () => {}
       const off = base.onTitle(cb)
@@ -1336,6 +1354,7 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
       if (disposed) return
       disposed = true
       title = undefined
+      status.dispose()
       pictureCbs.clear()
       base.dispose() // calls proc.kill → DETACH
     },
@@ -1355,6 +1374,8 @@ export interface HostCreateCommand {
   rows?: number
   /** Pipes instead of a pty: the headless-engine mode (POD-4433). */
   noPty?: boolean
+  /** Enable host replies to OSC 7501 queries on a pty. */
+  agentStatus?: boolean
   /** How long the host keeps its ring after the child exits (`--linger-secs`). */
   lingerSecs?: number
   /** Ring capacity in bytes (`--ring-bytes`). */
@@ -1409,6 +1430,7 @@ export function hostCreateArgs(opts: HostCreateCommand): string[] {
     String(opts.cols),
     '--rows',
     String(opts.rows),
+    ...(opts.agentStatus ? ['--agent-status'] : []),
     ...tail,
   ]
 }
@@ -1489,6 +1511,7 @@ export async function spawnHostAgent(
     ...(opts.cols !== undefined ? { cols: opts.cols } : {}),
     ...(opts.rows !== undefined ? { rows: opts.rows } : {}),
     ...(opts.noPty ? { noPty: true as const } : {}),
+    ...(opts.agentStatus ? { agentStatus: true } : {}),
     ...(opts.lingerSecs !== undefined ? { lingerSecs: opts.lingerSecs } : {}),
     ...(opts.ringBytes !== undefined ? { ringBytes: opts.ringBytes } : {}),
     ...(pipe ? { pipeEnv: pipe.variable } : {}),

@@ -303,6 +303,8 @@ export interface DurableSpawnOptions {
    * podium-host with pipes instead of a pty (`--no-pty`).
    */
   noPty?: boolean
+  /** Answer OSC 7501 support queries for a terminal with a status reducer. */
+  agentStatus?: boolean
   env?: Record<string, string>
   /**
    * Variables to REMOVE from the environment the session app inherits.
