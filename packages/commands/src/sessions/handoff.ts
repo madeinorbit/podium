@@ -22,7 +22,7 @@
  * mechanism-presence-is-not-coverage failure the review protocol names.
  */
 
-import { HandoffManifestV1, SessionIdentity, SessionPlacement } from '@podium/model'
+import { HandoffManifestV1, PlacementField, SessionIdentity } from '@podium/model'
 import { z } from 'zod'
 import type { CommandContract } from '../contract'
 
@@ -35,10 +35,8 @@ import type { CommandContract } from '../contract'
  * — only asserting the field IS the shared instance sees it, which `handoff.test.ts`
  * does with `toBe`.
  *
- * `machineId` is `.unwrap()`ed because `SessionPlacement` has it optional (a
- * session may run wherever the server does) while a handoff without a target is
- * not a handoff. Same tightening idiom, and the same reasoning, as the three on
- * the handoff manifest.
+ * A destination is required. The server resolves Cloud to a new sandbox before
+ * opening the move. Only its concrete machine id goes on the session.
  *
  * THERE IS NO IDENTITY FIELD HERE AND THERE MUST NEVER BE ONE (ADR 3 D7). The
  * principal comes from the authenticated transport and reaches the handler as a
@@ -48,7 +46,7 @@ import type { CommandContract } from '../contract'
  */
 export const sessionHandoffInput = z.object({
   sessionId: SessionIdentity.shape.sessionId,
-  machineId: SessionPlacement.shape.machineId.unwrap(),
+  machineId: PlacementField,
 })
 export type SessionHandoffInput = z.infer<typeof sessionHandoffInput>
 

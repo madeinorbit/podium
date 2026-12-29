@@ -144,6 +144,16 @@ describe('podium session CLI', () => {
   })
 
   describe('handoff', () => {
+    it('sends Cloud as a place even with no other machine', async () => {
+      const c = client()
+      await runSessionCli(['handoff', 's1', '--to', 'cloud'], c)
+      expect(c.machines.list.query).not.toHaveBeenCalled()
+      expect(c.sessions.handoff.mutate).toHaveBeenCalledWith({
+        sessionId: 's1',
+        machineId: 'cloud',
+      })
+    })
+
     it('resolves the machine name to an id and reports where the session landed', async () => {
       const c = client()
       await expect(runSessionCli(['handoff', 's1', '--to', 'quiet-box'], c)).resolves.toBe(

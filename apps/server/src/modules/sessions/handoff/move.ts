@@ -705,6 +705,8 @@ async function carryOutEnd(
       { handoffTargetMachineId: null },
       { handoffTargetMachineId: move.targetMachineId },
     )
+    // A move to Cloud may have made an otherwise empty sandbox.
+    await askSandboxEnd(store, move.targetMachineId)
     if (final.after === 'rollback-run') {
       const refusal = await createLaunch(store, scope, move, 'source')
       if (refusal !== undefined) final = afterRunRefused(final, refusal)

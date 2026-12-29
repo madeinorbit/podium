@@ -11,7 +11,12 @@
  * declaration is a policy no reviewer can audit.
  */
 
-import { findCapabilitySnapshotKeys, SessionIdentity, SessionPlacement } from '@podium/model'
+import {
+  findCapabilitySnapshotKeys,
+  PlacementField,
+  SessionIdentity,
+  SessionPlacement,
+} from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
   type AnyCommandContract,
@@ -83,7 +88,7 @@ describe('sessions.handoff: the input is composed, not restated', () => {
     // branding is compile-time, so a field swapped for a fresh `z.string()` is
     // byte-identical on the wire and passes every golden fixture.
     expect(sessionHandoffInput.shape.sessionId).toBe(SessionIdentity.shape.sessionId)
-    expect(sessionHandoffInput.shape.machineId).toBe(SessionPlacement.shape.machineId.unwrap())
+    expect(sessionHandoffInput.shape.machineId).toBe(PlacementField)
   })
 
   it('requires the target machine, where the session aggregate leaves it optional', () => {
