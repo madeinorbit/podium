@@ -433,8 +433,7 @@ async function lab(root: string, args: string[]) {
       const sent = Date.now()
       const outcome = await s.say('Reply only: pong.')
       console.log(`    message: ${outcome} after ${Date.now() - sent} ms, while the command ran`)
-      // Claude 2.1.358 says `done` for this turn, although the command still runs.
-      await s.stateAfter(count + 1, 'idle (done)')
+      await s.stateAfter(count + 1, 'idle (done) +')
       await s.stateAfter(s.seen.length, 'idle (done)')
     },
     async titles(s) {

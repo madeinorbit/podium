@@ -237,6 +237,15 @@ const expected = {
   question: ['working', 'blocked question', 'working', 'idle done'],
   plan: ['working', 'blocked plan'],
   compaction: ['working', 'idle done', 'working', 'idle'],
+  rename: ['working', 'idle done', 'working', 'idle'],
+  'message-waiting': [
+    'working',
+    'idle done 0 agents, 1 commands',
+    'working',
+    'idle done 0 agents, 1 commands',
+    'working',
+    'idle done',
+  ],
 }
 
 describe('a Claude terminal that reports itself', () => {
@@ -295,6 +304,12 @@ describe('a daemon restart', () => {
       'while a command runs in the background',
       'background-command',
       hook('Stop'),
+      'idle done 0 agents, 1 commands',
+    ],
+    [
+      'after a second turn, while the command of the first still runs',
+      'message-waiting',
+      (entry: Entry) => entry.from === 'osc' && entry.raw.startsWith('state=done'),
       'idle done 0 agents, 1 commands',
     ],
     ['while a permission is open', 'permission', hook('PermissionRequest'), 'blocked permission'],

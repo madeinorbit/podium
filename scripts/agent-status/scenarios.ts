@@ -21,6 +21,8 @@ const terminal = {
     'Use AskUserQuestion to ask me red or blue with exactly those two options. Then reply only: ok.',
   plan: 'Plan how to add a file a.txt with the text hi. Write a one-line plan and use ExitPlanMode to present it for approval now.',
   compaction: plain,
+  rename: plain,
+  'message-waiting': command.replace('sleep 7', 'sleep 15'),
   kill: plain,
 }
 
@@ -137,7 +139,23 @@ export async function driveTerminal(
       break
     }
   }
+  if (scenario === 'message-waiting') {
+    // The command runs on after its turn. A second turn starts and ends meanwhile.
+    await hook('Stop')
+    await Bun.sleep(1500)
+    await submit('Reply only: pong.')
+    await status('done')
+    const ends = () => entries.filter((e) => e.from === 'osc' && oscFields(e.raw).state === 'done')
+    await wait('the last turn', () => ends().length === 2)
+    return
+  }
   await status('done')
+  if (scenario === 'rename') {
+    // A person needs longer than any hook of the turn before.
+    await Bun.sleep(4500)
+    await submit('/rename apple basket')
+    await Bun.sleep(1500)
+  }
   if (scenario === 'compaction') {
     await submit('/compact')
     await hook('PostCompact')

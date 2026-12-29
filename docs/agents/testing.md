@@ -510,7 +510,7 @@ Each scenario starts a fresh Haiku session with a one-line prompt, one session a
 Use the fixture name without `.json` from
 [`status/`](../../packages/harness/src/adapters/claude-code/__fixtures__/status/).
 The `sdk-` prefix selects stream JSON. Other names select the terminal. Omit the name to
-run all 16 in order. The command compares state words and task changes, ignores timing and
+run all 18 in order. The command compares state words and task changes, ignores timing and
 repeated detail updates, and exits nonzero on a difference. It leaves the fixtures untouched.
 
 To replace a reviewed recording, run `bun run test:agent-status -- --update permission`.

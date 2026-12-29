@@ -98,6 +98,17 @@ const expected: Record<string, Reading[]> = {
   permission: [working, permission, working, done],
   question: [working, question, working, done],
   plan: [working, plan],
+  // Claude says `done` after the second turn, although the command of the first still runs.
+  'message-waiting': [
+    working,
+    { ...done, waitingOn: { agents: 0, commands: 1, timers: 0 } },
+    working,
+    { ...done, waitingOn: { agents: 0, commands: 1, timers: 0 } },
+    working,
+    done,
+  ],
+  // A local command is no turn.
+  rename: [working, done, working, { state: 'idle' }],
   // The recorder made a normal turn first, to give /compact something to compact.
   compaction: [working, done, working, { state: 'idle' }],
   kill: [working],
@@ -274,6 +285,99 @@ describe('the parent turn and its background work', () => {
     // A later snapshot names its work, so nothing of it can be dropped.
     reducer.hook(hook('Stop', { background_tasks: [{ id: 'two', type: 'shell' }] }), '4')
     expect(reducer.caughtUp('5')).toBeUndefined()
+  })
+
+  // The time of each finished turn, whatever single hook is lost.
+  it.each([
+    ['plain-turn', 1],
+    ['rename', 1],
+    ['compaction', 1],
+    ['permission', 1],
+    ['message-waiting', 3],
+  ])('%s: finishes its turns once each, also without any one hook', (name, turns) => {
+    const entries = recording(name)
+    const finishes = (list: Entry[]) => [
+      ...new Set(play(list).flatMap((state) => state.turnFinishedAt ?? [])),
+    ]
+    const all = finishes(entries)
+    expect(all).toHaveLength(turns)
+    for (const hook of entries) {
+      if (hook.from !== 'hook') continue
+      const rest = finishes(entries.filter((entry) => entry !== hook))
+      // Without its Stop, a turn that leaves work ends only with the next one that has it.
+      const kept = name === 'message-waiting' && hook.payload.hook_event_name === 'Stop'
+      if (!kept) expect(rest, String(hook.payload.hook_event_name)).toHaveLength(turns)
+      expect(Date.parse(rest.at(-1) ?? '')).toBeCloseTo(Date.parse(all.at(-1) ?? ''), -3)
+    }
+  })
+
+  it('gives a turn whose hooks all come after its done the time of that done', () => {
+    const at = (ms: number) => new Date(ms).toISOString()
+    for (const late of [['UserPromptSubmit', 'Stop'], ['Stop'], ['UserPromptSubmit']]) {
+      const reducer = createClaudeStatusReducer()
+      reducer.status(root, at(1000))
+      expect(reading(reducer.status({ id: '', state: 'done' }, at(2000)))).toEqual({
+        state: 'idle',
+      })
+      const [first = '', ...rest] = late
+      const end = { ...done, since: at(2000), turnStartedAt: at(1000), turnFinishedAt: at(2000) }
+      expect(reducer.hook(hook(first), at(4000))).toEqual({ ...end, workingMsTotal: 1000 })
+      for (const event of rest) expect(reducer.hook(hook(event), at(4100))).toBeUndefined()
+      if (late.at(-1) !== 'Stop') continue
+      // It proves nothing for the local command after it.
+      reducer.status(root, at(9000))
+      expect(reading(reducer.status({ id: '', state: 'done' }, at(9100)))).toEqual({
+        state: 'idle',
+      })
+    }
+  })
+
+  it('keeps named work and timers after done until they end, and nothing after a clear', () => {
+    const waiting = (commands: number, timers: number) => ({ agents: 0, commands, timers })
+    const start = () => {
+      const reducer = createClaudeStatusReducer()
+      reducer.status(root, '1')
+      reducer.status(child, '2')
+      reducer.hook(hook('UserPromptSubmit'), '3')
+      const background_tasks = [
+        { id: child.id, type: 'shell' },
+        { id: 'no-record', type: 'shell' },
+      ]
+      reducer.hook(hook('Stop', { background_tasks, session_crons: [{ id: 'cron' }] }), '4')
+      expect(reducer.status({ id: '', state: 'done' }, '5')?.waitingOn).toEqual(waiting(1, 1))
+      return reducer
+    }
+    const reducer = start()
+    expect(reducer.status({ ...child, state: 'clear' }, '6')?.waitingOn).toEqual(waiting(0, 1))
+    reducer.status(root, '7')
+    reducer.hook(hook('UserPromptSubmit'), '8')
+    reducer.hook(hook('Stop', { session_crons: [] }), '9')
+    expect(reading(reducer.status({ id: '', state: 'done' }, '10'))).toEqual(done)
+    expect(start().status({ id: '', state: 'clear' }, '6')).not.toHaveProperty('waitingOn')
+  })
+
+  it('restores the wait of a turn that is done, and drops what ended meanwhile', () => {
+    const seed: AgentState = {
+      ...done,
+      waitingOn: { agents: 1, commands: 1, timers: 1 },
+      since: 'waiting',
+      turnFinishedAt: 'waiting',
+    }
+    const end = { id: '', state: 'done' } as const
+    const same = createClaudeStatusReducer(seed)
+    same.status(end, '1')
+    same.status(child, '1')
+    same.status({ ...child, id: 'two' }, '1')
+    same.caughtUp('1')
+    expect(same.hook(hook('SubagentStop', { agent_id: 'other' }), '2')).toBeUndefined()
+    expect(same.status({ id: 'two', state: 'clear' }, '3')).toMatchObject({ since: 'waiting' })
+
+    const gone = createClaudeStatusReducer(seed)
+    gone.status(end, '1')
+    expect(gone.caughtUp('1')).toEqual({
+      ...seed,
+      waitingOn: { agents: 0, commands: 0, timers: 1 },
+    })
   })
 
   it('ends cancelled-subagent without waiting even if the final Stop is lost', () => {

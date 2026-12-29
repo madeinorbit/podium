@@ -95,6 +95,10 @@ function failure(payload: Payload) {
   }
 }
 
+function active(record?: StatusRecord) {
+  return record?.state === 'working' || record?.state === 'blocked'
+}
+
 function within(id: string, parent: string) {
   return !parent || id === parent || id.startsWith(`${parent}/`)
 }
@@ -125,8 +129,9 @@ function background(seed?: Waiting) {
     if (!payload) subagents.clear()
   }
 
-  function observe({ id, state }: StatusRecord) {
-    if (state !== 'working' && state !== 'blocked') {
+  function observe(record: StatusRecord) {
+    const { id } = record
+    if (!active(record)) {
       cleared.add(id)
       for (const key of tasks.keys()) {
         if (!within(key, id)) continue
@@ -142,6 +147,12 @@ function background(seed?: Waiting) {
       subagents.has(id) || (!remaining.commands && remaining.agents) ? 'agents' : 'commands'
     if (remaining[kind]) remaining[kind]--
     tasks.set(id, kind)
+  }
+
+  /** Drop what has no record of its own. A timer never has one. */
+  function keep(named: (id: string) => boolean) {
+    for (const id of tasks.keys()) if (!named(id)) tasks.delete(id)
+    forgetUnnamed()
   }
 
   // Only a seed counts agents or commands without naming them.
@@ -161,7 +172,7 @@ function background(seed?: Waiting) {
     return total.agents || total.commands || total.timers ? total : undefined
   }
 
-  return { replace, observe, forgetUnnamed, agent, counts }
+  return { replace, observe, keep, forgetUnnamed, agent, counts }
 }
 
 /** OSC owns the state. Hooks distinguish work left after a turn and fill in
@@ -181,10 +192,13 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
       : undefined
   let outcome = seed?.outcome
   let error = seed?.error
-  let manual = false
-  // A manual /compact can begin while the preceding Stop and done are
-  // still crossing channels. That earlier done belongs to the real turn.
-  let unmatched: 'Stop' | 'done' | undefined
+  // Claude says `working`, then `done` for a local command (/rename, /compact), too. Only a hook of
+  // the parent's turn since the last end makes a `done` the end of a turn.
+  let proof = seed?.state === 'working' || seed?.state === 'blocked'
+  let stopped = false // that proof includes the turn's Stop
+  let stopOwed = false // the last turn ended, and its Stop can still come
+  let skipped = false // `working` came again before a hook could prove that `done`
+  let unproven: { before: AgentState | undefined; at: string } | undefined // the last `done`
 
   function need(record: StatusRecord): Need {
     const kind = record.kind ?? 'permission'
@@ -212,21 +226,27 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
       case 'working': {
         const waitingOn = turn && turn !== 'open' ? tasks.counts() : undefined
         if (!waitingOn) return { state: 'working' }
-        return {
-          state: 'idle',
-          waitingOn,
-          ...(turn === 'stopped' && { outcome: 'done' }),
-          ...(turn === 'interrupted' && { outcome: 'interrupted' }),
-        }
+        const ended = turn === 'stopped' ? 'done' : turn === 'interrupted' ? turn : outcome
+        return { state: 'idle', waitingOn, ...(ended && { outcome: ended }) }
       }
       case 'idle':
-      case 'done':
-        return { state: 'idle', ...(outcome && { outcome }) }
+      case 'done': {
+        // Claude ends a turn with `done` even when an earlier command still runs.
+        const waitingOn = tasks.counts()
+        return { state: 'idle', ...(outcome && { outcome }), ...(waitingOn && { waitingOn }) }
+      }
       case 'error': {
         const detail = root.msg?.trim().slice(0, 1000)
         return { state: 'error', error: { ...(error ?? failure({})), ...(detail && { detail }) } }
       }
     }
+  }
+
+  /** A turn ended that never showed as working, because its opening hook was lost. */
+  function missedTurn(at: string) {
+    if (previous?.state !== 'idle') return
+    const { waitingOn, outcome: _, ...rest } = previous
+    previous = withTurnTimes(previous, { ...rest, state: 'working', since: at })
   }
 
   function change(at: string) {
@@ -239,6 +259,41 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
     if (isDeepStrictEqual(previous, next)) return
     previous = next
     return next
+  }
+
+  function forgetProof() {
+    proof = false
+    stopped = false
+    stopOwed = false
+    skipped = false
+    unproven = undefined
+  }
+
+  const named = (id: string) => active(records.get(id))
+
+  /** A hook of the parent's turn. Returns the time of the `done` that it turns into an end. */
+  function prove(event: unknown): string | undefined {
+    const running = active(records.get(''))
+    const stop = event === 'Stop'
+    if (stop && stopOwed) {
+      // The last turn's own Stop, late. A prompt hook just before it was late as well.
+      stopOwed = false
+      if (!running) proof = false
+      return
+    }
+    if (event === 'UserPromptSubmit') stopOwed = false // Hooks come in order.
+    const late = unproven
+    unproven = undefined
+    if (late) {
+      previous = late.before
+      outcome = 'done'
+      stopOwed = !stop
+      if (stop) return late.at
+    }
+    // The hooks of the next turn can also come before its `working`.
+    proof = true
+    stopped = stop
+    return late?.at
   }
 
   function status(record: StatusRecord, at: string) {
@@ -261,23 +316,41 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
     }
     if (id) {
       tasks.observe(record)
-    } else if (state !== 'working' && state !== 'blocked' && state !== last?.state) {
-      if (state === 'done') {
-        const compact = manual && unmatched !== 'Stop'
-        outcome = compact ? undefined : 'done'
-        unmatched = compact || unmatched === 'Stop' ? undefined : 'done'
-        if (compact) manual = false
-      } else {
-        outcome =
-          state === 'idle' && (last?.state === 'working' || turn === 'interrupted')
-            ? 'interrupted'
-            : undefined
-        unmatched = undefined
-        manual = false
-      }
-      turn = state === 'clear' ? undefined : 'ended'
+    } else if (state === 'clear') {
+      turn = undefined
+      outcome = undefined
+      forgetProof()
       tasks.replace()
+      // Nothing it left running is known any more.
+      if (previous?.waitingOn) {
+        const { waitingOn: _, ...rest } = previous
+        previous = rest
+        return rest
+      }
+    } else if (active(record)) {
+      skipped ||= unproven !== undefined
+      unproven = undefined
+    } else if (!last && seed?.state === 'idle' && state !== 'error' && !proof) {
+      // The end that the seed already tells of, seen again.
+      turn = 'ended'
+    } else if (state !== last?.state) {
       requests.delete('')
+      if (state === 'done') {
+        if (proof && !last) missedTurn(at)
+        outcome = proof ? 'done' : undefined
+        const owed = proof && !stopped
+        const end = proof ? undefined : { before: previous, at }
+        forgetProof()
+        stopOwed = owed
+        unproven = end
+      } else {
+        const interrupted = last?.state === 'working' || turn === 'interrupted'
+        outcome = state === 'idle' && interrupted ? 'interrupted' : undefined
+        forgetProof()
+      }
+      turn = 'ended'
+      // The first record can come before those of its children. `caughtUp` does it then.
+      if (last && state !== 'error') tasks.keep(named)
     }
     if (!id && last?.state === 'error' && state !== 'error') error = undefined
     return change(at)
@@ -307,17 +380,21 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
       case 'PermissionRequest':
       case 'PreToolUse':
       case 'PostToolUse':
-      case 'PostToolUseFailure':
+      case 'PostToolUseFailure': {
         startup = false
         turn = 'open'
-        manual = false
         error = undefined
-        break
-      case 'Stop':
+        return change(prove(event) ?? at)
+      }
+      case 'Stop': {
+        const owed = stopOwed
+        const end = prove(event) ?? at
+        if (!owed && (active(records.get('')) || end !== at)) missedTurn(end)
         turn = 'stopped'
         tasks.replace(payload)
-        unmatched = unmatched === 'done' || tasks.counts() ? undefined : 'Stop'
-        break
+        if (!active(records.get(''))) tasks.keep(named)
+        return change(end)
+      }
       case 'StopFailure':
         turn = 'failed'
         error = failure(payload)
@@ -327,13 +404,9 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
         if (records.get('')?.state === 'idle') outcome = 'interrupted'
         break
       case 'PreCompact':
-      case 'PostCompact':
-        if (
-          payload.trigger === 'manual' &&
-          (event === 'PreCompact' || records.get('')?.state === 'working')
-        ) {
-          manual = true
-        }
+        // A manual /compact runs between turns: the hooks so far belong to an earlier one. That
+        // one's `done` can still be on its way.
+        if (payload.trigger === 'manual' && (!stopped || skipped)) forgetProof()
         return
       default:
         return
@@ -345,7 +418,8 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
     status,
     hook,
     caughtUp(at) {
-      tasks.forgetUnnamed()
+      if (active(records.get(''))) tasks.forgetUnnamed()
+      else tasks.keep(named)
       return change(at)
     },
     get reported() {

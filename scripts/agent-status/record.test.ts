@@ -66,7 +66,7 @@ it('redacts home paths and IDs consistently across hooks, OSC and SDK while keep
 
 describe('recorded Claude state', () => {
   it('has a versioned, public recording of every terminal and SDK scenario', () => {
-    expect(scenarios.filter((s) => s.mode === 'terminal')).toHaveLength(11)
+    expect(scenarios.filter((s) => s.mode === 'terminal')).toHaveLength(13)
     expect(scenarios.filter((s) => s.mode === 'sdk')).toHaveLength(5)
     for (const { name, mode, scenario } of scenarios) {
       const recording = fixture(name)

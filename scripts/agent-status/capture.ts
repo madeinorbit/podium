@@ -124,6 +124,7 @@ export async function capture(spec: Scenario): Promise<StatusRecording> {
     if (
       [
         'background-command',
+        'message-waiting',
         'background-subagent',
         'cancelled-subagent',
         'escape',
