@@ -1879,6 +1879,7 @@
         "failureReason": "failureReason",
         "sleepAfterMinutes": 1,
         "savedAt": "savedAt",
+        "savedWork": "held",
         "saveProblem": "saveProblem",
         "deleteAt": "deleteAt",
         "returning": true,
@@ -1888,7 +1889,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"machineId\":\"machineId\",\"madeForIssueId\":\"madeForIssueId\",\"purpose\":\"sandbox\",\"provider\":\"provider\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"capacityWait\":{\"kind\":\"create\",\"reason\":\"pending\",\"awake\":1,\"limit\":1},\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"savedAt\":\"savedAt\",\"saveProblem\":\"saveProblem\",\"deleteAt\":\"deleteAt\",\"returning\":true,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
+      "encoded": "{\"machineId\":\"machineId\",\"madeForIssueId\":\"madeForIssueId\",\"purpose\":\"sandbox\",\"provider\":\"provider\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"capacityWait\":{\"kind\":\"create\",\"reason\":\"pending\",\"awake\":1,\"limit\":1},\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"savedAt\":\"savedAt\",\"savedWork\":\"held\",\"saveProblem\":\"saveProblem\",\"deleteAt\":\"deleteAt\",\"returning\":true,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
     },
     {
       "schema": "CloudPlace",
