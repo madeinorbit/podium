@@ -234,9 +234,18 @@ export type StartSession = Pick<
 
 export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
   if (cloud.capacityWait && !online) {
-    const { awake, limit } = cloud.capacityWait
+    const { awake, limit, kind, reason } = cloud.capacityWait
+    // A provider refusal can mean there is no disk for another sandbox.
+    // Sleeping keeps the disk, so only suggest it for a known awake limit or a wake.
+    const hostFull = reason === 'provider' && kind === 'create'
     const count = awake !== undefined && limit !== undefined ? ` (${awake} of ${limit} awake)` : ''
-    return { label: `Waiting for a free sandbox${count}`, waiting: true }
+    return {
+      label: hostFull
+        ? 'No room for another sandbox right now'
+        : `Waiting for a free sandbox${count}`,
+      waiting: true,
+      offerSleep: reason === 'limit' || (reason === 'provider' && kind === 'wake'),
+    }
   }
   const state = powerLabel(cloud, online)
   const waking =

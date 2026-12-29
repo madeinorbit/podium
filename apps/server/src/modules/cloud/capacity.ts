@@ -60,8 +60,10 @@ export async function waitForProvider(
 /** A provider that explicitly reports no room need not create and discard
  * another runtime every check. An absent offer leaves placement to the API. */
 export async function providerFull(provider: CloudRuntimeProvider, row: CloudMachineRow) {
-  if (row.capacityWait?.reason !== 'provider') return false
-  const requested = row.capacityWait.kind === 'wake' ? row.provider : row.requestedProvider
+  // Capabilities describe a new sandbox, including its disk reservation.
+  // A wake reuses its disk, so ask the provider to wake it on each retry.
+  if (row.capacityWait?.reason !== 'provider' || row.capacityWait.kind === 'wake') return false
+  const requested = row.requestedProvider
   // A transient read failure must not spend the lifecycle job's finite
   // retry budget. Keep the ticket and try the capability check again.
   const capabilities = await provider.capabilities().catch(() => undefined)
