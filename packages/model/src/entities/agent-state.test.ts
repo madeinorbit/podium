@@ -111,6 +111,14 @@ describe('agentStateFromRuntime', () => {
     expect(agentStateFromRuntime(state)).toStrictEqual({ ...working, since, workingMsTotal: 0 })
   })
 
+  it.each([0, 1234])('preserves a supplied total of %i ms', (workingMsTotal) => {
+    const idle = agentStateFromRuntime(
+      { ...runtime, phase: 'idle', workingMsTotal },
+      { ...working, workingMsTotal: 5000 },
+    )
+    expect(idle.workingMsTotal).toBe(workingMsTotal)
+  })
+
   it('keeps the active turn working through compaction', () => {
     expect(
       agentStateFromRuntime(
@@ -161,10 +169,12 @@ describe('agentStateFromRuntime', () => {
       waitingOn,
       turnStartedAt: start,
       turnFinishedAt: since,
+      workingMsTotal: 60_000,
     })
     const settled = agentStateFromRuntime({ ...runtime, phase: 'idle', since: later }, waiting)
     expect(settled.turnFinishedAt).toBe(since)
     expect(settled.waitingOn).toBeUndefined()
+    expect(settled.workingMsTotal).toBe(60_000)
   })
 
   it('preserves the subagent wait held in a compaction resume point', () => {
@@ -179,7 +189,13 @@ describe('agentStateFromRuntime', () => {
 
   it('keeps the request on needs_user and the error on a failed turn', () => {
     const blocked = agentStateFromRuntime({ ...runtime, phase: 'needs_user', need }, working)
-    expect(blocked).toStrictEqual({ state: 'blocked', since, need, turnStartedAt: start })
+    expect(blocked).toStrictEqual({
+      state: 'blocked',
+      since,
+      need,
+      turnStartedAt: start,
+      workingMsTotal: 60_000,
+    })
     expect(
       agentStateFromRuntime({ ...runtime, phase: 'errored', since: later, error }, blocked),
     ).toStrictEqual({
@@ -188,11 +204,54 @@ describe('agentStateFromRuntime', () => {
       error,
       turnStartedAt: start,
       turnFinishedAt: later,
+      workingMsTotal: 60_000,
     })
   })
 })
 
 describe('withTurnTimes', () => {
+  it('adds a completed working stretch once on becoming idle', () => {
+    const idle = withTurnTimes(working, { state: 'idle', since, outcome: 'done' })
+    expect(idle.workingMsTotal).toBe(60_000)
+    expect(withTurnTimes(idle, { state: 'idle', since: later }).workingMsTotal).toBe(60_000)
+  })
+
+  it('adds both working stretches and excludes the blocked interval', () => {
+    const blocked = withTurnTimes(working, { state: 'blocked', since, need })
+    const resumed = withTurnTimes(blocked, { state: 'working', since: later })
+    const idle = withTurnTimes(resumed, { state: 'idle', since: '2026-12-01T10:02:01.234Z' })
+    expect(blocked.workingMsTotal).toBe(60_000)
+    expect(resumed.workingMsTotal).toBe(60_000)
+    expect(idle.workingMsTotal).toBe(61_234)
+  })
+
+  it('keeps the total unchanged while waiting for background work', () => {
+    const waiting = withTurnTimes(working, {
+      state: 'idle',
+      since,
+      waitingOn: { agents: 1, commands: 1, timers: 1 },
+    })
+    const resumed = withTurnTimes(waiting, { state: 'working', since: later })
+    expect(resumed.workingMsTotal).toBe(60_000)
+  })
+
+  it('leaves the total absent while work is still in progress', () => {
+    expect(withTurnTimes(undefined, working)).not.toHaveProperty('workingMsTotal')
+    expect(withTurnTimes(working, { state: 'working', since })).not.toHaveProperty('workingMsTotal')
+  })
+
+  it.each([
+    [start, start],
+    [since, start],
+    ['unreadable', since],
+    [start, 'unreadable'],
+  ])('adds nothing for an empty, reversed or unreadable stretch from %s to %s', (from, to) => {
+    const prev = { ...working, since: from }
+    const next = { state: 'idle', since: to } as const
+    expect(withTurnTimes(prev, next)).not.toHaveProperty('workingMsTotal')
+    expect(withTurnTimes({ ...prev, workingMsTotal: 250 }, next).workingMsTotal).toBe(250)
+  })
+
   it.each(['working', 'blocked'] as const)('records completion or failure after %s', (state) => {
     const previous = { ...working, state }
     expect(withTurnTimes(previous, { state: 'idle', since, outcome: 'done' }).turnFinishedAt).toBe(

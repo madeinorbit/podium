@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { toInstant } from '../clock'
 import { assertUnreachable } from '../exhaustive'
 import { AgentError, AgentNeed, AgentRuntimeState } from './session'
 
@@ -50,8 +51,26 @@ export function withTurnTimes(prev: AgentState | undefined, next: AgentState): A
     ? (newMarker ?? next.since)
     : (prev?.turnStartedAt ?? next.turnStartedAt)
   const turnFinishedAt = finishes ? next.since : prev?.turnFinishedAt
-  if (turnStartedAt === next.turnStartedAt && turnFinishedAt === next.turnFinishedAt) return next
+
+  // The old detector already totals its own stretches. For a direct report,
+  // close the previous working stretch only when leaving working.
+  let workingMsTotal = next.workingMsTotal ?? prev?.workingMsTotal
+  if (next.workingMsTotal === undefined && prev?.state === 'working' && next.state !== 'working') {
+    const from = toInstant(prev.since)
+    const to = toInstant(next.since)
+    if (from !== null && to !== null && to > from) {
+      workingMsTotal = (workingMsTotal ?? 0) + (to - from)
+    }
+  }
+  if (
+    turnStartedAt === next.turnStartedAt &&
+    turnFinishedAt === next.turnFinishedAt &&
+    workingMsTotal === next.workingMsTotal
+  ) {
+    return next
+  }
   const result = { ...next }
+  if (workingMsTotal !== undefined) result.workingMsTotal = workingMsTotal
   if (turnStartedAt !== undefined) result.turnStartedAt = turnStartedAt
   if (turnFinishedAt !== undefined) result.turnFinishedAt = turnFinishedAt
   else delete result.turnFinishedAt

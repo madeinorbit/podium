@@ -227,7 +227,6 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
     const next = withTurnTimes(previous, {
       ...reading,
       since: previous?.state === reading.state ? previous.since : at,
-      ...(previous?.workingMsTotal !== undefined && { workingMsTotal: previous.workingMsTotal }),
     })
     if (isDeepStrictEqual(previous, next)) return
     previous = next

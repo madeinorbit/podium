@@ -40,7 +40,7 @@ function play(entries: Entry[], seed?: AgentState) {
 type Reading = Pick<AgentState, 'state' | 'outcome' | 'waitingOn' | 'need' | 'error'>
 function reading(state?: AgentState): Reading | undefined {
   if (!state) return
-  const { turnStartedAt, turnFinishedAt, since, ...value } = state
+  const { turnStartedAt, turnFinishedAt, workingMsTotal, since, ...value } = state
   return value
 }
 
@@ -286,16 +286,18 @@ describe('requests and failures', () => {
 
   it.each(['before', 'after'])('interrupts a blocked request with Interrupt %s idle', (order) => {
     const reducer = createClaudeStatusReducer()
-    reducer.status(root, '1')
-    reducer.status({ id: '', state: 'blocked', kind: 'question' }, '2')
-    if (order === 'before') expect(reducer.hook(hook('Interrupt'), '3')).toBeUndefined()
-    const idle = reducer.status({ id: '', state: 'idle' }, '4')
-    const result = order === 'before' ? idle : (reducer.hook(hook('Interrupt'), '5') ?? idle)
+    const at = (ms: number) => new Date(ms).toISOString()
+    reducer.status(root, at(1))
+    reducer.status({ id: '', state: 'blocked', kind: 'question' }, at(2))
+    if (order === 'before') expect(reducer.hook(hook('Interrupt'), at(3))).toBeUndefined()
+    const idle = reducer.status({ id: '', state: 'idle' }, at(4))
+    const result = order === 'before' ? idle : (reducer.hook(hook('Interrupt'), at(5)) ?? idle)
     expect(result).toEqual({
       state: 'idle',
       outcome: 'interrupted',
-      since: '4',
-      turnStartedAt: '1',
+      since: at(4),
+      turnStartedAt: at(1),
+      workingMsTotal: 1,
     })
   })
 
@@ -370,6 +372,13 @@ describe('requests and failures', () => {
 })
 
 describe('only OSC reports state', () => {
+  it('counts the plain turn from its OSC working and done reports', () => {
+    const entries = recording('plain-turn')
+    const [start, end] = entries.filter((entry) => entry.from === 'osc')
+    if (!start || !end) throw new Error('Missing turn reports')
+    expect(play(entries).at(-1)?.workingMsTotal).toBe(end.at - start.at)
+  })
+
   it('uses the supplied times and waits for OSC even four seconds after a parent Stop', () => {
     const reducer = createClaudeStatusReducer()
     const start = '2026-01-01T00:00:00.000Z'
@@ -381,7 +390,21 @@ describe('only OSC reports state', () => {
       since: end,
       turnStartedAt: start,
       turnFinishedAt: end,
+      workingMsTotal: 5000,
     })
+  })
+
+  it('continues the working total from a restored seed across a repeated working report', () => {
+    const since = '2026-01-01T00:00:00.000Z'
+    const reducer = createClaudeStatusReducer({
+      ...working,
+      since,
+      turnStartedAt: since,
+      workingMsTotal: 750,
+    })
+    expect(reducer.status(root, '2026-01-01T00:00:01.000Z')).toBeUndefined()
+    const idle = reducer.status({ id: '', state: 'done' }, '2026-01-01T00:00:02.500Z')
+    expect(idle?.workingMsTotal).toBe(3250)
   })
 
   it('changes nothing for hooks alone, automatic compaction or equal reports', () => {
