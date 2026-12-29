@@ -81,7 +81,7 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'id provider kind credential identity scope owner_user_id ref account_key shared_with workspace_id',
   },
   assistant_connections: {
-    text: 'workspace_id id member_id client_id client_name home_issue_id agent_profile_id nickname',
+    text: 'workspace_id id member_id client_id client_name home_issue_id agent_profile_id nickname default_machine_id default_agent default_model default_effort',
     json: 'repos_json',
     timestamp: 'created_at last_used_at revoked_at paused_at home_retired_at',
   },

@@ -31,6 +31,7 @@ describe('assistantConnections', () => {
         clientName: 'ChatGPT',
         repos: null,
         agentProfileId: null,
+        defaults: { machine: null, agent: null, model: null, effort: null },
         createdAt: h.connection.createdAt,
         lastUsedAt: null,
         allTasks: false,
@@ -80,6 +81,24 @@ describe('assistantConnections', () => {
     expect((await h.api.list()).connections[0]).toMatchObject({ name: 'Grok bot' })
     expect(await h.api.names({ ids: [id] })).toEqual([{ id, name: 'Grok bot' }])
     expect(await h.api.update({ id, name: null })).toMatchObject({ name: 'ChatGPT' })
+  })
+
+  it('update remembers what tasks run with, checks it, and forgets it', async () => {
+    const h = await harness()
+    const { id } = h.connection
+    const [machine] = await h.api.choices()
+    if (!machine) throw new Error('no machine')
+    const remembered = { machine: { id: machine.id, name: machine.name }, agent: null }
+    expect(await h.api.update({ id, defaults: { machine: machine.id } })).toMatchObject({
+      defaults: remembered,
+    })
+    await expect(
+      h.api.update({ id, defaults: { machine: 'no-such-machine' } }),
+    ).rejects.toMatchObject({ code: 'BAD_REQUEST' })
+    expect((await h.api.list()).connections[0]).toMatchObject({ defaults: remembered })
+    expect(await h.api.update({ id, defaults: null })).toMatchObject({
+      defaults: { machine: null, agent: null, model: null, effort: null },
+    })
   })
 
   it('names tells what an assistant is called, also after its connection ended', async () => {

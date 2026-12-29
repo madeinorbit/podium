@@ -91,7 +91,10 @@ async function assertNamespaced(
 }
 
 /** Wrap `fetch` so every HTTP request the client makes increments a counter. */
-function countingFetch(prefix: string): { fetch: typeof globalThis.fetch; counter: RoundTripCounter } {
+function countingFetch(prefix: string): {
+  fetch: typeof globalThis.fetch
+  counter: RoundTripCounter
+} {
   let requests = 0
   const wrapped: typeof globalThis.fetch = async (input, init) => {
     await assertNamespaced(prefix, input, init)

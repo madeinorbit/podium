@@ -69,8 +69,8 @@ async function worker(config: BackendConfig): Promise<void> {
         op: 'upsert' as const,
         payload: JSON.stringify({ round }),
       }))
-      const seqs = await slice.withSession(async (s) =>
-        await appendChangesLiteral(s, slice.db, slice.tables, rows, 1_000 + round),
+      const seqs = await slice.withSession(
+        async (s) => await appendChangesLiteral(s, slice.db, slice.tables, rows, 1_000 + round),
       )
 
       // (2) The contiguity claim, checked against where this run's log actually
@@ -87,7 +87,9 @@ async function worker(config: BackendConfig): Promise<void> {
 
       // (1) The isolation claim. Any row that is not ours means another run is
       // writing into our tables, which is the whole defect.
-      const all = await slice.withSession(async (s) => await changesSince(s, slice.db, slice.tables, 0))
+      const all = await slice.withSession(
+        async (s) => await changesSince(s, slice.db, slice.tables, 0),
+      )
       const foreign = all.find((row) => !row.entityId.startsWith(`${tag}-`))
       if (foreign !== undefined) {
         throw new CheckFailure(
@@ -173,7 +175,9 @@ async function bothAtOnce(
  * it says so rather than reporting success.
  */
 async function checkBackend(name: string, config: BackendConfig): Promise<boolean> {
-  console.log(`\n${'='.repeat(72)}\nBACKEND: ${name}  (${normalizeTursoUrl(config.url)})\n${'='.repeat(72)}`)
+  console.log(
+    `\n${'='.repeat(72)}\nBACKEND: ${name}  (${normalizeTursoUrl(config.url)})\n${'='.repeat(72)}`,
+  )
 
   const fixed = await bothAtOnce('FIXED — a per-run table prefix (this is the change)', config, {})
   const control = await bothAtOnce(
@@ -190,7 +194,8 @@ async function checkBackend(name: string, config: BackendConfig): Promise<boolea
   if (!isolated) console.log('  => the namespace does NOT isolate concurrent runs.')
   if (!controlBroke)
     console.log('  => the control did not reproduce the defect, so this run proves nothing.')
-  if (isolated && controlBroke) console.log('  => PASS: isolated when namespaced, corrupted when not.')
+  if (isolated && controlBroke)
+    console.log('  => PASS: isolated when namespaced, corrupted when not.')
   return isolated && controlBroke
 }
 

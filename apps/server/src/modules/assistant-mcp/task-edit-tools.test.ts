@@ -185,7 +185,7 @@ describe('merge_task', () => {
     expect((await h.row(id))?.landedSha).toBe(MOVED)
 
     // Asked again, nothing is merged twice.
-    const again = await h.call(MERGE, { task: ref })
+    const again = await h.call(MERGE, { task: ref, expectedHead: MOVED })
     expect(again.data).toMatchObject({ outcome: 'landed', commit: MOVED, alreadyLanded: true })
     expect(h.handed()).toHaveLength(1)
   })
@@ -193,9 +193,13 @@ describe('merge_task', () => {
   it('says why the machine refused, and shows git’s words as data without a path', async () => {
     const h = await setup()
     const { id, ref } = await h.task()
-    const asked = h.call(MERGE, { task: ref })
+    // Without the commit that was looked at nothing is asked of the machine.
+    await expect(h.call(MERGE, { task: ref })).rejects.toThrow(
+      /needs expectedHead\. Call get_changes.*Nothing was merged/,
+    )
+    expect(await h.underWay(id)).toBeUndefined()
+    const asked = h.call(MERGE, { task: ref, expectedHead: SHA })
     const command = await h.nextMerge()
-    expect(command.runIf).toBeUndefined()
     await h.end(command, {
       state: 'failed',
       reason: 'conflict',
@@ -231,14 +235,14 @@ describe('merge_task', () => {
   it('answers "running" while the machine is away, and the next call waits for the same merge', async () => {
     const h = await setup({ offline: true })
     const { id, ref } = await h.task()
-    const first = await h.call(IMPATIENT, { task: ref })
+    const first = await h.call(IMPATIENT, { task: ref, expectedHead: SHA })
     expect(first.data).toMatchObject({ outcome: 'running', commit: null, alreadyLanded: false })
     expect(first.text).toContain(`${ref} is not merged yet.`)
     const record = await h.underWay(id)
-    expect((await h.call(IMPATIENT, { task: ref })).data.outcome).toBe('running')
+    expect((await h.call(IMPATIENT, { task: ref, expectedHead: SHA })).data.outcome).toBe('running')
     expect((await h.underWay(id))?.id).toBe(record?.id)
 
-    const waiting = h.call(MERGE, { task: ref })
+    const waiting = h.call(MERGE, { task: ref, expectedHead: SHA })
     h.online()
     await h.end(await h.nextMerge(), { state: 'succeeded', result: { landedSha: SHA } })
     expect((await waiting).data).toMatchObject({ outcome: 'landed', commit: SHA })
@@ -248,7 +252,7 @@ describe('merge_task', () => {
   it('a merge still waiting for its machine is not sent for an assistant revoked meanwhile', async () => {
     const h = await setup({ offline: true })
     const { id, ref } = await h.task()
-    expect((await h.call(IMPATIENT, { task: ref })).data.outcome).toBe('running')
+    expect((await h.call(IMPATIENT, { task: ref, expectedHead: SHA })).data.outcome).toBe('running')
     const record = await h.underWay(id)
     await h.connections.revoke(h.admin, h.connectionId)
     h.online()
@@ -262,10 +266,10 @@ describe('merge_task', () => {
     expect((await h.row(id))?.landedAt ?? null).toBeNull()
   })
 
-  it('a task without a branch, and one in a project it may not use, are refused', async () => {
+  it('a task without a branch, and one in a repository it may not use, are refused', async () => {
     const h = await setup()
     const bare = await h.task({ branch: false })
-    expect((await h.call(MERGE, { task: bare.ref })).data).toMatchObject({
+    expect((await h.call(MERGE, { task: bare.ref, expectedHead: SHA })).data).toMatchObject({
       outcome: 'refused',
       code: 'no-branch',
     })

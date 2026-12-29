@@ -1,6 +1,6 @@
 /**
  * THE ASSISTANT'S TASK TOOLS (POD-9277): `list_repos`, `start_task`, `list_tasks`, `get_task`,
- * `stop_task`. A task is an issue: an ordinary top-level one in the project it is for, as if the
+ * `stop_task`. A task is an issue: an ordinary top-level one in the repository it is for, as if the
  * person had filed it there (POD-9313). Every tool is a thin view over what Podium already
  * holds, and invents nothing:
  *
@@ -10,7 +10,7 @@
  *    task's own needs-human question. Each carries an id `reply` accepts; see {@link askIdOf}.
  *  - ORDER is what the person has to act on first, then what is being worked on, then the rest.
  *  - SCOPE is the connection guard's (modules/assistant-connections/guard.ts): the person's tasks
- *    in the allowed projects. Every task a caller names is reached through an issue command run
+ *    in the allowed repositories. Every task a caller names is reached through an issue command run
  *    as the connection, so a ref out of reach is refused there, not here. The list asks for the
  *    allowed repositories by id (reads.ts).
  *
@@ -66,6 +66,7 @@ import { repoBaseName, withRepoNames } from '../assistant-connections/repo-names
 import { connectionName } from '../assistant-connections/service'
 import { unsupportedAnswerReason } from '../interactions/service'
 import { commandAccess } from '../issues/command-ctx'
+import { knownLabels } from './labels'
 import {
   AGENT_STATE_SCHEMA,
   askedOf,
@@ -73,6 +74,7 @@ import {
   choiceOf,
   holdsChoice,
   pathForMachine,
+  REMEMBERED_USED_SCHEMA,
   RUN_SCHEMA,
   resolveStartChoice,
   runLine,
@@ -146,7 +148,7 @@ export type TaskReport = IssueReport & {
 }
 
 /** An error whose words were written for a caller, never a fault's. */
-const isRefusal = (error: unknown): error is Error =>
+export const isRefusal = (error: unknown): error is Error =>
   error instanceof TRPCError
     ? error.code !== 'INTERNAL_SERVER_ERROR'
     : clientRefusalCode(error) !== undefined
@@ -446,6 +448,12 @@ async function memberRepos(ctx: AssistantToolContext): Promise<MemberRepos> {
 const mayUse = (ctx: AssistantToolContext, id: RepoId): boolean =>
   ctx.principal.repos === null || ctx.principal.repos.includes(id)
 
+/** The repositories this connection may use, by name. */
+export async function allowedRepoNames(ctx: AssistantToolContext): Promise<string[]> {
+  const { named } = await memberRepos(ctx)
+  return named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.name)
+}
+
 /** Where a new task of one repository is filed. */
 interface RepoPlace {
   readonly id: RepoId
@@ -666,6 +674,8 @@ interface StartRecord {
 interface FiledStart {
   readonly taskId: string
   readonly start?: StartRecord | undefined
+  /** What this start took from the connection's remembered choices. */
+  readonly remembered?: StartChoice['remembered']
 }
 
 /** What a start names on top of a task that is already filed. */
@@ -704,7 +714,7 @@ async function startFailure(
  * START A TASK THAT IS ALREADY FILED. One that has an agent is answered as it is when nothing
  * else was named, so a retry is harmless; other choices for it are not a start's to make.
  */
-async function startFiled(
+export async function startFiled(
   ctx: AssistantToolContext,
   args: Record<string, unknown>,
 ): Promise<FiledStart> {
@@ -716,14 +726,21 @@ async function startFiled(
   if (isIssueClosed(task)) {
     throw new ToolRefusal(`${task.displayRef} is closed; the person can reopen it in Podium`)
   }
+  if (args.start === false) {
+    throw new ToolRefusal(
+      `${task.displayRef} is filed already; start: false only goes with a new task. Nothing was changed`,
+    )
+  }
+  const started = Boolean(task.worktreePath) || (task.sessions ?? []).length > 0
   const choice = await resolveStartChoice(ctx, args, {
     id: task.id,
     repoPath: task.repoPath,
     parentId: task.parentId ?? null,
     held: choiceOf(task),
+    started,
   })
   const asked = { ...choiceOf(task), ...choice }
-  if (task.worktreePath || (task.sessions ?? []).length > 0) {
+  if (started) {
     if (holdsChoice(task, asked)) return { taskId: task.id }
     throw new ToolRefusal(
       `${task.displayRef} already has an agent, so its choices are made; continue_task goes on with it`,
@@ -750,7 +767,7 @@ async function startFiled(
       ? { agentProfile: choice.profileId }
       : {}),
   })
-  return { taskId: task.id, start }
+  return { taskId: task.id, start, remembered: choice.remembered }
 }
 
 // ---------------------------------------------------------------------------
@@ -818,10 +835,8 @@ const listRepos: AssistantTool = {
   },
   annotations: { title: 'List repositories', ...READ_ONLY },
   async run(_args, ctx) {
-    const { named } = await memberRepos(ctx)
-    const repos = named
-      .filter((choice) => mayUse(ctx, choice.id))
-      .map((choice) => ({ name: choice.name }))
+    const names = await allowedRepoNames(ctx)
+    const repos = names.map((name) => ({ name }))
     const text =
       repos.length === 0
         ? 'No repositories are available to this assistant.'
@@ -855,11 +870,14 @@ async function startNew(
     repoPath: repo.path,
     ...(parent ? { parentId: parent } : {}),
   })
+  const labels = Array.isArray(args.labels)
+    ? await knownLabels(ctx, args.labels.map(String))
+    : undefined
   const { machineId } = choice
   const path = machineId ? pathForMachine(await ctx.reads.repos(), repo.id, machineId) : repo.path
   if (path === undefined) {
     throw new ToolRefusal(
-      `that machine holds another repository where ${literal(String(args.repo))} would go; start it on a machine that has it`,
+      `${choice.remembered?.includes('machine') ? 'the machine this connection remembers' : 'that machine'} holds another repository where ${literal(String(args.repo))} would go; pass a machine that has it (list_options with repo shows them)`,
     )
   }
   const pin = machineId ?? repo.machineId
@@ -881,7 +899,7 @@ async function startNew(
       ...(choice.effort ? { defaultEffort: choice.effort } : {}),
       ...(typeof args.baseBranch === 'string' ? { parentBranch: args.baseBranch.trim() } : {}),
       ...(typeof args.priority === 'number' ? { priority: args.priority } : {}),
-      ...(Array.isArray(args.labels) ? { labels: args.labels.map(String) } : {}),
+      ...(labels ? { labels } : {}),
       mutationId,
     })
     return created.id
@@ -912,19 +930,20 @@ async function startNew(
       ? await byRequestId(args.requestId)
       : await fileByInstructions(ctx, repo.id, instructions, choice, create)
   ctx.noteTask(taskId)
-  const { model, effort } = choice
+  const { model, effort, remembered } = choice
+  if (args.start === false) return { taskId, remembered }
   const start = await ensureStarted(ctx, taskId, {
     ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
   })
-  return { taskId, start }
+  return { taskId, start, remembered }
 }
 
 const startTask: AssistantTool = {
   name: 'start_task',
   title: 'Start a coding task',
   description:
-    'Start a coding task: pass repo and the instructions in full for new work, or task alone for one already filed in Podium. A coding agent takes it up and the ref comes back at once; agentState, failure and runsWith say whether it started and what it runs with. The person’s defaults choose agent, model and machine. When they name one, pass their words (model "Opus", machine "my Mac", agent "Codex") without a lookup; a name that does not fit is refused with the ones that do. Pass a requestId: a retry with the same id and arguments never starts a second task.',
+    'Start a coding task: pass repo and the instructions in full for new work, or task alone for one already filed in Podium. A coding agent takes it up and the ref comes back at once; agentState, failure and runsWith say whether it started and what it runs with. What this connection remembers (set_defaults), then the person’s defaults choose agent, model and machine, so name none by yourself. When the person names one for this task, pass their words (model "Opus", machine "my Mac", agent "Codex") without a lookup; a name that does not fit is refused with the ones that do. Pass a requestId: a retry with the same id and arguments never starts a second task.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -960,6 +979,11 @@ const startTask: AssistantTool = {
         description:
           'Instead of repo and instructions: the ref of a task that is filed in Podium and has no agent yet, e.g. POD-123. It starts as it is written.',
       },
+      start: {
+        type: 'boolean',
+        description:
+          'false: only file the new task, for when the person wants it noted but not begun. Call start_task again with task to start it.',
+      },
       ...START_CHOICE_PROPERTIES,
       baseBranch: {
         type: 'string',
@@ -978,7 +1002,7 @@ const startTask: AssistantTool = {
         type: 'array',
         maxItems: LABELS_MAX,
         items: { type: 'string', minLength: 1, maxLength: LABEL_MAX },
-        description: 'Labels that already exist in Podium; an unknown one is refused.',
+        description: 'Labels that exist in Podium; list_options shows them.',
       },
       parent: {
         type: 'string',
@@ -999,6 +1023,7 @@ const startTask: AssistantTool = {
         description: 'The agent, model, effort, machine and profile you named, as you said them.',
         additionalProperties: { type: 'string' },
       },
+      fromDefaults: REMEMBERED_USED_SCHEMA,
       runsWith: {
         ...RUN_SCHEMA,
         type: ['object', 'null'],
@@ -1025,7 +1050,7 @@ const startTask: AssistantTool = {
     openWorldHint: false,
   },
   async run(args, ctx) {
-    const { taskId, start } =
+    const { taskId, start, remembered } =
       args.task === undefined ? await startNew(ctx, args) : await startFiled(ctx, args)
     const reason = await startFailure(ctx, start)
     const state = await taskState(ctx, taskId)
@@ -1037,31 +1062,40 @@ const startTask: AssistantTool = {
       reason && filed?.machineId && runsWith?.machine
         ? reason.replaceAll(filed.machineId, oneLine(runsWith.machine))
         : reason
+    // Filed only: no agent is on its way.
+    const waits =
+      args.start === false && !filed?.worktreePath && (filed?.sessions ?? []).length === 0
     const line = {
       task: state.node.displayRef,
       url: issueUrl(ctx, state.node.displayRef),
       word: state.word,
       wordLabel: state.wordLabel,
       stage: state.stage,
-      agentState: failure ? 'failed' : (running?.state ?? null),
+      agentState: failure ? 'failed' : waits ? null : (running?.state ?? null),
       failure,
       asked: Object.fromEntries(Object.entries(askedOf(args)).filter(([, said]) => said)),
+      fromDefaults: [...(remembered ?? [])],
       runsWith,
     }
     const said =
       line.word === 'done'
         ? 'is closed'
-        : line.agentState === 'queued'
-          ? `queued on ${literal(runsWith?.machine ?? '')}, which is offline; it starts when that is back`
-          : line.agentState === 'failed'
-            ? `is filed, but its agent did not start: ${quoted(failure ?? '')}. The same start_task call tries again`
-            : line.agentState === 'starting'
-              ? 'filed, its agent is starting'
-              : 'started'
+        : waits
+          ? 'is filed and NOT started. start_task with task starts it when the person wants it'
+          : line.agentState === 'queued'
+            ? `queued on ${literal(runsWith?.machine ?? '')}, which is offline; it starts when that is back`
+            : line.agentState === 'failed'
+              ? `is filed, but its agent did not start: ${quoted(failure ?? '')}. The same start_task call tries again`
+              : line.agentState === 'starting'
+                ? 'filed, its agent is starting'
+                : 'started'
     return textResult(
       [
         `${line.task} ${said}: ${stateLabel(line.wordLabel, line.agentState)} · ${line.stage}`,
-        ...(runsWith ? [`Runs with ${runLine(runsWith)}.`] : []),
+        ...(runsWith ? [`${waits ? 'Will run' : 'Runs'} with ${runLine(runsWith)}.`] : []),
+        ...(line.fromDefaults.length > 0
+          ? [`Taken from what this connection remembers: ${line.fromDefaults.join(', ')}.`]
+          : []),
         ...(runsWith?.signedIn === false
           ? [
               `${runsWith.agentName} is signed out on ${literal(runsWith.machine ?? '')}; the person must sign it in there before it can work.`,
@@ -1132,15 +1166,16 @@ const listTasks: AssistantTool = {
   name: 'list_tasks',
   title: 'List tasks',
   description:
-    "Find the person's tasks in the projects this assistant may use. Those that need the person come first, with their open asks, then the ones being worked on, then the rest, newest change first. Open tasks only, unless word is done. mine means started by this assistant, not by the person at their desk. A draft is an agent running without a task yet. When nextCursor is set there are more: repeat the filters with it as cursor.",
+    "Find the person's tasks in the repositories this assistant may use. Those that need the person come first, with their open asks, then the ones being worked on, then the rest, newest change first. Open tasks only, unless word is done. mine means started by this assistant, not by the person at their desk. A draft is an agent running without a task yet. When nextCursor is set there are more: repeat the filters with it as cursor.",
   inputSchema: {
     type: 'object',
     properties: {
-      project: {
+      repo: {
         type: 'string',
         minLength: 1,
-        description: 'Only tasks of this project: a repository name from list_repos.',
+        description: 'Only tasks of this repository, by its name (list_repos).',
       },
+      project: { type: 'string', minLength: 1, description: 'The old name of repo.' },
       word: { ...WORD, description: 'Only tasks with this word; done lists finished tasks.' },
       mine: { type: 'boolean', description: 'true: only the tasks this assistant started.' },
       text: {
@@ -1168,7 +1203,7 @@ const listTasks: AssistantTool = {
     properties: {
       home: {
         type: ['object', 'null'],
-        description: 'Always null: each task is in its own project. Kept for older clients.',
+        description: 'Always null: each task is in its own repository. Kept for older clients.',
       },
       tasks: {
         type: 'array',
@@ -1177,7 +1212,8 @@ const listTasks: AssistantTool = {
           properties: {
             ...TASK_LINE_PROPERTIES,
             title: UNTRUSTED_TITLE,
-            project: { type: 'string', description: 'The repository name (list_repos).' },
+            repo: { type: 'string', description: 'The repository name (list_repos).' },
+            project: { type: 'string', description: 'The old name of repo.' },
             mine: { type: 'boolean', description: 'This assistant started it.' },
             draft: { type: 'boolean', description: 'An agent running without a task yet.' },
             updatedAt: { type: 'string', description: 'When it last changed.' },
@@ -1216,6 +1252,7 @@ const listTasks: AssistantTool = {
             'wordLabel',
             'stage',
             'title',
+            'repo',
             'project',
             'mine',
             'draft',
@@ -1250,9 +1287,10 @@ const listTasks: AssistantTool = {
       throw new ToolRefusal('updatedSince is not a time; write it like 2026-12-28T09:00:00Z')
     const { named } = await memberRepos(ctx)
     const nameOf = new Map(named.map((choice) => [choice.id, choice.name]))
+    const asked = args.repo ?? args.project
     const repoIds =
-      typeof args.project === 'string'
-        ? [(await resolveRepo(ctx, args.project)).id]
+      typeof asked === 'string'
+        ? [(await resolveRepo(ctx, asked)).id]
         : named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.id)
     // A word is the deck's to say, so a filter by it looks at more tasks than it lists. One more
     // than is looked at says whether there are others.
@@ -1288,6 +1326,7 @@ const listTasks: AssistantTool = {
         wordLabel: TASK_WORD_LABEL[task.node.word],
         stage: task.node.stage,
         title: task.node.title,
+        repo: (task.repoId && nameOf.get(task.repoId)) || '',
         project: (task.repoId && nameOf.get(task.repoId)) || '',
         mine: task.mine,
         draft: task.draft,
@@ -1310,7 +1349,7 @@ const listTasks: AssistantTool = {
       nextCursor,
     }
     const lines = tasks.flatMap((t) => [
-      `${t.task} ${stateLabel(t.wordLabel, t.agentState)} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.project)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}`,
+      `${t.task} ${stateLabel(t.wordLabel, t.agentState)} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.repo)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}`,
       ...t.asks.map((ask) => `  ${askLine(ask)}`),
     ])
     const head =

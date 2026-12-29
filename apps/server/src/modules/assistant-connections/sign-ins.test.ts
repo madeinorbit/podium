@@ -2,7 +2,7 @@
 import { asWorkspaceId, firstAdminMemberId, newAssistantConnectionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { listConnections } from './registry'
-import type { AssistantConnectionRecord } from './service'
+import { type AssistantConnectionRecord, NOTHING_REMEMBERED } from './service'
 import { assistantSignInsOf } from './sign-ins'
 
 const WORKSPACE = asWorkspaceId('ws_sign_ins')
@@ -40,13 +40,18 @@ describe('the sign-ins of connected assistants', () => {
   it('without a platform nothing is claimed', async () => {
     expect(assistantSignInsOf([{}], WORKSPACE)).toBeUndefined()
     expect(assistantSignInsOf(undefined, WORKSPACE)).toBeUndefined()
-    const row = { id: newAssistantConnectionId(), clientName: 'ChatGPT' }
+    const row = {
+      id: newAssistantConnectionId(),
+      clientName: 'ChatGPT',
+      defaults: NOTHING_REMEMBERED,
+    }
     const listed = await listConnections({
       member: firstAdminMemberId(),
       connections: {
         list: async () => [row as AssistantConnectionRecord],
         signInsOf: async () => new Map(),
       } as never,
+      reader: {} as never,
     })
     expect(listed).toMatchObject([{ id: row.id, signIn: { state: 'unknown' } }])
   })

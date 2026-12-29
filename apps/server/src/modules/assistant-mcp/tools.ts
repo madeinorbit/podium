@@ -33,6 +33,7 @@ import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { TaskListingKeyset } from '../../store/issue-listings'
 import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+import { SET_DEFAULTS_TOOL } from './defaults-tool'
 import { LIST_OPTIONS_TOOL } from './list-options'
 import { MERGE_TOOL } from './merge-tool'
 import { REPLY_TOOL } from './reply-tool'
@@ -180,6 +181,7 @@ export interface AssistantTool {
 export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   ...TASK_TOOLS,
   LIST_OPTIONS_TOOL,
+  SET_DEFAULTS_TOOL,
   REPLY_TOOL,
   ...RUN_TOOLS,
   WAIT_FOR_TASKS_TOOL,

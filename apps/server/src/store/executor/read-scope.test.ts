@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  currentReadScope,
-  inExplicitReadScope,
-  readScopeSlot,
-  withReadScope,
-} from './read-scope'
+import { currentReadScope, inExplicitReadScope, readScopeSlot, withReadScope } from './read-scope'
 
 describe('read scope', () => {
   const counting = () => {

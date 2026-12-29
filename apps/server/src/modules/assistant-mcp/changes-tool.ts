@@ -11,7 +11,7 @@
  *  - a landed task: the commits its landing added, from the parent branch's own history on that
  *    machine. A landing that history does not show (made elsewhere, rewritten) is said, not
  *    guessed;
- *  - a task without a branch, which works in the project's shared folder: the uncommitted changes
+ *  - a task without a branch, which works in the repository's shared folder: the uncommitted changes
  *    there, with the note that they may be other work's too.
  *
  * A MACHINE THAT CANNOT ANSWER IS AN ANSWER: `available` false, with the reason, beside what
@@ -373,7 +373,7 @@ const SCOPE_WORDS: Record<Scope, string> = {
   branch: 'everything on the task’s branch, uncommitted work included',
   landed: 'the commits that landed',
   'shared-folder':
-    'uncommitted changes in the project’s shared folder; the task has no branch of its own, so other work’s changes may be among them',
+    'uncommitted changes in the repository’s shared folder; the task has no branch of its own, so other work’s changes may be among them',
 }
 
 const FILE_SCHEMA = {

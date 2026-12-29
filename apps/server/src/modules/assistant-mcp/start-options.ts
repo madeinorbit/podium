@@ -11,6 +11,11 @@
  * version ("Opus") means its newest version on that machine, and the answer names it. A word that
  * fits several things, or none, is refused with the few that fit: nothing is guessed.
  *
+ * WHAT THE CONNECTION REMEMBERS (POD-9405). A person tells their bot once what to use for every
+ * task; the choices are on the connection's row and fill what neither the call nor the task names,
+ * before the agent profile and the member's defaults ({@link resolveStartChoice}). One that cannot
+ * be kept now refuses the start and says what to do: nothing else is started in its place.
+ *
  * WHAT IS SHOWN. Names, ids and effort levels. Never a path, an account or a credential, and
  * nothing of a machine the member may not use.
  */
@@ -32,9 +37,13 @@ import {
   type RepoId,
   structuralRejection,
   TASK_WORD_LABEL,
+  type UserId,
 } from '@podium/model'
+import type { ApiServices } from '../../api-services'
+import type { CommandPrincipal } from '../../command-principal'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import { ModelValidationError } from '../../model-validation'
+import type { RememberedChoices } from '../../store/assistant-connections'
 import type { MachineUseResolver } from '../machines/service'
 import { literal, ToolRefusal } from './tool-refusal'
 import type { AssistantRepo, AssistantToolContext } from './tools'
@@ -71,16 +80,39 @@ const OS_NAMES: Readonly<Record<string, string>> = {
   win32: 'Windows',
 }
 
+/** For whom choices are resolved: an assistant's call, or its person in Settings. */
+export interface ChoiceReader {
+  readonly services: Pick<ApiServices, 'machines' | 'settings' | 'issues'>
+  /** Whose grants decide the machines. */
+  readonly principal: CommandPrincipal
+  /** The person the tasks run for. */
+  readonly member: UserId
+  /** The profile set on the connection. */
+  readonly profileId: string | null
+}
+
+export const readerOf = (ctx: AssistantToolContext): ChoiceReader => ({
+  services: ctx.services,
+  principal: ctx.principal,
+  member: ctx.principal.onBehalfOf,
+  profileId: ctx.principal.agentProfileId,
+})
+
 /** The member's `use` of each machine, by the grants as they are now. */
-async function machineUse(ctx: AssistantToolContext): Promise<MachineUseResolver> {
-  const ownership = await ownershipSnapshotFromMachines(ctx.services.machines)
-  return (id) => machineUseDecision(ctx.principal, id, ownership)
+async function machineUse({
+  services,
+  principal,
+}: Pick<ChoiceReader, 'services' | 'principal'>): Promise<MachineUseResolver> {
+  const ownership = await ownershipSnapshotFromMachines(services.machines)
+  return (id) => machineUseDecision(principal, id, ownership)
 }
 
 /** The machines the member may run agents on now, online or not. */
-export async function readFleet(ctx: AssistantToolContext): Promise<Fleet> {
-  const { machines, settings } = ctx.services
-  const use = await machineUse(ctx)
+export async function readFleet(
+  reader: Pick<ChoiceReader, 'services' | 'principal'>,
+): Promise<Fleet> {
+  const { machines, settings } = reader.services
+  const use = await machineUse(reader)
   const usable = preferredMachineChoices(
     (await machines.listMachines(use)).filter(
       (machine) =>
@@ -167,7 +199,7 @@ function theOne<T>(
   )
 }
 
-function machineNamed(fleet: Fleet, asked: string): FleetMachine {
+export function machineNamed(fleet: Fleet, asked: string): FleetMachine {
   const byId = fleet.machines.find((machine) => machine.id === asked)
   if (byId) return byId
   const byName = named(fleet.machines, asked, (machine) => [machine.name, machine.hostname])
@@ -183,7 +215,7 @@ function machineNamed(fleet: Fleet, asked: string): FleetMachine {
   return theOne('machine', asked, fleet.machines, found, (machine) => machine.name)
 }
 
-function agentNamed(asked: string): AgentKind {
+export function agentNamed(asked: string): AgentKind {
   const kinds = BUNDLED_DESCRIPTORS.map((descriptor) => descriptor.kind)
   const found = kinds.includes(asked)
     ? [asked]
@@ -243,6 +275,18 @@ export function newestPerFamily(models: readonly ModelChoiceWire[]): ModelChoice
     }
   }
   return [...best.values()]
+}
+
+/** Every model with `asked` in its name or id, older versions too: list_options' filter. */
+export function modelsLike(
+  models: readonly ModelChoiceWire[],
+  asked: string,
+): readonly ModelChoiceWire[] {
+  const words = flat(asked).split(' ').filter(Boolean)
+  return models.filter((model) => {
+    const name = `${flat(model.label)} ${flat(model.value)}`
+    return words.length > 0 && words.every((word) => name.includes(word))
+  })
 }
 
 /** The models `asked` can mean: one when it is clear, several when it is not, none when unknown. */
@@ -312,6 +356,14 @@ function effortNamed(levels: readonly string[] | undefined, asked: string): stri
 // A start's choices
 // ---------------------------------------------------------------------------
 
+/** start_task's `fromDefaults`. */
+export const REMEMBERED_USED_SCHEMA = {
+  type: 'array',
+  items: { type: 'string', enum: ['machine', 'agent', 'model', 'effort'] },
+  description:
+    'Which of these you did not name and were taken from what this connection remembers (set_defaults). Say so to the person.',
+} as const
+
 /** start_task's optional arguments that say what the task runs with, as the person said them. */
 export const START_CHOICE_PROPERTIES = {
   agent: {
@@ -359,7 +411,13 @@ export interface StartChoice {
   readonly machineId?: MachineId
   /** The profile named, else the one set on the connection. */
   readonly profileId: string | null
+  /** Which of these are what the connection remembers: neither the call nor the task named them. */
+  readonly remembered?: readonly ChoiceField[]
 }
+
+/** What a person can choose for a task, and a connection can remember. */
+export const CHOICE_FIELDS = ['machine', 'agent', 'model', 'effort'] as const
+export type ChoiceField = (typeof CHOICE_FIELDS)[number]
 
 const arg = (args: Record<string, unknown>, name: string): string | undefined => {
   const value = args[name]
@@ -472,9 +530,232 @@ export async function matchModelChoice(
   }
 }
 
+/** The agents a model is looked for on: the one named, else the one that would run, then the rest. */
+function agentsFor(
+  machine: FleetMachine | undefined,
+  first: string,
+  named: string | undefined,
+): readonly string[] {
+  if (named) return [named]
+  const installed = new Set(machine?.agents.map((agent) => agent.kind))
+  return [
+    first,
+    ...BUNDLED_DESCRIPTORS.map((descriptor) => descriptor.kind).filter(
+      (kind) => kind !== first && installed.has(kind),
+    ),
+  ]
+}
+
+// ---------------------------------------------------------------------------
+// What the connection remembers
+// ---------------------------------------------------------------------------
+
+/** The remembered choices that fill what neither the call nor the task itself names. */
+function rememberedFor(
+  defaults: RememberedChoices,
+  asked: ReturnType<typeof askedOf>,
+  agentAsked: string | undefined,
+  held: StartChoice,
+  /** The profile the call or the task names; it brings its own agent, model and effort. */
+  profile: { readonly machineId: MachineId | null } | undefined,
+): Partial<Record<ChoiceField, string>> {
+  const machine = asked.machine || held.machineId || profile?.machineId ? null : defaults.machineId
+  if (profile) return machine ? { machine } : {}
+  const taken = agentAsked ?? held.agent
+  const agent = taken === undefined && held.model === undefined ? defaults.agent : null
+  // A model is one agent's: it is no choice for another.
+  const model =
+    !asked.model && held.model === undefined && (agent ?? taken) === defaults.agent
+      ? defaults.model
+      : null
+  const effort = !asked.effort && held.effort === undefined ? defaults.effort : null
+  return {
+    ...(machine ? { machine } : {}),
+    ...(agent ? { agent } : {}),
+    ...(model ? { model } : {}),
+    ...(effort ? { effort } : {}),
+  }
+}
+
+/** Why remembered choices cannot be kept now, in words for the person. */
+interface RememberedProblem {
+  readonly field: ChoiceField
+  readonly words: string
+  /** Only a sign-in is missing: the choice itself still stands. */
+  readonly signedOut?: true
+}
+
+/**
+ * What keeps the remembered `own` from running on `machine`. A list the machine never reported
+ * proves nothing, and the start decides, as it does for a name.
+ */
+function rememberedProblem(
+  own: Partial<Record<ChoiceField, string>>,
+  machine: FleetMachine | undefined,
+  agent: string,
+): RememberedProblem | undefined {
+  if (!machine) return undefined
+  const on = literal(machine.name)
+  const there = machine.agents.find((each) => each.kind === agent)
+  if (own.agent && machine.agents.length > 0 && !there) {
+    return { field: 'agent', words: `${agentName(agent)} is not installed on ${on}` }
+  }
+  const models = machine.models[agent] ?? []
+  const model = models.find((each) => each.value === own.model)
+  if (own.model && models.length > 0 && !model) {
+    return {
+      field: 'model',
+      words: `${agentName(agent)} on ${on} does not offer the model ${literal(own.model)}`,
+    }
+  }
+  if (own.effort && own.model && model?.efforts && !model.efforts.includes(own.effort)) {
+    return {
+      field: 'effort',
+      words: `${literal(spokenModel(model))} has no effort level ${literal(own.effort)}`,
+    }
+  }
+  if (own.agent && there?.signedIn === false) {
+    return { field: 'agent', words: `${agentName(agent)} is signed out on ${on}`, signedOut: true }
+  }
+  return undefined
+}
+
+const machineGone = async (
+  { services }: Pick<ChoiceReader, 'services'>,
+  id: MachineId,
+): Promise<RememberedProblem> => {
+  const name = (await services.machines.machineNames([id])).get(id) ?? id
+  return {
+    field: 'machine',
+    words:
+      name === id
+        ? 'the machine is no longer in Podium'
+        : `the machine ${literal(name)} is no longer one this Podium member can run agents on`,
+  }
+}
+
+const cannotKeep = ({ field, words, signedOut }: RememberedProblem): ToolRefusal =>
+  new ToolRefusal(
+    `what this connection remembers cannot be used now: ${words}. Nothing was started. Tell the person. ${
+      signedOut ? 'They can sign it in there. ' : ''
+    }For this task alone, name another ${field}; to change what is remembered, call set_defaults with another ${field}, or with clear ["${field}"].`,
+  )
+
+/** What a connection remembers, by the names people say; `null` each: nothing. */
+export interface RememberedView {
+  readonly machine: string | null
+  readonly agent: string | null
+  readonly model: string | null
+  readonly effort: string | null
+}
+
+export function rememberedView(
+  defaults: RememberedChoices,
+  fleet: Fleet,
+  machineNames: ReadonlyMap<string, string>,
+): RememberedView {
+  const { machineId, agent, model, effort } = defaults
+  const here = fleet.machines.find((machine) => machine.id === machineId)
+  const known = (here ? [here] : fleet.machines)
+    .flatMap((machine) => (agent ? (machine.models[agent] ?? []) : []))
+    .find((entry) => entry.value === model)
+  const name = machineId && (here?.name ?? machineNames.get(machineId))
+  return {
+    machine: machineId
+      ? name && name !== machineId
+        ? name
+        : 'a machine no longer in Podium'
+      : null,
+    agent: agent && agentName(agent),
+    model: known ? spokenModel(known) : model,
+    effort,
+  }
+}
+
+/**
+ * WHAT TO REMEMBER from the words a person said, matched and checked as a start's are; `clear`
+ * forgets first. Throws, naming what fits, and changes nothing itself: the caller stores `change`.
+ * It names only the fields this call touches, so two calls at once keep each other's.
+ */
+export async function resolveDefaults(
+  reader: ChoiceReader,
+  words: Partial<Record<ChoiceField, string>>,
+  clear: readonly ChoiceField[],
+  stored: RememberedChoices,
+): Promise<{ readonly change: Partial<RememberedChoices>; readonly signedOut: string | null }> {
+  const change: { -readonly [Key in keyof RememberedChoices]?: RememberedChoices[Key] } = {}
+  if (clear.includes('machine')) change.machineId = null
+  if (clear.includes('agent')) change.agent = null
+  // A model is its agent's, so it goes with it.
+  if (clear.includes('agent') || clear.includes('model')) change.model = null
+  if (clear.includes('effort')) change.effort = null
+  if (!words.machine && !words.agent && !words.model && !words.effort) {
+    return { change, signedOut: null }
+  }
+  const fleet = await readFleet(reader)
+  if (words.machine) change.machineId = machineNamed(fleet, words.machine).id
+  if (words.agent) {
+    change.agent = agentNamed(words.agent)
+    if (change.agent !== stored.agent) change.model = null
+  }
+  const now = () => ({ ...stored, ...change })
+  const { machineId, agent } = now()
+  if (machineId && !fleet.machines.some((machine) => machine.id === machineId)) {
+    const { words: why } = await machineGone(reader, machineId)
+    throw new ToolRefusal(`${why}; pass another machine. Nothing was changed.`)
+  }
+  // Without a machine the choices are checked on the one a start would take now.
+  const base = await plannedFor(
+    reader,
+    { repoPath: '' },
+    {
+      ...(machineId ? { machineId } : {}),
+      ...(agent ? { agent } : {}),
+      profileId: reader.profileId,
+    },
+  )
+  const machine = fleet.machines.find((candidate) => candidate.id === base.machineId)
+  if (words.model) {
+    const asked = words.agent ? (agent ?? undefined) : undefined
+    const picked = pickModel(fleet, machine, agentsFor(machine, base.agent, asked), words.model)
+    change.agent = picked.agent
+    change.model = picked.model
+  }
+  const runs = now().agent ?? base.agent
+  if (base.machineId !== null) {
+    await reader.services.machines.requireAgentPlacement(
+      base.machineId,
+      runs as AgentKind,
+      fleet.use,
+    )
+  }
+  const levels = effortLevels(machine?.models[runs], now().model ?? UNSET)
+  if (words.effort) change.effort = effortNamed(levels, words.effort)
+  else if ((change.agent || change.model) && levels && !levels.includes(now().effort ?? '')) {
+    // The level was the old model's.
+    change.effort = null
+  }
+  const own = Object.fromEntries(
+    Object.entries({ agent: runs, model: now().model, effort: now().effort }).filter(
+      ([, value]) => value,
+    ),
+  )
+  const problem = rememberedProblem(own, machine, runs)
+  if (problem && !problem.signedOut) {
+    throw new ToolRefusal(
+      `${problem.words}; pass another ${problem.field} too, or clear it. Nothing was changed.`,
+    )
+  }
+  return { change, signedOut: problem?.words ?? null }
+}
+
 /**
  * The start's choices from the words the caller passed, or the refusal that says what fits.
  * Nothing is written, so a refused start files nothing.
+ *
+ * THE ORDER, for each choice by itself: named in the call, the task's own pick, what the
+ * connection remembers; what is left the profile and the member's defaults fill at the start. A
+ * profile named in the call, or on the task, is a pick of its agent, model and effort.
  */
 export async function resolveStartChoice(
   ctx: AssistantToolContext,
@@ -485,60 +766,90 @@ export async function resolveStartChoice(
     readonly parentId?: IssueReport['id'] | null
     /** A filed task's own picks, which hold where nothing else is named. */
     readonly held?: StartChoice
+    /** It has its agent already: nothing remembered is filled in any more. */
+    readonly started?: boolean
   },
 ): Promise<StartChoice> {
   const asked = askedOf(args)
   const held = task.held ?? { profileId: ctx.principal.agentProfileId }
-  const profiles = asked.profile ? await ctx.services.agentProfiles.list() : []
-  const profileId = asked.profile
+  const profiles =
+    asked.profile || task.held?.profileId ? await ctx.services.agentProfiles.list() : []
+  const profile = asked.profile
     ? theOne(
         'agent profile',
         asked.profile,
         profiles,
-        named(profiles, asked.profile, (profile) => [profile.name]),
-        (profile) => profile.name,
-      ).id
-    : held.profileId
-  if (!asked.agent && !asked.model && !asked.effort && !asked.machine) return { profileId }
+        named(profiles, asked.profile, (each) => [each.name]),
+        (each) => each.name,
+      )
+    : profiles.find((each) => each.id === task.held?.profileId)
+  const profileId = profile?.id ?? held.profileId
+  const agentAsked = asked.agent ? agentNamed(asked.agent) : undefined
+  const own = task.started
+    ? {}
+    : rememberedFor(ctx.connection.defaults, asked, agentAsked, held, profile)
+  if (
+    !asked.agent &&
+    !asked.model &&
+    !asked.effort &&
+    !asked.machine &&
+    Object.keys(own).length === 0
+  )
+    return { profileId }
 
   const fleet = await readFleet(ctx)
-  const machineId = asked.machine ? machineNamed(fleet, asked.machine).id : undefined
-  const agentAsked = asked.agent ? agentNamed(asked.agent) : undefined
+  const ownMachine = own.machine as MachineId | undefined
+  if (ownMachine && !fleet.machines.some((machine) => machine.id === ownMachine)) {
+    throw cannotKeep(await machineGone(ctx, ownMachine))
+  }
+  const machineId = asked.machine ? machineNamed(fleet, asked.machine).id : ownMachine
+  const agentPicked = agentAsked ?? own.agent
   // What the start would run without the model and effort: its agent, and the machine whose
   // list the names are looked up in.
   const base = await plannedStart(ctx, task, {
     // Another agent or profile leaves the picks made for the old one behind, as the start does.
-    ...(agentAsked || asked.profile ? {} : held),
-    ...(agentAsked ? { agent: agentAsked } : {}),
-    ...(asked.model ? { model: UNSET } : {}),
+    ...(agentPicked || asked.profile ? {} : held),
+    ...(agentPicked ? { agent: agentPicked } : {}),
+    ...(asked.model || own.model ? { model: UNSET } : {}),
     ...((machineId ?? held.machineId) ? { machineId: machineId ?? held.machineId } : {}),
     profileId,
   })
   const machine = fleet.machines.find((candidate) => candidate.id === base.machineId)
-  const installed = new Set(machine?.agents.map((agent) => agent.kind))
-  const agents = agentAsked
-    ? [agentAsked]
-    : [
-        base.agent,
-        ...BUNDLED_DESCRIPTORS.map((descriptor) => descriptor.kind).filter(
-          (kind) => kind !== base.agent && installed.has(kind),
-        ),
-      ]
-  const picked = asked.model ? pickModel(fleet, machine, agents, asked.model) : undefined
-  const agent = picked?.agent ?? agentAsked
+  const picked = asked.model
+    ? pickModel(fleet, machine, agentsFor(machine, base.agent, agentAsked), asked.model)
+    : undefined
+  const agent = picked?.agent ?? agentPicked
   const runs = agent ?? base.agent
+  // The model named decides the agent, so the remembered one is no part of it then.
+  const { agent: _agent, ...besideModel } = own
+  const kept = picked ? besideModel : own
+  const problem = rememberedProblem(kept, machine, runs)
+  if (problem) throw cannotKeep(problem)
   if (base.machineId !== null) {
     await ctx.services.machines.requireAgentPlacement(base.machineId, runs as AgentKind, fleet.use)
   }
-  const effort = asked.effort
-    ? effortNamed(effortLevels(machine?.models[runs], picked?.model ?? base.model), asked.effort)
-    : undefined
+  const model = picked?.model ?? own.model
+  const levels = effortLevels(machine?.models[runs], model ?? base.model)
+  const fits = !levels || levels.includes(own.effort ?? '')
+  // A remembered level is no choice for a model or an agent picked otherwise that lacks it.
+  if (own.effort && !fits && !picked && !agentAsked && !held.agent && !held.model) {
+    throw cannotKeep({
+      field: 'effort',
+      words: `the model a task would run has no effort level ${literal(own.effort)}`,
+    })
+  }
+  const ownEffort = fits ? own.effort : undefined
+  const effort = asked.effort ? effortNamed(levels, asked.effort) : ownEffort
+  const remembered = CHOICE_FIELDS.filter(
+    (field) => kept[field] && (field !== 'effort' || ownEffort),
+  )
   return {
     ...(agent ? { agent } : {}),
-    ...(picked ? { model: picked.model } : {}),
+    ...(model ? { model } : {}),
     ...(effort ? { effort } : {}),
     ...(machineId ? { machineId } : {}),
     profileId,
+    ...(remembered.length > 0 ? { remembered } : {}),
   }
 }
 
@@ -553,18 +864,25 @@ function effortLevels(
   return reported.length > 0 ? [...new Set(reported)] : undefined
 }
 
+interface PlannedTask {
+  readonly repoPath: string
+  readonly id?: IssueReport['id']
+  readonly parentId?: IssueReport['id'] | null
+}
+
 /** What an ordinary start of this task would run now, for this member. */
-export async function plannedStart(
+export const plannedStart = async (
   ctx: AssistantToolContext,
-  task: {
-    readonly repoPath: string
-    readonly id?: IssueReport['id']
-    readonly parentId?: IssueReport['id'] | null
-  },
+  task: PlannedTask,
+  choice: StartChoice,
+) => await plannedFor(readerOf(ctx), task, choice)
+
+async function plannedFor(
+  { services, member }: ChoiceReader,
+  task: PlannedTask,
   choice: StartChoice,
 ) {
-  const member = ctx.principal.onBehalfOf
-  return await ctx.services.issues.gitWorkflow.plannedLaunch(
+  return await services.issues.gitWorkflow.plannedLaunch(
     {
       id: task.id ?? ('' as IssueReport['id']),
       parentId: task.parentId ?? null,

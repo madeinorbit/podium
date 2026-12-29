@@ -12,6 +12,8 @@ const HOW = `Podium runs coding agents (Claude Code, Codex, Grok and others) on 
 What people ask, and what to call:
 - "What needs me?", "what is going on?": list_tasks. Tasks that need the person come first, with their questions.
 - "Do this in repository X": start_task with the person's words in full. Pass a model, agent or machine only when they named one, as they said it. Ask which repository only when list_repos leaves it open. A task that is filed but was never started: start_task with task.
+- "Always use this machine or model": set_defaults, once. start_task then uses it by itself.
+- "Note this for later": start_task with start false.
 - "How is it going?": get_task. "What did it say?": read_messages. "What did it change?": get_changes. "Show me the screenshot or report": read_artifact.
 - "Tell me when it is done": wait_for_tasks, while you can keep calling. Podium does not call you back, so never promise an alert.
 - An open ask (from list_tasks or get_task): reply with choice, only with the person's own answer. When answerable is false, give them its link.
@@ -38,7 +40,7 @@ export function assistantInstructions(
   const slug = /\/w\/([^/?#]+)/.exec(ctx.origin)?.[1]
   const workspace = slug ? `You are connected to the Podium workspace ${literal(slug)}. ` : ''
   const reach = ctx.principal.allTasks
-    ? "You may use all of the person's tasks in the projects they allowed."
+    ? "You may use all of the person's tasks in the repositories they allowed."
     : 'You may use only the tasks you started, and may not read conversations, code changes or attached files. The person can allow all their tasks in Podium: Settings › Connections.'
   return `${workspace}${reach}\n\n${HOW}`
 }

@@ -21,6 +21,7 @@ import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { seedRows } from '../../test-support/seed-rows'
 import { followIssueStart, runStarted } from '../../test-support/session-run'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
+import { SET_DEFAULTS_TOOL } from './defaults-tool'
 import { LIST_OPTIONS_TOOL } from './list-options'
 import { assistantReads } from './reads'
 import { assistantRunReads } from './run-control'
@@ -160,7 +161,7 @@ async function setup() {
     }
   }
   const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const tool = [...TASK_TOOLS, LIST_OPTIONS_TOOL].find((t) => t.name === name)
+    const tool = [...TASK_TOOLS, LIST_OPTIONS_TOOL, SET_DEFAULTS_TOOL].find((t) => t.name === name)
     if (!tool) throw new Error(`no tool ${name}`)
     const result = await tool.run(args, await context())
     const first = result.content?.[0]
@@ -270,18 +271,23 @@ describe('list_options', () => {
       { name: 'Robins MacBook', os: 'macOS', online: false, isDefault: false, hasRepo: true },
     ])
     expect(data.machines[1].agents).toEqual([
+      { agent: 'claude-code', signedIn: true },
+      { agent: 'codex', signedIn: false },
+    ])
+    // Each agent once for both machines; a model says only what is not so for the others.
+    expect(data.agents).toEqual([
       {
         agent: 'claude-code',
         name: 'Claude Code',
-        signedIn: true,
+        efforts: LEVELS,
         models: [
-          { name: 'Opus 5.6', id: 'claude-opus-5-6', efforts: LEVELS },
-          { name: 'Fable 5.2', id: 'claude-fable-5-2', efforts: LEVELS },
+          { name: 'Opus 5.6', id: 'claude-opus-5-6' },
+          { name: 'Fable 5.2', id: 'claude-fable-5-2' },
           { name: 'Haiku 5.5', id: 'claude-haiku-5-5-20260901', efforts: [] },
         ],
         moreModels: 1,
       },
-      expect.objectContaining({ agent: 'codex', signedIn: false, moreModels: 1 }),
+      expect.objectContaining({ agent: 'codex', efforts: LEVELS, moreModels: 1 }),
     ])
     expect(data.profiles).toContainEqual({
       name: 'my-review',
@@ -297,6 +303,135 @@ describe('list_options', () => {
     const { data: tool } = await h.call('list_options', { repo: 'tool' })
     expect(tool.machines).toMatchObject([{ hasRepo: true }, { hasRepo: false }])
     expect((await h.call('list_options')).data.machines).toHaveLength(2)
+  })
+
+  it('a filter shows only that, older versions of a model too', async () => {
+    const h = await setup()
+    const opus = (await h.call('list_options', { model: 'opus' })).data
+    expect(opus.agents).toMatchObject([
+      { agent: 'claude-code', models: [{ name: 'Opus 5.6' }, { name: 'Opus 5.5' }] },
+    ])
+    const mac = (await h.call('list_options', { machine: 'my mac', agent: 'codex' })).data
+    expect(mac.machines).toMatchObject([{ name: 'Robins MacBook', agents: [{ agent: 'codex' }] }])
+    expect(mac.agents.map((each: Structured) => each.agent)).toEqual(['codex'])
+  })
+
+  it('tells the bot where it stands', async () => {
+    const h = await setup()
+    const [repo] = await h.store.repos.listRepos()
+    await h.services.assistantConnections.updatePolicy(h.admin, h.connectionId, {
+      allTasks: false,
+      repos: [repo?.repoId as never],
+    })
+    await h.call('set_defaults', { model: 'Fable' })
+    const { data, text } = await h.call('list_options')
+    expect(data.connection).toEqual({
+      name: 'Grok',
+      tasks: 'own',
+      repos: ['app'],
+      remembered: { machine: null, agent: 'Claude Code', model: 'Fable 5.2', effort: null },
+      problem: null,
+      profile: null,
+    })
+    expect(data.default).toMatchObject({ model: 'Fable 5.2' })
+    expect(text).toContain('only the tasks you started in these repositories: "app"')
+  })
+})
+
+describe('what the connection remembers', () => {
+  it('every later task uses it until it is changed; what is named comes first', async () => {
+    const h = await setup()
+    await h.profile('my-build', { harness: 'claude-code', model: 'claude-opus-5-5', effort: 'low' })
+    await h.services.assistantConnections.updatePolicy(h.admin, h.connectionId, {
+      agentProfileId: 'agp_my-build',
+    })
+    const saved = await h.call('set_defaults', {
+      machine: 'fixture',
+      model: 'fable',
+      effort: 'high',
+    })
+    expect(saved.data).toEqual({
+      remembered: {
+        machine: 'Fixture machine',
+        agent: 'Claude Code',
+        model: 'Fable 5.2',
+        effort: 'high',
+      },
+      warning: null,
+    })
+    // Before the agent profile chosen in Settings.
+    const first = await h.start({ instructions: 'One.' })
+    expect(first.data).toMatchObject({
+      asked: {},
+      fromDefaults: ['machine', 'agent', 'model', 'effort'],
+      runsWith: { model: 'claude-fable-5-2', effort: 'high', machine: 'Fixture machine' },
+    })
+    expect(first.text).toContain('from what this connection remembers')
+    // A model named for one task; it has no effort levels, so the remembered one is no choice.
+    const haiku = await h.start({ instructions: 'Two.', model: 'Haiku' })
+    expect(haiku.row).toMatchObject({ defaultModel: 'claude-haiku-5-5-20260901' })
+    expect(haiku.data.fromDefaults).toEqual(['machine'])
+    // A task's own picks come before it, too.
+    const filed = await h.o.call.issues.create({
+      repoPath: '/home/robin/app',
+      title: 'Filed by the person',
+      brief: 'Do it.',
+      startNow: false,
+      defaultAgent: 'claude-code',
+      defaultModel: 'claude-opus-5-5',
+    })
+    const held = (await h.call('start_task', { task: filed.id })).data
+    expect(held.runsWith).toMatchObject({ model: 'claude-opus-5-5', effort: 'high' })
+    // A repeat of a start changes nothing.
+    expect((await h.call('start_task', { task: filed.id })).data.task).toBe(held.task)
+
+    const cleared = await h.call('set_defaults', { clear: ['agent', 'effort'] })
+    expect(cleared.data.remembered).toEqual({
+      machine: 'Fixture machine',
+      agent: null,
+      model: null,
+      effort: null,
+    })
+  })
+
+  it('one that no longer works refuses the start, says why, and files nothing', async () => {
+    const h = await setup()
+    const remember = async (defaults: object) =>
+      await h.services.assistantConnections.updatePolicy(h.admin, h.connectionId, { defaults })
+    await remember({ agent: 'claude-code', model: 'claude-gone-4' })
+    expect(await h.refused({})).toMatch(
+      /does not offer the model "claude-gone-4"\. Nothing was started.*set_defaults/,
+    )
+    expect((await h.call('list_options')).data.connection.problem).toMatch(/claude-gone-4/)
+    // Named for this task, another one runs.
+    expect((await h.start({ model: 'Opus' })).data.runsWith.model).toBe('claude-opus-5-6')
+
+    await remember({ agent: null, model: null, machineId: THEIRS })
+    expect(await h.refused({})).toMatch(/no longer one this Podium member can run agents on/)
+
+    const codex = await h.call('set_defaults', { machine: 'Mac', agent: 'Codex' })
+    expect(codex.data.warning).toMatch(/signed out on "Robins MacBook"/)
+    expect(await h.refused({})).toMatch(/Codex is signed out.*They can sign it in there/)
+    // What cannot be kept is not stored.
+    await expect(h.call('set_defaults', { machine: 'fixture' })).rejects.toThrow()
+    expect((await h.call('list_options')).data.connection.remembered).toMatchObject({
+      machine: 'Robins MacBook',
+      agent: 'Codex',
+    })
+  })
+})
+
+describe('start: false', () => {
+  it('files the task and no agent; start_task with task starts it', async () => {
+    const h = await setup()
+    const { data, text, row } = await h.start({ start: false, model: 'Fable' })
+    expect(data).toMatchObject({ word: 'not-started', agentState: null, failure: null })
+    expect(text).toContain('is filed and NOT started')
+    const record = `eff_${derivedUuid('assistant-start', h.connectionId, row.id, 1)}`
+    expect(await h.services.effects.get(record)).toBeUndefined()
+    const begun = await h.call('start_task', { task: data.task })
+    expect(['starting', 'running']).toContain(begun.data.agentState)
+    expect(begun.data.runsWith.model).toBe('claude-fable-5-2')
   })
 })
 
@@ -414,7 +549,9 @@ describe('start_task runs with what the person named', () => {
     })
     expect(row).toMatchObject({ parentId: parent.row.id, parentBranch: 'release/2', priority: 0 })
     expect(await h.store.issues.getIssueLabels(row.id)).toEqual(['ui'])
-    expect(await h.refused({ instructions: 'x', labels: ['nope'] })).toMatch(/nope/)
+    const unknown = await h.refused({ instructions: 'x', labels: ['nope'] })
+    expect(unknown).toMatch(/no label "nope"\. It has "ui"/)
+    expect(unknown).not.toContain('--create-label')
     expect(await h.refused({ instructions: 'x', parent: 'APP-999' })).toMatch(/APP-999/)
   })
 })

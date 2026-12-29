@@ -3570,6 +3570,15 @@ export const assistantConnections = sqliteTable(
     homeRetiredAt: text('home_retired_at'),
     /** What its member calls it; NULL: the name the client registered (`client_name`). */
     nickname: text(),
+    /**
+     * What its tasks run with unless something else is named, as its member told the assistant or
+     * chose in Settings; NULL each: nothing remembered. UNREFERENCED: a machine that is gone is
+     * said so at the next start, never swapped for another.
+     */
+    defaultMachineId: text('default_machine_id').$type<MachineId>(),
+    defaultAgent: text('default_agent'),
+    defaultModel: text('default_model'),
+    defaultEffort: text('default_effort'),
     ...workspaceColumn(),
   },
   (table) => [

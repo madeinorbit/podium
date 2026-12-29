@@ -14,7 +14,7 @@ import type { DriverSession } from '../../executor/driver'
 import { type BackendConfig, type CountedClient, createCountedClient } from './client'
 import { LibsqlSpikeDriver } from './libsql-driver'
 import { runTablePrefix } from './namespace'
-import { resetDdl, schemaDdl, type SpikeTables, spikeTables } from './schema'
+import { resetDdl, type SpikeTables, schemaDdl, spikeTables } from './schema'
 import type { QueryDb } from './sync-append'
 
 export interface Slice {

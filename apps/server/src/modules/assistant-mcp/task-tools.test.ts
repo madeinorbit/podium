@@ -419,7 +419,13 @@ describe('list_tasks', () => {
       expect([got.word, got.stage]).toEqual([node.word, node.stage])
     }
     const lineOf = (title: string) => listed.tasks.find((t: Line) => t.title === title)
-    expect(lineOf('waiting')).toMatchObject({ project: 'r2', mine: false, depth: 1, parent: null })
+    expect(lineOf('waiting')).toMatchObject({
+      repo: 'r2',
+      project: 'r2',
+      mine: false,
+      depth: 1,
+      parent: null,
+    })
     expect(lineOf('asking')).toMatchObject({ project: 'r', mine: true, word: 'needs-you' })
     // The asks that need the person come with it, as get_task gives them.
     expect(lineOf('asking').asks).toEqual((await h.ok('get_task', { task: asking.task })).asks)
@@ -430,7 +436,9 @@ describe('list_tasks', () => {
     expect(lineOf('blocked')).toMatchObject({ word: 'blocked' })
 
     const only = async (args: object) => titles(await h.ok('list_tasks', { ...args })).sort()
-    expect(await only({ project: 'r2' })).toEqual(['waiting'])
+    // `project` is the old name of `repo`.
+    for (const name of ['repo', 'project'])
+      expect(await only({ [name]: 'r2' })).toEqual(['waiting'])
     expect(await only({ word: 'blocked' })).toEqual(['blocked'])
     expect(await only({ word: 'done' })).toEqual(['done'])
     expect(await only({ mine: true })).toEqual(['asking', 'running'])

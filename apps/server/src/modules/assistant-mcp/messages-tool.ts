@@ -195,12 +195,18 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
     type: 'object',
     properties: {
       task: TASK_ARGUMENT,
-      conversation: {
+      session: {
         type: 'string',
         minLength: 1,
         maxLength: 200,
         description:
-          'Which conversation, when several agents worked on the task: an id from "conversations". Left out: the most recently active one.',
+          'Which agent’s conversation, when several worked on the task: an id from "conversations". Left out: the most recently active one.',
+      },
+      conversation: {
+        type: 'string',
+        minLength: 1,
+        maxLength: 200,
+        description: 'The old name of session.',
       },
       before: {
         type: 'string',
@@ -213,7 +219,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
         minLength: 1,
         maxLength: 200,
         description:
-          'Read one message in full, for one marked "cut": its id. Pass the same "conversation" with it.',
+          'Read one message in full, for one marked "cut": its id. Pass the same "session" with it.',
       },
       offset: {
         ...OFFSET_ARGUMENT,
@@ -287,12 +293,13 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
     if (before !== undefined && anchorSeq(before) === undefined)
       throw new ToolRefusal('"before" must be the "older" value of an earlier read_messages answer')
     const sessions = sessionsOf(report)
-    const wanted = typeof args.conversation === 'string' ? args.conversation : undefined
+    const named = args.session ?? args.conversation
+    const wanted = typeof named === 'string' ? named : undefined
     const session =
       wanted === undefined ? sessions[0] : sessions.find((each) => each.sessionId === wanted)
     if (wanted !== undefined && !session)
       throw new ToolRefusal(
-        `${report.displayRef} has no conversation ${literal(wanted)}; call read_messages without "conversation" to see them`,
+        `${report.displayRef} has no conversation ${literal(wanted)}; call read_messages without "session" to see them`,
       )
     const linkOf = (id: SessionId): string =>
       formatPodiumLink(ctx.origin, { kind: 'session', session: id })

@@ -5,7 +5,8 @@
  * Grok): ADR 9's delegation record, matrix row `delegation-record`. The member
  * manages it from Settings → Assistants: which repos its tasks may be filed in,
  * whether it sees the member's
- * tasks or only its own, which agent profile its tasks start with, the pause and the kill switch.
+ * tasks or only its own, which agent profile its tasks start with, what it remembers to run them
+ * with (POD-9405), the pause and the kill switch.
  *
  * The rows are the member's OWN. The input names a connection id and never a
  * member: the handler asks the service as the authenticated caller, and the
@@ -37,6 +38,9 @@ const SERVED_ON: readonly TransportTag[] = ['trpc']
 /** A connection id, bounded before its shape is checked. */
 const ConnectionId = z.string().max(64).pipe(AssistantConnectionIdField)
 
+/** One remembered choice: an id the `choices` query lists, or its name; `null` forgets it. */
+const Remembered = z.string().trim().min(1).max(200).nullable().optional()
+
 export const assistantConnectionUpdateInput = z.object({
   id: ConnectionId,
   /**
@@ -51,6 +55,14 @@ export const assistantConnectionUpdateInput = z.object({
   repos: z.array(RepoIdField).max(500).nullable().optional(),
   /** An agent profile id or name; `null` = the member's default. Omit to keep it. */
   agentProfile: z.string().trim().min(1).max(100).nullable().optional(),
+  /**
+   * What its tasks run with unless something else is named, each choice by itself: `null` forgets
+   * it, an absent one is kept. `null` for the whole = forget everything. Omit to keep it.
+   */
+  defaults: z
+    .object({ machine: Remembered, agent: Remembered, model: Remembered, effort: Remembered })
+    .nullable()
+    .optional(),
   /** Whether it sees and steers all its person's tasks, or only those it started. Omit to keep it. */
   allTasks: z.boolean().optional(),
   /** Paused, the assistant is refused until it is resumed; its sign-in stays. Omit to keep it. */
@@ -86,7 +98,7 @@ const REDACTION: RedactionPolicy = {
   inputPaths: [],
   outputPaths: [],
   note:
-    'Nothing redacted. The input is a connection id, a name, repository ids, a profile name and two flags; the output is ' +
+    'Nothing redacted. The input is a connection id, a name, repository ids, a profile name, the remembered machine, agent, model and effort, and two flags; the output is ' +
     'the connection row (names, policy, dates). No token or credential is stored on ' +
     'the row, so none can be returned.',
 }

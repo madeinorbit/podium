@@ -26,6 +26,10 @@
  * ITS NAME is the member's to choose (POD-9320): a client may register as something its person
  * does not recognise. The registered name stays beside it, since it says who really connected.
  *
+ * WHAT IT REMEMBERS (`defaults`, POD-9405): the machine, agent, model and effort its person told it
+ * to use for every task. Not the agent profile, which they pick in Settings: a remembered choice
+ * goes before it. Kept as they were chosen; each start checks them (start-options.ts).
+ *
  * A REVOKE HAS TWO STEPS. The row's end refuses every later call. The platform's refresh
  * tokens for it are then deleted by the job the revoke schedules in its own transaction
  * (`ended-job.ts`). Connecting again makes a new row; the old id never works again.
@@ -43,13 +47,23 @@ import {
   userCommandPrincipal,
 } from '../../command-principal'
 import type { SessionStore } from '../../store'
-import { type AssistantConnectionRecord, connectionName } from '../../store/assistant-connections'
+import {
+  type AssistantConnectionRecord,
+  connectionName,
+  NOTHING_REMEMBERED,
+  type RememberedChoices,
+} from '../../store/assistant-connections'
 import { endConnection } from './ending'
 import { legacyHomePauses } from './legacy-home'
 import { scheduleReplyRecheck } from './recheck-refs'
 import type { SignInState, SignInStatesOf } from './sign-ins'
 
-export { type AssistantConnectionRecord, connectionName } from '../../store/assistant-connections'
+export {
+  type AssistantConnectionRecord,
+  connectionName,
+  NOTHING_REMEMBERED,
+  type RememberedChoices,
+} from '../../store/assistant-connections'
 
 /** Why a connection may not act now. Each has its own words for the person. */
 export type ConnectionRefusalReason =
@@ -201,6 +215,7 @@ export class AssistantConnectionService {
         nickname: ownName(client.name ?? null, clientName),
         repos: null,
         agentProfileId: null,
+        defaults: NOTHING_REMEMBERED,
         createdAt: this.at(),
         lastUsedAt: null,
         revokedAt: null,
@@ -262,6 +277,8 @@ export class AssistantConnectionService {
       readonly name?: string | null
       readonly repos?: readonly RepoId[] | null
       readonly agentProfileId?: string | null
+      /** Each choice by itself: `null` forgets it, an absent one is kept. */
+      readonly defaults?: Partial<RememberedChoices>
       readonly allTasks?: boolean
       readonly paused?: boolean
     },
@@ -278,6 +295,7 @@ export class AssistantConnectionService {
             : [...new Set(change.repos)]
       const agentProfileId =
         change.agentProfileId === undefined ? row.agentProfileId : change.agentProfileId
+      const defaults = { ...row.defaults, ...change.defaults }
       const allTasks = change.allTasks ?? row.allTasks
       const pausedAt =
         change.paused === undefined
@@ -285,7 +303,7 @@ export class AssistantConnectionService {
           : change.paused
             ? (row.pausedAt ?? this.at())
             : null
-      const changed = { nickname, repos, agentProfileId, allTasks, pausedAt }
+      const changed = { nickname, repos, agentProfileId, defaults, allTasks, pausedAt }
       if (!(await this.rows.setPolicy({ id, memberId: member, ...changed })))
         throw new AssistantConnectionNotFound(id)
       // A machine may already hold a reply the assistant may no longer send (POD-9278).

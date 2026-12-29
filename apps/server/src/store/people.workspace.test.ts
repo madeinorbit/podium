@@ -428,10 +428,12 @@ describe('reads answer only their own workspace', () => {
     }
     // The same id, member and client in both: A's writes change A's row alone.
     const before = await rowsOf(a, 'b')
+    const defaults = { machineId: asMachineId('m'), agent: 'codex', model: 'gpt', effort: 'high' }
     const policy = {
       id: SHARED.connection,
       memberId: user(),
       nickname: 'Robin’s bot',
+      defaults,
       repos: [],
       agentProfileId: 'p',
       allTasks: true,
@@ -450,6 +452,7 @@ describe('reads answer only their own workspace', () => {
       nickname: 'Robin’s bot',
       repos: [],
       agentProfileId: 'p',
+      defaults,
       allTasks: true,
       pausedAt: AT,
       lastUsedAt: LATER,
@@ -469,6 +472,7 @@ describe('reads answer only their own workspace', () => {
       clientId: SHARED.client,
       clientName: 'a assistant again',
       nickname: null,
+      defaults: { machineId: null, agent: null, model: null, effort: null },
       repos: null,
       agentProfileId: null,
       createdAt: LATER,
@@ -684,6 +688,7 @@ describe('writes in one workspace leave the other unchanged', () => {
       id: O.connection,
       memberId: O.user(),
       nickname: null,
+      defaults: { machineId: null, agent: null, model: null, effort: null },
       repos: [],
       agentProfileId: null,
       allTasks: true,

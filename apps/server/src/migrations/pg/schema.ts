@@ -293,6 +293,12 @@ export const assistantConnections = pgTable(
     homeRetiredAt:
       isoTimestamp('home_retired_at').$type<SqliteRow<'assistantConnections'>['homeRetiredAt']>(),
     nickname: textC('nickname').$type<SqliteRow<'assistantConnections'>['nickname']>(),
+    defaultMachineId:
+      textC('default_machine_id').$type<SqliteRow<'assistantConnections'>['defaultMachineId']>(),
+    defaultAgent: textC('default_agent').$type<SqliteRow<'assistantConnections'>['defaultAgent']>(),
+    defaultModel: textC('default_model').$type<SqliteRow<'assistantConnections'>['defaultModel']>(),
+    defaultEffort:
+      textC('default_effort').$type<SqliteRow<'assistantConnections'>['defaultEffort']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'assistantConnections'>['workspaceId']>(),
