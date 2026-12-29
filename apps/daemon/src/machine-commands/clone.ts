@@ -33,6 +33,8 @@
  *  - this command's marker is there and the folder is partial → the folder the command made is
  *    removed, then the marker, and it ends `failed` `interrupted` (the person asks again);
  *  - no folder (with or without the marker) → `failed` `not-started`: nothing was made.
+ * In a sandbox nobody is there to ask again, and a new one restarts within its first seconds to
+ * update itself: there, the last two clone again from the start instead.
  * A folder that is there with no marker and is not a clone of the repository is the answer (b)
  * of the run that crashed: `failed` `exists`, untouched.
  */
@@ -507,7 +509,7 @@ export function repoCloneCommand(
     const marker = await readMarker(context.commandId)
     if (!(await present(path))) {
       await removeMarker(context.commandId)
-      return failed('not-started', { path })
+      return body.sandbox ? await run(body, context) : failed('not-started', { path })
     }
     const clone = await completeClone(path)
     if (clone !== undefined && sameRepository(body, clone.originUrl)) {
@@ -517,7 +519,7 @@ export function repoCloneCommand(
     if (marker !== undefined && marker.destination === path) {
       await rm(path, { recursive: true, force: true })
       await removeMarker(context.commandId)
-      return failed('interrupted', { path })
+      return body.sandbox ? await run(body, context) : failed('interrupted', { path })
     }
     return failed('exists', { path })
   }

@@ -48,6 +48,19 @@ const end = async (id: string, to: EffectStatus, at: number) =>
   await store.effects.settle(scope, id, to, {}, at)
 
 describe('a machine command’s record', () => {
+  it('shows how far a clone is, writes nothing for the same reading, and leaves other results alone', async () => {
+    await insert('clone', { machineId: M1, kind: 'repo.clone' })
+    await insert('free', { machineId: M1 })
+    for (const id of ['clone', 'free']) await store.effects.claimCommand(scope, id, T0)
+    const stage = async (id: string, percent?: number) =>
+      await store.effects.stageCommand(scope, id, M1, 'fetching', T0 + 1, percent)
+    expect(JSON.parse((await stage('clone', 10))?.resultJson ?? 'null')).toEqual({ percent: 10 })
+    expect(await stage('clone', 10)).toBeUndefined()
+    expect(JSON.parse((await stage('clone', 45))?.resultJson ?? 'null')).toEqual({ percent: 45 })
+    expect((await stage('clone'))?.resultJson).toBeNull()
+    expect(await stage('free', 10)).toMatchObject({ stage: 'fetching', resultJson: null })
+  })
+
   it('inserts a trouble record already ended in one statement, without a pending move', async () => {
     const inserted = await countStatements(store, () =>
       store.effects.insertEndedCommand(

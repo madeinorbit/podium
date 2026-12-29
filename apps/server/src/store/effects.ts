@@ -830,7 +830,7 @@ const stageCommandEffect = prepared((db, t) =>
           eq(t.effects.machineId, param(t.effects.machineId, 'machineId')),
           eq(t.effects.status, 'running'),
           sql`(${t.effects.stage} IS NULL OR ${t.effects.stage} <> ${P('stage')}
-            OR (${t.effects.kind} = 'repo.clone' AND coalesce(${t.effects.resultJson}, '') <> coalesce(${P('cloneProgress')}, '')))`,
+            OR (${t.effects.kind} = 'repo.clone' AND ${t.effects.resultJson} ${dialectOf(db) === 'pg' ? sql`IS DISTINCT FROM` : sql`IS NOT`} ${P('cloneProgress')}))`,
         ),
       )
       .returning(),

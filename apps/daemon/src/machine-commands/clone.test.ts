@@ -406,6 +406,32 @@ describe('repo.clone after a daemon restart (check)', () => {
     expect(outcome).toMatchObject({ state: 'failed', reason: 'not-started' })
   })
 
+  it.each([
+    ['cut off by its restart', true],
+    ['before the clone began', false],
+  ])('in a sandbox it clones again from the start, %s', async (_name, partial) => {
+    const s = setup()
+    const { bare, head } = bareRepository()
+    const kind = repoCloneCommand({ stateDir: () => s.state })
+    const ctx = context()
+    if (partial) {
+      mkdirSync(join(s.state, COMMAND_MARKERS_FOLDER), { recursive: true })
+      writeFileSync(
+        join(s.state, COMMAND_MARKERS_FOLDER, 'effect_eff_clone_1.json'),
+        JSON.stringify({
+          commandId: ctx.commandId,
+          destination: join(s.parent, 'project'),
+          existedBefore: false,
+        }),
+      )
+      mkdirSync(join(s.parent, 'project', '.git', 'objects'), { recursive: true })
+    }
+    const outcome = await checkOf(kind)(named(s, { originUrl: bare, sandbox: true }), ctx)
+    expect(outcome).toMatchObject({ state: 'succeeded', result: { existed: false } })
+    expect(git(join(s.parent, 'project'), 'rev-parse', 'HEAD')).toBe(head)
+    expect(markers(s)).toEqual([])
+  })
+
   it('a complete clone of the repository there: succeeded with its result', async () => {
     const s = setup()
     const { bare, head } = bareRepository()
