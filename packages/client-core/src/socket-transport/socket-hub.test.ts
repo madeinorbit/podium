@@ -2012,7 +2012,10 @@ describe('input typed behind a control claim (POD-9256)', () => {
     hub.dispose()
   })
 
-  it('drops input without a claim, and input another device overtook, as a spectator only', () => {
+  it.each([
+    'accepted',
+    'rejected',
+  ] as const)('drops waiting input when another device takes control before a late %s receipt', (outcome) => {
     const { sock, hub, conn } = spectating()
     conn.sendInput('x')
     expect(inputs(sock)).toHaveLength(0)
@@ -2021,9 +2024,13 @@ describe('input typed behind a control claim (POD-9256)', () => {
     conn.requestControl()
     control(sock, 'c0')
     conn.sendInput('y')
+    conn.sendInput('a')
+    conn.sendInput('b')
     control(sock, 'other')
-    answer(sock, 'rejected')
+    answer(sock, outcome)
     expect(conn.state()).toMatchObject({ role: 'spectator', outcome: null })
+    control(sock, 'c0')
+    expect(inputs(sock)).toHaveLength(1)
     hub.dispose()
   })
 
