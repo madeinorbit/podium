@@ -46,6 +46,7 @@
  * {@link MachineReportService.counters} reads them; {@link MachineReportService.logCounters}
  * writes them as one log line. Refusals are logged once per saved batch, summarized by reason.
  */
+import { setTimeout as sleep } from 'node:timers/promises'
 import { createLogger, describeError } from '@podium/logger'
 import type { MachineId, SessionId, SessionStatus } from '@podium/model'
 import {
@@ -106,6 +107,9 @@ export interface MachineReportSessions {
  */
 export const MACHINE_REPORT_FRAMES_WAITING_MAX = 4
 
+/** How long an answer that could not be read waits before the next try. */
+const ANSWER_RETRY_MS = 2_000
+
 export interface MachineReportServiceDeps<Ports> {
   readonly store: SessionStore
   readonly kinds: ReportKindRegistry<Ports>
@@ -115,6 +119,8 @@ export interface MachineReportServiceDeps<Ports> {
   /** Send a frame to the machine's daemon over this process's socket. */
   readonly send: (machineId: MachineId, message: ControlMessage) => void
   readonly now?: () => number
+  /** How long an answer to a machine that could not be read waits before the next try. */
+  readonly answerRetryMs?: number
 }
 
 /** What the mechanism counted for one kind since this process started. */
@@ -238,7 +244,7 @@ export class MachineReportService<Ports> {
           : {}),
         at: this.now(),
       })
-      const heads = await this.store.transact(async () => {
+      const heads = await this.untilRead(machineId, () => this.store.transact(async () => {
         const now = this.now()
         const held = await this.store.machineReports.heads(machineId, now)
         const why =
@@ -270,7 +276,7 @@ export class MachineReportService<Ports> {
           confirmed: message.confirmed,
         })
         return next
-      })
+      }))
       this.resume(machineId, heads)
       // One line per connect: the counters per kind, and what waits on each machine.
       this.logCounters()
@@ -289,9 +295,34 @@ export class MachineReportService<Ports> {
           machineId,
           err: describeError(err),
         })
-        this.resume(machineId, await this.store.machineReports.heads(machineId, this.now()))
+        const heads = await this.untilRead(machineId, () =>
+          this.store.machineReports.heads(machineId, this.now()),
+        )
+        this.resume(machineId, heads)
       }
     })
+  }
+
+  /**
+   * THE MACHINE WAITS FOR THIS ANSWER WITH NO TIMER OF ITS OWN, so a read the database refuses is
+   * tried again until it succeeds or the machine's socket closes (its next link asks anew).
+   * Without it one short database outage kept every later report on the machine until the link
+   * dropped: live, 2026-12-29. The machine's later frames wait in its chain, which is bounded.
+   */
+  private async untilRead<T>(machineId: MachineId, read: () => Promise<T>): Promise<T> {
+    for (let tries = 1; ; tries++) {
+      try {
+        return await read()
+      } catch (err) {
+        if (!this.waiting.has(machineId)) throw err
+        if (tries === 1)
+          log.warn('a machine waits for the answer to its reports; reading it again', {
+            machineId,
+            err: describeError(err),
+          })
+        await sleep(this.deps.answerRetryMs ?? ANSWER_RETRY_MS, undefined, { ref: false })
+      }
+    }
   }
 
   /** The machine's socket in this process closed. */

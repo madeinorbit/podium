@@ -268,6 +268,7 @@ function probe(
     ports: {},
     sessions,
     send: (_machine, message) => sent.push(message),
+    answerRetryMs: 1,
   })
   const machineId = store.hostMachine!.id
   const lastOf = <T extends ControlMessage['type']>(...types: T[]) => {
@@ -421,6 +422,39 @@ describe('a batch', () => {
     f.boom = false
     expect(await p.batch(1, batch)).toMatchObject({ through: 3, refused: [] })
     expect(await f.witnessed()).toEqual([1, 2, 3])
+  })
+
+  // Live, 2026-12-29: the database was away for half a minute; the answer to the batch in flight
+  // failed with it, and the machine kept every later report until its link dropped.
+  it('answers a batch and a handshake once the database is back, without a new link', async () => {
+    const f = await bare()
+    const p = f.service()
+    const away = new Error('the database system is not yet accepting connections')
+    const heads = vi.spyOn(f.store.machineReports, 'heads')
+    heads.mockRejectedValueOnce(away).mockRejectedValueOnce(away)
+    expect(await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })).toMatchObject({
+      epoch: 1,
+      through: 0,
+    })
+    heads.mockRejectedValueOnce(away).mockRejectedValueOnce(away).mockRejectedValueOnce(away)
+    expect(await p.batch(1, notes(1, 2))).toMatchObject({ type: 'machineReportsResume', through: 0 })
+    expect(await p.batch(1, notes(1, 2))).toMatchObject({ type: 'machineReportsSaved', through: 2 })
+    expect(await f.witnessed()).toEqual([1, 2])
+  })
+
+  it('stops reading for a machine whose socket closed', async () => {
+    const f = await bare()
+    const p = f.service()
+    await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })
+    const heads = vi
+      .spyOn(f.store.machineReports, 'heads')
+      .mockRejectedValue(new Error('the database is away'))
+    const answered = p.sent.length
+    const batch = p.svc.onBatch(f.machineId, { type: 'machineReports', epoch: 1, items: notes(1) })
+    await vi.waitFor(() => expect(heads.mock.calls.length).toBeGreaterThan(3))
+    p.svc.onDisconnected(f.machineId)
+    await batch
+    expect(p.sent).toHaveLength(answered)
   })
 
   it('takes the workspace write lock once and commits once, however many reports it holds (4)', async () => {
