@@ -2650,9 +2650,19 @@ export async function recoverHeldSession(ctx: DaemonContext, msg: ReattachContro
   try {
     await recoverSessionProcess(ctx, msg)
   } catch (error) {
+    if (
+      error instanceof MissingTerminal &&
+      (await ctx.heldSessions?.retryMissing(msg.sessionId, msg.durableLabel))
+    ) {
+      return
+    }
     reattachThrew(ctx, msg, error)
   }
 }
+
+// Only a missing label can be retried. A refused lease or failed attachment
+// to an existing host does not establish that its program is gone.
+class MissingTerminal extends Error {}
 
 /**
  * The recovery half of a reattach: everything after the binding moved. Shared by a reattach the
@@ -2925,6 +2935,8 @@ export async function recoverTerminalProcess(
             label: msg.durableLabel,
           })
         }
+      } else {
+        throw new MissingTerminal('session not found')
       }
     }
     if (!found) {

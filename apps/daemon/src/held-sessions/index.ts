@@ -96,8 +96,8 @@ export interface HeldSessionsDeps {
 export type HeldOutcome =
   | { readonly kind: 'bound'; readonly cwd: string }
   | { readonly kind: 'ended'; readonly end: SessionEnd }
-  /** The server stopped the session (a kill or a retire): nothing of this start runs on. */
-  | { readonly kind: 'released' }
+  /** A stop released this session, or a run took over its interrupted start for retry. */
+  | { readonly kind: 'released'; readonly retry?: true }
 
 export class HeldSessions {
   /** Sessions this daemon parked whose process exit may still come: it is not an `exited`. */
@@ -109,6 +109,7 @@ export class HeldSessions {
   private readonly lastTypedAtMs = new Map<string, number>()
   /** What a failed start's terminal said, until its exit frame comes (POD-9360). */
   private readonly startFailures = new Map<string, string>()
+  private readonly missingChecks = new Map<SessionId, (label: string) => Promise<boolean>>()
   private readonly outcomeListeners = new Set<
     (sessionId: SessionId, outcome: HeldOutcome) => void
   >()
@@ -183,7 +184,30 @@ export class HeldSessions {
     return () => this.outcomeListeners.delete(listener)
   }
 
+  /** A run waiting on this recovery may take over if there is no terminal to attach. */
+  onMissing(sessionId: SessionId, canRetry: (label: string) => Promise<boolean>): () => void {
+    this.missingChecks.set(sessionId, canRetry)
+    return () => {
+      if (this.missingChecks.get(sessionId) === canRetry) this.missingChecks.delete(sessionId)
+    }
+  }
+
+  /** Release an interrupted start to its waiting command without reporting a session end.
+   * A stop, bind or other end during the process probe supersedes this recovery. */
+  async retryMissing(sessionId: SessionId, label: string): Promise<boolean> {
+    const check = this.missingChecks.get(sessionId)
+    if (!check) return false
+    const retry = await check(label).catch(() => false)
+    if (this.missingChecks.get(sessionId) !== check) return true
+    if (!retry) return false
+    this.deps.store.release(sessionId)
+    this.deps.access.endRecovery(sessionId)
+    this.announce(sessionId, { kind: 'released', retry: true })
+    return true
+  }
+
   private announce(sessionId: SessionId, outcome: HeldOutcome): void {
+    this.missingChecks.delete(sessionId)
     for (const listener of this.outcomeListeners) {
       try {
         listener(sessionId, outcome)

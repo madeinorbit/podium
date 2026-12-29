@@ -96,6 +96,8 @@ export interface SessionRunCommandDeps {
   restateBind?(sessionId: SessionId, bind: HeldSessionBind): void
   /** Hear each held session's bind or end. Returns the unsubscribe. */
   onOutcome(listener: (sessionId: SessionId, outcome: HeldOutcome) => void): () => void
+  /** Decide whether to retry a missing terminal before reporting a failed recovery. */
+  onMissing(sessionId: SessionId, canRetry: (label: string) => Promise<boolean>): () => void
   /** The work-folder function (POD-8176); `ensureWorkFolder` on this machine's git by default. */
   ensureWorkFolder?(plan: WorkFolderPlan): Promise<WorkFolderOutcome>
   /** Place a conversation for a resume in another home. */
@@ -120,7 +122,7 @@ export interface SessionRunCommandDeps {
   /** A restart's turn check: this daemon's own agent state says a turn runs (POD-7759). */
   inTurn(sessionId: SessionId): boolean
   /** Whether a process of the session runs now. */
-  alive(sessionId: SessionId): Promise<boolean>
+  alive(sessionId: SessionId, durableLabel?: string): Promise<boolean>
   /** Stop holding the session; nothing is reported for it. */
   release(sessionId: SessionId): void
   /** End the session's process; true once its end is confirmed (`endSessionProcess`). */
@@ -313,16 +315,24 @@ async function alreadyHeld(
 async function recovered(
   deps: SessionRunCommandDeps,
   sessionId: SessionId,
+  firstStart?: { transitionId: string | undefined },
 ): Promise<CommandRunOutcome | 'lost'> {
-  const outcome = await nextOutcome(deps, sessionId, true)
-  if (
-    outcome?.kind === 'ended' &&
-    outcome.end.kind === 'recovery-failed' &&
-    outcome.end.reason === 'session not found' &&
-    !(await deps.alive(sessionId).catch(() => true))
-  )
-    return 'lost'
-  return outcomeOf(outcome ?? { kind: 'released' }, { already: true })
+  const unsubscribe = deps.onMissing(sessionId, async (label) => {
+    if (await deps.alive(sessionId, label).catch(() => true)) return false
+    // A first start the binding already saw may have delivered its prompt.
+    if (!firstStart) return true
+    return (
+      firstStart.transitionId !== undefined &&
+      !(await deps.sawTransition(sessionId, firstStart.transitionId).catch(() => true))
+    )
+  })
+  try {
+    const outcome = await nextOutcome(deps, sessionId, true)
+    if (outcome?.kind === 'released' && outcome.retry) return 'lost'
+    return outcomeOf(outcome ?? { kind: 'released' }, { already: true })
+  } finally {
+    unsubscribe()
+  }
 }
 
 /**
@@ -555,18 +565,15 @@ export function sessionRunCommand(
           body.setup &&
           !body.setup.attachOnly
         ) {
-          const found = await recovered(deps, sessionId)
+          const found = await recovered(
+            deps,
+            sessionId,
+            body.wish.firstStart && (!body.setup.spawn.resume || body.wish.firstStart.initialPrompt)
+              ? { transitionId }
+              : undefined,
+          )
           if (found !== 'lost') return found
-          // A wake has no initial prompt, even before its first conversation exists.
-          // A first start the binding already saw may have delivered its prompt.
-          if (!body.wish.firstStart || body.setup.spawn.resume) {
-            return await runSessionRun(deps, body, context)
-          }
-          const unseen =
-            transitionId !== undefined &&
-            !(await deps.sawTransition(sessionId, transitionId).catch(() => true))
-          if (unseen) return await runSessionRun(deps, body, context)
-          return failedAt('bound', 'session not found', { already: true, held: true })
+          return await runSessionRun(deps, body, context)
         }
         if (held) return await alreadyHeld(deps, sessionId, held)
         return await runSessionRun(deps, body, context)
