@@ -81,7 +81,7 @@ import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
 import { SessionRepository } from './repository'
 import { SessionResidency } from './residency'
-import { SESSION_RUN_KIND, sessionPartition } from './run-command'
+import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { RuntimeEventGate } from './runtime-event-gate'
 import type { RuntimeDurableQueuePort, RuntimeEventBatchListener } from './runtime-gateway'
 import { SessionRuntimeGateway } from './runtime-gateway'
@@ -1263,6 +1263,13 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return issueId ? await deps.chatUploads?.owner(issueId, uploadId) : undefined
     },
   })
+  const runNotStarted = async (sessionId: SessionId) => {
+    const run = await store.machineCommands.openOfKindInPartition(
+      sessionPartition(sessionId),
+      SESSION_RUN_KIND,
+    )
+    return run?.state === 'running' ? undefined : run
+  }
   bag.daemonLifecycle = new SessionDaemonLifecycle({
     endReported: (machineId, sessionId) => bag.machines.sessionEndReported(machineId, sessionId),
     recoverUnstartedSandbox: async (session) => {
@@ -1281,12 +1288,10 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       })
       return (await bag.sessionRevival.resurrectSession({ sessionId })).ok
     },
-    runNotStarted: async (sessionId) => {
-      const run = await store.machineCommands.openOfKindInPartition(
-        sessionPartition(sessionId),
-        SESSION_RUN_KIND,
-      )
-      return run !== undefined && run.state !== 'running'
+    runNotStarted: async (sessionId) => (await runNotStarted(sessionId)) !== undefined,
+    laterRunNotStarted: async (sessionId) => {
+      const run = await runNotStarted(sessionId)
+      return run !== undefined && run.id !== runCommandId.forFirstStart(sessionId)
     },
     transcriptFollows: bag.transcriptFollows,
     savedReadings: deps.savedReadings,

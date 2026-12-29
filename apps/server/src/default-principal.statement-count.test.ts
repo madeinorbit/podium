@@ -154,4 +154,6 @@ describe('the owner per state report: pinned at 5 and 200 sessions', () => {
 // POD-7301 (30dc2fa3d9): the first phase events also schedule housekeeping.steward-poll (+1).
 // A needs_user report runs the owner notification and attention reactions, reading the
 // owner's settings once: the integrated report costs 42 statements at both sizes.
-const AGENT_STATE = 42
+// POD-9448: the state is saved in session_agent_state (one upsert), and a session that is still
+// starting asks once whether a later run has started: 42 -> 44.
+const AGENT_STATE = 44

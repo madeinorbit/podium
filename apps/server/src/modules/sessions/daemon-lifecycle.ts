@@ -127,6 +127,8 @@ export interface SessionDaemonLifecyclePorts {
   retiredByMachine?(sessionId: SessionId): Promise<void>
   /** A `session.run` of the session is open and its machine has not reported it started. */
   runNotStarted?(sessionId: SessionId): Promise<boolean>
+  /** As {@link runNotStarted}, of a run after the session's first: a process ran before it. */
+  laterRunNotStarted?(sessionId: SessionId): Promise<boolean>
   /** A sandbox can lose its PTY before reporting that it parked. */
   recoverUnstartedSandbox?(session: Session): Promise<boolean>
   /** An end the machine reported is applied: a list of held sessions it sent before is older. */
@@ -737,7 +739,7 @@ export class SessionDaemonLifecycle {
       })
       return undefined
     }
-    if (session.status === 'starting' && (await this.ports.runNotStarted?.(sessionId))) {
+    if (session.status === 'starting' && (await this.ports.laterRunNotStarted?.(sessionId))) {
       log.info('agent state report dropped', { sessionId, machineId, reason: 'before-the-start' })
       return undefined
     }

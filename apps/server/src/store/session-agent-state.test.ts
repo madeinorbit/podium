@@ -26,7 +26,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../live/relay'
 import { SavedReadings } from '../modules/live-readings'
-import { SESSION_RUN_KIND } from '../modules/sessions/run-command'
+import { runCommandId, SESSION_RUN_KIND } from '../modules/sessions/run-command'
 import type { SessionStore } from '../store'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
@@ -344,8 +344,9 @@ describe('a report through the server', () => {
     // The run was handed over and the machine has not said "started" yet.
     const run = vi.spyOn(s.store.machineCommands, 'openOfKindInPartition')
     let state = 'handed-over'
+    let runId = 'a-wake'
     run.mockImplementation(async (_partition, kind) =>
-      kind === SESSION_RUN_KIND ? ({ state } as never) : undefined,
+      kind === SESSION_RUN_KIND ? ({ id: runId, state } as never) : undefined,
     )
     const session = s.reg.live.sessions.sessions.get(s.id)!
     session.status = 'starting'
@@ -356,5 +357,10 @@ describe('a report through the server', () => {
     state = 'running'
     await s.report({ state: { ...working, since: at(6) }, observedAt: at(4) })
     expect(await s.now()).toMatchObject({ state: 'working', since: at(6) })
+    // Before a session's first run there was no process: whatever is reported is its own.
+    state = 'handed-over'
+    runId = runCommandId.forFirstStart(s.id)
+    await s.report({ state: { ...working, since: at(7) }, observedAt: at(5) })
+    expect(await s.now()).toMatchObject({ state: 'working', since: at(7) })
   })
 })

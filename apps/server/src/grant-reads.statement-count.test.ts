@@ -250,4 +250,6 @@ const ISSUE_UPDATE = 53
 // POD-7843 (627dc517d6): the mail re-check leaves the counted operation: 27 -> 25.
 // POD-8045 (a97808d0d8): the three projection passes read draft times from SQL: 25 -> 28.
 // Integration row/query changes: 28 -> 39.
-const AGENT_STATE = 39
+// POD-9448: the state is saved in session_agent_state (one upsert), and a session that is still
+// starting asks once whether a later run has started: 39 -> 41.
+const AGENT_STATE = 41
