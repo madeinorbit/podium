@@ -926,6 +926,11 @@ describe('the reconcile job', () => {
       failureReason: null,
       provider: 'boat',
     })
+    // When the disk goes away, a replacement can be placed automatically again.
+    await store.transact(async () => {
+      await store.cloudMachines.clearRuntimeRef(id, runtime.id)
+    })
+    expect(await store.cloudMachines.get(id)).toMatchObject({ provider: null, runtimeRef: null })
   })
 
   it('fails a machine whose runtime the cloud no longer lists: "machine lost"', async () => {

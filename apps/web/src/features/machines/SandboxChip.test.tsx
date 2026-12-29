@@ -165,7 +165,7 @@ it('rechecks when a save succeeds during review and withdraws the discard option
   expect(dialog.getByText(sandboxPreviewUnknown)).toBeTruthy()
   fireEvent.click(dialog.getByRole('button', { name: 'Delete without saving…' }))
   expect(dialog.getByText(/could not check what would be lost/)).toBeTruthy()
-  act(() => { saved() })
+  act(saved)
   expect(await dialog.findByText(/All changes are pushed/)).toBeTruthy()
   expect(screen.queryByRole('alert')).toBeNull()
   expect(dialog.queryByText(/Delete without saving/)).toBeNull()
