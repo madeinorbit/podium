@@ -237,6 +237,8 @@ async function world() {
   const chats = { kept: false }
   /** The largest file of a save. */
   const limit = { bytes: 64 * 1024 * 1024 }
+  /** The way to the repository: `down` ends every clone unfinished. */
+  const net = { down: false }
   const daemonOf = (machineId: MachineId) => {
     const stateDir = join(root, machineId, 'state')
     const conversations = {
@@ -316,6 +318,7 @@ async function world() {
         const { destination } = RepoCloneCommandBody.parse(body)
         const name = 'managed' in destination ? destination.managed.name : destination.name
         const path = join(root, machineId, name)
+        if (net.down) return { state: 'failed', reason: 'interrupted', result: { path } }
         if (!existsSync(path)) execFileSync('git', ['clone', '-q', bare, path])
         return {
           state: 'succeeded',
@@ -623,13 +626,14 @@ async function world() {
     }
   }
   return {
-    ...{ root, store, registry, cloud, clock, chats, limit, ran, alice, laptop, bare },
+    ...{ root, store, registry, cloud, clock, chats, limit, net, ran, alice, laptop, bare },
     ...{
       client,
       settle,
       step,
       end,
       expire,
+      file,
       job,
       judge,
       start,
@@ -993,6 +997,24 @@ it('neither stays nor comes back for an agent whose start failed', async () => {
     powerObserved: 'deleted',
     powerDesired: 'deleted',
   })
+}, 60_000)
+
+it('a message to an agent whose code never arrived brings the code, then starts it', async () => {
+  const w = await world()
+  w.net.down = true
+  const issueId = await w.file()
+  const sessionId = await w.start(issueId)
+  await w.settle()
+  const failed = await w.store.sessions.getSession(sessionId)
+  expect(failed).toMatchObject({ status: 'exited' })
+  expect(failed?.spawnFailure).toContain('interrupted')
+  expect(w.ran.filter((kind) => kind === 'session.run')).toEqual([])
+  w.net.down = false
+  await w.say(sessionId, 'Try again.')
+  await w.settle()
+  const { worktreePath } = await w.issue(issueId)
+  expect(worktreePath && existsSync(join(worktreePath, 'page.txt'))).toBe(true)
+  expect(await w.store.sessions.getSession(sessionId)).toMatchObject({ spawnFailure: null })
 }, 60_000)
 
 it('says why it cannot come back, and tries again with the next message', async () => {

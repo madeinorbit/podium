@@ -246,6 +246,7 @@ export async function sendTurnOnRows(
     return true
   })
   if (!admitted) return await refused('not_running', MESSAGE_ENDED_REASON)
+  if (neverRan) await startAgainForQueuedRow(parts, row, principal)
   return await queued()
 }
 
