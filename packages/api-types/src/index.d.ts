@@ -1351,9 +1351,11 @@ interface DeletePreview {
     /** The open tasks and the agents that would lose it, by name. */
     readonly tasks: string[];
     readonly agents: string[];
-    /** One line per branch, worktree or stash with something no origin has. Empty: clean. */
+    /** One line per branch, worktree or stash with something no origin has. */
     readonly work: string[];
-    /** Podium holds everything in `work` now. False: the delete saves it first, or does not happen. */
+    /** False when the sandbox did not answer and these lines are from an older save. */
+    readonly current: boolean;
+    /** Podium already holds this work, or the sandbox reported a clean checkout. */
     readonly saved: boolean;
 }
 

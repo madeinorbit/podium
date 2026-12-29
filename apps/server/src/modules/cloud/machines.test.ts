@@ -39,6 +39,7 @@ import { createJobKinds } from '../jobs/kinds'
 import { createMachineCommand } from '../machine-commands/commands'
 import { CLOUD_MACHINE_NOT_SHARED } from '../machines/cloud-custody'
 import { envelope } from '../sync-write/outbox-test-support'
+import { deletePreview } from './delete-preview'
 import { judgeSandbox } from './end'
 import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
@@ -873,6 +874,24 @@ describe("a cloud machine is its member's alone (design 5.4)", () => {
   })
 })
 
+it('distinguishes no answer from a clean checkout before deletion', async () => {
+  const [store] = await stores(['ws_cloud_delete_preview'])
+  const w = await workspace(store, fakeControlPlane())
+  const id = await createdBy(w)
+  vi.spyOn(store.machines, 'awaitsEnrollment').mockResolvedValue(false)
+  const ask = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ work: [] })
+  expect(await deletePreview(store, { ask }, id)).toMatchObject({
+    work: [],
+    current: false,
+    saved: false,
+  })
+  expect(await deletePreview(store, { ask }, id)).toMatchObject({
+    work: [],
+    current: true,
+    saved: true,
+  })
+})
+
 describe('the reconcile job', () => {
   it('learns the final placement even when power is unchanged, keeping a failed save visible', async () => {
     const [store] = await stores(['ws_cloud_placement'])
@@ -908,7 +927,6 @@ describe('the reconcile job', () => {
       provider: 'boat',
     })
   })
-
 
   it('fails a machine whose runtime the cloud no longer lists: "machine lost"', async () => {
     const [store] = await stores(['ws_cloud_reconcile'])
