@@ -118,8 +118,14 @@ function fromPhase(runtime: AgentRuntimeState): Omit<AgentState, 'since'> {
   }
 }
 
-/** Convert the old detector's report or a stored snapshot, retaining any existing turn name. */
+/**
+ * Convert the old detector's report or a stored snapshot, retaining any existing turn name. The end
+ * of the process answers no request and clears no error: a session parked an hour after a usage
+ * limit still stopped on it.
+ */
 export function agentStateFromRuntime(runtime: AgentRuntimeState, prev?: AgentState): AgentState {
+  if (runtime.phase === 'ended' && (prev?.state === 'blocked' || prev?.state === 'error'))
+    return prev
   const { since, turnStartedAt, workingMsTotal } = runtime
   return withTurnTimes(prev, {
     ...fromPhase(runtime),

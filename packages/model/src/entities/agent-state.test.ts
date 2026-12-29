@@ -306,6 +306,29 @@ describe('withTurnTimes', () => {
   })
 })
 
+describe('the end of the process', () => {
+  const ended = { ...runtime, phase: 'ended', since: '2026-12-29T12:00:00.000Z' } as const
+
+  it.each([
+    { state: 'error', since, error, turnStartedAt: start, turnFinishedAt: since },
+    { state: 'blocked', since, need: { kind: 'permission' }, turnStartedAt: start },
+  ] satisfies AgentState[])('keeps $state whole until the next real state', (prev) => {
+    const after = agentStateFromRuntime(ended, prev)
+    expect(after).toStrictEqual(prev)
+    const next = agentStateFromRuntime({ ...runtime, phase: 'working', since: later }, after)
+    expect(next).toMatchObject({ state: 'working', since: later })
+    expect(next).not.toHaveProperty('error')
+    expect(next).not.toHaveProperty('need')
+  })
+
+  it('is idle without a finished turn after any other state', () => {
+    const after = agentStateFromRuntime(ended, working)
+    expect(after).toMatchObject({ state: 'idle', since: ended.since })
+    expect(after.turnFinishedAt).toBeUndefined()
+    expect(agentStateFromRuntime(ended)).toMatchObject({ state: 'idle' })
+  })
+})
+
 describe('turnOpen and stillAtWork', () => {
   const answers = {
     working: [true, true],

@@ -1290,6 +1290,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     savedReadings: deps.savedReadings,
     markOfferInputSeen: async (sessionId, at) =>
       await store.sessions.markOfferInputSeen(bag.deps.writers.daemon, sessionId, at),
+    moveFinalValues: async (sessionId, reported) =>
+      await store.sessions.moveFinalValues(bag.deps.writers.daemon, sessionId, reported),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       return row && !row.deletedAt

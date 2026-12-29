@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { ContextSummary, contextUsagePercentOf } from '../context'
 import { AgentState } from '../entities/agent-state'
 import { DaemonReadiness, MachinePresenceSource } from '../entities/machine'
+import type { SessionFinalState } from '../entities/session'
 import { Geometry } from '../fields/session'
 import { PresenceIdentity } from '../identity/presence'
 
@@ -243,6 +244,53 @@ export function unknownAgentState(saved: SessionAgentStateSaved): SessionAgentSt
 export function restingAgentState(saved: SessionAgentStateSaved): SessionAgentStateSaved {
   if (saved.state === 'blocked' || saved.state === 'error') return saved
   return { ...unknownAgentState(saved), state: 'idle', outcome: saved.outcome }
+}
+
+/** A stopped session's activity, as its record keeps it (POD-9451). */
+export interface SessionFinalValues {
+  readonly finalActivityAt: string
+  readonly finalTurnFinishedAt: string | null
+  readonly finalState: SessionFinalState | null
+}
+
+const laterTime = (a: string | null, b: string | null): string | null =>
+  a === null || (b !== null && Date.parse(b) > Date.parse(a)) ? b : a
+
+/**
+ * THE FINAL VALUES OF A STOPPED SESSION (POD-9451): what its record says, moved forward by what its
+ * machine last reported. One rule for the stop and for a report that arrives after it.
+ *
+ * - The two times take the later one, so none ever goes back.
+ * - The state is the one reported, kept only for `blocked` and `error`.
+ * - Two reports say nothing of how the agent stood, and leave the state as it is: `unknown` (nothing
+ *   was reported since the start, for example a wake that never ran), and after the stop an idle
+ *   that names no newer finished turn, which is how the end of the process itself reads.
+ */
+export function finalValuesAfter(
+  before: SessionFinalValues,
+  reported: { readonly activityAt: string | null; readonly state?: SessionAgentStateSaved },
+  when: 'at-stop' | 'after-stop',
+): SessionFinalValues {
+  const { activityAt, state } = reported
+  const finalTurnFinishedAt = laterTime(before.finalTurnFinishedAt, state?.turnFinishedAt ?? null)
+  const silent =
+    state === undefined ||
+    state.state === 'unknown' ||
+    (when === 'after-stop' &&
+      state.state === 'idle' &&
+      finalTurnFinishedAt === before.finalTurnFinishedAt)
+  return {
+    finalActivityAt: laterTime(before.finalActivityAt, activityAt) ?? before.finalActivityAt,
+    finalTurnFinishedAt,
+    finalState: silent ? before.finalState : finalStateOf(state),
+  }
+}
+
+/** A saved state as a stopped session's record keeps it: `blocked` and `error`, else null. */
+function finalStateOf(saved: SessionAgentStateSaved): SessionFinalState | null {
+  const { state, since, need, error } = agentStateOfSaved(saved)
+  if (state !== 'blocked' && state !== 'error') return null
+  return { state, since, ...(need && { need }), ...(error && { error }) }
 }
 
 /** The longest activity label the server sends (the murmur caps what it shows at 48). */

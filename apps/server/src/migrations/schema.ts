@@ -383,13 +383,12 @@ export const sessions = sqliteTable(
     /**
      * WHETHER THE SESSION WAITS FOR THE USER (POD-7104), derived and never
      * written by the application: 1 when the session is neither archived nor
-     * deleted and the agent state its record carries asks (a phase of
-     * `needs_user` or `errored`, or `idle` on a question or an approval), or
-     * it holds an offer no input followed (`offers.input_seen_at` is null,
-     * POD-8050). The agent state is the row's `agent_state_json`. The view
+     * deleted and it stopped while its agent was blocked or had failed
+     * (`final_state_json`, POD-9451), or it holds an offer no input followed
+     * (`offers.input_seen_at` is null, POD-8050). The view
      * `session_asks_user` computes it, and the triggers declared in
      * `migrations/session-asks-user.ts` write it in the same statement as every
-     * write of an input: this row's agent state, archived and deleted columns,
+     * write of an input: this row's final state, archived and deleted columns,
      * and its offer.
      * `session.asking` seeks it (`collection-sql.ts`).
      */
@@ -422,6 +421,22 @@ export const sessions = sqliteTable(
      * on trying, and the state it reports in the end clears this. Additive.
      */
     historyProblem: text('history_problem').$type<'unreadable' | 'not-sent'>(),
+    /**
+     * THE FINAL VALUES (POD-9451): a session's last activity, its last finished turn and, when
+     * its agent was blocked or had failed, that state (`SessionFinalState`, JSON). Written by
+     * `SessionsRepository` in the write that takes the session out of the running set, from its
+     * saved readings, and moved forward by a report that arrives later; never while it runs.
+     * `final_activity_at` is the creation time before the first stop. NULL: a row the build
+     * before this column wrote; it reads as the creation time.
+     */
+    finalActivityAt: text('final_activity_at'),
+    finalTurnFinishedAt: text('final_turn_finished_at'),
+    finalStateJson: text('final_state_json'),
+    /**
+     * THE LAST START CARRIED A PROMPT (POD-9451) inside its run command, where no queued message
+     * shows it: the starting session has work. Every start and wake writes it, with `starting`.
+     */
+    startsWithPrompt: integer('starts_with_prompt', { mode: 'boolean' }).default(sql`0`).notNull(),
     /**
      * THE TITLE IS LOCKED (POD-7671): the agent set a specific title, or the first prompt
      * named the session, so the prompt-title fallback no longer renames it. Stored because

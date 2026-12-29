@@ -989,6 +989,8 @@ export class SessionSpawn {
       ...(input.nameSource ? { nameSource: input.nameSource } : {}),
       ...(requestedDriverId ? { requestedDriverId } : {}),
       ...(input.concertmaster ? { concertmaster: true } : {}),
+      // It rides in the run command, where no queued message shows it (POD-9451).
+      ...(input.initialPrompt ? { startsWithPrompt: true } : {}),
     })
     // A LAUNCH IN FLIGHT ACROSS A MEMBER'S LEAVING (POD-7594, security review
     // F6). The credential above may have been resolved before a removal or a

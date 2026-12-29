@@ -5,6 +5,7 @@
  * deletion preserves them; explicit internal purge removes them.
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import {
   type ActorKind,
   AgentKind,
@@ -16,12 +17,14 @@ import {
   CredentialMismatch,
   DRAFT_LISTED_AT_MIN_GAP_MS,
   EffectiveAuth,
+  finalValuesAfter,
   type IssueId,
   LaunchPostureReport,
   type MachineId,
   machinePathSeparator,
   type PinWire,
   SessionDesired,
+  SessionFinalState,
   type SessionId,
   SessionLifecycleFailure,
   SessionMeta,
@@ -81,7 +84,7 @@ import { bareColumns, throughIndex } from './index-hints'
 import { jobDatabaseNow } from './job-clock'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
-import { deleteSavedReadingsOfSession, startAgentState } from './saved-readings'
+import { deleteSavedReadingsOfSession, finalReadingsOf, startAgentState } from './saved-readings'
 import type {
   OfferMap,
   OfferRecord,
@@ -929,6 +932,10 @@ export function sessionColumnValues(row: SessionRow) {
     durableLabel: row.durableLabel,
     createdAt: row.createdAt,
     lastActiveAt: row.lastActiveAt,
+    finalActivityAt: row.finalActivityAt ?? row.createdAt,
+    finalTurnFinishedAt: row.finalTurnFinishedAt ?? null,
+    finalStateJson: row.finalState ? JSON.stringify(row.finalState) : null,
+    startsWithPrompt: row.startsWithPrompt === true,
     terminalCols: row.geometry?.cols ?? 80,
     terminalRows: row.geometry?.rows ?? 24,
     workingMsTotal: row.workingMsTotal ?? null,
@@ -985,6 +992,40 @@ export function sessionColumnValues(row: SessionRow) {
 /** Every column a session row's write sets, by its schema key (see {@link sessionColumnValues}). */
 export type SessionColumnValues = ReturnType<typeof sessionColumnValues>
 
+/**
+ * THE STOP RULE (POD-9451): the final values of a session that runs until this write, from what its
+ * machine last reported. While it runs the activity feed says everything about its activity and
+ * the record nothing; these are written nowhere else, so the one write that stops it carries
+ * them. Undefined for a session that does not run.
+ */
+function finalValuesAtStop(
+  now: Awaited<ReturnType<typeof finalReadingsOf>>,
+): SessionColumnPatch | undefined {
+  if (now?.status !== 'starting' && now?.status !== 'live') return undefined
+  return finalColumns(now, now.reported, 'at-stop')
+}
+
+/** The final values' columns that `reported` changes ({@link finalValuesAfter}). */
+function finalColumns(
+  { final }: Pick<NonNullable<Awaited<ReturnType<typeof finalReadingsOf>>>, 'final'>,
+  reported: Parameters<typeof finalValuesAfter>[1],
+  when: Parameters<typeof finalValuesAfter>[2],
+): SessionColumnPatch {
+  const before = { ...final, finalState: parseFinalState(final.finalStateJson) }
+  const after = finalValuesAfter(before, reported, when)
+  return {
+    ...(after.finalActivityAt !== before.finalActivityAt && {
+      finalActivityAt: after.finalActivityAt,
+    }),
+    ...(after.finalTurnFinishedAt !== before.finalTurnFinishedAt && {
+      finalTurnFinishedAt: after.finalTurnFinishedAt,
+    }),
+    ...(!isDeepStrictEqual(after.finalState, before.finalState) && {
+      finalStateJson: after.finalState ? JSON.stringify(after.finalState) : null,
+    }),
+  }
+}
+
 const untombstonedById = (t: StoreTables): SQL | undefined =>
   inWorkspace(
     t.sessions,
@@ -997,17 +1038,6 @@ const untombstonedById = (t: StoreTables): SQL | undefined =>
  * the move owns it until it ends (POD-8066 point 10). Decided in the statements themselves.
  */
 const notMoving = (t: StoreTables): SQL => isNull(t.sessions.handoffTargetMachineId)
-
-const stopRunningForTombstone = prepared((db, t) =>
-  captureWrite(
-    db
-      .update(t.sessions)
-      .set({ status: 'exited', stoppedAt: sql.placeholder('deletedAt'), stopReason: 'forced' })
-      .where(
-        and(untombstonedById(t), notMoving(t), inArray(t.sessions.status, ['starting', 'live'])),
-      ),
-  ).prepare(),
-)
 
 const tombstoneSession = prepared((db, t) =>
   captureWrite(
@@ -2545,12 +2575,54 @@ export class SessionsRepository {
    *
    * Reachable from every composition: the machine process's session writes, a machine
    * command's end handler in an api process, the background worker.
+   *
+   * What a change of `status` brings with it is added here, in the same statement, so no writer
+   * can miss it (POD-9451):
+   * - A STOP (`starting` or `live` to `hibernated` or `exited`) writes the final values, see
+   *   {@link finalValuesAtStop}. A session that stopped before keeps the ones it has.
+   * - `live`: the process runs, so the state it stopped in before is over. Not at `starting`: a
+   *   wake that never ran leaves the session as it was.
+   * - `starting`: whether the run carries a prompt, false unless the caller says so.
    */
   async updateColumns(
     _scope: WriteScope,
     id: SessionId,
     columns: SessionColumnPatch,
     condition: SessionColumnCondition = {},
+  ): Promise<SessionColumnsWrite> {
+    let written = columns
+    if (columns.status === 'starting') {
+      written = { ...columns, startsWithPrompt: columns.startsWithPrompt ?? false }
+    } else if (columns.status === 'live') {
+      written = { ...columns, finalStateJson: null }
+    } else if (columns.status !== undefined) {
+      written = { ...columns, ...finalValuesAtStop(await finalReadingsOf(this.db, id)) }
+    }
+    return await this.writeColumns(id, written, condition)
+  }
+
+  /**
+   * MOVE A STOPPED SESSION'S FINAL VALUES FORWARD (POD-9451) by what its machine reported after the
+   * stop: its link was down when a person stopped it, or the report was on its way. Nothing for a
+   * session that runs (its stop writes them) and nothing when no value changes.
+   */
+  async moveFinalValues(
+    _scope: WriteScope,
+    id: SessionId,
+    reported: Parameters<typeof finalValuesAfter>[1],
+  ): Promise<void> {
+    const now = await finalReadingsOf(this.db, id)
+    if (now === undefined || now.status === 'starting' || now.status === 'live') return
+    const columns = finalColumns(now, reported, 'after-stop')
+    if (Object.keys(columns).length === 0) return
+    await this.writeColumns(id, columns, { status: now.status })
+  }
+
+  /** The one statement of {@link updateColumns}. */
+  private async writeColumns(
+    id: SessionId,
+    columns: SessionColumnPatch,
+    condition: SessionColumnCondition,
   ): Promise<SessionColumnsWrite> {
     const setKeys = (Object.keys(columns) as (keyof SessionColumnValues)[])
       .filter((key) => columns[key] !== undefined)
@@ -2633,6 +2705,7 @@ export class SessionsRepository {
    *  commit, so the daemon's `agentExit` finds no session to stamp, and the row
    *  kept `status='live'` with no stop reason for as long as it existed. Only a
    *  RUNNING row changes; a hibernated or exited one already says how it stopped.
+   *  It is a stop like any other, so a restored session has its final values (POD-9451).
    *
    *  Answers the ids it tombstoned. A row that is gone, already a tombstone, or
    *  under an open move (POD-8066 point 10) is not among them. */
@@ -2646,7 +2719,15 @@ export class SessionsRepository {
     const tombstoned: SessionId[] = []
     await this.writeSessionRows(async () => {
       for (const id of ids) {
-        await stopRunningForTombstone(this.db).run({ id, deletedAt })
+        const now = await finalReadingsOf(this.db, id as SessionId)
+        const final = finalValuesAtStop(now)
+        if (now && final && now.handoffTargetMachineId === null) {
+          await this.writeColumns(
+            id as SessionId,
+            { ...final, status: 'exited', stoppedAt: deletedAt, stopReason: 'forced' },
+            { status: now.status, handoffTargetMachineId: null },
+          )
+        }
         const [row] = await tombstoneSession(this.db).all({
           id,
           deletedAt,
@@ -3617,6 +3698,10 @@ function mapSession(r: SessionSelect): SessionRow {
     durableLabel: r.durableLabel,
     createdAt: r.createdAt,
     lastActiveAt: r.lastActiveAt,
+    finalActivityAt: r.finalActivityAt ?? r.createdAt,
+    finalTurnFinishedAt: r.finalTurnFinishedAt ?? null,
+    finalState: parseFinalState(r.finalStateJson),
+    ...(r.startsWithPrompt ? { startsWithPrompt: true } : {}),
     geometry: {
       cols: Number.isInteger(r.terminalCols) && r.terminalCols > 0 ? r.terminalCols : 80,
       rows: Number.isInteger(r.terminalRows) && r.terminalRows > 0 ? r.terminalRows : 24,
@@ -3739,6 +3824,17 @@ function parseAgentState(value: string | null): SessionRow['agentState'] {
   if (value === null) return null
   try {
     const parsed = AgentRuntimeState.safeParse(JSON.parse(value))
+    return parsed.success ? parsed.data : null
+  } catch {
+    return null
+  }
+}
+
+/** A final state that does not parse is absent. */
+function parseFinalState(value: string | null): SessionFinalState | null {
+  if (value === null) return null
+  try {
+    const parsed = SessionFinalState.safeParse(JSON.parse(value))
     return parsed.success ? parsed.data : null
   } catch {
     return null

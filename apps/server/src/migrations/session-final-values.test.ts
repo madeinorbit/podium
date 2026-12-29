@@ -1,0 +1,293 @@
+/**
+ * THE FINAL VALUES' MIGRATION, ON BOTH CHAINS (POD-9451). One session per old phase gets the final
+ * values its row says, whether a session asks the user follows them, and every workspace that has a
+ * feed loads its sessions again. The last case times it over 10,000 sessions.
+ */
+import type { AgentRuntimeState } from '@podium/model'
+import { openDatabase } from '@podium/runtime/sqlite'
+import postgres from 'postgres'
+import { describe, expect, it } from 'vitest'
+import { emptyPgTestDatabase, testStoreEngine } from '../test-support/pg-test-database'
+import { runDrizzleMigrations } from '.'
+import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
+import { migratePg } from './pg'
+import { PG_MIGRATIONS } from './pg/manifest.generated'
+
+const LAST_ACTIVE = '2026-12-01T10:00:00.000Z'
+const SINCE = '2026-12-01T09:00:00.000Z'
+const need = { kind: 'permission', summary: 'Run "the tests"?', ask: { toolName: 'Bash' } } as const
+const error = { class: 'rate_limit', retryable: false, detail: 'Usage limit reached' } as const
+
+const state = (
+  phase: AgentRuntimeState['phase'],
+  more: Partial<AgentRuntimeState> = {},
+): AgentRuntimeState => ({ phase, since: SINCE, nativeSubagentCount: 0, ...more })
+
+interface Case {
+  readonly state: AgentRuntimeState | null
+  readonly final: object | null
+  readonly archived?: true
+  readonly deleted?: true
+  readonly offer?: true
+  readonly asks: boolean
+}
+
+/** One per old phase, and the rows whose flag does not follow the state alone. */
+const CASES: Readonly<Record<string, Case>> = {
+  none: { state: null, final: null, asks: false },
+  unknown: { state: state('unknown'), final: null, asks: false },
+  working: { state: state('working'), final: null, asks: false },
+  compacting: { state: state('compacting'), final: null, asks: false },
+  ended: { state: state('ended'), final: null, asks: false },
+  idle: { state: state('idle', { idle: { kind: 'done' } }), final: null, asks: false },
+  question: { state: state('idle', { idle: { kind: 'question' } }), final: null, asks: false },
+  approval: { state: state('idle', { idle: { kind: 'approval' } }), final: null, asks: false },
+  needs_user: {
+    state: state('needs_user', { need }),
+    final: { state: 'blocked', since: SINCE, need },
+    asks: true,
+  },
+  'needs_user-bare': {
+    state: state('needs_user'),
+    final: { state: 'blocked', since: SINCE },
+    asks: true,
+  },
+  errored: {
+    state: state('errored', { error }),
+    final: { state: 'error', since: SINCE, error },
+    asks: true,
+  },
+  archived: {
+    state: state('errored', { error }),
+    final: { state: 'error', since: SINCE, error },
+    archived: true,
+    asks: false,
+  },
+  deleted: {
+    state: state('needs_user'),
+    final: { state: 'blocked', since: SINCE },
+    deleted: true,
+    asks: false,
+  },
+  offered: { state: state('idle'), final: null, offer: true, asks: true },
+}
+const IDS = Object.keys(CASES).sort()
+
+const WANT = IDS.map((id) => ({
+  id,
+  activity: LAST_ACTIVE,
+  turn: LAST_ACTIVE,
+  final: CASES[id]!.final,
+  prompt: false,
+  asks: CASES[id]!.asks,
+}))
+/** `ws-new` had no session generation yet; `ws-none` has no feed. */
+const GENERATIONS = [
+  { workspace_id: 'ws-a', kind: 'issueProjection', generation: 4 },
+  { workspace_id: 'ws-a', kind: 'session', generation: 8 },
+  { workspace_id: 'ws-new', kind: 'session', generation: 1 },
+]
+const FEEDS = ['ws-a', 'ws-new']
+
+const named = (chain: readonly { readonly name: string }[]) => {
+  const index = chain.findIndex((m) => m.name.endsWith('_session-final-values'))
+  if (index <= 0) throw new Error('the final values migration is missing')
+  return index
+}
+
+describe('the final values migration', () => {
+  const sqlite = () => {
+    const cut = named(DRIZZLE_MIGRATIONS)
+    const db = openDatabase(':memory:')
+    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, cut))
+    db.prepare(
+      "INSERT INTO users (workspace_id, id, display_name, role, created_at) VALUES ('ws-a', 'u-owner', 'Owner', 'admin', ?)",
+    ).run(SINCE)
+    const insert = db.prepare(
+      `INSERT INTO sessions (workspace_id, id, agent_kind, cwd, title, origin_kind, status, durable_label,
+         created_at, last_active_at, machine_id, owner_user_id, agent_state_json, archived, deleted_at)
+       VALUES ('ws-a', ?, 'codex', '/p', 't', 'spawn', 'exited', ?, ?, ?, 'm', 'u-owner', ?, ?, ?)`,
+    )
+    return {
+      db,
+      plant: (id: string, c: Case) =>
+        insert.run(
+          id,
+          `l-${id}`,
+          SINCE,
+          LAST_ACTIVE,
+          c.state && JSON.stringify(c.state),
+          c.archived ? 1 : 0,
+          c.deleted ? LAST_ACTIVE : null,
+        ),
+      migrate: () => runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, cut + 1)),
+    }
+  }
+
+  it('fills SQLite rows from what they hold and raises the session generation (6)', () => {
+    const { db, plant, migrate } = sqlite()
+    try {
+      for (const [id, c] of Object.entries(CASES)) {
+        plant(id, c)
+        if (c.offer)
+          db.prepare(
+            "INSERT INTO offers (workspace_id, session_id, message, actions, created_at) VALUES ('ws-a', ?, 'Ready', '[]', ?)",
+          ).run(id, SINCE)
+      }
+      db.exec('DELETE FROM sync_kind')
+      db.exec('DELETE FROM sync_feed')
+      for (const ws of FEEDS)
+        db.prepare(
+          'INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq) VALUES (?, ?, 1, ?, 0, 0)',
+        ).run(ws, `feed-${ws}`, SINCE)
+      const kind = db.prepare(
+        'INSERT INTO sync_kind (workspace_id, kind, generation) VALUES (?, ?, ?)',
+      )
+      kind.run('ws-a', 'session', 7)
+      kind.run('ws-a', 'issueProjection', 4)
+
+      expect(migrate()).toHaveLength(1)
+
+      const rows = db
+        .prepare(
+          `SELECT id, final_activity_at AS activity, final_turn_finished_at AS turn,
+             final_state_json AS final, starts_with_prompt AS prompt, asks_user AS asks
+           FROM sessions ORDER BY id`,
+        )
+        .all() as { final: string | null; prompt: number; asks: number }[]
+      expect(
+        rows.map((row) => ({
+          ...row,
+          final: row.final === null ? null : JSON.parse(row.final),
+          prompt: row.prompt === 1,
+          asks: row.asks === 1,
+        })),
+      ).toEqual(WANT)
+      expect(
+        db
+          .prepare(
+            'SELECT workspace_id, kind, generation FROM sync_kind ORDER BY workspace_id, kind',
+          )
+          .all(),
+      ).toEqual(GENERATIONS)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('takes a moment for 10,000 sessions on SQLite (7)', () => {
+    const { db, plant, migrate } = sqlite()
+    try {
+      const kinds = Object.values(CASES)
+      db.exec('BEGIN')
+      for (let n = 0; n < 10_000; n++) plant(`s-${n}`, kinds[n % kinds.length]!)
+      db.exec('COMMIT')
+      const from = performance.now()
+      migrate()
+      const ms = Math.round(performance.now() - from)
+      process.stdout.write(`final values migration, SQLite, 10,000 sessions: ${ms} ms\n`)
+      expect(ms).toBeLessThan(10_000)
+    } finally {
+      db.close()
+    }
+  })
+
+  describe.runIf(testStoreEngine() === 'pg')('on Postgres', () => {
+    const withPg = async (
+      work: (rig: {
+        client: postgres.Sql
+        plant: (rows: readonly (readonly [string, Case])[]) => Promise<void>
+        migrate: () => Promise<readonly string[]>
+      }) => Promise<void>,
+    ) => {
+      const cut = named(PG_MIGRATIONS)
+      const { url } = await emptyPgTestDatabase('test')
+      const client = postgres(url, { max: 1, onnotice: () => {} })
+      try {
+        await migratePg(client, PG_MIGRATIONS.slice(0, cut))
+        await client`INSERT INTO users (workspace_id, id, display_name, role, created_at)
+          VALUES ('ws-a', 'u-owner', 'Owner', 'admin', ${SINCE})`
+        await work({
+          client,
+          plant: async (rows) => {
+            await client`INSERT INTO sessions ${client(
+              rows.map(([id, c]) => ({
+                workspace_id: 'ws-a',
+                id,
+                agent_kind: 'codex',
+                cwd: '/p',
+                title: 't',
+                origin_kind: 'spawn',
+                status: 'exited',
+                durable_label: `l-${id}`,
+                created_at: SINCE,
+                last_active_at: LAST_ACTIVE,
+                machine_id: 'm',
+                owner_user_id: 'u-owner',
+                agent_state_json: c.state === null ? null : client.json(c.state as never),
+                archived: c.archived === true,
+                deleted_at: c.deleted ? LAST_ACTIVE : null,
+              })),
+            )}`
+          },
+          migrate: () => migratePg(client, PG_MIGRATIONS.slice(0, cut + 1)),
+        })
+      } finally {
+        await client.end({ timeout: 5 })
+      }
+    }
+
+    it('fills the rows from what they hold and raises the session generation (6)', async () => {
+      await withPg(async ({ client, plant, migrate }) => {
+        await plant(Object.entries(CASES))
+        await client`INSERT INTO offers (workspace_id, session_id, message, actions, created_at)
+          VALUES ('ws-a', 'offered', 'Ready', '[]', ${SINCE})`
+        await client`DELETE FROM sync_kind`
+        await client`DELETE FROM sync_feed`
+        for (const ws of FEEDS)
+          await client`INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq)
+            VALUES (${ws}, ${`feed-${ws}`}, 1, ${SINCE}, 0, 0)`
+        await client`INSERT INTO sync_kind (workspace_id, kind, generation)
+          VALUES ('ws-a', 'session', 7), ('ws-a', 'issueProjection', 4)`
+
+        expect(await migrate()).toHaveLength(1)
+
+        const rows = await client<
+          { activity: Date; turn: Date; final: object | null }[]
+        >`SELECT id, final_activity_at AS activity, final_turn_finished_at AS turn,
+            final_state_json AS final, starts_with_prompt AS prompt, asks_user AS asks
+          FROM sessions ORDER BY id COLLATE "C"`
+        expect(
+          rows.map((row) => ({
+            ...row,
+            activity: row.activity.toISOString(),
+            turn: row.turn.toISOString(),
+          })),
+        ).toEqual(WANT)
+        const generations = await client<{ generation: unknown }[]>`
+          SELECT workspace_id, kind, generation FROM sync_kind ORDER BY workspace_id, kind`
+        expect(generations.map((row) => ({ ...row, generation: Number(row.generation) }))).toEqual(
+          GENERATIONS,
+        )
+      })
+    })
+
+    it('takes a moment for 10,000 sessions (7)', async () => {
+      await withPg(async ({ plant, migrate }) => {
+        const kinds = Object.values(CASES)
+        for (let from = 0; from < 10_000; from += 1000)
+          await plant(
+            Array.from({ length: 1000 }, (_, n) => [
+              `s-${from + n}`,
+              kinds[(from + n) % kinds.length]!,
+            ]),
+          )
+        const from = performance.now()
+        await migrate()
+        const ms = Math.round(performance.now() - from)
+        process.stdout.write(`final values migration, Postgres, 10,000 sessions: ${ms} ms\n`)
+        expect(ms).toBeLessThan(10_000)
+      })
+    })
+  })
+})

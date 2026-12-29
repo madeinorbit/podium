@@ -4,6 +4,7 @@ import {
   type AgentRuntimeState,
   idleVerdictNeedsHuman,
   type MachineId,
+  type SessionAgentStateSaved,
   type SessionId,
   savedOfAgentState,
 } from '@podium/model'
@@ -120,6 +121,11 @@ export interface SessionDaemonLifecyclePorts {
    * change-log commit. True when this hid it.
    */
   markOfferInputSeen(sessionId: SessionId, at: string): Promise<boolean>
+  /** A stopped session's report moves its final values (POD-9451): run it inside a commit. */
+  moveFinalValues(
+    sessionId: SessionId,
+    reported: { readonly activityAt: string | null; readonly state?: SessionAgentStateSaved },
+  ): Promise<void>
   /**
    * The machine retired a session itself (POD-7681): remove its row the way a kill does, sending
    * nothing to the machine (`SessionKill.retiredByMachine`).
@@ -706,9 +712,11 @@ export class SessionDaemonLifecycle {
    * daemon owns each session's agent state and reports the whole value; the server stores it and
    * runs the reactions that concern people. Nothing here reduces, adds up or reorders.
    *
-   * - A report for a session that is not `starting` or `live` is dropped (the mechanism refused
-   *   one for a session that does not exist or is another machine's). So is one of the process
-   *   before a start: it was numbered before the run's own "started" (as `reportSessionEnded`).
+   * - A report for a session that does not exist or is another machine's was refused by the
+   *   mechanism. One of the process before a start is dropped: it was numbered before the run's
+   *   own "started" (as `reportSessionEnded`).
+   * - A SESSION THAT STOPPED (POD-9451): the state it ended in can arrive after the stop. It is saved
+   *   and moves the record's final values; it is not news, so nothing reacts to it.
    * - The value is saved as the saved reading `session.agentState` (POD-9448): one row, no
    *   change-log entry. One that is not later than the saved one of this machine ends here.
    * - `runtime`, the state in its old form, is still written to the session row for the readers of
@@ -719,39 +727,44 @@ export class SessionDaemonLifecycle {
   async reportAgentState(
     machineId: MachineId,
     report: MachineReportBody<'sessionAgentState'>,
+    rowStatus?: Session['status'],
   ): Promise<ReportAfterCommit | undefined> {
     const sessionId = report.sessionId as SessionId
     const session = this.sessions.get(sessionId)
-    if (
-      !session ||
-      session.machineId !== machineId ||
-      !['starting', 'live'].includes(session.status)
-    ) {
-      log.info('agent state report dropped', {
+    if (session && session.machineId !== machineId) {
+      log.info('agent state report dropped', { sessionId, machineId, reason: 'other-machine' })
+      return undefined
+    }
+    const announce = () => this.ports.savedReadings.changed('session.agentState', sessionId)
+    const value = savedOfAgentState(report.state, report.observedAt)
+    const save = () =>
+      this.ports.savedReadings.saveReading(
+        'session.agentState',
         sessionId,
+        value,
+        report.observedAt,
         machineId,
-        reason: !session
-          ? 'unknown-session'
-          : session.machineId !== machineId
-            ? 'other-machine'
-            : 'not-running',
-        ...(session ? { status: session.status } : {}),
+      )
+    // Stopped as `reportActivity` judges it: by the row or by this copy, whichever knows first.
+    const stopped = [session?.status, rowStatus].some(
+      (status) => status === 'hibernated' || status === 'exited',
+    )
+    if (stopped) {
+      if (!(await save())) return undefined
+      await this.ports.writer.commit({
+        write: () => this.ports.moveFinalValues(sessionId, { activityAt: null, state: value }),
       })
+      return announce
+    }
+    if (!session) {
+      log.info('agent state report dropped', { sessionId, machineId, reason: 'unknown-session' })
       return undefined
     }
     if (session.status === 'starting' && (await this.ports.laterRunNotStarted?.(sessionId))) {
       log.info('agent state report dropped', { sessionId, machineId, reason: 'before-the-start' })
       return undefined
     }
-    const saved = await this.ports.savedReadings.saveReading(
-      'session.agentState',
-      sessionId,
-      savedOfAgentState(report.state, report.observedAt),
-      report.observedAt,
-      machineId,
-    )
-    if (!saved) return undefined
-    const announce = () => this.ports.savedReadings.changed('session.agentState', sessionId)
+    if (!(await save())) return undefined
     // A failed enclosing report batch can leave a provisional install on the live object.
     // Freshen it before equality and transition tests, or the retry looks already saved.
     const prev = this.ports.draft(session).agentState
@@ -886,7 +899,8 @@ export class SessionDaemonLifecycle {
    *   arrive after the stop, is saved with `busy` and `active` false, and the last-active time
    *   moves forward to the report's `activityAt` (or a newer submit). The offer is left alone.
    *   The stop rule (`lastActiveAtStop`) does the same when the value arrives first: either way
-   *   the record of a stopped session ends with its true final activity time.
+   *   the record of a stopped session ends with its true final activity time. The final values
+   *   (POD-9451) move with it, in the same write.
    * - When `busy` changed, the last-active time moves forward to the latest of the report's times,
    *   never backwards (a shell's busy edges were its only recency before; `onActivity`).
    * - THE RECORD WRITER FOR INPUT (POD-8054): when the report's `submittedAt` is newer than the
@@ -963,9 +977,10 @@ export class SessionDaemonLifecycle {
     const finalAt = running ? 0 : activityMs(report.activityAt)
     const latest = Math.max(edgeAt, submitAt, finalAt)
     const moveLastActive = latest > Date.parse(session.lastActiveAt)
-    // One session write for both: the offer row is a synced row, written in the write's
+    // One session write for all: the offer row is a synced row, written in the write's
     // change-log commit; the offer leaves this process's copy in the same breath.
-    if (hide || moveLastActive) {
+    const movesFinal = !running && next.activityAt !== null
+    if (hide || moveLastActive || movesFinal) {
       await this.write(
         session,
         (draft) => {
@@ -978,11 +993,11 @@ export class SessionDaemonLifecycle {
           )
             draft.offer = undefined
         },
-        hide
-          ? async () => {
-              await this.ports.markOfferInputSeen(sessionId, seenAt)
-            }
-          : undefined,
+        async () => {
+          if (hide) await this.ports.markOfferInputSeen(sessionId, seenAt)
+          if (movesFinal)
+            await this.ports.moveFinalValues(sessionId, { activityAt: next.activityAt })
+        },
       )
     }
     return async () => {

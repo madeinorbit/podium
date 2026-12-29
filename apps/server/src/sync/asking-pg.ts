@@ -38,7 +38,7 @@ const SESSION_VALUES = {
   id: sql.raw('text COLLATE "C"'),
   deleted_at: sql.raw('timestamptz'),
   archived: sql.raw('boolean'),
-  agent_state_json: sql.raw('json'),
+  final_state_json: sql.raw('json'),
 } as const
 
 /** Scalar boolean over the proposed values, preserving their original bound encoders. */

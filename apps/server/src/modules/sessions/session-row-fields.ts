@@ -112,6 +112,20 @@ export function withColumnsOf(
   return next as unknown as SessionDurableState
 }
 
+/**
+ * `state` with the values the store writes by itself when a status changes (POD-9451): a stop's
+ * final values, a start's prompt mark. The write's caller does not know them, so the saved row does.
+ */
+export function withStatusValues(state: SessionDurableState, row: SessionRow): SessionDurableState {
+  return {
+    ...state,
+    finalActivityAt: row.finalActivityAt ?? row.createdAt,
+    finalTurnFinishedAt: row.finalTurnFinishedAt ?? undefined,
+    finalState: row.finalState ?? undefined,
+    startsWithPrompt: row.startsWithPrompt === true,
+  }
+}
+
 /** Whether `a` and `b` hold the same value of each of `columns`. */
 export function sameColumns(
   a: SessionDurableState,

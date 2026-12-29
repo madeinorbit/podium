@@ -15,6 +15,7 @@ import type {
   LaunchPostureReport,
   MachineId,
   ResumeRef,
+  SessionFinalState,
   SessionId,
   SessionMeta,
   SessionOffer,
@@ -100,6 +101,12 @@ export interface SessionInit {
   /** Resolved by process composition; never derived from ambient env here. */
   durableLabel: string
   lastActiveAt?: string
+  /** The final values and the prompt mark (POD-9451), restored from the row; the last also set at
+   *  birth. */
+  finalActivityAt?: string
+  finalTurnFinishedAt?: string
+  finalState?: SessionFinalState
+  startsWithPrompt?: boolean
   /** Persisted completed working/compacting time; absent for legacy sessions. */
   workingMsTotal?: number
   lastResumedAt?: string | null
@@ -242,6 +249,13 @@ export interface SessionDurableState {
   resume: ResumeRef | undefined
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
+  /** How the session's activity stood when it last stopped, and whether its last start carried a
+   *  prompt (POD-9451). The store writes them with the status (`updateColumns`) and the repository
+   *  takes them over from the row; only a report after the stop moves them here. */
+  finalActivityAt: string
+  finalTurnFinishedAt: string | undefined
+  finalState: SessionFinalState | undefined
+  startsWithPrompt: boolean
   title: string
   titleLocked: boolean
   name: string
@@ -380,6 +394,10 @@ export class Session {
    */
   conversationBinding: ConversationBinding | undefined
   lastActiveAt: string
+  finalActivityAt: string
+  finalTurnFinishedAt: string | undefined
+  finalState: SessionFinalState | undefined
+  startsWithPrompt: boolean
   title: string
   /** A real title (the agent's own summary, or the first-prompt fallback) has
    *  been set, so the prompt-title fallback must not re-fire. Stored with the
@@ -822,6 +840,10 @@ export class Session {
     this.resumeRef = d.resume
     this.conversationBinding = d.conversationBinding
     this.lastActiveAt = d.lastActiveAt
+    this.finalActivityAt = d.finalActivityAt
+    this.finalTurnFinishedAt = d.finalTurnFinishedAt
+    this.finalState = d.finalState
+    this.startsWithPrompt = d.startsWithPrompt
     this.title = d.title
     this.titleLocked = d.titleLocked
     this.name = d.name
@@ -1163,6 +1185,10 @@ export class Session {
       resume: this.resume ? { ...this.resume } : undefined,
       conversationBinding: this.conversationBinding,
       lastActiveAt: this.lastActiveAt,
+      finalActivityAt: this.finalActivityAt,
+      finalTurnFinishedAt: this.finalTurnFinishedAt,
+      finalState: this.finalState,
+      startsWithPrompt: this.startsWithPrompt,
       title: this.title,
       titleLocked: this.titleLocked,
       name: this.name,
@@ -1249,6 +1275,10 @@ export class Session {
     // the row still says.
     this.conversationBinding = state.conversationBinding
     this.lastActiveAt = state.lastActiveAt
+    this.finalActivityAt = state.finalActivityAt
+    this.finalTurnFinishedAt = state.finalTurnFinishedAt
+    this.finalState = state.finalState
+    this.startsWithPrompt = state.startsWithPrompt
     this.title = state.title
     this.titleLocked = state.titleLocked
     self.name = state.name

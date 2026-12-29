@@ -18,7 +18,7 @@ import type {
   SessionId,
   SessionStatus,
 } from '@podium/model'
-import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
+import { and, eq, inArray, isNull, type SQL, sql } from 'drizzle-orm'
 import type {
   StoreDrizzle,
   StoreTables,
@@ -512,6 +512,66 @@ const presentByIds = preparedFamily((db, t, size: number) =>
     .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
     .prepare(),
 )
+
+/**
+ * WHAT A STOP READS (POD-9451): the session's status and final values as they stand, with what its
+ * machine last reported of its activity and of its agent, in one statement.
+ */
+const finalReadings = prepared((db, t) =>
+  db
+    .select({
+      status: t.sessions.status,
+      createdAt: t.sessions.createdAt,
+      handoffTargetMachineId: t.sessions.handoffTargetMachineId,
+      finalActivityAt: t.sessions.finalActivityAt,
+      finalTurnFinishedAt: t.sessions.finalTurnFinishedAt,
+      finalStateJson: t.sessions.finalStateJson,
+      ...agentStateColumns(t),
+      activityAt: activity(t).activityAt,
+    })
+    .from(t.sessions)
+    .leftJoin(
+      agentState(t),
+      and(sameWorkspace(agentState(t), t.sessions), eq(agentState(t).sessionId, t.sessions.id)),
+    )
+    .leftJoin(
+      activity(t),
+      and(sameWorkspace(activity(t), t.sessions), eq(activity(t).sessionId, t.sessions.id)),
+    )
+    .where(
+      inWorkspace(
+        t.sessions,
+        eq(t.sessions.id, param(t.sessions.id, 'id')),
+        isNull(t.sessions.deletedAt),
+      ),
+    )
+    .prepare(),
+)
+
+/**
+ * {@link finalReadings} of one session, in the caller's transaction (`SessionsRepository`, the only
+ * caller). Undefined for a session that is gone or a tombstone.
+ */
+export async function finalReadingsOf(db: WorkspaceDb, sessionId: SessionId) {
+  const [row] = await finalReadings(db).all({ id: sessionId })
+  if (!row) return undefined
+  const { status, createdAt, handoffTargetMachineId, activityAt } = row
+  const { finalActivityAt, finalTurnFinishedAt, finalStateJson } = row
+  return {
+    status: status as SessionStatus,
+    handoffTargetMachineId,
+    final: { finalActivityAt: finalActivityAt ?? createdAt, finalTurnFinishedAt, finalStateJson },
+    reported: { activityAt, state: agentStateOf(row) },
+  }
+}
+
+/**
+ * A condition on a `sessions` row of a listing (POD-9451): it runs and its agent is blocked or has
+ * failed, as the machine it is on last reported. The other half of `sessions.asks_user`, which
+ * says so of a stopped one.
+ */
+export const runningAgentAsks = (t: StoreTables): SQL =>
+  sql`(NOT ${t.sessions.archived} AND ${t.sessions.status} IN ('starting', 'live') AND EXISTS (SELECT 1 FROM ${agentState(t)} WHERE ${sameWorkspace(agentState(t), t.sessions)} AND ${agentState(t).sessionId} = ${t.sessions.id} AND ${agentState(t).machineId} = ${t.sessions.machineId} AND ${agentState(t).state} IN ('blocked', 'error')))`
 
 const deleteAgentStateOfSession = prepared((db, t) =>
   db

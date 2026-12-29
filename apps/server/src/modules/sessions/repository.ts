@@ -61,6 +61,7 @@ import {
   rowDurableState,
   sameColumns,
   withColumnsOf,
+  withStatusValues,
 } from './session-row-fields'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import { WorkspaceTranscriptBudget } from './transcript-buffer'
@@ -1049,6 +1050,8 @@ export class SessionRepository {
       log.debug('a session write found no live row', { sessionId: id })
       return { state }
     }
+    if (plain.status !== undefined && result.kind === 'updated')
+      state = withStatusValues(state, result.row)
     return { state, terminal: terminalColumnsOf(next) }
   }
 
@@ -1107,7 +1110,7 @@ export class SessionRepository {
     const install = (state: SessionDurableState): SessionDurableState => {
       const next = { ...state } as Record<string, unknown>
       for (const field of STOP_FIELDS) next[field] = from[field]
-      return next as unknown as SessionDurableState
+      return withStatusValues(next as unknown as SessionDurableState, row)
     }
     session.installDurableState(install(session.captureDurableState()))
     const committed = this.capturedSessionStates.get(id)

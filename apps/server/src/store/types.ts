@@ -176,6 +176,13 @@ export interface SessionRow {
   geometry?: Geometry
   createdAt: string
   lastActiveAt: string
+  /** How the session's activity stood when it last stopped (POD-9451), see `SessionMeta`. The
+   *  repository writes them with the stop; a row literal leaves them out. */
+  finalActivityAt?: string
+  finalTurnFinishedAt?: string | null
+  finalState?: import('@podium/model').SessionFinalState | null
+  /** The last start's run command carried a prompt (POD-9451). Absent: it did not. */
+  startsWithPrompt?: boolean
   /** Completed working/compacting time in milliseconds; absent for legacy rows. */
   workingMsTotal?: number | null
   /** Last resume/resurrect (ISO); null = never. Hibernation signal only. */

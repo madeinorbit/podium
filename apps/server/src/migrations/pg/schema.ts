@@ -3730,6 +3730,15 @@ export const sessions = pgTable(
       .$type<SqliteRow<'sessions'>['hasTranscript']>(),
     historyState: textC('history_state').$type<SqliteRow<'sessions'>['historyState']>(),
     historyProblem: textC('history_problem').$type<SqliteRow<'sessions'>['historyProblem']>(),
+    finalActivityAt:
+      isoTimestamp('final_activity_at').$type<SqliteRow<'sessions'>['finalActivityAt']>(),
+    finalTurnFinishedAt:
+      isoTimestamp('final_turn_finished_at').$type<SqliteRow<'sessions'>['finalTurnFinishedAt']>(),
+    finalStateJson: jsonText('final_state_json').$type<SqliteRow<'sessions'>['finalStateJson']>(),
+    startsWithPrompt: boolean('starts_with_prompt')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'sessions'>['startsWithPrompt']>(),
     titleLocked: boolean('title_locked')
       .notNull()
       .default(false)

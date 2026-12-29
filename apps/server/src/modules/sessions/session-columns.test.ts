@@ -59,11 +59,8 @@ describe('a request statement never names a machine column', () => {
     expect(requestStatementViolations(STORE_SOURCE)).toEqual([])
   })
 
-  it('has the two named exceptions only, each a statement of the store', () => {
-    expect(Object.keys(REQUEST_STATEMENT_EXCEPTIONS).sort()).toEqual([
-      'restoreSessionsOfIssue',
-      'stopRunningForTombstone',
-    ])
+  it('has the one named exception only, a statement of the store', () => {
+    expect(Object.keys(REQUEST_STATEMENT_EXCEPTIONS)).toEqual(['restoreSessionsOfIssue'])
     const names = new Set(sessionUpdateStatements(STORE_SOURCE).map((statement) => statement.name))
     for (const name of Object.keys(REQUEST_STATEMENT_EXCEPTIONS)) expect(names).toContain(name)
     for (const exception of Object.values(REQUEST_STATEMENT_EXCEPTIONS)) {
@@ -87,13 +84,10 @@ const renameWithState = prepared((db, t) =>
   })
 
   it('fails on an exception statement that names a machine column outside its list', () => {
-    const planted = `const stopRunningForTombstone = prepared((db, t) =>
+    const planted = `const restoreSessionsOfIssue = prepared((db, t) =>
   db.update(t.sessions).set({ status: 'exited', exitCode: 1, observedModel: null }).prepare(),
 )
 `
-    expect(requestStatementViolations(planted)).toEqual([
-      'stopRunningForTombstone: exitCode',
-      'stopRunningForTombstone: observedModel',
-    ])
+    expect(requestStatementViolations(planted)).toEqual(['restoreSessionsOfIssue: observedModel'])
   })
 })

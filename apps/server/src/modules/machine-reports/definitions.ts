@@ -101,7 +101,7 @@ export const sessionAgentStateReport = define({
   kind: K.sessionAgentState,
   subject: 'session',
   key: (body) => body.sessionId,
-  apply: (body, ctx) => ctx.ports.sessions.agentState(ctx.machineId, body),
+  apply: (body, ctx) => ctx.ports.sessions.agentState(ctx.machineId, body, ctx.sessionStatus),
   afterCommit: runAfter,
 })
 

@@ -77,6 +77,8 @@ const BOOLEAN_COLUMNS = [
   'sessions.desired_force',
   // The session has stored conversation items (POD-9053).
   'sessions.has_transcript',
+  // The last start's run command carried a prompt (POD-9451).
+  'sessions.starts_with_prompt',
   // The server's lock against the prompt-title fallback (POD-7671).
   'sessions.title_locked',
   'subscriptions.deliver_notify',

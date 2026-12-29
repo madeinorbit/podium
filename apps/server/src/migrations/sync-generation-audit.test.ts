@@ -247,6 +247,13 @@ const UNCHANGED_KINDS: Readonly<Record<string, { kinds: readonly string[]; reaso
       'session, and bumps issueProjection, the one issue record that carries them ' +
       '(issue-storage.ts, collection-sql.ts); the other issue records read neither column',
   },
+  '20261229222407_session-final-values': {
+    kinds: ['message', 'sessionUserState'],
+    reason:
+      'writes the new final values of sessions and recomputes the query-only asks_user (POD-9451), ' +
+      'and bumps session, the one record that carries them; the message and session user state ' +
+      'records read neither',
+  },
   '20261210224952_remove-epic-integration': {
     kinds: ['session'],
     reason:

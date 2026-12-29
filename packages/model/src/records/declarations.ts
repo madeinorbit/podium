@@ -165,20 +165,14 @@ export const DECK_ARCHIVE_SESSION_WHERE = {
 } as const
 
 /**
- * A session that waits for the user, by saved fields only (design "Asking"):
- * an open offer (the `offers` row), or an agent state that asks for the user
- * (needs the user, errored, or idle on a question or an approval). The agent
- * state is saved on the session row, overridden by its durable observation
- * checkpoint when there is one; the record carries the result.
+ * A session that waits for the user, by saved fields only (design "Asking"): an open offer (the
+ * `offers` row), or a session that stopped while its agent asked for something or had failed (its
+ * final state, POD-9451). A running session is loaded because it runs; what its agent asks for
+ * now is in the activity feed.
  */
 export const ASKING_WHERE = [
   { archived: false, offer: { not: { empty: true } } },
-  { archived: false, 'agentState.phase': { in: ['needs_user', 'errored'] } },
-  {
-    archived: false,
-    'agentState.phase': 'idle',
-    'agentState.idle.kind': { in: ['question', 'approval'] },
-  },
+  { archived: false, 'finalState.state': { in: ['blocked', 'error'] } },
 ] as const
 
 // ---------------------------------------------------------------------------

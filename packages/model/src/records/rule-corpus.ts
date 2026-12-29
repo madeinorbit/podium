@@ -174,7 +174,7 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       archived: false,
       agentKind: 'claude',
       lastActiveAt: ago(9),
-      agentState: { phase: 'needs_user', since: ago(9), nativeSubagentCount: 0 },
+      finalState: { state: 'blocked', since: ago(9), need: { kind: 'permission' } },
     },
     {
       sessionId: 's6',
@@ -207,7 +207,7 @@ export const CORPUS_RECORDS: Readonly<Record<string, readonly Row[]>> = {
       issueId: 'i1',
       agentKind: 'shell',
       lastActiveAt: ago(1),
-      agentState: { phase: 'errored', since: ago(1), nativeSubagentCount: 0 },
+      finalState: { state: 'error', since: ago(1) },
     },
     {
       sessionId: 's9',
@@ -349,7 +349,7 @@ const U1 = 'u1' as UserId
 export const CORPUS_CASES: readonly CorpusCase[] = [
   // Sessions
   { rule: 'session.live', expect: ['s1', 's2', 's6', 's7', 's10', 's11'] },
-  { rule: 'session.asking', expect: ['s4', 's5', 's6'] },
+  { rule: 'session.asking', expect: ['s4', 's5'] },
   {
     rule: 'session.recent',
     args: recent,

@@ -98,6 +98,8 @@ export interface SessionFacts {
   spawnedBy?: string
   createdAt: string
   lastActiveAt: string
+  /** Its last start's run command carried a prompt (POD-9451). */
+  startsWithPrompt?: true
   stoppedAt?: string
   exitCode?: number
   agentState?: AgentRuntimeState
@@ -176,6 +178,7 @@ function factsOf(session: SessionIdentity & SessionDurableFields): SessionFacts 
     // The record's time, on purpose (POD-8055): written on events that matter, so a session in a
     // long turn shows the turn's start or its last submit, not its last event. No second read.
     lastActiveAt: session.lastActiveAt,
+    ...(session.startsWithPrompt ? { startsWithPrompt: true as const } : {}),
     ...(session.stoppedAt ? { stoppedAt: session.stoppedAt } : {}),
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
     ...(session.agentState ? { agentState: session.agentState } : {}),

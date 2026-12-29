@@ -245,6 +245,19 @@ export const AgentError = z.object({
 })
 export type AgentError = z.infer<typeof AgentError>
 
+/**
+ * HOW A STOPPED SESSION'S AGENT STOOD, when a person has something to do about it: blocked on a
+ * request, or stopped by an error. Written once, when the session stops (POD-9451); any other
+ * state reads as idle afterwards and leaves none. The fields are {@link AgentState}'s.
+ */
+export const SessionFinalState = z.object({
+  state: z.enum(['blocked', 'error']),
+  since: z.string(),
+  need: AgentNeed.extend({ kind: z.enum(['permission', 'question', 'plan', 'auth']) }).optional(),
+  error: AgentError.optional(),
+})
+export type SessionFinalState = z.infer<typeof SessionFinalState>
+
 const AGENT_ERROR_LABELS: Record<string, string> = {
   usage_limit: 'Usage limit reached',
   billing_error: 'Billing problem',
@@ -604,6 +617,17 @@ export const SessionMetaEntity = z.object({
   requestsUnanswered: z.number().int().nonnegative().optional(),
   createdAt: z.string(), // ISO 8601
   lastActiveAt: z.string(), // ISO 8601 — recency signal for the home board
+  /** THE FINAL VALUES (POD-9451): what the session's activity was when it last stopped. While it
+   *  runs they say nothing about now; the activity feed does. Its last activity; the creation
+   *  time before the first stop. */
+  finalActivityAt: z.string().optional(),
+  /** The last turn that ended by itself or failed. Absent: none. */
+  finalTurnFinishedAt: z.string().optional(),
+  /** What the agent still asks for or failed with. Absent: neither. */
+  finalState: SessionFinalState.optional(),
+  /** Its last start carried a prompt inside the run command, so it starts for a turn although no
+   *  message is queued. */
+  startsWithPrompt: z.boolean().optional(),
   origin: SessionOrigin,
   agentState: AgentRuntimeState.optional(),
   archived: z.boolean(),

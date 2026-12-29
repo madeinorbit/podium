@@ -51,6 +51,7 @@ import {
   sameWorkspace,
 } from './executor/sync-drizzle'
 import { throughIndex } from './index-hints'
+import { runningAgentAsks } from './saved-readings'
 
 /** Board stages a ready queue may hold (`isReadyIssueStage` over the enum). */
 const READY_STAGES = ['backlog', 'planning', 'in_progress', 'review', 'done'] as const
@@ -490,7 +491,7 @@ export const taskListing = preparedFamily((db, t, key: string) => {
   const sessionOn = (is: SQL) =>
     sql`EXISTS (SELECT 1 FROM ${sessions} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')} AND ${is})`
   const running = sessionOn(sql`${sessions.status} IN ('starting', 'live')`)
-  const waits = sql`(${issues.needsHuman} OR ${sessionOn(sql`${sessions.asksUser}`)})`
+  const waits = sql`(${issues.needsHuman} OR ${sessionOn(sql`(${sessions.asksUser} OR ${runningAgentAsks(t)})`)})`
   const rank = sql<number>`CASE WHEN ${waits} THEN 0 WHEN ${running} THEN 1 ELSE 2 END`
   // Through the task's own sessions by name: for a `max` SQLite would rather walk the
   // workspace's sessions by their last activity until one is this task's.

@@ -167,9 +167,11 @@ export interface SessionMachineReports {
   ): Promise<void>
   /** Put back on these live sessions what a rolled-back transaction installed. */
   freshen(sessionIds: readonly SessionId[]): void
+  /** `rowStatus`: as {@link activity}'s. */
   agentState(
     machineId: MachineId,
     body: MachineReportBody<'sessionAgentState'>,
+    rowStatus?: Session['status'],
   ): Promise<ReportAfterCommit | undefined>
   observerIdentity(
     machineId: MachineId,
@@ -1109,7 +1111,8 @@ export class SessionLifecycle {
     freshen: (sessionIds) => {
       for (const sessionId of sessionIds) this.sessions.get(sessionId)?.freshenDurable()
     },
-    agentState: (machineId, body) => this.daemonLifecycle.reportAgentState(machineId, body),
+    agentState: (machineId, body, rowStatus) =>
+      this.daemonLifecycle.reportAgentState(machineId, body, rowStatus),
     observerIdentity: (machineId, body) =>
       this.daemonLifecycle.reportObserverIdentity(machineId, body),
     providerRebound: (machineId, body) =>
