@@ -19,13 +19,12 @@ import {
   pageOf,
   READ_ONLY,
   RESULT_TEXT_MAX,
-  readTaskResults,
   resultWithAgentText,
   type ShownText,
   shownText,
   TASK_ARGUMENT,
 } from './results'
-import { issueUrl, literal, type TaskReport, ToolRefusal, textResult } from './task-tools'
+import { issueUrl, literal, readTask, type TaskReport, ToolRefusal, textResult } from './task-tools'
 import type { AssistantTool, AssistantToolContext } from './tools'
 
 const DEFAULT_LIMIT = 20
@@ -288,7 +287,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
   },
   annotations: { title: 'Read a task’s conversation', ...READ_ONLY },
   async run(args, ctx) {
-    const report = await readTaskResults(ctx, String(args.task ?? ''))
+    const report = await readTask(ctx, String(args.task ?? ''))
     const before = typeof args.before === 'string' ? args.before : undefined
     if (before !== undefined && anchorSeq(before) === undefined)
       throw new ToolRefusal('"before" must be the "older" value of an earlier read_messages answer')

@@ -244,7 +244,7 @@ describe('what an agent does', () => {
   it.each([
     ['starting', true, 'starting'],
     ['starting', false, 'queued'],
-    ['live', true, 'running'],
+    ['live', true, 'ready'],
     ['live', false, 'unreachable'],
     ['reconnecting', false, 'unreachable'],
     ['hibernated', false, 'parked'],
@@ -459,12 +459,12 @@ describe('start_task runs with what the person named', () => {
     expect(data).toMatchObject({ failure: null, agentState: 'queued' })
     expect(text).toMatch(/^\S+ queued on "Robins MacBook", which is offline.*: Queued · /)
     expect(text).toContain('Runs with Claude Code, "Opus 5.6", on "Robins MacBook".')
-    // The other two say the same: nothing on an offline machine reads as running.
+    // The other two say the same: nothing on an offline machine reads as up.
     const got = await h.call('get_task', { task: data.task })
     expect(got.data.sessions).toMatchObject([{ state: 'queued', machineOnline: false }])
     const listed = await h.call('list_tasks')
     expect(listed.data.tasks).toMatchObject([{ task: data.task, agentState: 'queued' }])
-    for (const said of [text, got.text, listed.text]) expect(said).not.toMatch(/Working|running/)
+    for (const said of [text, got.text, listed.text]) expect(said).not.toMatch(/Working|ready/)
   })
 
   it('a model finds its agent, and the agent runs with it; get_task says so', async () => {
@@ -472,7 +472,7 @@ describe('start_task runs with what the person named', () => {
     const { row, data, text } = await h.start({ model: 'fable', effort: 'extra high' })
     // The launch succeeds (`running` throws when it does not), so nothing may read as a failure.
     expect(data.failure).toBeNull()
-    expect(['starting', 'running']).toContain(data.agentState)
+    expect(['starting', 'ready']).toContain(data.agentState)
     expect(text).not.toContain('did not start')
     const sessionId = await h.running(row.id)
     expect(await h.store.sessions.getSession(sessionId)).toMatchObject({
@@ -631,7 +631,7 @@ describe('starting a task that is already filed', () => {
     expect(held.runsWith).toMatchObject({ model: 'claude-opus-5-5', machine: 'Fixture machine' })
     const session = await h.store.sessions.getSession(await h.running(id))
     expect(session).toMatchObject({ model: 'claude-opus-5-5', issueId: id })
-    expect(['starting', 'running']).toContain((await startFiled(h, { task: id })).agentState)
+    expect(['starting', 'ready']).toContain((await startFiled(h, { task: id })).agentState)
     expect(
       await h.refused({ task: id, repo: undefined, instructions: undefined, model: 'Fable' }),
     ).toMatch(/already has an agent.*continue_task/)

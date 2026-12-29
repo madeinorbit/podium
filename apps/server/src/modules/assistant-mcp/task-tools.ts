@@ -35,6 +35,7 @@
 import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
 import {
+  type AgentRuntimeState,
   asIssueId,
   asSessionId,
   awaitingMergeOf,
@@ -64,6 +65,7 @@ import { guardConnectionReply } from '../assistant-connections/guard'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName, withRepoNames } from '../assistant-connections/repo-names'
 import { connectionName } from '../assistant-connections/service'
+import { taskTurnOf } from '../assistant-connections/turn'
 import { unsupportedAnswerReason } from '../interactions/service'
 import { commandAccess } from '../issues/command-ctx'
 import { knownLabels } from './labels'
@@ -85,10 +87,20 @@ import {
   sessionRuns,
   stateLabel,
   taskRun,
+  turnSeats,
 } from './start-options'
 import { oneLine } from './text'
 import { literal, ToolRefusal } from './tool-refusal'
 import type { AskSubject, AssistantTool, AssistantToolContext } from './tools'
+import {
+  answerLine,
+  answerOf,
+  RESULT_SCHEMA,
+  shownText,
+  TURN_SCHEMA,
+  turnView,
+  turnWords,
+} from './turns'
 
 export { literal, ToolRefusal } from './tool-refusal'
 
@@ -105,6 +117,8 @@ const LIST_MAX_LIMIT = 200
 /** The most tasks one list_tasks call looks at for a word; a cursor goes on from there. */
 const LIST_READ_MAX = 200
 const TEXT_MAX = 200
+/** get_task shows this much of the agent's answer; read_messages has the rest. */
+const ANSWER_MAX = 6_000
 const INSTRUCTIONS_MAX = 100_000
 const SUMMARY_MAX = 600
 const TITLE_MAX = 200
@@ -143,6 +157,9 @@ export type TaskReport = IssueReport & {
     archived?: boolean
     headless?: boolean
     agentKind?: string
+    status?: string
+    lastActiveAt?: string
+    agentState?: AgentRuntimeState
     offer?: SessionOffer | null
   }>
 }
@@ -201,7 +218,7 @@ export function askIdOf(
   }
 }
 
-interface AskView {
+export interface AskView {
   id: string
   kind: 'offer' | 'interaction' | 'needs-human'
   sessionId: string | null
@@ -315,15 +332,40 @@ export async function asksOf(
   return asks
 }
 
+/** What an interaction asks, from its stored payload: a menu, a plan, a permission. */
+function askedWords(payload: unknown): string {
+  const asked = (payload ?? {}) as {
+    questions?: readonly { question?: string; options?: readonly { label?: string }[] }[]
+    plan?: string
+    message?: string
+    prompt?: string
+    toolName?: string
+    inputSummary?: string
+  }
+  const questions = (asked.questions ?? []).map(({ question, options }) =>
+    [question, options?.map((option) => option.label).join(' | ')]
+      .filter(Boolean)
+      .join(' Options: '),
+  )
+  return (
+    questions.join(' ') ||
+    asked.plan ||
+    asked.message ||
+    asked.prompt ||
+    [asked.toolName, asked.inputSummary].filter(Boolean).join(': ')
+  )
+}
+
 /** One ask as one line of a tool's text. */
-function askLine(ask: AskView): string {
+export function askLine(ask: AskView): string {
   const text = ask.agentText
+  const words = askedWords(text.payload)
   const said =
     ask.kind === 'offer'
       ? `${quoted(String(text.message ?? ''))}; actions: ${(text.actions as Array<{ label: string }>).map((a) => quoted(a.label, 80)).join(', ')}`
       : ask.kind === 'needs-human'
         ? quoted(String(text.question ?? ''))
-        : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${ask.unanswerable ? ` (not answerable from here: ${ask.unanswerable.detail}: ${ask.unanswerable.url})` : ''}`
+        : `${quoted(ask.interactionKind ?? 'question', 40)} waiting for an answer${words ? `: ${quoted(words, 1_000)}` : ''}${ask.unanswerable ? ` (not answerable from here: ${ask.unanswerable.detail}: ${ask.unanswerable.url})` : ''}`
   return `Ask ${oneLine(ask.id)} (${ask.kind}, agent text): ${said}`
 }
 
@@ -1108,7 +1150,7 @@ const startTask: AssistantTool = {
   },
 }
 
-const ASK_SCHEMA: JsonSchemaType = {
+export const ASK_SCHEMA: JsonSchemaType = {
   type: 'object',
   properties: {
     id: { type: 'string', description: 'Pass this id to reply.' },
@@ -1141,32 +1183,37 @@ const urgency = (word: TaskWord): number =>
   wordWantsAttention(word) ? 0 : word === 'working' ? 1 : 2
 
 /** The list's cursor, opaque to the assistant: the keys of the last task looked at. */
-const cursorOf = ({ rank, updatedAt, id }: TaskListingKeyset): string =>
-  Buffer.from(JSON.stringify([rank, updatedAt, id])).toString('base64url')
+const cursorOf = ({ rank, activeAt, id }: TaskListingKeyset): string =>
+  Buffer.from(JSON.stringify([rank, activeAt, id])).toString('base64url')
 
 function keysetOf(cursor: string): TaskListingKeyset {
   try {
-    const [rank, updatedAt, id] = JSON.parse(
+    const [rank, activeAt, id] = JSON.parse(
       Buffer.from(cursor, 'base64url').toString(),
     ) as unknown[]
     if (
       typeof rank === 'number' &&
-      typeof updatedAt === 'string' &&
-      !Number.isNaN(Date.parse(updatedAt)) &&
+      typeof activeAt === 'string' &&
+      !Number.isNaN(Date.parse(activeAt)) &&
       typeof id === 'string'
     )
-      return { rank, updatedAt, id: asIssueId(id) }
+      return { rank, activeAt, id: asIssueId(id) }
   } catch {
     // Falls through to the refusal.
   }
   throw new ToolRefusal('that cursor is not one list_tasks gave; call it again without a cursor')
 }
 
+const LAST_ACTIVITY: JsonSchemaType = {
+  type: 'string',
+  description: 'When something last happened: a change of the task or activity of its agents.',
+}
+
 const listTasks: AssistantTool = {
   name: 'list_tasks',
   title: 'List tasks',
   description:
-    "Find the person's tasks in the repositories this assistant may use. Those that need the person come first, with their open asks, then the ones being worked on, then the rest, newest change first. Open tasks only, unless word is done. mine means started by this assistant, not by the person at their desk. A draft is an agent running without a task yet. When nextCursor is set there are more: repeat the filters with it as cursor.",
+    "Find the person's tasks in the repositories this assistant may use. Those that need the person come first, with their open asks, then the ones being worked on, then the rest, the latest activity first. turn says what became of the agent's work: an idle task may have finished. Open tasks only, unless you ask for the word done. mine means started by this assistant, not by the person at their desk. A draft is an agent running without a task yet. When nextCursor is set there are more: repeat the filters with it as cursor.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -1176,7 +1223,14 @@ const listTasks: AssistantTool = {
         description: 'Only tasks of this repository, by its name (list_repos).',
       },
       project: { type: 'string', minLength: 1, description: 'The old name of repo.' },
-      word: { ...WORD, description: 'Only tasks with this word; done lists finished tasks.' },
+      word: { ...WORD, description: 'Only tasks with this word; done lists closed tasks.' },
+      words: {
+        type: 'array',
+        items: WORD,
+        minItems: 1,
+        maxItems: TASK_WORDS.length,
+        description: 'Only tasks with one of these words, e.g. ["needs-you", "error"].',
+      },
       mine: { type: 'boolean', description: 'true: only the tasks this assistant started.' },
       text: {
         type: 'string',
@@ -1187,7 +1241,8 @@ const listTasks: AssistantTool = {
       updatedSince: {
         type: 'string',
         maxLength: 40,
-        description: 'Only tasks changed at this time or later (ISO 8601, with a time zone).',
+        description:
+          'Only tasks on which something happened at this time or later, by lastActivityAt (ISO 8601, with a time zone).',
       },
       cursor: {
         type: 'string',
@@ -1216,7 +1271,9 @@ const listTasks: AssistantTool = {
             project: { type: 'string', description: 'The old name of repo.' },
             mine: { type: 'boolean', description: 'This assistant started it.' },
             draft: { type: 'boolean', description: 'An agent running without a task yet.' },
-            updatedAt: { type: 'string', description: 'When it last changed.' },
+            updatedAt: { type: 'string', description: 'When the task itself last changed.' },
+            lastActivityAt: LAST_ACTIVITY,
+            turn: TURN_SCHEMA,
             agentState: { ...NULLABLE_STRING, description: `Its leading agent. ${STATE_WORDS}` },
             machines: {
               type: 'array',
@@ -1257,6 +1314,8 @@ const listTasks: AssistantTool = {
             'mine',
             'draft',
             'updatedAt',
+            'lastActivityAt',
+            'turn',
             'agentState',
             'machines',
             'asks',
@@ -1279,7 +1338,11 @@ const listTasks: AssistantTool = {
   },
   annotations: { title: 'List tasks', ...READ_ONLY },
   async run(args, ctx) {
-    const word = typeof args.word === 'string' ? (args.word as TaskWord) : undefined
+    const words = new Set([
+      ...(typeof args.word === 'string' ? [args.word as TaskWord] : []),
+      ...(Array.isArray(args.words) ? (args.words as TaskWord[]) : []),
+    ])
+    const onlyDone = words.size === 1 && words.has('done')
     const limit = typeof args.limit === 'number' ? args.limit : LIST_DEFAULT_LIMIT
     const text = typeof args.text === 'string' ? args.text.trim() : ''
     const since = typeof args.updatedSince === 'string' ? Date.parse(args.updatedSince) : undefined
@@ -1294,10 +1357,10 @@ const listTasks: AssistantTool = {
         : named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.id)
     // A word is the deck's to say, so a filter by it looks at more tasks than it lists. One more
     // than is looked at says whether there are others.
-    const looked = word === undefined || word === 'done' ? limit : LIST_READ_MAX
+    const looked = words.size === 0 || onlyDone ? limit : LIST_READ_MAX
     const found = await ctx.reads.tasks({
       repoIds,
-      closed: word === 'done',
+      closed: words.has('done') && !onlyDone ? 'any' : onlyDone,
       mine: args.mine === true,
       ...(text ? { text } : {}),
       ...(since === undefined ? {} : { updatedSince: new Date(since).toISOString() }),
@@ -1309,7 +1372,7 @@ const listTasks: AssistantTool = {
     for (const task of found.slice(0, looked)) {
       if (page.length === limit) break
       last = task.after
-      if (word === undefined || task.node.word === word) page.push(task)
+      if (words.size === 0 || words.has(task.node.word)) page.push(task)
     }
     const nextCursor = last && last.id !== found.at(-1)?.after.id ? cursorOf(last) : null
     const listed = page.sort((a, b) => urgency(a.node.word) - urgency(b.node.word))
@@ -1318,6 +1381,7 @@ const listTasks: AssistantTool = {
       const parent = parentId === null ? undefined : byId.get(parentId)
       return parent && seen < listed.length ? 1 + depthOf(parent.parentId, seen + 1) : 1
     }
+    const shown = await shownText(ctx)
     const tasks = await Promise.all(
       listed.map(async (task) => ({
         task: task.node.displayRef,
@@ -1331,6 +1395,8 @@ const listTasks: AssistantTool = {
         mine: task.mine,
         draft: task.draft,
         updatedAt: task.updatedAt,
+        lastActivityAt: task.lastActivityAt,
+        turn: turnView(task.turn, shown),
         agentState: task.agentState,
         machines: task.machines,
         asks: wordWantsAttention(task.node.word) ? await asksOf(ctx, task.asking, task.node) : [],
@@ -1349,12 +1415,12 @@ const listTasks: AssistantTool = {
       nextCursor,
     }
     const lines = tasks.flatMap((t) => [
-      `${t.task} ${stateLabel(t.wordLabel, t.agentState)} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.repo)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}`,
+      `${t.task} ${stateLabel(t.wordLabel, t.agentState)} · ${t.stage} · ${quoted(t.title, 80)} · ${literal(t.repo)}${t.machines.map((m) => ` · on ${quoted(m.name, 60)}${m.online ? '' : ' (offline)'}`).join('')}${t.draft ? ' · draft' : ''}${t.turn ? ` · its agent ${turnWords(t.turn)}` : ''}`,
       ...t.asks.map((ask) => `  ${askLine(ask)}`),
     ])
     const head =
       tasks.length === 0
-        ? `No tasks${word ? ` reading ${TASK_WORD_LABEL[word]}` : ''}${nextCursor ? ' so far' : ''}.`
+        ? `No tasks${words.size > 0 ? ` reading ${[...words].map((word) => TASK_WORD_LABEL[word]).join(' or ')}` : ''}${nextCursor ? ' so far' : ''}.`
         : `${tasks.length} task${tasks.length === 1 ? '' : 's'}:`
     const more = nextCursor ? [`More: cursor ${literal(nextCursor)}`] : []
     return textResult([head, ...lines, ...more].join('\n'), structured)
@@ -1402,7 +1468,7 @@ const getTask: AssistantTool = {
   name: 'get_task',
   title: 'Get a task',
   description:
-    "One task exactly as Podium shows it: its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, the agents on it with their model, effort and machine, branch, whether the branch landed on its parent (merge.merged: a task closed as done may still be unlanded) and a link into Podium.",
+    "One task exactly as Podium shows it: whether its agent works, finished, asked or failed (turn), the agent's last answer (result), its task word and stage (with the close reason once closed), the open asks waiting on the person (an offer's message and actions, a pending question with its options), the latest status note, artifacts, the agents on it with their model, effort and machine, branch, whether the branch landed on its parent (merge.merged: a task closed as done may still be unlanded) and a link into Podium.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -1420,6 +1486,9 @@ const getTask: AssistantTool = {
       repo: { type: 'string', description: 'The repository name (list_repos).' },
       branch: NULLABLE_STRING,
       merge: MERGE_SCHEMA,
+      turn: TURN_SCHEMA,
+      result: RESULT_SCHEMA,
+      lastActivityAt: LAST_ACTIVITY,
       sessions: SESSION_RUNS_SCHEMA,
       summary: {
         type: 'string',
@@ -1456,6 +1525,9 @@ const getTask: AssistantTool = {
       'repo',
       'branch',
       'merge',
+      'turn',
+      'result',
+      'lastActivityAt',
       'sessions',
       'summary',
       'asks',
@@ -1472,6 +1544,10 @@ const getTask: AssistantTool = {
     const artifacts = (report.panel?.artifacts ?? []).map((a) => artifactView(ctx, ref, a))
     const merge = mergeView(report)
     const landing = mergeLine(report, merge)
+    const shown = await shownText(ctx)
+    const latestTurn = taskTurnOf(turnSeats(report, state.node))
+    const turn = turnView(latestTurn, shown)
+    const result = await answerOf(ctx, latestTurn, shown, ANSWER_MAX)
     const structured = {
       task: ref,
       url: issueUrl(ctx, ref),
@@ -1483,6 +1559,13 @@ const getTask: AssistantTool = {
       repo: await repoNameOf(ctx, report),
       branch: report.branch ?? null,
       merge,
+      turn,
+      result,
+      lastActivityAt: (report.sessions ?? []).reduce(
+        (latest, { lastActiveAt }) =>
+          lastActiveAt && lastActiveAt > latest ? lastActiveAt : latest,
+        report.updatedAt,
+      ),
       sessions: await sessionRuns(ctx, report, state.node),
       summary: report.description,
       asks,
@@ -1494,6 +1577,8 @@ const getTask: AssistantTool = {
     const lines = [
       `${ref} ${quoted(report.title, 100)}: ${stateLabel(state.wordLabel, structured.sessions[0]?.state)} · ${state.stage}${report.closedReason ? ` (${report.closedReason})` : ''}`,
       structured.url,
+      ...(turn ? [`Its agent ${turnWords(turn)}`] : []),
+      ...(result ? [answerLine(result)] : []),
       ...(structured.branch ? [`Branch: ${literal(structured.branch)}`] : []),
       ...(landing ? [landing] : []),
       ...structured.sessions.map((run) => `Agent (${run.state}): ${runLine(run)}`),

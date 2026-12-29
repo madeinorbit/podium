@@ -28,7 +28,6 @@ import {
   OFFSET_ARGUMENT,
   pageOf,
   READ_ONLY,
-  readTaskResults,
   resultWithAgentText,
   shownText,
   TASK_ARGUMENT,
@@ -38,6 +37,7 @@ import {
   literal,
   mergeView,
   quoted,
+  readTask,
   type TaskReport,
   ToolRefusal,
   textResult,
@@ -57,6 +57,7 @@ export type UnavailableReason =
   | 'no-access'
   | 'machine-unknown'
   | 'landing-not-found'
+  | 'shared-folder'
   | 'too-large'
   | 'git-failed'
 
@@ -316,6 +317,12 @@ async function readChanges(
   const machine = quoted(await ctx.services.machines.machineName(machineId), 80)
   const git = gitOf(ctx, machineId, machine)
   const range = await rangeOf(report, landed, git)
+  // What lies there is any work's, and this connection reads only what it started.
+  if (range.scope === 'shared-folder' && !ctx.principal.allTasks)
+    throw new Unavailable(
+      'shared-folder',
+      'The task has no branch of its own: it works in the project’s shared folder, where other work’s changes lie too, and this assistant may read only the tasks it started. The person can allow all their tasks in Podium: Settings › Connections.',
+    )
   const { cwd, base, to } = range
   const span = { base, ...(to ? { to } : {}) }
   const head = to ?? 'HEAD'
@@ -490,7 +497,7 @@ export const GET_CHANGES_TOOL: AssistantTool = {
   },
   annotations: { title: 'Show what a task changed', ...READ_ONLY },
   async run(args, ctx) {
-    const report = await readTaskResults(ctx, String(args.task ?? ''))
+    const report = await readTask(ctx, String(args.task ?? ''))
     const ref = report.displayRef
     const merge = mergeView(report)
     const file = typeof args.file === 'string' ? args.file : undefined

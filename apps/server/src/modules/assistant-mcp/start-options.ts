@@ -27,6 +27,7 @@ import {
 } from '@podium/harness/browser'
 import {
   type AgentKind,
+  type AgentRuntimeState,
   agentExecutionRejection,
   type IssueDeckNode,
   type IssueReport,
@@ -35,6 +36,7 @@ import {
   type ModelChoiceWire,
   preferredMachineChoices,
   type RepoId,
+  type SessionId,
   structuralRejection,
   TASK_WORD_LABEL,
   type UserId,
@@ -44,6 +46,7 @@ import type { CommandPrincipal } from '../../command-principal'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import { ModelValidationError } from '../../model-validation'
 import type { RememberedChoices } from '../../store/assistant-connections'
+import { type TurnSeat, type TurnState, turnOf } from '../assistant-connections/turn'
 import type { MachineUseResolver } from '../machines/service'
 import { literal, ToolRefusal } from './tool-refusal'
 import type { AssistantRepo, AssistantToolContext } from './tools'
@@ -970,12 +973,13 @@ export interface SessionRunView extends RunView {
   readonly sessionId: string
   readonly state: string
   readonly turn: string | null
+  readonly turnState: TurnState | null
 }
 
 const NULLABLE = { type: ['string', 'null'] } as const
 
 export const STATE_WORDS =
-  'queued: its machine is offline, and it starts when that is back. starting. running. unreachable: it ran, then its machine went offline. parked or stopped: it ran and does not now.'
+  'The agent’s process, not its work: turn in get_task says whether it works or finished. queued: its machine is offline, and it starts when that is back. starting. ready: it is up and takes messages. unreachable: it was up, then its machine went offline. parked: asleep, a message wakes it. stopped.'
 
 const RUN_PROPERTIES = {
   agent: { type: 'string', description: 'The coding agent’s id.' },
@@ -1020,11 +1024,13 @@ export const SESSION_RUNS_SCHEMA = {
       },
       turn: {
         ...NULLABLE,
-        description: 'When the turn it works on began; null while it works on none.',
+        description:
+          'When the turn it works on began, for interrupt_task; null while it works on none.',
       },
+      turnState: { ...NULLABLE, description: 'What became of its latest turn, as in turn.state.' },
       ...RUN_PROPERTIES,
     },
-    required: ['sessionId', 'state', 'turn', ...RUN_REQUIRED],
+    required: ['sessionId', 'state', 'turn', 'turnState', ...RUN_REQUIRED],
   },
 } as const
 
@@ -1065,10 +1071,23 @@ async function runViews(ctx: AssistantToolContext, runs: readonly RunFacts[]): P
 
 /** What `issues.get` says of a session, as far as it is read here. */
 interface LiveSession {
-  readonly sessionId: string
+  readonly sessionId: SessionId
   readonly status?: string
   readonly machineId?: MachineId
-  readonly agentState?: { readonly phase: string; readonly turnStartedAt?: string }
+  readonly agentState?: AgentRuntimeState
+}
+
+/** The agents seated on a task, as their turns are read (`turnOf`). */
+export function turnSeats(
+  task: { readonly sessions?: readonly LiveSession[] },
+  node: Pick<IssueDeckNode, 'sessions'>,
+): TurnSeat[] {
+  const live = new Map((task.sessions ?? []).map((session) => [session.sessionId, session]))
+  return node.sessions.map(({ sessionId, word, status }) => {
+    const row = live.get(sessionId)
+    // The row's own status: the deck shows both a start and a run as reconnecting.
+    return { sessionId, word, status: row?.status ?? status, agentState: row?.agentState }
+  })
 }
 
 /** The phases in which a turn is open. */
@@ -1090,17 +1109,16 @@ export async function sessionRuns(
       machineId: live.get(session.sessionId)?.machineId ?? task.machineId ?? null,
     })),
   )
-  return node.sessions.flatMap((session, index) => {
+  return turnSeats(task, node).flatMap((seat, index) => {
     const view = views[index]
     if (!view) return []
-    const row = live.get(session.sessionId)
-    const agent = row?.agentState
+    const agent = seat.agentState
     return [
       {
-        sessionId: session.sessionId,
-        // The row's own status: the deck shows both a start and a run as reconnecting.
-        state: agentStateOf(row?.status ?? session.status, view.machineOnline),
+        sessionId: seat.sessionId,
+        state: agentStateOf(seat.status, view.machineOnline),
         turn: agent && IN_TURN.has(agent.phase) ? (agent.turnStartedAt ?? null) : null,
+        turnState: turnOf(seat)?.state ?? null,
         ...view,
       },
     ]
@@ -1118,7 +1136,7 @@ export async function taskRun(
 ): Promise<{ readonly run: RunView; readonly state: string } | null> {
   const [first] = await sessionRuns(ctx, task, node)
   if (first) {
-    const { sessionId: _id, state, turn: _turn, ...run } = first
+    const { sessionId: _id, state, turn: _turn, turnState: _state, ...run } = first
     return { run, state }
   }
   // A pick a machine stopped offering since is the start's to report, on the task.
@@ -1137,15 +1155,16 @@ export async function taskRun(
 }
 
 /**
- * What an agent is doing, for a reader who knows no session states: from the status its row
- * holds and whether its machine is linked now. Nothing on an offline machine reads as running.
+ * Whether an agent's process is up, for a reader who knows no session states: from the status its
+ * row holds and whether its machine is linked now. Nothing on an offline machine reads as ready.
+ * What the agent does is its turn (`turnOf`): a process that is up may have finished long ago.
  */
 export function agentStateOf(status: string, machineOnline: boolean | null): string {
   switch (status) {
     case 'starting':
       return machineOnline === false ? 'queued' : 'starting'
     case 'live':
-      return machineOnline === false ? 'unreachable' : 'running'
+      return machineOnline === false ? 'unreachable' : 'ready'
     // A status already shown for an offline machine, with no row at hand to say more.
     case 'reconnecting':
       return 'unreachable'

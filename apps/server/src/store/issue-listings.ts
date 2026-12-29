@@ -29,7 +29,6 @@ import {
   desc,
   eq,
   getTableColumns,
-  gte,
   inArray,
   isNotNull,
   isNull,
@@ -424,7 +423,8 @@ export const deferralsOf = preparedFamily((db, t, key: string) => {
 /** Where a page of the list ends: the last row's ordering keys. */
 export interface TaskListingKeyset {
   readonly rank: number
-  readonly updatedAt: string
+  /** When something last happened on it: see {@link taskListing}. */
+  readonly activeAt: string
   readonly id: IssueId
 }
 
@@ -433,12 +433,13 @@ export interface TaskListingInput {
   readonly repoIds: readonly RepoId[]
   /** Whose sessions put a task first: the member the list is for. */
   readonly member: string
-  readonly closed: boolean
+  /** Closed tasks instead of open ones, or both. */
+  readonly closed: boolean | 'any'
   /** Only what this actor created (`created_by_actor`). */
   readonly createdBy?: string
   /** Lowercased text inside `title description brief`. */
   readonly text?: string
-  /** Changed at this ISO instant or later. */
+  /** Something happened on it at this ISO instant or later. */
   readonly updatedSince?: string
   /** The page after this row. */
   readonly after?: TaskListingKeyset
@@ -459,19 +460,25 @@ export function taskListingValues(input: TaskListingInput): {
     if (input[name] !== undefined) values[name] = input[name]
   if (input.after) {
     values.afterRank = input.after.rank
-    values.afterUpdatedAt = input.after.updatedAt
+    values.afterActiveAt = input.after.activeAt
     values.afterId = input.after.id
   }
   const filters = TASK_LISTING_FILTERS.filter((name) => input[name] !== undefined)
   return {
-    key: [size, input.closed ? 'closed' : 'open', filters.join('+') || 'plain'].join(','),
+    key: [
+      size,
+      input.closed === 'any' ? 'any' : input.closed ? 'closed' : 'open',
+      filters.join('+') || 'plain',
+    ].join(','),
     values,
   }
 }
 
 /**
  * The tasks of these repositories, a page at a time: the ones that need the member first (rank
- * 0), then those an agent of theirs is on (1), then the rest (2), each newest change first. It
+ * 0), then those an agent of theirs is on (1), then the rest (2), each by when something last
+ * happened on it, newest first: the task's own change or its agents' last activity, whichever is
+ * later (POD-9404: an agent that finishes changes its session, not the task). It
  * holds what the board shows (live, unarchived, for people), the member's own running drafts,
  * and a sub-task kept off the board while it waits for the member. Whose a session is decides:
  * another member's agent ranks nothing and shows no draft.
@@ -485,9 +492,18 @@ export const taskListing = preparedFamily((db, t, key: string) => {
   const running = sessionOn(sql`${sessions.status} IN ('starting', 'live')`)
   const waits = sql`(${issues.needsHuman} OR ${sessionOn(sql`${sessions.asksUser}`)})`
   const rank = sql<number>`CASE WHEN ${waits} THEN 0 WHEN ${running} THEN 1 ELSE 2 END`
-  const afterUpdatedAt = param(issues.updatedAt, 'afterUpdatedAt')
+  // Through the task's own sessions by name: for a `max` SQLite would rather walk the
+  // workspace's sessions by their last activity until one is this task's.
+  const agentsAt = sql`(SELECT max(${sessions.lastActiveAt}) FROM ${throughIndex(db, sessions, 'idx_sessions_issue')} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')})`
+  const later = dialectOf(db) === 'pg' ? sql.raw('GREATEST') : sql.raw('max')
+  const activeAt = sql<string>`${later}(${issues.updatedAt}, coalesce(${agentsAt}, ${issues.updatedAt}))`
+  const afterActiveAt = param(issues.updatedAt, 'afterActiveAt')
   return db
-    .select({ ...getTableColumns(issues), rank: rank.as('rank') })
+    .select({
+      ...getTableColumns(issues),
+      rank: rank.as('rank'),
+      activeAt: activeAt.mapWith(issues.updatedAt).as('active_at'),
+    })
     .from(issues)
     .where(
       and(
@@ -497,7 +513,7 @@ export const taskListing = preparedFamily((db, t, key: string) => {
             repo: false,
             live: true,
             unarchived: true,
-            state: state === 'closed' ? 'closed' : 'open',
+            ...(state === 'any' ? {} : { state: state === 'closed' ? 'closed' : 'open' }),
             ...(has.has('text') ? { text: true } : {}),
             order: 'updated',
           },
@@ -510,16 +526,16 @@ export const taskListing = preparedFamily((db, t, key: string) => {
           ? [eq(issues.createdByActor, param(issues.createdByActor, 'createdBy'))]
           : []),
         ...(has.has('updatedSince')
-          ? [gte(issues.updatedAt, param(issues.updatedAt, 'updatedSince'))]
+          ? [sql`${activeAt} >= ${param(issues.updatedAt, 'updatedSince')}`]
           : []),
         ...(has.has('after')
           ? [
-              sql`(${rank} > ${sql.placeholder('afterRank')} OR (${rank} = ${sql.placeholder('afterRank')} AND (${issues.updatedAt} < ${afterUpdatedAt} OR (${issues.updatedAt} = ${afterUpdatedAt} AND ${issues.id} < ${param(issues.id, 'afterId')}))))`,
+              sql`(${rank} > ${sql.placeholder('afterRank')} OR (${rank} = ${sql.placeholder('afterRank')} AND (${activeAt} < ${afterActiveAt} OR (${activeAt} = ${afterActiveAt} AND ${issues.id} < ${param(issues.id, 'afterId')}))))`,
             ]
           : []),
       ),
     )
-    .orderBy(asc(rank), desc(issues.updatedAt), desc(issues.id))
+    .orderBy(asc(rank), desc(activeAt), desc(issues.id))
     .limit(sql.placeholder('limit'))
     .prepare()
 })

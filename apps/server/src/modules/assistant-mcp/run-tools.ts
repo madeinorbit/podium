@@ -294,7 +294,7 @@ export const INTERRUPT_TASK_TOOL: AssistantTool = {
         minLength: 1,
         maxLength: 64,
         description:
-          'The turn you saw, from get_task. When the agent is on a newer one by now, nothing is stopped. Without it, the turn that runs when this call arrives is stopped.',
+          'The turn you saw: turn.startedAt from get_task. When the agent is on a newer one by now, nothing is stopped. Without it, the turn that runs when this call arrives is stopped.',
       },
     },
     required: ['task'],

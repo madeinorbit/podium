@@ -16,12 +16,19 @@ import {
   OFFSET_ARGUMENT,
   pageOf,
   READ_ONLY,
-  readTaskResults,
   resultWithAgentText,
   shownText,
   TASK_ARGUMENT,
 } from './results'
-import { issueUrl, literal, quoted, type TaskReport, ToolRefusal, textResult } from './task-tools'
+import {
+  issueUrl,
+  literal,
+  quoted,
+  readTask,
+  type TaskReport,
+  ToolRefusal,
+  textResult,
+} from './task-tools'
 import type { AssistantTool, AssistantToolContext } from './tools'
 
 /** The largest picture sent inline; as base64 it is 4 MiB. */
@@ -164,7 +171,7 @@ export const READ_ARTIFACT_TOOL: AssistantTool = {
   },
   annotations: { title: 'Show a task’s attached files', ...READ_ONLY },
   async run(args, ctx) {
-    const report = await readTaskResults(ctx, String(args.task ?? ''))
+    const report = await readTask(ctx, String(args.task ?? ''))
     const ref = report.displayRef
     const show = await shownText(ctx)
     const wanted = typeof args.artifact === 'string' ? args.artifact : undefined

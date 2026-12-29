@@ -18,7 +18,13 @@
  * the call.
  */
 
-import { type IssueId, isTurnOpen, type MachineId, type SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  type IssueId,
+  isTurnOpen,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
 import { memberVia } from '../../command-principal'
 import type { SessionStore } from '../../store'
 import { guardConnectionReply } from '../assistant-connections/guard'
@@ -40,6 +46,7 @@ export interface RunSession {
   readonly machineId: MachineId
   readonly status: string
   readonly phase: string | undefined
+  readonly agentState: AgentRuntimeState | null | undefined
   /** The turn that runs or ran last, by its start; what an interrupt names. */
   readonly turn: string | undefined
   /** Whether that turn is open: it works or asks. `undefined`: nothing is known of its state. */
@@ -75,6 +82,7 @@ export function assistantRunReads(store: SessionStore): AssistantRunReads {
         machineId: row.machineId,
         status: row.status,
         phase: row.agentState?.phase,
+        agentState: row.agentState,
         turn: row.agentState?.turnStartedAt,
         turnOpen: row.agentState ? isTurnOpen(row.agentState) : undefined,
         resumable: Boolean(row.resumeKind && row.resumeValue),

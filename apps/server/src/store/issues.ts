@@ -2494,11 +2494,18 @@ export class IssuesRepository {
     if (input.repoIds.length === 0) return []
     const { key, values } = taskListingValues(input)
     const found = await taskListing(this.db, key).all(values)
-    const rankOf = new Map<string, number>(found.map(({ id, rank }) => [id, Number(rank)]))
-    return (await this.mapQuarantined(found)).map((row) => ({
-      row,
-      after: { rank: rankOf.get(row.id) ?? 0, updatedAt: row.updatedAt, id: row.id },
-    }))
+    const placeOf = new Map<string, (typeof found)[number]>(found.map((each) => [each.id, each]))
+    return (await this.mapQuarantined(found)).map((row) => {
+      const place = placeOf.get(row.id)
+      return {
+        row,
+        after: {
+          rank: Number(place?.rank ?? 0),
+          activeAt: place?.activeAt ?? row.updatedAt,
+          id: row.id,
+        },
+      }
+    })
   }
 
   /** The live, unarchived issues started by these sessions, in the boot map's

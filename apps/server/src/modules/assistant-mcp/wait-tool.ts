@@ -24,9 +24,13 @@
 
 import type { JsonSchemaType } from '@modelcontextprotocol/server'
 import { type IssueDeckNode, TASK_WORD_LABEL, TASK_WORDS, type TaskWord } from '@podium/model'
+import { type Turn, type TurnSeat, taskTurnOf } from '../assistant-connections/turn'
 import type { LocalRefreshChange } from '../local-refresh'
 import { isRunning } from './run-control'
 import {
+  ASK_SCHEMA,
+  type AskView,
+  askLine,
   asksOf,
   issueUrl,
   readTask,
@@ -36,12 +40,23 @@ import {
 } from './task-tools'
 import { ToolRefusal } from './tool-refusal'
 import type { AssistantTool, AssistantToolContext } from './tools'
+import {
+  answerLine,
+  answerOf,
+  RESULT_SCHEMA,
+  shownText,
+  TURN_SCHEMA,
+  turnView,
+  turnWords,
+} from './turns'
 import { until } from './until'
 
 export const WAIT_MAX_SECONDS = 50
 export const WAIT_MAX_TASKS = 20
 export const WAITS_AT_ONCE = 2
 const READ_GAP_MS = 2_000
+/** This much of an answer comes with the news; get_task shows more. */
+const ANSWER_MAX = 1_500
 
 /** What the caller was told of a task. */
 interface Seen {
@@ -60,7 +75,12 @@ interface Watched {
   /** What news is measured from: the caller's cursor, else the first read of this call. */
   before: Seen | undefined
   now: Seen
+  /** The caller was told of it before, by the cursor it passed. */
+  readonly told: boolean
   stage: string
+  turn: Turn | null
+  /** The open asks behind `now`. */
+  asks: readonly AskView[]
   news: News | null
   /** The issues and sessions its word is made of, as last read. */
   records: ReadonlySet<string>
@@ -123,14 +143,18 @@ async function readNow(ctx: AssistantToolContext, task: Watched): Promise<void> 
   const { node, word, stage } = await taskState(ctx, task.id)
   const asks = word === 'needs-you' ? await asksOf(ctx, await readTask(ctx, task.ref), node) : []
   const turns: Record<string, string> = {}
+  const seats: TurnSeat[] = []
   for (const seat of node.sessions) {
     const session = await ctx.runs.session(seat.sessionId)
+    if (session) seats.push({ ...session, sessionId: session.id, word: seat.word })
     if (session?.turn) {
       turns[seat.sessionId] = `${session.turn}${isRunning(session) && session.turnOpen ? '+' : ''}`
     }
   }
   task.now = { word, asks: asks.map((ask) => ask.id), turns }
   task.stage = stage
+  task.asks = asks
+  task.turn = taskTurnOf(seats)
   task.records = recordsOf(node)
   task.news = newsSince(task.before, task.now)
   task.before ??= task.now
@@ -216,8 +240,8 @@ async function watch(
 }
 
 const NEWS_TEXT: Readonly<Record<News, string>> = {
-  'needs-you': 'needs the person: get_task shows the question or the offer',
-  error: 'failed: get_task shows why, continue_task tries again',
+  'needs-you': 'needs the person',
+  error: 'failed; continue_task tries again',
   done: 'is done',
   changed: 'changed',
   'turn-ended': 'finished a step',
@@ -228,7 +252,7 @@ const NULLABLE_WORD: JsonSchemaType = { type: ['string', 'null'] }
 export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
   name: 'wait_for_tasks',
   title: 'Wait for tasks',
-  description: `Wait until something happens on up to ${WAIT_MAX_TASKS} tasks, instead of calling get_task again and again. It answers when a task needs the person, failed, is done, changes its word or finishes a step (which can leave the work open), else after ${WAIT_MAX_SECONDS} seconds with stillWaiting. To wait on, call it with the same tasks and the last cursor as after; nothing in between is missed. Put all tasks in one call. Podium sends nothing after you stop calling: when you cannot keep waiting, tell the person so.`,
+  description: `Wait until something happens on up to ${WAIT_MAX_TASKS} tasks, instead of calling get_task again and again. It answers when a task needs the person, failed, is done, changes its word or finishes a step (which can leave the work open), with the new question or the agent's answer, so get_task is not needed after it; else after ${WAIT_MAX_SECONDS} seconds with stillWaiting. To wait on, call it with the same tasks and the last cursor as after; nothing in between is missed. Put all tasks in one call. Podium sends nothing after you stop calling, unless the person switched on alerts for you in Settings: when you cannot keep waiting, tell the person so.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -281,8 +305,30 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
               ...NULLABLE_WORD,
               description: 'The word you were told before, or when this call began.',
             },
+            turn: TURN_SCHEMA,
+            result: {
+              ...RESULT_SCHEMA,
+              description:
+                'With news, the last thing the agent said in that turn: its answer when turn is finished. Else null.',
+            },
+            asks: {
+              type: 'array',
+              description: 'With news, what waits for the person; answer one with reply.',
+              items: ASK_SCHEMA,
+            },
           },
-          required: ['task', 'url', 'word', 'wordLabel', 'stage', 'news', 'was'],
+          required: [
+            'task',
+            'url',
+            'word',
+            'wordLabel',
+            'stage',
+            'news',
+            'was',
+            'turn',
+            'result',
+            'asks',
+          ],
         },
       },
     },
@@ -306,8 +352,11 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
         id,
         ref: displayRef,
         before: told.get(id),
+        told: told.has(id),
         now: { word: 'not-started', asks: [], turns: {} },
         stage: '',
+        turn: null,
+        asks: [],
         news: null,
         records: new Set([id]),
       })
@@ -323,32 +372,43 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
     const resting = tasks.filter((task) => task.news === null && task.now.word === 'idle')
     const rest =
       resting.length > 0
-        ? ` No agent works on ${resting.map((task) => task.ref).join(', ')} now; waiting changes nothing there. get_task shows where it stands, continue_task gets it going.`
+        ? ` No agent works on ${resting.map((task) => task.ref).join(', ')} now; waiting changes nothing there. continue_task or reply gets it going.`
         : ''
     const next = !stillWaiting
       ? 'Tell the person what is new. To wait on, call wait_for_tasks again with this cursor as after.'
       : leave
         ? `Nothing happened yet. Call wait_for_tasks again with this cursor as after to wait on.${rest}`
         : `This was not waited for: other calls already wait. Put all tasks in one call, or call again with this cursor in half a minute.${rest}`
+    const shown = await shownText(ctx)
     const structured = {
       stillWaiting,
       cursor: cursorOf(tasks),
       next,
-      tasks: tasks.map(({ ref, now, before, stage, news }) => ({
-        task: ref,
-        url: issueUrl(ctx, ref),
-        word: now.word,
-        wordLabel: TASK_WORD_LABEL[now.word],
-        stage,
-        news,
-        was: before?.word ?? null,
-      })),
+      tasks: await Promise.all(
+        tasks.map(async ({ ref, now, before, told, stage, news, turn, asks }) => ({
+          task: ref,
+          url: issueUrl(ctx, ref),
+          word: now.word,
+          wordLabel: TASK_WORD_LABEL[now.word],
+          stage,
+          news,
+          was: before?.word ?? null,
+          turn: turnView(turn, shown),
+          // A task that rested all along is no news, but the caller may not know its answer yet.
+          result:
+            news !== null || (!told && now.word === 'idle')
+              ? await answerOf(ctx, turn, shown, ANSWER_MAX)
+              : null,
+          asks: news === null ? [] : asks,
+        })),
+      ),
     }
-    const lines = structured.tasks.map((task) =>
-      task.news
-        ? `${task.task} ${NEWS_TEXT[task.news]}: ${task.wordLabel} · ${task.stage}\n${task.url}`
-        : `${task.task} ${task.wordLabel} · ${task.stage}`,
-    )
+    const lines = structured.tasks.flatMap((task) => [
+      `${task.task}${task.news ? ` ${NEWS_TEXT[task.news]}:` : ''} ${task.wordLabel} · ${task.stage}${task.turn ? ` · its agent ${turnWords(task.turn)}` : ''}`,
+      ...task.asks.map(askLine),
+      ...(task.result ? [answerLine(task.result)] : []),
+      ...(task.news ? [task.url] : []),
+    ])
     return textResult([...lines, next, `cursor: ${structured.cursor}`].join('\n'), structured)
   },
 }

@@ -9,6 +9,7 @@
 
 import { readFileSync } from 'node:fs'
 import {
+  type AgentRuntimeState,
   asSessionId,
   firstAdminMemberId,
   type IssueDeck,
@@ -16,13 +17,17 @@ import {
   NewSessionId,
   type RepoId,
   type SessionId,
+  type TranscriptItem,
 } from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientRefusalCode } from '../../client-refusal'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { sessionColumns } from '../../test-support/session-columns'
+import { seedSessionRow } from '../../test-support/session-row-seed'
 import { followIssueStart, runStarted } from '../../test-support/session-run'
+import { storeSql } from '../../test-support/store-sql'
+import { lastAnswer, turnOf } from '../assistant-connections/turn'
 import { effectWriterOf } from '../issues/work-effects'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { assistantReads } from './reads'
@@ -166,6 +171,34 @@ async function setup() {
     tasks,
     deckNode,
     byPerson,
+    /** What the machine reported of the agent, and the conversation it sent. */
+    reported: async (
+      id: SessionId,
+      row: { agentState: AgentRuntimeState; lastActiveAt: string },
+      items: readonly Partial<TranscriptItem>[],
+    ) => {
+      const before = await o.store.sessions.getSession(id)
+      if (!before) throw new Error('no session')
+      await o.reg.live.sessions.serverWriter.commit({
+        write: async (scope) =>
+          await seedSessionRow(o.store, scope, { ...before, status: 'live', ...row } as never),
+      })
+      await storeSql(o.store).transaction(
+        async () =>
+          await o.store.chatItems.append(
+            id,
+            items.map((item, at) => ({
+              id: `item-${at}`,
+              cursor: `native-${at}`,
+              role: 'assistant' as const,
+              text: '',
+              ts: row.lastActiveAt,
+              ...item,
+            })),
+            { now: Date.parse(row.lastActiveAt) },
+          ),
+      )
+    },
     /** Move every clock on; timers keep running. */
     advance: (ms: number) => {
       vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + ms })
@@ -504,6 +537,117 @@ describe('list_tasks', () => {
     for (const args of [{}, { mine: false }]) {
       expect(titles(await h.ok('list_tasks', args))).toEqual(['Its own'])
     }
+  })
+})
+
+describe('a finished turn (POD-9404)', () => {
+  const AT = '2099-01-01T10:00:00.000Z'
+  const ENDED = '2099-01-01T10:09:50.000Z'
+  const state = (over: Partial<AgentRuntimeState>): AgentRuntimeState => ({
+    phase: 'idle',
+    since: ENDED,
+    nativeSubagentCount: 0,
+    turnStartedAt: AT,
+    ...over,
+  })
+
+  it('is told from work under way, with the answer and when it last did something', async () => {
+    const h = await setup()
+    const task = await h.started({ instructions: 'finishes', title: 'finishes' })
+    const other = await h.started({ instructions: 'works', title: 'works' })
+    await h.reported(
+      task.sessionId,
+      {
+        agentState: state({ idle: { kind: 'done', summary: 'See /home/robin/notes.' } }),
+        lastActiveAt: ENDED,
+      },
+      [
+        { role: 'user', text: 'finishes' },
+        { text: 'I look at it first.' },
+        { role: 'tool', toolName: 'Bash' },
+        { text: 'Dark mode is in.\n\nSee /home/robin/notes.' },
+        { role: 'tool', toolName: 'Bash' },
+      ],
+    )
+    const got = await h.call('get_task', { task: task.task })
+    expect(got.data).toMatchObject({
+      word: 'idle',
+      turn: { state: 'finished', startedAt: AT, finishedAt: ENDED, failure: null },
+      result: {
+        conversation: task.sessionId,
+        cut: false,
+        agentText: { text: 'Dark mode is in.\n\nSee ~/notes.' },
+      },
+      lastActivityAt: ENDED,
+      sessions: [{ state: 'ready', turn: null, turnState: 'finished' }],
+    })
+    expect(got.text).toContain('Dark mode is in.')
+
+    // The task's own row did not change since; the list finds and orders it by its agent.
+    const since = await h.ok('list_tasks', { updatedSince: '2099-01-01T00:00:00Z' })
+    expect(since.tasks).toMatchObject([
+      { task: task.task, lastActivityAt: ENDED, turn: { state: 'finished' }, agentState: 'ready' },
+    ])
+    expect(since.tasks[0].updatedAt < ENDED).toBe(true)
+    await h.o.call.issues.close({ id: other.id, reason: 'done' })
+    const words = async (...asked: string[]) =>
+      (await h.ok('list_tasks', { words: asked })).tasks.map((t: { title: string }) => t.title)
+    expect((await words('idle', 'done')).sort()).toEqual(['finishes', 'works'])
+    expect(await words('idle', 'error')).toEqual(['finishes'])
+  })
+
+  it.each<[string, string, Partial<AgentRuntimeState>, string | undefined]>([
+    ['works', 'live', { phase: 'working' }, 'working'],
+    ['asks inside its turn', 'live', { phase: 'needs_user' }, 'asked-you'],
+    ['ended on a question', 'live', { idle: { kind: 'question' } }, 'asked-you'],
+    ['left to-dos', 'live', { idle: { kind: 'open_todos' } }, 'waiting-for-open-todos'],
+    ['was stopped by a person', 'live', { idle: { kind: 'interrupted' } }, 'interrupted'],
+    ['was put to sleep at work', 'hibernated', { phase: 'working' }, 'interrupted'],
+    ['finished and sleeps', 'hibernated', { idle: { kind: 'done' } }, 'finished'],
+    [
+      'compacts after it finished',
+      'live',
+      { phase: 'compacting', compactingFrom: { phase: 'idle', idle: { kind: 'done' } } },
+      'finished',
+    ],
+    ['has had no turn', 'live', { idle: { kind: 'done' }, turnStartedAt: undefined }, undefined],
+    ['stopped, nobody knows why', 'live', {}, undefined],
+  ])('an agent that %s', (_what, status, over, expected) => {
+    const seat = { sessionId: NewSessionId.parse(derivedUuid('s')), word: 'idle' as const, status }
+    expect(turnOf({ ...seat, agentState: state(over) })?.state).toBe(expected)
+  })
+
+  it('an earlier message never stands in for an answer that is not stored yet', async () => {
+    const sessionId = asSessionId(derivedUuid('s'))
+    const turn = (summary?: string) =>
+      turnOf({
+        sessionId,
+        word: 'idle',
+        status: 'live',
+        agentState: state({ idle: { kind: 'done', ...(summary ? { summary } : {}) } }),
+      })
+    const answer = async (items: object[], summary?: string) =>
+      await lastAnswer(
+        {
+          transcripts: { read: async () => ({ items }) as never },
+          member: firstAdminMemberId(),
+          shown: (text) => text,
+        },
+        turn(summary),
+        20,
+      )
+    const said = { role: 'assistant', text: 'I look at it first.' }
+    expect(await answer([said], 'It is fixed.')).toMatchObject({
+      cut: true,
+      agentText: { text: 'It is fixed.' },
+    })
+    expect(await answer([said, { role: 'user', text: 'Go on' }])).toBeNull()
+    expect(await answer([{ role: 'assistant', text: 'One line.\nAnother long line.' }])).toEqual({
+      conversation: sessionId,
+      at: ENDED,
+      cut: true,
+      agentText: { text: 'One line.' },
+    })
   })
 })
 
