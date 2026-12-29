@@ -4,7 +4,11 @@ import { afterEach, expect, it } from 'vitest'
 import { MissionScreen } from '../mission-screen'
 import { attachMissionTestPreferences } from '../mission-screen.test.fixture'
 import { closedValue, ISSUE, issueValue } from '../test-support/device.test.fixture'
-import { type EmptyDevice, openEmptyDevice } from '../test-support/empty-device.test.fixture'
+import {
+  type EmptyDevice,
+  openEmptyDevice,
+  realStartSteps,
+} from '../test-support/empty-device.test.fixture'
 import { mobileWorkView } from './mobile'
 import { LOADING } from './rollup'
 
@@ -14,8 +18,9 @@ afterEach(() => {
   for (const device of devices.splice(0)) device.dispose()
 })
 
-async function freshPhone() {
+async function freshPhone(steps = realStartSteps()) {
   const device = await openEmptyDevice({
+    policy: { steps },
     world: (server) => {
       server.put(ISSUE, 'root', issueValue('root', { stage: 'in_progress' }))
       const userId = asUserId('u-ada')
@@ -38,6 +43,20 @@ async function freshPhone() {
       )
       for (const id of ['done-a', 'done-b', 'done-c'])
         server.put(ISSUE, id, closedValue(id, { parentId: 'phase', updatedAt: OLD }))
+      server.put(
+        ISSUE,
+        'cancelled',
+        closedValue('cancelled', { parentId: 'phase', closedReason: 'cancelled', updatedAt: OLD }),
+      )
+      // The work moved to an open spin-off. Its origin is no longer a unit.
+      server.put(ISSUE, 'vacated', closedValue('vacated', { parentId: 'phase', updatedAt: OLD }))
+      server.put(ISSUE, 'follow-up', issueValue('follow-up', { deps: [] }))
+      server.put('issueDep', 'moved', {
+        id: 'moved',
+        type: 'discovered-from',
+        fromId: 'follow-up',
+        toId: 'vacated',
+      })
       server.put(ISSUE, 'proposal', issueValue('proposal', { parentId: 'root', stage: 'proposed' }))
       server.put(
         ISSUE,
@@ -74,14 +93,12 @@ it('loads complete Work row progress on a fresh phone before the flight deck is 
   })
   device.onDispose(stop)
 
-  // Never present the resident subset as a complete count while history loads.
-  expect(progress).toBe(LOADING)
-  await device.untilIdle()
+  // The policy already brought the closed branches as stubs.
   expect(progress).toEqual({ total: 4, done: 3, working: 0, waiting: 0, todo: 1 })
   expect(row.voice.sub).toBe('· 3/4')
-  expect(
-    device.requested().filter((instance) => instance.collection === 'issueProjection.tree'),
-  ).toEqual([{ collection: 'issueProjection.tree', args: { root: 'root' }, part: 'main' }])
+  await device.untilIdle()
+  expect(device.requestedKeys()).toEqual([])
+  expect(device.pool.tables.issue.has('done-a')).toBe(false)
 
   const beforeDeck = progress
   const deck = device.observe(
@@ -107,7 +124,13 @@ it('loads complete Work row progress on a fresh phone before the flight deck is 
   expect(row.voice.sub).toBe('4/4')
 })
 
-it('keeps fresh-phone Work progress pending while its complete tree is unavailable offline', async () => {
+it('keeps the row ready but its progress pending before the stub download', async () => {
+  const { row } = await freshPhone(realStartSteps().filter(({ step }) => step !== 'stubs'))
+  expect(row.ready).toBe('ready')
+  expect(row.progress).toBe(LOADING)
+})
+
+it('counts completed branches from the same stubs offline and online', async () => {
   const { device, row } = await freshPhone()
   device.offline()
   const opened = device.observe(
@@ -117,10 +140,11 @@ it('keeps fresh-phone Work progress pending while its complete tree is unavailab
     },
   )
   await device.untilIdle()
-  expect(opened.model.progress).toBe(LOADING)
+  expect(opened.model.progress).toMatchObject({ total: 4, done: 3 })
   device.online()
   await device.untilIdle()
   expect(opened.model.progress).toMatchObject({ total: 4, done: 3 })
+  expect(device.requestedKeys()).toEqual([])
 })
 
 it('answers leaf Work progress without fetching a tree', async () => {

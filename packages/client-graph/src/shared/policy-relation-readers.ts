@@ -190,6 +190,8 @@ export const POLICY_RELATION_READERS: readonly PolicyRelationReader[] = [
     ['WorklistIssue.unitOwnDone', "private get unitOwnDone(): UnitOwn['done'] {"],
     ['WorklistIssue@*.unitOwnDone', "private get unitOwnDone(): UnitOwn['done'] {"],
     ['WorklistIssue@*.unitOwnSolo', "private get unitOwnSolo(): UnitOwn['solo'] {"],
+    ['WorklistIssue.historicalUnits', 'private get historicalUnits(): UnitCounts | undefined {'],
+    ['WorklistIssue@*.historicalUnits', 'private get historicalUnits(): UnitCounts | undefined {'],
   ].flatMap(([name, declaration]) =>
     reader(name!, ['issue.spinOffs'], EDGES, 'worklist/issue.ts', declaration!),
   ),
