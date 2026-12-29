@@ -592,7 +592,8 @@ describe('a finished turn (POD-9404)', () => {
     ])
     expect(since.tasks[0].updatedAt < ENDED).toBe(true)
     expect((await h.ok('list_tasks', { updatedSince: '2099-01-01T11:00:00Z' })).tasks).toEqual([])
-    const inTurn = async (...turns: string[]) => titles(await h.ok('list_tasks', { turns }))
+    const inTurn = async (...turns: string[]) =>
+      (await h.ok('list_tasks', { turns })).tasks.map((t: { title: string }) => t.title)
     expect(await inTurn('finished', 'failed')).toEqual(['finishes'])
     expect(await inTurn('asked-you')).toEqual([])
     await h.o.call.issues.close({ id: other.id, reason: 'done' })
