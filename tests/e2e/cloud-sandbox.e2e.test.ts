@@ -120,6 +120,7 @@ async function submit(text) {
   record({ t: 'submit', prompt })
   await hook('UserPromptSubmit', prompt)
   append('event_msg', { type: 'user_message', message: prompt })
+  append('response_item', { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'ok' }] })
   append('event_msg', { type: 'task_complete', last_agent_message: 'ok' })
   await hook('Stop')
 }
@@ -904,6 +905,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
         return row
       }
       const boots = (dir: string) => records(id, dir).filter((r) => r.t === 'boot')
+      const expectedChat: string[] = []
       const turn = async (dir: string, marker: string) => {
         const stops = () => records(id, dir).filter((r) => r.event === 'Stop').length
         const before = stops()
@@ -914,6 +916,22 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
           agentKind + ' saved its turn',
           () => seen,
         )
+        expectedChat.push(marker, 'ok')
+        const chat = async () =>
+          (await store.chatItems.newest(id, 50)).items
+            .filter(({ item }) => item.role === 'user' || item.role === 'assistant')
+            .map(({ item }) => item.text)
+        await waitFor(
+          async () => {
+            const lines = await chat()
+            seen = JSON.stringify({ lines, expectedChat })
+            return lines.length >= expectedChat.length
+          },
+          20_000,
+          agentKind + ' stored the whole conversation',
+          () => seen,
+        )
+        expect(await chat()).toEqual(expectedChat)
       }
       const changes = (cwd: string, marker: string) => {
         writeFileSync(join(cwd, marker), 'committed here\n')
@@ -1027,6 +1045,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       const nextTip = changes(away.cwd, 'sandbox-marker')
       await handoffThroughEffect(services, principal, { sessionId: id, machineId: laptop })
       const back = await landed(home, laptop, 2, nextTip, 'sandbox-marker')
+      await turn(home, 'back-marker')
       expect(back.cwd).toBe(path)
       expect(readFileSync(back.transcript, 'utf8')).toContain('laptop-marker')
       expect(await sandboxUse(store, target)).toEqual({ empty: true, tasks: [], sessions: [] })
