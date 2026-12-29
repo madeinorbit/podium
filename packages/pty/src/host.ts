@@ -1134,6 +1134,7 @@ export interface HostDurableAttachment extends DurableAttachment {
   readonly attachedAtTail: boolean
   /** The current observed OSC title on subscription, then each change. */
   onTitle(cb: (title: string) => void): () => void
+  /** See {@link DurableAttachment.onStatus} for how to reconcile a new attachment. */
   onStatus(cb: (record: StatusRecord) => void): () => void
   onPicture(cb: (picture: AgentPicture) => void): () => void
   keepsScreen(): boolean
@@ -1191,7 +1192,7 @@ export function attachHostAgent(opts: HostAttachOptions): HostDurableAttachment 
     for (const cb of [...pictureCbs]) cb(picture)
   })
   conn.onExit((code, signal) => {
-    status.promptOrExit()
+    status.exit()
     exitCb?.({ exitCode: code, ...(signal ? { signal } : {}) })
   })
   conn.onClose((err) => {

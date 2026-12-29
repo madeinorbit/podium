@@ -179,10 +179,32 @@ export function createStatusObserver() {
     return record
   }
 
-  function promptOrExit(): void {
+  function emit(record: StatusRecord): void {
+    for (const cb of [...listeners]) cb(record)
+  }
+
+  function announceClears(ids: string[]): void {
+    // Every descendant has a longer path. A parent clear may remove its
+    // whole subtree in the consumer, so report the descendants first.
+    for (const id of ids.sort((a, b) => b.length - a.length)) emit({ id, state: 'clear' })
+  }
+
+  function remove(matches: (record: StatusRecord) => boolean, notify: boolean): void {
+    const removed: string[] = []
     for (const [id, record] of records) {
-      if (record.state === 'working' || record.state === 'blocked') records.delete(id)
+      if (!matches(record)) continue
+      records.delete(id)
+      if (notify) removed.push(id)
     }
+    if (notify) announceClears(removed)
+  }
+
+  function transient(record: StatusRecord): boolean {
+    return record.state === 'working' || record.state === 'blocked'
+  }
+
+  function current(): StatusRecord[] {
+    return [...records.values()].sort((a, b) => a.id.length - b.id.length)
   }
 
   function feed(bytes: Buffer, picture: boolean): void {
@@ -195,37 +217,47 @@ export function createStatusObserver() {
       records = new Map()
     }
     scan(bytes.toString('latin1'), (event) => {
-      if (event === 'reset') return records.clear()
-      if (event === 'prompt') return promptOrExit()
+      if (event === 'reset') return remove(() => true, !picture)
+      if (event === 'prompt') return remove(transient, !picture)
       const { id } = event
-      const before = previous.get(id)
       if (event.state === 'clear') {
-        for (const key of records.keys()) {
-          if (!id || key === id || key.startsWith(`${id}/`)) records.delete(key)
-        }
-      } else {
-        records.delete(id)
-        if (records.size === MAX_RECORDS) records.delete(records.keys().next().value as string)
-        records.set(id, event)
-        if (same(before, event)) return
+        records.delete(id) // The explicit report covers this id.
+        remove((r) => !id || r.id.startsWith(`${id}/`), !picture)
+        if (!picture) emit(event)
+        return
       }
-      const record = inherited(event)
-      for (const cb of [...listeners]) cb(record)
+      const before = records.get(id)
+      records.delete(id)
+      if (records.size === MAX_RECORDS) {
+        const oldest = records.keys().next().value as string
+        records.delete(oldest)
+        if (!picture) emit({ id: oldest, state: 'clear' })
+      }
+      records.set(id, event)
+      if (!picture && !same(before, event)) emit(inherited(event))
     })
+    if (!picture) return
+
+    // Only the final set counts. In particular the picture's leading RIS
+    // must not announce a clear for records the same picture restores.
+    announceClears([...previous.keys()].filter((id) => !records.has(id)))
+    for (const record of current()) {
+      if (!same(previous.get(record.id), record)) emit(inherited(record))
+    }
   }
 
   return {
     feed,
-    promptOrExit,
+    exit() {
+      remove(transient, false)
+    },
     gap() {
       // Bytes on opposite sides of a ring gap cannot form one report.
       scan = parser()
     },
     subscribe(cb: (record: StatusRecord) => void) {
       listeners.add(cb)
-      for (const record of [...records.values()].sort((a, b) => a.id.length - b.id.length)) {
-        cb(inherited(record))
-      }
+      for (const record of current()) cb(inherited(record))
       return () => listeners.delete(cb)
     },
     dispose() {

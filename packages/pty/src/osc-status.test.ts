@@ -168,6 +168,10 @@ describe('host status observer', () => {
     data(osc('state=done:id=a') + osc('state=working:id=aa'))
     expect(snapshot().find((r) => r.id === 'a/b')?.app).toBe('one')
     data(osc('state=clear:id=a'))
+    expect(seen.slice(-2)).toEqual([
+      { id: 'a/b', state: 'clear' },
+      { id: 'a', state: 'clear' },
+    ])
     expect(snapshot().map((r) => r.id)).toEqual(['', 'aa'])
     off()
     data(osc('state=clear'))
@@ -175,29 +179,77 @@ describe('host status observer', () => {
     expect(snapshot()).toEqual([])
   })
 
-  it('drops transient records at a prompt or exit and all records at RIS', () => {
-    const { data, snapshot, observer } = observe()
+  it('announces working and blocked removals at a prompt, children first, but stays silent at exit', () => {
+    const { data, seen, snapshot, observer } = observe()
     data(osc('state=idle') + osc('state=done:id=d') + osc('state=error:id=e'))
     const saved = snapshot()
     for (const exit of [false, true]) {
-      data(osc('state=working:id=w') + osc('state=blocked:id=b'))
+      data(osc('state=working:id=w') + osc('state=blocked:id=w/b'))
       expect(snapshot()).toHaveLength(5)
-      if (exit) observer.promptOrExit()
-      else data('\x1b]133;A;cl=line\x07')
+      seen.length = 0
+      if (exit) observer.exit()
+      else data('\x1b]133;A;cl=line\x07\x1b]133;A\x07')
+      expect(seen).toEqual(
+        exit
+          ? []
+          : [
+              { id: 'w/b', state: 'clear' },
+              { id: 'w', state: 'clear' },
+            ],
+      )
       expect(snapshot()).toEqual(saved)
     }
-    data('\x1bc')
+  })
+
+  it('reports every record removed by RIS exactly once, children before parents', () => {
+    const { data, seen, snapshot } = observe()
+    data(osc('state=done') + osc('state=error:id=a') + osc('state=idle:id=a/b'))
+    seen.length = 0
+    data('\x1bc\x1bc')
+    expect(seen).toEqual([
+      { id: 'a/b', state: 'clear' },
+      { id: 'a', state: 'clear' },
+      { id: '', state: 'clear' },
+    ])
     expect(snapshot()).toEqual([])
   })
 
+  it('clears only missing records after a complete picture and stays silent on equal pictures', () => {
+    const { observer, data, seen } = observe()
+    const picture = (body: string) => observer.feed(Buffer.from(`\x1bc${body}`), true)
+    const root = osc('state=working')
+    const branch = osc('state=working:id=a') + osc('state=blocked:id=a/b')
+    const child = osc('state=blocked:id=other')
+    data(root + branch + child)
+    seen.length = 0
+    picture(root + branch + child)
+    expect(seen).toEqual([])
+    // The picture can start by resetting or replacing a still-present record.
+    picture(osc('state=done') + root + branch)
+    expect(seen).toEqual([{ id: 'other', state: 'clear' }])
+    seen.length = 0
+    picture(root + branch)
+    expect(seen).toEqual([])
+    picture(osc('state=idle'))
+    expect(seen).toEqual([
+      { id: 'a/b', state: 'clear' },
+      { id: 'a', state: 'clear' },
+      { id: '', state: 'idle' },
+    ])
+  })
+
   it('keeps 256 records, evicting the least recently updated', () => {
-    const { data, snapshot } = observe()
+    const { data, seen, snapshot } = observe()
     for (let i = 0; i < 256; i++) data(osc(`state=idle:id=${i}`))
     data(osc('state=idle:id=0') + osc('state=done:id=new'))
     const ids = snapshot().map((r) => r.id)
     expect(ids).toHaveLength(256)
     expect(ids).toContain('0')
     expect(ids).not.toContain('1')
+    expect(seen.slice(-2)).toEqual([
+      { id: '1', state: 'clear' },
+      { id: 'new', state: 'done' },
+    ])
   })
 
   it('deduplicates pictures and continues their unfinished sequence in DATA', () => {

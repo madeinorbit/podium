@@ -54,7 +54,10 @@ export interface DurableAttachment {
   /** Live terminal title (OSC 0/1/2) the agent set, emitted on each change. */
   onTitle(cb: (title: string) => void): () => void
   /** Current OSC 7501 records (root first), then changes from DATA and pictures.
-   * Repeated pictures do not produce duplicate events. Only on host attachments. */
+   * Known records that disappear produce a clear, children first, except at exit.
+   * Repeated pictures produce no events. A fresh attachment cannot clear ids it
+   * never saw. Consumers that outlive an attachment must drop previous ids absent
+   * from the new attachment's initial records. Only on host attachments. */
   onStatus?(cb: (record: StatusRecord) => void): () => void
   onExit(cb: (code: number) => void): () => void
   /** Legacy base64 adapter for input bytes; new callers should use writeBytes. */
