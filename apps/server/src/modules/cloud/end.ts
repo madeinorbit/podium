@@ -49,6 +49,8 @@ export interface SandboxUse {
 /** Whether a session keeps its sandbox: it runs, starts or waits, or it is parked on open work. */
 function keeps(session: SessionRow, closed: ReadonlySet<string>): boolean {
   if (session.deletedAt || session.archived) return false
+  // A start that failed may still name what it waited for: nobody waits any more (POD-9323).
+  if (session.status === 'exited') return false
   if (session.startWaitsOn || session.status === 'live' || session.status === 'starting')
     return true
   if (session.status !== 'hibernated') return false

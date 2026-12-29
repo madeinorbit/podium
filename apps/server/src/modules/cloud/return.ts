@@ -184,6 +184,8 @@ export async function sandboxGone(
   const running = rows.filter((row) => row.status === 'live')
   const waiting: SessionRow[] = []
   for (const row of rows) {
+    // Its start failed: its first message waits for a person's Retry, not for this sandbox.
+    if (row.status === 'exited' && row.spawnFailure) continue
     if (isReturnWait(row.startWaitsOn)) waiting.push(row)
     else if (!row.archived && (await waitingInput(store, row))) waiting.push(row)
   }

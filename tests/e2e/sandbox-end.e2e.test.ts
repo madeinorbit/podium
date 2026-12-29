@@ -549,6 +549,17 @@ async function world() {
       await store.sessions.updateColumns(scope, sessionId, { machineId: laptop }, {})
       await store.issues.applyWorktreeEnd(issueId, { machineId: { wrote: from, to: laptop } }, AT)
     })
+  /** Its start failed: the row still names what it waited for, and its first message is open. */
+  const failStart = async (sessionId: SessionId) =>
+    await sessions(
+      async (scope) =>
+        await store.sessions.updateColumns(
+          scope,
+          sessionId,
+          { status: 'exited', startWaitsOn: 'login-copy:gone', spawnFailure: 'No room.' },
+          {},
+        ),
+    )
   const drop = async (sessionId: SessionId) =>
     await sessions(
       async (scope) => await store.sessions.updateColumns(scope, sessionId, { deletedAt: AT }, {}),
@@ -622,6 +633,7 @@ async function world() {
       park,
       moved,
       drop,
+      failStart,
       ranAs,
       close,
       say,
@@ -929,6 +941,24 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(saved)
   expect(readFileSync(join(w.daemonOf(machineId).stateDir, talk), 'utf8')).toContain('hello')
   expect(await continuedChat(w.store, sessionId)).toBeNull()
+}, 60_000)
+
+it('neither stays nor comes back for an agent whose start failed', async () => {
+  const w = await world()
+  const { sessionId, machineId } = await w.task()
+  await w.failStart(sessionId)
+  await w.say(sessionId, 'never read')
+  await w.failStart(sessionId)
+  await w.store.transact(async () => {
+    await observeCloudMachine(w.store, await w.box(machineId), {
+      powerObserved: 'deleted',
+      observedAt: AT,
+      failureCode: null,
+      failureReason: null,
+    })
+  })
+  await w.settle()
+  expect(await w.box(machineId)).toMatchObject({ powerObserved: 'deleted', powerDesired: 'deleted' })
 }, 60_000)
 
 it('says why it cannot come back, and tries again with the next message', async () => {
