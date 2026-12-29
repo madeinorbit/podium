@@ -512,6 +512,24 @@
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
     },
     {
+      "file": "apps/mobile/src/screens/ConsoleScreen.tsx",
+      "holder": "ConsoleScreen/ConsoleScreen/sandbox",
+      "rule": "reader-summary",
+      "tokens": "b373d2663d2c586ab4bf83af3641f35886f603b9f39cfbcdb878446e07793ab1",
+      "gate": [],
+      "origin": [
+        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+      ],
+      "fingerprint": "6c7fb8375fbaf7255c669d25e07abfe3582b8653e86dcf3fcca0c03faacc22a5",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9375",
+      "trigger": "The open screen's session gets, ends or dismisses a move to another machine.",
+      "bound": "The effect records of the one session on the screen, kept for seven days. No task, session or machine tables.",
+      "reason": "useSandboxMenu shows why the session's latest move failed. SessionModel.handoffFailure is a lazy field over that session's own effects and compares by value, so other records do not redraw the screen.",
+      "guard": "SessionScreen.menu.test.tsx shows and dismisses the notice; effect-model.test.ts checks the latest record and its value."
+    },
+    {
       "file": "apps/mobile/src/screens/SessionScreen.tsx",
       "holder": "SessionScreen",
       "rule": "reader-summary",
@@ -528,6 +546,24 @@
       "bound": "No proven named-demand or cardinality cap for this collection path.",
       "reason": "reader-summary carries catalogue or unconstrained collection taint; a caller bound or an addressed replacement is still required.",
       "guard": "Exact fingerprint and multiplicity only. This ratchet entry is not a fix and does not establish bounded work."
+    },
+    {
+      "file": "apps/mobile/src/screens/SessionScreen.tsx",
+      "holder": "SessionChrome/SessionChrome",
+      "rule": "reader-summary",
+      "tokens": "5de9c1fe373777ffacb1775ec7b644fb505012cee5975623b70b684f93a21306",
+      "gate": [],
+      "origin": [
+        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+      ],
+      "fingerprint": "acef3b3350c3b3ff9706a3ed88f1414d3b28e6f7607c7f3ac507983ce5bb4654",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9375",
+      "trigger": "The open screen's session gets, ends or dismisses a move to another machine.",
+      "bound": "The effect records of the one session on the screen, kept for seven days. No task, session or machine tables.",
+      "reason": "useSandboxMenu shows why the session's latest move failed. SessionModel.handoffFailure is a lazy field over that session's own effects and compares by value, so other records do not redraw the screen.",
+      "guard": "SessionScreen.menu.test.tsx shows and dismisses the notice; effect-model.test.ts checks the latest record and its value."
     },
     {
       "file": "apps/mobile/src/screens/settings-machine-readers.ts",
@@ -36185,6 +36221,24 @@
       "guard": "Exact fingerprint and multiplicity only. This move is not a scan repair; the whole-data scan sweep remains responsible for proving or replacing this path."
     },
     {
+      "file": "apps/mobile/src/screens/IssueScreen.tsx",
+      "holder": "IssueContent/IssueContent/sandbox",
+      "rule": "reader-summary",
+      "tokens": "b3917f41fcb65913ce9f120fa3c2fa89b83494d63bbe7115bcbd02e0c9fbbecf",
+      "gate": [],
+      "origin": [
+        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+      ],
+      "fingerprint": "695be7f3567be4f3b0701a4f47e5ded12b9e519499fc994351b214c4a6ab2508",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9375",
+      "trigger": "The open screen's session gets, ends or dismisses a move to another machine.",
+      "bound": "The effect records of the one session on the screen, kept for seven days. No task, session or machine tables.",
+      "reason": "useSandboxMenu shows why the session's latest move failed. SessionModel.handoffFailure is a lazy field over that session's own effects and compares by value, so other records do not redraw the screen.",
+      "guard": "SessionScreen.menu.test.tsx shows and dismisses the notice; effect-model.test.ts checks the latest record and its value."
+    },
+    {
       "file": "apps/web/src/app/CommandPalette.tsx",
       "holder": "CommandPalette",
       "rule": "reader-summary",
@@ -43504,6 +43558,24 @@
       "bound": "One written mission menu, about a dozen actions, and at most one sandbox action.",
       "reason": "The sandbox action precedes the existing menu entries for the selected agent.",
       "guard": "MissionScreen.navigation.test.tsx checks menu routing and SessionScreen.menu.test.tsx checks Wake on the selected agent."
+    },
+    {
+      "file": "apps/mobile/src/screens/MissionScreen.tsx",
+      "holder": "MissionScreen/MissionScreen",
+      "rule": "reader-summary",
+      "tokens": "71c3ec91b803626e82c2c5b8cc41d76921defe811f13fc08c5540c2d6903e112",
+      "gate": [],
+      "origin": [
+        "3dc1aeaf7be1e231ecd04c0d045226f0cbd5dc296378686acd6291f894fdd5e7"
+      ],
+      "fingerprint": "8ded135655b4f1273da3cf185bd6e43ff67f4f95df35dddaa5037148b7872d31",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9375",
+      "trigger": "The open screen's session gets, ends or dismisses a move to another machine.",
+      "bound": "The effect records of the one session on the screen, kept for seven days. No task, session or machine tables.",
+      "reason": "useSandboxMenu shows why the session's latest move failed. SessionModel.handoffFailure is a lazy field over that session's own effects and compares by value, so other records do not redraw the screen.",
+      "guard": "SessionScreen.menu.test.tsx shows and dismisses the notice; effect-model.test.ts checks the latest record and its value."
     },
     {
       "file": "apps/web/src/features/settings/sections/cloud.tsx",
