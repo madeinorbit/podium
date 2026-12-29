@@ -46,6 +46,7 @@ export {
   ESC,
   type HookAcceptPort,
   type HookAcceptWatch,
+  INPUT_BOX_WAIT_MS,
   LATE_PROOF_WAIT_MS,
   QUEUE_DRAIN_DEADLINE_MS,
   QUEUE_MESSAGE_SPACING_MS,
