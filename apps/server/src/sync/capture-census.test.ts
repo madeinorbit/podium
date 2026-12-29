@@ -180,6 +180,15 @@ const COMMITTED_BY_CALLER: ReadonlyMap<string, string> = new Map(
   (
     [
       [
+        'Writes a `workspace_meta` key no record is built from (POD-9342, POD-9347, POD-9335): no trigger captures it.',
+        [
+          'store/settings.ts:saveProjectReceipt',
+          'store/settings.ts:forgetProjects',
+          'store/settings.ts:saveSandboxSetup',
+          'store/settings.ts:advanceCloudSleepRevision',
+        ],
+      ],
+      [
         'Its service calls it inside its own change-log commit; checked caller by caller (POD-9189).',
         [
           'store/agent-profiles.ts:insert',

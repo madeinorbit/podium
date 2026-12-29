@@ -84,6 +84,11 @@ const REQUEST_LIKE_FRAMES: Record<string, string> = {
   machineCommandFileWrite: 'a running machine command writes its file (POD-8071); the daemon asks',
   machineCommandFileWritten: 'the answer to machineCommandFileWrite',
   // The history backfill (POD-9060): the daemon asks; the server answers from rows.
+  // A sandbox's git (POD-9341): its daemon asks; the server answers from the member's own sources.
+  gitCredentialRequest: 'a sandbox daemon asks for a git login for one address',
+  gitCredential: 'the answer to gitCredentialRequest',
+  gitIdentityRequest: 'a sandbox daemon asks for the name its commits carry',
+  gitIdentity: 'the answer to gitIdentityRequest',
   machineUploadTokenRequest: 'the daemon asks for an upload token (POD-9060)',
   machineUploadToken: 'the answer to machineUploadTokenRequest',
   chatHistoryListRequest: 'the daemon asks which sessions need their history (POD-9060)',

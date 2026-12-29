@@ -750,6 +750,8 @@ export function harnessInstanceHomeEnv(
 export function harnessHomeVariable(kind: AgentKind | string): string | undefined {
   const manifest = manifestFor(kind)
   if (manifest?.environment.managedHomeVariable) return manifest.environment.managedHomeVariable
+  // Several folder variables together are its home; the one of its login file alone is not.
+  if (manifest?.environment.homeFolders) return undefined
   const credentials = manifest ? declaredValue(manifest.credentials) : undefined
   return credentials?.files.find((file) => file.homeEnvVar)?.homeEnvVar
 }

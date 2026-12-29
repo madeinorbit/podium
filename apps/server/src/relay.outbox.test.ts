@@ -564,7 +564,7 @@ describe('queueText (durable outbox sends)', () => {
     }
   })
 
-  it('refuses a parked agent with no resume ref and queues NOTHING', async () => {
+  it('takes a message for an agent that ended before any conversation: it starts fresh (POD-9362)', async () => {
     const reg = await SessionRegistry.create(undefined, undefined, { instanceId: 'default' })
     const daemon: ControlMessage[] = []
     await attachHostDaemon(reg, (m) => daemon.push(m))
@@ -587,16 +587,10 @@ describe('queueText (durable outbox sends)', () => {
         sessionId,
         text: 'into-the-void',
       }),
-    ).toEqual({
-      ok: false,
-      reason: 'no resume ref',
-    })
-    // No durable row, no count on the meta, no wake attempt.
-    expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toEqual([])
-    expect(
-      (await reg.live.sessions.listSessions(undefined, 'rpc'))[0]?.queuedMessageCount,
-    ).toBeUndefined()
-    expect(daemon.filter((m) => m.type === 'spawn')).toEqual([])
+    ).toEqual({ ok: true, queued: true })
+    // Nothing can be lost: there is no conversation to resume. A lost reference is still refused
+    // (inbox.test.ts).
+    expect(await reg.sessionStore.sync.listQueuedMessages(sessionId)).toHaveLength(1)
   })
 
   it('survives a server restart: count re-seeds from the table and the row is handed to the woken process', async () => {
