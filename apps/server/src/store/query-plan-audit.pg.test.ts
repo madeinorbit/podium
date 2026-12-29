@@ -215,6 +215,10 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/machine-moves.ts:incoming',
+    "Whether a move towards this machine is still open: reads the workspace's open moves through machine_moves_open_session, which holds no ended move, and stops at the first. A handful at most: one per session being moved right now; on so few rows Postgres scans the table.",
+  ],
+  [
     'apps/server/src/store/workspace-package.ts:pageRows',
     "The workspace package exporter/importer's bounded keyset page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace in its primary-key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
   ],
@@ -865,6 +869,19 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
       values: [`'session:s1'`, WS_LITERAL, `'machine-1'`, `'waiting'`],
       reason:
         "The two backlogs a creation is checked against (POD-7907): one machine's waiting commands and those in one partition, counted in one statement. On the seed no row is 'waiting' and the generic plan takes idx_machine_commands_state_ended, whose (workspace, state) key reads the waiting commands of every machine. For the 'waiting' state itself, where ended commands are the history, Postgres reads the (workspace, machine, state) range of idx_machine_commands_machine_state, as SQLite is told to: at most the machine's cap of rows.",
+    },
+  ],
+  [
+    'apps/server/src/store/machine-commands.ts:anyOpen [undefined]',
+    {
+      // Ended commands are the history; the open ones, a few of each machine.
+      reshape: [
+        `UPDATE machine_commands SET state = 'succeeded', ended_at = created_at WHERE right(id, 2) <> '00'`,
+        `UPDATE machine_commands SET state = 'waiting', ended_at = NULL WHERE right(id, 2) = '00'`,
+      ],
+      analyze: ['machine_commands'],
+      reason:
+        "Whether a sandbox still has a command to carry out, asked before it sleeps. On the seed any row may be open, so Postgres expects the first one soon in the machine's commands by number. Where ended commands are the history it reads the open states' range of idx_machine_commands_machine_state, as SQLite is told to (measured on the hosted database: 14 pages, 0.3 ms).",
     },
   ],
   ...(
