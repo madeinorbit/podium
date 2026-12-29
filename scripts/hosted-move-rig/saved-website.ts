@@ -38,7 +38,9 @@ const OUT = need('OUT')
 const APP = 'https://localhost:7443'
 const API = 'https://localhost:7444'
 const ENGINES = (process.env.ENGINES ?? 'webkit,chromium').split(',')
-const ONLY = (process.env.ONLY ?? 'phone,accounts,desktop,web-accounts,web-starts,signed-out').split(',')
+const ONLY = (
+  process.env.ONLY ?? 'phone,accounts,desktop,web-accounts,web-starts,signed-out'
+).split(',')
 const RUN = Date.now().toString(36)
 mkdirSync(OUT, { recursive: true })
 const { defaultBrowserType: _, ...iPhone } = devices['iPhone 13']
@@ -569,19 +571,22 @@ async function phone(): Promise<void> {
   await serve('newer')
   await each((engine) =>
     check(
-      `${engine} a new release: a reload keeps the saved build and offers the new one`,
+      `${engine} a new release: opening the site brings it, with nothing to offer`,
       async () => {
         const page = await one.get(engine)!.newPage()
         const loads = documents(page)
         await page.goto(APP + at(team.id))
         await shows(page, team.title)
-        await page.getByTestId('served-build-refresh').waitFor({ timeout: 20_000 })
         const build = await buildOf(page)
+        expect(build === versionOf('newer'), `build ${build}`)
+        // Its worker saves the new site and takes over, under the page that runs it.
+        await saved(page, 'newer')
         await sleep(3_000)
         const seen = [...loads]
+        const offered = await page.getByTestId('served-build-refresh').isVisible()
         await page.close()
-        expect(seen.length <= 2, `loads ${seen}`)
-        return { build, served: versionOf('newer'), loads: seen }
+        expect(seen.length <= 2 && !offered, `loads ${seen}, offered ${offered}`)
+        return { build, loads: seen }
       },
     ),
   )
@@ -773,25 +778,56 @@ async function desktopSite(): Promise<void> {
     loads.length = 0
     accountPages.set(engine, { page, loads })
   })
+  // A browser of its own, with a page that stays open over the release.
+  const openPages = new Map<string, Page>()
+  for (const engine of ENGINES) {
+    const context = await open(engine, 'desktop', alice, await signIn(alice.email))
+    all.push(context)
+    openPages.set(engine, await context.newPage())
+  }
+  await each(async (engine) => {
+    const page = openPages.get(engine)!
+    await page.goto(APP + web(team.slug))
+    await shows(page, team.title, 30_000)
+    await saved(page)
+  })
+  // Coming back to the window sooner than this after a page load asks nothing.
+  await sleep(10_000)
   await serve('newer')
   await each((engine) =>
-    check(`${engine} desktop: a new release arrives without a loop`, async () => {
+    check(`${engine} desktop: an open page says so, and its Reload brings it there`, async () => {
+      const page = openPages.get(engine)!
+      const loads = documents(page)
+      await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+      const notice = page.getByTestId('wire-skew-banner')
+      await notice.waitFor({ timeout: 10_000 })
+      const said = await notice.innerText()
+      await shot(page, `${engine}-desktop-notice`)
+      await notice.getByRole('button', { name: 'Reload' }).click()
+      await until(
+        'the newer build',
+        20_000,
+        async () => (await buildOf(page)) === versionOf('newer'),
+      )
+      await shows(page, team.title, 30_000)
+      await sleep(3_000)
+      expect(page.url() === APP + web(team.slug), `ended at ${page.url()}`)
+      expect(!(await notice.isVisible()), 'the notice is still there')
+      expect(loads.length <= 2, `loads ${loads}`)
+      return { said, loads }
+    }),
+  )
+  await each((engine) =>
+    check(`${engine} desktop: opening a page after a release brings it at once`, async () => {
       const page = contexts.get(engine)!.pages()[0]!
       const loads = documents(page)
-      await page.goto(`${APP}/w/${team.slug}/issues`)
-      await until('the newer build', 45_000, async () => {
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
-        return (await buildOf(page)) === versionOf('newer')
-      }).catch(async () => {
-        await page.reload()
-        await until(
-          'the newer build after a reload',
-          20_000,
-          async () => (await buildOf(page)) === versionOf('newer'),
-        )
-      })
+      await page.goto(APP + web(team.slug))
+      const build = await buildOf(page)
+      expect(build === versionOf('newer'), `build ${build}`)
+      await shows(page, team.title, 30_000)
       await sleep(8_000)
-      expect(loads.length <= 4, `loads ${loads}`)
+      expect(!(await page.getByTestId('wire-skew-banner').isVisible()), 'a needless notice')
+      expect(loads.length <= 2, `loads ${loads}`)
       return { loads }
     }),
   )
@@ -1137,7 +1173,9 @@ async function webStarts(): Promise<void> {
       else {
         const state = await page
           .evaluate(async () => {
-            const script = document.querySelector<HTMLScriptElement>('script[type=module][src]')?.src
+            const script = document.querySelector<HTMLScriptElement>(
+              'script[type=module][src]',
+            )?.src
             const again = await Promise.race([
               fetch(script ?? '').then((answer) => `${answer.status}`, String),
               new Promise((done) => setTimeout(() => done('no answer in 3 s'), 3_000)),
@@ -1148,7 +1186,9 @@ async function webStarts(): Promise<void> {
               script,
               again,
               controller: navigator.serviceWorker.controller?.state,
-              workers: rows.map((row) => [row.installing, row.waiting, row.active].map((w) => w?.state)),
+              workers: rows.map((row) =>
+                [row.installing, row.waiting, row.active].map((w) => w?.state),
+              ),
               loaded: performance.getEntriesByType('resource').length,
             }
           })
