@@ -170,6 +170,36 @@ describe('the Claude SDK conversation is the session file', () => {
     w.runtime.dispose()
   })
 
+  it('keeps the answer of a long turn when the turn closes as it arrives (POD-9401)', async () => {
+    const w = world()
+    const handle = await w.runtime.createWithId(SESSION, spec())
+    const events: RuntimeEvent[] = []
+    void collect(handle, events)
+    await handle.send({ id: 't1', text: 'go' }, { origin: 'human', delivery: 'when-ready' })
+    await vi.waitFor(() => expect(w.feeds.size).toBe(1))
+    // More items than the driver's event log keeps: from here every event trims it.
+    for (let i = 0; i < 600; i++) {
+      w.append(record(`step-${i}`, 'assistant', i, { text: `step ${i}` }))
+      if (i % 50 === 0) await new Promise((resolve) => setTimeout(resolve, 0))
+    }
+    // Claude has reported the end of its turn before the tail reads the last two records.
+    w.turns[0]!.finish('rec-answer')
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    w.append(
+      record('rec-thought', 'thinking', 700, { thinking: { visibility: 'redacted' } }),
+      record('rec-answer', 'assistant', 710, { text: 'the answer', answer: true }),
+    )
+    await vi.waitFor(() =>
+      expect(events.some((e) => e.t === 'turn' && e.ev.ev === 'completed')).toBe(true),
+    )
+    expect(
+      completes(events)
+        .map((item) => item.id)
+        .slice(-3),
+    ).toEqual(['step-599', 'rec-thought', 'rec-answer'])
+    w.runtime.dispose()
+  })
+
   it('closes a turn whose record never reaches the file after the bound', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true })
     try {
