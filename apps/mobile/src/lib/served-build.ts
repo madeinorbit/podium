@@ -34,49 +34,9 @@ import { useCallback, useEffect, useState } from 'react'
 import { Platform } from 'react-native'
 import { appVersion } from './logging'
 import { refreshPhoneBuild } from './phone-service-worker'
+import { readServedBuild, type ServedBuild, servesNewerBuild } from './served-stamp'
 
-/** The stamp file the built dist carries, as far as this comparison cares. */
-export interface ServedBuild {
-  appVersion?: string
-}
-
-/** Where the served phone dist keeps its stamp, on the origin that served us. */
-export const SERVED_BUILD_STAMP_URL = '/mobile/podium-build.json'
-
-/**
- * The version an unstamped build honestly reports. It means "I do not know what
- * I am", which can never be the basis for telling someone their page is old.
- */
-const UNSTAMPED = 'dev'
-
-export function servesNewerBuild(pageVersion: string, served: ServedBuild | undefined): boolean {
-  if (!served?.appVersion) return false
-  if (!pageVersion || pageVersion === UNSTAMPED) return false
-  return served.appVersion !== pageVersion
-}
-
-/**
- * Read the served dist's stamp. `no-store` because the whole question is what
- * the server has RIGHT NOW; a cached answer would be the old build agreeing
- * with itself. Any failure is silence — an unreachable stamp is not evidence of
- * a new build, and a phone with no signal must not sprout a banner.
- */
-export async function readServedBuild(
-  fetchImpl: typeof fetch | undefined = typeof fetch === 'undefined' ? undefined : fetch,
-  url: string = SERVED_BUILD_STAMP_URL,
-): Promise<ServedBuild | undefined> {
-  if (!fetchImpl) return undefined
-  try {
-    const response = await fetchImpl(url, { cache: 'no-store' })
-    if (!response.ok) return undefined
-    const body: unknown = await response.json()
-    if (typeof body !== 'object' || body === null) return undefined
-    const version = (body as { appVersion?: unknown }).appVersion
-    return typeof version === 'string' ? { appVersion: version } : {}
-  } catch {
-    return undefined
-  }
-}
+export { readServedBuild, type ServedBuild, servesNewerBuild } from './served-stamp'
 
 /** Take the refresh: the worker handshake on the web (see the header). */
 export function refreshToServedBuild(): void {
@@ -90,16 +50,24 @@ export interface ServedBuildRefresh {
   refresh: () => void
 }
 
+/** How often an open page asks on Podium Cloud. */
+export const HOSTED_ASK_EVERY_MS = 5 * 60_000
+
 /**
  * WHEN THE PAGE ASKS (POD-5798): no timer. The server names its build in every
  * `welcome`, so a redeploy shows up as a new `serverBuild` on the reconnect
  * that follows it, and that is when the stamp is read. The phone also asks once
  * each time it comes back to the foreground, where a suspended page catches up.
+ *
+ * `askEveryMs` is for Podium Cloud (POD-9395): there another host serves the
+ * website, and it takes a release at its own moment, so the reconnect can come
+ * before the new files do. A page in view then asks again on a timer.
  */
 export function useServedBuildRefresh(
   serverBuild: string | undefined,
   read: () => Promise<ServedBuild | undefined> = readServedBuild,
   pageVersion: string = appVersion(),
+  askEveryMs?: number,
 ): ServedBuildRefresh {
   const [needsRefresh, setNeedsRefresh] = useState(false)
 
@@ -120,12 +88,14 @@ export function useServedBuildRefresh(
       if (document.visibilityState === 'visible') void check()
     }
     document.addEventListener('visibilitychange', onVisible)
+    const timer = askEveryMs === undefined ? undefined : window.setInterval(onVisible, askEveryMs)
     return () => {
       cancelled = true
+      window.clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
     // `serverBuild` is the trigger: each build the server names is asked about once.
-  }, [needsRefresh, pageVersion, read, serverBuild])
+  }, [askEveryMs, needsRefresh, pageVersion, read, serverBuild])
 
   const refresh = useCallback(() => refreshToServedBuild(), [])
   return { needsRefresh, refresh }

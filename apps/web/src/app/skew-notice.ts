@@ -55,6 +55,13 @@ export interface SkewNotice {
  */
 export { describeWireSkew } from '@podium/client-core/live-connection'
 
+/** Podium Cloud's own sentence for `assets-replaced`: the person runs no server there. */
+export const NEW_VERSION_NOTICE: SkewNotice = {
+  source: 'assets-replaced',
+  severe: false,
+  message: 'A new version of Podium is available. Reload to use it.',
+}
+
 let current: SkewNotice | null = null
 const listeners = new Set<(notice: SkewNotice | null) => void>()
 

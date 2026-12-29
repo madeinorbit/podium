@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig, type Plugin, type PreviewServer, type ViteDevServer } from 'vite'
 import { VitePWA } from 'vite-plugin-pwa'
+import { freshPageRoute } from '../../packages/client-core/src/service-worker/fresh-page-route'
 import {
   developmentSourceSha,
   developmentSourceVersion,
@@ -263,11 +264,22 @@ export default defineConfig(({ command, mode }) => {
           // higher ceiling SW generation throws and fails the whole build. Give
           // headroom so the shell still precaches (POD-292).
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
-          // SPA fallback for navigations — but never shadow the live API/WS routes,
-          // the Expo mobile SPA under /mobile, or the `/` and `/desktop` entry
-          // redirects. See NAVIGATION_FALLBACK_DENYLIST for why each is on the list.
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: NAVIGATION_FALLBACK_DENYLIST,
+          // A page load asks the network first and falls back to the saved shell
+          // (POD-9395) — but never shadows the live API/WS routes, the Expo mobile
+          // SPA under /mobile, or the `/desktop` entry redirect. See
+          // NAVIGATION_FALLBACK_DENYLIST for why each is on the list. The bare `/`
+          // is the installed app's start address, so it opens offline too; with a
+          // query it is the network entry (`reload-route.ts`) and stays on the list.
+          // Both of workbox's own page answers are off: they never ask the network.
+          navigateFallback: null,
+          directoryIndex: null,
+          runtimeCaching: [
+            freshPageRoute({
+              page: '/index.html',
+              allow: [/^\/$/],
+              deny: NAVIGATION_FALLBACK_DENYLIST,
+            }),
+          ],
         },
         // Keep the service worker out of `npm run dev` (it fights HMR); it only
         // ships in the built bundle served by `vite preview`.

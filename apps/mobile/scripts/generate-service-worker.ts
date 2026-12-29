@@ -15,9 +15,10 @@
  *
  * What differs is only the phone's place: the worker lives at `/mobile/sw.js`
  * and is registered with scope `/mobile`, so its precache URLs are relative to
- * `/mobile/` and every navigation under `/mobile` falls back to the precached
- * `/mobile/index.html`. That is what lets an offline reload open the app, which
- * then reads the replica the device holds.
+ * `/mobile/` and every navigation under `/mobile` asks the network for the page
+ * and falls back to the precached `/mobile/index.html` (`freshPageRoute`). That
+ * is what lets an offline reload open the app, which then reads the replica the
+ * device holds.
  *
  * The precache holds what the page loads: scripts, styles, the page, fonts and
  * images. Not JSON: `podium-build.json` must always come from the server, since
@@ -39,6 +40,7 @@ import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative, sep } from 'node:path'
 import { type GenerateSWOptions, generateSW } from 'workbox-build'
+import { freshPageRoute } from '../../../packages/client-core/src/service-worker/fresh-page-route'
 
 export const PHONE_BASE_PATH = '/mobile'
 
@@ -76,8 +78,15 @@ export function phoneServiceWorkerOptions(distDir: string): GenerateSWOptions {
     // The phone's entry chunk is several MiB; give it headroom, and fail the
     // build (below) rather than ship a worker that leaves a file out.
     maximumFileSizeToCacheInBytes: 16 * 1024 * 1024,
-    navigateFallback: `${PHONE_BASE_PATH}/index.html`,
-    navigateFallbackAllowlist: [/^\/mobile(\/|\?|$)/],
+    // Neither of workbox's own page answers: they never ask the network.
+    navigateFallback: null,
+    directoryIndex: null,
+    runtimeCaching: [
+      freshPageRoute({
+        page: `${PHONE_BASE_PATH}/index.html`,
+        allow: [/^\/mobile(\/|\?|$)/],
+      }),
+    ],
   }
 }
 

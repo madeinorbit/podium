@@ -17,6 +17,8 @@
  *    page keeps the precache its lazy chunks come from. Refresh
  *    ({@link refreshPhoneBuild}) runs the shared reload handshake: revalidate,
  *    tell the waiting worker `SKIP_WAITING`, reload once it controls the page.
+ *  - UNLESS THE PAGE IS THAT BUILD ALREADY ({@link takeOverOwnBuild}): the worker
+ *    asks the network first for the page (POD-9395), so a plain reload brings it.
  *  - A TAKEOVER WAITS FOR BACKGROUND. Another tab's refresh must not replace a
  *    visible phone page. The shared reload latch still prevents a background
  *    takeover and an explicit refresh from navigating twice.
@@ -31,7 +33,8 @@ import {
 } from '@podium/client-core/service-worker'
 import { createLogger } from '@podium/logger'
 import { navigatePhonePage } from './phone-page-lifecycle'
-import { freshPhoneBuildUrl, openedFromNetworkEntry } from './phone-reload-route'
+import { freshPhoneBuildUrl } from './phone-reload-route'
+import { runsServedBuild } from './served-stamp'
 
 export const PHONE_SERVICE_WORKER_URL = '/mobile/sw.js'
 export const PHONE_SERVICE_WORKER_SCOPE = '/mobile'
@@ -49,8 +52,8 @@ export interface PhoneServiceWorkerEnv {
   dev: boolean
   /** Register now (the document has loaded) or once it has. */
   whenLoaded: (run: () => void) => void
-  /** The document came through the network entry, so it already runs the served build. */
-  fromNetworkEntry?: boolean
+  /** The page is the build the server serves now. */
+  runsServedBuild: () => Promise<boolean>
   visibility?: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'>
 }
 
@@ -60,7 +63,7 @@ function browserEnv(): PhoneServiceWorkerEnv | undefined {
     container: serviceWorkerContainer(),
     location: window.location,
     visibility: document,
-    fromNetworkEntry: openedFromNetworkEntry(),
+    runsServedBuild,
     dev: typeof __DEV__ !== 'undefined' && __DEV__,
     whenLoaded: (run) => {
       // After `load`, so the worker's precache downloads do not compete with
@@ -115,17 +118,16 @@ export function registerPhoneServiceWorker(
     registered = Promise.resolve(undefined)
     return registered
   }
-  const servedByWorker = container.controller !== null
-  // Its own build's worker taking over replaces nothing this page runs.
-  let ownTakeover = env.fromNetworkEntry === true
-  container.addEventListener('controllerchange', () => {
+  let servedByWorker = container.controller !== null
+  container.addEventListener('controllerchange', async () => {
     // A first install claims an uncontrolled page: nothing it runs came from an
-    // older precache, so there is nothing to reload for.
-    if (!servedByWorker) return
-    if (ownTakeover) {
-      ownTakeover = false
+    // older precache, so there is nothing to reload for. The next one replaces that.
+    if (!servedByWorker) {
+      servedByWorker = true
       return
     }
+    // Its own build's worker taking over replaces nothing this page runs.
+    if (await env.runsServedBuild()) return
     if (reloading || cancelTakeover) return
     const visibility = env.visibility
     if (visibility?.visibilityState === 'visible') {
@@ -159,7 +161,7 @@ export function registerPhoneServiceWorker(
               waiting: registration.waiting?.state,
             })
             held = registration
-            if (env.fromNetworkEntry) finishRefresh(registration)
+            takeOverOwnBuild(registration, env.runsServedBuild)
             resolve(registration)
           },
           (error: unknown) => {
@@ -173,31 +175,30 @@ export function registerPhoneServiceWorker(
 }
 
 /**
- * REFRESH ON A SLOW NETWORK, ITS SECOND HALF (POD-9211). The handover ran out of
- * time while the new worker was still downloading, so this document came through
- * the network entry. That worker would then wait for good behind the old one, and
- * the next time the phone opened Podium it would get the old build and the offer
- * again. This page runs the new build already: its worker takes over as soon as
- * it is installed.
+ * A PAGE THAT IS NEWER THAN ITS WORKER. The page came from the network, by a
+ * reload (POD-9395) or by a Refresh whose handover ran out of time (POD-9211),
+ * and the worker of the same build is still downloading or already waiting. It
+ * would wait for good behind the old one, and a start without a network would
+ * open the old build again. This page runs the new build already, so its worker
+ * takes over as soon as it is installed. For any other page it keeps waiting.
  */
-function finishRefresh(registration: ServiceWorkerRegistration): void {
+function takeOverOwnBuild(
+  registration: ServiceWorkerRegistration,
+  runsServedBuild: PhoneServiceWorkerEnv['runsServedBuild'],
+): void {
   const takeOver = (worker: ServiceWorker) => {
-    const ask = () => {
-      if (worker.state === 'installed') worker.postMessage({ type: 'SKIP_WAITING' })
+    const ask = async () => {
+      if (worker.state === 'installed' && (await runsServedBuild()))
+        worker.postMessage({ type: 'SKIP_WAITING' })
     }
     worker.addEventListener('statechange', ask)
-    ask()
+    void ask()
   }
   const next = registration.installing ?? registration.waiting
   if (next) takeOver(next)
-  else
-    registration.addEventListener(
-      'updatefound',
-      () => {
-        if (registration.installing) takeOver(registration.installing)
-      },
-      { once: true },
-    )
+  registration.addEventListener('updatefound', () => {
+    if (registration.installing) takeOver(registration.installing)
+  })
 }
 
 /**
@@ -212,7 +213,10 @@ export async function refreshPhoneBuild(
 ): Promise<ReloadHandshakeResult | undefined> {
   if (!env) return undefined
   const { container, location } = env
-  if (!container) {
+  // Another tab already brought the new worker, and this page put off its own
+  // reload. The handshake would find no replacement and remove that worker.
+  const takenOver = cancelTakeover !== undefined && !held?.waiting && !held?.installing
+  if (!container || takenOver) {
     reloadOnce(location, reason)
     return undefined
   }

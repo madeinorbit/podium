@@ -1,7 +1,7 @@
 import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import { StyleSheet, Text, View } from 'react-native'
 import { useServerBuild } from '../client/hooks'
-import { useServedBuildRefresh } from '../lib/served-build'
+import { HOSTED_ASK_EVERY_MS, useServedBuildRefresh } from '../lib/served-build'
 import { color, font, leading, radius, sans, space } from '../theme/theme'
 import { Icon } from './Icon'
 import { RefreshCw } from './icons'
@@ -22,7 +22,12 @@ import { PressableScale } from './PressableScale'
  */
 export function RefreshOffer() {
   const { hosted } = useServerCapabilities()
-  const { needsRefresh, refresh } = useServedBuildRefresh(useServerBuild())
+  const { needsRefresh, refresh } = useServedBuildRefresh(
+    useServerBuild(),
+    undefined,
+    undefined,
+    hosted ? HOSTED_ASK_EVERY_MS : undefined,
+  )
   if (!needsRefresh) return null
 
   return (

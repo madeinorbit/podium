@@ -41,7 +41,14 @@ function nextDocument(): void {
 // POD-3911: Bun's happy-dom window and global location must observe the same
 // navigation; recovery calls window.location.replace while the guard reads the global.
 function stubLocation(origin: string, pathname = '/'): void {
-  const location = { reload, replace: reload, origin, protocol: new URL(origin).protocol, href: `${origin}${pathname}`, pathname }
+  const location = {
+    reload,
+    replace: reload,
+    origin,
+    protocol: new URL(origin).protocol,
+    href: `${origin}${pathname}`,
+    pathname,
+  }
   vi.stubGlobal('location', location)
   vi.spyOn(window, 'location', 'get').mockReturnValue(location as unknown as Location)
 }
@@ -945,6 +952,18 @@ describe('checkServedAssets and pages this server did not serve', () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(versionResponse(servingDesktop)))
     expect(await checkServedAssets(ORIGIN, 'bundle+a833d1a61f7a6d85a8c7fe49922500f0')).toBe('ok')
     expect(currentSkew()).toBeNull()
+  })
+
+  it('asks the host that serves a Podium Cloud page, not the server it talks to', async () => {
+    stubLocation('https://app.example', '/w/team/issues')
+    const fetch = vi.fn(async (url: string) =>
+      versionResponse(
+        url === 'https://app.example/version' ? servingDesktop : { web: { present: false } },
+      ),
+    )
+    vi.stubGlobal('fetch', fetch)
+    expect(await checkServedAssets('https://api.example', 'bundle+Bw5YMffE')).toBe('replaced')
+    expect(currentSkew()?.message).toContain('new version')
   })
 
   it('still tells a phone page when the phone export itself was replaced', async () => {
