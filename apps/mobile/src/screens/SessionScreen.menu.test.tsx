@@ -448,6 +448,24 @@ describe('addressed phone menu demand', () => {
   })
 })
 
+it('protects End Session and hides Hibernate during a working turn with an offer', async () => {
+  await renderWithMobileStore(<SessionScreen />, {
+    sessions: [
+      session({
+        resumable: true,
+        agentState: { phase: 'working', since: '2026-10-10T10:00:00Z', nativeSubagentCount: 0 },
+        offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
+      }),
+    ],
+    issues: [vessel({ isDraftVessel: false })],
+  })
+  fireEvent.click(await screen.findByLabelText('Session actions'))
+  const end = await screen.findByLabelText('End Session')
+  expect(screen.queryByLabelText('Hibernate')).toBeNull()
+  fireEvent.click(end)
+  expect(await screen.findByText('End this session?')).toBeTruthy()
+})
+
 describe('session menu snooze from the acting user home', () => {
   const active = vessel({ isDraftVessel: false, worktreePath: '/tmp/wt/vessel' })
   const personal = (snoozedUntil?: string | null) => ({

@@ -59,6 +59,12 @@ it('keeps each phone reader independent while sharing its session draft and stre
     expect(second.find.query).toBe('')
     expect(second.find.cursor).toBe(0)
     expect(first.activity).toEqual(phoneChatActivity(row as never, false, undefined))
+    const running = { ...row, agentState: { phase: 'working' } }
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: running as never }] })
+    expect(first.activity?.tone).toBe('attention')
+    expect(first.turnActive).toBe(true)
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: row as never }] })
+    expect(first.turnActive).toBe(false)
     await service.sends.sendOffer('continue', row.offer.createdAt)
     const { offer: _offer, ...answered } = row // The original phone answer on a plain fixture.
     expect(first.activity).toEqual(phoneChatActivity(answered as never, true, undefined))
@@ -103,8 +109,8 @@ it('keeps each phone reader independent while sharing its session draft and stre
   }
 })
 
-it('writes a reply to the asker into its own draft and leaves the prompt draft alone (POD-2380)', async () => {
-  const sid = asSessionId('phone-reply')
+function phoneReader() {
+  const sid = asSessionId('phone-chat')
   const drafts = new DraftStore({
     storage: { get: () => null, set() {} },
     hub: {
@@ -139,6 +145,11 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
   })
   const replyApi = { show: vi.fn(async () => ({})), reply: vi.fn(async () => ({})) }
   const view = new MobileChatViewModel(service, pool, replyApi)
+  return { sid, drafts, pool, service, view, row }
+}
+
+it('writes a reply to the asker into its own draft and leaves the prompt draft alone (POD-2380)', async () => {
+  const { sid, drafts, pool, service, view } = phoneReader()
   const close = view.open()
   try {
     view.setDraft('prompt words')
@@ -153,6 +164,41 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
     close()
     // Leaving the chat closes the reply, so the next visit writes a prompt.
     expect(view.reply.active).toBe(false)
+  } finally {
+    service.dispose()
+    pool.dispose()
+    drafts.dispose()
+  }
+})
+
+it('keeps the short phone line specific to the request or stop', () => {
+  const { sid, drafts, pool, service, view, row } = phoneReader()
+  const show = (agentState: object) => {
+    const value = {
+      ...row,
+      agentState: { since: row.lastActiveAt, nativeSubagentCount: 0, ...agentState },
+    }
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: value as never }] })
+    return view.tailLabel
+  }
+  try {
+    expect(show({ phase: 'needs_user', need: { kind: 'question' } })).toBe('needs answer')
+    expect(show({ phase: 'needs_user', need: { kind: 'permission' } })).toBe('needs permission')
+    expect(
+      show({
+        phase: 'needs_user',
+        need: { kind: 'permission', ask: { toolName: 'ExitPlanMode' } },
+      }),
+    ).toBe('plan ready')
+    expect(show({ phase: 'idle', idle: { kind: 'approval' } })).toBeUndefined()
+    expect(show({ phase: 'idle', idle: { kind: 'interrupted' } })).toBe('interrupted')
+    expect(view.tailSince).toBeUndefined()
+    expect(
+      show({
+        phase: 'errored',
+        error: { class: 'rate_limit', retryable: true, detail: 'Retry later' },
+      }),
+    ).toBe('rate limited: Retry later')
   } finally {
     service.dispose()
     pool.dispose()

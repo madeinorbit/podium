@@ -35,7 +35,7 @@ import {
   asUserId,
   isNotInConversationCause,
   type NotInConversationCause,
-  sessionStanding,
+  sessionDoing,
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
 import { asDelegationRef, type DelegationRef, MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
@@ -813,13 +813,12 @@ export class SessionInbox {
    * key comes from the harness manifest; `interruptQuitsWhenIdle` turns a stop
    * into a refusal when that provider's current key would exit an idle CLI.
    *
-   * The phase read here is the SERVER's `agentState`, the authority the client's
-   * replica is a copy of — which is why the client no longer gates the chord on
-   * its own copy of it (see `use-chat-surface.ts`).
+   * An offer can own the displayed word while a turn is still running.
+   * Check what the harness is doing before sending a key that could exit it.
    */
   private abortKeyFor(session: Session): string | undefined {
     const abort = this.deps.harnessInterrupt(session.agentKind)
-    if (abort.quitsWhenIdle && sessionStanding(session).word !== 'working') return undefined
+    if (abort.quitsWhenIdle && sessionDoing(session).doing !== 'working') return undefined
     return abort.bytes
   }
 

@@ -5,13 +5,12 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { sessionValues } from '@podium/client-core/session-values'
 import {
   isDraftAgentVessel,
-  isSessionWorking,
   readoutModel,
   sessionTerminalOutlook,
   sessionTitle,
 } from '@podium/client-core/values'
 import type { SessionId, WorkState } from '@podium/model'
-import { snoozeUntil1h, snoozeUntilTomorrow5am } from '@podium/model'
+import { sessionDoing, snoozeUntil1h, snoozeUntilTomorrow5am } from '@podium/model'
 import { issueDisplayRef } from '@podium/protocol'
 import { useLocalSearchParams } from 'expo-router'
 import { compareStructural, computed } from 'mobx'
@@ -316,7 +315,7 @@ const SessionMenus = forwardRef<
   const draftAgentCount = useSessionContextIssueAgentCount(issue?.id, confirmDeleteOpen)
   if (asked !== null && asked !== 'draft') {
     const sessionId = session.sessionId
-    const working = isSessionWorking(session)
+    const working = sessionDoing(session).doing === 'working'
     const question = {
       delete: {
         title: 'Delete this session?',
@@ -445,6 +444,7 @@ const SessionChrome = observer(function SessionChrome({
 
 /** The facts the ••• menu is drawn from, so its entries change only when one does. */
 function sessionMenuFacts(session: SessionView, issue: IssueViewModel | undefined) {
+  const working = sessionDoing(session).doing === 'working'
   return {
     sessionId: session.sessionId,
     issueId: issue?.id ?? null,
@@ -458,9 +458,8 @@ function sessionMenuFacts(session: SessionView, issue: IssueViewModel | undefine
     live:
       // A reconnecting session is a live or starting one (isSessionReconnecting).
       session.status === 'live' || session.status === 'starting',
-    working: isSessionWorking(session),
-    canHibernate:
-      session.status === 'live' && session.resumable === true && !isSessionWorking(session),
+    working,
+    canHibernate: session.status === 'live' && session.resumable === true && !working,
   }
 }
 type SessionMenuFacts = ReturnType<typeof sessionMenuFacts>

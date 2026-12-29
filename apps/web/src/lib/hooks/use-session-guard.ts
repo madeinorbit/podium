@@ -1,7 +1,6 @@
 import { useCommands } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
-import { isSessionWorking } from '@podium/client-core/values'
-import type { SessionId } from '@podium/model/browser'
+import { sessionDoing, type SessionId } from '@podium/model/browser'
 import { useCallback, useMemo } from 'react'
 import type { Trpc } from '@/app/trpc'
 import { useConfirm } from './use-confirm'
@@ -23,9 +22,8 @@ import { useConfirm } from './use-confirm'
  *    menu row labelled "Close".
  *
  * One implementation behind every call site (tab X, sidebar row X, mobile tab,
- * panel archive, home-card archive): the "working" test is the shared
- * `isSessionWorking` (green-dot semantics) and the popup is the app-wide
- * `useConfirm` dialog.
+ * panel archive, home-card archive). An offer or lost link changes the
+ * indicator but cannot make it safe to end a running turn.
  */
 function useSessionGuardInputs(
   scopedSessionId: SessionId | undefined,
@@ -42,7 +40,8 @@ function useSessionGuardInputs(
   return {
     ...actions,
     sessions: supplied,
-    scopedWorking: knownWorking ?? (scoped ? isSessionWorking(scoped) : false),
+    scopedWorking:
+      knownWorking ?? (scoped !== undefined && sessionDoing(scoped).doing === 'working'),
   }
 }
 
@@ -70,7 +69,7 @@ export function useSessionGuard(
     (sessionId: SessionId): boolean => {
       if (sessionId === scopedSessionId) return scopedWorking ?? false
       const session = sessions?.find((s) => s.sessionId === sessionId)
-      return session ? isSessionWorking(session) : false
+      return session !== undefined && sessionDoing(session).doing === 'working'
     },
     [scopedSessionId, scopedWorking, sessions],
   )

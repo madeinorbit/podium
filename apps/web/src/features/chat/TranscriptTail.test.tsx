@@ -96,16 +96,22 @@ describe('TranscriptTail', () => {
   })
 
   it('addresses the reader when the agent is waiting on them, and stays still', () => {
-    mount({ label: 'Needs you', tone: 'attention' }, ago(130_000))
+    const row = session({
+      phase: 'needs_user',
+      need: { kind: 'question' },
+      since: ago(130_000),
+      nativeSubagentCount: 0,
+    })
+    mount(chatActivity(row, false), undefined, row)
     expect(tail()?.dataset.tail).toBe('waiting')
-    expect(host.textContent).toContain('Needs you')
+    expect(host.textContent).toContain('Waiting for your answer')
     expect(figure()).toBe('2m')
     expect(host.querySelector('.pod-mark')).toBeNull()
     // Not dimmed: a question waiting on the human must not recede.
     expect(tail()?.dataset.stale).toBeUndefined()
   })
 
-  it('names a real permission request with the shared word', () => {
+  it('names the approval a real permission prompt asks for', () => {
     const row = session({
       phase: 'needs_user',
       need: { kind: 'permission' },
@@ -113,7 +119,27 @@ describe('TranscriptTail', () => {
       nativeSubagentCount: 0,
     })
     mount(chatActivity(row, false), undefined, row)
-    expect(host.textContent).toContain('Needs you')
+    expect(host.textContent).toContain('Waiting for your approval')
+  })
+
+  it('names a plan approval without making a bare plan verdict ask for anything', () => {
+    const row = session({
+      phase: 'needs_user',
+      need: { kind: 'permission', ask: { toolName: 'ExitPlanMode' } },
+      since: ago(1000),
+      nativeSubagentCount: 0,
+    })
+    mount(chatActivity(row, false), undefined, row)
+    expect(tail()?.dataset.tail).toBe('waiting')
+    expect(host.textContent).toContain('Plan ready for your approval')
+    const quiet = session({
+      phase: 'idle',
+      idle: { kind: 'approval' },
+      since: ago(1000),
+      nativeSubagentCount: 0,
+    })
+    mount(chatActivity(quiet, false), undefined, quiet)
+    expect(tail()).toBeNull()
   })
 
   it('names an unresolved shell dependency and holds the glyph still', () => {
@@ -184,7 +210,7 @@ describe('TranscriptTail', () => {
     expect(host.textContent).toContain('Waiting on 1 agent')
   })
 
-  it('leaves interrupted turns quiet and keeps the reason alongside Error', () => {
+  it('explains an interrupted turn and keeps the error reason and detail', () => {
     const stopped = session({
       phase: 'idle',
       idle: { kind: 'interrupted' },
@@ -192,17 +218,22 @@ describe('TranscriptTail', () => {
       nativeSubagentCount: 0,
     })
     mount(chatActivity(stopped, false), undefined, stopped)
+    expect(tail()?.dataset.tail).toBe('interrupted')
+    expect(host.textContent).toContain('Interrupted by you')
+    expect(host.querySelector('.pod-mark')).toBeNull()
+    const closed = { ...stopped, archived: true }
+    mount(chatActivity(closed, false), undefined, closed)
     expect(tail()).toBeNull()
     const failed = session({
       phase: 'errored',
-      error: { class: 'rate_limit', retryable: true },
+      error: { class: 'rate_limit', retryable: true, detail: 'Retry later' },
       since: ago(30_000),
       nativeSubagentCount: 0,
     })
     mount(chatActivity(failed, false), undefined, failed)
     expect(tail()?.dataset.tail).toBe('error')
-    expect(host.textContent).toContain('Error')
-    expect(host.textContent).toContain('Rate limited')
+    expect(host.textContent).toContain('Agent stopped with an error')
+    expect(host.textContent).toContain('rate limited: Retry later')
   })
 
   // NOTHING IS THE RIGHT ENDING (POD-993 round 3). There was an `idle` row here

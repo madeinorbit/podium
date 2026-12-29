@@ -49,7 +49,6 @@ export const remaining: Inventory = {
   'apps/server/src/modules/sessions/session-meta-ops.ts': [1, 'POD-9453'],
   'apps/server/src/modules/sessions/session-teardown.ts': [3, 'POD-9453'],
   'apps/server/src/modules/sessions/settings-refresh.ts': [1, 'POD-9453'],
-  'apps/server/src/steward.ts': [17, 'POD-9453'],
   'apps/server/src/sync/collection-sql.ts': [2, 'POD-9453'],
   'packages/issue-client/src/commands.ts': [3, 'POD-9453'],
   'packages/model/src/entities/agent-state.ts': [5, 'POD-9453'],
@@ -69,6 +68,7 @@ export const remaining: Inventory = {
   'apps/server/src/modules/notify/mail-job.ts': [1, 'POD-9454'],
   'apps/server/src/modules/notify/service.ts': [3, 'POD-9454'],
   'apps/server/src/notify.ts': [7, 'POD-9454'],
+  'apps/server/src/steward.ts': [17, 'POD-9454'],
 }
 
 const rawWords = new Set([

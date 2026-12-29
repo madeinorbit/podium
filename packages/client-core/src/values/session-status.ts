@@ -333,6 +333,56 @@ export function sessionErrorLine(s: StandingSource): string | null {
   return sessionErrored(s) ? errorPhrase(seatErrorClass(s) ?? undefined, 'lower') : null
 }
 
+/**
+ * Transcript wording for a request or a stop. The standing owns the tone.
+ * A plain idle verdict cannot ask for approval. An interrupted Idle can
+ * still explain how the turn ended without turning into a request.
+ */
+export function chatTailText(
+  activity: ChatActivity | null,
+  session: (StandingSource & Pick<SessionView, 'agentState'>) | undefined,
+): {
+  mode: 'waiting' | 'interrupted' | 'error'
+  label: string
+  shortLabel: string
+  detail?: string
+} | null {
+  if (activity?.tone === 'attention') {
+    const need = session?.agentState?.need
+    const kind: string | undefined = need?.kind
+    if (
+      kind === 'plan' ||
+      need?.ask?.toolName === 'ExitPlanMode' ||
+      (!need && session?.agentState?.idle?.kind === 'approval')
+    )
+      return { mode: 'waiting', label: 'Plan ready for your approval', shortLabel: 'plan ready' }
+    if (kind === 'question')
+      return { mode: 'waiting', label: 'Waiting for your answer', shortLabel: 'needs answer' }
+    if (kind === 'permission')
+      return { mode: 'waiting', label: 'Waiting for your approval', shortLabel: 'needs permission' }
+    return { mode: 'waiting', label: activity.label, shortLabel: activity.label }
+  }
+  if (activity?.tone === 'error') {
+    const reason = session && sessionErrorLine(session)
+    const detail = session?.agentState?.error?.detail
+    const message = reason && detail ? `${reason}: ${detail}` : reason
+    return {
+      mode: 'error',
+      label: 'Agent stopped with an error',
+      shortLabel: message ?? activity.label,
+      detail: message ?? undefined,
+    }
+  }
+  if (
+    !activity &&
+    session &&
+    viewStanding(session).word === 'idle' &&
+    session.agentState?.idle?.kind === 'interrupted'
+  )
+    return { mode: 'interrupted', label: 'Interrupted by you', shortLabel: 'interrupted' }
+  return null
+}
+
 export function isSessionWorking(s: StandingSource): boolean {
   return countsAsWorking(viewStanding(s))
 }

@@ -2,9 +2,9 @@ import type { SessionView } from '@podium/client-core/session-values'
 import {
   type ChatActivity,
   type ChatRow,
+  chatTailText,
   formatClock,
   isOfferOnlyAttention,
-  sessionErrorLabel,
   toolCallPhrase,
 } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
@@ -165,18 +165,9 @@ export function transcriptTailState(
   // NEEDS-YOU IS SAID ONCE (POD-2076). A pending decision is an offer, and the
   // offer card above the composer already says "Needs your decision · 8h"; a
   // second divider at the foot of the feed saying the same thing was noise.
-  if (activity?.tone === 'attention') {
-    if (session && isOfferOnlyAttention(session)) return null
-    return { mode: 'waiting', label: activity.label, since: fallbackSince }
-  }
-  if (activity?.tone === 'error') {
-    return {
-      mode: 'error',
-      label: activity.label,
-      detail: session ? (sessionErrorLabel(session) ?? undefined) : undefined,
-      since: fallbackSince,
-    }
-  }
+  if (activity?.tone === 'attention' && session && isOfferOnlyAttention(session)) return null
+  const text = chatTailText(activity, session)
+  if (text) return { mode: text.mode, label: text.label, detail: text.detail, since: fallbackSince }
   if (activity) return { mode: 'note', label: activity.label, timerless: true }
   // NOTHING IS THE RIGHT ENDING (POD-993 round 3). There was an `idle` row here —
   // a dot, the word "Idle" and a clock counting since the last activity — and it

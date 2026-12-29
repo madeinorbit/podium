@@ -31,6 +31,7 @@ import {
   messageWaiting,
   placeFields,
   SHARED_MACHINE_ACCOUNT_WARNING,
+  sessionDoing,
   sessionStanding,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
@@ -472,7 +473,7 @@ async function assertNoWorkingSessionsForAgentClose(
   if (!issue) return
   const working = (
     await ctx.deps.listSessionsForIssue(issue.worktreePath ?? null, issue.id)
-  ).filter((session) => sessionStanding(session).word === 'working')
+  ).filter((session) => sessionDoing(session).doing === 'working')
   if (working.length === 0) return
   const self = ctx.caller.capability.actorSessionId
   const ownIncluded = working.some((session) => session.sessionId === self)

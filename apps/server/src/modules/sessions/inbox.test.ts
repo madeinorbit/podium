@@ -64,6 +64,7 @@ function harness(
     neverBound?: boolean
     condition?: 'logged-out'
     phase?: string
+    interruptQuitsWhenIdle?: boolean
     userTurns?: number
     /** Whether the session already carries transcript history — what the
      *  starting-hold keys off: a starting session WITH history is rebinding
@@ -294,7 +295,13 @@ function harness(
     broadcast,
     // Which key aborts which CLI is the fact under test, and a stubbed table
     // would let the manifests drift from it.
-    harnessInterrupt,
+    harnessInterrupt: (kind) => {
+      const interrupt = harnessInterrupt(kind)
+      return {
+        ...interrupt,
+        quitsWhenIdle: options.interruptQuitsWhenIdle ?? interrupt.quitsWhenIdle,
+      }
+    },
     prepareSend: options.prepareSend ?? vi.fn(async () => {}),
     ownerOf: options.ownerOf ?? (async () => (options.owner === undefined ? ALICE : options.owner)),
     clearDraftIfText: async ({ text, sessionId }) => {
@@ -1024,6 +1031,26 @@ describe('SessionInbox authorization and identity', () => {
 
     expect(h.interruptedPending).toHaveBeenCalledWith({ sessionId: SID })
     expect(h.interrupted).not.toHaveBeenCalled()
+  })
+
+  it('recognizes the guarded stop key during a working turn with an open offer', async () => {
+    const h = harness({ agentKind: 'codex', phase: 'working', interruptQuitsWhenIdle: true })
+    Object.assign(h.session, {
+      offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
+    })
+    const key = Buffer.from(harnessInterrupt('codex').bytes).toString('base64')
+    const press = () =>
+      h.inbox.handleControllerInput(
+        testClientPrincipal('browser-1'),
+        { id: 'client-1' } as ClientConn,
+        SID,
+        key,
+      )
+    await press()
+    expect(h.interruptedPending).toHaveBeenCalledWith({ sessionId: SID })
+    h.setPhase('idle')
+    await press()
+    expect(h.interruptedPending).toHaveBeenCalledTimes(1)
   })
 
   it('logs a failed native pending retraction while forwarding Escape immediately', async () => {

@@ -1006,7 +1006,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
 
   const self = asSessionId('closing-agent')
 
-  const harness = async (phase: 'working' | 'idle') => {
+  const harness = async (phase: 'working' | 'idle', withOffer = false) => {
     const registry = await reportingRegistry()
     registries.push(registry)
     const dispatcher = new IssueCommandDispatcher({
@@ -1027,6 +1027,9 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
         {
           sessionId: self,
           title: 'Closing agent',
+          offer: withOffer
+            ? { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' }
+            : undefined,
           status: 'live',
           archived: false,
           agentState: { phase },
@@ -1079,6 +1082,14 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
         patch: { stage: 'done' },
       }),
     ).rejects.toThrow(/--confirm-interrupt/)
+    expect(await closed(registry, issue.id)).toBe(false)
+  })
+
+  it('protects a running turn even when an open offer needs the user', async () => {
+    const { registry, dispatcher, issue } = await harness('working', true)
+    await expect(
+      dispatcher.dispatch(agentCaller(issue.id), 'issues', 'close', { id: issue.id }),
+    ).rejects.toThrow(/still working .*--confirm-interrupt/s)
     expect(await closed(registry, issue.id)).toBe(false)
   })
 
