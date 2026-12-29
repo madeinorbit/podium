@@ -3230,9 +3230,20 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       ] as const) {
         await store.transact(async () => {
           const tally = await countStatements(store, () =>
-            store.events.relocateRuntimeCheckpoints([{ sessionId, resume }]),
+            store.events.relocateRuntimeCheckpoints([
+              { sessionId: asSessionId('no-runtime-yet'), resume: { ...resume, value: 'another' } },
+              { sessionId, resume },
+            ]),
           )
-          expect(tally.statements).toBe(1)
+          // The whole return writes its checkpoints together. The connection
+          // can also run the transaction's own statements on Postgres.
+          const writes = [...tally.byQuery].filter(([sql]) =>
+            /update "?runtime_event_checkpoints"?/i.test(sql),
+          )
+          expect(
+            writes.map(([, count]) => count),
+            [...tally.byQuery.keys()].join('\n'),
+          ).toEqual([1])
         })
         await refused(bind(generation - 1, file), 'stale-observer-generation')
         await refused(bind(generation - 2, file), 'stale-observer-generation')
