@@ -141,7 +141,8 @@ describe('e2e: a session driven through the Agent Runtime contract', () => {
       recorder,
       `
 const { appendFileSync, writeFileSync } = require('node:fs')
-process.stdout.write('> ')
+const rule = '─'.repeat(40)
+process.stdout.write(rule + '\\r\\n❯ \\r\\n' + rule)
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()
 process.stdin.on('data', bytes => appendFileSync(${JSON.stringify(inputPath)}, bytes))

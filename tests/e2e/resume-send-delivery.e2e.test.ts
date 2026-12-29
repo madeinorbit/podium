@@ -38,11 +38,12 @@ applyHarnessEnv(ISOLATION_PORT)
 afterAll(() => reapHarnessSessions(ISOLATION_PORT))
 
 /** A Claude-shaped TUI that appends every input chunk to `$RECORD` and keeps a
- *  quiet screen, so the drain's settle detector can see it go idle. */
+ *  quiet screen with an empty input box, as Claude does once it takes input. */
 const RECORDER = `
 const { appendFileSync } = require('node:fs')
 const record = process.env.PODIUM_TEST_RECORD
-process.stdout.write('\\x1b[2J\\x1b[H> ')
+const rule = '─'.repeat(40)
+process.stdout.write('\\x1b[2J\\x1b[H' + rule + '\\r\\n❯ \\r\\n' + rule)
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
 process.stdin.resume()
 process.stdin.on('data', (buf) => {

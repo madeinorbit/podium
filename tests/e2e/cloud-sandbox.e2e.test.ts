@@ -43,7 +43,7 @@ import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
 import { NO_LIFECYCLE } from '../../apps/server/src/store/types'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
-import { FAKE_CLAUDE_SOURCE, FAKE_TERMINAL_SOURCE } from './delivery/fake-claude'
+import { FAKE_CLAUDE_SOURCE, FAKE_TERMINAL_SOURCE, PLAIN_SCREEN_SOURCE } from './delivery/fake-claude'
 import { freePort, waitFor } from './delivery/world'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 
@@ -127,6 +127,7 @@ async function submit(text) {
   append('event_msg', { type: 'task_complete', last_agent_message: 'ok' })
   await hook('Stop')
 }
+${PLAIN_SCREEN_SOURCE}
 ${FAKE_TERMINAL_SOURCE}
 `
 

@@ -7,8 +7,9 @@
  * It is deliberately NOT a mock of the daemon's expectations: it behaves the way
  * Claude Code behaves at the boundary the daemon sees, and nothing more.
  *
- *  - A raw TTY with a quiet `> ` screen, so the drain's settle detector sees it
- *    go idle (the same screen `resume-send-delivery.e2e.test.ts` proved works).
+ *  - A raw TTY that draws Claude's input box, with what is in the composer, and
+ *    is quiet otherwise: the driver types only once the box is up, and reads it
+ *    to see whether a message left it.
  *  - Bracketed paste is content; a CR outside a paste submits the composer; an
  *    empty submit is ignored, exactly like the real TUI — so the driver's
  *    submit-verification CR nudges never manufacture a prompt.
@@ -47,8 +48,8 @@
  * a fault without depending on a timer beating work in other processes.
  */
 export const FAKE_TERMINAL_SOURCE = String.raw`
-process.stdout.write('\x1b[2J\x1b[H> ')
 if (process.stdin.isTTY) process.stdin.setRawMode(true)
+draw('')
 process.stdin.resume()
 
 const PASTE_START = '\x1b[200~'
@@ -56,7 +57,12 @@ const PASTE_END = '\x1b[201~'
 let pending = ''
 let composer = ''
 let inPaste = false
+let drawn = ''
 process.stdin.on('data', (buf) => {
+  take(buf)
+  if (composer !== drawn) draw(drawn = composer)
+})
+function take(buf) {
   const chunk = Buffer.from(buf).toString('utf8')
   if (chunk === '\x03') process.exit(0)
   pending += chunk
@@ -101,7 +107,24 @@ process.stdin.on('data', (buf) => {
       composer += ch
     }
   }
-})
+}
+`
+
+/** The screen of a terminal agent whose input box nobody reads. */
+export const PLAIN_SCREEN_SOURCE = String.raw`
+function draw(text) {
+  if (text === '') process.stdout.write('\x1b[2J\x1b[H> ')
+}
+`
+
+/** Claude's input box: the "❯" row between two rules, a long paste as its token. */
+const CLAUDE_SCREEN_SOURCE = String.raw`
+function draw(text) {
+  const lines = text.split('\n')
+  const shown = lines.length > 8 ? ['[Pasted text #1 +' + (lines.length - 1) + ' lines]'] : lines
+  const rule = '─'.repeat(40)
+  process.stdout.write('\x1b[2J\x1b[H' + rule + '\r\n❯ ' + shown.join('\r\n  ') + '\r\n' + rule)
+}
 `
 
 export const FAKE_CLAUDE_SOURCE = String.raw`
@@ -273,5 +296,6 @@ function credentialDigest() {
 }
 record({ t: 'boot', argv, cwd, transcriptPath, credential: credentialDigest() })
 void probeMcp()
+${CLAUDE_SCREEN_SOURCE}
 ${FAKE_TERMINAL_SOURCE}
 `
