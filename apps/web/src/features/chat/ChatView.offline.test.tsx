@@ -390,6 +390,25 @@ describe('ChatView cache-first transcript', () => {
     expect(container.querySelector('[data-testid="transcript-cold"]')).toBeNull()
   })
 
+  it('ends a cached two-message OpenCode chat when the server confirms the whole page', async () => {
+    storeSessions = [meta({ agentKind: 'opencode' })]
+    const items: TranscriptItem[] = [
+      { id: 'prompt', role: 'user', text: 'Ready?', seq: 1, rev: 1 },
+      { id: 'answer', role: 'assistant', text: 'Ready to go.', seq: 2, rev: 2 },
+    ]
+    fakeReplica.windows.set('s1', { items, savedAt: Date.now() })
+    act(() => root.render(<ChatView sessionId={asSessionId('s1')} />))
+    await readIssued()
+    await waitFor(() => expect(container.textContent).toContain('Ready to go.'))
+    await act(async () => {
+      reads[0]?.resolve({ items, head: 's:1', tail: 's:2', hasMore: false })
+    })
+    await flush()
+    expect(container.textContent).toContain('Ready?')
+    expect(container.querySelector('.transcript-pager')).toBeNull()
+    expect(reads).toHaveLength(1)
+  })
+
   // Back-paging needs an anchor, and the anchor arrives with the read. A seeded
   // pane must not offer a page it would refuse to fetch.
   it('offers no earlier-transcript pager until the read supplies an anchor', async () => {
