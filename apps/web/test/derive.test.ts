@@ -644,6 +644,7 @@ describe('chatActivity', () => {
       expect(sent({ status: 'hibernated', agentState: undefined })).toEqual({
         label: 'Waking the agent…',
         tone: 'working',
+        transient: 'waking',
       })
     })
   })

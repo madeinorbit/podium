@@ -27,6 +27,7 @@ describe('phone wake outcome', () => {
       resumable: true,
       queuedMessageCount: 1,
       lastActiveAt: '2026-11-13T06:00:00Z',
+      agentState: { phase: 'idle', since: '2026-11-13T05:39:12Z' },
     }
     const move = (status: string, stoppedAt?: string) =>
       pool.apply({
@@ -81,9 +82,11 @@ describe('phone wake outcome', () => {
     await service.start()
     try {
       expect(view.activity?.label).toBe('Waking the agent…')
+      expect(view.tailSince).toBe('2026-11-13T06:00:10.000Z')
       expect(view.composer.placeholder).toContain('Waking the agent')
       move('starting')
       expect(view.activity?.label).toBe('Waking the agent…')
+      expect(view.tailSince).toBe('2026-11-13T06:00:10.000Z')
       move('exited', '2026-11-13T06:00:11Z')
       expect(view.activity).toBeNull()
       expect(view.composer.placeholder).toBe('Message the agent to resume it…')

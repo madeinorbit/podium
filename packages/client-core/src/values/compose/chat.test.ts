@@ -428,7 +428,7 @@ describe('composer, queue, offer and activity', () => {
           session: session({ status: 'starting', queuedMessageCount: 2 } as Partial<SessionView>),
           justSent: false,
         }),
-      ).toEqual({ label: 'Waking the agent…', tone: 'working' })
+      ).toEqual({ label: 'Waking the agent…', tone: 'working', transient: 'waking' })
       // A `starting` session with an EMPTY queue is an ordinary spawn, not a wake.
       expect(
         chatActivityState({
@@ -444,7 +444,7 @@ describe('composer, queue, offer and activity', () => {
           session: session({ status: 'hibernated' }),
           justSent: true,
         }),
-      ).toEqual({ label: 'Waking the agent…', tone: 'working' })
+      ).toEqual({ label: 'Waking the agent…', tone: 'working', transient: 'waking' })
       // A LIVE session's justSent is the ordinary optimistic send, untouched.
       expect(
         chatActivityState({

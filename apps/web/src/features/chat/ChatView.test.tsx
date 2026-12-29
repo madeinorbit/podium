@@ -1581,6 +1581,31 @@ describe('ChatView sending into a hibernated session', () => {
     expect(storeActions.setPanelMode).toHaveBeenCalledWith(asSessionId('s1'), 'chat')
   })
 
+  it('times a wake from the queued message and leaves the optimistic gap timerless', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-03T00:00:07.000Z'))
+    try {
+      storeSessions = [
+        meta({
+          status: 'hibernated',
+          agentState: { phase: 'idle', since: '2026-06-02T23:39:19Z', nativeSubagentCount: 0 },
+        }),
+      ]
+      act(() => root.render(<ChatView sessionId={asSessionId('s1')} />))
+      await flush()
+      await submit()
+      await flush()
+      expect(container.querySelector('.feed-tail-label')?.textContent).toBe('Waking the agent')
+      expect(container.querySelector('.feed-tail-figure')).toBeNull()
+      const id = fakeTrpc.sessions.resumeAndSend.mutate.mock.calls.at(-1)![0].mutationId!
+      setFakeStore({ messageRecords: [sentRecord(id, 'pick this back up')] })
+      await flush()
+      expect(container.querySelector('.feed-tail-figure')?.textContent).toBe('0:06')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('shows the message as queued rather than forever "sending…"', async () => {
     act(() => {
       root.render(<ChatView sessionId={asSessionId('s1')} />)

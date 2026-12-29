@@ -184,6 +184,12 @@ export class Sends {
     return latest ?? (!inFlight && failed ? null : undefined)
   }
 
+  /** The wake clock starts with the queued message. Until the server stamps it, show no age. */
+  @lazy get wakeSince(): string | undefined {
+    const at = this.wakeRequestedAt
+    return at == null ? undefined : new Date(at).toISOString()
+  }
+
   @action start(): void {
     if (this.started || this.disposed) return
     this.started = true
