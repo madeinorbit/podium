@@ -293,7 +293,6 @@ describe('list_options', () => {
     // A filter by model shows every match, and counts none that was not asked for.
     const opus = (await h.call('list_options', { model: 'opus' })).data.agents
     expect(opus.every((each: Structured) => each.moreModels === 0)).toBe(true)
-    expect(data.connection.alerts).toBe('unavailable')
     expect(data.profiles).toContainEqual({
       name: 'my-review',
       description: 'For my-review.',
@@ -337,6 +336,7 @@ describe('list_options', () => {
       remembered: { machine: null, agent: 'Claude Code', model: 'Fable 5.2', effort: null },
       problem: null,
       profile: null,
+      alerts: 'unavailable',
     })
     expect(data.default).toMatchObject({ model: 'Fable 5.2' })
     expect(text).toContain('only the tasks you started in these repositories: "app"')
