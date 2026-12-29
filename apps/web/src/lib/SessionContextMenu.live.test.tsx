@@ -3,6 +3,7 @@ import type { MissionActionInputs } from '@podium/client-graph/mission-view'
 import { asSessionId } from '@podium/model'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { CloudContext } from '@/features/machines/cloud-place'
 import { SessionContextMenu } from './SessionContextMenu'
 
 const featureEnabled = vi.hoisted(() => ({ value: true }))
@@ -96,21 +97,25 @@ function meta(over: Partial<SessionViewInput> = {}): SessionView {
   } as SessionView
 }
 
-function open(session: SessionView = meta()): void {
+function open(session: SessionView = meta(), cloud = false): void {
   render(
-    <SessionContextMenu
-      session={session}
-      anchor={{ x: 10, y: 10 }}
-      onClose={vi.fn()}
-      onRename={vi.fn()}
-      poolInputs={{
-        repos: state.repos as MissionActionInputs['repos'],
-        machines: state.machines as MissionActionInputs['machines'],
-        issue: (state.issues as MissionActionInputs['issues']).find(
-          (issue) => issue.id === session.issueId,
-        ),
-      }}
-    />,
+    <CloudContext.Provider
+      value={{ last: {}, remember: vi.fn(), capabilities: { enabled: cloud, sizes: ['medium'] } }}
+    >
+      <SessionContextMenu
+        session={session}
+        anchor={{ x: 10, y: 10 }}
+        onClose={vi.fn()}
+        onRename={vi.fn()}
+        poolInputs={{
+          repos: state.repos as MissionActionInputs['repos'],
+          machines: state.machines as MissionActionInputs['machines'],
+          issue: (state.issues as MissionActionInputs['issues']).find(
+            (issue) => issue.id === session.issueId,
+          ),
+        }}
+      />
+    </CloudContext.Provider>,
   )
 }
 
@@ -128,6 +133,16 @@ afterEach(() => {
 })
 
 describe('SessionContextMenu handoff (POD-821)', () => {
+  it('moves a worktree to Cloud even when there is no second machine', () => {
+    const cwd = '/repo/.worktrees/change'
+    state.repos = [repoWire(MAC, '/repo', [cwd])]
+    state.machines = [machine(MAC)]
+    open(meta({ cwd }), true)
+    fireEvent.click(handoffItem())
+    fireEvent.click(screen.getByRole('menuitem', { name: /^Cloud/ }))
+    expect(handoffSession).toHaveBeenCalledWith(asSessionId('s'), 'cloud')
+  })
+
   it('hides handoff while the feature is disabled', () => {
     featureEnabled.value = false
     open()

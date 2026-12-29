@@ -150,7 +150,10 @@ export async function judgeSandbox(
   const busy =
     stopping(row) ||
     (!failed && row.powerDesired === 'awake' && (await store.machineCommands.hasOpen(machineId)))
-  const used = tasks.length > 0 || sessions.length > 0
+  // A move's target owns neither row until commit. During export only the
+  // source has a command, so the fresh sandbox would otherwise be deleted.
+  const used =
+    tasks.length > 0 || sessions.length > 0 || (await store.machineMoves.hasIncoming(machineId))
   // It could not be reached for its last save (`lastSaveEnded`): not before that date.
   const again = row.saveProblem === UNREACHABLE_TEXT ? row.deleteAt : null
   const notBefore = again !== null && Date.parse(again) > now ? again : null

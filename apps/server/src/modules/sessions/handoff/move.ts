@@ -251,6 +251,12 @@ export function moveEndSentence(
   if (reason === 'export-package-too-large') {
     return `The session is too large to move (at most ${MACHINE_COMMAND_FILE_MAX_BYTES / 1024 / 1024} MiB).`
   }
+  if (reason === 'export-missing-transcript')
+    return `Podium couldn't find the saved conversation on ${names.source}, so the session stayed there.`
+  if (reason === 'export-failed')
+    return `Podium couldn't pack the conversation and worktree on ${names.source}, so the session stayed there.`
+  if (reason === 'import-failed')
+    return `Podium couldn't restore the conversation and worktree on ${names.target}, so the session stayed on ${names.source}.`
   if (reason.endsWith('-expired')) {
     const machine = reason.startsWith('export') ? names.source : names.target
     return `${machine} did not connect in time; the session was not moved.`
@@ -284,6 +290,14 @@ async function legEndOf(
   let resultReads = false
   let emptyHave = false
   let accessHeld = false
+  let reason = command.reason
+  // The daemon's text can include paths, git diagnostics or credentials. Translate
+  // known failures to stable reasons before the rollback, never relay arbitrary text.
+  if (leg === 'export' && state === 'failed' && reason === 'export-failed') {
+    const failure = HandoffExportFailure.safeParse(command.result)
+    if (failure.success && /^(Claude|Codex) transcript not found$/.test(failure.data.error ?? ''))
+      reason = 'missing-transcript'
+  }
   if (state === 'succeeded') {
     switch (leg) {
       case 'prepare': {
@@ -314,7 +328,7 @@ async function legEndOf(
     round,
     state,
     handedOver: command.handedOver,
-    reason: command.reason,
+    reason,
     resultReads,
     emptyHave,
     accessHeld,
@@ -705,6 +719,8 @@ async function carryOutEnd(
       { handoffTargetMachineId: null },
       { handoffTargetMachineId: move.targetMachineId },
     )
+    // A move to Cloud may have made an otherwise empty sandbox.
+    await askSandboxEnd(store, move.targetMachineId)
     if (final.after === 'rollback-run') {
       const refusal = await createLaunch(store, scope, move, 'source')
       if (refusal !== undefined) final = afterRunRefused(final, refusal)

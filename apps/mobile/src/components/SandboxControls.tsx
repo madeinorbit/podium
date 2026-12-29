@@ -63,6 +63,8 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
         : undefined,
     [machineId, action, label, icon, hint, disabled],
   )
+  // A move into Cloud that failed leaves the session on an ordinary machine.
+  const failure = !box && agent?.handoffFailure
   const panel = useMemo(
     () =>
       box ? (
@@ -72,8 +74,15 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
           session={session}
           trigger={trigger}
         />
+      ) : failure ? (
+        <Text
+          accessibilityRole="alert"
+          style={{ ...sans(400), color: color.dangerText, fontSize: font.small }}
+        >
+          {failure}
+        </Text>
       ) : null,
-    [box, session],
+    [box, session, failure],
   )
   return { item, panel }
 }

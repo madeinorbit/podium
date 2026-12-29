@@ -7,7 +7,7 @@ import { declaredValue, manifestFor } from '@podium/harness'
 
 export { codexTranscriptPlacement } from '@podium/harness'
 
-import type { SessionArchive } from '@podium/harness/driver/host'
+import type { SessionArchive, TerminalHostPorts } from '@podium/harness/driver/host'
 import type { AgentKind, Attribution, IssueId, MachineId, RepoId, SessionId } from '@podium/model'
 import { HandoffManifest, type HandoffManifest as HandoffManifestType } from '@podium/model'
 import { archivePathParts, validateConversationArchive } from './handoff-driver-bridge'
@@ -331,8 +331,10 @@ export async function transcriptForExport(input: {
   cwd: string
   resumeValue: string
   home: string
+  located?: { stateDir: string; path: string }
 }): Promise<{ path: string; relativeDir?: string }> {
   return handoffTranscriptFor(input.agentKind).transcriptForExport({
+    ...(input.located ? { located: input.located } : {}),
     cwd: input.cwd,
     homeDir: input.home,
     resumeValue: input.resumeValue,
@@ -449,6 +451,8 @@ export async function exportHandoffPackage(input: {
    * file locator below owns it. Never both, never neither without a throw.
    */
   conversation?: SessionArchive
+  /** After the process stops, use the same daemon home lookup as a live driver. */
+  archiveTranscript?: TerminalHostPorts['archiveTranscript']
 }): Promise<{ manifest: HandoffManifestType; stagePath: string; sizeBytes: number }> {
   const home = input.homeDir ?? homedir()
   const stageDir = stageDirFor(home)
@@ -491,13 +495,14 @@ export async function exportHandoffPackage(input: {
       transcriptRelativeDir = parts.relativeDir
       transcriptBytes = first.bytes
     } else {
-      const transcript = await transcriptForExport({
+      const locate =
+        input.archiveTranscript ?? ((request) => transcriptForExport({ ...request, home }))
+      const transcript = await locate({
         agentKind: input.agentKind,
         // Claude buckets transcripts by cwd, so look in the bucket the agent ran
         // in — the drifted cwd reconstructed from the worktree root + subpath.
         cwd: join(cwd, source.subpath),
         resumeValue: input.resume.value,
-        home,
       })
       transcriptFilename = basename(transcript.path)
       transcriptRelativeDir = transcript.relativeDir

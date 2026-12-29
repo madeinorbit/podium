@@ -557,6 +557,51 @@ it('names the task and the agent in the web header, never the model', async () =
   expect(screen.queryByText(/haiku/i)).toBeNull()
 })
 
+it('offers a running sandbox move and shows a conversation failure on the phone', async () => {
+  const machineId = asMachineId('helper')
+  const app = await renderWithMobileStore(<SessionScreen />, {
+    sessions: [session({ machineId, harnessHandoff: true })],
+    issues: [vessel()],
+    machines: [{ id: machineId, name: 'Invoices', online: true } as never],
+  })
+  const message =
+    "Podium couldn't find the saved conversation on Invoices, so the session stayed there."
+  act(() => {
+    app.replica.applySnapshot('cloudMachines', [
+      {
+        machineId,
+        purpose: 'sandbox',
+        size: 'medium',
+        powerDesired: 'awake',
+        powerObserved: 'awake',
+      } as never,
+    ])
+    const now = new Date().toISOString()
+    app.replica.applySnapshot('effects', [
+      {
+        id: 'eff_move',
+        kind: 'session.handoff',
+        target: { kind: 'session', id: 'sess_menu' },
+        input: { machineId: 'laptop' },
+        cancelRequested: false,
+        effect: {
+          status: 'failed',
+          attempts: 1,
+          error: { code: 'export-missing-transcript', message },
+        },
+        createdBy: 'user:test',
+        createdAt: now,
+        updatedAt: now,
+        revision: 1,
+      } as never,
+    ])
+  })
+  expect((await screen.findByRole('alert')).textContent).toBe(message)
+  fireEvent.click(await screen.findByLabelText(/Cloud ·/))
+  fireEvent.click(await screen.findByLabelText('Move to a machine'))
+  expect(await screen.findByText(/Where should .* run/)).toBeTruthy()
+})
+
 it('inspecting a sleeping helper leaves it asleep, and Wake targets its own sandbox', async () => {
   const machineId = asMachineId('helper')
   const submit = vi.fn(async () => ({

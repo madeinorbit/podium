@@ -1,4 +1,4 @@
-import type { IssueId, MachineId, MutationId, SessionId, WorkState } from '@podium/model'
+import type { IssueId, MutationId, Placement, SessionId, WorkState } from '@podium/model'
 import type { PodiumClientApi } from '../api'
 import type {
   IssueWorkAction,
@@ -95,7 +95,7 @@ export interface SessionsCommands<_TApi extends PodiumClientApi = PodiumClientAp
    * reads its progress (`handoff`, `handingOffTo`) from the record, on every
    * device, and the caller that says how it ended waits for it (`awaitEffect`).
    */
-  handoff: (sessionId: SessionId, machineId: MachineId) => Promise<string>
+  handoff: (sessionId: SessionId, machineId: Placement) => Promise<string>
   resume: (sessionId: SessionId) => Promise<SessionResurrectionResult>
   /**
    * Answer a session's question (POD-6415): a `session.answer` effect record,

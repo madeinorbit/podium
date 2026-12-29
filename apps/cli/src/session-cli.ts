@@ -15,7 +15,7 @@ import type {
   SessionRecapResult,
   SessionStatusResult,
 } from '@podium/model'
-import { canonicalIssueCloseReason } from '@podium/model'
+import { CLOUD_PLACE, canonicalIssueCloseReason } from '@podium/model'
 import { type SyncSubmitTransport, submitNow } from '@podium/protocol'
 import { resolveAgentRelay } from '@podium/runtime/config'
 import { declareFlags, flagTable, parseFlags, withUnknownFlagAs } from './argv'
@@ -269,11 +269,11 @@ function helpText(): string {
     '      this session from the others on the same issue. Re-run to retitle as the',
     '      work becomes clear. A name the USER set always wins and is never overwritten.',
     '      Only works inside a Podium-managed agent session (PODIUM_AGENT_RELAY).',
-    '  handoff <session-id> --to <machine> [--json]',
-    '      Move a LIVE session to another machine: its worktree, branch and',
-    '      conversation go with it, and it resumes there. Use `podium machine list`',
-    '      for the names. The target must be online, you must have `use` on it, and',
-    '      the harness must support handoff — the server refuses, with a reason.',
+    '  handoff <session-id> --to <machine> | --to cloud [--json]',
+    '      Move a running agent with its conversation, branch and uncommitted files.',
+    '      Pick a machine from `podium machine list` or use --to cloud to start a',
+    '      sandbox with your login. You need access to both machines and an agent',
+    '      that supports handoff.',
     '  stop [<session-id>] [--force] [--outside-scope]',
     '      Cleanly end a session: stop its process, FREE the worktree, KEEP the branch',
     '      + transcript (reversible — resume recreates the worktree from the branch).',
@@ -370,13 +370,17 @@ export async function runSessionCli(
   if (command === 'handoff') {
     const selector = args.to
     if (typeof selector !== 'string' || selector.length === 0) {
-      throw new SessionCliError('handoff needs --to <machine> (see `podium machine list`)')
+      throw new SessionCliError(
+        'handoff needs --to <machine> or --to cloud (see `podium machine list`)',
+      )
     }
     const { selectMachine, MachineCliError } = await import('./machine-cli')
-    const machines = (await client.machines.list.query()) as Parameters<typeof selectMachine>[0]
-    let machineId: string
+    let machineId: string = CLOUD_PLACE
     try {
-      machineId = selectMachine(machines, selector).id
+      if (selector !== CLOUD_PLACE) {
+        const machines = (await client.machines.list.query()) as Parameters<typeof selectMachine>[0]
+        machineId = selectMachine(machines, selector).id
+      }
     } catch (error) {
       // Same refusal, this command's error type — `podium session` reports
       // SessionCliError, and leaking a second class here would print the wrong prefix.

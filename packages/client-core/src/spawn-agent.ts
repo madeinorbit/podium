@@ -6,6 +6,7 @@ import type {
   IssueId,
   MachineId,
   MutationId,
+  Placement,
   RepoId,
   SessionId,
 } from '@podium/model'
@@ -302,7 +303,7 @@ export const SESSION_HANDOFF_KIND = 'session.handoff'
 export function sessionHandoffEffect(args: {
   effectId: string
   sessionId: SessionId
-  machineId: MachineId
+  machineId: Placement
 }): EffectCreateInput {
   return {
     id: args.effectId,

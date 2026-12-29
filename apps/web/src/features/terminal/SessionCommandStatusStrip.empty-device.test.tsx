@@ -57,6 +57,38 @@ describe('the session command strip', () => {
     expect(mounted.commands.dismissEffect).toHaveBeenCalledWith('eff_park')
   })
 
+  it('shows a conversation failure when a move was started on another device', async () => {
+    const message =
+      "Podium couldn't find the saved conversation on Cloud, so the session stayed there."
+    await mountOnEmptyDevice(<SessionCommandStatusStrip sessionId={SESSION} />, {
+      world: (server) => {
+        const now = new Date().toISOString()
+        server.put('session', SESSION, {
+          sessionId: SESSION,
+          title: 'Moving session',
+          status: 'live',
+          cwd: '/r',
+          agentKind: 'claude-code',
+          createdAt: now,
+          lastActiveAt: now,
+        })
+        server.put('effect', 'eff_move', {
+          id: 'eff_move',
+          kind: 'session.handoff',
+          target: { kind: 'session', id: SESSION },
+          input: { machineId: 'laptop' },
+          cancelRequested: false,
+          effect: { status: 'failed', error: { code: 'export-missing-transcript', message } },
+          createdBy: null,
+          createdAt: now,
+          updatedAt: now,
+          revision: 1,
+        })
+      },
+    })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+  })
+
   it('shows nothing for a parked session without a trouble record', async () => {
     const mounted = await mountOnEmptyDevice(<SessionCommandStatusStrip sessionId={SESSION} />)
     await mounted.untilIdle()

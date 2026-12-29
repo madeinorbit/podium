@@ -45,6 +45,16 @@ async function save(
 }
 
 describe('completed machine-move retention on both engines', () => {
+  it('keeps an incoming target in use only while its move is open', async () => {
+    const target = asMachineId('target')
+    const move = await save(a, 'pending', 0, null)
+    expect(await a.machineMoves.hasIncoming(target)).toBe(true)
+    expect(await b.machineMoves.hasIncoming(target)).toBe(false)
+    expect(await a.machineMoves.hasIncoming(move.sourceMachineId)).toBe(false)
+    await a.machineMoves.writeOpen(move, { outcome: 'failed' }, 1)
+    expect(await a.machineMoves.hasIncoming(target)).toBe(false)
+  })
+
   it('takes at most a batch, oldest first with id ties, including the cutoff', async () => {
     // Insert out of retention order, with open and recent rows beside the victims.
     await save(a, 'b', 100, 'failed')

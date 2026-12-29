@@ -8,9 +8,11 @@ import { useCommands, useRequestClient } from '@podium/client-core/react'
 import type { MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
 import { type AgentKind, asIssueId, CLOUD_PLACE, type CloudPlace } from '@podium/model/browser'
+import { Cloud } from 'lucide-react'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
+import { MENU_ITEM, MENU_SUBTEXT } from '@/lib/menu-surface'
 import { usePersistedUiState } from '@/lib/use-persisted-ui-state'
 
 export const CloudContext = createContext<{
@@ -99,3 +101,36 @@ export function useCloudPicker() {
   }
 }
 export type CloudPicker = ReturnType<typeof useCloudPicker>
+
+/** An ordinary machine can send a running agent to a fresh sandbox. */
+export function useCloudHandoff() {
+  const { capabilities, pool } = useContext(CloudContext)
+  const picker = cloudPicker(capabilities)
+  return (session?: { machineId?: string | null; agentKind: string } | null) => {
+    if (!session || !picker.supports(session.agentKind)) return undefined
+    if (pool && session.machineId && here(pool.model('machine', session.machineId))?.isSandbox)
+      return undefined
+    return {
+      label: 'Cloud',
+      hint: picker.status(session.agentKind).description,
+    }
+  }
+}
+
+/** Keep the login sentence legible in either handoff submenu. */
+export function CloudHandoffItem({ hint, onSelect }: { hint?: string; onSelect: () => void }) {
+  return (
+    <button
+      data-pressable
+      type="button"
+      role="menuitem"
+      className={`${MENU_ITEM} flex-col items-stretch gap-0.5`}
+      onClick={onSelect}
+    >
+      <span className="flex items-center gap-2">
+        <Cloud size={14} aria-hidden="true" /> Cloud · own sandbox
+      </span>
+      {hint && <span className={`${MENU_SUBTEXT} whitespace-normal`}>{hint}</span>}
+    </button>
+  )
+}
