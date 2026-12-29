@@ -1692,7 +1692,7 @@ export class SessionModel extends EntityModel {
    * Running, and its machine is known to be offline right now (ADR 12 D1,
    * POD-6646): a condition read from this user's LiveStore, never a stored
    * status. Before the machine's first reading it is unknown, and unknown is
-   * not reconnecting, so an app started offline never shows a stale answer.
+   * not reconnecting. The standing still needs a known live link to count work.
    */
   @lazy get reconnecting(): boolean {
     return isSessionReconnecting(this.status, this.machineOnline) && !this.cloudSleepState

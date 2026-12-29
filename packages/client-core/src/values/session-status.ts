@@ -325,11 +325,11 @@ export function sessionErrored(s: StandingSource): boolean {
   return viewStanding(s).word === 'error'
 }
 
-export function sessionErrorLabel(s: SessionView): string | null {
+export function sessionErrorLabel(s: StandingSource): string | null {
   return sessionErrored(s) ? errorPhrase(seatErrorClass(s) ?? undefined, 'sentence') : null
 }
 
-export function sessionErrorLine(s: SessionView): string | null {
+export function sessionErrorLine(s: StandingSource): string | null {
   return sessionErrored(s) ? errorPhrase(seatErrorClass(s) ?? undefined, 'lower') : null
 }
 

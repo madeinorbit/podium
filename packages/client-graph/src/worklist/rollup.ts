@@ -161,10 +161,13 @@ export function seatVerdictOf(
   taskOpen = true,
 ): SeatVerdict {
   const facts = session as SeatSessionFacts
-  const standing = sessionStanding(facts, {issueClosed: !taskOpen, pendingInteractions: interactions.count})
+  const standing = sessionStanding(facts, {
+    issueClosed: !taskOpen,
+    pendingInteractions: interactions.count,
+  })
   const working = countsAsWorking(standing)
   const stateSince = Date.parse(session.agentState?.since ?? session.lastActiveAt)
-  const shown = {...session, standing}
+  const shown = { ...session, standing }
   const role = (name: SeatRole): RoleVerdict =>
     roleVerdictOf(coordinatedSeat(facts, name, interactions, taskOpen), stateSince)
   const roles = { coordinator: role('coordinator'), delegate: role('delegate') }

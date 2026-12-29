@@ -173,12 +173,13 @@ export interface IssueCommandDeps {
    * session service's `principalFor`.
    */
   principalFor(capability: Capability): Promise<CommandPrincipal>
+  /** Live machine links for the working count in a session summary. */
+  connectedMachines?(): Promise<ReadonlySet<import('@podium/model').MachineId>>
   /** The member sessions of ONE issue, wired [POD-1639]. `issues.get` embeds
    *  them in its reply, so these do cross to a reader — but only an issue's
    *  own handful, never the fleet. `forUser` is the reader: a read handed to a
    *  person carries only the sessions they may read (POD-6285). Omitted, it is
    *  the server's own lookup. */
-  connectedMachines?(): Promise<ReadonlySet<import('@podium/model').MachineId>>
   listSessionsForIssue(
     worktreePath: string | null,
     issueId: IssueId,
