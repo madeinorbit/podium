@@ -27,6 +27,12 @@ const openRemembered: Act = async (page) => {
   await page.getByText('What it remembers').scrollIntoViewIfNeeded()
   await page.getByText('How long the model thinks before acting.').scrollIntoViewIfNeeded()
 }
+const showAlerts =
+  (open: Act): Act =>
+  async (page) => {
+    await open(page)
+    await page.getByText('Last delivery').scrollIntoViewIfNeeded()
+  }
 const askRevoke: Act = async (page) => {
   await openClaude(page)
   await page.getByRole('button', { name: 'Revoke…' }).click()
@@ -57,6 +63,10 @@ const scenes: readonly Scene[] = [
   { name: 'paused-narrow', size: NARROW, act: openGrok },
   { name: 'remembered', size: WIDE, act: openRemembered },
   { name: 'remembered-narrow', size: NARROW, act: openRemembered },
+  { name: 'alerts', size: WIDE, act: showAlerts(openClaude) },
+  { name: 'alerts-narrow', size: NARROW, act: showAlerts(openClaude) },
+  { name: 'alerts-stopped', size: WIDE, act: showAlerts(openGrok) },
+  { name: 'alerts-stopped-narrow', size: NARROW, act: showAlerts(openGrok) },
   { name: 'revoke-confirm', size: WIDE, act: askRevoke },
   { name: 'revoked', size: WIDE, act: revoke },
 ]

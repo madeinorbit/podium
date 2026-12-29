@@ -29,6 +29,7 @@ import { Input } from '@/components/ui/input'
 import { useAgeNow, useDeadlineNow } from '@/lib/clock-hooks'
 import { useSettingsFrame } from '../settings-frame'
 import { settingsReceipt } from '../settings-receipt'
+import { ConnectionAlertsSection } from './connection-alerts'
 import {
   type Choice,
   type Connection,
@@ -371,6 +372,7 @@ const OpenConnection = observer(function OpenConnection({
           ))}
       </Section>
       <RememberedSection view={view} connection={connection} />
+      {view.alerts && <ConnectionAlertsSection api={view.alerts} id={id} name={name} />}
       <Section title="Access">
         <SwitchRow
           label={`Pause ${name}`}

@@ -809,6 +809,22 @@ const latestPendingOperator = prepared((db, t) =>
     .prepare(),
 )
 
+/** The newest message handed to one session, through `idx_messages_delivered_to_time`. */
+const newestHandedTo = prepared((db, t) =>
+  db
+    .select()
+    .from(t.messages)
+    .where(
+      inWorkspace(
+        t.messages,
+        eq(t.messages.deliveredTo, param(t.messages.deliveredTo, 'sessionId')),
+      ),
+    )
+    .orderBy(desc(t.messages.createdAt), desc(t.messages.id))
+    .limit(1)
+    .prepare(),
+)
+
 /**
  * "The `sessionId` placeholder has a receipt for this row", the subquery of
  * {@link pendingForSession}. A builder, not a statement: built once per store
@@ -2166,6 +2182,12 @@ export class MessagesRepository {
    * Sends in the same clock tick are ordered by descending message id. */
   async latestPendingOperatorForSession(sessionId: SessionId): Promise<MessageRow | undefined> {
     const row = await latestPendingOperator(this.db).get({ sessionId })
+    return row ? mapMessage(row) : undefined
+  }
+
+  /** The newest message handed to one session, whoever sent it and whatever became of it. */
+  async newestHandedTo(sessionId: SessionId): Promise<MessageRow | undefined> {
+    const row = await newestHandedTo(this.db).get({ sessionId })
     return row ? mapMessage(row) : undefined
   }
 

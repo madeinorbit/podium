@@ -32,6 +32,7 @@ import {
 } from '../assistant-mcp/start-options'
 import { ToolRefusal } from '../assistant-mcp/tool-refusal'
 import type { PlainTargetCheck } from '../plain-command/entry'
+import type { AssistantAlertService, AssistantAlertsView } from './notify-service'
 import { repoNames } from './repo-names'
 import {
   AssistantConnectionNotFound,
@@ -49,6 +50,8 @@ export interface AssistantConnectionState {
     AssistantConnectionService,
     'list' | 'updatePolicy' | 'revoke' | 'signInsOf' | 'namesOf'
   >
+  /** Its alerts (POD-9406, notify-service.ts). */
+  readonly alerts: Pick<AssistantAlertService, 'view' | 'change' | 'test'>
   readonly profiles: Pick<AgentProfileService, 'find'>
   /** The registered repositories the caller may work in. */
   readonly repos: () => Promise<
@@ -223,7 +226,7 @@ export async function repoChoices(
 /** Only a person, never an agent session acting for one. */
 export const humanOnly: PlainTargetCheck = (principal) => principal.kind === 'user'
 
-const asTrpcError = (error: unknown): never => {
+export const asTrpcError = (error: unknown): never => {
   if (error instanceof AssistantConnectionNotFound) {
     throw new TRPCError({ code: 'NOT_FOUND', message: error.message })
   }
@@ -301,6 +304,18 @@ export async function revokeConnection(
   return { id: row.id, revokedAt: row.revokedAt }
 }
 
+export const setAlerts = async (
+  state: AssistantConnectionState,
+  { id, ...change }: InputOf<'setAlerts'>,
+): Promise<AssistantAlertsView> =>
+  await state.alerts.change(state.member, id, change).catch(asTrpcError)
+
+export const testAlerts = async (
+  state: AssistantConnectionState,
+  { id }: InputOf<'testAlerts'>,
+): Promise<{ readonly queued: true }> =>
+  await state.alerts.test(state.member, id).catch(asTrpcError)
+
 export type AssistantConnectionHandler<In, Out> = (
   state: AssistantConnectionState,
   input: In,
@@ -325,6 +340,16 @@ export const ASSISTANT_CONNECTION_COMMANDS_TRPC = {
     contract: ASSISTANT_CONNECTION_CONTRACTS.revoke,
     targetPermitted: humanOnly,
     handler: revokeConnection satisfies AssistantConnectionHandler<InputOf<'revoke'>, unknown>,
+  },
+  setAlerts: {
+    contract: ASSISTANT_CONNECTION_CONTRACTS.setAlerts,
+    targetPermitted: humanOnly,
+    handler: setAlerts satisfies AssistantConnectionHandler<InputOf<'setAlerts'>, unknown>,
+  },
+  testAlerts: {
+    contract: ASSISTANT_CONNECTION_CONTRACTS.testAlerts,
+    targetPermitted: humanOnly,
+    handler: testAlerts satisfies AssistantConnectionHandler<InputOf<'testAlerts'>, unknown>,
   },
 } as const satisfies Record<AssistantConnectionContractName, AssistantConnectionCommand>
 

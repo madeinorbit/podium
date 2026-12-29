@@ -687,6 +687,24 @@ const peopleGroup: Group = {
         await store.assistantConnections.end(people.SHARED.connection, AT)
       },
     },
+    assistantAlerts: {
+      read: async ({ store }) => ({
+        own: await store.assistantAlerts.get(people.SHARED.connection),
+        wanted: await store.assistantAlerts.wantedFor(asSessionId('session-1')),
+      }),
+      write: async ({ store }) => {
+        await store.assistantAlerts.set(people.SHARED.connection, {
+          on: true,
+          settings: {
+            url: 'https://a.example/',
+            keyed: false,
+            failures: 0,
+            stopped: null,
+            last: null,
+          },
+        })
+      },
+    },
 
     identityUpgrade: {
       read: async ({ store }) => ({ honoured: await store.signInCarryOver.countHonoured() }),

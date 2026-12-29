@@ -71,6 +71,7 @@ import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
 import { bindReplyCheck } from './modules/assistant-connections/hand-over-check'
+import { AssistantAlertService } from './modules/assistant-connections/notify-service'
 import {
   connectionReplyCheck,
   replyMessageDecision,
@@ -413,6 +414,8 @@ export interface ApiServiceMembers {
   readonly agentProfiles: AgentProfileService
   /** The outside assistants members connected, and the principal each acts as (POD-9275): rows. */
   readonly assistantConnections: AssistantConnectionService
+  /** Where a connected assistant is told about its tasks (POD-9406). */
+  readonly assistantAlerts: AssistantAlertService
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
@@ -2271,6 +2274,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     notices,
     agentProfiles,
     assistantConnections,
+    assistantAlerts: new AssistantAlertService(store),
     personMemory,
     cloudMachines,
     cloudSettings: (user) =>

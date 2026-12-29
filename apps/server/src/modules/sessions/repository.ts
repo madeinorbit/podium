@@ -32,6 +32,7 @@ import {
   type SessionColumnValues,
   sessionColumnValues,
 } from '../../store/sessions'
+import { scheduleAssistantAlert } from '../assistant-connections/notify-refs'
 import type { WriteFunnel } from '../funnel'
 import type { MemoryService } from '../memory/service'
 import { scheduleAttentionPush } from '../notify/attention-push'
@@ -1268,6 +1269,9 @@ export class SessionRepository {
                 draft.agentState,
               )
             }
+            // The bot that started the task is told too, also of a crash (POD-9406).
+            if (draft.status === 'exited' || draft.agentStateLive)
+              await scheduleAssistantAlert(this.store, session.sessionId, session, draft)
           }
         },
       })

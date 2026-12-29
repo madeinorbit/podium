@@ -3579,6 +3579,10 @@ export const assistantConnections = sqliteTable(
     defaultAgent: text('default_agent'),
     defaultModel: text('default_model'),
     defaultEffort: text('default_effort'),
+    /** Its person switched on alerts (POD-9406); the address and the last delivery are beside it. */
+    alertsOn: integer('alerts_on', { mode: 'boolean' }).default(sql`0`).notNull(),
+    /** `AlertSettings` (store/assistant-alerts.ts); the key is a sealed row of `workspace_secrets`. */
+    alertsJson: text('alerts_json'),
     ...workspaceColumn(),
   },
   (table) => [

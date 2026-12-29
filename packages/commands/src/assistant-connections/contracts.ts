@@ -1,5 +1,6 @@
 /**
- * ASSISTANT CONNECTIONS: `assistantConnections.update · revoke` (POD-9275).
+ * ASSISTANT CONNECTIONS: `assistantConnections.update · revoke` (POD-9275), and
+ * `setAlerts · testAlerts` (POD-9406): where Podium tells the assistant about its tasks.
  *
  * A connection is one member's link to one outside assistant (ChatGPT, Claude,
  * Grok): ADR 9's delegation record, matrix row `delegation-record`. The member
@@ -71,6 +72,17 @@ export const assistantConnectionUpdateInput = z.object({
 
 export const assistantConnectionRevokeInput = z.object({ id: ConnectionId })
 
+export const assistantConnectionSetAlertsInput = z.object({
+  id: ConnectionId,
+  /** Where alerts are POSTed (`https`); `null` = forget the address and the key. Omit to keep it. */
+  url: z.string().max(2_000).nullable().optional(),
+  /** The key sent with them, write-only; `null` = none. Omit to keep it. */
+  key: z.string().max(5_000).nullable().optional(),
+  on: z.boolean().optional(),
+})
+
+export const assistantConnectionTestAlertsInput = z.object({ id: ConnectionId })
+
 const POLICY_RATIONALE =
   'A member edits their OWN connection. `resource: "none"`: the row is keyed by its member, the ' +
   'service compares that member with the caller and refuses anything else as unknown, so there is ' +
@@ -101,6 +113,15 @@ const REDACTION: RedactionPolicy = {
     'Nothing redacted. The input is a connection id, a name, repository ids, a profile name, the remembered machine, agent, model and effort, and two flags; the output is ' +
     'the connection row (names, policy, dates). No token or credential is stored on ' +
     'the row, so none can be returned.',
+}
+
+const KEY_REDACTION: RedactionPolicy = {
+  reviewed: true,
+  inputPaths: ['key'],
+  outputPaths: [],
+  note:
+    '`key` is the credential of the assistant’s webhook and is redacted from every log and audit ' +
+    'record. The result says only that a key is stored.',
 }
 
 const OWNERSHIP: CreationOwnership = {
@@ -176,9 +197,24 @@ export const assistantConnectionRevokeContract = {
   conflictRule: CONFLICT_RULE,
 } as const satisfies CommandContract<typeof assistantConnectionRevokeInput>
 
+export const assistantConnectionSetAlertsContract = {
+  ...assistantConnectionUpdateContract,
+  name: 'assistantConnections.setAlerts',
+  input: assistantConnectionSetAlertsInput,
+  redaction: KEY_REDACTION,
+} as const satisfies CommandContract<typeof assistantConnectionSetAlertsInput>
+
+export const assistantConnectionTestAlertsContract = {
+  ...assistantConnectionUpdateContract,
+  name: 'assistantConnections.testAlerts',
+  input: assistantConnectionTestAlertsInput,
+} as const satisfies CommandContract<typeof assistantConnectionTestAlertsInput>
+
 export const ASSISTANT_CONNECTION_CONTRACTS = {
   update: assistantConnectionUpdateContract,
   revoke: assistantConnectionRevokeContract,
+  setAlerts: assistantConnectionSetAlertsContract,
+  testAlerts: assistantConnectionTestAlertsContract,
 } as const
 
 export type AssistantConnectionContractName = keyof typeof ASSISTANT_CONNECTION_CONTRACTS

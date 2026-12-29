@@ -10,6 +10,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import { SettingsFrame } from '../settings-frame'
+import type { AlertsChange, ConnectionAlerts } from './connection-alerts-view'
 import { ConnectionsSection } from './connections'
 import type { Connection, ConnectionsApi } from './connections-view'
 
@@ -269,6 +270,38 @@ describe('Settings → Connections', () => {
     fireEvent.click(pause)
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, paused: false }))
     expect(await detail.findByText(/is refused while paused/)).toBeTruthy()
+  })
+
+  it('sets where it is told about its tasks, tests that, and never shows the key', async () => {
+    const id = asAssistantConnectionId('acn-Grok')
+    let alerts: ConnectionAlerts = {
+      available: true,
+      on: false,
+      url: null,
+      hasKey: false,
+      stopped: null,
+      last: null,
+    }
+    const change = vi.fn(async (_id: AssistantConnectionId, { key, ...rest }: AlertsChange) => {
+      alerts = { ...alerts, ...rest, ...(key === undefined ? {} : { hasKey: key !== null }) }
+      return alerts
+    })
+    const test = vi.fn(async () => {
+      const result = 'The server refused the key (401).'
+      alerts = { ...alerts, last: { at: at(0), ok: false, result } }
+    })
+    open({ ...fakeApi([connection('Grok')]), alerts: { read: async () => alerts, change, test } })
+    const detail = await detailOf('Grok')
+    const address = await detail.findByRole('textbox', { name: 'Webhook address' })
+    expect(detail.queryByRole('switch', { name: 'Tell Grok' })).toBeNull()
+    fireEvent.change(address, { target: { value: 'https://hooks.example/1' } })
+    fireEvent.blur(address)
+    fireEvent.click(await detail.findByRole('switch', { name: 'Tell Grok' }))
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(id, { on: true }))
+    expect(change).toHaveBeenCalledWith(id, { url: 'https://hooks.example/1' })
+
+    fireEvent.click(detail.getByRole('button', { name: 'Send a test' }))
+    expect(await detail.findByText(/refused the key/, {}, { timeout: 4_000 })).toBeTruthy()
   })
 
   it('reads again when the person comes back from the assistant’s window', async () => {

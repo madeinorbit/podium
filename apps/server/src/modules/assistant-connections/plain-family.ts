@@ -9,6 +9,7 @@ export const ASSISTANT_CONNECTION_PLAIN_FAMILY = definePlainFamily({
   family: 'assistantConnections',
   service: (state): AssistantConnectionState => ({
     connections: state.services.assistantConnections,
+    alerts: state.services.assistantAlerts,
     profiles: state.services.agentProfiles,
     repos: async () => await readableRepos(state.store, state.principal),
     member: state.caller.userId,

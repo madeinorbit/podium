@@ -15,6 +15,10 @@ import {
 } from '@podium/model/browser'
 import { useMemo, useSyncExternalStore } from 'react'
 import type {
+  AlertsApi,
+  ConnectionAlerts,
+} from '@/features/settings/sections/connection-alerts-view'
+import type {
   Connection,
   ConnectionsApi,
   DefaultsChange,
@@ -126,6 +130,66 @@ function remembered(
   }
 }
 
+/** Claude has alerts that work, Grok's were switched off, the others have none (POD-9406). */
+function fakeAlerts(): AlertsApi {
+  const none: ConnectionAlerts = {
+    available: true,
+    on: false,
+    url: null,
+    hasKey: false,
+    stopped: null,
+    last: null,
+  }
+  const stored = new Map<string, ConnectionAlerts>([
+    [
+      'acn-Claude',
+      {
+        ...none,
+        on: true,
+        url: 'https://api.anthropic.com/v1/claude_code/routines/trig_01/fire',
+        hasKey: true,
+        last: { at: at(-9 * MINUTE), ok: true, result: 'Delivered.', task: 'POD-412' },
+      },
+    ],
+    [
+      'acn-Grok bot',
+      {
+        ...none,
+        url: 'https://hooks.grok.example/routine/7',
+        hasKey: true,
+        stopped: 'Switched off after 5 failed deliveries in a row.',
+        last: {
+          at: at(-3 * 60 * MINUTE),
+          ok: false,
+          result: 'The server refused the key (401).',
+          task: 'POD-398',
+        },
+      },
+    ],
+  ])
+  const read = (id: string): ConnectionAlerts => stored.get(id) ?? none
+  return {
+    read: async (id) => read(id),
+    change: async (id, { url, key, on }) => {
+      const before = read(id)
+      const next =
+        url === null
+          ? none
+          : {
+              ...before,
+              ...(url === undefined ? {} : { url }),
+              ...(key === undefined ? {} : { hasKey: key !== null }),
+              ...(on === undefined ? {} : { on, stopped: null }),
+            }
+      stored.set(id, next)
+      return next
+    },
+    test: async (id) => {
+      stored.set(id, { ...read(id), last: { at: at(0), ok: true, result: 'Delivered.' } })
+    },
+  }
+}
+
 export function fakeConnections(empty: boolean): ConnectionsApi {
   let rows = empty ? [] : CONNECTIONS
   const find = (id: AssistantConnectionId): Connection => {
@@ -155,5 +219,6 @@ export function fakeConnections(empty: boolean): ConnectionsApi {
       find(id)
       rows = rows.filter((each) => each.id !== id)
     },
+    alerts: fakeAlerts(),
   }
 }

@@ -10,6 +10,7 @@ import { lazy } from '@podium/mobx-helpers'
 import type { AssistantConnectionId, RepoId } from '@podium/model/browser'
 import { action, observable } from 'mobx'
 import type { Trpc } from '@/app/trpc'
+import { type AlertsApi, alertsApi } from './connection-alerts-view'
 
 type ListAnswer = Awaited<ReturnType<Trpc['assistantConnections']['list']['query']>>
 /** A machine it can be told to remember, with the agents and models there. */
@@ -72,6 +73,8 @@ export interface ConnectionsApi {
     Pick<Connection, 'name' | 'repos' | 'agentProfileId' | 'defaults' | 'allTasks' | 'paused'>
   >
   revoke(input: { readonly id: AssistantConnectionId }): Promise<unknown>
+  /** Its alerts (connection-alerts.tsx); absent where the caller shows none. */
+  readonly alerts?: AlertsApi
 }
 
 export function connectionsApi(trpc: Trpc): ConnectionsApi {
@@ -91,6 +94,7 @@ export function connectionsApi(trpc: Trpc): ConnectionsApi {
         ...(paused === undefined ? {} : { paused }),
       }),
     revoke: ({ id }) => trpc.assistantConnections.revoke.mutate({ id }),
+    alerts: alertsApi(trpc),
   }
 }
 
@@ -111,6 +115,10 @@ export class ConnectionsView extends RequestAnswer<Answer> {
 
   constructor(private readonly api: ConnectionsApi) {
     super()
+  }
+
+  get alerts(): AlertsApi | undefined {
+    return this.api.alerts
   }
 
   reload(): Promise<void> {

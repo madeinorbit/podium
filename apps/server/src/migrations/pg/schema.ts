@@ -299,6 +299,11 @@ export const assistantConnections = pgTable(
     defaultModel: textC('default_model').$type<SqliteRow<'assistantConnections'>['defaultModel']>(),
     defaultEffort:
       textC('default_effort').$type<SqliteRow<'assistantConnections'>['defaultEffort']>(),
+    alertsOn: boolean('alerts_on')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'assistantConnections'>['alertsOn']>(),
+    alertsJson: jsonText('alerts_json').$type<SqliteRow<'assistantConnections'>['alertsJson']>(),
     workspaceId: textC('workspace_id')
       .notNull()
       .$type<SqliteRow<'assistantConnections'>['workspaceId']>(),
