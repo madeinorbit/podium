@@ -84,6 +84,7 @@ const DERIVED_QUERY_REACH: Readonly<Record<string, Reach>> = {
   'quota.summary': callerKeyed("the caller's custody machines"),
   'quota.history': callerKeyed("the caller's history"),
   'assistantConnections.list': callerKeyed("the caller's connected assistants"),
+  'assistantConnections.choices': callerKeyed('the machines the caller may use'),
   'assistantConnections.names': none(
     'the names of assistants that created tasks; tasks are readable by every member',
   ),

@@ -133,6 +133,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ...reads('workspace', ['limits']), // plan usage and limits (POD-8443): counts, no secrets
   // Queries that read a credential or a secret, or act beyond reading the workspace's records.
   ['assistantConnections.list', 'deny'], // connected assistants; a support member has none
+  ['assistantConnections.choices', 'deny'], // what an assistant can be told to remember
   ['cloud.agentSetup', 'deny'],
   ['cloud.settings', 'deny'],
   ['cloud.deletePreview', 'deny'],
