@@ -520,6 +520,12 @@ Inspect the redacted JSON, including base64 OSC messages, before committing.
 Run `bun run test:file -- scripts/agent-status/record.test.ts` to check the fixtures and
 redaction offline.
 
+`bun run test:agent-status:daemon -- permission restart-command` runs the same Claude in the
+terminal of a whole Podium of its own and prints each state as the server reads it. It also
+restarts the daemon (`restart-*`), sends a message to a waiting agent and checks the titles. Omit
+the names to run all, about ten seconds to a minute each. `--watched` plays an open terminal, and
+`--claude <binary>` tries another version. Linux only.
+
 #### Bun test files run by hand
 
 These are the only exceptions, listed as `MANUAL_BUN_TESTS` in that check. Run each with
