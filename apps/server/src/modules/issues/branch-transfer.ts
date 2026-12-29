@@ -308,6 +308,13 @@ export async function finish(
   const waiting = { startWaitsOn: endedId, machineId: target }
   const failWith = async (reason: string): Promise<void> => {
     const machine = await machineNameOf(store, target)
+    // A sandbox's clone that never finished was listed as its repository: the retry clones it.
+    if (
+      reason === 'missing-repository' &&
+      facts.targetRepoPath !== undefined &&
+      (await store.cloudMachines.get(target))?.purpose === 'sandbox'
+    )
+      await store.repos.removeRepo(facts.targetRepoPath, target)
     // With its plan, as a clone that failed: a retry sends the branch again.
     const sentence = branchFailureSentence(machine, reason)
     await failWaitingStart(store, scope, row, sentence, now, waiting, true)

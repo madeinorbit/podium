@@ -15,6 +15,7 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -412,7 +413,7 @@ describe('repo.clone after a daemon restart (check)', () => {
   ])('in a sandbox it clones again from the start, %s', async (_name, partial) => {
     const s = setup()
     const { bare, head } = bareRepository()
-    const kind = repoCloneCommand({ stateDir: () => s.state })
+    const kind = repoCloneCommand({ stateDir: () => s.state, againMs: 0 })
     const ctx = context()
     if (partial) {
       mkdirSync(join(s.state, COMMAND_MARKERS_FOLDER), { recursive: true })
@@ -431,6 +432,45 @@ describe('repo.clone after a daemon restart (check)', () => {
     expect(outcome).toMatchObject({ state: 'succeeded', result: { existed: false } })
     expect(git(join(s.parent, 'project'), 'rev-parse', 'HEAD')).toBe(head)
     expect(markers(s)).toEqual([])
+  })
+
+  it('in a sandbox it outlives the old daemon, which still removes the folder of its own clone', async () => {
+    const s = setup()
+    const { bare, head } = bareRepository()
+    let tries = 0
+    const spawnClone: CloneSpawn = async (...args) => {
+      const ended = await spawnCloneChild(...args)
+      if (++tries > 1) return ended
+      rmSync(join(s.parent, 'project'), { recursive: true, force: true })
+      return { ...ended, code: 128 }
+    }
+    const kind = repoCloneCommand({ stateDir: () => s.state, spawnClone, againMs: 0 })
+    const body = { ...named(s, { originUrl: bare }), sandbox: true as const }
+    const outcome = await checkOf(kind)(body, context())
+    expect(outcome).toMatchObject({ state: 'succeeded' })
+    expect(tries).toBe(2)
+    expect(git(join(s.parent, 'project'), 'rev-parse', 'HEAD')).toBe(head)
+  })
+
+  it('in a sandbox a clone that never finished makes way, a repository in use does not', async () => {
+    const s = setup()
+    const { bare } = bareRepository()
+    const kind = repoCloneCommand({ stateDir: () => s.state, homeDir: () => s.parent })
+    const body = {
+      machineId: 'machine-1',
+      repository: { originUrl: bare },
+      destination: { managed: { name: 'project', suffix: 'aaaa' } },
+      sandbox: true as const,
+    }
+    const path = join(s.parent, 'podium-repos', 'project-aaaa')
+    mkdirSync(join(path, '.git', 'objects'), { recursive: true })
+    expect(await kind.run(body, context())).toMatchObject({ state: 'succeeded' })
+    expect(readdirSync(join(s.parent, 'podium-repos'))).toEqual(['project-aaaa'])
+    // Used since: changed files keep it, whoever asks for a clone there.
+    const [file = ''] = readdirSync(path).filter((name) => name !== '.git')
+    writeFileSync(join(path, file), 'mine\n')
+    expect(await kind.run(body, context('effect:eff_other'))).toMatchObject({ reason: 'exists' })
+    expect(readFileSync(join(path, file), 'utf8')).toBe('mine\n')
   })
 
   it('a complete clone of the repository there: succeeded with its result', async () => {
