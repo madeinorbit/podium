@@ -874,16 +874,9 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
   [
     'apps/server/src/store/machine-commands.ts:anyOpen [undefined]',
     {
-      // Ended commands are the history; the open ones, a few of each machine.
-      reshape: [
-        `UPDATE machine_commands SET state = 'succeeded', ended_at = created_at WHERE right(id, 2) <> '00'`,
-        `UPDATE machine_commands SET state = 'waiting', ended_at = NULL WHERE right(id, 2) = '00'`,
-      ],
-      analyze: ['machine_commands'],
-      // The workspace, the machine, the open states and the limit of one.
-      values: [WS_LITERAL, `'machine-1'`, `'waiting'`, `'received'`, `'running'`, '1'],
+      alsoReads: 'idx_machine_commands_seq',
       reason:
-        "Whether a sandbox still has a command to carry out, asked before it sleeps. On the seed any row may be open, so Postgres expects the first one soon in the machine's commands by number. Where ended commands are the history it reads the open states' range of idx_machine_commands_machine_state, as SQLite is told to (measured on the hosted database: 14 pages, 0.3 ms).",
+        "Whether a sandbox still has a command to carry out, asked before it sleeps. For a machine with few commands, as every one on the seed, Postgres walks them by number in idx_machine_commands_seq, whose key also starts (workspace_id, machine_id). For a machine with a long history it reads the open states' range of idx_machine_commands_machine_state, as SQLite is told to (measured on a hosted database, thousands of ended commands: 14 pages, 0.3 ms).",
     },
   ],
   ...(
