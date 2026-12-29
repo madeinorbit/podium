@@ -13,6 +13,7 @@ import {
   HelloMessage,
   MIN_CLIENT_WIRE_VERSION,
   type ServerMessage,
+  TerminalInputReceipts,
   versionSupport,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1168,6 +1169,57 @@ describe('reattach + offline input queue', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('echoes 85 keys within 1.5 s over a 250 ms terminal round trip', () => {
+    vi.useFakeTimers()
+    const sock = new BinaryInputSocket()
+    const hub = new SocketHub({ url: 'ws://x', makeSocket: () => sock })
+    const id = asSessionId('s1')
+    const decoder = new TextDecoder()
+    let visible = ''
+    const conn = hub.attach(id, {
+      onFrame: (bytes) => {
+        visible += decoder.decode(bytes)
+      },
+    })
+    hub.connect()
+    sock.open()
+    sock.recv({
+      type: 'welcome',
+      kindTokens: {},
+      clientId: 'c0',
+      caps: [CAP_TERMINAL_INPUT_BINARY_V1],
+    })
+    inputAttached(sock)
+
+    // The server forwards to a distant daemon. Only a native write echoes bytes,
+    // and both the output and the receipt travel the return leg.
+    const daemon = new TerminalInputReceipts()
+    let seq = 0
+    sock.sendBinary = (frame) => {
+      const { metadata, payload } = decodeBinaryEnvelope(frame, ClientPtyInputMetadata)
+      const { sessionId, input } = metadata
+      setTimeout(() => {
+        const outcome = daemon.receive(input, () => {
+          const data = b64Bytes(...payload)
+          setTimeout(() => {
+            sock.recv({ type: 'outputFrame', sessionId, epoch: 1, seq: ++seq, data })
+          }, 125)
+          return true
+        })
+        setTimeout(() => sock.recv({ type: 'terminalInputResult', sessionId, input, outcome }), 125)
+      }, 125)
+    }
+
+    const typed = '0123456789abcdef '.repeat(5)
+    for (const key of typed) {
+      conn.sendInput(key)
+      vi.advanceTimersByTime(8)
+    }
+    vi.advanceTimersByTime(1500 - typed.length * 8)
+    hub.dispose()
+    expect(visible).toBe(typed)
   })
 
   it('re-attaches without a stream cursor after rendering frames', () => {
