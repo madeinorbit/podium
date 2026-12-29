@@ -1154,7 +1154,7 @@ defineCommandKind<HandoffImportCommandBody>({
     const body = HandoffImportCommandBody.parse(command.body)
     return {
       ...body,
-      occupiedWorktreePaths: await occupiedWorktreePaths(store, command.machineId, body.sessionId),
+      occupiedWorktreePaths: await occupiedWorktreePaths(store, command.machineId, body),
     } satisfies HandoffImportCommandBody
   },
 })
@@ -1174,20 +1174,27 @@ defineCommandKind<HandoffFinishCommandBody>({
 })
 onCommandEnded(HANDOFF_ABORT_KIND, moveLegEnded)
 
-/** The folders of the other sessions on `machineId` that have not exited, at most 2000. */
+/**
+ * The folders of the other sessions on `machineId` that have not exited and may lie in the
+ * worktree the import wants. By its name alone: the machine compares the whole path, and only it
+ * can follow a link. A busy machine has thousands of others, too many for a command's body.
+ */
 export async function occupiedWorktreePaths(
   store: SessionStore,
   machineId: MachineId,
-  sessionId: SessionId | string,
+  target: Pick<HandoffImportCommandBody, 'sessionId' | 'worktreeName'>,
 ): Promise<string[]> {
-  return (await store.sessions.sessionsOnMachine(machineId))
+  const parts = (path: string) => path.split(/[\\/]/)
+  const name = parts(target.worktreeName).at(-1) ?? target.worktreeName
+  const folders = (await store.sessions.sessionsOnMachine(machineId))
     .filter(
       (other) =>
-        other.id !== sessionId &&
+        other.id !== target.sessionId &&
         !other.deletedAt &&
         other.machineId === machineId &&
-        other.status !== 'exited',
+        other.status !== 'exited' &&
+        parts(other.cwd).includes(name),
     )
     .map((other) => other.cwd)
-    .slice(0, 2000)
+  return [...new Set(folders)].slice(0, 2000)
 }

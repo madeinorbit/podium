@@ -5,7 +5,7 @@
  * list are `move.end-to-end.test.ts`.
  */
 import type { SessionRunCommandBody } from '@podium/protocol/daemon'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asSystemWrite } from '../../../plain-command-scope'
 import {
   EFFECT,
@@ -24,7 +24,7 @@ import { loginWaitId } from '../../machines/sandbox-login-refs'
 import { failLoginWaits, holdRunForLogin, releaseStartWaits } from '../login-start'
 import { runCommandId } from '../run-command'
 import { createRunCommand } from '../run-request'
-import { cancelMove, moveLegId } from './move'
+import { cancelMove, moveLegId, occupiedWorktreePaths } from './move'
 import { openMove } from './move-open'
 
 let h: MoveHarness
@@ -183,6 +183,27 @@ describe('a move between two machines', () => {
       transferId: id,
       role: 'target',
     })
+  })
+
+  it('tells the target only of the folders that may be in the way, on a machine with thousands', async () => {
+    const at = (id: string, cwd: string, more = {}) => ({
+      ...{ id, cwd, machineId: TGT, status: 'hibernated', deletedAt: null },
+      ...more,
+    })
+    const rows = [
+      ...Array.from({ length: 5_000 }, (_, n) => at(`ses_${n}`, `/src/app/.worktrees/other-${n}`)),
+      at('ses_same', '/linked/app/.worktrees/issue-42/apps/web'),
+      at('ses_twice', '/linked/app/.worktrees/issue-42/apps/web'),
+      at('ses_longer_name', '/src/app/.worktrees/issue-420'),
+      at('ses_over', '/src/app/.worktrees/issue-42', { status: 'exited' }),
+      at(SESSION, '/src/app/.worktrees/issue-42'),
+    ]
+    const sessions = vi.spyOn(h.store.sessions, 'sessionsOnMachine').mockResolvedValue(rows as never)
+    const target = { sessionId: SESSION, worktreeName: '.worktrees/issue-42' }
+    expect(await occupiedWorktreePaths(h.store, TGT, target)).toEqual([
+      '/linked/app/.worktrees/issue-42/apps/web',
+    ])
+    sessions.mockRestore()
   })
 
   it('refuses every start of the session while the move is open', async () => {
