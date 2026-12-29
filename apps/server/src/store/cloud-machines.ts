@@ -268,7 +268,7 @@ const oldestUnused = prepared((db, t) => {
         ),
       ),
     )
-    .orderBy(asc(c.unusedSince), asc(c.machineId))
+    .orderBy(sql`${c.unusedSince} ASC NULLS LAST`, asc(c.machineId))
     .limit(1)
     .prepare()
 })
