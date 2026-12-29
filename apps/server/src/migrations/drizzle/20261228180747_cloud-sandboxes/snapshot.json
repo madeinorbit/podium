@@ -3,7 +3,7 @@
   "dialect": "sqlite",
   "id": "8ce39006-40bf-4d62-933b-07cd049b95f0",
   "prevIds": [
-    "d23f09b9-9f79-433a-bc16-3c5feb131f05"
+    "d55f95af-b290-4baf-9511-95632ee3efe5"
   ],
   "ddl": [
     {
@@ -1153,6 +1153,46 @@
       "default": null,
       "generated": null,
       "name": "revoked_at",
+      "entityType": "columns",
+      "table": "assistant_connections"
+    },
+    {
+      "type": "integer",
+      "notNull": true,
+      "autoincrement": false,
+      "default": "0",
+      "generated": null,
+      "name": "all_tasks",
+      "entityType": "columns",
+      "table": "assistant_connections"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "paused_at",
+      "entityType": "columns",
+      "table": "assistant_connections"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "home_retired_at",
+      "entityType": "columns",
+      "table": "assistant_connections"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "nickname",
       "entityType": "columns",
       "table": "assistant_connections"
     },
@@ -19143,6 +19183,32 @@
       "where": "\"issues\".\"started_by_session\" IS NOT NULL",
       "origin": "manual",
       "name": "idx_issues_started_by",
+      "entityType": "indexes",
+      "table": "issues"
+    },
+    {
+      "columns": [
+        {
+          "value": "workspace_id",
+          "isExpression": false
+        },
+        {
+          "value": "created_by_actor",
+          "isExpression": false
+        },
+        {
+          "value": "created_at",
+          "isExpression": false
+        },
+        {
+          "value": "id",
+          "isExpression": false
+        }
+      ],
+      "isUnique": false,
+      "where": null,
+      "origin": "manual",
+      "name": "idx_issues_created_by",
       "entityType": "indexes",
       "table": "issues"
     },
