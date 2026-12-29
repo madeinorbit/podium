@@ -220,7 +220,7 @@ async function lab(root: string, args: string[]) {
     spawnSync('git', ['init', '-q'], { cwd })
     const { sessionId } = await sessions.createSession({
       agentKind: 'claude-code',
-      runtimeContract: 'generic-pty',
+      requestedDriverId: 'generic-pty',
       cwd,
     })
     const id: SessionId = asSessionId(sessionId)
