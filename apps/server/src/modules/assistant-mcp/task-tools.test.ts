@@ -613,7 +613,7 @@ describe('a finished turn (POD-9404)', () => {
     ['has had no turn', 'live', { idle: { kind: 'done' }, turnStartedAt: undefined }, undefined],
     ['stopped, nobody knows why', 'live', {}, undefined],
   ])('an agent that %s', (_what, status, over, expected) => {
-    const seat = { sessionId: NewSessionId.parse(derivedUuid('s')), word: 'idle' as const, status }
+    const seat = { sessionId: asSessionId(derivedUuid('s')), word: 'idle' as const, status }
     expect(turnOf({ ...seat, agentState: state(over) })?.state).toBe(expected)
   })
 
