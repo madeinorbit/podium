@@ -310,7 +310,7 @@ fn daemonize_then_run(
     // Only a pty is a terminal: a --no-pty child's output is not a screen.
     #[cfg(feature = "screen")]
     if !opts.no_pty {
-        host.keep_screen(opts.screen_scrollback);
+        host.keep_screen(opts.screen_scrollback, opts.agent_status);
     }
     host.run()
 }

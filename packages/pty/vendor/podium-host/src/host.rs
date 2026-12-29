@@ -158,11 +158,30 @@ impl Client {
 }
 
 struct PendingWrite {
-    /// 0 = the client is gone, no ack owed.
+    /// 0 = host input or the client is gone, no ack owed.
     client_id: u32,
     write_id: u32,
     data: Vec<u8>,
     off: usize,
+}
+
+/// One queue entry per read. Only whole replies fit. A child flooding queries
+/// without reading cannot obstruct the poll loop or exceed the input budget.
+#[cfg(feature = "screen")]
+fn queue_status_replies(queue: &mut VecDeque<PendingWrite>, cost: &mut usize, queries: usize) {
+    use crate::status::REPLY;
+    let room = proto::MAX_INPUT_QUEUE.saturating_sub(*cost + proto::WRITE_OVERHEAD);
+    let count = queries.min(room / REPLY.len());
+    if count > 0 {
+        let data = REPLY.repeat(count);
+        *cost += data.len() + proto::WRITE_OVERHEAD;
+        queue.push_back(PendingWrite {
+            client_id: 0,
+            write_id: 0,
+            data,
+            off: 0,
+        });
+    }
 }
 
 /// The child's side: a pty master (input is the same fd), or two pipes.
@@ -234,6 +253,7 @@ pub struct Host {
 #[cfg(feature = "screen")]
 struct Kept {
     screen: crate::screen::Screen,
+    agent_status: bool,
     clock: CutClock,
     due: bool,
 }
@@ -288,9 +308,10 @@ impl Host {
 
     /// Keep the screen from here on (the ring is still empty).
     #[cfg(feature = "screen")]
-    pub fn keep_screen(&mut self, scrollback: usize) {
+    pub fn keep_screen(&mut self, scrollback: usize, agent_status: bool) {
         self.screen = Some(Kept {
             screen: crate::screen::Screen::new(self.ws.ws_col, self.ws.ws_row, scrollback),
+            agent_status,
             clock: CutClock::new(Instant::now()),
             due: false,
         });
@@ -477,7 +498,7 @@ impl Host {
     fn features(&self) -> u8 {
         #[cfg(feature = "screen")]
         if self.screen.is_some() {
-            return proto::FEATURE_SCREEN;
+            return proto::FEATURE_SCREEN | crate::status::FEATURE_STATUS;
         }
         0
     }
@@ -979,6 +1000,11 @@ impl Host {
             return;
         }
         self.exit_announced = true;
+        // Both platforms have now drained even the last read at exit.
+        #[cfg(feature = "screen")]
+        if let Some(kept) = &mut self.screen {
+            kept.screen.child_exited();
+        }
         for c in self.clients.iter_mut().filter(|c| c.hello_done) {
             c.exit_owed = true;
         }
@@ -1010,7 +1036,10 @@ impl Host {
                     self.ring.append(&self.scratch[..n]);
                     #[cfg(feature = "screen")]
                     if let Some(kept) = &mut self.screen {
-                        kept.screen.feed(&self.scratch[..n]);
+                        let queries = kept.screen.feed(&self.scratch[..n]);
+                        if kept.agent_status && !self.child_exited && queries > 0 {
+                            queue_status_replies(&mut self.wq, &mut self.wq_cost, queries);
+                        }
                     }
                     if !drain_all {
                         return;
@@ -1330,6 +1359,25 @@ fn is_transient(e: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::Outbox;
+
+    #[cfg(feature = "screen")]
+    #[test]
+    fn status_replies_fit_whole_or_are_dropped_without_an_ack() {
+        use super::{proto, queue_status_replies};
+        use crate::status::REPLY;
+        let mut queue = std::collections::VecDeque::new();
+        let mut cost = proto::MAX_INPUT_QUEUE - proto::WRITE_OVERHEAD - REPLY.len() * 2 + 1;
+        queue_status_replies(&mut queue, &mut cost, 2);
+        assert_eq!(cost, proto::MAX_INPUT_QUEUE - REPLY.len() + 1);
+        queue_status_replies(&mut queue, &mut cost, 1);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0].client_id, 0);
+        assert_eq!(queue[0].data, REPLY);
+        cost = proto::MAX_INPUT_QUEUE;
+        queue_status_replies(&mut queue, &mut cost, 1);
+        assert_eq!(queue.len(), 1);
+        assert_eq!(cost, proto::MAX_INPUT_QUEUE);
+    }
 
     #[test]
     fn a_client_that_never_quite_drains_does_not_pin_what_it_was_sent() {

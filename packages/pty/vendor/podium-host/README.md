@@ -6,7 +6,7 @@ needs no C compiler. `packages/pty/src/host-bin.ts` resolves the binary for ever
 spawn:
 
 1. `PODIUM_HOST_BIN`, when set. It must answer `version` as a podium-host at feature
-   level 2, or resolution fails loudly and never falls back.
+   level 4 or higher, or resolution fails loudly and never falls back.
 2. A release's `podium-host`, shipped beside `podium-cli` (cross-built by
    `scripts/rust-host-cross.ts`; customer machines never run cargo).
 3. In a source checkout, this crate built with cargo on the daemon's first use, cached
@@ -34,7 +34,8 @@ Deliberate, each for a reason; everything else matches host.c byte for byte.
   cargo feature, on by default, a host with a pty keeps the terminal's screen in an
   emulator (alacritty_terminal) fed from every read, with `--screen-scrollback N`
   lines of history (default 1000). WELCOME gains a trailing features byte, bit 0 =
-  screen; a `--no-pty` host keeps no screen and sends 0. See **Pictures** below.
+  screen, bit 1 = OSC 7501 records since level 4. A `--no-pty` host keeps no
+  screen and sends 0. See **Pictures** below.
 - **`create --pipe-env VARIABLE` (Unix, `features=3`, POD-7378).** The host reads its
   stdin to the end before it forks, refuses an empty or whitespace-only read (exit 1,
   nothing started), and gives the child a new pipe holding those bytes with the writer
@@ -42,6 +43,13 @@ Deliberate, each for a reason; everything else matches host.c byte for byte.
   environment only, and the host closes its own copy once the child has it. This is how
   a daemon hands a credential to an agent without an environment variable, an argument
   or a file. At most 16 KiB.
+- **`create --agent-status` (`features=4`).** A PTY host with this flag answers
+  the exact OSC 7501 support query, even with no attached client. It queues a
+  fixed reply advertising the five states and three kinds from
+  [Program Status Protocol revision 0.4](https://www.superlogical.com/rex/docs/build/program-status).
+  No output from the child is copied into the reply. The reply consumes the same
+  bounded input queue as keyboard input, is dropped whole if full and never goes
+  into the output ring. Without this flag the host is silent.
 - **ERR 5 "input queue full".** The input queue toward a child that is not reading is
   capped at 16 MiB (plus 64 bytes per queued write, so empty WRITEs are bounded too): up
   to 16 MiB in flight toward a slow reader still lands, and a child that has stopped
@@ -90,6 +98,15 @@ attributes, the alternate screen, saved cursor, scrolling region, modes, pen, ti
 synchronized output), followed by any unfinished escape sequence the emulator is
 holding. Written to a fresh terminal of its size, it leaves that terminal where the
 child's output up to its `seq` left the real one.
+
+With or without `--agent-status`, the PTY screen retains up to 256 status records
+and replays them root first, after the display state and before the unfinished
+tail. Each valid report replaces its id. Clearing an id removes its descendants,
+and a new id at capacity evicts the least recently updated record. A shell
+prompt (OSC 133 A) or process exit removes working and blocked records. RIS
+clears everything. `status.rs` checks the 4096-byte sequence limit, field sizes,
+id grammar, base64, UTF-8 and control characters before applying any report.
+The screen's existing picture bounds include the serialized records.
 
 - **`PICTURE` (`0x0B`, empty)** opts the connection in and is answered with a `reset`
   picture. A host without a screen answers it as any unknown frame (ERR bad frame,

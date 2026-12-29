@@ -29,6 +29,9 @@ pub struct CreateOpts {
     /// Lines of scrollback the kept screen holds (`screen` builds).
     #[cfg(feature = "screen")]
     pub screen_scrollback: usize,
+    /// Reply to OSC 7501 support queries. Recording is always on with a screen.
+    #[cfg(feature = "screen")]
+    pub agent_status: bool,
     pub command: Vec<CString>,
 }
 
@@ -101,6 +104,8 @@ pub fn parse(argv: &[Vec<u8>]) -> Result<Command, ArgError> {
     let mut pidfile = None;
     #[cfg(feature = "screen")]
     let mut screen_scrollback = crate::screen::DEFAULT_SCROLLBACK as i64;
+    #[cfg(feature = "screen")]
+    let mut agent_status = false;
     let mut i = 2;
     while i < argv.len() {
         let a = argv[i].as_slice();
@@ -128,6 +133,12 @@ pub fn parse(argv: &[Vec<u8>]) -> Result<Command, ArgError> {
             #[cfg(feature = "screen")]
             (b"--screen-scrollback", Some(v)) => {
                 screen_scrollback = arg_long(a, v, 0, 100_000)?;
+            }
+            #[cfg(feature = "screen")]
+            (b"--agent-status", _) => {
+                agent_status = true;
+                i += 1;
+                continue;
             }
             (b"--no-pty", _) => {
                 no_pty = true;
@@ -165,6 +176,8 @@ pub fn parse(argv: &[Vec<u8>]) -> Result<Command, ArgError> {
         pipe_env,
         #[cfg(feature = "screen")]
         screen_scrollback: screen_scrollback as usize,
+        #[cfg(feature = "screen")]
+        agent_status,
         command,
     }))
 }
@@ -242,6 +255,8 @@ mod tests {
         }
         #[cfg(feature = "screen")]
         {
+            assert!(!create("create --socket /s -- x").agent_status);
+            assert!(create("create --socket /s --agent-status -- x").agent_status);
             assert_eq!(create("create --socket /s -- x").screen_scrollback, 1000);
             let o = create("create --socket /s --screen-scrollback 0 -- x");
             assert_eq!(o.screen_scrollback, 0);

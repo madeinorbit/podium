@@ -17,6 +17,7 @@ use std::cell::RefCell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
+use crate::status::StatusRecords;
 use alacritty_terminal::event::{Event, EventListener};
 use alacritty_terminal::grid::{Cursor, Dimensions, Grid};
 use alacritty_terminal::index::{Column, Line};
@@ -266,6 +267,7 @@ pub struct Screen {
     term: Term<Listener>,
     parser: Processor<NoSync>,
     title: Rc<RefCell<Option<String>>>,
+    status: StatusRecords,
     ground: Ground,
     /// Original ring seq consumed (including discarded bytes), excluding `held`.
     fed: u64,
@@ -301,6 +303,7 @@ impl Screen {
             term: Term::new(cfg, &size, listener),
             parser: Processor::new(),
             title,
+            status: StatusRecords::default(),
             ground: Ground::new(),
             fed: 0,
             held: Vec::new(),
@@ -312,8 +315,10 @@ impl Screen {
         }
     }
 
-    /// The same bytes the ring just appended, in order.
-    pub fn feed(&mut self, bytes: &[u8]) {
+    /// The same bytes the ring just appended, in order. Return the number of
+    /// complete OSC 7501 support queries, including ones begun in an earlier read.
+    pub fn feed(&mut self, bytes: &[u8]) -> usize {
+        let mut queries = 0;
         let high = self.fed + self.held.len() as u64 + bytes.len() as u64;
         let mut prepared = std::mem::take(&mut self.prepared);
         let mut i = 0;
@@ -353,6 +358,11 @@ impl Screen {
             }
             self.held.push(b);
             if complete {
+                // Reuse the parser's sequence boundary. No second pass over
+                // plain text, or separate buffer for incomplete reports.
+                if matches!(b, 7 | b'\\' | b'c') && self.status.observe(&self.held) {
+                    queries += 1;
+                }
                 prepared.extend_from_slice(&self.held);
                 self.held.clear();
             }
@@ -363,6 +373,11 @@ impl Screen {
         prepared.clear();
         self.prepared = prepared;
         self.fed = high - self.held.len() as u64;
+        queries
+    }
+
+    pub fn child_exited(&mut self) {
+        self.status.prompt_or_exit();
     }
 
     fn advance_bounded(&mut self, bytes: &[u8]) {
@@ -530,6 +545,7 @@ impl Screen {
             out.extend_from_slice(b"\x1b[?2026h");
         }
 
+        self.status.write_to(out);
         trimmed |= trim_history(out, start, &cuts, self.held.len());
         // The unfinished sequence: the DATA after the picture completes it.
         out.extend_from_slice(&self.held);
@@ -1013,6 +1029,93 @@ mod bounded {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn picture_bytes(s: &Screen) -> Vec<u8> {
+        let mut p = Vec::new();
+        s.picture(&mut p);
+        p
+    }
+
+    #[test]
+    fn status_query_completes_once_at_every_split() {
+        for query in [b"\x1b]7501;?\x1b\\".as_slice(), b"\x1b]7501;?\x07"] {
+            for cut in 0..query.len() {
+                let mut s = Screen::new(80, 24, 0);
+                assert_eq!(s.feed(&query[..cut]), 0);
+                assert_eq!(s.feed(&query[cut..]), 1);
+                assert_eq!(s.feed(b"\x1b]7501;?:id=x\x07\x1b]7501;?\x18"), 0);
+                assert_eq!(s.feed(&[query, query].concat()), 2);
+                assert_eq!(picture_bytes(&s), picture_bytes(&Screen::new(80, 24, 0)));
+            }
+        }
+    }
+
+    #[test]
+    fn picture_replays_status_before_a_partial_tail_and_ris_clears_it() {
+        let mut s = Screen::new(80, 24, 0);
+        s.feed(b"hi\x1b]7501;state=blocked:id=a:kind=permission\x07\x1b]7501;state=working\x1b\\");
+        s.feed(b"\x1b[?1049h\x1b[!p\x1b[?1049l");
+        let p = picture_bytes(&s);
+        assert!(p.ends_with(
+            b"\x1b]7501;state=working\x1b\\\x1b]7501;state=blocked:id=a:kind=permission\x1b\\"
+        ));
+        s.feed(b"\x1b]7501;sta");
+        let mut other = Screen::new(80, 24, 0);
+        other.feed(&picture_bytes(&s));
+        for screen in [&mut s, &mut other] {
+            screen.feed(b"te=done\x07");
+        }
+        assert_eq!(picture_bytes(&s), picture_bytes(&other));
+        s.feed(b"\x1bc");
+        assert_eq!(picture_bytes(&s), picture_bytes(&Screen::new(80, 24, 0)));
+    }
+
+    #[test]
+    fn shell_prompt_drops_only_working_and_blocked() {
+        for prompt in [b"\x1b]133;A\x07".as_slice(), b"\x1b]133;A;cl=line\x1b\\"] {
+            let mut s = Screen::new(80, 24, 0);
+            s.feed(b"\x1b]7501;state=idle\x07\x1b]7501;state=error:id=e\x07\x1b]7501;state=done:id=d\x07");
+            let survivors = picture_bytes(&s);
+            s.feed(
+                b"\x1b]7501;state=working:id=w\x07\x1b]7501;state=blocked:id=b\x07\x1b]133;B\x07",
+            );
+            assert_ne!(picture_bytes(&s), survivors);
+            for b in prompt {
+                s.feed(&[*b]);
+            }
+            assert_eq!(picture_bytes(&s), survivors);
+        }
+    }
+
+    #[test]
+    fn bad_status_leaves_the_same_picture_as_no_sequence() {
+        fn around(seq: &[u8]) -> Vec<u8> {
+            let mut s = Screen::new(80, 24, 0);
+            s.feed(b"before\x1b]7501;state=idle\x07");
+            for part in seq.chunks(7) {
+                s.feed(part);
+            }
+            s.feed(b"after");
+            picture_bytes(&s)
+        }
+        let clean = around(b"");
+        for end in ["\x07", "\x1b\\"] {
+            for body in [
+                "state=other",
+                "state=done:msg=***",
+                "state=done:title=A",
+                "state=done:msg=Cg==",
+                "state=error:msg=wp8=",
+                "state=done:msg=/w==",
+            ] {
+                assert_eq!(around(format!("\x1b]7501;{body}{end}").as_bytes()), clean);
+            }
+            let start = "\x1b]7501;state=done:future=";
+            let pad = "a".repeat(4096 - start.len() - end.len());
+            assert_ne!(around(format!("{start}{pad}{end}").as_bytes()), clean);
+            assert_eq!(around(format!("{start}{pad}a{end}").as_bytes()), clean);
+        }
+    }
 
     fn grounds(bytes: &[u8]) -> Vec<bool> {
         let mut g = Ground::new();
