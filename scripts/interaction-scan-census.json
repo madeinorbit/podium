@@ -35074,13 +35074,13 @@
       "file": "apps/web/src/features/issues/IssueAgentSettings.tsx",
       "holder": "IssueAgentSettings/IssueAgentSettings/agentFleet",
       "rule": "reader-summary",
-      "tokens": "e8bb6d320e84f00971e8e897158069dfd4fe118379b1c2c009af63e84ab38504",
+      "tokens": "df0bf9c60247041ad967c99b3bc54d6dca610185bf7cc8b7e02575c21f02dd90",
       "gate": [],
       "origin": [
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "c1d0629e51b801b95e29cbba3d915ed044751e16a65a9f172adc3c768c5200e5",
+      "fingerprint": "88db57b1411da3f771058903ea4b07954bfc8c6e1811b9d56cbdec6322bdab8d",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-6644",
@@ -40133,13 +40133,13 @@
       "file": "apps/web/src/features/issues/IssueContextMenu.tsx",
       "holder": "IssueAgentSubmenu/fleet",
       "rule": "reader-summary",
-      "tokens": "dd1d57474487e661c895908ffd25be7970f5d6eadef858314305cdfe56ea4410",
+      "tokens": "c3a83a7e278207b3e47fd46ede493efe45f57887d2ec1dd48f277d8dfb4019e4",
       "gate": [],
       "origin": [
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "1a03cf27f7ec624d76b54a143fd6f58cb5dca0ba1ca93a8c739ad026593648d2",
+      "fingerprint": "13e2179b67f36bbb3ffcca3b09fe2f205c2ce7262d5cbce469a1e51eeb83a7e0",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7475",
@@ -40152,13 +40152,13 @@
       "file": "apps/web/src/features/issues/use-agent-fleet-options.ts",
       "holder": "useAgentFleetOptions",
       "rule": "reader-summary",
-      "tokens": "e8bb6d320e84f00971e8e897158069dfd4fe118379b1c2c009af63e84ab38504",
+      "tokens": "df0bf9c60247041ad967c99b3bc54d6dca610185bf7cc8b7e02575c21f02dd90",
       "gate": [],
       "origin": [
         "38ee8e4568daab4926b21807b42ed2fa803a25ca97778f587de71b0d1d05834e",
         "edccbaf426dca942750619e6960d69f0c560ebdaf7c2beb6a07ceb8fdc008aaf"
       ],
-      "fingerprint": "983692898936b755427d8bf5256390f8e3af352a2ac53e199052a85fb1d69242",
+      "fingerprint": "61ea04a7dd2be5c0381ea2a8c8877b5c0244e7bdc35646c929080e1e3d971efd",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-7475",
