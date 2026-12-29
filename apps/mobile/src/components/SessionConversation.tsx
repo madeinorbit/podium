@@ -780,6 +780,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
           ? activity.tone
           : ('idle' as const),
       since: conversation.tailSince,
+      waking: activity?.transient === 'waking',
     }),
     [activity, conversation.session?.agentPhase, conversation.tailSince, session.status],
   )

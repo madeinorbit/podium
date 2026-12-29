@@ -47,7 +47,7 @@ export function turnTail(props: TranscriptFeedProps, model?: PresentedTurn) {
     : (view?.presentation.tailRow(props.rows.at(-1)?.row) ?? props.rows.at(-1)?.row)
   const since =
     tailActivity?.transient === 'waking'
-      ? view?.conversation.sends.wakeSince
+      ? view?.wakeSince
       : view
         ? view.session?.agentSince
         : session?.agentState?.since

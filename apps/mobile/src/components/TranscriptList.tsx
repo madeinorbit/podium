@@ -1019,6 +1019,7 @@ export interface TranscriptTailState {
   label: string
   tone: 'working' | 'attention' | 'error' | 'idle'
   since?: string
+  waking?: boolean
 }
 
 function elapsedSince(since: string | undefined, now: number): string | null {
@@ -2217,7 +2218,8 @@ export const TranscriptList = observer(function TranscriptList({
   // THE ONE LIVE TURN LINE (C1). While the turn works and its newest settled
   // row is a tool run, that run draws the live line itself and the tail steps
   // aside, so the feed never shows the same work twice.
-  const working = tail?.tone === 'working'
+  // A tool left over from before sleep cannot own the wake's clock.
+  const working = tail?.tone === 'working' && !tail.waking
   const trailing = suffixRows.length === 0 ? rows.at(-1) : undefined
   const trailingKey = typeof trailing === 'string' ? trailing : trailing?.key
   const trailingRow =
