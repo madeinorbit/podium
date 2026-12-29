@@ -9,6 +9,7 @@
  *  1. reads its row, and returns done if `power_desired` or the generation moved on, or if this
  *     generation's operation is already stored (a run again after a crash);
  *  2. admits a queued create or wake under the workspace lock before calling the provider.
+ *     A delete that must wake for a last save takes priority and keeps its delete job.
  *     While waiting, the job is due again in 30 seconds or when another machine frees a place.
  *  3. requests the operation outside any transaction (10 s timeout,
  *     `Idempotency-Key <machineId>:<kind>:<generation>`, the workspace as tenant). A machine with
@@ -73,7 +74,7 @@ import {
   observedOf,
 } from './observe'
 
-import { type IdleSleepDue, stopping, wakeRefusal } from './power'
+import { type IdleSleepDue, SAVE_WAKE, stopping, wakeRefusal } from './power'
 import { orderLastSave, orderSleep, prepareId } from './prepare-sleep'
 import { beginReturn } from './return'
 import { returnStateOf } from './return-refs'
@@ -204,7 +205,7 @@ async function callControlPlane(
     const requested = await provider.requestOperation(
       row.runtimeRef,
       { tenantId, kind: kind === 'create' ? 'wake' : kind },
-      `${row.machineId}:${kind}:${row.generation}`,
+      `${row.machineId}:${kind === 'wake' && row.powerDesired === 'deleted' ? 'last-save' : kind}:${row.generation}`,
     )
     return { kind: 'operation', runtimeId: row.runtimeRef, operation: requested.operation }
   } catch (error) {
@@ -242,6 +243,7 @@ async function storeOutcome(
   generation: number,
   outcome: CallOutcome,
   now: () => number,
+  saveWake?: (typeof SAVE_WAKE)[keyof typeof SAVE_WAKE],
 ): Promise<void> {
   const at = new Date(now()).toISOString()
   const row = await store.cloudMachines.get(machineId)
@@ -267,15 +269,16 @@ async function storeOutcome(
       return
     }
     const { operation } = outcome
+    const operationKind = saveWake ?? operation.kind
     await store.cloudMachines.setOperation(machineId, row.generation, {
       ref: operation.id,
-      kind: operation.kind,
+      kind: operationKind,
     })
     const stored = {
       ...row,
       runtimeRef: outcome.runtimeId,
       operationRef: operation.id,
-      operationKind: operation.kind,
+      operationKind,
     }
     if (operation.status === 'succeeded' || operation.status === 'failed') {
       // Ended already (a no-op request answers a settled operation): its report may have come
@@ -297,7 +300,13 @@ async function storeOutcome(
   if (!current(row, kind, generation)) return
   switch (outcome.kind) {
     case 'full':
-      if (kind === 'create' || kind === 'wake') await waitForProvider(store, row, kind, at)
+      await waitForProvider(
+        store,
+        row,
+        kind === 'create' ? 'create' : 'wake',
+        at,
+        saveWake === SAVE_WAKE.auto ? true : undefined,
+      )
       return
     case 'no-runtime':
       await observeCloudMachine(store, row, {
@@ -317,7 +326,11 @@ async function storeOutcome(
       )
       return
     case 'refused':
-      await observeCloudMachine(store, row, failureObservation(outcome.code, outcome.reason, at))
+      await observeCloudMachine(
+        store,
+        saveWake ? { ...row, operationKind: saveWake } : row,
+        failureObservation(outcome.code, outcome.reason, at),
+      )
       return
   }
 }
@@ -345,25 +358,6 @@ async function needsLastSave(store: SessionStore, row: CloudMachineRow): Promise
     !row.deleteUnsaved &&
     !(await store.machines.awaitsEnrollment(row.machineId))
   )
-}
-
-/** Run a sandbox that went to sleep without a save, for its last one. False: it is gone. */
-async function wakeForSave(
-  provider: CloudRuntimeProvider,
-  store: SessionStore,
-  row: CloudMachineRow,
-): Promise<boolean> {
-  try {
-    await provider.requestOperation(
-      row.runtimeRef as string,
-      { tenantId: store.workspaceId, kind: 'wake' },
-      `${row.machineId}:last-save:${row.generation}`,
-    )
-    return true
-  } catch (error) {
-    if (error instanceof CloudControlPlaneError && error.status === 404) return false
-    throw error
-  }
 }
 
 /** Run one lifecycle job of `kind`. Exported for the service tests. */
@@ -396,11 +390,30 @@ export async function runLifecycleJob(
   }
   if (signal.aborted) return 'stopped'
   if (kind === 'delete' && (await needsLastSave(store, row))) {
-    const gone = row.powerObserved === 'asleep' && !(await wakeForSave(provider, store, row))
-    if (!gone) {
-      await commit(async () => await orderLastSave(store, machineId, generation, now(), byItself))
+    if (row.powerObserved === 'asleep') {
+      // Reserve a wake on the delete job. Only the successful wake starts
+      // the daemon's last-save deadline, even when the host is full for hours.
+      await commit(async () => {
+        const latest = await store.cloudMachines.get(machineId)
+        if (!latest || !current(latest, kind, generation) || latest.operationRef) return
+        await store.cloudMachines.setCapacity(machineId, generation, {
+          kind: 'wake',
+          reason: 'pending',
+        })
+        await scheduleCloudMachineJob(store, 'delete', machineId, generation, { byItself })
+      })
       return 'done'
     }
+    if (row.powerObserved === 'waking') {
+      const outcome = await callControlPlane(provider, store, row, 'wake')
+      const saveWake = byItself ? SAVE_WAKE.auto : SAVE_WAKE.asked
+      await commit(
+        async () => await storeOutcome(store, machineId, kind, generation, outcome, now, saveWake),
+      )
+      return 'done'
+    }
+    await commit(async () => await orderLastSave(store, machineId, generation, now(), byItself))
+    return 'done'
   }
   // Stopping: the call is not made, and the row runs again.
   // The idempotency key belongs to the stop even if a use has advanced the wish.
@@ -509,7 +522,7 @@ export function defineCloudMachineJobs(
         const store = ctx.store
         if (store === undefined) throw new Error(`${ctx.kind} is a workspace's job`)
         const provider = providerOf()
-        if (kind === 'create' || kind === 'wake') {
+        if (kind === 'create' || kind === 'wake' || kind === 'delete') {
           const id = asMachineId(ctx.key)
           const generation = ctx.payload.generation
           const before = await store.cloudMachines.get(id)
@@ -530,12 +543,20 @@ export function defineCloudMachineJobs(
               const row = await store.cloudMachines.get(id)
               if (!row || !current(row, kind, generation) || row.operationRef) return 'stale'
               const at = new Date(now()).toISOString()
-              const reason = wakeRefusal(row, limits)
+              // A plan change cannot forbid saving work before a delete.
+              const reason = kind === 'delete' ? undefined : wakeRefusal(row, limits)
               if (reason) {
                 await observeCloudMachine(store, row, failureObservation('limit', reason, at))
                 return 'stale'
               }
-              return await admitStart(store, row, kind, limits ?? undefined, full, at)
+              return await admitStart(
+                store,
+                row,
+                kind === 'delete' ? 'wake' : kind,
+                limits ?? undefined,
+                full,
+                at,
+              )
             })
             if (admitted === 'stale') return 'done'
             if (!admitted) return { again: { delayMs: CAPACITY_CHECK_MS } }

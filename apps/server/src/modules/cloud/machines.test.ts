@@ -39,6 +39,7 @@ import { createJobKinds } from '../jobs/kinds'
 import { createMachineCommand } from '../machine-commands/commands'
 import { CLOUD_MACHINE_NOT_SHARED } from '../machines/cloud-custody'
 import { envelope } from '../sync-write/outbox-test-support'
+import { judgeSandbox } from './end'
 import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
 import { CLOUD_MACHINE_UNKNOWN } from './machines'
@@ -548,6 +549,99 @@ describe('waiting for an awake place', () => {
     await w.runJob('delete', second)
     await w.runJob('create', third)
     expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${third}:create:1`)
+  })
+
+  it.each([
+    'asked',
+    'by-itself',
+  ] as const)('gives the last save priority and starts its deadline after the wake for a delete (%s)', async (end) => {
+    const [store] = await stores(['ws_save_capacity'])
+    const cloud = fakeControlPlane()
+    let now = NOW
+    const w = await workspace(store, cloud, PLAN, () => now)
+    const id = asMachineId('saving')
+    const service = w.registry.services.cloudMachines
+    const plan = await service.plan()
+    await store.transact(
+      async () =>
+        await service.createSandbox(
+          w.alice,
+          {
+            machineId: id,
+            name: 'Saving',
+            size: 'small',
+            provider: null,
+            madeForIssueId: null,
+          },
+          plan,
+        ),
+    )
+    await w.runJob('create', id)
+    vi.spyOn(store.machines, 'awaitsEnrollment').mockResolvedValue(false)
+    await store.transact(async () => {
+      await store.cloudMachines.setDesired(id, 'asleep', 1)
+      await store.cloudMachines.observe(id, {
+        powerObserved: 'asleep',
+        observedAt: AT,
+        failureCode: null,
+        failureReason: null,
+      })
+    })
+    const busy = await createdBy(w)
+    await w.runJob('create', busy)
+    const queued = await createdBy(w)
+    await w.runJob('create', queued)
+    if (end === 'asked')
+      applied(await w.submitAs(w.alice, 'member', 'cloud.delete', { machineId: id }))
+    else await store.transact(async () => await judgeSandbox(store, id, now))
+    await w.runJob('delete', id)
+    await w.runJob('delete', id)
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      powerDesired: 'deleted',
+      capacityWait: { kind: 'wake', reason: 'limit' },
+    })
+    applied(await w.submitAs(w.alice, 'member', 'cloud.delete', { machineId: busy }))
+    await w.runJob('delete', busy)
+    await w.runJob('create', queued)
+    expect((await store.cloudMachines.get(queued))?.capacityWait?.reason).toBe('turn')
+    await w.runJob('delete', id)
+    const report = async (full: boolean) => {
+      const wake = cloud.runtimes.get('rt-1')?.operation
+      if (wake?.kind !== 'wake') throw new Error('Missing last-save wake')
+      await store.transact(
+        async () =>
+          await applyOperationEnded(
+            store,
+            {
+              workspaceId: store.workspaceId,
+              runtimeRef: 'rt-1',
+              operationId: wake.id,
+              kind: 'wake',
+              status: full ? 'failed' : 'succeeded',
+              state: full ? 'asleep' : 'awake',
+              failure: full ? { code: 'no-capacity', message: 'No room.' } : null,
+            },
+            () => now,
+          ),
+      )
+    }
+    await report(true)
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      powerDesired: 'deleted',
+      generation: 4,
+      capacityWait: { reason: 'provider' },
+    })
+    // Twenty minutes on a full host must not spend any of the ten-minute save window.
+    now += 20 * 60_000
+    await w.runJob('delete', id)
+    expect(await store.machineCommands.openOfKind(id, 'cloud.prepareSleep')).toEqual([])
+    expect(cloud.calls.some((call) => call.includes(`${id}:delete:`))).toBe(false)
+    await report(false)
+    const [save] = await store.machineCommands.openOfKind(id, 'cloud.prepareSleep')
+    expect(JSON.parse(save?.bodyJson ?? '{}')).toMatchObject({ generation: 4, end })
+    expect((await store.machineCommands.get(save?.id ?? ''))?.startBy).toBe(now + 600_000)
+    await w.runJob('create', queued)
+    expect((await store.cloudMachines.get(queued))?.capacityWait?.reason).toBe('limit')
   })
 
   it('lets a second member go ahead of a backlog when the one workspace place opens', async () => {

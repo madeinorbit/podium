@@ -23,10 +23,12 @@ import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { advanceQueue, queueStart, waitForProvider } from './capacity'
-import { wakeOnUse } from './power'
+import { SAVE_WAKE, wakeOnUse } from './power'
+import { orderLastSave } from './prepare-sleep'
 import { orderProjectResumes } from './project-hooks'
 import { newSandboxFailed, sandboxGone } from './return'
 import { failSandboxStarts } from './sandbox-starts'
+import { UNREACHABLE_TEXT } from './saves'
 
 const log = createLogger('server:cloud')
 
@@ -139,6 +141,29 @@ export async function observeCloudMachine(
     observation === seen
   )
     await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+  if (row.operationKind === SAVE_WAKE.auto || row.operationKind === SAVE_WAKE.asked) {
+    const byItself = row.operationKind === SAVE_WAKE.auto ? true : undefined
+    const now = Date.parse(observation.observedAt)
+    if (observation.failureCode === 'no-capacity') {
+      await waitForProvider(store, row, 'wake', observation.observedAt, byItself)
+      return true
+    }
+    if (observation.powerObserved === 'awake') {
+      await store.cloudMachines.observe(row.machineId, observation)
+      await store.cloudMachines.setOperation(row.machineId, row.generation, null)
+      await orderLastSave(store, row.machineId, row.generation, now, byItself)
+      return true
+    }
+    if (observation.powerObserved === 'failed' || observation.powerObserved === 'asleep') {
+      // The wake itself failed. Keep the disk and let a later delete try again.
+      await store.cloudMachines.setDesired(row.machineId, 'asleep', row.generation)
+      await store.cloudMachines.setEnd(row.machineId, {
+        saveProblem: UNREACHABLE_TEXT,
+        deleteAt: byItself ? new Date(now + 86_400_000).toISOString() : null,
+      })
+      observation = { ...observation, powerObserved: 'asleep' }
+    }
+  }
   if (
     row.powerDesired === 'awake' &&
     observation.failureCode === 'no-capacity' &&

@@ -51,7 +51,7 @@ import {
   scheduleCloudMachineJob,
   scheduleCloudReconcile,
 } from './jobs-refs'
-import { stopping, wakeRefusal, wantAwake } from './power'
+import { savingBeforeDelete, stopping, wakeRefusal, wantAwake } from './power'
 import { restartSandboxStarts, type StartsWriter, withdrawStart } from './sandbox-starts'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
@@ -343,7 +343,7 @@ export class CloudMachineService {
     }
     if (row.powerDesired === 'deleted') {
       // Asked again without a save while it waits for one: a new generation, and no wait.
-      if (desired === 'deleted' && !(withoutSaving && row.operationKind === 'preparing-end'))
+      if (desired === 'deleted' && !(withoutSaving && savingBeforeDelete(row)))
         return { machineId, generation: row.generation }
       if (desired !== 'deleted') throw new CloudMachineRefusal('conflict', CLOUD_MACHINE_DELETED)
     }

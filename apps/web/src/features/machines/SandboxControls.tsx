@@ -112,6 +112,12 @@ export const SandboxControls = observer(function SandboxControls({
     }
   }
   if (!cloud) return null
+  if (cloud.powerDesired === 'deleted')
+    return (
+      <span role="status" className="text-xs text-foreground/80">
+        {box.progress(session)?.label}
+      </span>
+    )
   const progress = (line || lineOnly) && box.progress(session)
   if (lineOnly && !progress) return null
   return (

@@ -12,6 +12,19 @@ import type { CloudMachineRow } from '../../store/cloud-machines'
 import { queueStart } from './capacity'
 import { scheduleCloudMachineJob } from './jobs-refs'
 
+// The provider reports a wake. Keep who ordered the delete through its
+// callback so a failed automatic save can never discard a disk.
+export const SAVE_WAKE = { auto: 'wake-for-auto-save', asked: 'wake-for-save' } as const
+
+export function savingBeforeDelete(row: CloudMachineRow): boolean {
+  return (
+    row.powerDesired === 'deleted' &&
+    (row.operationKind === 'preparing-end' ||
+      row.capacityWait !== null ||
+      row.powerObserved === 'waking')
+  )
+}
+
 export function stopping(row: CloudMachineRow): boolean {
   return (
     row.operationKind === 'preparing-sleep' ||
