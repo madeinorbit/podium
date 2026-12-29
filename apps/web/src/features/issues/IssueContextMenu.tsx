@@ -34,7 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { CloudChoices } from '@/features/machines/CloudChoices'
-import { useCloudHandoff, useCloudPicker } from '@/features/machines/cloud-place'
+import { CloudHandoffItem, useCloudHandoff, useCloudPicker } from '@/features/machines/cloud-place'
 import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
 import { CapabilityAgentItem } from '@/lib/agent-capability'
 import { useConfirm } from '@/lib/hooks/use-confirm'
@@ -436,9 +436,8 @@ export const IssueContextMenu = observer(function IssueContextMenu({
       ? {
           sessionId: handoffSession?.sessionId,
           blocker: handoffBlocker,
-          options: [
-            ...(cloudTarget && handoffSession ? [cloudTarget] : []),
-            ...(!cloudTarget && handoffCandidates.length === 0
+          options:
+            !cloudTarget && handoffCandidates.length === 0
               ? [
                   {
                     id: 'none',
@@ -456,8 +455,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
                     rejection && handoffSession
                       ? handoffRejectionText(rejection, handoffSession.agentKind, machine)
                       : undefined,
-                }))),
-          ],
+                })),
         }
       : undefined,
   })
@@ -530,10 +528,6 @@ export const IssueContextMenu = observer(function IssueContextMenu({
         toggleLabel(value)
         return
       case 'handoff': {
-        if (cloudTarget && value === CLOUD_PLACE) {
-          handoffTo(CLOUD_PLACE, cloudTarget.label)
-          return
-        }
         const target = handoffCandidates.find((candidate) => candidate.machine.id === value)
         if (target && !target.rejection) handoffTo(target.machine.id, target.machine.name)
         return
@@ -755,6 +749,12 @@ export const IssueContextMenu = observer(function IssueContextMenu({
               onKeyDown={(event) => {
                 if (event.key !== 'Escape') event.stopPropagation()
               }}
+            />
+          )}
+          {sub.kind === 'handoff' && cloudTarget && (
+            <CloudHandoffItem
+              hint={cloudTarget.hint}
+              onSelect={() => handoffTo(CLOUD_PLACE, cloudTarget.label)}
             />
           )}
           {submenuItems.get(sub.kind)}

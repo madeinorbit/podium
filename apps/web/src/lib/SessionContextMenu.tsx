@@ -21,7 +21,6 @@ import {
   ArchiveRestore,
   ArrowRightLeft,
   ChevronRight,
-  Cloud,
   Mail,
   MailOpen,
   MessageSquareText,
@@ -35,7 +34,7 @@ import { type JSX, useCallback, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
-import { useCloudHandoff } from '@/features/machines/cloud-place'
+import { CloudHandoffItem, useCloudHandoff } from '@/features/machines/cloud-place'
 import { useSessionGuard } from '@/lib/hooks/use-session-guard'
 import { useFeature } from '@/lib/use-feature'
 import { useDeadlineNow } from './clock-hooks'
@@ -363,16 +362,10 @@ export function SessionContextMenu({
           }}
         >
           {cloud && (
-            <button
-              type="button"
-              role="menuitem"
-              className={itemCls}
-              onClick={() => handoff(CLOUD_PLACE, cloud.label)}
-            >
-              <Cloud size={14} aria-hidden="true" />
-              {cloud.label}
-              {cloud.hint && <span className={MENU_HINT}>{cloud.hint}</span>}
-            </button>
+            <CloudHandoffItem
+              hint={cloud.hint}
+              onSelect={() => handoff(CLOUD_PLACE, cloud.label)}
+            />
           )}
           {!cloud && candidates.length === 0 && (
             <div className={MENU_EMPTY}>No other machine has this repo</div>
