@@ -11,7 +11,7 @@ export async function installPiContext(destination: InstrumentationDestination) 
   if (!piContextVersion(version))
     return {
       args: [],
-      degradedReason: 'Pi context extension is verified only on Pi 1.5.0',
+      degradedReason: 'Pi context extension is verified only on Pi 1.5.0 and 1.12.0',
       degradedKind: 'unsupported-version' as const,
     }
   const path = join(destination.settingsDir, `${destination.sessionId}.pi-context.mjs`)

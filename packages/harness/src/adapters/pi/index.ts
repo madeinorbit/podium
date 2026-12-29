@@ -47,7 +47,7 @@ export {
  * docs/superpowers/specs/2026-09-02-pi-headless-driver-design.md and
  * docs/agent-harness-reference/pi.md.
  *
- * The context extension separately admits measured Pi 1.5.0 (context.ts).
+ * The context extension admits only measured Pi builds (context-native.ts).
  * Pi's thinking levels double as Podium's effort: `--thinking` accepts these.
  */
 const THINKING_LEVELS = new Set(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
@@ -312,7 +312,7 @@ export const piManifest: AgentManifest = {
       cwd: input.cwd,
       ...(input.statTick ? { statTick: input.statTick } : {}),
       ...(input.resumeValue ? { resumeValue: input.resumeValue } : {}),
-      homeDir: input.account.home,
+      account: input.account,
       ...(input.pathHint ? { pathHint: input.pathHint } : {}),
       ...(input.startedAtMs !== undefined ? { startedAtMs: input.startedAtMs } : {}),
       onSession: (sessionId, path) => {
