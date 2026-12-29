@@ -35,6 +35,17 @@ try {
   }
   const tap = (name: string | RegExp) =>
     page.getByRole('button', { name, exact: typeof name === 'string' }).click({ timeout: 3000 })
+  const saved = process.argv.includes('--saved')
+  if (saved) {
+    await show('deleted')
+    await expect(page.getByText('Cloud · Deleted')).toBeVisible()
+    await expect(page.getByText('Your work is saved. Writing makes a new sandbox.')).toBeVisible()
+    await expect(page.getByRole('button', { name: /Cloud · Deleted/ })).toHaveCount(0)
+    await capture('deleted')
+    await show('restored')
+    await expect(page.getByText('Restored from the save on 2026-12-20 08:30 UTC.')).toBeVisible()
+    await capture('restored')
+  }
   const deletion = process.argv.includes('--delete')
   if (deletion) {
     for (const scene of ['unreachable', 'save-failed']) {
@@ -64,7 +75,7 @@ try {
     }
   }
   const queue = process.argv.includes('--queue')
-  for (const scene of queue || deletion ? [] : ['start', 'helper', 'child']) {
+  for (const scene of queue || deletion || saved ? [] : ['start', 'helper', 'child']) {
     await show(scene)
     if (scene === 'start') {
       await capture('start')
@@ -95,7 +106,7 @@ try {
     'waking',
     'failed',
   ]
-  for (const scene of deletion ? [] : queue ? ['host-full', 'queued'] : steps) {
+  for (const scene of deletion || saved ? [] : queue ? ['host-full', 'queued'] : steps) {
     await show(scene)
     if (scene === 'host-full') {
       await page.getByText('No room for another sandbox right now').waitFor()
