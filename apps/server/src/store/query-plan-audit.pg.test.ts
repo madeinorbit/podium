@@ -880,6 +880,8 @@ const HINT_SHAPES: ReadonlyMap<string, HintShape> = new Map<string, HintShape>([
         `UPDATE machine_commands SET state = 'waiting', ended_at = NULL WHERE right(id, 2) = '00'`,
       ],
       analyze: ['machine_commands'],
+      // The workspace, the machine, the open states and the limit of one.
+      values: [WS_LITERAL, `'machine-1'`, `'waiting'`, `'received'`, `'running'`, '1'],
       reason:
         "Whether a sandbox still has a command to carry out, asked before it sleeps. On the seed any row may be open, so Postgres expects the first one soon in the machine's commands by number. Where ended commands are the history it reads the open states' range of idx_machine_commands_machine_state, as SQLite is told to (measured on the hosted database: 14 pages, 0.3 ms).",
     },
