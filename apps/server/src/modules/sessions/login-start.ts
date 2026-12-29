@@ -21,6 +21,7 @@ import type { WriteScope } from '@podium/sync'
 import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
+import { wakeOnUse } from '../cloud/power'
 import { setupHoldOf } from '../cloud/project-hooks'
 import { isReturnWait, returnWaitOf } from '../cloud/return-refs'
 import { machineNameOf } from '../issues/issue-worktree-end'
@@ -113,8 +114,10 @@ export async function holdRunForLogin(
     loginWaitOf(row.startWaitsOn) ||
     row.startWaitsOn?.startsWith('project-setup:') ||
     isReturnWait(row.startWaitsOn)
-  )
+  ) {
+    await wakeOnUse(store, row.machineId)
     return 'held'
+  }
   if (row.startWaitsOn || !row.ownerUserId) return undefined
   const hold = await loginHoldOf(store, row, row.machineId)
   if (hold === undefined) return undefined
@@ -132,6 +135,9 @@ export async function holdRunForLogin(
     { startWaitsOn: null, machineId: row.machineId },
   )
   if (written.kind === 'updated') await wantHeld(store, hold)
+  // The run that would wake a sleeping sandbox is only made once the login is there, and the
+  // login is only brought to one that is awake.
+  await wakeOnUse(store, row.machineId)
   return 'held'
 }
 

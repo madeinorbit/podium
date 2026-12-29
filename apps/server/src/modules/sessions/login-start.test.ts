@@ -423,6 +423,42 @@ describe('a start in a sandbox', () => {
     expect((await jobOf(r))?.parkedAt).toBeNull()
   })
 
+  it('a sleeping sandbox is woken for an agent whose login must come first', async () => {
+    const r = await rig()
+    const box = async () => {
+      const row = await r.store.cloudMachines.get(SANDBOX)
+      if (!row) throw new Error('no sandbox row')
+      return row
+    }
+    const sleep = async () =>
+      await r.store.transact(async () => {
+        await r.store.cloudMachines.setDesired(SANDBOX, 'asleep', (await box()).generation)
+        await r.store.cloudMachines.setCapacity(SANDBOX, (await box()).generation, null, null)
+        await r.store.cloudMachines.observe(SANDBOX, {
+          powerObserved: 'asleep',
+          observedAt: new Date().toISOString(),
+          failureCode: null,
+          failureReason: null,
+        })
+      })
+    const ask = async () =>
+      expect(
+        await r.reg.live.issueSessionLifecycle.resurrectSession({ sessionId: id }),
+      ).toMatchObject({ ok: true })
+    const id = await r.start()
+    await failSandboxStarts(r.store, SANDBOX, 'The code did not arrive.', Date.now())
+    await sleep()
+    await ask()
+    // The run that wakes a machine is only made once the login is there.
+    expect(await runOf(r.store, id)).toBeUndefined()
+    expect((await rowOf(r.store, id)).startWaitsOn).toBe(loginWaitId('copy', SANDBOX, 'codex'))
+    expect((await box()).powerDesired).toBe('awake')
+    // Asleep again before it came: whoever asks next wakes it again.
+    await sleep()
+    await ask()
+    expect((await box()).powerDesired).toBe('awake')
+  })
+
   it('a harness whose login is never copied waits for the sign-in, which starts it', async () => {
     const r = await rig({ laptop: { cursor: { in: true, fingerprint: 'cursor-account' } } })
     const id = await r.start('cursor')
