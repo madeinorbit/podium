@@ -29,6 +29,7 @@ it('leaves the OpenCode server, PTY and stdio helpers up without hiding jobs ben
     child(12, 11, agent.harness.executable, 'stdio'),
     child(13, 12, '/homes/opencode/cache/opencode/bin/opencode-pty'),
     child(14, 12, '/bin/python', 'mcp'),
+    child(18, 14, '/opt/driver', 'mcp-backend'),
     child(15, 11, '/bin/node', 'lsp'),
     child(16, 15, '/bin/sh', 'lsp'),
     child(17, 16, '/bin/node', 'lsp'),
@@ -44,6 +45,8 @@ it('leaves the OpenCode server, PTY and stdio helpers up without hiding jobs ben
     child(35, 99, '/bin/python'),
     { ...child(36, 21, '/bin/node', 'other'), sessionId: shell.sessionId },
     child(37, 13, '/bin/test-runner', 'pipes'),
+    child(38, 14, '/bin/render'),
+    child(39, 18, '/bin/bash', 'pipes-too'),
   )
   expect(work([agent, shell])).toEqual([
     { sessionId: agent.sessionId, program: 'sleep' },
@@ -53,6 +56,8 @@ it('leaves the OpenCode server, PTY and stdio helpers up without hiding jobs ben
     { sessionId: agent.sessionId, program: 'python' },
     { sessionId: shell.sessionId, program: 'node' },
     { sessionId: agent.sessionId, program: 'test-runner' },
+    { sessionId: agent.sessionId, program: 'render' },
+    { sessionId: agent.sessionId, program: 'bash' },
   ])
 })
 

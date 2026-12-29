@@ -148,6 +148,24 @@ export function createSessionWorkMonitor(
         servers.add(p.channels)
       }
     }
+    // A server can be a front for another one that it holds the same kind of
+    // conversation with. Anything else below it is a job.
+    for (let before = -1; before !== servers.size; ) {
+      before = servers.size
+      for (const p of processes.values()) {
+        const parent = processes.get(p.parent)
+        if (
+          p.channels &&
+          parent?.channels &&
+          servers.has(parent.channels) &&
+          parent.sessionId === p.sessionId &&
+          p.executable &&
+          !knownCommands.has(basename(p.executable))
+        ) {
+          servers.add(p.channels)
+        }
+      }
+    }
     const jobs: SessionJob[] = []
     const next: typeof previous = new Map()
     const time = now()
