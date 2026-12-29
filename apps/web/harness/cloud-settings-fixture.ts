@@ -153,11 +153,12 @@ export function cloudSettingsFixture(
               powerObserved,
               failureReason:
                 powerObserved === 'failed' ? 'The sandbox could not start. Try again.' : null,
-              ...(failedSave && index === 0 && {
-                failureCode: 'save-failed',
-                failureReason:
-                  'Its work could not be saved in Podium, so the sandbox was not deleted. Try again, or delete it without saving.',
-              }),
+              ...(failedSave &&
+                index === 0 && {
+                  failureCode: 'save-failed',
+                  failureReason:
+                    'Its work could not be saved in Podium, so the sandbox was not deleted. Try again, or delete it without saving.',
+                }),
               observedAt: at,
               createdAt: at,
               sleepAfterMinutes,

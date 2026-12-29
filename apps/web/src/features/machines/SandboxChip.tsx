@@ -12,11 +12,7 @@ import { useLoginTerminal } from '@/features/terminal/use-login-terminal'
 import { useSessionHandoff } from '@/lib/session-handoff'
 import { CloudContext } from './cloud-place'
 import { ProjectLog } from './ProjectLog'
-import {
-  type SandboxActions,
-  SandboxControls,
-  SandboxMark,
-} from './SandboxControls'
+import { type SandboxActions, SandboxControls, SandboxMark } from './SandboxControls'
 
 interface Address {
   issueId?: string

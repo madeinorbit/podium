@@ -29,7 +29,9 @@ export function sandboxFixture(scene: string) {
     machineId: 'box',
     createdAt,
     agentKind: 'codex',
-    status: ['running', 'asleep', 'waking', 'save-failed', 'unreachable'].includes(scene) ? 'live' : 'starting',
+    status: ['running', 'asleep', 'waking', 'save-failed', 'unreachable'].includes(scene)
+      ? 'live'
+      : 'starting',
     startWait: ['cloning', 'signing-in', 'sign-in'].includes(scene) ? scene : undefined,
     agentState: scene === 'running' ? { phase: 'working', since: createdAt } : undefined,
   }
@@ -59,10 +61,12 @@ export function sandboxFixture(scene: string) {
                   ? { kind: 'create', reason: 'provider' }
                   : undefined,
             provider: 'boat',
-            failureCode: scene === 'failed' ? 'limit' : scene === 'save-failed' ? 'save-failed' : null,
-            failureReason: scene === 'save-failed'
-              ? 'Its work could not be saved in Podium, so the sandbox was not deleted. Try again, or delete it without saving.'
-              : null,
+            failureCode:
+              scene === 'failed' ? 'limit' : scene === 'save-failed' ? 'save-failed' : null,
+            failureReason:
+              scene === 'save-failed'
+                ? 'Its work could not be saved in Podium, so the sandbox was not deleted. Try again, or delete it without saving.'
+                : null,
             createdAt,
             observedAt: createdAt,
           },

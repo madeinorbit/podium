@@ -91,7 +91,7 @@ const SandboxRow = observer(function SandboxRow({
           <p className="settings-prose text-destructive">{cloud.failureReason}</p>
         )}
       </th>
-      <td className="col-span-2">
+      <td className="col-span-2 @min-[690px]:w-1/3 @min-[690px]:py-3">
         <SandboxChip
           machineId={box.machine.id}
           issueId={task?.machineId === box.machine.id ? task.id : undefined}

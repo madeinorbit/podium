@@ -66,30 +66,34 @@ export function PendingDeliveryFailure({
         </Text>
       ) : null}
       {turn.retract && <Text style={styles.reason}>{retractLine(turn)}</Text>}
-      {turn.retractError && <Text style={styles.reason}>couldn’t retract — {turn.retractError}</Text>}
+      {turn.retractError && (
+        <Text style={styles.reason}>couldn’t retract — {turn.retractError}</Text>
+      )}
       <View style={styles.actions}>
-      {turn.retractable && onRetract ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Retract this message"
-          accessibilityHint={retractMessageHint}
-          onPress={() => onRetract(turn.id)}
-          style={styles.action}
-        >
-          <Text style={styles.reason}>Retract</Text>
-        </Pressable>
-      ) : null}
-      {onDiscard ? (
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel={turn.notice !== undefined ? 'Dismiss' : 'Discard this unsent message'}
-          accessibilityHint={turn.notice !== undefined ? dismissNoticeHint : undefined}
-          onPress={() => onDiscard(turn)}
-          style={styles.action}
-        >
-          <Text style={styles.reason}>{turn.notice !== undefined ? 'Dismiss' : 'Discard'}</Text>
-        </Pressable>
-      ) : null}
+        {turn.retractable && onRetract ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Retract this message"
+            accessibilityHint={retractMessageHint}
+            onPress={() => onRetract(turn.id)}
+            style={styles.action}
+          >
+            <Text style={styles.reason}>Retract</Text>
+          </Pressable>
+        ) : null}
+        {onDiscard ? (
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={
+              turn.notice !== undefined ? 'Dismiss' : 'Discard this unsent message'
+            }
+            accessibilityHint={turn.notice !== undefined ? dismissNoticeHint : undefined}
+            onPress={() => onDiscard(turn)}
+            style={styles.action}
+          >
+            <Text style={styles.reason}>{turn.notice !== undefined ? 'Dismiss' : 'Discard'}</Text>
+          </Pressable>
+        ) : null}
       </View>
     </View>
   )

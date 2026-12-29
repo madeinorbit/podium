@@ -1,8 +1,8 @@
 import {
+  type SandboxPreviewRequest,
   sandboxDeleteDescription,
   sandboxDeleteTimeout,
   sandboxMoveChoices,
-  type SandboxPreviewRequest,
   sandboxSleepWarning,
 } from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
@@ -62,7 +62,9 @@ export const SandboxMark = observer(function SandboxMark({
     >
       <Cloud size={13} aria-hidden="true" />
       Cloud · {box.state}
-      {compact && box.saveFailure && <AlertCircle size={12} className="text-warning" aria-label={box.saveFailure} />}
+      {compact && box.saveFailure && (
+        <AlertCircle size={12} className="text-warning" aria-label={box.saveFailure} />
+      )}
       {shared && <span className={compact ? 'sr-only' : undefined}>· {shared}</span>}
     </span>
   )
@@ -135,7 +137,9 @@ export const SandboxControls = observer(function SandboxControls({
           <DropdownMenuContent className="w-64">
             <p className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-foreground/80">
               <span className="truncate">{box.machine.name}</span>
-              <span className="shrink-0">{[sizeLabel[cloud.size], box.providerName].filter(Boolean).join(' · ')}</span>
+              <span className="shrink-0">
+                {[sizeLabel[cloud.size], box.providerName].filter(Boolean).join(' · ')}
+              </span>
             </p>
             {sandboxNotices(cloud, Date.now()).map((notice) => (
               <p key={notice} className="break-words px-2 pb-1 text-xs text-foreground/80">
@@ -201,7 +205,10 @@ export const SandboxControls = observer(function SandboxControls({
         </DropdownMenu>
       )}
       {box.saveFailure && (
-        <span role="alert" className="flex min-w-0 items-start gap-1.5 text-xs text-foreground/80 [overflow-wrap:anywhere]">
+        <span
+          role="alert"
+          className="flex min-w-0 items-start gap-1.5 text-xs text-foreground/80 [overflow-wrap:anywhere]"
+        >
           <AlertCircle size={13} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
           {box.saveFailure}
         </span>
@@ -239,15 +246,17 @@ export const SandboxControls = observer(function SandboxControls({
           }}
         >
           <DialogContent>
-            {dialog !== 'delete' && <DialogTitle>
-              {dialog === 'choose'
+            {dialog !== 'delete' && (
+              <DialogTitle>
+                {dialog === 'choose'
                   ? 'Put one to sleep'
                   : dialog === 'sleep'
                     ? sleeper
                       ? `Put ${sleeper.machine.name} to sleep?`
                       : 'Sandbox no longer available'
                     : 'Move to a machine'}
-            </DialogTitle>}
+              </DialogTitle>
+            )}
             {dialog === 'choose' && (
               <>
                 <DialogDescription>
@@ -405,7 +414,11 @@ const DeleteDetails = observer(function DeleteDetails({
           Checking unpushed work…
         </span>
       ) : (
-        <div id={warningId} className="space-y-2 text-sm" role={view.discarding || view.showTimeout ? 'alert' : undefined}>
+        <div
+          id={warningId}
+          className="space-y-2 text-sm"
+          role={view.discarding || view.showTimeout ? 'alert' : undefined}
+        >
           {!!work?.length && (
             <div className="text-xs">
               <p className="font-medium">{view.workLabel}</p>
@@ -421,14 +434,22 @@ const DeleteDetails = observer(function DeleteDetails({
       {view.canDiscard && !view.discarding && (
         <div className="space-y-1 border-t pt-3">
           <p className="text-xs text-muted-foreground">The last save failed.</p>
-          <button type="button" className="text-sm font-medium text-destructive hover:underline"
-            disabled={busy} onClick={() => view.reviewLoss()}>
+          <button
+            type="button"
+            className="text-sm font-medium text-destructive hover:underline"
+            disabled={busy}
+            onClick={() => view.reviewLoss()}
+          >
             Delete without saving…
           </button>
         </div>
       )}
       <DialogFooter>
-        <Button variant="ghost" disabled={busy} onClick={() => view.discarding ? view.back() : cancel()}>
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() => (view.discarding ? view.back() : cancel())}
+        >
           {view.discarding ? 'Back' : 'Cancel'}
         </Button>
         <Button
@@ -452,7 +473,8 @@ function rosterEntries(kind: string, names: string[]) {
     seen.set(name, n)
     return (
       <li key={`${kind}-${name}-${n}`}>
-        {kind && `${kind} · `}{name}
+        {kind && `${kind} · `}
+        {name}
       </li>
     )
   })

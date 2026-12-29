@@ -1,8 +1,8 @@
 import {
+  type SandboxPreviewRequest,
   sandboxDeleteDescription,
   sandboxDeleteTimeout,
   sandboxElapsed,
-  type SandboxPreviewRequest,
   sandboxMoveChoices,
   sandboxSleepWarning,
   sizeLabel,
@@ -87,7 +87,9 @@ function Link({
       onPress={onPress}
       style={styles.link}
     >
-      <Text style={[styles.action, danger && styles.danger, disabled && styles.disabled]}>{label}</Text>
+      <Text style={[styles.action, danger && styles.danger, disabled && styles.disabled]}>
+        {label}
+      </Text>
     </PressableScale>
   )
 }
@@ -222,7 +224,7 @@ export const SandboxChip = observer(function SandboxChip({
           {error}
         </Text>
       ) : null}
-      {sheet === 'delete' ? (
+      {sheet === 'delete' && (
         <DeleteSheet
           key={box.deleteKey}
           box={box}
@@ -230,7 +232,8 @@ export const SandboxChip = observer(function SandboxChip({
           onClose={() => setSheet(undefined)}
           confirm={(action) => void run(() => power(action))}
         />
-      ) : sheet && (
+      )}
+      {sheet && sheet !== 'delete' && (
         <BottomSheet
           visible
           scrollable
@@ -321,7 +324,12 @@ export const SandboxChip = observer(function SandboxChip({
                   </>
                 )}
                 {cloud.powerDesired !== 'deleted' && (
-                  <Link label="Delete sandbox" danger disabled={busy} onPress={() => setSheet('delete')} />
+                  <Link
+                    label="Delete sandbox"
+                    danger
+                    disabled={busy}
+                    onPress={() => setSheet('delete')}
+                  />
                 )}
               </>
             )}
@@ -362,8 +370,14 @@ const DeleteSheet = observer(function DeleteSheet({
     >
       <View style={styles.body}>
         <Text style={styles.detail}>{sandboxDeleteDescription}</Text>
-        {!!view.tasks.length && <Text style={styles.detail}>{view.tasks.map((task) => `Task · ${task}`).join('\n')}</Text>}
-        {!!view.agents.length && <Text style={styles.detail}>{view.agents.map((agent) => `Agent · ${agent}`).join('\n')}</Text>}
+        {!!view.tasks.length && (
+          <Text style={styles.detail}>{view.tasks.map((task) => `Task · ${task}`).join('\n')}</Text>
+        )}
+        {!!view.agents.length && (
+          <Text style={styles.detail}>
+            {view.agents.map((agent) => `Agent · ${agent}`).join('\n')}
+          </Text>
+        )}
         {view.preview === undefined ? (
           <Text style={styles.detail}>Checking unpushed work…</Text>
         ) : (
@@ -374,22 +388,27 @@ const DeleteSheet = observer(function DeleteSheet({
                 <Text style={styles.detail}>{work.join('\n')}</Text>
               </View>
             )}
-            <Text accessibilityLiveRegion="polite" style={[styles.summary, view.discarding && styles.danger]}>
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.summary, view.discarding && styles.danger]}
+            >
               {view.summary}
             </Text>
-            {view.showTimeout && <Text style={[styles.detail, styles.warning]}>{sandboxDeleteTimeout}</Text>}
+            {view.showTimeout && (
+              <Text style={[styles.detail, styles.warning]}>{sandboxDeleteTimeout}</Text>
+            )}
           </>
         )}
-        {action && (
-          <Link label={view.confirmLabel} danger onPress={() => confirm(action)} />
-        )}
+        {action && <Link label={view.confirmLabel} danger onPress={() => confirm(action)} />}
         {view.discarding ? (
           <Link label="Back" onPress={() => view.back()} />
-        ) : view.canDiscard && (
-          <View style={styles.alternative}>
-            <Text style={styles.detail}>The last save failed.</Text>
-            <Link label="Delete without saving…" danger onPress={() => view.reviewLoss()} />
-          </View>
+        ) : (
+          view.canDiscard && (
+            <View style={styles.alternative}>
+              <Text style={styles.detail}>The last save failed.</Text>
+              <Link label="Delete without saving…" danger onPress={() => view.reviewLoss()} />
+            </View>
+          )
         )}
       </View>
     </BottomSheet>
@@ -454,9 +473,23 @@ const styles = StyleSheet.create({
   },
   warning: { color: color.needsYouText, width: '100%', paddingBottom: space.sm },
   danger: { color: color.dangerText },
-  summary: { ...sans(400), fontSize: font.small, lineHeight: leading(font.small), color: color.body },
-  work: { backgroundColor: color.surface, gap: space.xs, padding: space.sm, borderRadius: radius.card },
-  alternative: { paddingTop: space.sm, borderTopColor: color.border, borderTopWidth: StyleSheet.hairlineWidth },
+  summary: {
+    ...sans(400),
+    fontSize: font.small,
+    lineHeight: leading(font.small),
+    color: color.body,
+  },
+  work: {
+    backgroundColor: color.surface,
+    gap: space.xs,
+    padding: space.sm,
+    borderRadius: radius.card,
+  },
+  alternative: {
+    paddingTop: space.sm,
+    borderTopColor: color.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   error: { color: color.danger },
   actions: { maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
   link: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },

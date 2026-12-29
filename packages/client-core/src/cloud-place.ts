@@ -146,7 +146,9 @@ export const sandboxPreviewUnknown =
 export const sandboxDeleteTimeout =
   'If the sandbox does not answer for 10 minutes, Podium deletes it with only the last save. Any newer work is lost.'
 
-export function sandboxWorkKnown(preview: SandboxDeletePreview | null): preview is SandboxDeletePreview {
+export function sandboxWorkKnown(
+  preview: SandboxDeletePreview | null,
+): preview is SandboxDeletePreview {
   // Before the current flag, an unanswered check with no prior save came back as [] and false.
   return !!preview && (preview.current ?? (preview.saved || preview.work.length > 0))
 }

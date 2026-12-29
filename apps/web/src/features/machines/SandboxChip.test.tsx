@@ -3,7 +3,7 @@ import { sandboxPreviewUnknown } from '@podium/client-core/cloud-place'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { liveFixture } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CloudContext } from './cloud-place'
 import { SandboxChip } from './SandboxChip'
@@ -17,7 +17,10 @@ const submit = vi.fn(async () => ({
 }))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
-  useRequestClient: () => ({ cloud: { deletePreview: { query } }, sync: { submit: { mutate: submit } } }),
+  useRequestClient: () => ({
+    cloud: { deletePreview: { query } },
+    sync: { submit: { mutate: submit } },
+  }),
   useCommands: () => ({ sessions: {} }),
   useUi: () => ({}),
 }))
@@ -32,29 +35,28 @@ afterEach(() => {
 function renderBox(failureReason?: string) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
   const live = liveFixture(pool)
+  const machine = {
+    id: 'box',
+    name: 'Invoices',
+    owned: true,
+    use: 'granted',
+    sandbox: true,
+    cloud: {
+      purpose: 'sandbox',
+      size: 'medium',
+      powerDesired: 'awake',
+      powerObserved: 'awake',
+      failureCode: failureReason ? 'save-failed' : null,
+      failureReason,
+      provider: 'boat',
+    },
+  }
+  const update = (value: typeof machine) =>
+    pool.apply({ type: 'update', rows: [{ kind: 'machine', id: 'box', value: value as never }] })
+  update(machine)
   pool.apply({
     type: 'update',
     rows: [
-      {
-        kind: 'machine',
-        id: 'box',
-        value: {
-          id: 'box',
-          name: 'Invoices',
-          owned: true,
-          use: 'granted',
-          sandbox: true,
-          cloud: {
-            purpose: 'sandbox',
-            size: 'medium',
-            powerDesired: 'awake',
-            powerObserved: 'awake',
-            failureCode: failureReason ? 'save-failed' : null,
-            failureReason,
-            provider: 'boat',
-          },
-        } as never,
-      },
       {
         kind: 'issue',
         id: 'task',
@@ -85,6 +87,8 @@ function renderBox(failureReason?: string) {
       <SandboxChip sessionId="agent" />
     </CloudContext.Provider>,
   )
+  return () =>
+    update({ ...machine, cloud: { ...machine.cloud, failureCode: null, failureReason: undefined } })
 }
 
 async function askToDelete() {
@@ -117,8 +121,16 @@ it('keeps the normal delete and local roster when no preview is available', asyn
 it.each([
   { work: [], warning: /could not check what would be lost/ },
   { work: ['invoices: 2 commits not pushed'], warning: /permanently lose/ },
-])('requires a separate decision to discard after a failed save ($work)', async ({ work, warning }) => {
-  query.mockResolvedValueOnce({ tasks: ['Export invoices'], agents: ['Check layout'], work, saved: false })
+])('requires a separate decision to discard after a failed save ($work)', async ({
+  work,
+  warning,
+}) => {
+  query.mockResolvedValueOnce({
+    tasks: ['Export invoices'],
+    agents: ['Check layout'],
+    work,
+    saved: false,
+  })
   const reason = 'The sandbox could not be saved.'
   renderBox(reason)
   expect(screen.getByRole('alert').textContent).toBe(reason)
@@ -140,4 +152,22 @@ it.each([
       confirmed: true,
     }),
   )
+})
+
+it('rechecks when a save succeeds during review and withdraws the discard option', async () => {
+  const clean = { tasks: ['Export invoices'], agents: [], work: [], saved: true, current: true }
+  query
+    .mockResolvedValueOnce({ ...clean, current: false, saved: false, work: ['Old save'] })
+    .mockResolvedValueOnce(clean)
+  const saved = renderBox('The last save failed.')
+  const dialog = await askToDelete()
+  expect(await dialog.findByText('Last known work')).toBeTruthy()
+  expect(dialog.getByText(sandboxPreviewUnknown)).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete without saving…' }))
+  expect(dialog.getByText(/could not check what would be lost/)).toBeTruthy()
+  act(() => { saved() })
+  expect(await dialog.findByText(/All changes are pushed/)).toBeTruthy()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(dialog.queryByText(/Delete without saving/)).toBeNull()
+  expect(submit).not.toHaveBeenCalled()
 })

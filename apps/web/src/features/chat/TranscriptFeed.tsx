@@ -529,7 +529,11 @@ export const PendingBubbles = observer(function PendingBubbles({
                       type="button"
                       className="msg-action msg-action--retract"
                       aria-label={p.notice !== undefined ? 'Dismiss' : 'Discard unsent message'}
-                      title={p.notice !== undefined ? `Dismiss — ${dismissNoticeHint}` : 'Discard unsent message'}
+                      title={
+                        p.notice !== undefined
+                          ? `Dismiss — ${dismissNoticeHint}`
+                          : 'Discard unsent message'
+                      }
                       onClick={() => void onDiscardPending(p.id)}
                     >
                       <MetaGlyph name="close" />

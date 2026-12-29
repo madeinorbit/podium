@@ -73,7 +73,13 @@ export function powerLabel(cloud: CloudMachineWire, online: boolean) {
 
 const quantity = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '')
 
-export type SandboxPower = 'sleep' | 'wake' | 'retry' | 'delete' | 'deleteWithoutSaving' | 'cancelStart'
+export type SandboxPower =
+  | 'sleep'
+  | 'wake'
+  | 'retry'
+  | 'delete'
+  | 'deleteWithoutSaving'
+  | 'cancelStart'
 
 export class Sandbox {
   constructor(
@@ -120,7 +126,8 @@ export class Sandbox {
   }
   @lazy get saveFailure() {
     const cloud = this.machine.cloud
-    return cloud?.failureCode === 'save-failed' && cloud.powerObserved === 'awake' &&
+    return cloud?.failureCode === 'save-failed' &&
+      cloud.powerObserved === 'awake' &&
       cloud.powerDesired === 'awake'
       ? cloud.failureReason
       : undefined
@@ -129,8 +136,12 @@ export class Sandbox {
   @lazy get deleteKey() {
     const cloud = this.machine.cloud
     return JSON.stringify([
-      this.machine.id, cloud?.observedAt, cloud?.savedAt, this.saveFailure,
-      this.tasks.map((task) => task.id), this.agents.map((agent) => agent.id),
+      this.machine.id,
+      cloud?.observedAt,
+      cloud?.savedAt,
+      this.saveFailure,
+      this.tasks.map((task) => task.id),
+      this.agents.map((agent) => agent.id),
     ])
   }
   @lazy({ equals: compareShallow }) get tasks(): IssueModel[] {
@@ -237,9 +248,14 @@ export class SandboxDeletion {
   open() {
     let open = true
     void readSandboxPreview(this.request).then((value) => {
-      if (open) runInAction(() => { this.preview = value })
+      if (open)
+        runInAction(() => {
+          this.preview = value
+        })
     })
-    return () => { open = false }
+    return () => {
+      open = false
+    }
   }
   @lazy get canDiscard() {
     return !!this.box.saveFailure && this.preview !== undefined
@@ -250,10 +266,10 @@ export class SandboxDeletion {
   @action back() {
     this.discarding = false
   }
-  @lazy get confirmation() {
-    if (this.preview === undefined) return
-    if (this.discarding) return this.canDiscard ? 'deleteWithoutSaving' as const : undefined
-    return 'delete' as const
+  @lazy get confirmation(): 'delete' | 'deleteWithoutSaving' | undefined {
+    if (this.preview === undefined) return undefined
+    if (this.discarding) return this.canDiscard ? 'deleteWithoutSaving' : undefined
+    return 'delete'
   }
   @lazy get confirmLabel() {
     if (this.discarding) return 'Delete without saving'
@@ -263,7 +279,9 @@ export class SandboxDeletion {
     return this.discarding ? 'Delete without saving?' : 'Delete sandbox?'
   }
   @lazy get summary() {
-    return this.preview === undefined ? undefined : sandboxWorkSummary(this.preview, this.discarding)
+    return this.preview === undefined
+      ? undefined
+      : sandboxWorkSummary(this.preview, this.discarding)
   }
   @lazy get showTimeout() {
     return !this.discarding && this.preview !== undefined && !sandboxWorkKnown(this.preview)

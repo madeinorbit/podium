@@ -70,11 +70,16 @@ function Conversation({ scene }: { scene: string }) {
         <SandboxChip
           box={box}
           session={session}
-          power={async (action) => { document.documentElement.dataset.action = action }}
+          power={async (action) => {
+            document.documentElement.dataset.action = action
+          }}
           preview={async () => ({
             tasks: ['Export invoices'],
             agents: ['Add the export action'],
-            work: scene === 'unreachable' ? [] : ['invoice-export: 2 commits not pushed, 1 file not committed'],
+            work:
+              scene === 'unreachable'
+                ? []
+                : ['invoice-export: 2 commits not pushed, 1 file not committed'],
             saved: false,
             current: scene !== 'unreachable',
           })}
