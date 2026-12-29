@@ -273,8 +273,9 @@ const ACTIVITY_STATEMENTS = 6
  * Measured on a test VM.
  * POD-8225 (52c1998612): the applied value report's durable per-key receipt upsert in
  * `machine_report_values`: 21 -> 22.
+ * POD-9451: +1 reads the session's final values and +1 moves them: 20 -> 22.
  */
-const FINAL_ACTIVITY_STATEMENTS = 20
+const FINAL_ACTIVITY_STATEMENTS = 22
 
 const pin = (
   name: string,
@@ -723,12 +724,13 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
     // The current row-based exit builds the session record twice (including its grouped
     // queue, draft, offer, checkpoint and transcript-presence reads). The complete exit
     // and its post-commit reads cost 28 on both engines at 5 and 200 sessions.
-    const counts = await expectConstantStatements(exit, 26)
+    // POD-9451: the stop reads the final values it writes: 26 -> 27.
+    const counts = await expectConstantStatements(exit, 27)
     expectGrantReads(counts, 0)
   })
 
   it('agentExit pin is armed', async () => {
-    await expectArmed(exit, 26, (f) => {
+    await expectArmed(exit, 27, (f) => {
       const original = f.reg.gateway.routeDaemonFrame.bind(f.reg.gateway)
       const planted = vi
         .spyOn(f.reg.gateway, 'routeDaemonFrame')
