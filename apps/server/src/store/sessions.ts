@@ -55,7 +55,7 @@ import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import { deleteChatItemsOfSession } from './chat-items'
 import { dialectOf, dialectPrepared } from './executor/dialect-prepared'
-import { applyAfterCommit, spanOpen } from './executor/executor'
+import { afterCommit, applyAfterCommit, spanOpen } from './executor/executor'
 import { operationLoader } from './executor/operation-loader'
 import type {
   StoreDrizzle,
@@ -81,7 +81,7 @@ import { bareColumns, throughIndex } from './index-hints'
 import { jobDatabaseNow } from './job-clock'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
-import { deleteSavedReadingsOfSession } from './saved-readings'
+import { deleteSavedReadingsOfSession, startAgentState } from './saved-readings'
 import type {
   OfferMap,
   OfferRecord,
@@ -2007,6 +2007,8 @@ export class SessionsRepository {
      * to deferred blob deletion, in the purge's transaction.
      */
     private readonly purgeChatPacks: (sessionId: SessionId) => void | Promise<void> = () => {},
+    /** After the commit of a start: its saved agent state changed (POD-9448). */
+    private readonly agentStateStarted: (sessionId: SessionId) => void = () => {},
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -2505,8 +2507,22 @@ export class SessionsRepository {
         ...(row.historyState ? { historyState: row.historyState } : {}),
       }
       await insertSessionOfShape(this.db, shapeOf(values)).run(values)
+      if (row.status === 'starting') await this.agentStarts(row)
       this.rowsWritten()
     })
+  }
+
+  /**
+   * A START SETS THE AGENT STATE TO `unknown` (POD-9448), in the write that sets `starting`: what
+   * the process before it did is never read as what the new one does. Here, so no start misses it.
+   * A shell has no agent state.
+   */
+  private async agentStarts(
+    row: Pick<SessionRow, 'id' | 'agentKind'> & { readonly machineId: MachineId },
+  ): Promise<void> {
+    if (row.agentKind === 'shell') return
+    await startAgentState(this.db, row.id, row.machineId)
+    afterCommit(() => this.agentStateStarted(row.id), 'sessions:agent-state-started')
   }
 
   /** {@link insertSession} for each of `rows`, in order; every row is checked before the first is written. */
@@ -2557,7 +2573,9 @@ export class SessionsRepository {
       saved = await updateSessionColumns(this.db, `${setKeys.join(',')}|${shapes.join(',')}`).all(
         params,
       )
-      if (saved.length > 0) this.rowsWritten()
+      if (saved[0] === undefined) return
+      this.rowsWritten()
+      if (columns.status === 'starting') await this.agentStarts(saved[0])
     })
     const row = saved[0]
     if (row !== undefined) return { kind: 'updated', row: mapSession(row) }

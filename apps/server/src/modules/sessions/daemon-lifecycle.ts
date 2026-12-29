@@ -5,6 +5,7 @@ import {
   idleVerdictNeedsHuman,
   type MachineId,
   type SessionId,
+  savedOfAgentState,
 } from '@podium/model'
 import type { DaemonPtyOutputBatch, LiveServerMessage, MachinePrincipal } from '@podium/protocol'
 import type { ControlMessage, MachineReportBody, SessionEnd } from '@podium/protocol/daemon'
@@ -701,15 +702,17 @@ export class SessionDaemonLifecycle {
   /**
    * THE AGENT STATE A DAEMON REPORTS (POD-7682; ADR 15 D2, D6), a machine report (POD-7725). The
    * daemon owns each session's agent state and reports the whole value; the server stores it and
-   * runs the reactions that concern people. Nothing here reduces, adds up or reorders: the daemon
-   * sends its values in order, and a second delivery of one is an equal state.
+   * runs the reactions that concern people. Nothing here reduces, adds up or reorders.
    *
    * - A report for a session that is not `starting` or `live` is dropped (the mechanism refused
-   *   one for a session that does not exist or is another machine's).
-   * - A state equal to the stored one changes nothing.
-   * - Otherwise the state, its working time total and the recency are written in the report
-   *   batch's transaction, together with the phase observations. After its commit the external
-   *   reactions run once ({@link agentStateReactions}).
+   *   one for a session that does not exist or is another machine's). So is one of the process
+   *   before a start: it was numbered before the run's own "started" (as `reportSessionEnded`).
+   * - The value is saved as the saved reading `session.agentState` (POD-9448): one row, no
+   *   change-log entry. One that is not later than the saved one of this machine ends here.
+   * - `runtime`, the state in its old form, is still written to the session row for the readers of
+   *   the record's `agentState`, with its working time total and the recency, together with the
+   *   phase observations. Equal to the stored one it changes nothing. After the commit the
+   *   external reactions run once ({@link agentStateReactions}).
    */
   async reportAgentState(
     machineId: MachineId,
@@ -734,11 +737,24 @@ export class SessionDaemonLifecycle {
       })
       return undefined
     }
+    if (session.status === 'starting' && (await this.ports.runNotStarted?.(sessionId))) {
+      log.info('agent state report dropped', { sessionId, machineId, reason: 'before-the-start' })
+      return undefined
+    }
+    const saved = await this.ports.savedReadings.saveReading(
+      'session.agentState',
+      sessionId,
+      savedOfAgentState(report.state, report.observedAt),
+      report.observedAt,
+      machineId,
+    )
+    if (!saved) return undefined
+    const announce = () => this.ports.savedReadings.changed('session.agentState', sessionId)
     // A failed enclosing report batch can leave a provisional install on the live object.
     // Freshen it before equality and transition tests, or the retry looks already saved.
     const prev = this.ports.draft(session).agentState
-    const next = report.state as AgentRuntimeState
-    if (sameAgentState(prev, next)) return undefined
+    const next = report.runtime
+    if (next === undefined || sameAgentState(prev, next)) return announce
     // Bound to the offer and input evidence present at ingress: a later offer must not be
     // consumed by this earlier state when the writes below resume.
     const offer = session.offer
@@ -777,7 +793,7 @@ export class SessionDaemonLifecycle {
         machineId,
         reason: 'stopped-before-write',
       })
-      return undefined
+      return announce
     }
     // Only database observers run here, serially awaited. The regular bus event stays in
     // agentStateReactions after commit: notifications and machine work never hold this write.
@@ -793,6 +809,7 @@ export class SessionDaemonLifecycle {
       })
     }
     return async () => {
+      await announce()
       this.broadcastSessions()
       // Replayed history is stored and causes nothing (the observation path's snapshot rule).
       if (report.replayed === true) return

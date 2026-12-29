@@ -47,6 +47,21 @@ const VALUE_CASES = [
     describeValue: (value) => `${value.percent}@${value.measuredAt}`,
   } satisfies TopicConformanceCase<'session.contextUse'>,
   {
+    kind: 'session.agentState',
+    id: SESSION,
+    hiddenId: OTHER_SESSION,
+    revocable: true,
+    prepare: async (world) => {
+      await world.attachDaemon()
+      await world.activity.produce()
+    },
+    produce: async (world) => {
+      await world.activity.produce()
+      await settle()
+    },
+    describeValue: (value) => `${value.state}@${value.since}`,
+  } satisfies TopicConformanceCase<'session.agentState'>,
+  {
     kind: 'checkout.changed',
     id: checkoutTopicId(MACHINE, '/checkout'),
     hiddenId: checkoutTopicId(OTHER_MACHINE, '/checkout'),

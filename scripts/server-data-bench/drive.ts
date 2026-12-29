@@ -25,6 +25,8 @@
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { asSessionId } from '@podium/model'
+import { agentStateBody } from '../../apps/server/src/test-support/agent-state-body'
 import type { BenchFixture } from './seed'
 import { parseArgs } from './seed'
 
@@ -144,10 +146,10 @@ export function buildFrame(
         items: [
           {
             kind: 'sessionAgentState',
-            body: {
-              sessionId,
+            body: agentStateBody({
+              sessionId: asSessionId(sessionId),
               state: { phase: k % 2 ? 'working' : 'idle', since: now, nativeSubagentCount: 0 },
-            },
+            }),
           },
         ],
       }

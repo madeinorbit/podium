@@ -66,6 +66,7 @@ import { scopedMutationId } from '../../modules/sync-write/legacy-receipt'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
 import { DEFAULT_WORKSPACE_HTTP_REQUESTS } from '../../workspace-limits'
+import { agentStateBody } from '../agent-state-body'
 import { firstDifference, normalize } from '../api-alone'
 import {
   Cluster,
@@ -631,7 +632,7 @@ async function scenario1(rig: Rig): Promise<void> {
         if (pending.has(sessionId)) coalescedChanges += 1
         pending.set(sessionId, {
           kind: 'sessionAgentState',
-          body: {
+          body: agentStateBody({
             sessionId,
             state: {
               phase: tick % 2 === 0 ? 'working' : 'idle',
@@ -639,7 +640,7 @@ async function scenario1(rig: Rig): Promise<void> {
               workingMsTotal: tick * 100,
               nativeSubagentCount: 0,
             },
-          },
+          }),
         })
         offeredChanges += 1
       }

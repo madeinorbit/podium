@@ -160,7 +160,9 @@ export class MachineReportSender {
       refusedSeqs.add(refusal.seq)
       this.count(item.kind).refused[refusal.reason] =
         (this.count(item.kind).refused[refusal.reason] ?? 0) + 1
-      if (refusal.reason === 'unknown-kind') unknown.add(item.kind)
+      // A server older than this daemon knows the kind and not yet this form of its body: a fleet
+      // update moves the server last. Its values go again after the next handshake (POD-9448).
+      if (refusal.reason === 'unknown-kind' || refusal.reason === 'invalid') unknown.add(item.kind)
       log.warn('the server refused a machine report', {
         seq: refusal.seq,
         kind: item.kind,

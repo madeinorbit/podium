@@ -1,154 +1,163 @@
 /**
- * THE AGENT STATE ROWS (POD-7682; ADR 15 D2, D6): one `session_agent_state` row per session.
+ * THE AGENT STATE ROWS (POD-7682, POD-9448; ADR 15 D2, D6): one `session_agent_state` row per
+ * session.
  *
- * Every changed state is written to the row as observed (`ObservedAgentState`): it is the last
- * observation, and the reducer folds the next event from it (its confidence rule needs the exact
- * time and confidence of that observation). Only a state WORTH TELLING the server also sets its
- * `sessionAgentState` machine report (POD-7725) as the value of the session's key (the waiting
- * report of the same session is replaced) and becomes the row's `reported_state` (POD-8033). A
- * state is worth telling when, compared with the state last reported, anything differs other
- * than `stateObservedAt`, `stateConfidence` and `stateSource` ({@link isWorthReporting}). There
- * is no time rule (POD-8052): a poll or a hook that sees the same state again is stored and never
- * reported. That `stateSource` is not compared is deliberate: a hook and a poll that see the same
- * phase in turn would otherwise report on every alternation. The reported state therefore
- * carries the source of its last real change, which is what the server reads it for (the source
- * of an ask).
+ * {@link AgentStateStore.write} keeps every changed state in both forms: as observed
+ * (`ObservedAgentState`), from which the reducer folds the next event (its confidence rule needs
+ * the exact time and confidence of that observation), and as the `AgentState` it means, from
+ * which the next one gets its turn times.
  *
- * What leaves the machine is the state without `stateObservedAt` and `stateConfidence`
- * ({@link reportedAgentState}): the report's body and `reported_state` hold that form.
+ * {@link AgentStateStore.report} sets the session's `sessionAgentState` machine report (POD-7725)
+ * once the owner's send gate let the state through. The report's value is kept in `report_values`,
+ * which is also "the state last reported". Nothing is stored when the state equals it and the old
+ * state differs from it at most in `stateObservedAt`, `stateConfidence` and `stateSource`
+ * (`isWorthReporting`). There is no time rule (POD-8052): a poll or a hook that sees the same
+ * state again is stored and never reported. That `stateSource` is not compared is deliberate: a
+ * hook and a poll that see the same phase in turn would otherwise report on every alternation. The
+ * reported state therefore carries the source of its last real change, which is what the server
+ * reads it for (the source of an ask).
  *
- * The row, its reported state and the report are one transaction: a kill of the daemon at any
- * moment loses all of one write or none of it. These rows are also what a new report epoch
- * reports again (`report-kinds.ts`), in the same form, which sets each row's reported state to
- * the state reported.
+ * What leaves the machine is the old state without `stateObservedAt` and `stateConfidence`
+ * (`reportedAgentState`).
+ *
+ * The row and the report are two transactions, with the gate between them. A daemon killed in
+ * between finds the difference at its next start ({@link AgentStateStore.unreported}).
  *
  * Only the agent-state module (`apps/daemon/src/agent-state/`) calls this store.
  */
 import { isDeepStrictEqual } from 'node:util'
 import type { ObservedAgentState } from '@podium/harness'
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import { type AgentState, agentStateFromRuntime, asSessionId, type SessionId } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
-import { machineReportsOf, reportedAgentState } from './report-kinds'
+import { isWorthReporting, machineReportsOf, reportedAgentState } from './report-kinds'
 import type { ReportStore } from './reports'
 
 /** The kind of the report, as the report store keys it. */
 export const SESSION_AGENT_STATE = 'sessionAgentState'
 
-/** The state without the three fields that say only how and when it was last observed. */
-function withoutObservation(state: ObservedAgentState): Record<string, unknown> {
-  const {
-    stateObservedAt: _at,
-    stateSource: _source,
-    stateConfidence: _confidence,
-    ...rest
-  } = state
-  return rest
-}
+/** A report as the store takes it: `observedAt` is stamped when it is stored. */
+export type AgentStateReportBody = Omit<MachineReportBody<'sessionAgentState'>, 'observedAt'>
 
-/**
- * Whether `next` is worth telling the server, given the state last reported: anything but the
- * observation (`stateObservedAt`, `stateConfidence`, `stateSource`) differs. With nothing
- * reported yet, it is. A reported state written before POD-8052 still holds the two observation
- * fields; they are not compared, so it causes no report either.
- */
-export function isWorthReporting(
-  reported: ObservedAgentState | undefined,
-  next: ObservedAgentState,
-): boolean {
-  if (reported === undefined) return true
-  return !isDeepStrictEqual(withoutObservation(reported), withoutObservation(next))
+/** A stored state that differs from the state last reported. */
+export interface UnreportedAgentState {
+  readonly sessionId: SessionId
+  readonly agent: AgentState
+  readonly runtime: ObservedAgentState
+  /** False when no state of the session was reported in this form yet. */
+  readonly reported: boolean
 }
 
 export interface AgentStateStore {
   /** The stored state of one session, as last observed, or `undefined` when there is none. */
   read(sessionId: string): ObservedAgentState | undefined
+  /** The same state as an `AgentState`, with its turn times. */
+  readAgent(sessionId: string): AgentState | undefined
+  /** Store one state in both forms (in the caller's transaction, when one is open). */
+  write(sessionId: string, state: ObservedAgentState, agent: AgentState): void
+  /** What was last reported for one session, or `undefined` when nothing was. */
+  reported(sessionId: string): AgentStateReportBody | undefined
   /**
-   * Store `state`, and when it is worth telling the server ({@link isWorthReporting}) queue its
-   * report and keep it as the state last reported, both without the observation
-   * ({@link reportedAgentState}), in one transaction (the caller's, when one is open). Returns
-   * the report's body as stored, or `undefined` when nothing was reported; the machine report
-   * sender sends it.
+   * Queue the session's report and keep it as the state last reported, when it differs from that
+   * (`again`: also when it does not). Returns the report's body, or `undefined` when nothing was
+   * reported; the machine report sender sends it.
    *
    * `replayed` marks a value that came only from history folded again. A waiting report of a
    * live change keeps its mark when a replayed value replaces it, so the server still runs the
    * reactions of the live change the newer value includes.
    */
-  write(
+  report(
     sessionId: string,
-    state: ObservedAgentState,
-    replayed?: boolean,
-  ): MachineReportBody<'sessionAgentState'> | undefined
-}
-
-/** The store on a daemon database, which also tells the state last reported. */
-export interface DaemonAgentStateStore extends AgentStateStore {
-  /** The state last reported for one session, or `undefined` when none is known. */
-  reported(sessionId: string): AgentRuntimeState | undefined
+    agent: AgentState,
+    runtime: ObservedAgentState,
+    options?: { readonly replayed?: boolean; readonly again?: boolean },
+  ): AgentStateReportBody | undefined
+  /** The stored states of the sessions this daemon holds that were not reported as they are. */
+  unreported(): UnreportedAgentState[]
 }
 
 export function openAgentStateStore(
   db: DaemonDatabase,
   reports: ReportStore,
   opts: { readonly now?: () => number } = {},
-): DaemonAgentStateStore {
+): AgentStateStore {
   const kind = machineReportsOf(reports).kinds.sessionAgentState
   const { sql } = connectionOf(db)
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
-  const select = statement('SELECT state FROM session_agent_state WHERE session_id = ?')
-  const selectReported = statement(
-    'SELECT reported_state FROM session_agent_state WHERE session_id = ?',
+  const select = statement(
+    'SELECT state, agent_state FROM session_agent_state WHERE session_id = ?',
   )
+  const selectHeld = statement(
+    'SELECT s.session_id, s.state, s.agent_state FROM session_agent_state s ' +
+      'JOIN held_sessions h ON h.session_id = s.session_id ORDER BY s.session_id',
+  )
+  const selectReported = statement('SELECT body FROM report_values WHERE kind = ? AND key = ?')
   const waiting = statement('SELECT body FROM reports WHERE value_key = ?')
-  const upsertReported = statement(
-    'INSERT INTO session_agent_state (session_id, state, reported_state, updated_at) ' +
+  const upsert = statement(
+    'INSERT INTO session_agent_state (session_id, state, agent_state, updated_at) ' +
       'VALUES (?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, ' +
-      'reported_state = excluded.reported_state, updated_at = excluded.updated_at',
+      'agent_state = excluded.agent_state, updated_at = excluded.updated_at',
   )
-  // Only reached for a row that has a reported state, so the row exists.
-  const updateState = statement(
-    'UPDATE session_agent_state SET state = ?, updated_at = ? WHERE session_id = ?',
-  )
-  const lastReported = (sessionId: string): AgentRuntimeState | undefined => {
-    const row = selectReported.get(sessionId) as { reported_state: string | null } | undefined
-    if (!row?.reported_state) return undefined
-    try {
-      return JSON.parse(row.reported_state) as AgentRuntimeState
-    } catch {
-      return undefined
-    }
+  interface Row {
+    readonly state: string
+    readonly agent_state: string | null
+  }
+  const observedOf = (row: Row) => JSON.parse(row.state) as ObservedAgentState
+  // A row written before the new form existed (POD-9448) is converted when it is read.
+  const agentOf = (row: Row): AgentState =>
+    row.agent_state === null
+      ? agentStateFromRuntime(observedOf(row))
+      : (JSON.parse(row.agent_state) as AgentState)
+  const reported = (sessionId: string): AgentStateReportBody | undefined => {
+    const row = selectReported.get(SESSION_AGENT_STATE, sessionId) as { body: string } | undefined
+    return row ? (JSON.parse(row.body) as AgentStateReportBody) : undefined
   }
   return {
     read(sessionId) {
-      const row = select.get(sessionId) as { state: string } | undefined
-      return row ? (JSON.parse(row.state) as ObservedAgentState) : undefined
+      const row = select.get(sessionId) as Row | undefined
+      return row ? observedOf(row) : undefined
     },
-    reported: lastReported,
-    write(sessionId, state, replayed) {
+    readAgent(sessionId) {
+      const row = select.get(sessionId) as Row | undefined
+      return row ? agentOf(row) : undefined
+    },
+    write(sessionId, state, agent) {
+      reports.transaction(() =>
+        upsert.run(sessionId, JSON.stringify(state), JSON.stringify(agent), now()),
+      )
+    },
+    reported,
+    report(sessionId, agent, runtime, options = {}) {
       return reports.transaction(() => {
-        const text = JSON.stringify(state)
-        if (!isWorthReporting(lastReported(sessionId), state)) {
-          updateState.run(text, now(), sessionId)
-          return undefined
-        }
-        const reported = reportedAgentState(state)
-        upsertReported.run(sessionId, text, JSON.stringify(reported), now())
-        let mark = replayed === true
-        if (mark) {
-          const row = waiting.get(kind.valueKey({ sessionId: asSessionId(sessionId), state })) as
-            | { body: string }
-            | undefined
-          if (row && (JSON.parse(row.body) as { replayed?: true }).replayed !== true) mark = false
-        }
-        const body = {
+        const body: AgentStateReportBody = {
           sessionId: asSessionId(sessionId),
-          state: reported,
-          ...(mark ? { replayed: true as const } : {}),
+          state: agent,
+          runtime: reportedAgentState(runtime),
         }
-        kind.set(body as MachineReportBody<'sessionAgentState'>)
-        return body
+        const row = waiting.get(kind.valueKey(body as never)) as { body: string } | undefined
+        const liveWaits =
+          row !== undefined && (JSON.parse(row.body) as AgentStateReportBody).replayed !== true
+        if (options.replayed === true && !liveWaits) body.replayed = true
+        const stored = kind.set(body, { again: options.again === true })
+        return stored === undefined ? undefined : body
+      })
+    },
+    unreported() {
+      return (selectHeld.all() as (Row & { session_id: string })[]).flatMap((row) => {
+        const agent = agentOf(row)
+        const runtime = observedOf(row)
+        const last = reported(row.session_id)
+        if (
+          last &&
+          isDeepStrictEqual(last.state, agent) &&
+          !isWorthReporting(last.runtime, runtime)
+        )
+          return []
+        return [
+          { sessionId: asSessionId(row.session_id), agent, runtime, reported: last !== undefined },
+        ]
       })
     },
   }

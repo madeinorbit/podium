@@ -129,6 +129,7 @@ import type {
   MessageHeld,
   MutationId,
   RepoId,
+  SessionAgentStateSaved,
   SessionId,
   SubtaskSandbox,
   ThreadId,
@@ -1712,6 +1713,40 @@ export const sessionContextUse = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_context_use_pk' }),
+  ],
+)
+
+/**
+ * WHAT A SESSION'S AGENT DOES, THE SAVED READING `session.agentState` (POD-9448): the daemon's last
+ * `sessionAgentState` report, one row per session, overwritten in place and outside the change log
+ * like `session_activity` above. A table of its own: the two reports have their own order, and a
+ * column on `sessions` would be captured for sync. `content_json` is what the request asks and what
+ * the error says; only the server reads it. A start sets the row to `unknown`
+ * (`store/saved-readings.ts`, `startAgentState`).
+ */
+export const sessionAgentState = sqliteTable(
+  'session_agent_state',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    state: text('state').$type<SessionAgentStateSaved['state']>().notNull(),
+    since: text('since').notNull(),
+    needKind: text('need_kind').$type<SessionAgentStateSaved['needKind']>(),
+    outcome: text('outcome').$type<SessionAgentStateSaved['outcome']>(),
+    errorClass: text('error_class'),
+    waitingAgents: integer('waiting_agents').notNull(),
+    waitingCommands: integer('waiting_commands').notNull(),
+    waitingTimers: integer('waiting_timers').notNull(),
+    turnStartedAt: text('turn_started_at'),
+    turnFinishedAt: text('turn_finished_at'),
+    workingMsTotal: integer('working_ms_total'),
+    contentJson: text('content_json'),
+    observedAt: text('observed_at').notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    savedAt: integer('saved_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_agent_state_pk' }),
   ],
 )
 

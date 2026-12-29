@@ -9,8 +9,9 @@
  *
  * Daemon to server, each a kind of machine report (`machine-reports.ts`, POD-7725): it waits in
  * the daemon's database until the server says it saved it.
- * - `sessionAgentState`: the session's whole current agent state. A value: while it waits, only
- *   the newest one is kept, and a replaced one moves to the end of the send order.
+ * - `sessionAgentState`: the session's whole current agent state, the source of the saved reading
+ *   `session.agentState` (POD-9448). A value: while it waits, only the newest one is kept, and a
+ *   replaced one moves to the end of the send order.
  * - `sessionObserverIdentity`: the observer identity of the session's lease (provider, provider
  *   session id, binding version, generation). A value, set only when one of the four changes
  *   (POD-7757). The observer's checkpoint itself stays on the daemon.
@@ -22,23 +23,31 @@
  * stored working time total); a daemon without it is not given a second path: its sessions read
  * as `unknown` until it updates.
  */
-import { AgentRuntimeState, SessionIdField } from '@podium/model'
+import { AgentRuntimeState, AgentState, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import { ObservationProvider } from './runtime-state'
 
 /** The daemon reports agent state as a value: handshake and build-report capability. */
 export const CAP_SESSION_AGENT_STATE_V1 = 'session.agent-state.v1' as const
 
+/** The largest body of the kind: a request's content is in it twice while `runtime` is there. */
+export const SESSION_AGENT_STATE_REPORT_MAX_BYTES = 128 * 1024
+
 /** The body of the `sessionAgentState` report, a value: the session's whole agent state. */
 export const SessionAgentStateReport = z.object({
   sessionId: SessionIdField,
+  /** What the agent does, with its turn times and working time. */
+  state: AgentState,
   /**
-   * Includes the working time total, the turn marker, the subagents and the source of the last
-   * real change. Never how sure or when the machine last observed it (POD-8052): those stay on
+   * The same state in the old form, for the readers of the session record's `agentState` only. It
+   * goes with that field ("Old fields out of the record"); a report without it leaves the field.
+   * Never how sure or when the machine last observed it (POD-8052): those stay on
    * the machine, and a state that differs from the one last reported only in them is not
    * reported at all.
    */
-  state: AgentRuntimeState,
+  runtime: AgentRuntimeState.optional(),
+  /** When the daemon stored this value (its own clock), strictly rising per session (POD-8050). */
+  observedAt: z.string().datetime(),
   /**
    * The value came only from history the observer folded again (a bootstrap, or the snapshot of
    * a process that survived a reattach), not from a live edge. The server stores it and runs no

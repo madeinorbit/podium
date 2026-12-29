@@ -630,10 +630,12 @@ export async function createDaemonHostRuntime(args: {
    * A SESSION THIS DAEMON NO LONGER HOLDS TAKES ITS REPORTED VALUES WITH IT: its activity
    * (POD-7679), its context use (POD-8046), its model, mode and colour (POD-8002), its
    * sign-in (POD-8003) and its folder (POD-8004). A report of any that already waits is still
-   * sent. `retain` does the same for every session not held at start.
+   * sent. `retain` does the same for every session not held at start. Its agent state stays: a
+   * resume here goes on from it. Only what the send gate holds of it is let go (POD-9448).
    */
   const sessionValues = {
     drop(sessionId: SessionId): void {
+      args.agentState?.end(sessionId)
       activity.drop(sessionId)
       args.sessionContextUse?.drop(sessionId)
       facts.drop(sessionId)
@@ -2511,6 +2513,8 @@ export async function createDaemonHostRuntime(args: {
       picturesActive: (sessionId) => picturesActive(ctx, sessionId),
       send,
       finishParked: async (sessionId) => await hibernation?.finishParked(sessionId),
+      // The last agent state goes before the end that follows it (POD-9448).
+      ending: (sessionId) => args.agentState?.end(sessionId),
       // A session released by a stop, or parked or retired: its values go (POD-7679, POD-7678).
       gone: (sessionId) => sessionValues.drop(sessionId),
     })
@@ -2638,6 +2642,7 @@ export async function createDaemonHostRuntime(args: {
         // The held facts as the bind stated them; the size and pictures are read now.
         restateBind: (sessionId, { geometry: _geometry, pictures: _pictures, ...facts }) =>
           sendBind(ctx, { sessionId, ...facts }),
+        restateAgentState: (sessionId) => args.agentState?.restate(sessionId),
         onOutcome: (listener) => held.onOutcome(listener),
         placeConversation: (request) => placeConversationHere(ctx, request),
         conversationGone: (session) => conversationGone(ctx, session),

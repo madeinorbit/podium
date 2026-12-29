@@ -88,6 +88,11 @@ export interface ReportValueOptions<Body> {
    */
   readonly merge?: (stored: Body, next: Body) => Body
   /**
+   * Generic table only: the body to send when a current value is reported again (a new epoch, a
+   * kind the server newly takes), from the stored one. Default: the stored one.
+   */
+  readonly reReport?: (stored: Body) => Body
+  /**
    * Where the kind keeps its current values, as bodies to report again in a new epoch. Omitted:
    * the generic `report_values` table, which `set` writes. `list()` is read synchronously in the
    * transaction of the handshake's answer; `pages()` (a store another thread owns, a large set)
@@ -142,8 +147,14 @@ export interface ReportValue<Body, Removal = never> {
    * strictly per key across a daemon restart and a clock step back, and the server, which saves a
    * value of one machine only when it is newer, saves every change. The comparison with the stored
    * value leaves `observedAt` out.
+   *
+   * `options.again` stores and reports the value also when it equals the stored one (POD-9448: the
+   * server put its copy of a state aside for a start that replaced nothing).
    */
-  set(body: ReportValueInput<Body>, options?: { readonly atOnce?: boolean }): number | undefined
+  set(
+    body: ReportValueInput<Body>,
+    options?: { readonly atOnce?: boolean; readonly again?: boolean },
+  ): number | undefined
   /**
    * Generic table only: remove every key not in `keys`, as {@link remove} does; a kind with
    * removal names each removed key with `removalOf`. Returns how many values were removed.
@@ -469,6 +480,7 @@ export function openMachineReportStore(
         ? (a: unknown, b: unknown) => compare(withoutObservedAt(a), withoutObservedAt(b))
         : compare
       const merge = options.merge as ((stored: unknown, next: unknown) => unknown) | undefined
+      const bodyAgain = (options.reReport ?? ((stored) => stored)) as (stored: unknown) => unknown
       const atOnce = options.atOnce
       if (atOnce !== undefined && !generic)
         throw new Error(
@@ -487,8 +499,8 @@ export function openMachineReportStore(
         : undefined
       const current = generic
         ? () =>
-            (listValues.all(spec.kind) as { body: string }[]).map(
-              (row) => JSON.parse(row.body) as unknown,
+            (listValues.all(spec.kind) as { body: string }[]).map((row) =>
+              bodyAgain(JSON.parse(row.body)),
             )
         : source?.list
           ? () => (source.list as () => Iterable<unknown>)()
@@ -567,7 +579,7 @@ export function openMachineReportStore(
               const row = selectValue.get(spec.kind, key) as { body: string } | undefined
               const stored = row ? (JSON.parse(row.body) as unknown) : undefined
               if (row && merge) body = merge(stored, given)
-              if (row && equals(stored, body)) return undefined
+              if (row && setOptions?.again !== true && equals(stored, body)) return undefined
               if (marks(stored, body)) urgent = true
               if (stamped) body = { ...(body as object), observedAt: nextObservedAt(stored, now()) }
               upsertValue.run(spec.kind, key, JSON.stringify(body), now())

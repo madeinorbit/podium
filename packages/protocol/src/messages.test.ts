@@ -962,14 +962,31 @@ describe('agent runtime state', () => {
     error: { class: 'rate_limit', retryable: true },
   }
 
+  const report = {
+    sessionId: asSessionId('s1'),
+    state: {
+      state: 'error',
+      since: state.since,
+      workingMsTotal: state.workingMsTotal,
+      error: state.error,
+    },
+    runtime: state,
+    observedAt: '2026-06-12T10:00:01.000Z',
+  }
+
   it('round-trips a sessionAgentState report body', () => {
-    const body = { sessionId: asSessionId('s1'), state }
-    expect(SessionAgentStateReport.parse(body)).toEqual(body)
+    expect(SessionAgentStateReport.parse(report)).toEqual(report)
   })
 
   it('rejects an unknown phase', () => {
-    const bad = { sessionId: asSessionId('s1'), state: { ...state, phase: 'napping' } }
+    const bad = { ...report, runtime: { ...state, phase: 'napping' } }
     expect(SessionAgentStateReport.safeParse(bad).success).toBe(false)
+  })
+
+  it('takes a report without the old form, and refuses the old form in its place (POD-9448)', () => {
+    const { runtime: _old, ...bare } = report
+    expect(SessionAgentStateReport.parse(bare)).toEqual(bare)
+    expect(SessionAgentStateReport.safeParse({ ...bare, state }).success).toBe(false)
   })
 
   it('SessionMeta accepts an optional agentState', () => {

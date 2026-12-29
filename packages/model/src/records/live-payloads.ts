@@ -1,6 +1,7 @@
 /** Record-owned live values: pushed while watched, never saved (POD-7090). */
 import { z } from 'zod'
 import { ContextSummary, contextUsagePercentOf } from '../context'
+import { AgentState } from '../entities/agent-state'
 import { DaemonReadiness, MachinePresenceSource } from '../entities/machine'
 import { Geometry } from '../fields/session'
 import { PresenceIdentity } from '../identity/presence'
@@ -140,6 +141,109 @@ export const SessionContextUseSaved = z.object({
 export type SessionContextUseSaved = z.infer<typeof SessionContextUseSaved>
 export const SessionContextUseLive = SessionContextUseSaved
 export type SessionContextUseLive = z.infer<typeof SessionContextUseLive>
+
+const agentStateCount = z.number().int().nonnegative()
+
+/**
+ * `session.agentState` — what a session's agent does, as its daemon last reported it (POD-9448),
+ * a SAVED reading: one row per session outside the change log. It is {@link AgentState} with flat
+ * fields, without the content of a request or an error, which stays on the server
+ * ({@link SessionAgentStateSaved}). While the session starts, and after a move to another machine,
+ * it reads `unknown` until the machine that runs it reports.
+ */
+export const SessionAgentStateLive = z.object({
+  state: AgentState.shape.state,
+  /** When the state began (ISO 8601). */
+  since: z.string(),
+  /** What a `blocked` agent asks for. */
+  needKind: z.enum(['permission', 'question', 'plan', 'auth']).nullable(),
+  /** How the last turn of an `idle` agent ended. */
+  outcome: z.enum(['done', 'interrupted']).nullable(),
+  errorClass: z.string().nullable(),
+  /** Background work left after the turn ended; all 0 when there is none. */
+  waitingAgents: agentStateCount,
+  waitingCommands: agentStateCount,
+  waitingTimers: agentStateCount,
+  turnStartedAt: z.string().nullable(),
+  /** The last turn that ended by itself or failed; never one a person stopped. */
+  turnFinishedAt: z.string().nullable(),
+  workingMsTotal: agentStateCount.nullable(),
+})
+export type SessionAgentStateLive = z.infer<typeof SessionAgentStateLive>
+
+/** What the server saves of `session.agentState`: the wire value and the content of the request
+ *  and the error, as JSON of `Pick<AgentState, 'need' | 'error'>`. Only the server reads it. */
+export const SessionAgentStateSaved = SessionAgentStateLive.extend({
+  contentJson: z.string().nullable(),
+})
+export type SessionAgentStateSaved = z.infer<typeof SessionAgentStateSaved>
+
+/** One canonical text per moment, which the saved table needs. */
+const isoTime = (at: string | undefined): string | null => {
+  const ms = at === undefined ? Number.NaN : Date.parse(at)
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null
+}
+
+/** A state as the server saves it. A `since` that is no time becomes `observedAt`. */
+export function savedOfAgentState(state: AgentState, observedAt: string): SessionAgentStateSaved {
+  const { need, error, waitingOn } = state
+  return {
+    state: state.state,
+    since: isoTime(state.since) ?? observedAt,
+    needKind: need?.kind ?? null,
+    outcome: state.outcome ?? null,
+    errorClass: error?.class ?? null,
+    waitingAgents: waitingOn?.agents ?? 0,
+    waitingCommands: waitingOn?.commands ?? 0,
+    waitingTimers: waitingOn?.timers ?? 0,
+    turnStartedAt: isoTime(state.turnStartedAt),
+    turnFinishedAt: isoTime(state.turnFinishedAt),
+    workingMsTotal: state.workingMsTotal ?? null,
+    contentJson: need || error ? JSON.stringify({ need, error }) : null,
+  }
+}
+
+/** The state a saved row says, with its content. */
+export function agentStateOfSaved(saved: SessionAgentStateSaved): AgentState {
+  const content = JSON.parse(saved.contentJson ?? '{}') as Pick<AgentState, 'need' | 'error'>
+  const waitingOn = {
+    agents: saved.waitingAgents,
+    commands: saved.waitingCommands,
+    timers: saved.waitingTimers,
+  }
+  return {
+    state: saved.state,
+    since: saved.since,
+    ...(content.need && { need: content.need }),
+    ...(saved.outcome && { outcome: saved.outcome }),
+    ...(content.error && { error: content.error }),
+    ...(Object.values(waitingOn).some((count) => count > 0) && { waitingOn }),
+    ...(saved.turnStartedAt !== null && { turnStartedAt: saved.turnStartedAt }),
+    ...(saved.turnFinishedAt !== null && { turnFinishedAt: saved.turnFinishedAt }),
+    ...(saved.workingMsTotal !== null && { workingMsTotal: saved.workingMsTotal }),
+  }
+}
+
+/** Nothing is known of what the agent does; its turn times and its working time stay true. */
+export function unknownAgentState(saved: SessionAgentStateSaved): SessionAgentStateSaved {
+  return {
+    ...saved,
+    state: 'unknown',
+    needKind: null,
+    outcome: null,
+    errorClass: null,
+    waitingAgents: 0,
+    waitingCommands: 0,
+    waitingTimers: 0,
+    contentJson: null,
+  }
+}
+
+/** The state of a session that does not run: what it still asks for or failed with, else idle. */
+export function restingAgentState(saved: SessionAgentStateSaved): SessionAgentStateSaved {
+  if (saved.state === 'blocked' || saved.state === 'error') return saved
+  return { ...unknownAgentState(saved), state: 'idle', outcome: saved.outcome }
+}
 
 /** The longest activity label the server sends (the murmur caps what it shows at 48). */
 export const MURMUR_LABEL_MAX = 64

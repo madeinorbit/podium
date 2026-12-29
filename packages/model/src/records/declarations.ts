@@ -73,6 +73,8 @@ import {
   MachineConditionLive,
   SessionActivityLive,
   SessionActivitySaved,
+  SessionAgentStateLive,
+  SessionAgentStateSaved,
   SessionConditionLive,
   SessionContextUseLive,
   SessionContextUseSaved,
@@ -210,6 +212,11 @@ const session = defineRecord({
       schema: SessionContextUseLive,
       saved: { table: 'session_context_use', schema: SessionContextUseSaved },
       source: { report: 'sessionContextUse', minGapMs: 60_000 },
+    },
+    'session.agentState': {
+      schema: SessionAgentStateLive,
+      saved: { table: 'session_agent_state', schema: SessionAgentStateSaved },
+      source: { report: 'sessionAgentState' },
     },
     'session.terminalState': SessionTerminalStateLive,
     // A Concertmaster's activity label for the call in flight (POD-7528).

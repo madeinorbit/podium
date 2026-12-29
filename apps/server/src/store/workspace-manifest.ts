@@ -418,6 +418,7 @@ export const TABLE_MANIFEST = {
       "install secrets only (INSTALL_SECRET_KEYS: installation key, update signing keys, identity signing secret), sealed under install_vault_key's data key but the public update key anchor (POD-8454); a workspace's own secrets moved to workspace_secrets (POD-7013)",
     hard: true,
   },
+  session_agent_state: workspace('natural', "a session's saved agent state (POD-9448)"),
   session_context_use: workspace('natural', "a session's saved context measurement (POD-8046)"),
   chat_items: workspace(
     'natural',

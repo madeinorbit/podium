@@ -3363,6 +3363,45 @@ export const sessionActivity = pgTable(
   ],
 )
 
+export const sessionAgentState = pgTable(
+  'session_agent_state',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionAgentState'>['sessionId']>(),
+    state: textC('state').notNull().$type<SqliteRow<'sessionAgentState'>['state']>(),
+    since: isoTimestamp('since').notNull().$type<SqliteRow<'sessionAgentState'>['since']>(),
+    needKind: textC('need_kind').$type<SqliteRow<'sessionAgentState'>['needKind']>(),
+    outcome: textC('outcome').$type<SqliteRow<'sessionAgentState'>['outcome']>(),
+    errorClass: textC('error_class').$type<SqliteRow<'sessionAgentState'>['errorClass']>(),
+    waitingAgents: int8('waiting_agents')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['waitingAgents']>(),
+    waitingCommands: int8('waiting_commands')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['waitingCommands']>(),
+    waitingTimers: int8('waiting_timers')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['waitingTimers']>(),
+    turnStartedAt:
+      isoTimestamp('turn_started_at').$type<SqliteRow<'sessionAgentState'>['turnStartedAt']>(),
+    turnFinishedAt:
+      isoTimestamp('turn_finished_at').$type<SqliteRow<'sessionAgentState'>['turnFinishedAt']>(),
+    workingMsTotal:
+      int8('working_ms_total').$type<SqliteRow<'sessionAgentState'>['workingMsTotal']>(),
+    contentJson: jsonText('content_json').$type<SqliteRow<'sessionAgentState'>['contentJson']>(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['observedAt']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionAgentState'>['machineId']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sessionAgentState'>['savedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_agent_state_pk', columns: [table.workspaceId, table.sessionId] }),
+  ],
+)
+
 export const sessionContextUse = pgTable(
   'session_context_use',
   {

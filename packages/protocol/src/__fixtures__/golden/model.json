@@ -1007,6 +1007,69 @@
       "encoded": "{\"phase\":\"unknown\",\"since\":\"since\",\"workingMsTotal\":1,\"nativeSubagentCount\":1,\"nativeSubagents\":[{\"id\":\"nativeSubagents[0].id\",\"type\":\"nativeSubagents[0].type\"}],\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"need.summary\",\"ask\":{\"toolName\":\"need.ask.toolName\",\"detail\":\"need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"need.interview.questions[0].question\",\"header\":\"need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"need.interview.questions[0].options[0].label\",\"description\":\"need.interview.questions[0].options[0].description\",\"preview\":\"need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"error.class\",\"retryable\":true,\"detail\":\"error.detail\"},\"compactingFrom\":{\"phase\":\"working\",\"awaitingSubagents\":true,\"idle\":{\"kind\":\"done\",\"summary\":\"compactingFrom.idle.summary\"},\"need\":{\"kind\":\"question\",\"summary\":\"compactingFrom.need.summary\",\"ask\":{\"toolName\":\"compactingFrom.need.ask.toolName\",\"detail\":\"compactingFrom.need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"compactingFrom.need.interview.questions[0].question\",\"header\":\"compactingFrom.need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"compactingFrom.need.interview.questions[0].options[0].label\",\"description\":\"compactingFrom.need.interview.questions[0].options[0].description\",\"preview\":\"compactingFrom.need.interview.questions[0].options[0].preview\"}]}]}},\"error\":{\"class\":\"compactingFrom.error.class\",\"retryable\":true,\"detail\":\"compactingFrom.error.detail\"}},\"observationGap\":{\"reason\":\"transcript_disabled\"},\"stateSource\":\"hook\",\"turnStartedAt\":\"turnStartedAt\"}"
     },
     {
+      "schema": "AgentState",
+      "variant": "minimal",
+      "wire": {
+        "state": "working",
+        "since": "since"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"working\",\"since\":\"since\"}"
+    },
+    {
+      "schema": "AgentState",
+      "variant": "full",
+      "wire": {
+        "state": "working",
+        "since": "since",
+        "need": {
+          "kind": "permission",
+          "summary": "need.summary",
+          "ask": {
+            "toolName": "need.ask.toolName",
+            "detail": "need.ask.detail",
+            "canAlwaysAllow": true
+          },
+          "interview": {
+            "questions": [
+              {
+                "question": "need.interview.questions[0].question",
+                "header": "need.interview.questions[0].header",
+                "multiSelect": true,
+                "options": [
+                  {
+                    "label": "need.interview.questions[0].options[0].label",
+                    "description": "need.interview.questions[0].options[0].description",
+                    "preview": "need.interview.questions[0].options[0].preview"
+                  }
+                ]
+              }
+            ]
+          }
+        },
+        "outcome": "done",
+        "error": {
+          "class": "error.class",
+          "retryable": true,
+          "detail": "error.detail"
+        },
+        "waitingOn": {
+          "agents": 1,
+          "commands": 1,
+          "timers": 1
+        },
+        "turnStartedAt": "turnStartedAt",
+        "turnFinishedAt": "turnFinishedAt",
+        "workingMsTotal": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"need\":{\"kind\":\"permission\",\"summary\":\"need.summary\",\"ask\":{\"toolName\":\"need.ask.toolName\",\"detail\":\"need.ask.detail\",\"canAlwaysAllow\":true},\"interview\":{\"questions\":[{\"question\":\"need.interview.questions[0].question\",\"header\":\"need.interview.questions[0].header\",\"multiSelect\":true,\"options\":[{\"label\":\"need.interview.questions[0].options[0].label\",\"description\":\"need.interview.questions[0].options[0].description\",\"preview\":\"need.interview.questions[0].options[0].preview\"}]}]}},\"outcome\":\"done\",\"error\":{\"class\":\"error.class\",\"retryable\":true,\"detail\":\"error.detail\"},\"waitingOn\":{\"agents\":1,\"commands\":1,\"timers\":1},\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1}"
+    },
+    {
       "schema": "ArtifactId",
       "variant": "minimal",
       "wire": "x",
@@ -13820,6 +13883,92 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"busy\":true,\"active\":true,\"lastInputAt\":\"lastInputAt\",\"lastOutputAt\":\"lastOutputAt\",\"activityAt\":\"activityAt\",\"lastHumanInputAt\":\"lastHumanInputAt\",\"submittedAt\":\"submittedAt\",\"personSubmittedAt\":\"personSubmittedAt\"}"
+    },
+    {
+      "schema": "SessionAgentStateLive",
+      "variant": "minimal",
+      "wire": {
+        "state": "working",
+        "since": "since",
+        "needKind": null,
+        "outcome": null,
+        "errorClass": null,
+        "waitingAgents": 1,
+        "waitingCommands": 1,
+        "waitingTimers": 1,
+        "turnStartedAt": null,
+        "turnFinishedAt": null,
+        "workingMsTotal": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":null,\"outcome\":null,\"errorClass\":null,\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":null,\"turnFinishedAt\":null,\"workingMsTotal\":null}"
+    },
+    {
+      "schema": "SessionAgentStateLive",
+      "variant": "full",
+      "wire": {
+        "state": "working",
+        "since": "since",
+        "needKind": "permission",
+        "outcome": "done",
+        "errorClass": "errorClass",
+        "waitingAgents": 1,
+        "waitingCommands": 1,
+        "waitingTimers": 1,
+        "turnStartedAt": "turnStartedAt",
+        "turnFinishedAt": "turnFinishedAt",
+        "workingMsTotal": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1}"
+    },
+    {
+      "schema": "SessionAgentStateSaved",
+      "variant": "minimal",
+      "wire": {
+        "state": "working",
+        "since": "since",
+        "needKind": null,
+        "outcome": null,
+        "errorClass": null,
+        "waitingAgents": 1,
+        "waitingCommands": 1,
+        "waitingTimers": 1,
+        "turnStartedAt": null,
+        "turnFinishedAt": null,
+        "workingMsTotal": null,
+        "contentJson": null
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":null,\"outcome\":null,\"errorClass\":null,\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":null,\"turnFinishedAt\":null,\"workingMsTotal\":null,\"contentJson\":null}"
+    },
+    {
+      "schema": "SessionAgentStateSaved",
+      "variant": "full",
+      "wire": {
+        "state": "working",
+        "since": "since",
+        "needKind": "permission",
+        "outcome": "done",
+        "errorClass": "errorClass",
+        "waitingAgents": 1,
+        "waitingCommands": 1,
+        "waitingTimers": 1,
+        "turnStartedAt": "turnStartedAt",
+        "turnFinishedAt": "turnFinishedAt",
+        "workingMsTotal": 1,
+        "contentJson": "contentJson"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1,\"contentJson\":\"contentJson\"}"
     },
     {
       "schema": "SessionAggregate",

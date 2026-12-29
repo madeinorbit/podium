@@ -7,6 +7,7 @@
  * Its state stands for the server's database: keep one across reconnects to see the daemon
  * resume, or start a new one to see a new epoch.
  */
+import type { AgentRuntimeState, AgentState } from '@podium/model'
 import {
   type ControlMessage,
   type DaemonMessage,
@@ -15,10 +16,24 @@ import {
   type MachineReportKindName,
 } from '@podium/protocol/daemon'
 
+/** The agent state's old form is `state` here and its new one `agent` (POD-9448). */
+type FrameBody<K extends MachineReportKindName> = K extends 'sessionAgentState'
+  ? Omit<MachineReportBody<K>, 'state' | 'runtime'> & {
+      state: AgentRuntimeState
+      agent: AgentState
+    }
+  : MachineReportBody<K>
+
 /** One saved report, flattened. */
 export type ReportFrame = {
-  [K in MachineReportKindName]: { type: K; seq: number } & MachineReportBody<K>
+  [K in MachineReportKindName]: { type: K; seq: number } & FrameBody<K>
 }[MachineReportKindName]
+
+function flatBody(kind: string, body: unknown): object {
+  if (kind !== 'sessionAgentState') return body as object
+  const { state, runtime, ...rest } = body as MachineReportBody<'sessionAgentState'>
+  return { ...rest, state: runtime, agent: state }
+}
 
 /** What a test's fake server collects: the daemon's frames and its saved reports. */
 export type ReceivedFrame = DaemonMessage | ReportFrame
@@ -83,7 +98,7 @@ export function answerMachineReports(
     saved.push({
       type: item.kind,
       seq: item.seq,
-      ...(item.body as object),
+      ...flatBody(item.kind, item.body),
       ...(item.removed ? { removed: true } : {}),
       ...(item.restated ? { restated: true } : {}),
     } as ReportFrame)

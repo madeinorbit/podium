@@ -13,6 +13,7 @@ import {
 import { openMachineReportStore } from '../../daemon/src/db'
 import { closeTestReportStore, testReportStore } from '../../daemon/src/fixtures/report-store'
 import { MachineReportSender } from '../../daemon/src/machine-reports/sender'
+import { agentStateBody } from './test-support/agent-state-body'
 import type { ReportLink } from './test-support/machine-reports'
 import { HarnessReportSender } from './test-support/many-workspaces/report-sender'
 
@@ -117,7 +118,7 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
     if (usingHarness) fake.linkDown()
     else native.linkDown()
     for (const workingMsTotal of [100, 200]) {
-      const state = {
+      const state = agentStateBody({
         sessionId: asSessionId('policy-session'),
         state: {
           phase: 'working' as const,
@@ -125,7 +126,7 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
           workingMsTotal,
           nativeSubagentCount: 0,
         },
-      }
+      })
       if (usingHarness) fake.save([{ kind: valueKind.kind, body: state }])
       else value.set(state)
     }
@@ -136,8 +137,8 @@ async function trace(usingHarness: boolean, serverThroughOnReconnect: number) {
     expect(latest).toHaveLength(1)
     const item = latest?.[0]
     if (!item) throw new Error('the newest offline value was not replayed')
-    const payload = item.body as { sessionId: string; state: unknown }
-    expect(payload.state).toEqual({
+    const payload = item.body as { sessionId: string; state: unknown; runtime: unknown }
+    expect(payload.runtime).toEqual({
       phase: 'working',
       since: '2026-12-01T00:00:00.000Z',
       workingMsTotal: 200,

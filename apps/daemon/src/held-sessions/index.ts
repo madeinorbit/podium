@@ -87,6 +87,8 @@ export interface HeldSessionsDeps {
   readonly send: (message: DaemonMessage) => void
   /** Finish a session found `parking` at daemon start: end its process, report its end. */
   readonly finishParked?: (sessionId: SessionId) => Promise<void>
+  /** The session's end is about to be stored: what must be reported before it goes now. */
+  readonly ending?: (sessionId: SessionId) => void
   /** The daemon no longer holds the session: released by a stop, or parked (POD-7679). */
   readonly gone?: (sessionId: SessionId) => void
   readonly now?: () => number
@@ -299,6 +301,7 @@ export class HeldSessions {
   /** The parked process is gone: remove the row and store its end report. */
   finishParking(sessionId: SessionId): boolean {
     let report: ReturnType<HeldSessionStore['finishParking']>
+    this.deps.ending?.(sessionId)
     try {
       report = this.deps.store.finishParking(sessionId)
     } catch (err) {
@@ -404,6 +407,7 @@ export class HeldSessions {
       if (parking) return this.finishParking(sessionId) ? undefined : message
     }
     let report: ReturnType<HeldSessionStore['end']>
+    this.deps.ending?.(sessionId)
     try {
       report = this.deps.store.end(sessionId, end)
     } catch (err) {

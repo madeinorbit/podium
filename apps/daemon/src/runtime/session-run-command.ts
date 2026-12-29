@@ -94,6 +94,11 @@ export interface SessionRunCommandDeps {
    * server makes a row live only on a bind. Absent in fixtures that need no frame.
    */
   restateBind?(sessionId: SessionId, bind: HeldSessionBind): void
+  /**
+   * Report the session's agent state again (POD-9448): the server set its copy to `unknown` when it
+   * handed the run over, and the run left the process that ran before.
+   */
+  restateAgentState?(sessionId: SessionId): void
   /** Hear each held session's bind or end. Returns the unsubscribe. */
   onOutcome(listener: (sessionId: SessionId, outcome: HeldOutcome) => void): () => void
   /** The work-folder function (POD-8176); `ensureWorkFolder` on this machine's git by default. */
@@ -527,43 +532,56 @@ export async function runSessionRun(
 export function sessionRunCommand(
   deps: SessionRunCommandDeps,
 ): CommandKindDefinition<SessionRunCommandBody> {
+  const check = async (
+    body: SessionRunCommandBody,
+    context: CommandRunContext,
+  ): Promise<CommandCheckOutcome> => {
+    const sessionId = asSessionId(body.sessionId)
+    // A RESTART (POD-7759): the held process is the new one only once the binding has seen
+    // this command's start; before that it is the old one, and the command runs from the
+    // top (a stop of nothing is nothing).
+    const transitionId = body.setup?.spawn.binding?.transitionId
+    if (body.wish.replace && body.setup && !body.setup.attachOnly) {
+      const started =
+        transitionId !== undefined &&
+        (await deps.sawTransition(sessionId, transitionId).catch(() => false))
+      if (!started) return await runSessionRun(deps, body, context)
+      const held = deps.holding(sessionId)
+      if (held) return await alreadyHeld(deps, sessionId, held, { oldStopped: true })
+      return await runSessionRun(deps, body, context)
+    }
+    const held = deps.holding(sessionId)
+    // The daemon's own recovery picks a held session up: its outcome is the run's.
+    if (held?.state === 'recovering' && body.setup && !body.setup.attachOnly) {
+      // CUT OFF BEFORE ITS PROCESS RAN: a sandbox updates its daemon right after a wake, in
+      // the middle of this start. With nothing left to protect it runs from the top, unless
+      // that could give a first prompt twice: a resume has none, and a start the binding has
+      // not seen never reached its program.
+      const found = await recovered(deps, sessionId)
+      if (found !== 'lost') return found
+      const unseen =
+        transitionId !== undefined &&
+        !(await deps.sawTransition(sessionId, transitionId).catch(() => true))
+      if (body.setup.spawn.resume || unseen) return await runSessionRun(deps, body, context)
+      return failedAt('bound', 'session not found', { already: true, held: true })
+    }
+    if (held) return await alreadyHeld(deps, sessionId, held)
+    return await runSessionRun(deps, body, context)
+  }
+  /** The end of a run: the session may still run in the process it had before. */
+  const ended = <T extends CommandCheckOutcome>(body: SessionRunCommandBody, outcome: T): T => {
+    const result = (outcome as { result?: Result }).result
+    const sessionId = asSessionId(body.sessionId)
+    if (
+      (result?.already === true || result?.oldStopped === false) &&
+      deps.holding(sessionId)?.state === 'running'
+    )
+      deps.restateAgentState?.(sessionId)
+    return outcome
+  }
   return {
     schema: SessionRunCommandBody,
-    run: async (body, context) => await runSessionRun(deps, body, context),
-    onRestart: {
-      check: async (body, context): Promise<CommandCheckOutcome> => {
-        const sessionId = asSessionId(body.sessionId)
-        // A RESTART (POD-7759): the held process is the new one only once the binding has seen
-        // this command's start; before that it is the old one, and the command runs from the
-        // top (a stop of nothing is nothing).
-        const transitionId = body.setup?.spawn.binding?.transitionId
-        if (body.wish.replace && body.setup && !body.setup.attachOnly) {
-          const started =
-            transitionId !== undefined &&
-            (await deps.sawTransition(sessionId, transitionId).catch(() => false))
-          if (!started) return await runSessionRun(deps, body, context)
-          const held = deps.holding(sessionId)
-          if (held) return await alreadyHeld(deps, sessionId, held, { oldStopped: true })
-          return await runSessionRun(deps, body, context)
-        }
-        const held = deps.holding(sessionId)
-        // The daemon's own recovery picks a held session up: its outcome is the run's.
-        if (held?.state === 'recovering' && body.setup && !body.setup.attachOnly) {
-          // CUT OFF BEFORE ITS PROCESS RAN: a sandbox updates its daemon right after a wake, in
-          // the middle of this start. With nothing left to protect it runs from the top, unless
-          // that could give a first prompt twice: a resume has none, and a start the binding has
-          // not seen never reached its program.
-          const found = await recovered(deps, sessionId)
-          if (found !== 'lost') return found
-          const unseen =
-            transitionId !== undefined &&
-            !(await deps.sawTransition(sessionId, transitionId).catch(() => true))
-          if (body.setup.spawn.resume || unseen) return await runSessionRun(deps, body, context)
-          return failedAt('bound', 'session not found', { already: true, held: true })
-        }
-        if (held) return await alreadyHeld(deps, sessionId, held)
-        return await runSessionRun(deps, body, context)
-      },
-    },
+    run: async (body, context) => ended(body, await runSessionRun(deps, body, context)),
+    onRestart: { check: async (body, context) => ended(body, await check(body, context)) },
   }
 }

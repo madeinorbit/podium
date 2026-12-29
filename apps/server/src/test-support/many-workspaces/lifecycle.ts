@@ -38,7 +38,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { S3Fake } from '@podium/blob-store/s3-fake'
-import { asWorkspaceId } from '@podium/model'
+import { asSessionId, asWorkspaceId } from '@podium/model'
 import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
 import { getTableName, type Table } from 'drizzle-orm'
 import * as pgOnlyTables from '../../migrations/pg/pg-only-tables'
@@ -49,6 +49,7 @@ import { TABLE_MANIFEST } from '../../store/workspace-manifest'
 import { PURGE_KEEP } from '../../store/workspace-purge'
 import { JOB_CHANNEL } from '../../store/workspace-wake-up-pg'
 import { LifecycleRefusal } from '../../workspace-lifecycle'
+import { agentStateBody } from '../agent-state-body'
 import type { CloseRecord, WorkspaceDriver } from './driver'
 import { check, number, round, waitUntil, writeResult } from './figures'
 import { operatorFetch } from './operator-fetch'
@@ -382,15 +383,15 @@ async function commandState(query: Query, workspaceId: string, id: string) {
 function agentStateReport(driver: WorkspaceDriver, workingMsTotal: number) {
   return {
     kind: 'sessionAgentState',
-    body: {
-      sessionId: driver.workspace.sessionId,
+    body: agentStateBody({
+      sessionId: asSessionId(driver.workspace.sessionId),
       state: {
         phase: 'idle',
         since: new Date().toISOString(),
         workingMsTotal,
         nativeSubagentCount: 0,
       },
-    },
+    }),
   }
 }
 

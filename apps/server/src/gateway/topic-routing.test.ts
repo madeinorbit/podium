@@ -50,6 +50,7 @@ function fixture(
     'session.condition': {},
     'session.activity': {},
     'session.contextUse': {},
+    'session.agentState': {},
     'session.desktop': {},
     'session.murmurLabel': {},
   }
@@ -319,6 +320,7 @@ describe('revocation', () => {
         'session.condition': {},
         'session.activity': {},
         'session.contextUse': {},
+        'session.agentState': {},
         'session.desktop': {},
         'session.murmurLabel': {},
       },

@@ -9,7 +9,14 @@
  * of the production registry against the real session side.
  */
 import { addSink, type LogRecord } from '@podium/logger'
-import { asMachineId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type MachineId,
+  type SessionId,
+} from '@podium/model'
 import {
   CAP_MACHINE_REPORTS_V1,
   type ControlMessage,
@@ -24,6 +31,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { z } from 'zod'
 import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
+import { agentStateBody } from '../../test-support/agent-state-body'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import {
   seedTestItem,
@@ -432,12 +440,17 @@ describe('a batch', () => {
     const away = new Error('the database system is not yet accepting connections')
     const heads = vi.spyOn(f.store.machineReports, 'heads')
     heads.mockRejectedValueOnce(away).mockRejectedValueOnce(away)
-    expect(await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 })).toMatchObject({
+    expect(
+      await p.state({ databaseId: 'disk-1', epoch: 0, issued: 0, confirmed: 0 }),
+    ).toMatchObject({
       epoch: 1,
       through: 0,
     })
     heads.mockRejectedValueOnce(away).mockRejectedValueOnce(away).mockRejectedValueOnce(away)
-    expect(await p.batch(1, notes(1, 2))).toMatchObject({ type: 'machineReportsResume', through: 0 })
+    expect(await p.batch(1, notes(1, 2))).toMatchObject({
+      type: 'machineReportsResume',
+      through: 0,
+    })
     expect(await p.batch(1, notes(1, 2))).toMatchObject({ type: 'machineReportsSaved', through: 2 })
     expect(await f.witnessed()).toEqual([1, 2])
   })
@@ -643,10 +656,14 @@ describe('refusals', () => {
 describe('ownership over the whole registry (6)', () => {
   /** A valid body of each session kind, about `sessionId`. */
   const bodyOf = (kind: string, sessionId: string): unknown => {
-    const state = { phase: 'idle', since: '2026-12-01T00:00:00.000Z', nativeSubagentCount: 0 }
+    const state: AgentRuntimeState = {
+      phase: 'idle',
+      since: '2026-12-01T00:00:00.000Z',
+      nativeSubagentCount: 0,
+    }
     switch (kind) {
       case 'sessionAgentState':
-        return { sessionId, state }
+        return agentStateBody({ sessionId: asSessionId(sessionId), state })
       case 'sessionObserverIdentity':
         return {
           sessionId,

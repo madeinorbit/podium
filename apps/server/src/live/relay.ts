@@ -1616,6 +1616,7 @@ export class SessionRegistry {
       // A saved reading (POD-8050): its last-known value, live or last known.
       'session.activity': savedReadings.producer('session.activity'),
       'session.contextUse': savedReadings.producer('session.contextUse'),
+      'session.agentState': savedReadings.producer('session.agentState'),
       // A Concertmaster's desktop (POD-7526): produced by the live session's
       // machine while someone watches.
       'session.desktop': desktopTopic,

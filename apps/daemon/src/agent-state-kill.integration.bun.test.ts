@@ -4,7 +4,8 @@ import { once } from 'node:events'
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentRuntimeState } from '@podium/model'
+import type { MachineReportBody } from '@podium/protocol/daemon'
+import { createAgentStateOwner } from './agent-state/owner'
 import { isWorthReporting, openAgentStateStore, SESSION_AGENT_STATE } from './db'
 import {
   closeTestReportStore,
@@ -13,9 +14,9 @@ import {
 } from './fixtures/report-store'
 
 /**
- * AN AGENT STATE AND ITS REPORT ACROSS SIGKILL (POD-7682, POD-8033). A state change, the row's
- * reported state and its `sessionAgentState` report are one transaction: a child folds state
- * changes and re-observations of the same phase into the daemon's agent state owner without pause
+ * AN AGENT STATE AND ITS REPORT ACROSS SIGKILL (POD-7682, POD-8033). A state and its
+ * `sessionAgentState` report are two transactions with the send gate between them (POD-9448), and
+ * the daemon's next start reports what is missing: a child folds state changes and re-observations of the same phase into the daemon's agent state owner without pause
  * and is killed at a random moment, again and again on the same database. After every kill the
  * one waiting report is the reported state, the stored state differs from it at most in a newer
  * observation (POD-8052), and the working time total is at least every total the
@@ -103,10 +104,13 @@ describe('an agent state and its report survive a kill together', () => {
 
       const reports = testReportStore(dir)
       const store = openAgentStateStore(reports.db, reports)
+      // The next start reports what the gate still held (POD-9448).
+      createAgentStateOwner({ store })
       const state = store.read('kill-session')
       const waiting = reports
         .listOf([SESSION_AGENT_STATE])
-        .map((report) => JSON.parse(report.body) as { sessionId: string; state: AgentRuntimeState })
+        .map((report) => JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>)
+        .map((body) => ({ state: body.runtime!, agent: body.state }))
       if (state === undefined) {
         // Killed before its first change committed: neither is there.
         expect(waiting).toEqual([])
@@ -115,7 +119,8 @@ describe('an agent state and its report survive a kill together', () => {
         // stored state is that state or the same state observed again: nothing of a write is half
         // there.
         expect(waiting).toHaveLength(1)
-        expect(waiting[0]!.state).toEqual(store.reported('kill-session')!)
+        expect(waiting[0]!.state).toEqual(store.reported('kill-session')!.runtime!)
+        expect(waiting[0]!.agent).toEqual(store.readAgent('kill-session')!)
         expect(isWorthReporting(waiting[0]!.state, state)).toBe(false)
         const { stateObservedAt: _o, stateSource: _s, stateConfidence: _c, ...rest } = state
         expect(waiting[0]!.state).toMatchObject(rest)

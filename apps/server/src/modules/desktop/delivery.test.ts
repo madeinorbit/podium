@@ -105,6 +105,7 @@ function world() {
     'session.condition': {},
     'session.activity': {},
     'session.contextUse': {},
+    'session.agentState': {},
     'session.desktop': desktopTopic,
     'session.murmurLabel': {},
   }

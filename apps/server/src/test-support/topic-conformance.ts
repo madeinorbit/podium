@@ -28,6 +28,7 @@ import {
   asUserId,
   type HostMetricsWire,
   type MachineId,
+  savedOfAgentState,
   type TranscriptItem,
   type UserId,
 } from '@podium/model'
@@ -499,6 +500,7 @@ export async function createTopicWorld(
   // session's machine is attached.
   const savedActivity = new Map<string, SavedSessionActivityRow>()
   const savedContext = new Map<string, SavedSessionContextUseRow>()
+  const savedState = new Map<string, SavedSessionAgentStateRow>()
   let activityReading = 0
   const savedReadings = new SavedReadings({
     repository: {
@@ -516,6 +518,21 @@ export async function createTopicWorld(
         })
         return true
       },
+      saveSessionAgentState: async (sessionId, value, observedAt, machineId) => {
+        savedState.set(sessionId, {
+          sessionId,
+          value,
+          observedAt,
+          machineId,
+          savedAt: 0,
+          session: { status: 'live', machineId: MACHINE, deleted: false },
+          linkHolder: undefined,
+        })
+        return true
+      },
+      sessionAgentStates: async (ids) =>
+        new Map(ids.flatMap((id) => (savedState.has(id) ? [[id, savedState.get(id)!]] : []))),
+      sessionsPresent: async () => [],
       sessionContextUses: async (ids) =>
         new Map(ids.flatMap((id) => (savedContext.has(id) ? [[id, savedContext.get(id)!]] : []))),
       saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
@@ -579,6 +596,10 @@ export async function createTopicWorld(
     'session.contextUse': counted(
       'session.contextUse',
       savedReadings.producer('session.contextUse'),
+    ),
+    'session.agentState': counted(
+      'session.agentState',
+      savedReadings.producer('session.agentState'),
     ),
     'machine.condition': counted('machine.condition', {
       snapshot: (id) => conditions.snapshot(asMachineId(id)),
@@ -735,6 +756,15 @@ export async function createTopicWorld(
           MACHINE,
         )
         await savedReadings.changed('session.contextUse', SESSION)
+        const state = activityReading % 2 === 1 ? ('working' as const) : ('idle' as const)
+        await savedReadings.saveReading(
+          'session.agentState',
+          SESSION,
+          savedOfAgentState({ state, since: at }, at),
+          at,
+          MACHINE,
+        )
+        await savedReadings.changed('session.agentState', SESSION)
       },
     },
     murmur: {

@@ -92,6 +92,8 @@ const CREATED_AFTER_M1 = new Set([
   'machine_links',
   'machine_quota_readings',
   'session_context_use',
+  // Created already keyed by workspace: the saved agent state (POD-9448).
+  'session_agent_state',
   // Created already keyed by workspace: moves of a session to another machine (POD-8072).
   'machine_moves',
   // Created already keyed by workspace: the assistants members connected (POD-9275).

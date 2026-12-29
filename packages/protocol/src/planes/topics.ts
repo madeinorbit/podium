@@ -273,6 +273,15 @@ export const TOPIC_KINDS = {
     id: SessionId,
     payload: recordOf('session').liveReadings['session.contextUse'].schema,
   },
+  /** What the session's agent does (POD-9448), a SAVED reading, live or last known. */
+  'session.agentState': {
+    style: 'value',
+    producer: 'server',
+    visibility: 'session',
+    minIntervalMs: 1_000,
+    id: SessionId,
+    payload: recordOf('session').liveReadings['session.agentState'].schema,
+  },
   /**
    * A session's terminal activity (POD-8050), a SAVED reading: busy, active and the last input
    * and output times as the daemon last reported them. Its frames say whether the value is live

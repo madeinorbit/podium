@@ -103,6 +103,10 @@ function world(
     runningSessionActivities: async () => [],
     saveSessionContextUse: async () => false,
     sessionContextUses: async () => new Map(),
+    // The agent state (POD-9448): judged on the real store.
+    saveSessionAgentState: async () => false,
+    sessionAgentStates: async () => new Map(),
+    sessionsPresent: async () => [],
     saveSessionActivity: async (sessionId, value, observedAt, machineId) => {
       calls.saves++
       const row = rows.get(sessionId)

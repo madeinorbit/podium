@@ -5,11 +5,11 @@
  * `t: 'state'`): the driver-run agents directly, and the agents in a terminal through the
  * terminal driver, which folds what the observers (hooks, transcript, screen) hand it. Those
  * events end here. They are folded with the shared reducer into one `ObservedAgentState` per
- * session, which is stored in the daemon database. A state worth telling the server is stored
- * together with the `sessionAgentState` report that carries the whole value without its
- * observation, in one transaction; a state that only observed the same thing again is stored and
- * never reported (POD-8052, `db/agent-state.ts`). State change events themselves never leave the
- * machine.
+ * session, which is stored in the daemon database together with the `AgentState` it means
+ * (`agentStateFromRuntime`). A state worth telling the server goes through the session's send
+ * gate (`send-gate.ts`) into its `sessionAgentState` report; a state that only observed the same
+ * thing again is stored and never reported (POD-8052, `db/agent-state.ts`). State change events
+ * themselves never leave the machine.
  *
  * - ORDER. A state event of an older observer generation, or one whose cursor is not after the
  *   last folded state event of its generation, is dropped: a replay cannot fold twice. The turn
@@ -19,7 +19,13 @@
  *   bookkeeping from its own first event.
  * - VALUE. A state equal to the stored one stores and reports nothing. Every other state is
  *   stored, and the next event folds from it, so the reducer's confidence rule sees the exact last
- *   observation; whether it is also reported the store decides against the state last reported.
+ *   observation; whether it is also reported the gate and the store decide, the store against the
+ *   state last reported.
+ * - THE GATE (POD-9448) stands on the report path only: it holds an idle for a moment, waits for
+ *   the content of a request and limits a session that never settles. `current`, `onChange` and
+ *   the value `observe` returns are the state as stored, never the held one. {@link
+ *   AgentStateOwner.end} releases what is held, so the last state is numbered before the session's
+ *   end. A daemon that stopped while a state was held reports it at its next start.
  * - LISTENERS hear every stored state, reported or not, with its `replayed` mark: they are on
  *   this machine (a stop waiting for its turn to end, POD-7675; hibernation; the last-active time
  *   of a working agent, POD-8052), and a turn's end is always a reported change, so none waits
@@ -42,10 +48,11 @@ import {
   reduceAgentState,
 } from '@podium/harness'
 import { createLogger } from '@podium/logger'
-import type { SessionId } from '@podium/model'
+import { type AgentState, agentStateFromRuntime, type SessionId } from '@podium/model'
 import type { ProviderCursor } from '@podium/protocol'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import type { AgentStateStore } from '../db'
+import { createSendGate } from './send-gate'
 
 const log = createLogger('daemon:agent-state')
 
@@ -62,11 +69,10 @@ interface SessionOrder {
 }
 
 export interface AgentStateOwnerDeps {
-  /**
-   * Stores the state, with its machine report when it is worth telling the server; the machine
-   * report sender sends it.
-   */
+  /** Stores the state, and its machine report once the gate lets it through. */
   readonly store: AgentStateStore
+  /** The gate of one session's reports. A test passes one that holds nothing. */
+  readonly gate?: typeof createSendGate
   /** The stored state changed. */
   readonly onChanged?: AgentStateListener
   readonly now?: () => number
@@ -99,6 +105,16 @@ export interface AgentStateOwner {
   restore(sessionId: SessionId, state: ObservedAgentState): ObservedAgentState | undefined
   /** The stored state, or `undefined`. */
   current(sessionId: SessionId): ObservedAgentState | undefined
+  /**
+   * The session's process ends: report the state the gate still holds, now. Call it before the
+   * session's end is reported, or the server drops the state as one of a session that stopped.
+   */
+  end(sessionId: SessionId): void
+  /**
+   * Report the stored state again although it did not change. The server set its copy to
+   * `unknown` for a start, and the process that ran before is still the one that runs.
+   */
+  restate(sessionId: SessionId): void
   /**
    * Hear every change of a stored state, after it is stored (a stop waiting for its turn to end
    * listens here, POD-7675). Returns the unsubscribe.
@@ -146,6 +162,65 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
   /** Working time totals from spawn and reattach messages, for a session with no stored state. */
   const seeds = new Map<SessionId, number>()
   const listeners = new Set<AgentStateListener>()
+  const createGate = deps.gate ?? createSendGate
+  /** What each session's gate may still hold, and whether a live change is in it. */
+  const sending = new Map<
+    SessionId,
+    { gate: ReturnType<typeof createSendGate>; runtime: ObservedAgentState; live: boolean }
+  >()
+
+  const report = (...args: Parameters<AgentStateStore['report']>): void => {
+    try {
+      deps.store.report(...args)
+    } catch (error) {
+      // The disk is full. The gate took the state for sent: start over with a new one, so the
+      // next change is offered. The next daemon start reports what is still missing.
+      sending.delete(args[0] as SessionId)
+      log.error('agent state not reported', { sessionId: args[0], err: error })
+    }
+  }
+
+  const offer = (
+    sessionId: SessionId,
+    agent: AgentState,
+    runtime: ObservedAgentState,
+    replayed: boolean,
+  ): void => {
+    let held = sending.get(sessionId)
+    if (!held) {
+      const opened = {
+        gate: createGate({
+          now,
+          send: (state) => {
+            const wasLive = opened.live
+            opened.live = false
+            report(sessionId, state, opened.runtime, { replayed: !wasLive })
+          },
+        }),
+        runtime,
+        live: false,
+      }
+      held = opened
+      sending.set(sessionId, held)
+    }
+    held.runtime = runtime
+    if (!replayed) held.live = true
+    held.gate.offer(agent)
+    // The state is the one last reported, so the gate holds nothing. What the old readers see
+    // can still have changed (the verdict of an idle turn): the report store decides.
+    if (isDeepStrictEqual(deps.store.reported(sessionId)?.state, agent)) {
+      const wasLive = held.live
+      held.live = false
+      report(sessionId, agent, runtime, { replayed: !wasLive })
+    }
+  }
+
+  const end = (sessionId: SessionId): void => {
+    const held = sending.get(sessionId)
+    if (!held) return
+    sending.delete(sessionId)
+    held.gate.close()
+  }
 
   const store = (
     sessionId: SessionId,
@@ -155,8 +230,12 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     // Stored as JSON: compare and keep what a read returns, so `undefined` fields cannot make
     // an equal state look changed.
     const value = JSON.parse(JSON.stringify(next)) as ObservedAgentState
+    let agent: AgentState
     try {
-      deps.store.write(sessionId, value, replayed)
+      // The state before this one says whether a turn finished: the stored one, also after a
+      // daemon restart.
+      agent = agentStateFromRuntime(value, deps.store.readAgent(sessionId))
+      deps.store.write(sessionId, value, agent)
     } catch (error) {
       // Not stored (the disk is full; the report store logs the cause): the stored state stays
       // the last one written, and the next change folds from it. Nothing is reported that is
@@ -165,6 +244,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       log.error('agent state not stored', { sessionId, err: error })
       return undefined
     }
+    offer(sessionId, agent, value, replayed)
     deps.onChanged?.(sessionId, value, replayed)
     for (const listener of listeners) {
       try {
@@ -190,6 +270,11 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
         : event.turnEpoch
     if (closesTurn(event)) order.closedTurnEpoch = event.turnEpoch
   }
+
+  // A state the last daemon stored and did not report: it was held by the gate when the daemon
+  // stopped, or no build reported it in this form yet. The latter starts nothing on the server.
+  for (const { sessionId, agent, runtime, reported } of deps.store.unreported())
+    report(sessionId, agent, runtime, { replayed: !reported })
 
   return {
     observe(sessionId, event) {
@@ -267,6 +352,13 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     },
     current(sessionId) {
       return deps.store.read(sessionId)
+    },
+    end,
+    restate(sessionId) {
+      end(sessionId)
+      const runtime = deps.store.read(sessionId)
+      const agent = deps.store.readAgent(sessionId)
+      if (runtime && agent) report(sessionId, agent, runtime, { replayed: true, again: true })
     },
     onChange(listener) {
       listeners.add(listener)

@@ -20,12 +20,15 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ObservedAgentState } from '@podium/harness'
 import { stateEventForObservation, turnEventForObservation } from '@podium/harness/driver/host'
-import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, asSessionId, type SessionId } from '@podium/model'
 import type { AgentObservation } from '@podium/protocol'
 import type { DaemonMessage, MachineReportBody, RuntimeEvent } from '@podium/protocol/daemon'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  type AgentStateReportBody,
+  machineReportsOf,
   openAgentStateStore,
+  openHeldSessionStore,
   type ReportStore,
   reportedAgentState,
   SESSION_AGENT_STATE,
@@ -37,7 +40,9 @@ import {
 } from '../fixtures/report-store'
 import { createFrameSink } from '../frame-sink'
 import { createRuntimeEventOutbox } from '../runtime-event-outbox'
-import { createAgentStateOwner } from './owner'
+import { type AgentStateOwnerDeps, createAgentStateOwner } from './owner'
+import { createSendGate } from './send-gate'
+import { openGate } from './testing'
 
 const T0 = Date.parse('2026-12-01T10:00:00.000Z')
 const at = (seconds: number) => new Date(T0 + seconds * 1000).toISOString()
@@ -55,14 +60,25 @@ function tempDir(): string {
 }
 
 /** A daemon's agent state path over the database in `dir`; a second call on `dir` is a restart. */
-type StateReport = { type: 'sessionAgentState' } & MachineReportBody<'sessionAgentState'>
+type StateReport = { type: 'sessionAgentState' } & OldForm
 
-function daemonAt(dir: string, nowSeconds = 0) {
+/** A report as most tests here look at it: `state` is the old form of the state it carries. */
+type OldForm = Omit<MachineReportBody<'sessionAgentState'>, 'state' | 'runtime' | 'observedAt'> & {
+  state: AgentRuntimeState
+}
+const oldForm = ({ sessionId, runtime, replayed }: AgentStateReportBody): OldForm => ({
+  sessionId,
+  state: runtime!,
+  ...(replayed ? { replayed } : {}),
+})
+
+/** The gate lets everything through unless a test asks for the real one (POD-9448, below). */
+function daemonAt(dir: string, nowSeconds = 0, gate: AgentStateOwnerDeps['gate'] = openGate) {
   const reports: ReportStore = testReportStore(dir)
   const outbox = createRuntimeEventOutbox(reports)
   const sent: Array<DaemonMessage | StateReport> = []
   /** Every report the store set, linked or not, and how many rows it wrote (POD-8033). */
-  const set: MachineReportBody<'sessionAgentState'>[] = []
+  const set: OldForm[] = []
   let rowWrites = 0
   let linked = false
   // What a linked daemon's report sender would send of each stored state (POD-7725): the
@@ -70,15 +86,19 @@ function daemonAt(dir: string, nowSeconds = 0) {
   const store = openAgentStateStore(reports.db, reports)
   const owner = createAgentStateOwner({
     store: {
-      read: (sessionId) => store.read(sessionId),
-      write: (sessionId, state, replayed) => {
-        const body = store.write(sessionId, state, replayed)
+      ...store,
+      write: (...args) => {
+        store.write(...args)
         rowWrites += 1
-        if (body) set.push(body)
-        if (linked && body) sent.push({ type: 'sessionAgentState', ...body })
+      },
+      report: (...args) => {
+        const body = store.report(...args)
+        if (body) set.push(oldForm(body))
+        if (linked && body) sent.push({ type: 'sessionAgentState', ...oldForm(body) })
         return body
       },
     },
+    gate,
     now: () => T0 + nowSeconds * 1000,
   })
   const sink = createFrameSink({
@@ -107,7 +127,7 @@ function daemonAt(dir: string, nowSeconds = 0) {
         .listOf([SESSION_AGENT_STATE])
         .map((report) => ({
           deliveryId: report.deliveryId,
-          ...(JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>),
+          ...oldForm(JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>),
         }))
         .filter((report) => report.sessionId === sessionId)
     },
@@ -844,7 +864,7 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     source: 'hook' | 'poll' | 'classifier',
     confidence: number,
   ) => stateChange({ ...change, source, confidence, observedAt: atMs(ms) }, 1, atMs(ms))
-  const noObservation = (body: MachineReportBody<'sessionAgentState'>) => {
+  const noObservation = (body: OldForm) => {
     expect(body.state).not.toHaveProperty('stateObservedAt')
     expect(body.state).not.toHaveProperty('stateConfidence')
   }
@@ -1079,3 +1099,147 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     d.close()
   })
 })
+
+/**
+ * THE GATE ON THE REPORT PATH, WITH THE REAL WAITS (POD-9448). The daemon's own readers have every
+ * state at once; the server gets it when the gate lets it through, before the session's end, or
+ * at the daemon's next start.
+ */
+describe('the send gate stands on the report path only', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+  const gated = (dir: string) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    return daemonAt(dir, 0, createSendGate)
+  }
+  /** The new form of the one report that waits. */
+  const waitingState = (d: ReturnType<typeof daemonAt>): AgentState | undefined => {
+    const [report] = d.reports.listOf([SESSION_AGENT_STATE])
+    return report && (JSON.parse(report.body) as MachineReportBody<'sessionAgentState'>).state
+  }
+  const working = (d: ReturnType<typeof daemonAt>, id: SessionId) => {
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(frame(id, stateChange({ kind: 'prompt_submitted' }, 1, at(0))))
+  }
+  const finished = (d: ReturnType<typeof daemonAt>, id: SessionId, second = 10) =>
+    d.sink(
+      frame(id, stateChange({ kind: 'turn_completed', verdict: { kind: 'done' } }, 1, at(second))),
+    )
+
+  it('holds an idle for the server and not for the readers on this machine', () => {
+    const d = gated(tempDir())
+    const id = asSessionId(randomUUID())
+    const heard: string[] = []
+    d.owner.onChange((_, state) => heard.push(state.phase))
+    working(d, id)
+    finished(d, id)
+    expect(heard).toEqual(['working', 'idle'])
+    expect(d.owner.current(id)?.phase).toBe('idle')
+    expect(waitingState(d)?.state).toBe('working')
+    vi.advanceTimersByTime(300)
+    expect(waitingState(d)).toMatchObject({
+      state: 'idle',
+      outcome: 'done',
+      turnStartedAt: at(0),
+      turnFinishedAt: at(10),
+    })
+    d.close()
+  })
+
+  it('reports the held state when the session ends, and nothing of it later', () => {
+    const d = gated(tempDir())
+    const id = asSessionId(randomUUID())
+    working(d, id)
+    finished(d, id)
+    d.owner.end(id)
+    expect(waitingState(d)?.state).toBe('idle')
+    const count = d.set.length
+    vi.advanceTimersByTime(60_000)
+    expect(d.set).toHaveLength(count)
+    d.close()
+  })
+
+  it('a daemon that stopped while a state was held reports it at its next start, as live', () => {
+    const dir = tempDir()
+    const id = asSessionId(randomUUID())
+    const first = gated(dir)
+    hold(first.reports, id)
+    working(first, id)
+    finished(first, id)
+    expect(waitingState(first)?.state).toBe('working')
+    first.close()
+    const second = gated(dir)
+    expect(waitingState(second)).toMatchObject({ state: 'idle', turnFinishedAt: at(10) })
+    expect(second.waiting(id)[0]).not.toHaveProperty('replayed')
+    second.close()
+    // Reported as it is: the start after it says nothing.
+    const third = gated(dir)
+    expect(third.set).toEqual([])
+    third.close()
+  })
+
+  it('counts a turn that ended while the daemon was down as finished', () => {
+    const dir = tempDir()
+    const id = asSessionId(randomUUID())
+    const first = gated(dir)
+    working(first, id)
+    first.close()
+    const second = gated(dir)
+    second.owner.onReattach(id, undefined)
+    second.sink(
+      frame(
+        id,
+        event(
+          {
+            t: 'state',
+            change: {
+              kind: 'state_snapshot',
+              state: {
+                phase: 'idle',
+                since: at(40),
+                nativeSubagentCount: 0,
+                idle: { kind: 'done' },
+              },
+            },
+          },
+          1,
+          at(40),
+          { generation: 2, provenance: 'bootstrap' },
+        ),
+      ),
+    )
+    second.owner.end(id)
+    expect(waitingState(second)).toMatchObject({ state: 'idle', turnFinishedAt: at(40) })
+    second.close()
+  })
+
+  it('restates an unchanged state with a later time, as replayed', () => {
+    const d = gated(tempDir())
+    const id = asSessionId(randomUUID())
+    working(d, id)
+    const machine = machineReportsOf(d.reports).store
+    machine.resume(1, 0, [SESSION_AGENT_STATE])
+    const body = () =>
+      JSON.parse(
+        d.reports.listOf([SESSION_AGENT_STATE])[0]!.body,
+      ) as MachineReportBody<'sessionAgentState'>
+    const before = body()
+    machine.saved(1, d.reports.issued(), [])
+    d.owner.restate(id)
+    expect(body()).toMatchObject({ state: before.state, replayed: true })
+    expect(body().observedAt > before.observedAt).toBe(true)
+    d.close()
+  })
+})
+
+/** The daemon holds this session (its row, as a start writes it). */
+function hold(reports: ReportStore, sessionId: SessionId): void {
+  openHeldSessionStore(reports.db, reports).hold({
+    sessionId,
+    durableLabel: `podium-${sessionId}`,
+    agentKind: 'claude-code',
+    cwd: '/work',
+    state: 'starting',
+  })
+}

@@ -11,7 +11,13 @@
  * Nothing here is captured: the table is no record source, so a write is no `captureWrite`.
  */
 
-import type { MachineId, SessionContextUseSaved, SessionId, SessionStatus } from '@podium/model'
+import type {
+  MachineId,
+  SessionAgentStateSaved,
+  SessionContextUseSaved,
+  SessionId,
+  SessionStatus,
+} from '@podium/model'
 import { and, eq, inArray, isNull, sql } from 'drizzle-orm'
 import type {
   StoreDrizzle,
@@ -47,6 +53,7 @@ export interface SavedSessionActivity {
 /** A saved row with what the reader needs to judge it. */
 export type SavedSessionActivityRow = SavedSessionRow<SavedSessionActivity>
 export type SavedSessionContextUseRow = SavedSessionRow<SessionContextUseSaved>
+export type SavedSessionAgentStateRow = SavedSessionRow<SessionAgentStateSaved>
 
 export interface SavedSessionRow<Value> {
   readonly sessionId: SessionId
@@ -79,6 +86,7 @@ export interface SavedSessionRow<Value> {
 const P = (name: string) => sql.placeholder(name)
 const activity = (t: StoreTables) => t.sessionActivity
 const contextUse = (t: StoreTables) => t.sessionContextUse
+const agentState = (t: StoreTables) => t.sessionAgentState
 
 /**
  * THE SAVE: one upsert that answers whether the row changed. A stored row is replaced when
@@ -307,6 +315,204 @@ const deleteContextOfSession = prepared((db, t) =>
     .prepare(),
 )
 
+/**
+ * As {@link save}, with one difference: the time of the last finished turn stays when the report
+ * names none. A machine that takes a session over does not know the turns before it.
+ */
+const saveAgentState = prepared((db, t) =>
+  db
+    .insert(agentState(t))
+    .values({
+      workspaceId: WORKSPACE,
+      sessionId: P('sessionId'),
+      state: P('state'),
+      since: P('since'),
+      needKind: P('needKind'),
+      outcome: P('outcome'),
+      errorClass: P('errorClass'),
+      waitingAgents: P('waitingAgents'),
+      waitingCommands: P('waitingCommands'),
+      waitingTimers: P('waitingTimers'),
+      turnStartedAt: P('turnStartedAt'),
+      turnFinishedAt: P('turnFinishedAt'),
+      workingMsTotal: P('workingMsTotal'),
+      contentJson: P('contentJson'),
+      observedAt: P('observedAt'),
+      machineId: P('machineId'),
+      savedAt: databaseNow(db),
+    })
+    .onConflictDoUpdate({
+      target: [agentState(t).workspaceId, agentState(t).sessionId],
+      set: {
+        state: sql`excluded.state`,
+        since: sql`excluded.since`,
+        needKind: sql`excluded.need_kind`,
+        outcome: sql`excluded.outcome`,
+        errorClass: sql`excluded.error_class`,
+        waitingAgents: sql`excluded.waiting_agents`,
+        waitingCommands: sql`excluded.waiting_commands`,
+        waitingTimers: sql`excluded.waiting_timers`,
+        turnStartedAt: sql`excluded.turn_started_at`,
+        turnFinishedAt: sql`COALESCE(excluded.turn_finished_at, ${agentState(t).turnFinishedAt})`,
+        workingMsTotal: sql`excluded.working_ms_total`,
+        contentJson: sql`excluded.content_json`,
+        observedAt: sql`excluded.observed_at`,
+        machineId: sql`excluded.machine_id`,
+        savedAt: sql`excluded.saved_at`,
+      },
+      setWhere: sql`${agentState(t).machineId} <> excluded.machine_id OR ${agentState(t).observedAt} < excluded.observed_at`,
+    })
+    .returning({ sessionId: agentState(t).sessionId })
+    .prepare(),
+)
+
+/** Before every machine's clock: any report is later. */
+const NEVER_OBSERVED = new Date(0).toISOString()
+
+/**
+ * A START: nothing is known of what the agent does. The turn times and the working time stay. So
+ * does `observed_at` on the machine that reported the row, because it is that machine's clock: its
+ * next value is later, and an earlier one is still refused.
+ */
+const startState = prepared((db, t) =>
+  db
+    .insert(agentState(t))
+    .values({
+      workspaceId: WORKSPACE,
+      sessionId: P('sessionId'),
+      state: 'unknown',
+      since: P('since'),
+      waitingAgents: 0,
+      waitingCommands: 0,
+      waitingTimers: 0,
+      observedAt: NEVER_OBSERVED,
+      machineId: P('machineId'),
+      savedAt: databaseNow(db),
+    })
+    .onConflictDoUpdate({
+      target: [agentState(t).workspaceId, agentState(t).sessionId],
+      set: {
+        state: sql`excluded.state`,
+        since: sql`excluded.since`,
+        needKind: null,
+        outcome: null,
+        errorClass: null,
+        waitingAgents: 0,
+        waitingCommands: 0,
+        waitingTimers: 0,
+        contentJson: null,
+        observedAt: sql`CASE WHEN ${agentState(t).machineId} = excluded.machine_id THEN ${agentState(t).observedAt} ELSE excluded.observed_at END`,
+        machineId: sql`excluded.machine_id`,
+        savedAt: sql`excluded.saved_at`,
+      },
+    })
+    .prepare(),
+)
+
+/**
+ * Set a session's agent state to `unknown` for a start on `machineId`, in the transaction that
+ * writes `starting` (`SessionsRepository`, the only caller).
+ */
+export async function startAgentState(
+  db: WorkspaceDb,
+  sessionId: SessionId,
+  machineId: MachineId,
+): Promise<void> {
+  await startState(db).run({ sessionId, machineId, since: new Date().toISOString() })
+}
+
+const agentStateColumns = (t: StoreTables) => ({
+  state: agentState(t).state,
+  since: agentState(t).since,
+  needKind: agentState(t).needKind,
+  outcome: agentState(t).outcome,
+  errorClass: agentState(t).errorClass,
+  waitingAgents: agentState(t).waitingAgents,
+  waitingCommands: agentState(t).waitingCommands,
+  waitingTimers: agentState(t).waitingTimers,
+  turnStartedAt: agentState(t).turnStartedAt,
+  turnFinishedAt: agentState(t).turnFinishedAt,
+  workingMsTotal: agentState(t).workingMsTotal,
+  contentJson: agentState(t).contentJson,
+})
+
+const agentStateByIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: agentState(t).sessionId,
+      ...agentStateColumns(t),
+      observedAt: agentState(t).observedAt,
+      machineId: agentState(t).machineId,
+      savedAt: agentState(t).savedAt,
+      // Aliased as in {@link byIds}.
+      sessionStatus: sql<string | null>`${t.sessions.status}`.as('session_status'),
+      sessionMachineId: sql<MachineId | null>`${t.sessions.machineId}`.as('session_machine_id'),
+      sessionDeletedAt: sql<unknown>`${t.sessions.deletedAt}`.as('session_deleted_at'),
+      linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
+    })
+    .from(agentState(t))
+    .leftJoin(
+      t.sessions,
+      and(sameWorkspace(t.sessions, agentState(t)), eq(t.sessions.id, agentState(t).sessionId)),
+    )
+    .leftJoin(
+      t.machineLinks,
+      and(
+        sameWorkspace(t.machineLinks, agentState(t)),
+        eq(t.machineLinks.machineId, agentState(t).machineId),
+      ),
+    )
+    .where(inWorkspace(agentState(t), inListOf(agentState(t).sessionId, size)))
+    .prepare(),
+)
+
+/**
+ * THE PRESENT OF SESSIONS, RUNNING OR NOT (POD-9448): each session's row with its saved agent
+ * state, its activity time and the link of the machine that reported the state, in one statement.
+ * A tombstone reads no row.
+ */
+const presentByIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({
+      sessionId: t.sessions.id,
+      status: t.sessions.status,
+      createdAt: t.sessions.createdAt,
+      ...agentStateColumns(t),
+      // Aliased: `machine_id` is a column of three of the tables.
+      sessionMachineId: sql<MachineId>`${t.sessions.machineId}`.as('session_machine_id'),
+      savedMachineId: sql<MachineId | null>`${agentState(t).machineId}`.as('saved_machine_id'),
+      activityAt: activity(t).activityAt,
+      linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
+    })
+    .from(t.sessions)
+    .leftJoin(
+      agentState(t),
+      and(sameWorkspace(agentState(t), t.sessions), eq(agentState(t).sessionId, t.sessions.id)),
+    )
+    .leftJoin(
+      activity(t),
+      and(sameWorkspace(activity(t), t.sessions), eq(activity(t).sessionId, t.sessions.id)),
+    )
+    .leftJoin(
+      t.machineLinks,
+      and(
+        sameWorkspace(t.machineLinks, t.sessions),
+        eq(t.machineLinks.machineId, agentState(t).machineId),
+      ),
+    )
+    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
+    .prepare(),
+)
+
+const deleteAgentStateOfSession = prepared((db, t) =>
+  db
+    .delete(agentState(t))
+    .where(
+      inWorkspace(agentState(t), eq(agentState(t).sessionId, param(agentState(t).sessionId, 'id'))),
+    )
+    .prepare(),
+)
+
 /** Remove a session's saved readings, in the caller's transaction (`purgeSession`). */
 export async function deleteSavedReadingsOfSession(
   db: WorkspaceDb,
@@ -314,6 +520,7 @@ export async function deleteSavedReadingsOfSession(
 ): Promise<void> {
   await deleteOfSession(db).run({ id: sessionId })
   await deleteContextOfSession(db).run({ id: sessionId })
+  await deleteAgentStateOfSession(db).run({ id: sessionId })
 }
 
 /** One row of {@link byIds}, as either engine returns it. */
@@ -365,6 +572,45 @@ const metadataOf = (r: Omit<ByIdsRow, keyof SavedSessionActivity>) => ({
         },
   linkHolder: r.linkHolder ?? undefined,
 })
+
+/** The columns of {@link agentStateColumns}, all null where a left join found no row. */
+type AgentStateColumns = { [K in keyof SessionAgentStateSaved]: SessionAgentStateSaved[K] | null }
+
+const agentStateOf = (r: AgentStateColumns): SessionAgentStateSaved | undefined =>
+  r.state === null || r.since === null
+    ? undefined
+    : {
+        state: r.state,
+        since: r.since,
+        needKind: r.needKind,
+        outcome: r.outcome,
+        errorClass: r.errorClass,
+        waitingAgents: r.waitingAgents ?? 0,
+        waitingCommands: r.waitingCommands ?? 0,
+        waitingTimers: r.waitingTimers ?? 0,
+        turnStartedAt: r.turnStartedAt,
+        turnFinishedAt: r.turnFinishedAt,
+        workingMsTotal: r.workingMsTotal,
+        contentJson: r.contentJson,
+      }
+
+/** One session's present, as {@link SavedReadingsRepository.sessionsPresent} reads it. */
+export interface SessionPresentRow {
+  readonly sessionId: SessionId
+  readonly status: SessionStatus
+  /** The machine the session belongs to now. */
+  readonly machineId: MachineId
+  readonly createdAt: string
+  readonly activityAt: string | null
+  /** Its saved agent state; undefined before the first start or report. */
+  readonly saved:
+    | {
+        readonly value: SessionAgentStateSaved
+        readonly machineId: MachineId
+        readonly linkHolder: string | undefined
+      }
+    | undefined
+}
 
 /** One running session with its saved activity, as the activity feed reads it. */
 export interface RunningSessionActivityRow {
@@ -495,6 +741,63 @@ export class SavedReadingsRepository {
     return (
       (await saveContext(this.db).all({ sessionId, ...value, observedAt, machineId })).length > 0
     )
+  }
+
+  /** Save an agent state; the answer is as {@link saveSessionActivity}'s. */
+  async saveSessionAgentState(
+    sessionId: SessionId,
+    value: SessionAgentStateSaved,
+    observedAt: string,
+    machineId: MachineId,
+  ): Promise<boolean> {
+    return (
+      (await saveAgentState(this.db).all({ sessionId, ...value, observedAt, machineId })).length > 0
+    )
+  }
+
+  async sessionAgentStates(
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, SavedSessionAgentStateRow>> {
+    const out = new Map<SessionId, SavedSessionAgentStateRow>()
+    const unique = [...new Set(sessionIds)]
+    for (let at = 0; at < unique.length; at += MAX_IDS) {
+      const chunk = unique.slice(at, at + MAX_IDS)
+      const size = inListSize(chunk.length)
+      for (const row of await agentStateByIds(this.db, size).all(inListValues(chunk, size))) {
+        const value = agentStateOf(row)
+        if (value) out.set(row.sessionId, { sessionId: row.sessionId, value, ...metadataOf(row) })
+      }
+    }
+    return out
+  }
+
+  /** The present of these sessions, tombstones left out, in one statement. */
+  async sessionsPresent(sessionIds: readonly SessionId[]): Promise<SessionPresentRow[]> {
+    const out: SessionPresentRow[] = []
+    const unique = [...new Set(sessionIds)]
+    for (let at = 0; at < unique.length; at += MAX_IDS) {
+      const chunk = unique.slice(at, at + MAX_IDS)
+      const size = inListSize(chunk.length)
+      for (const row of await presentByIds(this.db, size).all(inListValues(chunk, size))) {
+        const value = agentStateOf(row)
+        out.push({
+          sessionId: row.sessionId,
+          status: row.status as SessionStatus,
+          machineId: row.sessionMachineId,
+          createdAt: row.createdAt,
+          activityAt: row.activityAt,
+          saved:
+            value === undefined || row.savedMachineId === null
+              ? undefined
+              : {
+                  value,
+                  machineId: row.savedMachineId,
+                  linkHolder: row.linkHolder ?? undefined,
+                },
+        })
+      }
+    }
+    return out
   }
 
   async sessionContextUses(

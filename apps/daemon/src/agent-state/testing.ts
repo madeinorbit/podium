@@ -3,13 +3,26 @@
  * the agent state (POD-7682) without a daemon database. The bodies of the `sessionAgentState`
  * machine reports it would store are kept in order in `reports`: like the daemon database's
  * store, only a state worth telling the server is reported (POD-8033, `isWorthReporting`), and
- * without its observation (POD-8052, `reportedAgentState`).
+ * without its observation (POD-8052, `reportedAgentState`). Its gate holds nothing back unless
+ * the test passes one: the waits have their own tests (`send-gate.test.ts`, `owner.test.ts`).
  */
+import { isDeepStrictEqual } from 'node:util'
 import type { ObservedAgentState } from '@podium/harness'
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentState, asSessionId } from '@podium/model'
 import type { MachineReportBody } from '@podium/protocol/daemon'
-import { type AgentStateStore, isWorthReporting, reportedAgentState } from '../db'
-import { type AgentStateListener, type AgentStateOwner, createAgentStateOwner } from './owner'
+import {
+  type AgentStateReportBody,
+  type AgentStateStore,
+  isWorthReporting,
+  nextObservedAt,
+  reportedAgentState,
+} from '../db'
+import {
+  type AgentStateListener,
+  type AgentStateOwner,
+  type AgentStateOwnerDeps,
+  createAgentStateOwner,
+} from './owner'
 
 export interface MemoryAgentStateOwner {
   readonly owner: AgentStateOwner
@@ -19,32 +32,59 @@ export interface MemoryAgentStateOwner {
   readonly rows: Map<string, ObservedAgentState>
 }
 
+/** A gate that lets every state through at once. */
+export const openGate: NonNullable<AgentStateOwnerDeps['gate']> = ({ send }) => ({
+  offer: send,
+  close: () => {},
+})
+
 export function memoryAgentStateOwner(
-  opts: { readonly now?: () => number; readonly onChanged?: AgentStateListener } = {},
+  opts: {
+    readonly now?: () => number
+    readonly onChanged?: AgentStateListener
+    readonly gate?: AgentStateOwnerDeps['gate']
+  } = {},
 ): MemoryAgentStateOwner {
+  const now = opts.now ?? Date.now
   const rows = new Map<string, ObservedAgentState>()
+  const agents = new Map<string, AgentState>()
   const reports: MachineReportBody<'sessionAgentState'>[] = []
-  const reported = new Map<string, AgentRuntimeState>()
+  const reported = new Map<string, MachineReportBody<'sessionAgentState'>>()
   const store: AgentStateStore = {
     read: (sessionId) => rows.get(sessionId),
-    write: (sessionId, state, replayed) => {
+    readAgent: (sessionId) => agents.get(sessionId),
+    write: (sessionId, state, agent) => {
       rows.set(sessionId, state)
-      if (!isWorthReporting(reported.get(sessionId), state)) return undefined
-      const sent = reportedAgentState(state)
-      reported.set(sessionId, sent)
-      const body = {
-        sessionId,
-        state: sent,
+      agents.set(sessionId, agent)
+    },
+    reported: (sessionId) => reported.get(sessionId),
+    report: (sessionId, agent, runtime, { replayed, again } = {}) => {
+      const last = reported.get(sessionId)
+      if (
+        last &&
+        again !== true &&
+        isDeepStrictEqual(last.state, agent) &&
+        !isWorthReporting(last.runtime, runtime)
+      )
+        return undefined
+      const body: AgentStateReportBody = {
+        sessionId: asSessionId(sessionId),
+        state: agent,
+        runtime: reportedAgentState(runtime),
         ...(replayed ? { replayed: true as const } : {}),
-      } as MachineReportBody<'sessionAgentState'>
-      reports.push(body)
+      }
+      const stamped = { ...body, observedAt: nextObservedAt(last, now()) }
+      reported.set(sessionId, stamped)
+      reports.push(stamped)
       return body
     },
+    unreported: () => [],
   }
   const owner = createAgentStateOwner({
     store,
+    gate: opts.gate ?? openGate,
+    now,
     ...(opts.onChanged ? { onChanged: opts.onChanged } : {}),
-    ...(opts.now ? { now: opts.now } : {}),
   })
   return { owner, reports, rows }
 }

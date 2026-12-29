@@ -34,7 +34,7 @@ describe('version support classification', () => {
     expect(versionSupport(8)).toBe('ok')
   })
   it('admits an older daemon, so it can link and be updated', () => {
-    expect([MIN_ADMITTED_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION]).toEqual([3, 6])
+    expect([MIN_ADMITTED_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION]).toEqual([3, 7])
     const deployed = { min: 3, max: 4 }
     expect(versionSupport(deployed, DAEMON_WIRE_VERSION, MIN_ADMITTED_DAEMON_WIRE_VERSION)).toBe(
       'ok',

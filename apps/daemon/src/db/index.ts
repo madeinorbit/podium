@@ -4,11 +4,11 @@
  * `scripts/audit-daemon-db.ts` enforces both.
  */
 export {
+  type AgentStateReportBody,
   type AgentStateStore,
-  type DaemonAgentStateStore,
-  isWorthReporting,
   openAgentStateStore,
   SESSION_AGENT_STATE,
+  type UnreportedAgentState,
 } from './agent-state'
 export type { DaemonDatabase } from './connection'
 export {
@@ -82,6 +82,7 @@ export {
 export {
   type DaemonReportKinds,
   type DaemonReports,
+  isWorthReporting,
   machineReportsOf,
   reportedAgentState,
 } from './report-kinds'
