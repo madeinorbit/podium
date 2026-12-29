@@ -473,6 +473,89 @@ describe('repo.clone after a daemon restart (check)', () => {
     expect(readFileSync(join(path, file), 'utf8')).toBe('mine\n')
   })
 
+  // A fresh cloud disk, measured 2026-12-29: for some seconds git cannot make a file in a folder
+  // that was made again under the name of one just removed, and the folder's removal is ignored.
+  it('in a sandbox no clone grows under a name used before, and what it leaves blocks nothing', async () => {
+    const s = setup()
+    const { bare, head } = bareRepository()
+    const path = join(s.parent, 'podium-repos', 'project-aaaa')
+    const body = {
+      machineId: 'machine-1',
+      repository: { originUrl: bare },
+      destination: { managed: { name: 'project', suffix: 'aaaa' } },
+      sandbox: true as const,
+    }
+    const ctx = context()
+    // The daemon before cloned into the folder itself and left it, with its marker.
+    mkdirSync(join(s.state, COMMAND_MARKERS_FOLDER), { recursive: true })
+    writeFileSync(
+      join(s.state, COMMAND_MARKERS_FOLDER, 'effect_eff_clone_1.json'),
+      JSON.stringify({ commandId: ctx.commandId, destination: path, existedBefore: false }),
+    )
+    mkdirSync(join(path, '.git', 'objects'), { recursive: true })
+    const used = new Set([path])
+    const spawnClone: CloneSpawn = async (file, args, options) => {
+      const into = args.at(-1) ?? ''
+      if (used.has(into)) return { code: 1, output: `${into}/.git: No such file or directory` }
+      used.add(into)
+      // The first try fails for its own reason and leaves an empty folder at the final name.
+      if (used.size > 2) return await spawnCloneChild(file, args, options)
+      mkdirSync(path, { recursive: true })
+      return { code: 128, output: 'fatal: the remote end hung up unexpectedly' }
+    }
+    const kind = repoCloneCommand({
+      stateDir: () => s.state,
+      homeDir: () => s.parent,
+      spawnClone,
+      againMs: 0,
+    })
+    expect(await checkOf(kind)(body, ctx)).toMatchObject({
+      state: 'succeeded',
+      result: { path, head, existed: false },
+    })
+    expect(readdirSync(join(s.parent, 'podium-repos'))).toEqual(['project-aaaa'])
+    expect(markers(s)).toEqual([])
+  })
+
+  it('in a sandbox a restart removes what grew beside the folder, and a clone that keeps failing says why', async () => {
+    const s = setup()
+    const { bare } = bareRepository()
+    const repos = join(s.parent, 'podium-repos')
+    const path = join(repos, 'project-aaaa')
+    const ctx = context()
+    mkdirSync(join(s.state, COMMAND_MARKERS_FOLDER), { recursive: true })
+    writeFileSync(
+      join(s.state, COMMAND_MARKERS_FOLDER, 'effect_eff_clone_1.json'),
+      JSON.stringify({
+        commandId: ctx.commandId,
+        destination: path,
+        growsAt: `${path}.unfinished-1`,
+        existedBefore: false,
+      }),
+    )
+    mkdirSync(join(`${path}.unfinished-1`, '.git', 'objects'), { recursive: true })
+    const spawnClone = vi.fn<CloneSpawn>(async () => ({ code: 128, output: 'fatal: no route' }))
+    const kind = repoCloneCommand({
+      stateDir: () => s.state,
+      homeDir: () => s.parent,
+      spawnClone,
+      againMs: 0,
+    })
+    const outcome = await checkOf(kind)(
+      {
+        machineId: 'machine-1',
+        repository: { originUrl: bare },
+        destination: { managed: { name: 'project', suffix: 'aaaa' } },
+        sandbox: true,
+      },
+      ctx,
+    )
+    expect(outcome).toMatchObject({ reason: 'clone', result: { output: 'fatal: no route' } })
+    expect(spawnClone).toHaveBeenCalledTimes(3)
+    expect(readdirSync(repos)).toEqual([])
+    expect(markers(s)).toEqual([])
+  })
+
   it('a complete clone of the repository there: succeeded with its result', async () => {
     const s = setup()
     const { bare, head } = bareRepository()

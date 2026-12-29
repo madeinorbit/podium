@@ -35,12 +35,15 @@
  *  - no folder (with or without the marker) → `failed` `not-started`: nothing was made.
  * In a sandbox nobody is there to ask again, and a new one restarts within its first seconds to
  * update itself: there, the last two clone again from the start instead, up to three times.
+ * There a managed clone also grows under a name of its own beside the folder and takes the
+ * folder's name when it is whole. A fresh cloud disk refuses files for some seconds in a folder
+ * made again under the name of one just removed, and the git of the daemon before may still run.
  * A folder that is there with no marker and is not a clone of the repository is the answer (b)
  * of the run that crashed: `failed` `exists`, untouched.
  */
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { lstat, mkdir, readdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -134,6 +137,8 @@ const sandboxOrigin = (repository: RepoCloneCommandBody['repository']): string =
 interface CloneMarker {
   readonly commandId: string
   readonly destination: string
+  /** Where the clone grows, when that is not `destination` itself. */
+  readonly growsAt?: string
   readonly existedBefore: false
 }
 
@@ -291,9 +296,18 @@ export function repoCloneCommand(
     }
   }
 
-  const writeMarker = async (commandId: string, destination: string): Promise<void> => {
+  const writeMarker = async (
+    commandId: string,
+    destination: string,
+    growsAt: string,
+  ): Promise<void> => {
     await mkdir(markersDir(), { recursive: true, mode: 0o700 })
-    const marker: CloneMarker = { commandId, destination, existedBefore: false }
+    const marker: CloneMarker = {
+      commandId,
+      destination,
+      ...(growsAt === destination ? {} : { growsAt }),
+      existedBefore: false,
+    }
     await writeFile(markerPath(commandId), `${JSON.stringify(marker)}\n`, { mode: 0o600 })
   }
 
@@ -349,17 +363,33 @@ export function repoCloneCommand(
     ...(result === undefined ? {} : { result }),
   })
 
+  /** Whether the clone grows under a name of its own first: see the header. */
+  const growsApart = (body: RepoCloneCommandBody): boolean =>
+    body.sandbox === true && 'managed' in body.destination
+
+  /** A name beside `path` that nothing had before. */
+  const unusedName = (path: string): string => `${path}.unfinished-${randomUUID().slice(0, 8)}`
+
+  /** Best effort: what a clone left under a name nobody reads. */
+  const discard = async (path: string): Promise<void> => {
+    await rm(path, { recursive: true, force: true }).catch(() => undefined)
+  }
+
   /**
    * A clone that never finished, in the folder only Podium names in a sandbox: gone, so another can
-   * take its place. Git writes the index last; a repository that has one was used, and stays.
+   * take its place. Git writes the index last; a repository that has one was used, and stays. An
+   * empty folder holds nothing to keep.
    */
   const clearUnfinished = async (path: string): Promise<boolean> => {
-    const repository = join(path, '.git')
-    if (!(await present(repository)) || (await present(join(repository, 'index')))) return false
+    const names = await readdir(path).catch(() => undefined)
+    if (names === undefined) return false
+    if (names.length > 0) {
+      if (!names.includes('.git') || (await present(join(path, '.git', 'index')))) return false
+    }
     // Moved first: what may still write to it, or delete it, no longer meets the next clone.
-    const aside = `${path}.unfinished-${randomUUID().slice(0, 8)}`
+    const aside = unusedName(path)
     await rename(path, aside)
-    await rm(aside, { recursive: true, force: true }).catch(() => undefined)
+    await discard(aside)
     return true
   }
 
@@ -383,7 +413,8 @@ export function repoCloneCommand(
     context: CommandRunContext,
   ): Promise<CommandRunOutcome> => {
     let existing = await judgeExisting(body, path)
-    if (existing?.state === 'failed' && body.sandbox && 'managed' in body.destination) {
+    const apart = growsApart(body)
+    if (existing?.state === 'failed' && apart) {
       if (await clearUnfinished(path)) existing = undefined
     }
     if (existing !== undefined) return existing
@@ -404,10 +435,11 @@ export function repoCloneCommand(
     if (context.signal.aborted) return { state: 'cancelled' }
     const parent = dirname(path)
     await mkdir(parent, { recursive: true, mode: 0o700 })
+    let growsAt = apart ? unusedName(path) : path
     // The marker first: a restart from here on finds it, and nothing else names the folder ours.
-    await writeMarker(context.commandId, path)
+    await writeMarker(context.commandId, path, growsAt)
     try {
-      await mkdir(path, { mode: 0o700 })
+      await mkdir(growsAt, { mode: 0o700 })
     } catch (error) {
       await removeMarker(context.commandId)
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') return failed('exists', { path })
@@ -437,7 +469,7 @@ export function repoCloneCommand(
               ...(branch ? ['--branch', branch] : []),
               '--',
               address,
-              path,
+              growsAt,
             ],
             { ...options, onStderr: progress.onStderr },
           )
@@ -454,6 +486,13 @@ export function repoCloneCommand(
           ) {
             filter = false
           } else break
+          if (apart) {
+            // Git emptied the folder it failed in: the next one gets a name of its own too.
+            await discard(growsAt)
+            growsAt = unusedName(path)
+            await writeMarker(context.commandId, path, growsAt)
+            await mkdir(growsAt, { mode: 0o700 })
+          }
         }
       } finally {
         progress.close()
@@ -461,11 +500,12 @@ export function repoCloneCommand(
     } else {
       ran =
         'github' in body.repository
-          ? await spawnClone(ghBin, ['repo', 'clone', body.repository.github, path], options)
-          : await spawnClone(gitBin, ['clone', '--', body.repository.originUrl, path], options)
+          ? await spawnClone(ghBin, ['repo', 'clone', body.repository.github, growsAt], options)
+          : await spawnClone(gitBin, ['clone', '--', body.repository.originUrl, growsAt], options)
     }
     const removeMade = async () => {
-      await rm(path, { recursive: true, force: true })
+      if (apart) await discard(growsAt)
+      else await rm(growsAt, { recursive: true, force: true })
       await removeMarker(context.commandId)
     }
     if (context.signal.aborted) {
@@ -487,6 +527,14 @@ export function repoCloneCommand(
         })
       }
       return failed('clone', { path, ...cutGitOutput(ran.output) })
+    }
+    if (growsAt !== path) {
+      try {
+        await rename(growsAt, path)
+      } catch (error) {
+        await removeMade()
+        throw error
+      }
     }
     const clone = await completeClone(path)
     await removeMarker(context.commandId)
@@ -548,6 +596,7 @@ export function repoCloneCommand(
   ): Promise<CommandCheckOutcome> => {
     const path = cloneDestination(body, home())
     const marker = await readMarker(context.commandId)
+    if (marker?.growsAt !== undefined && marker.destination === path) await discard(marker.growsAt)
     if (!(await present(path))) {
       await removeMarker(context.commandId)
       return body.sandbox ? await again(body, context) : failed('not-started', { path })
@@ -557,12 +606,13 @@ export function repoCloneCommand(
       await removeMarker(context.commandId)
       return succeededWith(path, clone, marker === undefined)
     }
-    if (marker !== undefined && marker.destination === path) {
+    if (marker !== undefined && marker.growsAt === undefined && marker.destination === path) {
       await rm(path, { recursive: true, force: true })
       await removeMarker(context.commandId)
       return body.sandbox ? await again(body, context) : failed('interrupted', { path })
     }
-    return failed('exists', { path })
+    // In the folder only Podium names, what never finished or is empty still makes way.
+    return growsApart(body) ? await again(body, context) : failed('exists', { path })
   }
 
   return { schema: RepoCloneCommandBody, run, onRestart: { check } }
