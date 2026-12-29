@@ -65,6 +65,14 @@ describe('grokInstrumentation.payloadCodec', () => {
     const paths = grokSessionPaths({ homeDir: home, cwd: '/repo/grok', sessionId: 'g-native' })
     await mkdir(paths.sessionDir, { recursive: true })
     await writeFile(paths.chatHistoryPath, JSON.stringify({ type: 'assistant', content: 'Done.' }))
+    const account = testHarnessContext({
+      kind: 'grok',
+      home: join(home, 'personal'),
+      env: { GROK_HOME: join(home, '.grok') },
+    })
+    await expect(
+      codec.decode({ hookEventName: 'Stop', cwd: '/repo/grok', sessionId: 'g-native' }, account),
+    ).resolves.toMatchObject([{ kind: 'turn_completed', verdict: { kind: 'done' } }])
     await expect(
       codec.decode({ hookEventName: 'Stop', chatHistoryPath: paths.chatHistoryPath }, NO_ACCOUNT),
     ).resolves.toEqual([

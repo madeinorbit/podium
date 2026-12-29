@@ -13,7 +13,6 @@
 import { createHash } from 'node:crypto'
 import type { Dirent } from 'node:fs'
 import { open, readdir, stat } from 'node:fs/promises'
-import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { AgentObservationAck, ProviderCursor } from '@podium/protocol'
 import { fileMtimeIso } from '../../agent-state/boot-time.js'
@@ -22,17 +21,14 @@ import {
   type AgentStateProvider,
   withStateChannel,
 } from '../../agent-state/types.js'
-import type { HarnessAccountScope } from '../../manifest.js'
+import type { HarnessAccountScope, HarnessEnvironment } from '../../manifest.js'
 import { withEventTime } from '../../observer.js'
 import { type StatTick, scheduleStatPoll } from '../../transcript-types.js'
 import {
   classifyGrokProviderFailure,
   classifyStopPayload,
-  type GrokSessionPaths,
   grokHookEventName,
   grokInstrumentation,
-  grokRoot,
-  grokSessionPaths,
   normalizeGrokProviderTimestamp,
   PODIUM_GROK_HOOK_URL_ENV,
   readGrokChatHistoryTail,
@@ -41,7 +37,12 @@ import {
 import { classifyGrokIdleTranscript, type GrokPlanState, withGrokOpenTodos } from './state.js'
 import { chooseGrokSessionDir } from './state-binding.js'
 import { GrokCausalObserver, type GrokObservationLease } from './state-causal.js'
-import { locateGrokSessionPaths } from './state-locate.js'
+import {
+  type GrokSessionPaths,
+  grokRoot,
+  grokSessionPaths,
+  locateGrokSessionPaths,
+} from './state-locate.js'
 
 export type { GrokPlanState }
 export {
@@ -174,10 +175,15 @@ function normalizeGrokPlanStatus(value: string | undefined): string | undefined 
 export async function findLatestGrokSessionPaths(opts: {
   cwd: string
   homeDir: string
+  env?: HarnessEnvironment
   watermarkMs: number
   boundId?: string
 }): Promise<GrokSessionPaths | undefined> {
-  const workspaceDir = join(grokRoot(opts.homeDir), 'sessions', encodeURIComponent(opts.cwd))
+  const workspaceDir = join(
+    grokRoot(opts.homeDir, opts.env),
+    'sessions',
+    encodeURIComponent(opts.cwd),
+  )
   let entries: Dirent<string>[]
   try {
     entries = await readdir(workspaceDir, { withFileTypes: true })
@@ -188,7 +194,7 @@ export async function findLatestGrokSessionPaths(opts: {
   const dirInfos: { paths: GrokSessionPaths; createdMs: number; mtimeMs: number }[] = []
   for (const entry of entries) {
     if (!entry.isDirectory()) continue
-    const paths = grokSessionPaths({ cwd: opts.cwd, sessionId: entry.name, homeDir: opts.homeDir })
+    const paths = grokSessionPaths({ ...opts, sessionId: entry.name })
     try {
       const summaryInfo = await stat(paths.summaryPath)
       const dirInfo = await stat(paths.sessionDir)
@@ -220,6 +226,7 @@ export function observeGrokState(opts: {
    *  Tried before cwd derivation (conversation registry §3.3). */
   pathHint?: string
   homeDir: string
+  env?: HarnessEnvironment
   startedAtMs?: number
   pollMs?: number
   statTick?: StatTick
@@ -242,6 +249,7 @@ export function observeGrokState(opts: {
   // A fresh spawn passes its start time so only sessions created after the spawn
   // are eligible, preventing an old active session from being inherited.
   const watermarkMs = opts.startedAtMs ?? 0
+  const location = { cwd: opts.cwd, homeDir: opts.homeDir, env: opts.env }
   let stopped = false
   let attached: GrokSessionPaths | undefined
   let boundId: string | undefined
@@ -266,29 +274,16 @@ export function observeGrokState(opts: {
 
   const discover = async (): Promise<void> => {
     if (stopped || attached) return
-    const paths = await findLatestGrokSessionPaths({
-      cwd: opts.cwd,
-      homeDir: opts.homeDir,
-      watermarkMs,
-      boundId,
-    })
+    const paths = await findLatestGrokSessionPaths({ ...location, watermarkMs, boundId })
     if (paths && !stopped) attach(paths)
   }
 
   let stopDiscovery: (() => void) | undefined
   if (opts.resumeValue) {
-    const derived = grokSessionPaths({
-      cwd: opts.cwd,
-      sessionId: opts.resumeValue,
-      homeDir: opts.homeDir,
-    })
+    const target = { ...location, sessionId: opts.resumeValue, pathHint: opts.pathHint }
+    const derived = grokSessionPaths(target)
     attach(derived)
-    void locateGrokSessionPaths({
-      cwd: opts.cwd,
-      sessionId: opts.resumeValue,
-      ...(opts.pathHint ? { pathHint: opts.pathHint } : {}),
-      homeDir: opts.homeDir,
-    }).then((located) => {
+    void locateGrokSessionPaths(target).then((located) => {
       if (stopped || !located || located.chatHistoryPath === derived.chatHistoryPath) return
       attach(located)
     })
@@ -328,18 +323,14 @@ async function grokBootEvents(opts: {
   account: HarnessAccountScope
 }): Promise<AgentStateEvent[]> {
   if (opts.resumeValue) {
-    const paths =
-      (await locateGrokSessionPaths({
-        cwd: opts.cwd,
-        sessionId: opts.resumeValue,
-        ...(opts.pathHint ? { pathHint: opts.pathHint } : {}),
-        homeDir: opts.account.home,
-      })) ??
-      grokSessionPaths({
-        cwd: opts.cwd,
-        sessionId: opts.resumeValue,
-        homeDir: opts.account.home,
-      })
+    const target = {
+      cwd: opts.cwd,
+      sessionId: opts.resumeValue,
+      pathHint: opts.pathHint,
+      homeDir: opts.account.home,
+      env: opts.account.env,
+    }
+    const paths = (await locateGrokSessionPaths(target)) ?? grokSessionPaths(target)
     let planState: GrokPlanState | undefined
     try {
       planState = await readGrokPlanState(paths.updatesPath)
@@ -464,7 +455,7 @@ function tailGrokUpdates(
         })
         if (isAvailableCommandsUpdate(payload) && (causal || observedWork)) {
           const classified = emit
-            ? await classifyStopPayload(payload, undefined, opts.onVerdictRead)
+            ? await classifyStopPayload(payload, { onVerdictRead: opts.onVerdictRead })
             : undefined
           const verdict = withGrokOpenTodos(classified, planState, true)
           next.push({ kind: 'turn_completed', ...(verdict ? { verdict } : {}) })

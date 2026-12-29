@@ -13,6 +13,7 @@ import {
   GrokAcpQueueChanged,
   GrokAcpSessionResult,
   grokAcpPromptId,
+  parseGrokAcpLoadResult,
   parseGrokAcpSessionUpdate,
 } from './protocol.js'
 import { gateGrokVersion, parseGrokVersion, supportsGrokAcpDriver } from './version.js'
@@ -91,6 +92,22 @@ describe('Grok ACP recorded live fixtures (1.0.44)', () => {
     )
     expect(loadResponse).toBeDefined()
     expect(loadResponse?.error).toBeUndefined()
+    const loaded = parseGrokAcpLoadResult(loadResponse?.result, sessionId)
+    expect(loaded.models?.currentModelId).toBe('fake')
+    expect(GrokAcpSessionResult.safeParse(loadResponse?.result).success).toBe(false)
+  })
+
+  it('requires at least one recognized load id and every supplied id to match', () => {
+    const load = (result: unknown) => parseGrokAcpLoadResult(result, 'requested')
+    const match = { sessionId: 'requested' }
+    const other = { sessionId: 'other' }
+    load(match)
+    load({ _meta: match })
+    load({ _meta: { 'x.ai/sessionDetail': match } })
+    expect(() => load({ _meta: { unrelated: match } })).toThrow()
+    expect(() => load(other)).toThrow()
+    expect(() => load({ ...match, _meta: other })).toThrow()
+    expect(() => load({ _meta: { ...match, 'x.ai/sessionDetail': other } })).toThrow()
   })
 
   it('names every prompt by the promptId it was sent with, before any update of its turn', () => {
