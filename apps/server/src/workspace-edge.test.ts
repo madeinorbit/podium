@@ -1006,6 +1006,7 @@ describe('hosted edge, two workspaces in one database', () => {
         body: new Response(body).body as ReadableStream<Uint8Array>,
         size: body.length,
         contentType: 'text/html',
+        etag: 'page',
       }),
     })
     const slugs = createWorkspaceEdge({
