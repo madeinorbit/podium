@@ -1633,9 +1633,12 @@ export class SessionModel extends EntityModel {
     return latest
   }
   /** A failed move is visible on the source, including a move requested from another device. */
-  @lazy get handoffFailure(): string | undefined {
+  @lazy({ equals: compareStructural }) get handoffFailure():
+    | { id: string; message: string }
+    | undefined {
     const move = this.handoff
-    return move?.unsuccessful ? move.error?.message : undefined
+    const message = move?.error?.message
+    return move?.unsuccessful && message ? { id: move.id, message } : undefined
   }
   /** The machine a move still on its way is taking this session to: from the
    *  press, before the server paints its own overlay (`handoffTarget`). */

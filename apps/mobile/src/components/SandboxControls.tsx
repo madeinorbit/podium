@@ -22,6 +22,7 @@ import { useMobilePool } from '../client/mobile-pool'
 import type { MobileTrpc } from '../client/trpc'
 import { color, font, sans } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
+import { MoveFailureNotice } from './CommandStatusStrip'
 import { PressableScale } from './PressableScale'
 import { type PowerHandle, powerChoice, SandboxChip } from './SandboxChip'
 import type { ScreenMenuItem } from './screen-actions'
@@ -75,12 +76,7 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
           trigger={trigger}
         />
       ) : failure ? (
-        <Text
-          accessibilityRole="alert"
-          style={{ ...sans(400), color: color.dangerText, fontSize: font.small }}
-        >
-          {failure}
-        </Text>
+        <MoveFailureNotice key={failure.id} failure={failure} />
       ) : null,
     [box, session, failure],
   )
@@ -157,6 +153,9 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
             : undefined
         }
       />
+      {session?.handoffFailure && (
+        <MoveFailureNotice key={session.handoffFailure.id} failure={session.handoffFailure} />
+      )}
       {login && (
         <BottomSheet
           visible

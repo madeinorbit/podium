@@ -285,7 +285,7 @@ it("a move is the session's latest session.handoff record, naming its machine wh
   try {
     const seat = requireHere(f.pool.model('session', 'seat')) as SessionModel
     expect(seat.handoff?.id).toBe('eff_before')
-    expect(seat.handoffFailure).toBe(message)
+    expect(seat.handoffFailure).toEqual({ id: 'eff_before', message })
     // An ended move names nothing: the session stays where it is.
     expect(seat.handingOffTo).toBeUndefined()
 

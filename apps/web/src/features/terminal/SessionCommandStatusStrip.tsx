@@ -23,8 +23,18 @@ export const SessionCommandStatusStrip = observer(function SessionCommandStatusS
   return (
     <>
       {failure && (
-        <div role="alert" className="px-4 py-1 text-xs text-destructive">
-          {failure}
+        <div className="flex items-center gap-2 px-4 py-1 text-xs">
+          <span role="alert" className="min-w-0 flex-1 break-words text-destructive">
+            {failure.message}
+          </span>
+          <button
+            type="button"
+            data-pressable
+            className="shrink-0 rounded-[4px] px-1.5 py-1 text-muted-foreground hover:bg-chip hover:text-text-strong"
+            onClick={() => void commands.dismissEffect(failure.id).catch(failed)}
+          >
+            Dismiss
+          </button>
         </div>
       )}
       <CommandStatusStripView

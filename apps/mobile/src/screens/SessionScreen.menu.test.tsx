@@ -559,7 +559,14 @@ it('names the task and the agent in the web header, never the model', async () =
 
 it('offers a running sandbox move and shows a conversation failure on the phone', async () => {
   const machineId = asMachineId('helper')
+  const submit = vi.fn(async () => ({
+    outcome: 'applied',
+    result: { dismissed: true },
+    receipt: { feedId: 'f', epoch: 'e', seq: 0 },
+    replayed: false,
+  }))
   const app = await renderWithMobileStore(<SessionScreen />, {
+    api: { sync: { submit: { mutate: submit } } },
     sessions: [session({ machineId, harnessHandoff: true })],
     issues: [vessel()],
     machines: [{ id: machineId, name: 'Invoices', online: true } as never],
@@ -597,6 +604,15 @@ it('offers a running sandbox move and shows a conversation failure on the phone'
     ])
   })
   expect((await screen.findByRole('alert')).textContent).toBe(message)
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'effects.dismiss', input: { id: 'eff_move' } }),
+    ),
+  )
+  await act(async () => app.replica.applySnapshot('effects', []))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
   fireEvent.click(await screen.findByLabelText(/Cloud ·/))
   fireEvent.click(await screen.findByLabelText('Move to a machine'))
   expect(await screen.findByText(/Where should .* run/)).toBeTruthy()
