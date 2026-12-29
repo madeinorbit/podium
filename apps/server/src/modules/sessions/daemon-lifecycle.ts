@@ -734,7 +734,8 @@ export class SessionDaemonLifecycle {
    *   phase observations. Equal to the stored one it changes nothing, and only the reactions that
    *   still read it wait for a change of it ({@link agentStateReactions}).
    * - Every other reaction runs on the new state, once per saved report (POD-9454): a command that
-   *   ends without a turn moves nothing in the old form. A replayed report starts none.
+   *   ends without a turn moves nothing in the old form. A replayed report, or one of the same
+   *   state again, starts none.
    */
   async reportAgentState(
     machineId: MachineId,
@@ -866,13 +867,15 @@ export class SessionDaemonLifecycle {
   /**
    * THE REACTIONS TO A LIVE AGENT STATE THAT WAS SAVED (POD-9454), read from the saved form, so
    * `since` compares equal to what a later read of the row says. Rows here, in the report's
-   * transaction; the returned step is what follows the commit.
+   * transaction; the returned step is what follows the commit. A state equal to the one before
+   * starts nothing: a machine that heard no confirmation sends its last one again.
    */
   private async agentStateSaved(
     session: Session,
     before: SessionAgentStateSaved | undefined,
     value: SessionAgentStateSaved,
   ): Promise<ReportAfterCommit> {
+    if (isDeepStrictEqual(before, value)) return async () => {}
     const { sessionId, ownerUserId, status, agentKind, cwd } = session
     const prev = before && agentStateOfSaved(before)
     const next = agentStateOfSaved(value)
