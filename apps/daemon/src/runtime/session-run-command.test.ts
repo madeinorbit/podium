@@ -494,6 +494,36 @@ describe('the session.run kind, on the daemon', () => {
       expect(f.calls).toEqual([])
     })
 
+    // Live, 2026-12-29: a sandbox woke, began this start and replaced its daemon five seconds later.
+    it.each([
+      ['a wake cut off before its process ran starts it, once', {}, 'succeeded', 1],
+      ['a process that still runs is left alone', { alive: true }, 'failed', 0],
+      ['a first start its binding never saw starts, once', { first: true }, 'succeeded', 1],
+      ['a first prompt its program may have had is not given twice', { first: true, seen: true }, 'failed', 0],
+    ] as const)('%s', async (_name, given, state, starts) => {
+      const facts: { alive?: boolean; first?: boolean; seen?: boolean } = given
+      const f = fake()
+      const order = body(facts.first ? { priorStatus: undefined } : {})
+      const binding = order.setup!.spawn.binding!
+      if (facts.first) {
+        delete order.setup!.spawn.resume
+        order.wish = { origin: 'first-start', firstStart: { binding, initialPrompt: 'do the task' } }
+      }
+      if (facts.seen) f.transitions.add(binding.transitionId)
+      f.alive = facts.alive ?? false
+      f.held.set(SID, { state: 'recovering', cwd: '/p' })
+      const rule = sessionRunCommand(f.deps).onRestart
+      if (typeof rule !== 'object') throw new Error('a check rule')
+      const checking = rule.check(order, context({ repeated: true }))
+      f.held.delete(SID)
+      f.emit({ kind: 'ended', end: { kind: 'recovery-failed', reason: 'session not found' } })
+      expect(await checking).toMatchObject({
+        state,
+        ...(state === 'failed' ? { reason: 'session not found' } : {}),
+      })
+      expect(f.starts).toHaveLength(starts)
+    })
+
     it('reports a held recovery that failed as failed with held: true', async () => {
       const f = fake()
       f.held.set(SID, { state: 'recovering', cwd: '/p' })

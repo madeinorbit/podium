@@ -307,6 +307,25 @@ async function alreadyHeld(
 }
 
 /**
+ * A held session whose terminal this daemon still looks for: what its recovery found, or `lost`
+ * when there is provably none, neither a terminal nor a process.
+ */
+async function recovered(
+  deps: SessionRunCommandDeps,
+  sessionId: SessionId,
+): Promise<CommandRunOutcome | 'lost'> {
+  const outcome = await nextOutcome(deps, sessionId, true)
+  if (
+    outcome?.kind === 'ended' &&
+    outcome.end.kind === 'recovery-failed' &&
+    outcome.end.reason === 'session not found' &&
+    !(await deps.alive(sessionId).catch(() => true))
+  )
+    return 'lost'
+  return outcomeOf(outcome ?? { kind: 'released' }, { already: true })
+}
+
+/**
  * A RESTART'S STOP (POD-7759): refuse while a turn runs, else stop the old process the way a park
  * does. `undefined`: the old process is gone (or none ran) and the run goes on.
  */
@@ -354,15 +373,8 @@ export async function runSessionRun(
     ) {
       // A wake can meet the daemon still looking for a terminal lost in
       // sleep. Continue only on a full, fresh launch and proven process loss.
-      const outcome = await nextOutcome(deps, sessionId, true)
-      if (
-        outcome?.kind !== 'ended' ||
-        outcome.end.kind !== 'recovery-failed' ||
-        outcome.end.reason !== 'session not found' ||
-        (await deps.alive(sessionId).catch(() => true))
-      ) {
-        return outcomeOf(outcome ?? { kind: 'released' }, { already: true })
-      }
+      const found = await recovered(deps, sessionId)
+      if (found !== 'lost') return found
     } else if (held) return await alreadyHeld(deps, sessionId, held)
   }
   const { agentKind, resume } = setup.spawn
@@ -536,6 +548,19 @@ export function sessionRunCommand(
         }
         const held = deps.holding(sessionId)
         // The daemon's own recovery picks a held session up: its outcome is the run's.
+        if (held?.state === 'recovering' && body.setup && !body.setup.attachOnly) {
+          // CUT OFF BEFORE ITS PROCESS RAN: a sandbox updates its daemon right after a wake, in
+          // the middle of this start. With nothing left to protect it runs from the top, unless
+          // that could give a first prompt twice: a resume has none, and a start the binding has
+          // not seen never reached its program.
+          const found = await recovered(deps, sessionId)
+          if (found !== 'lost') return found
+          const unseen =
+            transitionId !== undefined &&
+            !(await deps.sawTransition(sessionId, transitionId).catch(() => true))
+          if (body.setup.spawn.resume || unseen) return await runSessionRun(deps, body, context)
+          return failedAt('bound', 'session not found', { already: true, held: true })
+        }
         if (held) return await alreadyHeld(deps, sessionId, held)
         return await runSessionRun(deps, body, context)
       },
