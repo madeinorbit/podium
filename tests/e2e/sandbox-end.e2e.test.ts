@@ -993,6 +993,7 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
 it.each([
   'claude-code',
   'codex',
+  'pi',
 ] as const)('continues the stored %s chat after deleting and restoring its file', async (agentKind) => {
   const w = await world()
   w.chats.kept = true
@@ -1006,11 +1007,11 @@ it.each([
   const file = join(dir, `${native}.jsonl`)
   const writeReply = (text: string) => {
     const record =
-      agentKind === 'claude-code'
+      agentKind !== 'codex'
         ? {
-            type: 'assistant',
-            sessionId: native,
-            uuid: crypto.randomUUID(),
+            ...(agentKind === 'pi'
+              ? { type: 'message', id: crypto.randomUUID() }
+              : { type: 'assistant', sessionId: native, uuid: crypto.randomUUID() }),
             timestamp: AT,
             message: { role: 'assistant', content: [{ type: 'text', text }] },
           }
@@ -1032,7 +1033,9 @@ it.each([
     const segmentId =
       agentKind === 'claude-code'
         ? `claude:${native}:file-${generation}`
-        : `codex-rollout:1:${generation}`
+        : agentKind === 'pi'
+          ? `driver:${sessionId}`
+          : `codex-rollout:1:${generation}`
     const results = await w.registry.live.sessions.runtimeEventGate.recordBatch(
       sessionId,
       items.map((item, index) => ({

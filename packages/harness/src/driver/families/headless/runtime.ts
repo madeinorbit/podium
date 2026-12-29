@@ -558,7 +558,7 @@ export function createHeadlessRuntime(
         causal: () => ({
           at: new Date(host.now()).toISOString(),
           provenance: 'live',
-          cursor: driverLocalCursor(session.label, session.seq + 1),
+          cursor: cursorAt(session, session.seq + 1),
           observerGeneration: session.observerGeneration,
           turnEpoch: session.turnEpoch,
         }),
@@ -568,6 +568,13 @@ export function createHeadlessRuntime(
       contextRelays.set(session, relay)
     }
     return relay
+  }
+
+  function cursorAt(session: HeadlessDriverSession, seq: number) {
+    return {
+      ...driverLocalCursor(session.label, seq),
+      ...(session.resume ? { providerSessionId: session.resume.value } : {}),
+    }
   }
 
   function emit(
@@ -582,7 +589,7 @@ export function createHeadlessRuntime(
     session.seq += 1
     const event = {
       ...stampRuntimeEvent(body, at ?? new Date(host.now()).toISOString(), provenance, {
-        cursor: driverLocalCursor(session.label, session.seq),
+        cursor: cursorAt(session, session.seq),
         observerGeneration: session.observerGeneration,
         turnEpoch,
       }),
@@ -1436,7 +1443,7 @@ export function createHeadlessRuntime(
         return {
           binding: bindingFor(session),
           state: session.state,
-          cursor: driverLocalCursor(session.label, session.seq),
+          cursor: cursorAt(session, session.seq),
           observerGeneration: session.observerGeneration,
           turnEpoch: session.turnEpoch,
           context,
@@ -1761,7 +1768,7 @@ export function createHeadlessRuntime(
       label: spec.durableLabel ?? host.durableLabel(sessionId),
       resume,
       bindingVersion: 1,
-      observerGeneration: 1,
+      observerGeneration: spec.observerGeneration ?? 1,
       turnEpoch: 0,
       seq: 0,
       log: [],
@@ -1819,7 +1826,10 @@ export function createHeadlessRuntime(
     if (existing && !existing.disposed && !existing.ended) {
       existing.resume = ref
       existing.bindingVersion += 1
-      existing.observerGeneration += 1
+      existing.observerGeneration = Math.max(
+        spec.observerGeneration ?? 1,
+        existing.observerGeneration + 1,
+      )
       publishSnapshot(existing)
       try {
         host.bindHeadlessSession(sessionId, existing.agentKind, existing.cwd, ref.value)

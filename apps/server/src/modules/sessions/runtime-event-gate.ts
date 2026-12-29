@@ -961,7 +961,12 @@ export class RuntimeEventGate {
     if (current.relocation) {
       if (event.observerGeneration <= current.observerGeneration)
         return { kind: 'rejected', reason: 'stale-observer-generation' }
-      return matchesRelocatedConversation(sessionId, current.relocation, event)
+      return matchesRelocatedConversation(
+        sessionId,
+        current.cursor.segmentId,
+        current.relocation,
+        event,
+      )
         ? { kind: 'accept' }
         : { kind: 'rejected', reason: 'unproven-segment-rotation' }
     }

@@ -57,6 +57,7 @@ import { measureTask } from '@podium/runtime/task-attribution'
 import type { SessionBindingTransitionOutcome } from '../binding-store'
 import { noDurableBackendRefusal } from '../durable-backend'
 import { managementLoginCommandFor } from '../harness-management.js'
+import { lastWords } from '../held-sessions/start-failure'
 import { countFrame } from '../loop-attribution'
 import type { Tier } from '../output-scheduler'
 import { decideReopenScreen } from '../reopen-policy'
@@ -92,7 +93,6 @@ import {
   sessionHarnessContextFor,
 } from '../session-harness-context.js'
 import type { ReattachControl, SpawnControl } from '../session-observers'
-import { lastWords } from '../held-sessions/start-failure'
 import {
   launchFoldersFor,
   launchPosturePart,
@@ -1449,6 +1449,9 @@ export function sessionSpecForSpawn(
   const plain = plainSpecForSpawn(msg, selection)
   return {
     ...plain,
+    ...(msg.observationGeneration !== undefined
+      ? { observerGeneration: msg.observationGeneration }
+      : {}),
     harnessContext,
     posture: spawnPosture(msg),
     grants: podiumGrantsFor({ stateRoot }, msg.sessionId, plain, harnessContext),

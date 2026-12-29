@@ -301,8 +301,12 @@ describe('invocation observation ownership', () => {
       const handle = await runtime.resumeWithId(
         sessionId,
         { kind: 'fixture-session', value: 'primary' },
-        spec,
+        { ...spec, observerGeneration: 7 },
       )
+      expect(await handle.snapshot()).toMatchObject({
+        observerGeneration: 7,
+        cursor: { providerSessionId: 'primary' },
+      })
       await handle.send(makeTurn(sessionId), { delivery: 'when-ready', origin: 'human' })
       const first = runners.turns[0]!
       first.hooks!.onNativePayload!({ id: 'first', percent: 10, nativeSessionId: 'primary' })

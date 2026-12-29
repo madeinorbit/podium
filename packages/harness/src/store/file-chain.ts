@@ -26,6 +26,7 @@ export function fileIdFor(sessionIdentity: string, archivedSequence?: number): s
  */
 export function matchesRelocatedConversation(
   sessionId: SessionId,
+  previousSegment: string,
   resume: ResumeRef,
   event: RuntimeEvent,
 ): boolean {
@@ -38,13 +39,28 @@ export function matchesRelocatedConversation(
       event.resume.value !== resume.value)
   )
     return false
-  if (segmentId.startsWith('driver:') && segmentId !== `driver:${sessionId}`) return false
-  if (segmentId.startsWith('claude:'))
-    return resume.kind === 'claude-session' && segmentId.startsWith(`claude:${resume.value}:`)
+  // A headless driver's durable label stays the same on both machines.
+  if (
+    segmentId.startsWith('driver:') &&
+    segmentId !== `driver:${sessionId}` &&
+    segmentId !== previousSegment
+  )
+    return false
+  const claude = segmentId.startsWith('claude:')
+  if (
+    claude &&
+    (resume.kind !== 'claude-session' || !segmentId.startsWith(`claude:${resume.value}:`))
+  )
+    return false
   if (segmentId.startsWith('codex-rollout:') && resume.kind !== 'codex-thread') return false
   if (event.t === 'item' && event.item.kind === 'complete' && event.item.item.cursor) {
     const item = decodeCursor(event.item.item.cursor)
     if (item) return item.fileId === fileIdFor(resume.value)
   }
-  return event.t === 'binding' || providerSessionId === resume.value || segmentId === resume.value
+  return (
+    claude ||
+    event.t === 'binding' ||
+    providerSessionId === resume.value ||
+    segmentId === resume.value
+  )
 }
