@@ -3,10 +3,11 @@ import { sandboxPreviewUnknown } from '@podium/client-core/cloud-place'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { liveFixture } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
+import { sandboxes } from '@podium/client-graph/sandbox-view'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CloudContext } from './cloud-place'
-import { SandboxChip } from './SandboxChip'
+import { SandboxChip, TaskSandboxes } from './SandboxChip'
 
 const query = vi.fn()
 const submit = vi.fn(async () => ({
@@ -96,6 +97,58 @@ async function askToDelete() {
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete sandbox' }))
   return within(await screen.findByRole('dialog'))
 }
+
+it('keeps saved work on the task without offering a deleted sandbox, then dates the restore', () => {
+  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+  const live = liveFixture(pool)
+  pool.apply({
+    type: 'update',
+    rows: [{ kind: 'issue', id: 'task', value: { id: 'task', machineId: 'box' } as never }],
+  })
+  const update = (power: string, savedWork?: string) =>
+    act(() => {
+      live.online('box', power === 'awake')
+      pool.apply({
+        type: 'update',
+        rows: [
+          {
+            kind: 'machine',
+            id: 'box',
+            value: {
+              id: 'box',
+              owned: true,
+              use: 'granted',
+              cloud: {
+                purpose: 'sandbox',
+                powerObserved: power,
+                powerDesired: power,
+                savedAt: savedWork ? '2026-12-20T08:30:00Z' : undefined,
+                savedWork,
+              },
+            } as never,
+          },
+        ],
+      })
+    })
+  update('deleted', 'held')
+  render(
+    <CloudContext.Provider value={{ pool, last: {}, remember: vi.fn() }}>
+      <TaskSandboxes issueId="task" />
+    </CloudContext.Provider>,
+  )
+  expect(screen.getByText('Cloud · Deleted')).toBeTruthy()
+  expect(screen.getByText('Your work is saved. Writing makes a new sandbox.')).toBeTruthy()
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(sandboxes(pool).machines).toHaveLength(0)
+  expect(sandboxes(pool).at('box')).toBeUndefined()
+  update('deleted', 'previous')
+  expect(screen.getByText(/Only the save from 2026-12-20 08:30 UTC/)).toBeTruthy()
+  update('awake', 'restored')
+  expect(screen.getByRole('button', { name: /Cloud · Running/ })).toBeTruthy()
+  expect(screen.getByText('Restored from the save on 2026-12-20 08:30 UTC.')).toBeTruthy()
+  update('deleted')
+  expect(screen.queryByText(/Cloud · Deleted/)).toBeNull()
+})
 
 it('keeps the normal delete and local roster when no preview is available', async () => {
   query.mockRejectedValueOnce(new Error('offline'))

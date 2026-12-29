@@ -140,6 +140,9 @@ export const CloudMachineWire = z.object({
   sleepAfterMinutes: z.number().int().nonnegative(),
   /** When its work was last saved in Podium (ISO); absent: never yet. */
   savedAt: z.string().optional(),
+  /** After deletion, whether the last save covers the final work. On its replacement,
+   *  `restored` identifies the save put back when the new sandbox was made. */
+  savedWork: z.enum(['held', 'previous', 'restored']).optional(),
   /** What the last save could not hold, as a person reads it: files left out, a branch too large. */
   saveProblem: z.string().optional(),
   /** When it is deleted by itself unless somebody uses it before (ISO). Its work is saved first.

@@ -35,6 +35,8 @@ const taskId = 'demo-issue-header'
 const sessionId = asSessionId('demo-perf')
 const boxId = asMachineId('cloud-invoices')
 const asleep = scene === 'sleeping' || scene === 'composer'
+const deleted = scene === 'deleted'
+const restored = scene === 'restored'
 const failed = scene === 'failed'
 const queued = scene === 'queued'
 const awakeBoxes = [asMachineId('cloud-auth'), asMachineId('cloud-layout')]
@@ -81,6 +83,12 @@ function seed() {
     madeForIssueId: taskId,
     powerDesired: asleep ? 'asleep' : 'awake',
     powerObserved: asleep ? 'asleep' : failed ? 'failed' : login ? 'awake' : 'provisioning',
+    ...((deleted || restored) && {
+      powerDesired: deleted ? 'deleted' : 'awake',
+      powerObserved: deleted ? 'deleted' : 'awake',
+      savedWork: deleted ? 'held' : 'restored',
+      savedAt: '2026-12-20T08:30:00Z',
+    }),
     ...(queued ? { capacityWait: { kind: 'create', reason: 'limit', awake: 2, limit: 2 } } : {}),
     failureCode: failed ? 'limit' : null,
     failureReason: null,
@@ -108,11 +116,11 @@ function seed() {
     machineId: boxId,
     agentState: asleep ? { phase: 'idle', since: createdAt, idle: { kind: 'done' } } : undefined,
     offer: undefined,
-    status: asleep ? 'hibernated' : failed ? 'exited' : 'starting',
-    desired: asleep ? 'hibernated' : 'running',
+    status: asleep || deleted ? 'hibernated' : restored ? 'live' : failed ? 'exited' : 'starting',
+    desired: asleep || deleted ? 'hibernated' : 'running',
     spawnFailure: failed ? 'No sandbox is free right now.' : undefined,
     startWait: login ? 'sign-in' : undefined,
-    resumable: asleep,
+    resumable: asleep || deleted,
     transcriptAvailable: true,
     createdAt,
     lastActiveAt: createdAt,
@@ -181,6 +189,7 @@ function Workspace() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!pool) return
+    if (restored) liveFixture(pool).online(boxId, true)
     if (queued) for (const id of awakeBoxes) liveFixture(pool).online(id, true)
     if (login) {
       liveFixture(pool).online(boxId, true)

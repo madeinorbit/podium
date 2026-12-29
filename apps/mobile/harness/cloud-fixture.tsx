@@ -17,7 +17,7 @@ export function sandboxFixture(scene: string) {
   const observed =
     scene === 'queued' || scene === 'host-full'
       ? 'provisioning'
-      : ['asleep', 'waking', 'failed', 'provisioning'].includes(scene)
+      : ['asleep', 'waking', 'failed', 'provisioning', 'deleted'].includes(scene)
         ? scene
         : 'awake'
   const online = observed === 'awake' && scene !== 'connecting'
@@ -29,9 +29,12 @@ export function sandboxFixture(scene: string) {
     machineId: 'box',
     createdAt,
     agentKind: 'codex',
-    status: ['running', 'asleep', 'waking', 'save-failed', 'unreachable'].includes(scene)
-      ? 'live'
-      : 'starting',
+    status:
+      scene === 'deleted'
+        ? 'hibernated'
+        : ['running', 'asleep', 'waking', 'save-failed', 'unreachable', 'restored'].includes(scene)
+          ? 'live'
+          : 'starting',
     startWait: ['cloning', 'signing-in', 'sign-in'].includes(scene) ? scene : undefined,
     agentState: scene === 'running' ? { phase: 'working', since: createdAt } : undefined,
   }
@@ -52,8 +55,12 @@ export function sandboxFixture(scene: string) {
             machineId: 'box',
             purpose: 'sandbox',
             size: 'medium',
-            powerDesired: scene === 'asleep' ? 'asleep' : 'awake',
+            powerDesired: scene === 'asleep' || scene === 'deleted' ? scene : 'awake',
             powerObserved: observed,
+            ...((scene === 'deleted' || scene === 'restored') && {
+              savedWork: scene === 'deleted' ? 'held' : 'restored',
+              savedAt: '2026-12-20T08:30:00Z',
+            }),
             capacityWait:
               scene === 'queued'
                 ? { kind: 'create', reason: 'limit', awake: 2, limit: 2 }

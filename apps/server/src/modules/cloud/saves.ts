@@ -237,10 +237,16 @@ export async function recordSaves(
     store,
     before.filter((row) => row.kind === 'work' && row.present && !seen.has(row.id)),
   )
+  // An oversized branch can keep its previous pack. Match the return comment's
+  // oldest work date, and don't date a failed first attempt as a saved copy.
+  const workSaved = !unsavedWork(next)
+  const held = next.filter((row) => row.kind === 'work' && (!row.problem || row.sizeBytes !== null))
   await store.cloudMachines.setEnd(machineId, {
-    // Not with something in it that no save holds: a delete then looks again, and says so.
-    workSaved: !unsavedWork(next),
-    savedAt: new Date(now).toISOString(),
+    workSaved,
+    savedAt:
+      workSaved || held.length
+        ? new Date(Math.min(now, ...held.map((row) => row.savedAt))).toISOString()
+        : null,
     saveProblem: saveProblemOf(next),
   })
   return true

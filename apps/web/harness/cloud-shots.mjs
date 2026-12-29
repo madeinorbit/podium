@@ -184,8 +184,9 @@ try {
 
 async function workspaceShots(url) {
   const failed = []
-  for (const width of [1366, 390])
-    for (const theme of ['light', 'dark']) {
+  const saved = process.argv.includes('--saved')
+  for (const width of saved ? [1366] : [1366, 390])
+    for (const theme of saved ? ['light'] : ['light', 'dark']) {
       const page = await browser.newPage({
         viewport: { width, height: width === 390 ? 844 : 864 },
         serviceWorkers: 'block',
@@ -208,16 +209,27 @@ async function workspaceShots(url) {
         })
         console.log('Captured', width, theme, file)
       }
-      for (const scene of process.argv.includes('--queue')
-        ? ['queued']
-        : ['starting', 'failed', 'sleeping', 'composer', 'list', 'dialog', 'sign-in']) {
+      const scenes = saved
+        ? ['deleted', 'restored']
+        : process.argv.includes('--queue')
+          ? ['queued']
+          : ['starting', 'failed', 'sleeping', 'composer', 'list', 'dialog', 'sign-in']
+      for (const scene of scenes) {
         try {
           await page.goto(url + '?demo=1&scene=' + scene + '&theme=' + theme)
           await page
             .locator('[data-scene]')
             .first()
             .waitFor({ timeout: scene === 'starting' ? 45000 : 10000 })
-          if (scene === 'queued') {
+          if (saved) {
+            const task = page.getByTestId('issue-page')
+            const text =
+              scene === 'deleted'
+                ? 'Your work is saved. Writing makes a new sandbox.'
+                : 'Restored from the save on 2026-12-20 08:30 UTC.'
+            await expect(task.getByText(text).first()).toBeVisible()
+            await capture(scene)
+          } else if (scene === 'queued') {
             const task = page.getByTestId('issue-page')
             await expect(
               task.getByText('Waiting for a free sandbox (2 of 2 awake)').first(),

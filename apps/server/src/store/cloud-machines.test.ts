@@ -17,6 +17,7 @@ import {
   openPeopleStoreSlices,
   type PeopleStoreSlice,
 } from '../test-support/people-store-slice'
+import { cloudMachineWireOf } from './cloud-machine-row'
 
 const ALICE = asUserId('mem_1AAAAAAAAAAAAAAAAAAAAAAAAAA')
 const BOB = asUserId('mem_1BBBBBBBBBBBBBBBBBBBBBBBBBB')
@@ -93,6 +94,34 @@ async function share(store: PeopleStoreSlice, machineId: MachineId, grantee: Use
 }
 
 describe('a cloud machine row', () => {
+  it('distinguishes a saved deletion, an older save, and a completed restore from a wake', async () => {
+    const store = await slice()
+    const id = await createCloudMachine(store, 'sandbox')
+    const row = (await store.cloudMachines.get(id))!
+    const deleted = {
+      ...row,
+      purpose: 'sandbox',
+      powerDesired: 'deleted',
+      powerObserved: 'deleted',
+      workSaved: true,
+      savedAt: AT,
+    } as const
+    expect(cloudMachineWireOf(deleted).savedWork).toBe('held')
+    expect(cloudMachineWireOf({ ...deleted, deleteUnsaved: true }).savedWork).toBe('previous')
+    expect(cloudMachineWireOf({ ...deleted, workSaved: false }).savedWork).toBe('previous')
+    expect(cloudMachineWireOf({ ...deleted, savedAt: null }).savedWork).toBeUndefined()
+    const awake = {
+      ...deleted,
+      powerDesired: 'awake',
+      powerObserved: 'awake',
+      operationKind: 'create',
+      workSaved: false,
+    } as const
+    expect(cloudMachineWireOf({ ...awake, returnJson: '{}' }).savedWork).toBeUndefined()
+    expect(cloudMachineWireOf(awake).savedWork).toBe('restored')
+    expect(cloudMachineWireOf({ ...awake, operationKind: 'wake' }).savedWork).toBeUndefined()
+  })
+
   it('starts awake-wanted, provisioning, at generation 1, with no runtime and no operation', async () => {
     const store = await slice()
     const id = await createCloudMachine(store, 'cloud-1')

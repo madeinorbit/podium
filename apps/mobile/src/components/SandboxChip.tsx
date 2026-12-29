@@ -27,9 +27,10 @@ import { ChevronDown, Cloud, Moon, Play, RefreshCw, X } from './icons'
 import { PressableScale } from './PressableScale'
 
 export function sandboxComposerPlaceholder(
-  state: SessionModel['cloudSleepState'],
+  state: SessionModel['cloudSleepState'] | 'deleted',
   fallback: string,
 ) {
+  if (state === 'deleted') return 'Message to start a new sandbox'
   if (state === 'waking') return 'Message while it wakes…'
   return state ? 'Message to wake it' : fallback
 }
@@ -148,6 +149,16 @@ export const SandboxChip = observer(function SandboxChip({
   const cloud = box.machine.cloud
   if (!cloud) return null
   const label = ['Cloud', box.state, box.sharingLabel].filter(Boolean).join(' · ')
+  if (box.state === 'Deleted')
+    return (
+      <View style={styles.saved} accessibilityLiveRegion="polite">
+        <View style={styles.progress}>
+          <Icon as={Cloud} color={color.textDim} size={16} />
+          <Text style={styles.label}>{label}</Text>
+        </View>
+        <Text style={styles.detail}>{box.workNotice}</Text>
+      </View>
+    )
   const line = choice.progress
   const title =
     sheet === 'choose'
@@ -183,6 +194,7 @@ export const SandboxChip = observer(function SandboxChip({
           )}
         </View>
       </PressableScale>
+      {box.workNotice && <Text style={styles.detail}>{box.workNotice}</Text>}
       {box.saveFailure && (
         <Text accessibilityRole="alert" style={[styles.detail, styles.warning]}>
           {box.saveFailure}
@@ -442,6 +454,7 @@ function MoveChoices({
 }
 
 const styles = StyleSheet.create({
+  saved: { paddingBottom: space.xs },
   wrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',

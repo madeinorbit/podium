@@ -42,8 +42,19 @@ export interface CloudMachineRow {
   readonly createdAt: string
 }
 
+function savedWorkOf(row: CloudMachineRow): CloudMachineWire['savedWork'] {
+  if (row.purpose !== 'sandbox' || !row.savedAt) return
+  if (row.powerObserved === 'deleted')
+    return row.workSaved && !row.deleteUnsaved && !row.saveProblem ? 'held' : 'previous'
+  // A create with an existing save replaces a deleted disk. Only the end of
+  // the restore clears returnJson. A later sleep or wake changes the operation.
+  if (row.operationKind === 'create' && row.powerObserved === 'awake' && !row.returnJson)
+    return 'restored'
+}
+
 /** The record's wire shape of a row. */
 export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
+  const savedWork = savedWorkOf(row)
   return {
     machineId: row.machineId,
     madeForIssueId: row.madeForIssueId,
@@ -60,6 +71,7 @@ export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
     failureReason: row.failureReason,
     sleepAfterMinutes: row.sleepAfterMinutes,
     ...(row.savedAt ? { savedAt: row.savedAt } : {}),
+    ...(savedWork ? { savedWork } : {}),
     ...(row.saveProblem ? { saveProblem: row.saveProblem } : {}),
     ...(row.deleteAt ? { deleteAt: row.deleteAt } : {}),
     ...(row.returnJson ? { returning: true as const } : {}),

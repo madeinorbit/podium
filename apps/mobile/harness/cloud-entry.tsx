@@ -55,7 +55,7 @@ function Start({ scene }: { scene: string }) {
 
 function Conversation({ scene }: { scene: string }) {
   const [pool] = useState(() => sandboxFixture(scene))
-  const box = sandboxes(pool).at('box')
+  const box = sandboxes(pool).task(requireHere(pool.model('issue', 'parent'))).primary
   const session = requireHere(pool.model('session', 'agent'))
   if (!box) throw new Error('Missing fixture sandbox')
   return (
@@ -109,7 +109,10 @@ function Conversation({ scene }: { scene: string }) {
         )}
       </View>
       <Composer
-        placeholder={sandboxComposerPlaceholder(session.cloudSleepState, 'Message the agent…')}
+        placeholder={sandboxComposerPlaceholder(
+          box.state === 'Deleted' ? 'deleted' : session.cloudSleepState,
+          'Message the agent…',
+        )}
         onSend={async () => {}}
       />
     </View>
