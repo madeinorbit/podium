@@ -54,11 +54,13 @@ describe('a machine command’s record', () => {
     for (const id of ['clone', 'free']) await store.effects.claimCommand(scope, id, T0)
     const stage = async (id: string, percent?: number) =>
       await store.effects.stageCommand(scope, id, M1, 'fetching', T0 + 1, percent)
-    expect(JSON.parse((await stage('clone', 10))?.resultJson ?? 'null')).toEqual({ percent: 10 })
+    expect((await stage('clone', 10))?.result).toEqual({ percent: 10 })
     expect(await stage('clone', 10)).toBeUndefined()
-    expect(JSON.parse((await stage('clone', 45))?.resultJson ?? 'null')).toEqual({ percent: 45 })
-    expect((await stage('clone'))?.resultJson).toBeNull()
-    expect(await stage('free', 10)).toMatchObject({ stage: 'fetching', resultJson: null })
+    expect((await stage('clone', 45))?.result).toEqual({ percent: 45 })
+    expect((await stage('clone'))?.result ?? null).toBeNull()
+    const other = await stage('free', 10)
+    expect(other?.stage).toBe('fetching')
+    expect(other?.result ?? null).toBeNull()
   })
 
   it('inserts a trouble record already ended in one statement, without a pending move', async () => {

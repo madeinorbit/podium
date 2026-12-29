@@ -89,8 +89,12 @@ export async function loginHoldOf(
 export async function wantHeld(
   store: SessionStore,
   hold: Exclude<LoginHold, { readonly refused: string }>,
+  machineId: MachineId,
 ): Promise<void> {
   if (hold.copy) await wantSandboxLogin(store, hold.copy)
+  // The run that would wake a sleeping sandbox is only made once the login is there, and the
+  // login is only brought to one that is awake.
+  await wakeOnUse(store, machineId)
   if (hold.back) {
     const { wantReturn } = await import('../cloud/return')
     await wantReturn(store, hold.back)
@@ -134,10 +138,7 @@ export async function holdRunForLogin(
     { startWaitsOn: hold.waitsOn, startRunJson: JSON.stringify(plan) },
     { startWaitsOn: null, machineId: row.machineId },
   )
-  if (written.kind === 'updated') await wantHeld(store, hold)
-  // The run that would wake a sleeping sandbox is only made once the login is there, and the
-  // login is only brought to one that is awake.
-  await wakeOnUse(store, row.machineId)
+  if (written.kind === 'updated') await wantHeld(store, hold, row.machineId)
   return 'held'
 }
 

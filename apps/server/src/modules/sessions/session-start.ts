@@ -1215,7 +1215,7 @@ export class SessionSpawn {
           )
           return
         }
-        if (hold) await wantHeld(this.ports.store, hold)
+        if (hold) await wantHeld(this.ports.store, hold, machineId)
         if (waitsOn !== undefined) return
         await createMachineCommand(this.ports.store, {
           id: runId,

@@ -1,8 +1,10 @@
-import { join } from 'node:path'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { basename, dirname, join } from 'node:path'
 import type { AgentKind } from '@podium/model'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import { opencodeSessionDbPath } from './adapters/opencode/paths.js'
+import { opencodeDbPathForSession, opencodeSessionDbPath } from './adapters/opencode/paths.js'
 import { testHarnessContext, testLaunchPosture } from './driver/testing/harness-context.js'
 import {
   agentLaunchCommand,
@@ -357,6 +359,25 @@ describe('agentLaunchCommand', () => {
     expect(env).toEqual({
       OPENCODE_DB: opencodeSessionDbPath('/instance/home', 'podium-opencode-a'),
     })
+  })
+
+  it('keeps an OpenCode store out of the installed program’s folder, and still finds one made there', () => {
+    const home = mkdtempSync(join(tmpdir(), 'podium-opencode-store-'))
+    const store = opencodeSessionDbPath(home, 'ses_a')
+    const program = join(home, '.local', 'share', 'podium')
+    expect(store.startsWith(`${program}/`)).toBe(false)
+    const ask = { homeDir: home, podiumSessionId: 'ses_a', resumeValue: 'native' }
+    expect(opencodeDbPathForSession(ask)).toBeUndefined()
+    const made = (path: string) => {
+      mkdirSync(dirname(path), { recursive: true })
+      writeFileSync(path, '')
+      return path
+    }
+    const old = made(join(program, 'opencode', basename(store)))
+    expect(opencodeDbPathForSession(ask)).toBe(old)
+    made(store)
+    expect(opencodeDbPathForSession(ask)).toBe(store)
+    rmSync(home, { recursive: true, force: true })
   })
 
   it('resumes opencode by session id', () => {

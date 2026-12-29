@@ -426,7 +426,8 @@ describe('repo.clone after a daemon restart (check)', () => {
       )
       mkdirSync(join(s.parent, 'project', '.git', 'objects'), { recursive: true })
     }
-    const outcome = await checkOf(kind)(named(s, { originUrl: bare, sandbox: true }), ctx)
+    const body = { ...named(s, { originUrl: bare }), sandbox: true as const }
+    const outcome = await checkOf(kind)(body, ctx)
     expect(outcome).toMatchObject({ state: 'succeeded', result: { existed: false } })
     expect(git(join(s.parent, 'project'), 'rev-parse', 'HEAD')).toBe(head)
     expect(markers(s)).toEqual([])

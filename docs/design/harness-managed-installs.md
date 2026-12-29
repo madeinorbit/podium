@@ -377,7 +377,7 @@ Measured: the agent's command saw the person's four folders; without the
 plugin it saw the home's.
 
 Conversations are in neither folder. A Podium terminal session keeps its own
-store, `~/.local/share/podium/opencode/<hash>.db` (`OPENCODE_DB`), and the
+store, `~/.local/share/podium-opencode/<hash>.db` (`OPENCODE_DB`), and the
 server driver keeps its sessions in the daemon's state folder, so a
 conversation moves between the person's side and the Podium home with no
 copy: the adapter declares its conversation file as kept outside the homes.

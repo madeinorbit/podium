@@ -245,7 +245,7 @@ export async function placePlanned(
   )
   if (placed.kind !== 'updated') return undefined
   if (hold) {
-    await wantHeld(store, hold)
+    await wantHeld(store, hold, machineId)
     // Let setup travel during an existing login wait. It never holds this row:
     // the daemon checks the latest version at hand-over with its own deadline.
     if (row.ownerUserId) await sandboxSetupForRun(store, machineId, row.ownerUserId)
