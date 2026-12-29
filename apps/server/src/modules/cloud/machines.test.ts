@@ -463,6 +463,13 @@ describe('sleep and wake on use', () => {
       operationRef: null,
       failureCode: null,
     })
+    // There is no disk for another sandbox, but this one already has its disk.
+    cloud.provider.capabilities = async () => ({
+      enabled: true,
+      sizes: ['small'],
+      image: { harnesses: [] },
+      providers: [{ id: 'cloudkin', name: 'Example', sizes: ['small'], available: false }],
+    })
     await w.runJob('wake', machineId)
     expect(await row()).toMatchObject({
       runtimeRef: 'rt-1',
