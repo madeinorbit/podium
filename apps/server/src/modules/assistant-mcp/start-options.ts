@@ -822,7 +822,7 @@ export async function resolveStartChoice(
   const runs = agent ?? base.agent
   // The model named decides the agent, so the remembered one is no part of it then.
   const { agent: _agent, ...besideModel } = own
-  const kept = picked ? besideModel : own
+  const kept: Partial<Record<ChoiceField, string>> = picked ? besideModel : own
   const problem = rememberedProblem(kept, machine, runs)
   if (problem) throw cannotKeep(problem)
   if (base.machineId !== null) {

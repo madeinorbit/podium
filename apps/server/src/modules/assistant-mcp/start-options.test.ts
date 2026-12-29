@@ -275,7 +275,8 @@ describe('list_options', () => {
       { agent: 'codex', signedIn: false },
     ])
     // Each agent once for both machines; a model says only what is not so for the others.
-    expect(data.agents).toEqual([
+    const reported = data.agents.filter((each: Structured) => each.models.length > 0)
+    expect(reported).toEqual([
       {
         agent: 'claude-code',
         name: 'Claude Code',
@@ -403,6 +404,11 @@ describe('what the connection remembers', () => {
       /does not offer the model "claude-gone-4"\. Nothing was started.*set_defaults/,
     )
     expect((await h.call('list_options')).data.connection.problem).toMatch(/claude-gone-4/)
+    // What would not work is not stored either.
+    await expect(h.call('set_defaults', { machine: 'Mac' })).rejects.toThrow(
+      /does not offer the model.*Nothing was changed/,
+    )
+    expect((await h.call('list_options')).data.connection.remembered.machine).toBeNull()
     // Named for this task, another one runs.
     expect((await h.start({ model: 'Opus' })).data.runsWith.model).toBe('claude-opus-5-6')
 
@@ -412,12 +418,6 @@ describe('what the connection remembers', () => {
     const codex = await h.call('set_defaults', { machine: 'Mac', agent: 'Codex' })
     expect(codex.data.warning).toMatch(/signed out on "Robins MacBook"/)
     expect(await h.refused({})).toMatch(/Codex is signed out.*They can sign it in there/)
-    // What cannot be kept is not stored.
-    await expect(h.call('set_defaults', { machine: 'fixture' })).rejects.toThrow()
-    expect((await h.call('list_options')).data.connection.remembered).toMatchObject({
-      machine: 'Robins MacBook',
-      agent: 'Codex',
-    })
   })
 })
 

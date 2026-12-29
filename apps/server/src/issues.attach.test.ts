@@ -1119,6 +1119,7 @@ describe('coordinator seat', () => {
         nickname: 'My "bot"',
         repos: null,
         agentProfileId: null,
+        defaults: { machineId: null, agent: null, model: null, effort: null },
         createdAt: '2026-07-06T00:00:00.000Z',
         lastUsedAt: null,
         revokedAt: null,
