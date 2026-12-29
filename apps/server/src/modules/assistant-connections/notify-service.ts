@@ -91,7 +91,7 @@ export class AssistantAlertService {
       if (next === undefined) throw badRequest('Enter the address first.')
       const moved = settings !== null && new URL(next).host !== new URL(settings.url).host
       if (key === undefined && moved && settings.keyed)
-        await store.secrets.setAssistantAlertKey(id, null)
+        await store.secrets.deleteAssistantAlertKey(id)
       const turnedOn = change.on ?? on
       await store.assistantAlerts.set(id, {
         on: turnedOn,
@@ -106,8 +106,12 @@ export class AssistantAlertService {
         },
       })
     }
-    if (key === undefined) await store.transact(write)
-    else await store.secrets.setAssistantAlertKey(id, key, write)
+    if (typeof key === 'string') await store.secrets.setAssistantAlertKey(id, key, write)
+    else
+      await store.transact(async () => {
+        await write()
+        if (key === null) await store.secrets.deleteAssistantAlertKey(id)
+      })
     return await this.view(member, id)
   }
 

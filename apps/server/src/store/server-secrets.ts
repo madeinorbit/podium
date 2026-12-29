@@ -950,23 +950,21 @@ export class ServerSecretsRepository {
     return await this.openRequired(key, stored)
   }
 
+  /** Forget that key: one row, in the caller's transaction. */
+  async deleteAssistantAlertKey(connection: AssistantConnectionId): Promise<void> {
+    await deleteSecret(this.db).run({ key: assistantAlertKeyOf(connection) })
+  }
+
   /**
-   * Replace that key, or delete it with `null`. Sealed outside the writer; `decide` runs first in
-   * the write transaction and refuses by throwing.
+   * Replace that key. Sealed outside the writer, so never inside a transaction; `decide` runs first
+   * in the write transaction and refuses by throwing.
    */
   async setAssistantAlertKey(
     connection: AssistantConnectionId,
-    value: string | null,
-    decide: () => Promise<void> = async () => undefined,
+    value: string,
+    decide: () => Promise<void>,
   ): Promise<void> {
     const key = assistantAlertKeyOf(connection)
-    if (value === null) {
-      await this.createOrJoinTransaction(async () => {
-        await decide()
-        await deleteSecret(this.db).run({ key })
-      })
-      return
-    }
     const vault = this.requireVault()
     await vault.sealAndStore(bindingFor(key), value, (sealed) =>
       this.createOrJoinTransaction(async () => {

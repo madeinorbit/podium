@@ -11,7 +11,7 @@ import { scheduleReplyRecheck } from './recheck-refs'
 /** The address and the key of its alerts go (POD-9406), in the caller's transaction. */
 export async function forgetAlerts(store: SessionStore, id: AssistantConnectionId): Promise<void> {
   await store.assistantAlerts.set(id, { on: false, settings: null })
-  await store.secrets.setAssistantAlertKey(id, null)
+  await store.secrets.deleteAssistantAlertKey(id)
 }
 
 /** In the caller's transaction: end the row, and schedule what its end owes. */
