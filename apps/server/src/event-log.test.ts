@@ -1056,7 +1056,12 @@ describe('IssueService event emission', () => {
 
 describe('SessionRegistry session.phase events', () => {
   const st = (phase: string, idle?: { kind: string }) =>
-    ({ phase, since: 't', nativeSubagentCount: 0, ...(idle ? { idle } : {}) }) as never
+    ({
+      phase,
+      since: '2026-07-01T00:00:00.000Z',
+      nativeSubagentCount: 0,
+      ...(idle ? { idle } : {}),
+    }) as never
 
   it('logs each fact once, and a restated state never', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE_ID)
