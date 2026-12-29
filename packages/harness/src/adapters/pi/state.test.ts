@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import type { AgentStateEvent } from '../../agent-state/types.js'
-import { testAccount } from '../../driver/testing/harness-context.js'
+import { testAccount, testHarnessContext } from '../../driver/testing/harness-context.js'
+import { withHomeScope } from '../../harness-context.js'
 import { piSessionDir } from '../../pi/paths.js'
 import {
   classifyPiIdleTranscript,
@@ -89,20 +90,26 @@ describe('translatePiRecord', () => {
 })
 
 describe('observePiState', () => {
-  it('waits for a known session file to appear, announces it, then tails it', async () => {
+  it('waits for the known id in the selected home and reads its live and boot state', async () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-pi-state-'))
     const cwd = '/work/pi'
     const id = '9e804279-978a-4644-adc4-f815f25a5728'
-    const bucket = piSessionDir(cwd, home)
+    const account = withHomeScope('pi', testAccount('pi', home), join(home, 'managed'))
+    const bucket = piSessionDir(cwd, home, account.env)
     await mkdir(bucket, { recursive: true })
     const file = join(bucket, `2026-09-02T09-48-46-898Z_${id}.jsonl`)
+
+    // A copy in the personal home must not win while the selected home is still empty.
+    const personal = piSessionDir(cwd, home)
+    await mkdir(personal, { recursive: true })
+    await writeFile(join(personal, `older_${id}.jsonl`), JSON.stringify(assistant('stop', 'Old?')))
 
     const sessions: string[] = []
     const events: AgentStateEvent[] = []
     const obs = observePiState({
       cwd,
       resumeValue: id,
-      homeDir: home,
+      account,
       pollMs: 15,
       onSession: (sessionId, path) => sessions.push(`${sessionId}@${path}`),
       onEvents: (batch) => events.push(...batch),
@@ -127,6 +134,9 @@ describe('observePiState', () => {
         'turn_completed',
       ])
       expect(obs.path).toBe(file)
+      expect(await piStateProvider.bootEvents?.({ cwd, resumeValue: id, account })).toMatchObject([
+        { kind: 'turn_completed', verdict: { kind: 'done' } },
+      ])
 
       // An append lands as new events without re-reading the head.
       await writeFile(file, `${JSON.stringify(entry({ role: 'user', content: 'again' }))}\n`, {
@@ -148,7 +158,7 @@ describe('observePiState', () => {
     const obs = observePiState({
       cwd: '/work/now-here',
       resumeValue: id,
-      homeDir: home,
+      account: testAccount('pi', home),
       pollMs: 5,
       onSession: (sessionId) => sessions.push(sessionId),
       onEvents: () => {},
@@ -163,10 +173,15 @@ describe('observePiState', () => {
     }
   })
 
-  it('without an id, binds the newest session file created after spawn', async () => {
+  it('without an id, binds the newest file after spawn in the selected sessions folder', async () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-pi-state-'))
     const cwd = '/work/pi'
-    const bucket = piSessionDir(cwd, home)
+    const account = testHarnessContext({
+      kind: 'pi',
+      home,
+      env: { PI_CODING_AGENT_SESSION_DIR: join(home, 'sessions-only') },
+    })
+    const bucket = piSessionDir(cwd, home, account.env)
     await mkdir(bucket, { recursive: true })
     const stale = join(bucket, '2020-01-01T00-00-00-000Z_old-id.jsonl')
     await writeFile(stale, '{"type":"session","id":"old-id"}\n')
@@ -175,7 +190,7 @@ describe('observePiState', () => {
     const sessions: string[] = []
     const obs = observePiState({
       cwd,
-      homeDir: home,
+      account,
       startedAtMs,
       pollMs: 15,
       onSession: (sessionId) => sessions.push(sessionId),

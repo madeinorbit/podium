@@ -312,7 +312,7 @@ export const piManifest: AgentManifest = {
       cwd: input.cwd,
       ...(input.statTick ? { statTick: input.statTick } : {}),
       ...(input.resumeValue ? { resumeValue: input.resumeValue } : {}),
-      homeDir: input.account.home,
+      account: input.account,
       ...(input.pathHint ? { pathHint: input.pathHint } : {}),
       ...(input.startedAtMs !== undefined ? { startedAtMs: input.startedAtMs } : {}),
       onSession: (sessionId, path) => {
