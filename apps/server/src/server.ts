@@ -1177,7 +1177,7 @@ async function bootServer(
   const daemonRelease = opts.daemonRelease
     ? await openPrebuiltDaemonRelease(opts.daemonRelease, {
         sourceDigest: serverBuildSourceDigest(),
-        publicUrl: claimedPublicUrl(),
+        publicUrl: opts.daemonRelease.origin ?? claimedPublicUrl(),
       })
     : undefined
   // Every channel on this deployment follows its running build. Public release polling
