@@ -23,7 +23,14 @@
 import { canonicalDriverId, driverFamilyForId } from '@podium/harness'
 import { HEADLESS_DRIVER_ID } from '@podium/harness/driver/host'
 import { createLogger } from '@podium/logger'
-import { asSessionId, type HibernationPolicy, type ResumeRef, type SessionId } from '@podium/model'
+import {
+  type AgentState,
+  asSessionId,
+  type HibernationPolicy,
+  type ResumeRef,
+  type SessionId,
+  stillAtWork,
+} from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import {
   HIBERNATION_SESSION_SETTING_KEY,
@@ -68,7 +75,7 @@ export interface HibernationDeps {
   readonly held: Pick<HeldSessions, 'beginParking' | 'finishParking' | 'markTyped' | 'rows'>
   /** The real last input and output of each session (POD-7679). Absent (tests): none. */
   readonly activity?: Pick<SessionActivityKeeper, 'times'>
-  readonly agentState?: Pick<AgentStateOwner, 'current' | 'onChange'>
+  readonly agentState?: Pick<AgentStateOwner, 'readAgent' | 'onChange'>
   readonly checkpointOf: (sessionId: SessionId) => SessionObservationCheckpointV1 | null | undefined
   readonly deliveriesInFlight: () => ReadonlySet<string>
   /** The rows the session's live delivery queue holds; undefined when it has no driver here. */
@@ -149,11 +156,14 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
   let rowsCache: Map<SessionId, HeldSessionRecord> | undefined
   const rowOf = (sessionId: SessionId): HeldSessionRecord | undefined =>
     (rowsCache ?? rowsById()).get(sessionId)
+  // Each rule and readiness share one owner read per session in this pass. A change during
+  // an async check invalidates the entry immediately, before we can commit a park.
+  const passStates = new Map<SessionId, AgentState | undefined>()
   const readiness = new ParkReadiness({
     agentKindOf: (sessionId) => rowOf(sessionId)?.agentKind,
     checkpointOf: deps.checkpointOf,
     protocolDriven: (sessionId) => protocolDriven(rowOf(sessionId)),
-    agentStateOf: (sessionId) => deps.agentState?.current(sessionId),
+    agentStateOf: (id) => passStates.get(id),
     ...(deps.heldDeliveries ? { heldDeliveries: deps.heldDeliveries } : {}),
     deliveriesInFlight: deps.deliveriesInFlight,
     lastActivityAt: (sessionId) =>
@@ -196,7 +206,9 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
       const driverId = row.boundDriverId ?? row.requestedDriverId
       const driverFamily = driverId ? driverFamilyForId(driverId) : undefined
       const wakeAtMs = facts.wakeAt === null ? undefined : Date.parse(facts.wakeAt)
-      const agentState = deps.agentState?.current(sessionId)
+      if (!passStates.has(sessionId))
+        passStates.set(sessionId, deps.agentState?.readAgent(sessionId))
+      const agentState = passStates.get(sessionId)
       out.push({
         sessionId,
         agentKind: row.agentKind,
@@ -225,18 +237,21 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
   /**
    * Whether ending a protocol-driven session now could cut work its idle state does not show.
    * Where the driver cannot tell, a session is spared until it has been quiet as long as one whose
-   * phase is unknown.
+   * state is unknown. A confirmed wait is subject to the same backstop as the owner's count.
    */
-  const mayStillWork = async (sessionId: SessionId): Promise<boolean> => {
+  const mayStillWork = async (sessionId: SessionId, backstop: boolean): Promise<boolean> => {
     if (!protocolDriven(rowOf(sessionId))) return false
     const foundAt = workingAt.get(sessionId)
-    if (foundAt !== undefined && now() - foundAt < WORK_BEYOND_TURN_RECHECK_MS) return true
+    if (!backstop && foundAt !== undefined && now() - foundAt < WORK_BEYOND_TURN_RECHECK_MS)
+      return true
     const works = await deps.workBeyondTurn?.(sessionId).catch(() => undefined)
     if (works === undefined) {
+      const state = passStates.get(sessionId)
+      if (backstop && state && stillAtWork(state)) return false
       const quietSince = activity.lastActivityAt(sessionId, rowOf(sessionId)?.lastActiveAt ?? 0)
       return now() - quietSince < UNKNOWN_PHASE_MIN_QUIET_MS
     }
-    if (works) {
+    if (works && !backstop) {
       if (foundAt === undefined) {
         log.info('not parking a session: it works on after its turn ended', { sessionId })
       }
@@ -244,8 +259,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
       return true
     }
     workingAt.delete(sessionId)
-    // The read took a moment: a message may have come in meanwhile.
-    return !readiness.ready([sessionId]).has(sessionId)
+    return false
   }
 
   /** End the process of a `parking` session and report its end. */
@@ -324,7 +338,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
       rowsCache = rowsById()
       return sessions()
     },
-    readyToPark: (sessionIds) => readiness.ready(sessionIds),
+    readyToPark: (sessionIds, backstop) => readiness.ready(sessionIds, backstop),
     park: async (sessionId, because, detail) => {
       if (!(await canComeBack(sessionId))) return false
       if (await deps.inputHeld?.(sessionId).catch(() => false)) {
@@ -333,7 +347,16 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
         })
         return false
       }
-      if (await mayStillWork(sessionId)) return false
+      const backstop = because === 'backstop'
+      if (await mayStillWork(sessionId, backstop)) return false
+      // These checks took a moment. A change voids the selection, including its quiet window.
+      // A protocol driver's delivery queue may also have filled during the ring read.
+      if (!passStates.has(sessionId)) return false
+      if (
+        protocolDriven(rowOf(sessionId)) &&
+        !readiness.ready([sessionId], backstop).has(sessionId)
+      )
+        return false
       return await act(sessionId, endOf('parked', because, detail))
     },
     retire: async (sessionId, because, detail) =>
@@ -381,6 +404,7 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
       .finally(() => {
         running = undefined
         rowsCache = undefined
+        passStates.clear()
       })
     return await running
   }
@@ -414,9 +438,10 @@ export function createHibernation(deps: HibernationDeps): Hibernation {
       return { outcome: 'done' }
     },
   })
-  const unsubscribeState = deps.agentState?.onChange((sessionId) =>
-    activity.stateChanged(sessionId),
-  )
+  const unsubscribeState = deps.agentState?.onChange((sessionId) => {
+    passStates.delete(sessionId)
+    activity.stateChanged(sessionId)
+  })
   // A policy stored before this start: the timer runs from now.
   arm()
 

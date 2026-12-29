@@ -8,7 +8,8 @@ import { randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
+import { addSink, type LogRecord } from '@podium/logger'
+import { type AgentState, asSessionId, type SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import type { DaemonMessage } from '@podium/protocol/daemon'
 import { acquireStateRootLock, type InstanceGuardHandle } from '@podium/runtime/instance-guard'
@@ -59,12 +60,18 @@ const POLICY = {
 
 const FACTS = { issue: 'none', heldByDevice: false, wakeAt: null, childrenRunning: false } as const
 
-const IDLE: AgentRuntimeState = {
-  phase: 'idle',
+const IDLE: AgentState = {
+  state: 'idle',
   since: new Date(T0 - 60 * 60_000).toISOString(),
+  outcome: 'done',
+}
+
+const OBSERVED_IDLE = {
+  phase: 'idle',
+  since: IDLE.since,
   nativeSubagentCount: 0,
   idle: { kind: 'done' },
-} as AgentRuntimeState
+} as const
 
 /** An idle turn behind a terminal fence that is not closing: what readiness asks of a checkpoint. */
 function fenced(sessionId: SessionId): SessionObservationCheckpointV1 {
@@ -82,7 +89,7 @@ function fenced(sessionId: SessionId): SessionObservationCheckpointV1 {
     turnEpoch: 1,
     providerTurnId: null,
     providerPromptId: null,
-    turnState: IDLE,
+    turnState: OBSERVED_IDLE,
     terminalFence: { turnEpoch: 1, providerCursor: cursor, verdict: 'done', transitionId: 't-1' },
     providerAt: null,
     acceptedAt: new Date(T0).toISOString(),
@@ -101,8 +108,11 @@ function daemon(dir: string) {
   const endConfirms = { value: true }
   let samples = 0
   const sample = { usedPct: 10, reclaimable: 0 }
-  const states = new Map<string, AgentRuntimeState>()
+  const states = new Map<string, AgentState>()
+  const readAgent = vi.fn((id: SessionId) => states.get(id))
+  let changed: ((id: SessionId) => void) | undefined
   const unsent = new Set<string>()
+  const inputHeld = vi.fn(async (id: SessionId) => unsent.has(id))
   const conversations = { gone: new Set<string>(), looks: 0, fail: false }
   let reclaimed = 0
   const held: HeldSessions = new HeldSessions({
@@ -134,7 +144,15 @@ function daemon(dir: string) {
     settings,
     machineId: () => MACHINE,
     held,
-    agentState: { current: (id) => states.get(id), onChange: () => () => {} },
+    agentState: {
+      readAgent,
+      onChange(listener) {
+        changed = (id) => listener(id, OBSERVED_IDLE, false)
+        return () => {
+          changed = undefined
+        }
+      },
+    },
     // A protocol-driven session has no observer, so no checkpoint.
     checkpointOf: (id) =>
       states.has(id) && !store.read(id)?.requestedDriverId ? fenced(id) : undefined,
@@ -151,7 +169,7 @@ function daemon(dir: string) {
       ended.push(id)
       return endConfirms.value
     },
-    inputHeld: async (id) => unsent.has(id),
+    inputHeld,
     resumable: async ({ sessionId }) => {
       conversations.looks += 1
       if (conversations.fail) throw new Error('EMFILE')
@@ -190,6 +208,12 @@ function daemon(dir: string) {
     endConfirms,
     sample,
     states,
+    readAgent,
+    inputHeld,
+    changeState(id: SessionId, state: AgentState) {
+      states.set(id, state)
+      changed?.(id)
+    },
     /** Sessions whose input box holds sends never submitted (POD-9033). */
     unsent,
     /** Sessions whose transcript is gone (POD-9290), and how often one was looked for. */
@@ -319,6 +343,112 @@ describe("the daemon's hibernation", () => {
     expect(d.endReports()).toHaveLength(1)
   })
 
+  it.each([
+    'commands',
+    'agents',
+    'timers',
+  ] as const)('spares an idle agent waiting on %s under pressure until the quiet backstop', async (kind) => {
+    const d = daemon(tempDir())
+    const id = asSessionId('waiting')
+    await readyAgents(d, [id])
+    d.states.set(id, { ...IDLE, waitingOn: { commands: 0, agents: 0, timers: 0, [kind]: 1 } })
+    d.sample.usedPct = 90
+    await d.policy({ ...POLICY, backstopMinutes: 60 })
+    vi.setSystemTime(T0 + 60 * 60_000 - 1)
+    await d.hibernation.pass()
+    expect(d.ended).toEqual([])
+    expect(d.hibernation.idleCapUnmet()).toBeUndefined()
+    expect(d.conversations.looks).toBe(0)
+    vi.setSystemTime(T0 + 60 * 60_000)
+    await d.hibernation.pass()
+    expect(d.ended).toEqual([id])
+    expect(d.endReports()).toEqual([
+      { sessionId: id, end: { kind: 'parked', because: 'backstop' } },
+    ])
+  })
+
+  it.each([
+    'terminal',
+    'protocol',
+  ])('parks an unknown %s session only after four hours of quiet, even with a shorter backstop', async (driver) => {
+    const d = daemon(tempDir())
+    const id = asSessionId('gap')
+    d.run(id, 'claude-code', driver === 'protocol' ? 'claude-sdk' : undefined)
+    d.states.set(id, { state: 'unknown', since: new Date(T0).toISOString() })
+    d.beyond.set(id, false)
+    await d.facts(id)
+    vi.setSystemTime(T0 + 1_000)
+    if (driver === 'terminal') await d.lookTwice([id])
+    d.sample.usedPct = 90
+    await d.policy({ ...POLICY, backstopMinutes: 60 })
+    vi.setSystemTime(T0 + 4 * 60 * 60_000 - 1)
+    await d.hibernation.pass()
+    expect(d.ended).toEqual([])
+    vi.setSystemTime(T0 + 4 * 60 * 60_000)
+    await d.hibernation.pass()
+    expect(d.ended).toEqual([id])
+  })
+
+  it('logs the reason and counts once without logging command text, then parks when work clears', async () => {
+    const d = daemon(tempDir())
+    const id = asSessionId('background')
+    await readyAgents(d, [id])
+    const waitingOn = { agents: 0, commands: 1, timers: 0, commandText: 'private-command' }
+    d.states.set(id, { ...IDLE, waitingOn })
+    const records: LogRecord[] = []
+    cleanups.push(
+      addSink({
+        name: 'parking-test',
+        minLevel: 'info',
+        write(record) {
+          if (record.ns === 'daemon:hibernation') records.push(record)
+        },
+      }),
+    )
+    await d.policy(POLICY)
+    await d.hibernation.pass()
+    await d.hibernation.pass()
+    expect(d.ended).toEqual([])
+    expect(records.filter((r) => r.sessionId === id)).toMatchObject([
+      { msg: expect.stringContaining('work remains'), agents: 0, commands: 1, timers: 0 },
+    ])
+    expect(JSON.stringify(records)).not.toContain(waitingOn.commandText)
+    d.changeState(id, IDLE)
+    vi.setSystemTime(Date.now() + 60_000)
+    await d.lookTwice([id])
+    await d.hibernation.pass()
+    expect(d.endReports()).toEqual([{ sessionId: id, end: { kind: 'parked', because: 'count' } }])
+  })
+
+  it('shares each owner read across the pass and adds no timers for waiting sessions', async () => {
+    const d = daemon(tempDir())
+    const ids = agents(5)
+    await readyAgents(d, ids)
+    for (const id of ids.slice(1)) {
+      d.states.set(id, { ...IDLE, waitingOn: { agents: 0, commands: 1, timers: 0 } })
+    }
+    const timers = vi.getTimerCount()
+    await d.policy(POLICY)
+    await d.hibernation.pass()
+    expect(d.ended).toEqual([ids[0]])
+    expect(d.readAgent).toHaveBeenCalledTimes(ids.length)
+    expect(vi.getTimerCount()).toBe(timers + 1)
+  })
+
+  it('cancels a park if a command starts during the final input check', async () => {
+    const d = daemon(tempDir())
+    const id = asSessionId('late')
+    await readyAgents(d, [id])
+    d.inputHeld.mockImplementationOnce(async () => {
+      d.changeState(id, { ...IDLE, waitingOn: { commands: 1, agents: 0, timers: 0 } })
+      return false
+    })
+    await d.policy(POLICY)
+    await d.hibernation.pass()
+    expect(d.inputHeld).toHaveBeenCalledWith(id)
+    expect(d.ended).toEqual([])
+  })
+
   it('does not park a session whose box holds a send that never submitted (POD-9033)', async () => {
     const d = daemon(tempDir())
     const id = asSessionId('agent-0')
@@ -404,6 +534,21 @@ describe("the daemon's hibernation", () => {
       d.beyond.set(id, false)
       await vi.advanceTimersByTimeAsync(2 * 60_000)
       expect(d.ended).toEqual([id])
+    })
+
+    it('checks the driver too, but a confirmed background command cannot hold the session forever', async () => {
+      const d = await chat()
+      d.states.set(id, { ...IDLE, waitingOn: { commands: 1, agents: 0, timers: 0 } })
+      d.beyond.set(id, true)
+      await d.policy({ ...POLICY, backstopMinutes: 60 })
+      await d.hibernation.pass()
+      expect(d.ended).toEqual([])
+      vi.setSystemTime(T0 + 60 * 60_000)
+      await d.hibernation.pass()
+      expect(d.asked).toEqual([id])
+      expect(d.endReports()).toEqual([
+        { sessionId: id, end: { kind: 'parked', because: 'backstop' } },
+      ])
     })
 
     it('is parked only after four quiet hours when its driver cannot tell', async () => {

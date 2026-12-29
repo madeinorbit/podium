@@ -2,7 +2,7 @@
  * READY TO PARK and the activity clocks it reads (POD-7681; design D5, D6). Every condition of
  * `readiness.ts` is taken away once, and the activity clocks are read as the decider reads them.
  */
-import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
+import { type AgentState, asSessionId, type SessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { createSessionActivityKeeper } from '../session-activity'
@@ -55,8 +55,8 @@ function world(
     inFlight?: Set<string>
     /** The rows of the live delivery queue; absent: the session has no driver here. */
     held?: string[]
-    /** Behind a protocol driver, in this state. */
-    reported?: Partial<AgentRuntimeState>
+    protocol?: boolean
+    reported?: Partial<AgentState>
   } = {},
 ) {
   let now = 1_000_000
@@ -70,9 +70,8 @@ function world(
     checkpointOf: () => ('checkpoint' in opts ? opts.checkpoint : checkpoint()),
     deliveriesInFlight: () => opts.inFlight ?? new Set(),
     heldDeliveries: () => opts.held,
-    protocolDriven: () => opts.reported !== undefined,
-    agentStateOf: () =>
-      ({ phase: 'idle', nativeSubagentCount: 0, ...opts.reported }) as AgentRuntimeState,
+    protocolDriven: () => opts.protocol ?? false,
+    agentStateOf: () => ({ state: 'idle', since: '2026-07-17T11:00:00.000Z', ...opts.reported }),
     lastActivityAt: (id: SessionId) => activity.lastActivityAt(id, 0),
     now: () => now,
   })
@@ -90,7 +89,7 @@ function world(
       readiness.look(S, signature)
       now += 1000
     },
-    ready: () => readiness.ready([S]).has(S),
+    ready: (backstop = false) => readiness.ready([S], backstop).has(S),
   }
 }
 
@@ -157,14 +156,11 @@ describe('ready to park', () => {
   })
 
   it('behind a protocol driver, the state it reports stands in for the observer (POD-9322)', () => {
-    const none = { checkpoint: null, held: [] }
-    expect(world({ ...none, reported: { phase: 'idle' } }).ready()).toBe(true)
-    expect(world({ ...none, reported: { phase: 'ended' } as never }).ready()).toBe(true)
-    for (const phase of ['working', 'needs_user', 'compacting', 'errored', 'unknown']) {
-      expect(world({ ...none, reported: { phase } as never }).ready()).toBe(false)
+    const none = { protocol: true, checkpoint: null, held: [] }
+    expect(world({ ...none, reported: { state: 'idle' } }).ready()).toBe(true)
+    for (const state of ['working', 'blocked', 'error', 'unknown'] as const) {
+      expect(world({ ...none, reported: { state } }).ready()).toBe(false)
     }
-    expect(world({ ...none, reported: { nativeSubagentCount: 1 } }).ready()).toBe(false)
-    expect(world({ ...none, reported: { awaitingSubagents: true } }).ready()).toBe(false)
     expect(world({ ...none, held: ['row-1'], reported: {} }).ready()).toBe(false)
   })
 
@@ -201,27 +197,57 @@ describe('ready to park', () => {
   })
 
   it.each([
-    ['idle', true],
-    ['errored', true],
-    ['ended', true],
-    ['working', false],
-    ['needs_user', false],
-    ['unknown', false],
-  ] as const)('phase %s: ready %s', (phase, expected) => {
-    const w = world({ checkpoint: checkpoint({ turnState: { phase } }) })
+    'working',
+    'blocked',
+    'error',
+    'unknown',
+  ] as const)('an idle checkpoint cannot authorize parking a %s agent, even at the backstop', (state) => {
+    const w = world({ reported: { state } })
     w.lookTwice()
-    expect(w.ready()).toBe(expected)
+    expect(w.ready()).toBe(false)
+    expect(w.ready(true)).toBe(false)
   })
 
-  it('is not ready while a subagent runs or the turn waits for one', () => {
-    for (const turnState of [
-      { nativeSubagentCount: 1 },
-      { nativeSubagents: [{ id: 'sub-1' }] as never },
-      { awaitingSubagents: true },
-    ]) {
-      const w = world({ checkpoint: checkpoint({ turnState }) })
+  it('takes the work left from the owner, even when the checkpoint still names a subagent', () => {
+    const w = world({
+      checkpoint: checkpoint({
+        turnState: { nativeSubagentCount: 1, awaitingSubagents: true },
+      }),
+      reported: { waitingOn: { commands: 0, agents: 0, timers: 0 } },
+    })
+    w.lookTwice()
+    expect(w.ready()).toBe(true)
+  })
+
+  it.each([
+    'agents',
+    'commands',
+    'timers',
+  ] as const)('only the backstop can park a turn waiting on %s, for terminal and protocol drivers', (kind) => {
+    const reported = { waitingOn: { commands: 0, agents: 0, timers: 0, [kind]: 1 } }
+    for (const protocol of [false, true]) {
+      const w = world({ protocol, reported })
       w.lookTwice()
       expect(w.ready()).toBe(false)
+      expect(w.ready(true)).toBe(true)
+      const delivering = world({ protocol, reported, held: ['queued'] })
+      delivering.lookTwice()
+      expect(delivering.ready(true)).toBe(false)
+    }
+  })
+
+  it('a waiting parent still needs two stable looks at the backstop, even with an open fence', () => {
+    const reported = { waitingOn: { commands: 0, agents: 1, timers: 0 } }
+    const closed = checkpoint().terminalFence
+    if (!closed) throw new Error('expected a fenced checkpoint')
+    for (const fence of [null, { ...closed, closing: true }]) {
+      const w = world({ reported, checkpoint: checkpoint({ fence }) })
+      expect(w.ready(true)).toBe(false)
+      w.lookTwice()
+      expect(w.ready()).toBe(false)
+      expect(w.ready(true)).toBe(true)
+      w.keeper.input(S, 'human')
+      expect(w.ready(true)).toBe(false)
     }
   })
 
