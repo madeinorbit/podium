@@ -108,6 +108,7 @@ async function planeCtx(
     overrideScope,
     'relay',
     writer,
+    principal.kind === 'user' ? principal.via : undefined,
   )
 }
 

@@ -437,7 +437,8 @@ export function registerEffectCommands(registry: SyncWriteRegistry, deps: Effect
     servesConnections: true,
     target: async (input: EffectsCreateInput, ctx) => {
       const kind = deps.effectKinds.get(input.kind)
-      if (ctx.principal.kind === 'connection' && kind?.servesConnections !== true) return undefined
+      const serves = (kind ?? statusOf(deps, input.kind)?.request)?.servesConnections
+      if (ctx.principal.kind === 'connection' && serves !== true) return undefined
       if (kind === undefined) {
         // A machine command a person may ask for (POD-8015); any other kind refuses alike.
         const request = statusOf(deps, input.kind)?.request

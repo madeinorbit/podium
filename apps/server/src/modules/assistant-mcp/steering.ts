@@ -16,7 +16,7 @@
  *
  * EACH ONE IS FIRST A WRITE BY THE CONNECTION (POD-6328). Reaching the task is a read, which the
  * repository list does not bound; steering it is not. So the connection's guard decides the
- * write on the task before the member acts: the subtree, the home issue, the member's rights and
+ * write on the task before the member acts: the assistant's reach, the member's rights and
  * the repository list as they are now, the decision `stop_task` gets.
  *
  * AND AGAIN WHEN IT IS DELIVERED (POD-6337, POD-6339). Everything stored here names the
@@ -61,6 +61,8 @@ export interface AssistantSteering {
     readonly task: IssueId
     readonly to: PersonSendTarget
     readonly body: string
+    /** Stop the turn that runs and read this at once; absent: its next turn. */
+    readonly now?: boolean
     readonly messageId?: string
   }): Promise<PersonSendOutcome>
   /** Answer one pending interaction of a session on the task. */
@@ -100,14 +102,14 @@ export function assistantSteering(
   const writeTask = async (task: IssueId): Promise<void> =>
     await guardConnectionReply(principal, commandAccess(services.issues), task)
   return {
-    async sendAsPerson({ task, to, body, messageId }) {
+    async sendAsPerson({ task, to, body, now, messageId }) {
       await writeTask(task)
       const member = memberVia(principal)
       const input = {
         to: to.kind === 'session' ? to.sessionId : to.issueId,
         body,
         // A chat message's own shape: the next turn, and a parked agent is woken for it.
-        urgency: 'next-turn',
+        urgency: now ? 'interrupt' : 'next-turn',
         lifecycle: 'wake',
         ...(messageId ? { messageId } : {}),
       }

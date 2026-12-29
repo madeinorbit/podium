@@ -164,6 +164,74 @@ describe('the identity seam', () => {
     }
   })
 
+  // POD-9311: the import kept the source's version on the row, so the platform's first change,
+  // the one that names the account, looked old.
+  it('links a moved member whose row names no account, once', async () => {
+    const owner = await firstAdminMemberId(store)
+    const unclaimed = newMemberId()
+    const deps = identitySeamDeps(store)
+    await deps.memberRows.write(member({ memberId: owner, version: 5, role: 'admin' }))
+    await deps.memberRows.write(member({ memberId: unclaimed, version: 4 }))
+    const platform = await openTestStore(':memory:')
+    try {
+      const core = await coreOnStore(platform)
+      const elsewhere = core.workspace(store.workspaceId)
+      const adopted = await elsewhere.memberships.adopt({
+        by: 'organisation',
+        memberId: owner,
+        role: 'admin',
+        status: 'active',
+        account: { kind: 'new', name: 'Robin' },
+      })
+      const accountId = adopted.account?.id as string
+      const write = vi.spyOn(store.users.memberRows, 'write')
+      const { workspace } = await openServerIdentity(store, {
+        seam: (given) =>
+          core.workspace(store.workspaceId, {
+            sameDatabase: false,
+            rows: given.memberRows,
+            cursor: given.appliedCursor,
+          }),
+      })
+      try {
+        const links = () => write.mock.calls.filter(([change]) => change.relink)
+        expect(links().map(([change]) => change.memberId)).toEqual([owner])
+        expect(await store.users.get(owner)).toMatchObject({ accountId, displayName: 'Robin' })
+        expect((await store.users.activeMemberOfAccount(accountId))?.id).toBe(owner)
+        // Only a membership links: a member nobody invited yet stays as they were.
+        expect((await store.users.get(asUserId(unclaimed)))?.accountId).toBeNull()
+
+        expect(await workspace.catchUp()).toEqual({ applied: 0 })
+        expect(links()).toHaveLength(1)
+        // The row follows the platform's versions from here on.
+        await core.accounts.updateProfile(accountId, { name: 'Robin Renamed' })
+        await workspace.catchUp()
+        expect(await store.users.get(owner)).toMatchObject({ displayName: 'Robin Renamed' })
+        expect(links()).toHaveLength(1)
+      } finally {
+        workspace.release()
+      }
+    } finally {
+      await platform.close()
+    }
+  })
+
+  it('links no row that ended or already names an account', async () => {
+    const { memberRows } = identitySeamDeps(store)
+    const disabled = newMemberId()
+    const linked = newMemberId()
+    await memberRows.write(member({ memberId: disabled, version: 1 }))
+    await memberRows.write(member({ memberId: disabled, version: 2, state: 'disabled' }))
+    await memberRows.write(member({ memberId: linked, accountId: 'acct-own' }))
+    expect(await memberRows.unlinked?.()).toEqual([await firstAdminMemberId(store)])
+    for (const memberId of [disabled, linked])
+      await memberRows.write(member({ memberId, accountId: 'acct-late', relink: true }))
+    const rows = new Map((await store.users.listIncludingDisabled()).map((row) => [row.id, row]))
+    expect(rows.get(disabled)).toMatchObject({ accountId: null })
+    expect(rows.get(disabled)?.disabledAt).not.toBeNull()
+    expect(rows.get(linked)?.accountId).toBe('acct-own')
+  })
+
   it('keeps overlapping binding holds until the last release and ignores a repeated old release', async () => {
     const core = await coreOnStore()
     const firstWrite = vi.fn(async (_write: MemberWrite) => {})

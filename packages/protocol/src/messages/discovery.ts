@@ -31,6 +31,11 @@ export const RepoOp = z.enum([
   // "nothing changed", the exact answer that made a landed commit unreadable.
   'commitFiles',
   'commitDiffFile',
+  // What a task changed, in one answer (POD-9318): a checkout, or a branch, against the merge base
+  // with the branch it lands on. changedFiles: each file's kind and added and removed lines;
+  // changesDiff: the patch, of one file or of all.
+  'changedFiles',
+  'changesDiff',
   // Composer @-file autocomplete (POD-412) — the checkout's TRACKED paths, so
   // the picker can rank them without a directory walk. Read-only and
   // --no-optional-locks like the probes above; NUL-separated because a path may
@@ -66,6 +71,8 @@ export const GitReadOp = z.enum([
   'diffFile',
   'commitFiles',
   'commitDiffFile',
+  'changedFiles',
+  'changesDiff',
   'lsFiles',
   'log',
   'branches',

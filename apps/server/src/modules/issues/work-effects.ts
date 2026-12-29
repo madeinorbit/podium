@@ -58,6 +58,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
+import { ADDED_SESSION_PROMPT_MAX } from '@podium/commands'
 import {
   asMutationId,
   type IssueId,
@@ -184,6 +185,8 @@ export const IssueAddSessionInput = z
     credential: z.string().trim().min(1).max(200).optional(),
     /** A shell (`issues.addShell`): no agent, no model. */
     shell: z.boolean().optional(),
+    /** The agent's first turn (`issues.addSession`'s own field); never on the feed. */
+    prompt: z.string().min(1).max(ADDED_SESSION_PROMPT_MAX).optional(),
     sessionId: NewSessionId,
   })
   .strict()
@@ -302,7 +305,7 @@ export async function effectWriterOf(
   // off its policy, since it asked (its machine was offline) is refused now (POD-9275).
   if (caller !== undefined && principal.kind === 'connection') {
     const name = CONNECTION_WORK.get(record.kind)
-    if (name === undefined) return undefined
+    if (name === undefined || notForConnections(record)) return undefined
     try {
       await guardIssueCommand(caller, commandAccess(deps.services.issues), name, defOf(name), {
         id: record.target.id,
@@ -315,9 +318,17 @@ export async function effectWriterOf(
   return caller
 }
 
+/** An assistant adds agents only: no shell, and no choice of the login one runs on. */
+function notForConnections(record: EffectRow): boolean {
+  if (record.kind !== ISSUE_WORK_EFFECT_KIND.addSession) return false
+  const input = IssueAddSessionInput.safeParse(record.input)
+  return !input.success || input.data.shell === true || input.data.credential !== undefined
+}
+
 /** The issue work an outside assistant may ask for (POD-9275), by record kind. */
-const CONNECTION_WORK: ReadonlyMap<string, 'start' | 'stop'> = new Map([
+const CONNECTION_WORK: ReadonlyMap<string, 'start' | 'stop' | 'addSession'> = new Map([
   [ISSUE_WORK_EFFECT_KIND.start, 'start'],
+  [ISSUE_WORK_EFFECT_KIND.addSession, 'addSession'],
   [ISSUE_WORK_EFFECT_KIND.stop, 'stop'],
 ])
 
@@ -454,7 +465,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
   const addSession: EffectExecutor<IssueAddSessionInput> = {
     kind: ISSUE_WORK_EFFECT_KIND.addSession,
     run: async (ctx) => {
-      const { shell, agentKind, forceUnknownModel, credential, sessionId } = ctx.input
+      const { shell, agentKind, forceUnknownModel, credential, prompt, sessionId } = ctx.input
       return shell === true
         ? await spawnOnce(ctx.record, 'addShell', { sessionId })
         : await spawnOnce(ctx.record, 'addSession', {
@@ -462,6 +473,7 @@ export function registerIssueWorkEffects(deps: IssueWorkEffectDeps): void {
             ...(agentKind !== undefined ? { agentKind } : {}),
             ...(forceUnknownModel !== undefined ? { forceUnknownModel } : {}),
             ...(credential !== undefined ? { credential } : {}),
+            ...(prompt !== undefined ? { prompt } : {}),
           })
     },
     recover: async (ctx) => await spawnRecover(ctx.input.sessionId),

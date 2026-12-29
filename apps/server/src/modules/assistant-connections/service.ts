@@ -3,22 +3,28 @@
  * (ChatGPT, Claude, Grok, any OAuth client a member connected to this workspace).
  *
  * One live connection per (workspace, member, client). It is ADR 9's delegation record: it acts
- * as `connection:<id>`, on behalf of its member, with the `subtree` scope of its HOME ISSUE.
- * The home issue is an ordinary open top-level issue the member owns, named after the client;
- * its sub-issues are the assistant's tasks. The rules agents already have do the rest:
+ * as `connection:<id>`, on behalf of its member, on that member's tasks in the projects allowed
+ * on the connection (`guard.ts`). It is another way to use Podium and nothing more (POD-9313): a
+ * task it starts is an ordinary top-level task in its own project, owned by its member.
+ * Connecting files no issue and needs no repository.
  *
- *  - a sub-issue under an open parent may start at once, so an assistant starts its own tasks;
- *  - closing the home issue PAUSES the assistant: a closed parent takes no new sub-issue, and
- *    {@link AssistantConnectionService.resolvePrincipal} refuses;
- *  - an archived or deleted home is a refusal that tells the person to restore it. Nothing
- *    makes a new one behind their back.
+ * `allTasks` IS WHAT THE PERSON WAS ASKED. True only when the consent said that the assistant
+ * sees and steers their tasks and they allowed it, or when they said so in Settings. Otherwise the connection
+ * reaches the tasks it started.
  *
- * NOTHING IS REMEMBERED BETWEEN CALLS. Every answer reads the connection, the member and the
- * home issue now, in whichever process serves the call, so a revoke, a disabled member or a
- * closed home issue holds on the next call, even while an access token is still valid. The
+ * A PAUSE is the member's switch in Settings (`pausedAt`). Paused,
+ * {@link AssistantConnectionService.resolvePrincipal} refuses and what a machine still holds from
+ * it is taken back; the tokens stay good, and resuming goes on where it was.
+ *
+ * NOTHING IS REMEMBERED BETWEEN CALLS. Every answer reads the connection and the member now, in
+ * whichever process serves the call, so a revoke, a pause or a disabled member holds on the next
+ * call, even while an access token is still valid. The
  * membership is read where it is kept, not only from the workspace's row, which follows it by
  * background jobs on hosted Podium (POD-9295). A membership that cannot be read now throws
  * (`MembershipUnavailable`): work that waits tries again, a request answers "try again".
+ *
+ * ITS NAME is the member's to choose (POD-9320): a client may register as something its person
+ * does not recognise. The registered name stays beside it, since it says who really connected.
  *
  * A REVOKE HAS TWO STEPS. The row's end refuses every later call. The platform's refresh
  * tokens for it are then deleted by the job the revoke schedules in its own transaction
@@ -27,8 +33,6 @@
 
 import {
   type AssistantConnectionId,
-  type IssueId,
-  isIssueClosed,
   newAssistantConnectionId,
   type RepoId,
   type UserId,
@@ -39,14 +43,13 @@ import {
   userCommandPrincipal,
 } from '../../command-principal'
 import type { SessionStore } from '../../store'
-import type { AssistantConnectionRecord } from '../../store/assistant-connections'
-import { createIssueRow } from '../issues/service/creation'
-import type { IssueWriter } from '../issues/service/types'
+import { type AssistantConnectionRecord, connectionName } from '../../store/assistant-connections'
 import { endConnection } from './ending'
+import { legacyHomePauses } from './legacy-home'
 import { scheduleReplyRecheck } from './recheck-refs'
 import type { SignInState, SignInStatesOf } from './sign-ins'
 
-export type { AssistantConnectionRecord } from '../../store/assistant-connections'
+export { type AssistantConnectionRecord, connectionName } from '../../store/assistant-connections'
 
 /** Why a connection may not act now. Each has its own words for the person. */
 export type ConnectionRefusalReason =
@@ -54,12 +57,8 @@ export type ConnectionRefusalReason =
   | 'revoked'
   /** The member is disabled or no longer in the workspace. */
   | 'member-disabled'
-  /** The home issue is closed: paused until it is reopened. */
-  | 'home-issue-closed'
-  /** The home issue is archived: unarchive and reopen it to resume. */
-  | 'home-issue-archived'
-  /** The home issue was deleted: restore it to resume. */
-  | 'home-issue-missing'
+  /** Its member paused it in Settings. */
+  | 'paused'
 
 export interface ConnectionRefusal {
   readonly ok: false
@@ -80,9 +79,7 @@ export type ResolvedConnection =
 /** Why a member cannot connect an assistant now. */
 export type ConnectRefusalReason =
   /** Not a member of this workspace who can act (or a support member, who changes nothing). */
-  | 'not-a-member'
-  /** The workspace has no repository, so there is nowhere to file the home issue. */
-  | 'no-repository'
+  'not-a-member'
 
 export type ConnectOutcome =
   | { readonly ok: true; readonly connection: AssistantConnectionRecord; readonly created: boolean }
@@ -98,8 +95,6 @@ export class AssistantConnectionNotFound extends Error {
 
 export interface AssistantConnectionDeps {
   readonly store: SessionStore
-  /** Writes the home issue, as the issue service's own work for the member. */
-  readonly writer: IssueWriter
   readonly now: () => number
   /** Until when each assistant's sign-in lasts, asked of the platform. Absent: nobody knows. */
   readonly signIns?: SignInStatesOf
@@ -108,8 +103,8 @@ export interface AssistantConnectionDeps {
 /** "Last used" moves at most this often: an assistant polls, and each move is a write. */
 export const LAST_USED_EVERY_MS = 60_000
 
-/** The longest client name kept: it is an issue title, and the client chose it. */
-const CLIENT_NAME_MAX = 100
+/** The longest name kept, the client's and the member's: tasks and Settings show it. */
+const NAME_MAX = 100
 
 export const REVOKED_REFUSAL: ConnectionRefusal = {
   ok: false,
@@ -123,17 +118,23 @@ const memberGone = (name: string): ConnectionRefusal => ({
   message: `The Podium account ${name} acts for can no longer use this workspace, so ${name} cannot act.`,
 })
 
-export function homeIssueDescription(clientName: string): string {
-  return (
-    `Tasks sent from ${clientName} are filed here as sub-issues. ` +
-    `Close this issue to pause ${clientName}; reopen it to resume.`
-  )
-}
+const paused = (name: string): ConnectionRefusal => ({
+  ok: false,
+  reason: 'paused',
+  message: `${name} is paused in Podium. Resume it in Podium Settings › Connections to let it work again.`,
+})
+
+const nameLine = (name: string): string =>
+  name.replace(/\s+/g, ' ').trim().slice(0, NAME_MAX).trim()
 
 /** The client's name on one line, or its id when it gave none. */
-function displayName(clientName: string, clientId: string): string {
-  const name = clientName.replace(/\s+/g, ' ').trim() || clientId
-  return name.slice(0, CLIENT_NAME_MAX)
+const displayName = (clientName: string, clientId: string): string =>
+  nameLine(clientName) || nameLine(clientId)
+
+/** The member's own name for it; `null` when it is blank or only repeats the registered one. */
+function ownName(name: string | null, clientName: string): string | null {
+  const line = nameLine(name ?? '')
+  return line === '' || line === clientName ? null : line
 }
 
 export class AssistantConnectionService {
@@ -148,17 +149,26 @@ export class AssistantConnectionService {
   }
 
   /**
-   * The member allowed this client: their live connection of it, made with its home issue when
-   * there is none.
+   * The member allowed this client: their live connection of it, made when there is none.
    *
-   * The read that decides, the home issue and the row are ONE write transaction of the
-   * workspace, so two consents at once, in any two processes, end with one connection and one
-   * home issue. The issue is made with the MEMBER'S own attribution: it is their issue, not an
-   * agent's proposal.
+   * The read that decides and the row are ONE write transaction of the workspace, so two
+   * consents at once, in any two processes, end with one connection. A connection that is live
+   * already keeps its reach and its name, unless this consent gives them; a paused one stays
+   * paused.
    */
   async connect(
     member: UserId,
-    client: { readonly clientId: string; readonly clientName: string },
+    client: {
+      readonly clientId: string
+      readonly clientName: string
+      /** What the person called it on the consent page. Absent: they changed nothing there. */
+      readonly name?: string
+      /**
+       * What the person chose on the consent page: all their tasks, or only those it starts.
+       * Absent, nobody was asked: a new connection gets only those, a live one keeps what it has.
+       */
+      readonly allTasks?: boolean
+    },
   ): Promise<ConnectOutcome> {
     const { store } = this.deps
     return await store.transact(async (): Promise<ConnectOutcome> => {
@@ -171,44 +181,32 @@ export class AssistantConnectionService {
         }
       }
       const live = await this.rows.liveOfClient(member, client.clientId)
-      if (live) return { ok: true, connection: live, created: false }
-      const home = (await store.repos.listRepos())[0]
-      if (!home) {
-        return {
-          ok: false,
-          reason: 'no-repository',
-          message:
-            'This workspace has no repository yet. Add one in Podium, then connect the assistant.',
-        }
+      if (live) {
+        const { name, allTasks } = client
+        const connection =
+          name === undefined && allTasks === undefined
+            ? live
+            : await this.updatePolicy(member, live.id, {
+                ...(name === undefined ? {} : { name }),
+                ...(allTasks === undefined ? {} : { allTasks }),
+              })
+        return { ok: true, connection, created: false }
       }
-      const name = displayName(client.clientName, client.clientId)
-      const now = this.at()
-      // Rows only: no machine is asked for the repository's branch inside the transaction. The
-      // home issue is never worked on, and its tasks may live in any repository; this one only
-      // gives it its number.
-      const { row } = await createIssueRow({ store, now: () => now }, this.deps.writer, {
-        repoPath: home.path,
-        title: name,
-        description: homeIssueDescription(name),
-        startNow: false,
-        origin: 'human',
-        audience: 'human',
-        ownerUserId: member,
-        visibility: 'personal',
-        createdByActor: member,
-        createdByOnBehalfOf: member,
-      })
+      const clientName = displayName(client.clientName, client.clientId)
       const connection: AssistantConnectionRecord = {
         id: newAssistantConnectionId(this.deps.now()),
         memberId: member,
         clientId: client.clientId,
-        clientName: name,
-        homeIssueId: row.id as IssueId,
+        clientName,
+        nickname: ownName(client.name ?? null, clientName),
         repos: null,
         agentProfileId: null,
-        createdAt: now,
+        createdAt: this.at(),
         lastUsedAt: null,
         revokedAt: null,
+        allTasks: client.allTasks === true,
+        pausedAt: null,
+        legacyHome: null,
       }
       await this.rows.insert(connection)
       return { ok: true, connection, created: true }
@@ -228,6 +226,11 @@ export class AssistantConnectionService {
       row.memberId === input.member &&
       row.clientId === input.clientId
     )
+  }
+
+  /** The member's live connection of this client. Read now; it writes nothing. */
+  async liveOf(member: UserId, clientId: string): Promise<AssistantConnectionRecord | undefined> {
+    return await this.rows.liveOfClient(member, clientId)
   }
 
   /** The member's live connections, newest first. */
@@ -250,14 +253,23 @@ export class AssistantConnectionService {
     return await this.rows.namesAmong(ids)
   }
 
-  /** Change the policy of the member's own live connection. An absent field is kept. */
+  /** Change the name or policy of the member's own live connection. An absent field is kept. */
   async updatePolicy(
     member: UserId,
     id: AssistantConnectionId,
-    change: { readonly repos?: readonly RepoId[] | null; readonly agentProfileId?: string | null },
+    change: {
+      /** What the member calls it; `null` or blank: the name it registered with. */
+      readonly name?: string | null
+      readonly repos?: readonly RepoId[] | null
+      readonly agentProfileId?: string | null
+      readonly allTasks?: boolean
+      readonly paused?: boolean
+    },
   ): Promise<AssistantConnectionRecord> {
     return await this.deps.store.transact(async () => {
       const row = await this.owned(member, id)
+      const nickname =
+        change.name === undefined ? row.nickname : ownName(change.name, row.clientName)
       const repos =
         change.repos === undefined
           ? row.repos
@@ -266,16 +278,24 @@ export class AssistantConnectionService {
             : [...new Set(change.repos)]
       const agentProfileId =
         change.agentProfileId === undefined ? row.agentProfileId : change.agentProfileId
-      if (!(await this.rows.setPolicy({ id, memberId: member, repos, agentProfileId }))) {
+      const allTasks = change.allTasks ?? row.allTasks
+      const pausedAt =
+        change.paused === undefined
+          ? row.pausedAt
+          : change.paused
+            ? (row.pausedAt ?? this.at())
+            : null
+      const changed = { nickname, repos, agentProfileId, allTasks, pausedAt }
+      if (!(await this.rows.setPolicy({ id, memberId: member, ...changed })))
         throw new AssistantConnectionNotFound(id)
-      }
-      // A reply already with a machine may be to a repository just taken away (POD-9278).
-      if (change.repos !== undefined) await scheduleReplyRecheck(this.deps.store, id)
-      return { ...row, repos, agentProfileId }
+      // A machine may already hold a reply the assistant may no longer send (POD-9278).
+      if (change.repos !== undefined || change.allTasks === false || change.paused === true)
+        await scheduleReplyRecheck(this.deps.store, id)
+      return { ...row, ...changed }
     })
   }
 
-  /** End the member's own live connection. Its home issue and tasks stay. */
+  /** End the member's own live connection. Its tasks stay. */
   async revoke(member: UserId, id: AssistantConnectionId): Promise<AssistantConnectionRecord> {
     return await this.deps.store.transact(async () => {
       const row = await this.owned(member, id)
@@ -298,7 +318,7 @@ export class AssistantConnectionService {
 
   /**
    * THE PRINCIPAL AN ASSISTANT'S CALL RUNS AS, or why it may not act. Reads the connection, its
-   * member, the membership and its home issue now. Call it for every request, and again when
+   * member and the membership now. Call it for every request, and again when
    * stored work of the assistant runs; never keep what it returned.
    *
    * `caller`: whom a token names. A connection of another account or client is no connection.
@@ -311,34 +331,13 @@ export class AssistantConnectionService {
     const row = await this.rows.get(id)
     if (!row || row.revokedAt !== null) return REVOKED_REFUSAL
     if (caller && caller.clientId !== row.clientId) return REVOKED_REFUSAL
-    const name = row.clientName
+    const name = connectionName(row)
     const account = await store.users.get(row.memberId)
     if (!account || account.role === 'support') return memberGone(name)
     const activeAccount = await store.users.accountOfActiveMember(row.memberId)
     if (activeAccount === undefined) return memberGone(name)
     if (caller && caller.accountId !== activeAccount) return REVOKED_REFUSAL
-    const home = await store.issues.getIssue(row.homeIssueId)
-    if (!home || home.deletedAt) {
-      return {
-        ok: false,
-        reason: 'home-issue-missing',
-        message: `The "${name}" issue in Podium was deleted. Restore it to let ${name} work again.`,
-      }
-    }
-    if (home.archived) {
-      return {
-        ok: false,
-        reason: 'home-issue-archived',
-        message: `The "${name}" issue in Podium is archived. Unarchive and reopen it to let ${name} work again.`,
-      }
-    }
-    if (isIssueClosed(home)) {
-      return {
-        ok: false,
-        reason: 'home-issue-closed',
-        message: `The "${name}" issue in Podium is closed, so ${name} is paused. Reopen it to resume.`,
-      }
-    }
+    if (row.pausedAt !== null || (await legacyHomePauses(store, row))) return paused(name)
     const { workspaceId } = store
     return {
       ok: true,
@@ -351,13 +350,14 @@ export class AssistantConnectionService {
         capability: {
           workspaceId,
           role: 'worker',
-          scope: { kind: 'subtree', rootId: row.homeIssueId },
+          // Nothing by itself: the guard decides every task.
+          scope: { kind: 'none' },
           // The slot for an actor that is no agent session.
           actorUser: connectionActor(row.id),
           onBehalfOf: row.memberId,
         },
         memberCapability: userCommandPrincipal(workspaceId, row.memberId, account.role).capability,
-        homeIssueId: row.homeIssueId,
+        allTasks: row.allTasks,
         repos: row.repos,
         agentProfileId: row.agentProfileId,
       },

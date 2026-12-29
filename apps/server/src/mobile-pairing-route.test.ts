@@ -62,7 +62,7 @@ function mount(
   registerMobilePairingRoutes(app, () => ({
     identity: identity.workspace,
     memberOfRequest,
-    memberOfAccount: (id) => store.users.findMemberByAccount(id),
+    memberOfAccount: (id) => store.users.activeMemberOfAccount(id),
     allowedOrigins: new Set(['https://podium.example']),
     serverIdentity: () => ({
       publicUrl: opts.publicUrl ?? 'https://podium.example',

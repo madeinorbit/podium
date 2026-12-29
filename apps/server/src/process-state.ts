@@ -171,6 +171,12 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "the plugins told of an ended assistant connection, one database's wiring; holds services, no rows",
   ),
   nothing(
+    `${S}modules/assistant-mcp/wait-tool.ts`,
+    'waiting',
+    'workspace id',
+    "how many of this process's requests wait for tasks, per workspace; an entry goes with its last wait",
+  ),
+  nothing(
     `${S}modules/workspace-import/job.ts`,
     'parts',
     'a StoreDatabase, weakly',
@@ -714,10 +720,10 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     "a store's message ends for released rows, reached only with that store",
   ),
   nothing(
-    `${S}modules/interactions/answer-command.ts`,
+    `${S}modules/assistant-connections/hand-over-check.ts`,
     'replyChecks',
     WEAK_STORE,
-    "a store's check of an assistant's ordered answer, reached only with that store",
+    "a store's check of what an assistant asked of a machine, reached only with that store",
   ),
   nothing(
     `${S}modules/sessions/deliver-command.ts`,

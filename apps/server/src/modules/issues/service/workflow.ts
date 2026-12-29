@@ -92,6 +92,8 @@ export interface AddSessionOptions {
   credential?: string
   /** That reference resolved; set by `addSession` itself before it spawns. */
   credentialId?: CredentialId | null
+  /** The new agent's first turn; without one it waits for a message. */
+  prompt?: string
 }
 
 /** The started issue, plus what was spawned when this start spawned a session. */
@@ -340,6 +342,44 @@ export class IssueGitWorkflowModule {
       },
       machineId: row.machineId ?? launch?.machineId ?? null,
       ...(launch?.profile ? { agentProfileId: launch.profile.id } : {}),
+    }
+  }
+
+  /**
+   * WHAT A START WOULD RUN NOW (POD-9316), by the start's own steps ({@link startOnce}): the
+   * profile and the settings of `forUser`, the machine, and the model and effort its catalog
+   * takes. Reads only, for a task that is filed or not yet (`id` empty). `fields` are explicit
+   * picks: one the catalog does not know throws, as the start would. `machineId` is null when no
+   * machine is online to choose.
+   */
+  async plannedLaunch(
+    task: Parameters<IssueGitWorkflowModule['issueLaunch']>[0],
+    fields: { agent: string; model: string; effort: string },
+    forUser: UserId,
+  ): Promise<{
+    agent: string
+    model: string
+    effort: string
+    machineId: MachineId | null
+    agentProfileId?: string
+  }> {
+    const launch = await this.issueLaunch(task, fields, task.repoPath, forUser)
+    const machineId =
+      launch.machineId ?? (await this.store.d.resolveMachine(undefined, task.repoPath)) ?? null
+    const { model, effort } = resolveLaunchSelection({
+      agentKind: launch.agent,
+      explicit: { model: fields.model, effort: fields.effort },
+      issueProfile: launch.issueProfile,
+      settings: await this.store.settingsFor(task, forUser),
+      catalog:
+        machineId === null ? null : await this.store.d.store.settings.getModelCatalog(machineId),
+    })
+    return {
+      agent: launch.agent,
+      model,
+      effort,
+      machineId,
+      ...(launch.agentProfileId ? { agentProfileId: launch.agentProfileId } : {}),
     }
   }
 
@@ -1336,6 +1376,7 @@ export class IssueGitWorkflowModule {
         model: selection.model,
         effort: selection.effort,
         ...(selection.forced ? { forceUnknownModel: true } : {}),
+        ...(opts?.prompt && kind !== 'shell' ? { initialPrompt: opts.prompt } : {}),
         spawnedBy: opts?.spawnedBy ?? spawnedByTag({ kind: 'issue', id: at.id }),
         ...sessionOwnerFor(at, opts),
         machineId: sessionMachineId,

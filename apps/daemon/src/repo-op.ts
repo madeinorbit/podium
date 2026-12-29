@@ -145,6 +145,39 @@ export function repoOpCommand(op: RepoOp, args: Record<string, string> = {}): Re
         ],
       }
     }
+    /**
+     * WHAT A TASK CHANGED (POD-9318), as `git diff` from the merge base of `base` and the work:
+     * the checkout with its uncommitted changes, or with `to` that branch or commit. From the
+     * merge base, so commits the base got meanwhile are not shown as removed.
+     */
+    case 'changedFiles':
+    case 'changesDiff': {
+      const { base, to, path, oldPath } = args
+      if (!base) return { error: 'missing args' }
+      const bad = assertSafeRef(base, 'base') ?? (to ? assertSafeRef(to, 'to') : null)
+      if (bad) return { error: bad }
+      return {
+        bin: 'git',
+        argv: [
+          '--no-optional-locks',
+          '--literal-pathspecs',
+          'diff',
+          '--no-ext-diff',
+          '--no-textconv',
+          '--no-color',
+          '-M',
+          // NUL-separated: a path may hold a tab or a line break.
+          ...(op === 'changedFiles' ? ['--raw', '--numstat', '-z'] : []),
+          '--merge-base',
+          base,
+          ...(to ? [to] : []),
+          '--',
+          // A renamed file needs both names, or it reads as an added one.
+          ...(oldPath ? [oldPath] : []),
+          ...(path ? [path] : []),
+        ],
+      }
+    }
     case 'lsFiles':
       // File quick-open and composer autocomplete: every tracked OR untracked,
       // non-ignored path in the checkout. New files from a running agent must be

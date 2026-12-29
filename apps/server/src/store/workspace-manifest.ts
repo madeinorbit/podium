@@ -137,7 +137,7 @@ export const TABLE_MANIFEST = {
   ),
   assistant_connections: workspace(
     'random',
-    'the assistants members connected (POD-9275), their home issues and policies; follows users and issues; no token and no rights; private server state',
+    'the assistants members connected (POD-9275), their policies and pauses; follows users; no token and no rights; private server state',
   ),
   automation_runs: workspace('random', 'runs of a workspace automation'),
   automations: workspace('random', 'owned by a member (owner_user_id)'),

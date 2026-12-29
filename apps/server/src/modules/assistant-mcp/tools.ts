@@ -19,13 +19,29 @@
  */
 
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
-import type { MachineId, RepoId, SessionId } from '@podium/model'
+import type {
+  IssueDeckNode,
+  IssueId,
+  MachineId,
+  RepoId,
+  SessionId,
+  SessionOffer,
+} from '@podium/model'
 import type { PendingInteractionWire } from '@podium/protocol'
 import type { ApiServices } from '../../api-services'
 import type { ConnectionCommandPrincipal } from '../../command-principal'
+import type { TaskListingKeyset } from '../../store/issue-listings'
+import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+import { LIST_OPTIONS_TOOL } from './list-options'
+import { MERGE_TOOL } from './merge-tool'
 import { REPLY_TOOL } from './reply-tool'
+import { RESULT_TOOLS } from './result-tools'
+import type { AssistantRunReads } from './run-control'
+import { RUN_TOOLS } from './run-tools'
 import { TASK_TOOLS } from './task-tools'
+import { UPDATE_TOOL } from './update-tool'
+import { WAIT_FOR_TASKS_TOOL } from './wait-tool'
 
 export interface AssistantRepo {
   readonly repoId: RepoId | null
@@ -34,8 +50,9 @@ export interface AssistantRepo {
 }
 
 /**
- * The few reads a tool needs that the issue commands do not carry. NONE OF THEM CHECKS ACCESS:
- * each is called only with ids a tool already reached through
+ * The few reads a tool needs that the issue commands do not carry. `tasks` and `filedIn` read
+ * inside the connection's reach themselves: its repositories, and what it created. THE OTHERS
+ * CHECK NO ACCESS: each is called only with ids a tool already reached through
  * {@link AssistantToolContext.issueCommand}, so the connection guard has decided them first.
  */
 export interface AssistantReads {
@@ -47,15 +64,62 @@ export interface AssistantReads {
   /** The open pending interactions of these sessions, as Podium holds them. */
   openInteractions(sessionIds: readonly SessionId[]): Promise<PendingInteractionWire[]>
   /**
-   * Who created this issue (`createdByActor`, e.g. `connection:<id>`). The issue reports leave
-   * provenance out; start_task's retry check needs it.
+   * The person's tasks in these repositories, bounded, the ones that need them first. A
+   * repository the connection may not use is left out, and a connection that reaches only what it
+   * started gets only that, whatever is asked for.
    */
-  createdBy(issueId: string): Promise<string | null>
+  tasks(ask: AssistantTaskQuery): Promise<readonly AssistantTask[]>
+  /** What this connection asked for in one repository, newest first: start_task's retry check. */
+  filedIn(repoId: RepoId): Promise<readonly FiledIssue[]>
   /**
    * One pending interaction by id, open or not: `reply` checks that the ask belongs to a
    * session seated on the task before it answers.
    */
   interaction(id: string): Promise<PendingInteractionWire | null>
+}
+
+export interface AssistantTaskQuery {
+  readonly repoIds: readonly RepoId[]
+  /** Finished tasks instead of open ones. */
+  readonly closed: boolean
+  /** Only the tasks this connection started. */
+  readonly mine: boolean
+  readonly text?: string
+  /** An ISO instant: only tasks changed then or later. */
+  readonly updatedSince?: string
+  /** {@link AssistantTask.after} of the last task of the page before. */
+  readonly after?: TaskListingKeyset
+  readonly limit: number
+}
+
+/** What a task's asks are read from (`asksOf`): get_task has the report, the list its row. */
+export interface AskSubject {
+  readonly id: IssueId
+  readonly stage: string
+  readonly closedReason?: string | null
+  readonly needsHuman?: boolean
+  readonly humanQuestion?: string | null
+  readonly humanQuestionOptions?: readonly string[] | null
+  readonly humanQuestionAskedBy?: string | null
+  readonly humanQuestionAskedAt?: string | null
+  readonly sessions?: readonly { sessionId: SessionId; offer?: SessionOffer | null }[]
+}
+
+/** One task of the list, with its deck's word. */
+export interface AssistantTask {
+  readonly node: IssueDeckNode
+  readonly repoId: RepoId | null
+  readonly parentId: IssueId | null
+  readonly closeReason: string | null
+  readonly mine: boolean
+  readonly draft: boolean
+  readonly updatedAt: string
+  /** What its leading agent does (`agentStateOf`); null without one. */
+  readonly agentState: string | null
+  /** Where its agents run, or else where it would: `online` is Podium's link to the machine. */
+  readonly machines: readonly { readonly name: string; readonly online: boolean }[]
+  readonly asking: AskSubject
+  readonly after: TaskListingKeyset
 }
 
 /** What a tool sees of the call it serves. */
@@ -79,6 +143,12 @@ export interface AssistantToolContext {
    */
   readonly origin: string
   readonly reads: AssistantReads
+  /** The task's agent as its rows hold it, and the change notices a wait hangs on (POD-9317). */
+  readonly runs: AssistantRunReads
+  /** Aborted when the caller is gone: a tool that waits ends then. */
+  readonly signal: AbortSignal
+  /** The longest a tool watches what came of its own act; tests shorten it. */
+  readonly patienceMs?: number
   /**
    * The workspace's database services, for the paths `reply` takes as the member. They know
    * nothing of the connection: decide the write on the task with the connection's guard first.
@@ -107,4 +177,13 @@ export interface AssistantTool {
 }
 
 /** The served registry, in the order `tools/list` shows it. */
-export const ASSISTANT_TOOLS: readonly AssistantTool[] = [...TASK_TOOLS, REPLY_TOOL]
+export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
+  ...TASK_TOOLS,
+  LIST_OPTIONS_TOOL,
+  REPLY_TOOL,
+  ...RUN_TOOLS,
+  WAIT_FOR_TASKS_TOOL,
+  ...RESULT_TOOLS,
+  UPDATE_TOOL,
+  MERGE_TOOL,
+]

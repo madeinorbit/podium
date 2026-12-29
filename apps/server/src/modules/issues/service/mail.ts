@@ -279,9 +279,13 @@ export class IssueCommentsMailModule {
         return (
           (await this.store.deps.store.users.get(principal.user))?.displayName || principal.user
         )
-      // An assistant connection is an agent bound to its home issue: the same name.
-      case 'agent':
-      case 'connection': {
+      case 'connection':
+        return (
+          (
+            await this.store.deps.store.assistantConnections.namesAmong([principal.connectionId])
+          ).get(principal.connectionId) ?? 'agent'
+        )
+      case 'agent': {
         const scope = principal.capability.scope
         if (scope.kind !== 'subtree') return 'agent'
         const root = await this.store.row(scope.rootId)

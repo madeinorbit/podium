@@ -28,10 +28,13 @@ import {
   count,
   desc,
   eq,
+  getTableColumns,
+  gte,
   inArray,
   isNotNull,
   isNull,
   not,
+  or,
   type SQL,
   sql,
 } from 'drizzle-orm'
@@ -413,6 +416,111 @@ export const deferralsOf = preparedFamily((db, t, key: string) => {
     })
     .from(t.issues)
     .where(and(listingWhere(t, shape, dialectOf(db)), isNotNull(t.issues.deferUntil)))
+    .prepare()
+})
+
+// ---- an assistant's task list (POD-9313) -----------------------------------
+
+/** Where a page of the list ends: the last row's ordering keys. */
+export interface TaskListingKeyset {
+  readonly rank: number
+  readonly updatedAt: string
+  readonly id: IssueId
+}
+
+export interface TaskListingInput {
+  /** The repositories it may name; the listing reads no other. */
+  readonly repoIds: readonly RepoId[]
+  /** Whose sessions put a task first: the member the list is for. */
+  readonly member: string
+  readonly closed: boolean
+  /** Only what this actor created (`created_by_actor`). */
+  readonly createdBy?: string
+  /** Lowercased text inside `title description brief`. */
+  readonly text?: string
+  /** Changed at this ISO instant or later. */
+  readonly updatedSince?: string
+  /** The page after this row. */
+  readonly after?: TaskListingKeyset
+  readonly limit: number
+}
+
+const TASK_LISTING_FILTERS = ['createdBy', 'text', 'updatedSince', 'after'] as const
+
+/** Shape key and values: the padded repository list and the filters in use. */
+export function taskListingValues(input: TaskListingInput): {
+  key: string
+  values: Record<string, unknown>
+} {
+  const size = inListSize(input.repoIds.length)
+  const values: Record<string, unknown> = { member: input.member, limit: input.limit }
+  inListValues(input.repoIds, size, 'repo', values)
+  for (const name of ['createdBy', 'text', 'updatedSince'] as const)
+    if (input[name] !== undefined) values[name] = input[name]
+  if (input.after) {
+    values.afterRank = input.after.rank
+    values.afterUpdatedAt = input.after.updatedAt
+    values.afterId = input.after.id
+  }
+  const filters = TASK_LISTING_FILTERS.filter((name) => input[name] !== undefined)
+  return {
+    key: [size, input.closed ? 'closed' : 'open', filters.join('+') || 'plain'].join(','),
+    values,
+  }
+}
+
+/**
+ * The tasks of these repositories, a page at a time: the ones that need the member first (rank
+ * 0), then those an agent of theirs is on (1), then the rest (2), each newest change first. It
+ * holds what the board shows (live, unarchived, for people), the member's own running drafts,
+ * and a sub-task kept off the board while it waits for the member. Whose a session is decides:
+ * another member's agent ranks nothing and shows no draft.
+ */
+export const taskListing = preparedFamily((db, t, key: string) => {
+  const [size, state, filters] = key.split(',')
+  const has = new Set(filters?.split('+'))
+  const { issues, sessions } = t
+  const sessionOn = (is: SQL) =>
+    sql`EXISTS (SELECT 1 FROM ${sessions} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')} AND ${is})`
+  const running = sessionOn(sql`${sessions.status} IN ('starting', 'live')`)
+  const waits = sql`(${issues.needsHuman} OR ${sessionOn(sql`${sessions.asksUser}`)})`
+  const rank = sql<number>`CASE WHEN ${waits} THEN 0 WHEN ${running} THEN 1 ELSE 2 END`
+  const afterUpdatedAt = param(issues.updatedAt, 'afterUpdatedAt')
+  return db
+    .select({ ...getTableColumns(issues), rank: rank.as('rank') })
+    .from(issues)
+    .where(
+      and(
+        listingWhere(
+          t,
+          {
+            repo: false,
+            live: true,
+            unarchived: true,
+            state: state === 'closed' ? 'closed' : 'open',
+            ...(has.has('text') ? { text: true } : {}),
+            order: 'updated',
+          },
+          dialectOf(db),
+        ),
+        inListOf(issues.repoId, Number(size), 'repo'),
+        or(eq(issues.draft, false), running),
+        or(eq(issues.audience, 'human'), waits),
+        ...(has.has('createdBy')
+          ? [eq(issues.createdByActor, param(issues.createdByActor, 'createdBy'))]
+          : []),
+        ...(has.has('updatedSince')
+          ? [gte(issues.updatedAt, param(issues.updatedAt, 'updatedSince'))]
+          : []),
+        ...(has.has('after')
+          ? [
+              sql`(${rank} > ${sql.placeholder('afterRank')} OR (${rank} = ${sql.placeholder('afterRank')} AND (${issues.updatedAt} < ${afterUpdatedAt} OR (${issues.updatedAt} = ${afterUpdatedAt} AND ${issues.id} < ${param(issues.id, 'afterId')}))))`,
+            ]
+          : []),
+      ),
+    )
+    .orderBy(asc(rank), desc(issues.updatedAt), desc(issues.id))
+    .limit(sql.placeholder('limit'))
     .prepare()
 })
 

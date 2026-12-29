@@ -1014,7 +1014,9 @@ const defs = {
       //    opted onto the board only when the agent passes audience: 'human'.
       //
       // Top-level agent discoveries are human-facing proposals. Stage, audience,
-      // and start behavior are forced at this authenticated boundary.
+      // and start behavior are forced at this authenticated boundary. A task an
+      // outside assistant files is no discovery: its person asked for it there, so
+      // it is an ordinary task in its own project (POD-9313).
       const isOperator = isPersonCapability(ctx.caller.capability)
       const origin: 'human' | 'agent' = isOperator ? 'human' : 'agent'
       // B3: a parentId is validated BEFORE anything persists.
@@ -1051,10 +1053,12 @@ const defs = {
       // proposal subtree) stay inert — never auto-started, never board-facing.
       const underProposed =
         parent != null && !isOperator && (await ctx.hierarchy.inProposedSubtree(parent.id))
-      const isAgentTopLevel = origin === 'agent' && !input.parentId
+      const isTopLevel = !input.parentId
+      const isAgentTopLevel =
+        origin === 'agent' && isTopLevel && ctx.caller.principal?.kind !== 'connection'
       const audience: 'human' | 'agent' = isOperator
         ? 'human'
-        : isAgentTopLevel
+        : isTopLevel
           ? 'human'
           : underProposed
             ? 'agent'
@@ -1377,6 +1381,7 @@ const defs = {
           ...(input.sessionId ? { sessionId: input.sessionId as SessionId } : {}),
           ...(input.forceUnknownModel ? { forceUnknownModel: true } : {}),
           ...(input.credential ? { credential: input.credential } : {}),
+          ...(input.prompt ? { prompt: input.prompt } : {}),
         }),
       )
     },
@@ -2091,8 +2096,8 @@ export async function guardIssueCommand(
   def: Pick<AnyIssueCommandDef, 'action' | 'target'>,
   rawInput: unknown,
 ): Promise<void> {
-  // An outside assistant (POD-9275) has a guard of its own: reads bounded to its home issue's
-  // subtree too, no `--outside-scope`, and its member's current rights on top.
+  // An outside assistant (POD-9275) has a guard of its own: reads bounded to its projects
+  // too, no `--outside-scope`, and its member's current rights on top.
   if (caller.principal?.kind === 'connection') {
     await guardConnectionCommand(caller.principal, reports, name, def, rawInput)
     return

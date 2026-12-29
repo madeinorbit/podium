@@ -176,6 +176,36 @@ describe('the issues repository reads only its own workspace', () => {
       // not open that workspace's tree, including its non-deleted children.
       expect(await s.subtreeIds(only(o))).toEqual([only(o)])
       expect(ids(await s.liveIssuesStartedBy([STARTED_BY]), tag)).toEqual([only(tag)])
+      // An assistant's list and its retry lookup (POD-9313).
+      const [any] = await s.listIssueRows()
+      const listing = {
+        repoIds: [REPO],
+        member: any?.ownerUserId ?? '',
+        closed: false,
+        limit: 200,
+      }
+      const listed = await s.listTasksOf(listing)
+      expect(listed.length).toBeGreaterThan(0)
+      onlyOwn(
+        listed.map(({ row }) => row),
+        tag,
+      )
+      const createdBy = listed[0]?.row.createdByActor ?? ''
+      const same = async (over: object) =>
+        (await s.listTasksOf({ ...listing, ...over })).map(({ row }) => row.id)
+      const listedIds = listed.map(({ row }) => row.id)
+      expect(await same({ createdBy, updatedSince: '2000-01-01T00:00:00.000Z' })).toEqual(listedIds)
+      // One row a page, each from where the one before ended, is the same list.
+      const paged: string[] = []
+      for (let after = undefined as (typeof listed)[number]['after'] | undefined; ; ) {
+        const [next] = await s.listTasksOf({ ...listing, limit: 1, ...(after ? { after } : {}) })
+        if (!next) break
+        paged.push(next.row.id)
+        after = next.after
+      }
+      expect(paged).toEqual(listedIds)
+      expect(await s.listTasksOf({ ...listing, repoIds: [] })).toEqual([])
+      expect((await s.filedBy(createdBy, REPO)).map((row) => row.id)).toContain(listedIds[0])
 
       const onMachines = await s.liveWorktreeIssuesOnMachines([MACHINE])
       expect(ids(onMachines.get(MACHINE) ?? [], tag)).toEqual([iss(2)])

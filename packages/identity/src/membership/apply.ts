@@ -16,7 +16,7 @@ import type { MemberRows, MembershipSnapshot, MemberWrite } from '../types'
 export async function applyMembership(
   rows: MemberRows,
   membership: MembershipSnapshot,
-  options: { caughtUp?: boolean } = {},
+  options: { caughtUp?: boolean; relink?: boolean } = {},
 ): Promise<void> {
   // Inviting does not write a member row. During an upgrade the writer stamps
   // the version on a pre-existing row without changing its member facts. An
@@ -27,7 +27,7 @@ export async function applyMembership(
     if (options.caughtUp && rows.invited) await rows.invited(memberWriteOf(membership))
     return
   }
-  await rows.write(memberWriteOf(membership))
+  await rows.write({ ...memberWriteOf(membership), ...(options.relink ? { relink: true } : {}) })
 }
 
 function memberWriteOf(membership: MembershipSnapshot): MemberWrite {

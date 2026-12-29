@@ -14,21 +14,50 @@ import type { AssistantConnectionId, UserId, WorkspaceId } from '@podium/model'
 import { asUserId, AssistantConnectionId as ConnectionIdSchema } from '@podium/model'
 import type { DataComposition } from '../../workspace-composition'
 import { HostRefusal, type HostRefusalCode, type WorkspaceHost } from '../../workspace-host'
-import { type ConnectRefusalReason, REVOKED_REFUSAL, type ResolvedConnection } from './service'
+import {
+  type ConnectRefusalReason,
+  connectionName,
+  REVOKED_REFUSAL,
+  type ResolvedConnection,
+} from './service'
 
 /** The hosted plugin's port, `PodiumPluginHooks.assistantConnections`. */
 export interface PluginAssistantConnections {
   /**
-   * The account allowed this client for this workspace: its live connection there, made with a
-   * home issue when there is none. After a revoke it is a new id. Call it once per consent,
+   * The account allowed this client for this workspace: its live connection there, made when
+   * there is none. After a revoke it is a new id. Call it once per consent,
    * from the consent's own answer.
    */
   connect(input: {
     readonly workspaceId: WorkspaceId
     readonly accountId: string
     readonly clientId: string
+    /** The name the client registered with. */
     readonly clientName: string
+    /**
+     * What the person called it on the consent page, only when they changed the prefilled name
+     * (POD-9320). Absent, a connection that is live already keeps the name it has.
+     */
+    readonly name?: string
+    /**
+     * What the person chose on the consent page: `true`, it sees and steers their tasks in the
+     * workspace; `false`, only the tasks it starts. It holds for a live connection too. Absent,
+     * nobody was asked: a new connection reaches only what it starts, a live one keeps its reach.
+     */
+    readonly allTasks?: boolean
   }): Promise<PluginConnectOutcome>
+  /**
+   * What the account's live connection of this client is called and reaches now, for the consent
+   * page to show before anyone allows anything (POD-9320). It writes nothing. `undefined`: there
+   * is no live connection, the account is no active member, or the workspace does not exist or is
+   * deleted. THROWS when that cannot be known now, as {@link isLive} does: then show neither
+   * choice as the present one.
+   */
+  current(input: {
+    readonly workspaceId: WorkspaceId
+    readonly accountId: string
+    readonly clientId: string
+  }): Promise<{ readonly name: string; readonly allTasks: boolean } | undefined>
   /**
    * Is the connection live, for this account and this client, and is the account an active
    * member? Never keep the answer: it is how a revoke takes effect. False for a workspace that
@@ -106,7 +135,7 @@ async function liveConnectionOf(
 /**
  * THE ENDPOINT'S CHECK ON EVERY CALL, after it verified the token's signature, audience and
  * expiry: the connection is live, it is this account's and this client's, the account is an
- * active member, and the home issue is open. The answer is the principal to run the call as.
+ * active member, and the connection is not paused. The answer is the principal to run the call as.
  * It is the same question every later act of the connection asks (POD-9295).
  */
 export async function principalOfToken(
@@ -140,7 +169,7 @@ export function pluginAssistantConnections(
     }
   }
   return {
-    connect: async ({ workspaceId, accountId, clientId, clientName }) => {
+    connect: async ({ workspaceId, accountId, clientId, clientName, name, allTasks }) => {
       try {
         return await within(workspaceId, async (workspace): Promise<PluginConnectOutcome> => {
           let member = await memberOfAccount(workspace, accountId)
@@ -159,6 +188,8 @@ export function pluginAssistantConnections(
           const outcome = await workspace.services.assistantConnections.connect(member, {
             clientId,
             clientName,
+            ...(name === undefined ? {} : { name }),
+            ...(allTasks === undefined ? {} : { allTasks }),
           })
           return outcome.ok ? { ok: true, connectionId: outcome.connection.id } : outcome
         })
@@ -169,6 +200,19 @@ export function pluginAssistantConnections(
           reason: 'workspace-unavailable',
           message: 'This workspace is not available.',
         }
+      }
+    },
+    current: async ({ workspaceId, accountId, clientId }) => {
+      try {
+        return await within(workspaceId, async (workspace) => {
+          const member = await memberOfAccount(workspace, accountId)
+          const live =
+            member && (await workspace.services.assistantConnections.liveOf(member, clientId))
+          return live ? { name: connectionName(live), allTasks: live.allTasks } : undefined
+        })
+      } catch (error) {
+        if (refusedWith(error, GONE)) return undefined
+        throw error
       }
     },
     isLive: async ({ workspaceId, ...claims }) => {

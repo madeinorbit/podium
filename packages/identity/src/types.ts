@@ -619,11 +619,23 @@ export interface MemberRows {
    * invitation is refused.
    */
   exists?(memberId: string): Promise<boolean>
+  /**
+   * The active member rows that name no account. The catch-up links those whose membership is
+   * active (`MemberWrite.relink`): a workspace moved from another server could keep the source's
+   * version on the row, which hid the platform's own first change (POD-9311). Absent: nothing
+   * is linked.
+   */
+  unlinked?(): Promise<string[]>
 }
 
 export interface MemberWrite {
   memberId: string
   version: number
+  /**
+   * This is the membership as it is now, for a row that names no account. It is written whatever
+   * version the row carries, and only while the row is active and still names none.
+   */
+  relink?: true
   /** A newer authority revision fences work even when intervening changes collapsed. */
   authorizationVersion?: number
   state: 'invited' | 'active' | 'disabled' | 'removed'

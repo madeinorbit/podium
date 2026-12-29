@@ -135,7 +135,10 @@ export async function assistantHarness(options: AssistantHarnessOptions = {}) {
   }
   const app = process()
 
-  const connected = await reg.services.assistantConnections.connect(member, TEST_CLIENT)
+  const connected = await reg.services.assistantConnections.connect(member, {
+    ...TEST_CLIENT,
+    allTasks: true,
+  })
   if (!connected.ok) throw new Error(`refused: ${connected.reason}`)
   const { connection } = connected
   const subject: TokenSubject = {

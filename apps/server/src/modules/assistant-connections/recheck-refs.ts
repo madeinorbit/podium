@@ -6,15 +6,13 @@
  * transaction that takes reach away schedules this job, which takes back what the assistant may
  * no longer send (`recheck-job.ts`). This module imports no handler.
  *
- *  - The connection ended, its member was disabled, or its repositories changed: `ending.ts` and
- *    `service.ts` schedule.
- *  - Its home issue was closed, archived or deleted, a task got another parent, or a session
- *    another task: the issue and session stores call {@link recheckRepliesAfter} from the write
- *    every such change goes through, whoever makes it. Without a connection that is one indexed
- *    read. It names whom to ask again and decides nothing: a move inside the home issue's tree
- *    is one more check that finds nothing.
+ *  - The connection ended, was paused or lost projects or tasks in Settings, or its member was
+ *    disabled: `ending.ts` and `service.ts` schedule.
+ *
+ * A task or a session that moves schedules nothing (POD-9313): what the assistant reaches is its
+ * person's projects, and a reply not yet with a machine is checked where it goes now.
  */
-import type { AssistantConnectionId, IssueId, SessionId } from '@podium/model'
+import type { AssistantConnectionId } from '@podium/model'
 import { z } from 'zod'
 import type { SessionStore } from '../../store'
 import type { JobKindRef } from '../jobs/kinds'
@@ -40,28 +38,4 @@ export async function scheduleReplyRecheck(
     key: id,
     payload: { connectionId: id },
   })
-}
-
-/** A committed change of the tasks that may take reach away from an assistant. */
-export type TaskReachChange =
-  /** Closed, archived or deleted: an assistant whose home it is pauses. */
-  | { readonly kind: 'paused'; readonly issue: IssueId }
-  /** A task left this parent, with everything under it. */
-  | { readonly kind: 'left-parent'; readonly parent: IssueId }
-  /** A session is about to leave the task its row still names. */
-  | { readonly kind: 'session-leaving'; readonly session: SessionId }
-
-/** In the change's own transaction: schedule the check of every live connection it may touch. */
-export async function recheckRepliesAfter(
-  store: SessionStore,
-  change: TaskReachChange,
-): Promise<void> {
-  const rows = store.assistantConnections
-  const connections =
-    change.kind === 'paused'
-      ? await rows.liveOfHome(change.issue)
-      : change.kind === 'left-parent'
-        ? await rows.liveAboveIssue(change.parent)
-        : await rows.liveAboveSession(change.session)
-  for (const id of connections) await scheduleReplyRecheck(store, id)
 }

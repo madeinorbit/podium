@@ -87,12 +87,11 @@ async function workspace(store: SessionStore, account: string) {
     },
   })
   const catchUp = vi.fn(async () => ({ applied: 0 }))
+  // The members' and machines' rows are synced: their writes need the change log.
+  composeWorkspaceLedger(store, { now: Date.now })
   const services = {
     assistantConnections: new AssistantConnectionService({
       store,
-      writer: composeWorkspaceLedger(store, { now: Date.now }).ledger.writes.system(
-        'issues.server',
-      ),
       now: Date.now,
     }),
   }
@@ -169,6 +168,73 @@ describe('the platform port', () => {
     expect(h.holds.open).toBe(0)
   })
 
+  it('reaches all of the person’s tasks only when the consent page said so', async () => {
+    const h = await harness()
+    const reachOf = async (allTasks?: boolean) => {
+      const clientId = `client-${allTasks}`
+      const claims = { workspaceId: A, accountId: 'acct_a', clientId, clientName: 'C' }
+      const made = await h.port.connect({
+        ...claims,
+        ...(allTasks === undefined ? {} : { allTasks }),
+      })
+      if (!made.ok) throw new Error(made.reason)
+      return (await h.a.services.assistantConnections.get(made.connectionId))?.allTasks
+    }
+    expect([await reachOf(), await reachOf(false), await reachOf(true)]).toEqual([
+      false,
+      false,
+      true,
+    ])
+  })
+
+  it('carries the name the person gave it on the consent page', async () => {
+    const h = await harness()
+    const client = {
+      workspaceId: A,
+      accountId: 'acct_a',
+      clientId: 'client-n',
+      clientName: 'Cursor',
+    }
+    const made = await h.port.connect({ ...client, name: 'Grok bot' })
+    if (!made.ok) throw new Error(made.reason)
+    expect(await h.port.connect(client)).toEqual(made)
+    expect(await h.a.services.assistantConnections.get(made.connectionId)).toMatchObject({
+      clientName: 'Cursor',
+      nickname: 'Grok bot',
+    })
+  })
+
+  it('current: a live connection’s name and reach, before anyone allows anything', async () => {
+    const h = await harness()
+    const claims = { workspaceId: A, accountId: 'acct_a', clientId: 'client-c' }
+    const now = async (over: object = {}) => await h.port.current({ ...claims, ...over })
+    expect(await now()).toBeUndefined()
+    expect(await h.a.services.assistantConnections.list(h.a.member)).toEqual([])
+    const allow = { ...claims, clientName: 'Cursor' }
+    const made = await h.port.connect(allow)
+    if (!made.ok) throw new Error(made.reason)
+    expect(await now()).toEqual({ name: 'Cursor', allTasks: false })
+    // What the person allows is what holds from then on; nothing said keeps it.
+    expect(await h.port.connect({ ...allow, name: 'Grok bot', allTasks: true })).toEqual(made)
+    expect(await h.port.connect(allow)).toEqual(made)
+    expect(await now()).toEqual({ name: 'Grok bot', allTasks: true })
+    await h.port.connect({ ...allow, allTasks: false })
+    expect(await now()).toEqual({ name: 'Grok bot', allTasks: false })
+
+    expect(await now({ accountId: 'acct_nobody' })).toBeUndefined()
+    h.a.source.unavailable = true
+    await expect(now()).rejects.toThrow()
+    h.a.source.unavailable = false
+    h.refusals.set(A, 'workspace_suspended')
+    await expect(now()).rejects.toMatchObject({ code: 'workspace_suspended' })
+    h.refusals.set(A, 'workspace_deleted')
+    expect(await now()).toBeUndefined()
+    h.refusals.delete(A)
+    await h.a.services.assistantConnections.revoke(h.a.member, made.connectionId)
+    expect(await now()).toBeUndefined()
+    expect(h.holds.open).toBe(0)
+  })
+
   it('takes the account, never the member id, and makes nobody a member', async () => {
     const h = await harness()
     const before = (await h.a.data.store.users.listIncludingDisabled()).length
@@ -209,9 +275,9 @@ describe('the platform port', () => {
       await h.port.connect({ workspaceId: A, accountId: 'acct_stranger', ...CLIENT }),
     ).toMatchObject({ ok: false, reason: 'not-a-member' })
     expect(await h.live(A, id, 'acct_stranger')).toBe(false)
-    expect(await principalOfToken(h.a.data, { ...claims, accountId: 'acct_stranger' })).toMatchObject(
-      { ok: false },
-    )
+    expect(
+      await principalOfToken(h.a.data, { ...claims, accountId: 'acct_stranger' }),
+    ).toMatchObject({ ok: false })
     h.a.source.unavailable = true
     await expect(
       h.port.connect({ workspaceId: A, accountId: 'acct_a', ...CLIENT }),

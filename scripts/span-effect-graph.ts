@@ -523,8 +523,8 @@ export const NOT_A_SPAN_OPENER: readonly OpenerExemption[] = [
   },
   {
     file: 'packages/identity/src/types.ts',
-    line: 644,
-    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610. POD-8710 documents the admin device list above it, moving it from 612 to 613. POD-9037 documents the cli sign-in kind above it, moving it from 621 to 622. The per-resolution readOnly option (POD-9044) moves it from 622 to 624. MembershipOperations.activeMemberIds (POD-9147) moves it from 624 to 626. The ownTransactions option (POD-9284) moves it to 638. MembershipOperations.activeMemberOfAccount (POD-9311) moves it from 638 to 644.',
+    line: 656,
+    why: 'AppliedCursor.transaction is the hosted applied-cursor port (PDM-509), bound by the server to SessionStore.transact, already classified above. The forwarding port does not introduce an independent span. POD-7766 moves it from 431 to 442 with the readOnly option and membersOfAccount above it; POD-7295 moves it to 450 with expiry scheduling and workspace binding metadata; POD-7947 moves it to 506 with change notices, followChanges and sweepExpired; later additions above it to 521; POD-8439 to 529 with the memberLimit option; subsequent sign-in, membership and delivery policy types move it to 610. POD-8710 documents the admin device list above it, moving it from 612 to 613. POD-9037 documents the cli sign-in kind above it, moving it from 621 to 622. The per-resolution readOnly option (POD-9044) moves it from 622 to 624. MembershipOperations.activeMemberIds (POD-9147) moves it from 624 to 626. The ownTransactions option (POD-9284) moves it to 638. activeMemberOfAccount (POD-9311) moves it to 644, and MemberRows.unlinked with MemberWrite.relink to 656.',
   },
   {
     file: 'apps/daemon/src/db/connection.ts',
@@ -1730,18 +1730,6 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- pure resolvers and predicates a method hands back ------------------ */
-  'apps/server/src/store/issues.ts#IssueReachHooks.paused': {
-    kind: 'contained',
-    why: "an indexed read of the live assistant connections, and for each one found a job row (`recheckRepliesAfter`, bound in store.ts), both on the store's own connection inside the span. A rollback removes the rows; the wake-up of the job runners is registered with `afterCommit`.",
-  },
-  'apps/server/src/store/issues.ts#IssueReachHooks.leftParent': {
-    kind: 'contained',
-    why: 'the same read and job rows as `IssueReachHooks.paused`, for the task an issue leaves (POD-9292).',
-  },
-  'apps/server/src/store/sessions.ts#SessionsRepository.leavingTask': {
-    kind: 'contained',
-    why: 'the same read and job rows as `IssueReachHooks.paused`, for the task a session leaves (POD-9292).',
-  },
   'apps/server/src/store/issues.ts#IssuesRepository.resolveRepoIdForPath': {
     kind: 'contained',
     why: 'a pure repo-id resolver injected at construction',

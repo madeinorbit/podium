@@ -70,6 +70,7 @@ import {
 import { resolveLaunchSelection } from './model-validation'
 import { AgentProfileService } from './modules/agent-profiles/service'
 import { ApprovalService } from './modules/approvals/service'
+import { bindReplyCheck } from './modules/assistant-connections/hand-over-check'
 import {
   connectionReplyCheck,
   replyMessageDecision,
@@ -122,11 +123,7 @@ import { storedByteUploads } from './modules/files/stored-bytes'
 import { WriteFunnel } from './modules/funnel'
 import { createGitReader, resolveGitMachine } from './modules/git/read'
 import { HostsService } from './modules/hosts/service'
-import {
-  answerMachineOf,
-  bindReplyCheck,
-  orderAnswerCommand,
-} from './modules/interactions/answer-command'
+import { answerMachineOf, orderAnswerCommand } from './modules/interactions/answer-command'
 import { InteractionService } from './modules/interactions/service'
 import { storedSessionDeps } from './modules/interactions/stored-session'
 import { IssueSessionRows } from './modules/issue-session-rows'
@@ -890,7 +887,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   })
   const assistantConnections = new AssistantConnectionService({
     store,
-    writer: writes.system('issues.server'),
     now,
     ...(parts.assistantSignIns ? { signIns: parts.assistantSignIns } : {}),
   })

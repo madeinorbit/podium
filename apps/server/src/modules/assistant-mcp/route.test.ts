@@ -31,24 +31,27 @@ afterEach(() => disposeOracles())
 const METADATA_URL = `${TEST_API_ORIGIN}${PROTECTED_RESOURCE_METADATA_PATH}`
 const OBJECT = { type: 'object', properties: {} } as const
 
-/** Says what the call runs as, and reads the home issue as the connection. */
+/** Says what the call runs as, and lists its person's tasks. */
 const whoami: AssistantTool = {
   name: 'whoami',
   description: 'Test tool: what this call runs as.',
   inputSchema: OBJECT,
   run: async (_args, ctx) => {
-    ctx.noteTask(ctx.connection.homeIssueId)
-    const home = (await ctx.issueCommand('get', { id: ctx.connection.homeIssueId })) as {
-      title: string
-    }
+    const repos = await ctx.reads.repos()
+    const [task] = await ctx.reads.tasks({
+      repoIds: repos.flatMap((repo) => repo.repoId ?? []),
+      closed: false,
+      mine: false,
+      limit: 1,
+    })
+    if (task) ctx.noteTask(task.node.id)
     const answer = {
       connection: ctx.connection.id,
       actsFor: ctx.principal.onBehalfOf,
       workspace: ctx.principal.workspaceId,
-      home: home.title,
+      task: task?.node.title,
       origin: ctx.origin,
-      repos: (await ctx.reads.repos()).map((repo) => repo.path),
-      createdBy: await ctx.reads.createdBy(ctx.connection.homeIssueId),
+      repos: repos.map((repo) => repo.path),
     }
     return { content: [{ type: 'text', text: JSON.stringify(answer) }] }
   },
@@ -113,16 +116,24 @@ describe('the address', () => {
 describe('both protocol versions', () => {
   it.each(['legacy', 'modern'] as const)('%s: lists its own tools and runs one', async (era) => {
     const h = await assistantHarness({ tools: [whoami] })
+    const { issues } = h.services
+    const task = await issues.crud.create(issues.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Theirs',
+      startNow: false,
+      ownerUserId: h.member,
+    })
     const client = await h.client(era)
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['whoami'])
+    const slug = TEST_WORKSPACE_PAGE.split('/w/')[1]
+    expect(client.getInstructions()).toContain(`the Podium workspace "${slug}"`)
     expect(JSON.parse(textOf(await client.callTool({ name: 'whoami', arguments: {} })))).toEqual({
       connection: h.connection.id,
       actsFor: h.member,
       workspace: h.store.workspaceId,
-      home: TEST_CLIENT.clientName,
+      task: 'Theirs',
       origin: TEST_WORKSPACE_PAGE,
       repos: ['/r'],
-      createdBy: h.member,
     })
     await vi.waitFor(() => expect(h.audit.at(-1)?.tool).toBe('whoami'))
     await client.close()
@@ -131,7 +142,7 @@ describe('both protocol versions', () => {
       status: 200,
       method: 'tools/call',
       tool: 'whoami',
-      task: h.connection.homeIssueId,
+      task: task.id,
       connection: h.connection.id,
       member: h.member,
       client: TEST_CLIENT.clientId,
@@ -323,17 +334,16 @@ describe('the connection, read on every call', () => {
     expect((await h.post(LIST_TOOLS, { token })).status).toBe(200)
   })
 
-  it('a closed home issue is a sentence for the person, not a new sign-in', async () => {
+  it('a paused connection is a sentence for the person, not a new sign-in', async () => {
     const h = await assistantHarness()
-    const { issues } = h.services
-    await issues.crud.close(issues.reports.store.serverWriter, h.connection.homeIssueId)
+    await h.services.assistantConnections.updatePolicy(h.member, h.connection.id, { paused: true })
     const token = await h.token()
     const response = await h.post(LIST_TOOLS, { token })
     expect(response.status).toBe(200)
     expect((await rpcAnswer(response)).error).toMatchObject({
       code: ASSISTANT_REFUSED,
-      message: expect.stringContaining('Reopen it to resume'),
-      data: { reason: 'home-issue-closed' },
+      message: expect.stringContaining('is paused in Podium'),
+      data: { reason: 'paused' },
     })
     const notified = await h.post(
       { jsonrpc: '2.0', method: 'notifications/initialized' },

@@ -14,7 +14,7 @@
  *     workspace header, query or body field is not read. The edge then holds that workspace for
  *     the request as it does for every other route.
  *  2. IN THE WORKSPACE ({@link AssistantEndpoint.serve}): the connection is live, it is this
- *     account's and this client's, the account is an active member, and the home issue is open
+ *     account's and this client's, the account is an active member, and it is not paused
  *     (`principalOfToken`). Read on every call and never kept, so a revoke or a disabled member
  *     holds on the next call in any process, while the token is still valid.
  *
@@ -27,7 +27,7 @@
  *  - 503 "try again": the workspace, the keys or the database cannot answer now, or the
  *    workspace is suspended. Never a 401, which would make the person reconnect for nothing.
  *  - A JSON-RPC error whose message is the sentence the person needs, when the person can end
- *    it in Podium (the home issue is closed, archived or deleted).
+ *    it in Podium (the connection is paused).
  *
  * ONE LOG LINE PER REQUEST, served or refused ({@link AssistantAuditLine}): who, which tool,
  * which task, what came of it. It holds no argument, title or message. Only a request the
@@ -51,19 +51,19 @@ import { SyncSubmitRefusedError } from '@podium/protocol'
 import type { Hono } from 'hono'
 import type { JWTVerifyGetKey } from 'jose'
 import { failureTextLogged } from '../../client-error-diagnostics'
-import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { DataComposition } from '../../workspace-composition'
 import type { TokenNamedWorkspace } from '../../workspace-edge'
 import { principalOfToken } from '../assistant-connections/platform-port'
 import { withRepoNames } from '../assistant-connections/repo-names'
 import { NO_SUCH_PROCEDURE } from '../issues/relay-gate'
-import { readableRepos } from '../repos/readable'
+import { assistantInstructions } from './instructions'
 import {
   type AssistantMcpLimits,
   type Budget,
   DEFAULT_ASSISTANT_MCP_LIMITS,
   takeBudget,
 } from './limits'
+import { assistantReads } from './reads'
 import {
   ASSISTANT_MCP_PATH,
   ASSISTANT_SCOPE,
@@ -74,6 +74,7 @@ import {
   PROTECTED_RESOURCE_METADATA_ROOT_PATH,
   protectedResourceMetadata,
 } from './resource'
+import { assistantRunReads } from './run-control'
 import { oneLine } from './text'
 import {
   bearerToken,
@@ -82,12 +83,7 @@ import {
   tokenKeys,
   type VerifiedAssistantToken,
 } from './token'
-import {
-  ASSISTANT_TOOLS,
-  type AssistantReads,
-  type AssistantTool,
-  type AssistantToolContext,
-} from './tools'
+import { ASSISTANT_TOOLS, type AssistantTool, type AssistantToolContext } from './tools'
 
 const log = createLogger('server:assistant-mcp')
 
@@ -304,26 +300,6 @@ function factsOf(message: Record<string, unknown>, request: Request): MessageFac
 // The tools
 // ---------------------------------------------------------------------------
 
-/** The reads the issue commands do not carry (tools.ts), on this call's workspace. */
-function readsOf(
-  workspace: Pick<DataComposition, 'store' | 'services'>,
-  principal: ConnectionCommandPrincipal,
-): AssistantReads {
-  const { store, services } = workspace
-  return {
-    repos: async () => await readableRepos(store, principal),
-    openInteractions: async (sessionIds) => {
-      // One statement says which sessions have an ask at all; most have none.
-      const counts = await store.interactions.openCountsOf(sessionIds)
-      const open = [...counts].flatMap(([sessionId, count]) => (count > 0 ? [sessionId] : []))
-      return (await Promise.all(open.map((id) => services.interactions.listOpen(id)))).flat()
-    },
-    createdBy: async (issueId) =>
-      (await services.issues.reports.getMeta(issueId))?.createdByActor ?? null,
-    interaction: async (id) => await services.interactions.get(id),
-  }
-}
-
 /** A thrown error as the assistant reads it (see `AssistantTool.run`). */
 async function errorText(
   error: unknown,
@@ -337,18 +313,24 @@ async function errorText(
   return oneLine(withRepoNames(words, await store.repos.listRepoPaths().catch(() => [])))
 }
 
+/** The requests whose answer carries the server's instructions, in either protocol era. */
+const GREETINGS: ReadonlySet<string> = new Set(['initialize', 'server/discover'])
+
 /** The MCP server of one request, listing exactly the registry's tools. */
 function mcpServer(
   tools: readonly AssistantTool[],
   version: string,
-  context: AssistantToolContext,
+  context: Omit<AssistantToolContext, 'signal'>,
   store: DataComposition['store'],
 ): McpServer {
   const server = new McpServer(
     { name: 'podium', title: 'Podium', version },
     // Declared with an empty registry too, so `tools/list` answers []. The list never changes
     // while a client is connected, and nothing else is offered.
-    { capabilities: { tools: { listChanged: false } } },
+    {
+      capabilities: { tools: { listChanged: false } },
+      instructions: assistantInstructions(context),
+    },
   )
   for (const tool of tools) {
     server.registerTool(
@@ -360,9 +342,10 @@ function mcpServer(
         ...(tool.outputSchema ? { outputSchema: fromJsonSchema(tool.outputSchema) } : {}),
         ...(tool.annotations ? { annotations: tool.annotations } : {}),
       },
-      async (args: Record<string, unknown>) => {
+      async (args: Record<string, unknown>, call) => {
         try {
-          return await tool.run(args ?? {}, context)
+          // The SDK aborts it when the HTTP request goes away or its answer is no longer read.
+          return await tool.run(args ?? {}, { ...context, signal: call.mcpReq.signal })
         } catch (error) {
           const text = await errorText(error, tool.name, store)
           return { isError: true, content: [{ type: 'text', text }] }
@@ -584,7 +567,7 @@ export class AssistantEndpoint {
       log.warn('the use of an assistant connection was not noted', { err: error })
     })
 
-    const context: AssistantToolContext = {
+    const context: Omit<AssistantToolContext, 'signal'> = {
       principal,
       connection,
       issueCommand: async (proc, input) => {
@@ -602,9 +585,14 @@ export class AssistantEndpoint {
         if (named) line.ask = named
         if (result) line.result = result
       },
-      // Only a tool links into Podium; the platform is asked for the workspace's page once.
-      origin: tool ? await this.deps.config.workspaceAppUrl(token.workspaceId) : '',
-      reads: readsOf(workspace, principal),
+      // A tool links into Podium, and the greeting names the workspace; no other call asks the
+      // platform for the workspace's page.
+      origin:
+        tool || GREETINGS.has(method ?? '')
+          ? await this.deps.config.workspaceAppUrl(token.workspaceId)
+          : '',
+      reads: assistantReads(workspace, principal),
+      runs: assistantRunReads(workspace.store),
       services: workspace.services,
       now: this.now,
     }

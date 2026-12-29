@@ -442,6 +442,24 @@
       "encoded": "{\"relayed\":true,\"message\":\"message\"}"
     },
     {
+      "schema": "CommitNameField",
+      "variant": "minimal",
+      "wire": "0123456789abcdef0123456789abcdef01234567",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
+    },
+    {
+      "schema": "CommitNameField",
+      "variant": "full",
+      "wire": "0123456789abcdef0123456789abcdef01234567",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"0123456789abcdef0123456789abcdef01234567\""
+    },
+    {
       "schema": "DesktopClearSignInsCommandBody",
       "variant": "minimal",
       "wire": {
@@ -1738,12 +1756,35 @@
         "worktreePath": "worktreePath",
         "branch": "branch",
         "parentBranch": "parentBranch",
-        "autoRebase": true
+        "autoRebase": true,
+        "expectedHead": "0123456789abcdef0123456789abcdef01234567"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"autoRebase\":true}"
+      "encoded": "{\"issueId\":\"issueId\",\"repoPath\":\"repoPath\",\"worktreePath\":\"worktreePath\",\"branch\":\"branch\",\"parentBranch\":\"parentBranch\",\"autoRebase\":true,\"expectedHead\":\"0123456789abcdef0123456789abcdef01234567\"}"
+    },
+    {
+      "schema": "IssueMergeRunIf",
+      "variant": "minimal",
+      "wire": {
+        "expectedHead": "0123456789abcdef0123456789abcdef01234567"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"expectedHead\":\"0123456789abcdef0123456789abcdef01234567\"}"
+    },
+    {
+      "schema": "IssueMergeRunIf",
+      "variant": "full",
+      "wire": {
+        "expectedHead": "0123456789abcdef0123456789abcdef01234567"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"expectedHead\":\"0123456789abcdef0123456789abcdef01234567\"}"
     },
     {
       "schema": "IssuePrCommandBody",

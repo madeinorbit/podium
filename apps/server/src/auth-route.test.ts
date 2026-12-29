@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import { serverRelocationDestination } from '@podium/client-core/live-connection'
 import { firstAdminMemberId, type UserId } from '@podium/model'
 import { httpsRequiredRefusal, MEMBER_FENCE_HEADER, MEMBER_FENCE_REFUSAL } from '@podium/protocol'
+import { sql } from 'drizzle-orm'
 import { Hono } from 'hono'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
@@ -28,6 +29,7 @@ import type { SessionStore } from './store'
 import { openTestStore } from './test-support/open-test-store'
 import { testStoreEngine } from './test-support/pg-test-database'
 import { MOVE_TARGET_MACHINE, moveToCandidate } from './test-support/server-move'
+import { storeSql } from './test-support/store-sql'
 import {
   memberResolution,
   openTestIdentity,
@@ -56,7 +58,7 @@ function makeApp(opts: Partial<AuthRouteOptions> = {}) {
   registerAuthRoute(app, () => ({
     identity: identity.workspace,
     memberOfRequest: identity.memberOfRequest,
-    memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
+    memberOfAccount: (accountId) => store.users.activeMemberOfAccount(accountId),
     ...opts,
   }))
   return app
@@ -263,7 +265,7 @@ describe('POST /auth/login', () => {
     registerAuthRoute(app, () => ({
       identity: identity.workspace,
       memberOfRequest: identity.memberOfRequest,
-      memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
+      memberOfAccount: (accountId) => store.users.activeMemberOfAccount(accountId),
       readiness: () => readiness,
       controlPlaneAvailable: () => true,
     }))
@@ -293,7 +295,7 @@ describe('POST /auth/login', () => {
     registerAuthRoute(app, () => ({
       identity: identity.workspace,
       memberOfRequest: identity.memberOfRequest,
-      memberOfAccount: (accountId) => store.users.findMemberByAccount(accountId),
+      memberOfAccount: (accountId) => store.users.activeMemberOfAccount(accountId),
     }))
     expect((await post(app, '/auth/login', { password: PASSWORD })).status).toBe(503)
   })
@@ -427,6 +429,15 @@ describe('POST /auth/login', () => {
     expect(
       (await post(app, '/auth/login', { email: 'user:sole', password: PASSWORD })).status,
     ).toBe(401)
+  })
+
+  test('a member whose row names no account signs in, as after a server move (POD-9311)', async () => {
+    await identity.credentials.setPassword(admin, PASSWORD)
+    await storeSql(store).run(sql`UPDATE users SET account_id = NULL WHERE id = ${admin}`)
+    expect((await store.users.get(admin))?.accountId).toBeNull()
+    const res = await post(makeApp(), '/auth/login', { password: PASSWORD })
+    expect(res.status).toBe(200)
+    expect(cookieOf(res)).toBeDefined()
   })
 
   test('a disabled member cannot sign in, and can again once enabled', async () => {
@@ -697,7 +708,7 @@ describe.skipIf(testStoreEngine() === 'pg')('the server-transfer claim', () => {
         identity: targetIdentity.workspace,
         memberOfRequest: targetIdentity.memberOfRequest,
         memberOfAccount: (id) =>
-          target?.users.findMemberByAccount(id) ?? Promise.resolve(undefined),
+          target?.users.activeMemberOfAccount(id) ?? Promise.resolve(undefined),
       })
       const claim = relocations.take('move-1')('desktop-socket')
       expect(claim).toMatch(/^[A-Za-z0-9_-]{43}$/)

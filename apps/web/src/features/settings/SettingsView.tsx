@@ -150,9 +150,9 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
   cloud: ({ settings, patch, openIssue }) => (
     <CloudSection settings={settings} patch={patch} openIssue={openIssue} />
   ),
-  connections: ({ trpc, openIssue }) => (
+  connections: ({ trpc }) => (
     <SettingsPageSection id="connections">
-      <ConnectionsSection trpc={trpc} onOpenIssue={openIssue} />
+      <ConnectionsSection trpc={trpc} />
     </SettingsPageSection>
   ),
   memory: () => (
