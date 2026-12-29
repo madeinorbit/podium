@@ -428,6 +428,13 @@ export const PROCESS_STATE: readonly ProcessStateEntry[] = [
     'a Request, weakly',
     "the release of a request's hold; goes with the request",
   ),
+  scoped(
+    `${S}workspace-edge.ts`,
+    'artifactPathSlugs',
+    'a Request, weakly',
+    CASE.edge,
+    'the slug its artifact path named, resolved to the workspace it is bound to; goes with the request',
+  ),
   // --- The store and its executor ---
   nothing(
     `${S}store/commit-open.ts`,

@@ -32,6 +32,7 @@ import {
   resolveRouterAddresses,
 } from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
+import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
 import { admitClientUpgrade } from './gateway/client-upgrade'
 import {
   connectionFactsOf,
@@ -997,6 +998,55 @@ describe('hosted edge, two workspaces in one database', () => {
     asked.length = 0
     await bind(`/live/where?workspace=ws_${'0'.repeat(27)}`)
     expect(asked).toEqual([])
+  })
+
+  it('opens an artifact link that names its workspace by slug, as the web app builds it (POD-9421)', async () => {
+    const bytes = (body: string) => ({
+      readStream: async () => ({
+        body: new Response(body).body as ReadableStream<Uint8Array>,
+        size: body.length,
+        contentType: 'text/html',
+        etag: 'page',
+      }),
+    })
+    const slugs = createWorkspaceEdge({
+      mode: 'hosted',
+      host: fixedHost([servedA, servedB]),
+      // `old-acme` is a former slug of A, as the slug history resolves it.
+      resolveSlug: async (slug) =>
+        slug === 'beta'
+          ? servedB.id
+          : slug === 'acme' || slug === 'old-acme'
+            ? servedA.id
+            : undefined,
+    })
+    const hono = new Hono()
+    hono.use('*', slugs.middleware)
+    registerArtifactRoute(
+      hono,
+      (id) => bytes(id === servedA.id ? 'page of A' : 'page of B'),
+      edgeWorkspaceBinding('hosted'),
+    )
+    const open = (workspace: string, headers: Record<string, string> = {}, query = '') =>
+      hono.request(
+        `${ORIGIN}/files/artifact/workspace/${workspace}/iss_1/art_1/page.html${query}`,
+        { headers: { cookie: aliceCookie, ...headers } },
+      )
+    for (const slug of ['acme', 'old-acme']) {
+      const opened = await open(slug)
+      expect(opened.status, slug).toBe(200)
+      expect(await opened.text()).toBe('page of A')
+    }
+    // The same workspace named twice is one workspace.
+    expect((await open('acme', { 'Podium-Workspace-Id': servedA.id })).status).toBe(200)
+    expect((await open('acme', {}, '?workspace=old-acme')).status).toBe(200)
+    // Another workspace's slug and an unknown one answer alike; two workspaces conflict.
+    for (const slug of ['beta', 'nobody']) {
+      const refused = await open(slug)
+      expect(refused.status, slug).toBe(404)
+      expect(await refused.json()).toEqual({ error: 'workspace_not_found' })
+    }
+    expect((await open('beta', { 'Podium-Workspace-Id': servedA.id })).status).toBe(400)
   })
 
   it('a process without the slug lookup refuses a slug header 400', async () => {
