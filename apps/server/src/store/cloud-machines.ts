@@ -30,7 +30,21 @@ import type {
   UserId,
 } from '@podium/model'
 import { DEFAULT_CLOUD_SLEEP_AFTER_MINUTES } from '@podium/model'
-import { asc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
+import {
+  and,
+  asc,
+  desc,
+  eq,
+  exists,
+  gt,
+  gte,
+  isNotNull,
+  isNull,
+  ne,
+  notExists,
+  or,
+  sql,
+} from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import type { CloudMachineRow } from './cloud-machine-row'
@@ -43,6 +57,7 @@ import {
   param,
   prepared,
   preparedFamily,
+  sameWorkspace,
   WORKSPACE,
 } from './executor/sync-drizzle'
 
@@ -64,7 +79,7 @@ export interface NewCloudMachine {
 /** A state the control plane reported, or the reconcile job read. */
 export interface CloudMachineObservation {
   /** The placement may differ from the first provider offered at create time. */
-  readonly provider?: string
+  readonly provider?: string | null
   readonly powerObserved: CloudMachinePowerObserved
   readonly observedAt: string
   readonly failureCode: string | null
@@ -127,6 +142,163 @@ const byMachine = prepared((db, t) =>
     .prepare(),
 )
 
+// A failed start rolls back the task's machine, but the sandbox it made may
+// still be there. An agent's separate checkout is never the task's sandbox.
+const previousStart = prepared((db, t) => {
+  const c = t.cloudMachines
+  const a = t.agentBranches
+  return db
+    .select({ machineId: c.machineId })
+    .from(c)
+    .where(
+      inWorkspace(
+        c,
+        eq(c.purpose, 'sandbox'),
+        eq(c.madeForIssueId, param(c.madeForIssueId, 'issueId')),
+        eq(c.createdByUserId, param(c.createdByUserId, 'owner')),
+        eq(c.size, param(c.size, 'size')),
+        sql`coalesce(${c.requestedProvider}, '') = ${sql.placeholder('provider')}`,
+        ne(c.powerDesired, 'deleted'),
+        ne(c.powerObserved, 'failed'),
+        ne(c.powerObserved, 'deleted'),
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(a)
+            .where(and(sameWorkspace(a, c), eq(a.machineId, c.machineId))),
+        ),
+      ),
+    )
+    .orderBy(desc(c.createdAt), asc(c.machineId))
+    .limit(1)
+    .prepare()
+})
+
+// The same users as end.useOf and judgeSandbox. unusedSince alone can be
+// stale until the next sweep, for example when somebody reopens a task.
+const oldestUnused = prepared((db, t) => {
+  const c = t.cloudMachines
+  const i = t.issues
+  const s = t.sessions
+  const m = t.machineMoves
+  const open = and(
+    isNull(i.deletedAt),
+    eq(i.archived, false),
+    ne(i.stage, 'done'),
+    isNull(i.closedReason),
+  )
+  const one = { one: sql`1` }
+  return db
+    .select({ machineId: c.machineId, generation: c.generation })
+    .from(c)
+    .where(
+      inWorkspace(
+        c,
+        eq(c.provider, param(c.provider, 'provider')),
+        eq(c.purpose, 'sandbox'),
+        isNotNull(c.runtimeRef),
+        eq(c.powerDesired, 'asleep'),
+        eq(c.powerObserved, 'asleep'),
+        isNull(c.capacityWait),
+        // A finished sleep retains its operation reference. workSaved
+        // is invalidated on every wake request and observed resumption.
+        or(and(isNull(c.operationKind), isNull(c.operationRef)), eq(c.operationKind, 'sleep')),
+        isNotNull(c.unusedSince),
+        isNotNull(c.deleteAt),
+        eq(c.workSaved, true),
+        isNotNull(c.savedAt),
+        isNull(c.saveProblem),
+        eq(c.deleteUnsaved, false),
+        isNull(c.failureCode),
+        isNull(c.returnJson),
+        notExists(
+          db
+            .select(one)
+            .from(t.sandboxSaves)
+            .where(
+              and(
+                sameWorkspace(t.sandboxSaves, c),
+                eq(t.sandboxSaves.machineId, c.machineId),
+                isNotNull(t.sandboxSaves.problem),
+              ),
+            ),
+        ),
+        notExists(
+          db
+            .select(one)
+            .from(i)
+            .where(and(sameWorkspace(i, c), eq(i.machineId, c.machineId), open)),
+        ),
+        notExists(
+          db
+            .select(one)
+            .from(m)
+            .where(and(sameWorkspace(m, c), eq(m.targetMachineId, c.machineId), isNull(m.outcome))),
+        ),
+        notExists(
+          db
+            .select(one)
+            .from(s)
+            .where(
+              and(
+                sameWorkspace(s, c),
+                eq(s.machineId, c.machineId),
+                isNull(s.deletedAt),
+                eq(s.archived, false),
+                ne(s.status, 'exited'),
+                or(
+                  eq(s.status, 'live'),
+                  eq(s.status, 'starting'),
+                  isNotNull(s.startWaitsOn),
+                  and(
+                    eq(s.status, 'hibernated'),
+                    or(
+                      isNull(s.issueId),
+                      exists(
+                        db
+                          .select(one)
+                          .from(i)
+                          .where(and(sameWorkspace(i, s), eq(i.id, s.issueId), open)),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ),
+      ),
+    )
+    .orderBy(sql`${c.unusedSince} ASC NULLS LAST`, asc(c.machineId))
+    .limit(1)
+    .prepare()
+})
+
+// Two concurrent refusals can arrive either side of the same delete's
+// completion. Neither is evidence that the disk it frees was insufficient.
+const releaseSince = prepared((db, t) => {
+  const c = t.cloudMachines
+  return db
+    .select({ state: c.powerObserved })
+    .from(c)
+    .where(
+      inWorkspace(
+        c,
+        eq(c.provider, param(c.provider, 'provider')),
+        eq(c.powerDesired, 'deleted'),
+        isNotNull(c.runtimeRef),
+        isNull(c.capacityWait),
+        or(
+          eq(c.powerObserved, 'deleting'),
+          and(eq(c.powerObserved, 'asleep'), eq(c.workSaved, true)),
+          and(eq(c.powerObserved, 'deleted'), gte(c.observedAt, param(c.observedAt, 'since'))),
+        ),
+      ),
+    )
+    .orderBy(sql`case when ${c.powerObserved} = 'deleted' then 1 else 0 end`)
+    .limit(1)
+    .prepare()
+})
+
 // The workspace writer assigns a total order even when starts share a clock tick.
 const lastStart = prepared((db, t) =>
   db
@@ -145,6 +317,7 @@ const places = prepared((db, t) =>
       generation: t.cloudMachines.generation,
       powerDesired: t.cloudMachines.powerDesired,
       powerObserved: t.cloudMachines.powerObserved,
+      provider: t.cloudMachines.provider,
       requestedProvider: t.cloudMachines.requestedProvider,
       startOrder: t.cloudMachines.startOrder,
       capacityWait: t.cloudMachines.capacityWait,
@@ -383,7 +556,7 @@ const setObserved = prepared((db, t) =>
     db
       .update(t.cloudMachines)
       .set({
-        provider: sql`coalesce(${sql.placeholder('provider')}, ${t.cloudMachines.provider})`,
+        provider: sql.placeholder('provider'),
         powerObserved: sql.placeholder('powerObserved'),
         observedAt: sql.placeholder('observedAt'),
         failureCode: sql.placeholder('failureCode'),
@@ -427,6 +600,20 @@ export class CloudMachinesRepository {
 
   async places() {
     return await places(this.db).all()
+  }
+
+  async oldestUnused(provider: string) {
+    return await oldestUnused(this.db).get({ provider })
+  }
+
+  async releaseSince(provider: string, since: string) {
+    const release = await releaseSince(this.db).get({ provider, since })
+    return release && (release.state === 'deleted' ? 'released' : 'releasing')
+  }
+
+  async previousStart(issueId: IssueId, owner: UserId, size: CloudMachineSize, provider?: string) {
+    return (await previousStart(this.db).get({ issueId, owner, size, provider: provider ?? '' }))
+      ?.machineId
   }
 
   /** Under the workspace lock. A retry for capacity keeps its original place. */
@@ -571,7 +758,8 @@ export class CloudMachinesRepository {
         await setObserved(this.db).all({
           machineId,
           ...observation,
-          provider: observation.provider ?? null,
+          provider:
+            observation.provider === undefined ? (before?.provider ?? null) : observation.provider,
         }),
     )
     return rows.length === 1

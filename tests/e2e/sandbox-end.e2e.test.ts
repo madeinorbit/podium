@@ -758,6 +758,51 @@ it('ends with its task, saved first, and a message brings the work back', async 
   expect(await continuedChat(w.store, sessionId)).toContain(`podium session read ${sessionId}`)
 }, 60_000)
 
+it('makes room before falling back and restores the finished task from its save', async () => {
+  const w = await world()
+  const first = await w.task()
+  const tip = commit(first.worktree, 'kept on the server')
+  await w.close(first.issueId)
+  await w.settle()
+  await w.judge(first.machineId)
+  await w.settle()
+  expect((await w.box(first.machineId)).powerObserved).toBe('asleep')
+
+  // The next task would otherwise land at the second provider. The offer
+  // stays stale even after the first provider has its disk back.
+  w.cloud.provider.capabilities = async () => ({
+    enabled: true,
+    sizes: ['medium'],
+    image: { harnesses: [] },
+    providers: [
+      { id: 'cloudkin', name: 'First', sizes: ['medium'], available: false },
+      { id: 'boat', name: 'Second', sizes: ['medium'], available: true },
+    ],
+  })
+  const create = vi
+    .spyOn(w.cloud.provider, 'createMachine')
+    .mockRejectedValueOnce(
+      new CloudControlPlaneError(429, 'no-capacity', 'All our sandbox hosts are full right now.'),
+    )
+  const second = await w.task({ title: 'The next task' })
+  expect(create.mock.calls[0]?.[0].provider).toBe('cloudkin')
+  expect(w.cloud.calls).toEqual(['create', 'sleep', 'delete', 'create'])
+  expect((await w.box(second.machineId)).powerObserved).toBe('awake')
+  expect(existsSync(first.worktree)).toBe(false)
+  expect(cloudMachineWireOf(await w.box(first.machineId)).savedWork).toBe('held')
+
+  await w.registry.issues.crud.update(w.registry.issues.reports.store.serverWriter, first.issueId, {
+    stage: 'in_progress',
+  })
+  await w.say(first.sessionId, 'Continue.')
+  await w.settle()
+  expect(git(first.worktree, 'rev-parse', 'HEAD')).toBe(tip)
+  expect(cloudMachineWireOf(await w.box(first.machineId)).savedWork).toBe('restored')
+  expect((await w.store.issues.listIssueComments(first.issueId)).map((c) => c.body)).toContainEqual(
+    expect.stringContaining('The sandbox was deleted'),
+  )
+}, 60_000)
+
 it('lives as long as anybody uses it, and saves every branch in it', async () => {
   const w = await world()
   const first = await w.task({ title: 'First' })

@@ -50,6 +50,7 @@ import { CLIENT_REFUSAL, type RefusalCode } from '../../client-refusal'
 import type { IssueRow, SessionStore } from '../../store'
 import { cloneRefusalOf, type SourceRepo } from '../repos/ensure-on-machine'
 import { CLOUD_MACHINES_UNAVAILABLE, type CloudMachineService } from './machines'
+import { wakeOnUse } from './power'
 import { reviveSandbox } from './return'
 import { returnWaitOf } from './return-refs'
 
@@ -110,7 +111,7 @@ export interface PreparedSandbox {
   readonly own: boolean
   /** What the person should know: more agents than the sandbox runs well. */
   readonly warning?: string
-  /** Write a new sandbox's rows and its create job, in the caller's transaction. */
+  /** Create or take the sandbox in the caller's start transaction. */
   create(): Promise<void>
 }
 
@@ -153,7 +154,14 @@ export class SandboxPlacement {
         isNew: false,
         own: found.own,
         ...(warning === undefined ? {} : { warning }),
-        create: async () => {},
+        create: async () => {
+          // Planning runs outside the task's write. Take the disk under the same
+          // lock as automatic deletion, before even the first clone is queued.
+          const current = await this.usable(found.machineId)
+          if (!current) throw new SandboxPlacementRefused(SANDBOX_GOING)
+          this.join(current, ask.owner)
+          await wakeOnUse(this.deps.store, found.machineId)
+        },
       }
     }
     const { own, sharedBy } = found
@@ -304,8 +312,21 @@ export class SandboxPlacement {
         return home === undefined ? { own: false } : this.join(home, ask.owner)
       case 'task': {
         if (home !== undefined) return this.join(home, ask.owner)
-        const shared = task === undefined ? undefined : await this.sharedOf(task.id, ask.owner)
-        return shared?.runs ? { machineId: shared.machineId, own: false } : { own: false }
+        if (!task) return { own: false }
+        const shared = await this.sharedOf(task.id, ask.owner)
+        if (shared.runs) return { machineId: shared.machineId, own: false }
+        if (by === 'start') {
+          const place = { ...task.place, ...ask.place }
+          const prior = await this.deps.store.cloudMachines.previousStart(
+            task.id,
+            ask.owner,
+            place.size ?? DEFAULT_CLOUD_SIZE,
+            place.provider,
+          )
+          const sandbox = await this.usable(prior)
+          if (sandbox?.owner === ask.owner) return this.join(sandbox, ask.owner)
+        }
+        return { own: false }
       }
       case 'parent': {
         if (home !== undefined) return this.join(home, ask.owner)

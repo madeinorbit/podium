@@ -215,6 +215,14 @@ const MIN_MAX_SEEK =
   'one entry; the plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/cloud-machines.ts:previousStart',
+    "One task's matching sandboxes in the workspace fleet, newest first. Each candidate checks for a separate checkout by the agent_branches machine index.",
+  ],
+  [
+    'apps/server/src/store/cloud-machines.ts:oldestUnused',
+    "The provider's sleeping, saved disks in the workspace fleet, ordered by when they went unused. Checks by machine exclude current tasks, sessions and incomplete saves. Only open moves can claim a target.",
+  ],
+  [
     'apps/server/src/store/machine-moves.ts:incoming',
     "Whether a move towards this machine is still open: reads the workspace's open moves through machine_moves_open_session, which holds no ended move, and stops at the first. A handful at most: one per session being moved right now; on so few rows Postgres scans the table.",
   ],

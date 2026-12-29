@@ -177,6 +177,17 @@ it('keeps a full host queued without suggesting that sleep will free disk', () =
     />,
   )
   expect(screen.getByRole('status').textContent).toBe('No room for another sandbox right now')
+  for (const kind of ['create', 'wake'] as const) {
+    const line = startLine(
+      { ...cloud, provider: 'cloudkin', capacityWait: { kind, reason: 'provider' } },
+      false,
+      session,
+    )
+    expect(line?.label).toBe(
+      'Podium’s sandbox servers are full. We’ll retry automatically unless you cancel.',
+    )
+    expect(line?.offerSleep).toBe(kind === 'wake')
+  }
   expect(screen.queryByRole('button', { name: 'Put one to sleep' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
   expect(screen.getByRole('button', { name: 'Run on a machine instead' })).toBeTruthy()

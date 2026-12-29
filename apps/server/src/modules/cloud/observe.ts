@@ -22,7 +22,7 @@ import { nudgeMachine } from '../machine-nudges'
 import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
-import { advanceQueue, queueStart, waitForProvider } from './capacity'
+import { advanceQueue, fallBack, PREFERRED_CREATE, queueStart, waitForProvider } from './capacity'
 import { SAVE_WAKE, wakeOnUse } from './power'
 import { orderLastSave } from './prepare-sleep'
 import { orderProjectResumes } from './project-hooks'
@@ -145,7 +145,14 @@ export async function observeCloudMachine(
     const byItself = row.operationKind === SAVE_WAKE.auto ? true : undefined
     const now = Date.parse(observation.observedAt)
     if (observation.failureCode === 'no-capacity') {
-      await waitForProvider(store, row, 'wake', observation.observedAt, byItself)
+      await waitForProvider(
+        store,
+        row,
+        'wake',
+        observation.observedAt,
+        byItself,
+        observation.failureReason,
+      )
       return true
     }
     if (observation.powerObserved === 'awake') {
@@ -164,12 +171,37 @@ export async function observeCloudMachine(
       observation = { ...observation, powerObserved: 'asleep' }
     }
   }
+  if (row.operationKind === PREFERRED_CREATE && row.powerDesired === 'awake') {
+    if (
+      observation.failureCode === 'provider-refused' ||
+      observation.failureCode === 'provider-unavailable'
+    ) {
+      await fallBack(store, row, observation.observedAt)
+      return true
+    }
+    // The disk now has a home. A successful return shows the ordinary
+    // create's restoration notice, even when it started on a full host.
+    if (observation.powerObserved === 'awake' && row.operationRef)
+      await store.cloudMachines.setOperation(row.machineId, row.generation, {
+        ref: row.operationRef,
+        kind: 'create',
+      })
+  }
   if (
     row.powerDesired === 'awake' &&
     observation.failureCode === 'no-capacity' &&
-    (row.operationKind === 'create' || row.operationKind === 'wake')
+    (row.operationKind === 'create' ||
+      row.operationKind === PREFERRED_CREATE ||
+      row.operationKind === 'wake')
   ) {
-    await waitForProvider(store, row, row.operationKind, observation.observedAt)
+    await waitForProvider(
+      store,
+      row,
+      row.operationKind === 'wake' ? 'wake' : 'create',
+      observation.observedAt,
+      undefined,
+      observation.failureReason,
+    )
     return true
   }
   if (row.capacityWait && observation.powerObserved === 'failed')
@@ -239,8 +271,12 @@ export async function observeCloudMachine(
       await sandboxGone(store, row.machineId, Date.parse(observation.observedAt))
     }
   }
-  if (changed && ['asleep', 'failed', 'deleted'].includes(observation.powerObserved))
-    await advanceQueue(store)
+  if (changed && ['asleep', 'failed', 'deleted'].includes(observation.powerObserved)) {
+    const disk =
+      observation.powerObserved === 'deleted' ||
+      (observation.powerObserved === 'asleep' && row.workSaved && row.unusedSince)
+    await advanceQueue(store, disk ? (observation.provider ?? row.provider) : undefined)
+  }
   return changed || placed
 }
 
