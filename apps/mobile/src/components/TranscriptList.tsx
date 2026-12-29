@@ -1405,6 +1405,7 @@ const TranscriptFeedRow = memo(
                 onRetry={onRetryPending}
                 onSendAgain={onSendAgainPending}
                 onDiscard={onDiscardPending}
+                onRetract={onRetractPending}
               />
             ) : (
               <View style={styles.userMetaRow}>

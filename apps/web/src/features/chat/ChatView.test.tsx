@@ -1056,6 +1056,13 @@ describe('ChatView composer', () => {
     expect(container.textContent).not.toContain('already delivered')
     const unknown = container.querySelector('[data-delivery="unknown"]')
     expect(unknown?.textContent).toContain('it may or may not have arrived')
+    const controls = unknown?.querySelectorAll<HTMLButtonElement>('.msg-action')
+    expect(Array.from(controls ?? [], (button) => button.title)).toEqual([
+      'Retract message — Try to stop delivery if the message is still queued.',
+      'Review in the composer before sending again — it may already have arrived',
+      'Dismiss — Hide this notice. Delivery is unchanged.',
+    ])
+    expect(new Set(Array.from(controls ?? [], (button) => button.innerHTML)).size).toBe(3)
     // Never offered without saying it may already be there.
     expect(
       unknown?.querySelector('[aria-label="Send again — it may already have arrived"]'),

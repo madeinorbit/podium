@@ -1,7 +1,9 @@
 // Chat scroll code: a change here needs `bun run test:chat-scroll` on an agents VM (docs/agents/testing.md).
 import {
   type ConversationRetract,
+  dismissNoticeHint,
   retractLine,
+  retractMessageHint,
   sentToMachineLine,
   type TurnPreview,
   waitingReasonLine,
@@ -29,7 +31,7 @@ import type { SessionModel } from '@podium/client-graph/models'
 import { MESSAGE_ACCEPTED_LINE } from '@podium/model'
 import type { SessionId } from '@podium/model/browser'
 import { agentErrorRecoveryInstruction, formatAgentError } from '@podium/model/browser'
-import { ArrowUp, Image as ImageIcon, RotateCcw } from 'lucide-react'
+import { ArrowUp, Ban, Image as ImageIcon, RotateCcw } from 'lucide-react'
 import { Observer, observer } from 'mobx-react-lite'
 import type { JSX, RefCallback, UIEventHandler } from 'react'
 import {
@@ -274,10 +276,10 @@ function RetractButton({ onRetract }: { onRetract: () => void }) {
       type="button"
       className="msg-action msg-action--retract"
       aria-label="Retract message"
-      title="Retract message"
+      title={`Retract message — ${retractMessageHint}`}
       onClick={onRetract}
     >
-      <MetaGlyph name="close" />
+      <Ban size={12} strokeWidth={1.7} aria-hidden="true" />
     </button>
   )
 }
@@ -472,6 +474,11 @@ export const PendingBubbles = observer(function PendingBubbles({
                     </span>
                   )}
                   {p.retractable && <RetractButton onRetract={() => void onRetractQueued(p.id)} />}
+                  {p.retractError && (
+                    <span className="transcript-delivery transcript-delivery--error">
+                      {`couldn't retract — ${p.retractError}`}
+                    </span>
+                  )}
                   {p.notice !== undefined
                     ? // THE SERVER HOLDS THIS MESSAGE AND SAYS IT DID NOT ARRIVE (or
                       // cannot say). Never a resend of it: "send again" puts its
@@ -490,8 +497,8 @@ export const PendingBubbles = observer(function PendingBubbles({
                           }
                           title={
                             p.notice === 'unknown'
-                              ? 'Send again — it may already have arrived'
-                              : 'Send again'
+                              ? 'Review in the composer before sending again — it may already have arrived'
+                              : 'Review in the composer before sending again'
                           }
                           onClick={() => void onSendAgain(p.id)}
                         >
@@ -522,7 +529,7 @@ export const PendingBubbles = observer(function PendingBubbles({
                       type="button"
                       className="msg-action msg-action--retract"
                       aria-label={p.notice !== undefined ? 'Dismiss' : 'Discard unsent message'}
-                      title={p.notice !== undefined ? 'Dismiss' : 'Discard unsent message'}
+                      title={p.notice !== undefined ? `Dismiss — ${dismissNoticeHint}` : 'Discard unsent message'}
                       onClick={() => void onDiscardPending(p.id)}
                     >
                       <MetaGlyph name="close" />
