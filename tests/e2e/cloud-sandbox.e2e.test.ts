@@ -420,12 +420,12 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
     await waitFor(
       async () => {
         const reported = await claudeOn(laptop)
-        laptopLogin = JSON.stringify(reported)
+        laptopLogin = reported?.state ?? 'waiting'
         return reported?.state === 'in' && reported.identity !== undefined
       },
       60_000,
       'the laptop reports its login',
-      () => `${laptopLogin}\n${processes[0]?.output(4000) ?? ''}`,
+      () => laptopLogin,
     )
 
     // ---- the person asks for it, as the new-task dialog does ----
@@ -641,7 +641,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
     await enroll(machineId, box, 'rt-1')
 
     // ---- the code, the login, the worktree, the agent with its prompt ----
-    const output = () => `${seen}\n${processes.at(-1)?.output(8000) ?? ''}`
+    const output = () => seen
     await waitFor(
       async () => {
         const { status, startWaitsOn, spawnFailure, cwd } =
@@ -861,6 +861,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
 
     // A person's running session, first to a brand new sandbox, then home.
     // These are the same effect and the same two independent daemons as a menu move.
+    const departed: MachineId[] = []
     for (const agentKind of ['claude-code', 'codex'] as const) {
       const branch = 'issue/move-' + agentKind
       const path = join(checkout, '.worktrees', 'move-' + agentKind)
@@ -880,10 +881,13 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       const { sessionId: id } = await live.sessions.createSession({
         ownerUserId: admin,
         agentKind,
+        requestTerminalDriver: true,
         cwd: path,
         machineId: laptop,
         issueId: issue.id,
       })
+      const runtimeRef = `rt-${cloud.creates.length + 1}`
+      const guest = join(runRoot, `${runtimeRef}-home`)
       const describeMove = async () => {
         const row = await store.sessions.getSession(id)
         const move = await store.machineMoves.openOf(id)
@@ -894,7 +898,8 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
           resume: !!row?.resumeValue,
           move: move?.step,
           failure: row?.spawnFailure,
-          records: records(id, home).map((r) => r.event ?? r.t),
+          laptop: records(id, home).map((r) => r.event ?? r.t),
+          sandbox: records(id, guest).map((r) => r.event ?? r.t),
         })
         return row
       }
@@ -949,6 +954,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
         const boot = boots(dir).at(-1)
         if (!boot?.transcriptPath || !boot.cwd) throw new Error('missing agent boot')
         expect(boot.nativeId).toBe(nativeId)
+        if (agentKind === 'codex') expect(boot.loggedIn).toBe(true)
         expect((await store.sessions.getSession(id))?.resumeValue).toBe(nativeId)
         expect(await store.issues.getIssue(issue.id)).toMatchObject({
           machineId,
@@ -973,9 +979,6 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       const nativeId = (await describeMove())?.resumeValue
       const firstTip = changes(path, 'laptop-marker')
       const principal = userCommandPrincipal(store.workspaceId, admin, 'admin')
-      const number = cloud.creates.length + 1
-      const runtimeRef = 'rt-' + number
-      const guest = join(runRoot, runtimeRef + '-home')
       let failure: unknown
       const moving = handoffThroughEffect(services, principal, {
         sessionId: id,
@@ -1027,11 +1030,25 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       expect(back.cwd).toBe(path)
       expect(readFileSync(back.transcript, 'utf8')).toContain('laptop-marker')
       expect(await sandboxUse(store, target)).toEqual({ empty: true, tasks: [], sessions: [] })
-      const departed = target
+      departed.push(target)
+    }
+    for (const id of departed) {
       await waitFor(
-        async () => (await store.cloudMachines.get(departed))?.powerDesired === 'deleted',
+        async () => {
+          const row = await store.cloudMachines.get(id)
+          seen = JSON.stringify({
+            desired: row?.powerDesired,
+            observed: row?.powerObserved,
+            scheduled: !!row?.deleteAt,
+            failure: row?.failureCode,
+            operation: row?.operationKind,
+            busy: await store.machineCommands.hasOpen(id),
+          })
+          return row?.powerDesired === 'deleted'
+        },
         30_000,
         'the empty sandbox is retiring',
+        () => seen,
       )
     }
   } finally {

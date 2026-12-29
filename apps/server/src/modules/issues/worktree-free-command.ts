@@ -297,7 +297,8 @@ export async function freeWorktreeIfUnused(
     if (typeof planned === 'string') return planned
     // A sandbox goes with its last user, and comes back whole if the task does (POD-9333): its
     // folder is not removed before, and a sleeping one is not woken for it.
-    if (await sandboxKeepsFolders(store, planned.machineId)) return 'sandbox'
+    const leaving = opts.job === 'handoff' ? issueId : undefined
+    if (await sandboxKeepsFolders(store, planned.machineId, leaving)) return 'sandbox'
     try {
       await createMachineCommand(store, {
         kind: WORKTREE_FREE_KIND,
@@ -321,7 +322,11 @@ export async function freeWorktreeIfUnused(
   })
 }
 
-async function sandboxKeepsFolders(store: SessionStore, machineId: MachineId): Promise<boolean> {
+async function sandboxKeepsFolders(
+  store: SessionStore,
+  machineId: MachineId,
+  leaving?: IssueId,
+): Promise<boolean> {
   const cloud = await store.cloudMachines.get(machineId)
   if (cloud?.purpose !== 'sandbox') return false
   const { askSandboxEnd } = await import('../cloud/end-refs')
@@ -329,7 +334,10 @@ async function sandboxKeepsFolders(store: SessionStore, machineId: MachineId): P
   if (cloud.powerDesired !== 'awake') return true
   const { useOf } = await import('../cloud/end')
   const { tasks, sessions } = await useOf(store, machineId)
-  return tasks.length + sessions.length === 0
+  // During a handoff the task still points here so planFree can read its old
+  // worktree. It moves in this same transaction. A free on an otherwise empty
+  // sandbox would prevent its final save and delete until the next reconcile.
+  return sessions.length === 0 && tasks.every((task) => task.id === leaving)
 }
 
 /** A refused follow-up still has a visible result, in its flow's transaction. */
