@@ -459,7 +459,8 @@ describe('statement counts', () => {
       // job row by kind and key: 25 -> 26.
       // POD-9189: counted with the change log attached, as in production: 26 -> 40.
       // POD-9275: the member's connected assistants, one read: 40 -> 41.
-      41,
+      // POD-9333: the member's cloud sandboxes, their saves and the starts waiting for one: 41 -> 44.
+      44,
     )
   })
 })
