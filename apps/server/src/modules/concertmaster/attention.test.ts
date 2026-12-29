@@ -112,13 +112,18 @@ describe('ConcertmasterAttention', () => {
 
   it('leaves a turn end the agent-state path already notified, and an interrupt, alone', async () => {
     const r = rig({ latest: say('e1', 'Result') })
-    await turnEnd(r.attention, state('idle', { kind: 'question' }))
     await turnEnd(r.attention, state('idle', { kind: 'approval' }))
     await turnEnd(r.attention, state('idle', { kind: 'interrupted' }))
     expect(r.raised).toEqual([])
     // Still unclaimed: the next real turn end notifies it.
     await turnEnd(r.attention)
     expect(r.raised).toHaveLength(1)
+  })
+
+  it('speaks of a turn that ended with a question in plain text: nothing else does', async () => {
+    const r = rig({ latest: say('e1', 'Which one?') })
+    await turnEnd(r.attention, state('idle', { kind: 'question' }))
+    expect(r.raised).toMatchObject([{ body: 'Which one?' }])
   })
 
   it('needs an owner to notify', async () => {
