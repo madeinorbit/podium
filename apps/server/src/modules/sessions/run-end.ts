@@ -399,8 +399,8 @@ async function writeEnd(
   if (
     adopted?.role === 'target' &&
     command.state === 'succeeded' &&
-    lifecycle?.desired === 'running' &&
-    lifecycle.failure &&
+    lifecycle?.failure &&
+    (lifecycle.desired === null || lifecycle.desired === 'running') &&
     lifecycle.observedRevision === lifecycle.revision
   ) {
     await store.sessions.updateColumns(

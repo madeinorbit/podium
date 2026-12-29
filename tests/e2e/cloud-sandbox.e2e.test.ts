@@ -40,6 +40,7 @@ import { heldLogin } from '../../apps/server/src/modules/machines/sandbox-login'
 import { loginWaitOf } from '../../apps/server/src/modules/machines/sandbox-login-refs'
 import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
 import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
+import { NO_LIFECYCLE } from '../../apps/server/src/store/types'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
 import { FAKE_CLAUDE_SOURCE, FAKE_TERMINAL_SOURCE } from './delivery/fake-claude'
@@ -996,31 +997,21 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
         () => seen,
       )
       await turn(home, 'laptop-marker')
-      const nativeId = (await describeMove())?.resumeValue
-      // A refused start can still be displayed on the session's last running wish.
+      const before = await describeMove()
+      const nativeId = before?.resumeValue
+      // An earlier failed start may predate any explicit lifecycle request.
+      const revision = (before?.lifecycle ?? NO_LIFECYCLE).revision
       await asSystemWrite(async () =>
         commandEndedContext(store)
           .ledger.writes.system('sessions.lifecycle')
           .commit({
-            write: async (scope) => {
-              const wish = await store.sessions.wish(scope, id, {
-                desired: 'running',
-                force: false,
-                byUser: null,
-                byAgent: null,
-              })
-              if (!wish) throw new Error('missing running wish')
-              const { revision } = wish
+            write: async (scope) =>
               await store.sessions.updateColumns(
                 scope,
                 id,
-                {
-                  observedRevision: revision,
-                  lifecycleFailure: JSON.stringify({ revision, reason: 'earlier start failed' }),
-                },
+                { lifecycleFailure: JSON.stringify({ revision, reason: 'earlier start failed' }) },
                 { revision },
-              )
-            },
+              ),
           }),
       )
       expect((await store.sessions.getSession(id))?.lifecycle?.failure).toBeTruthy()
@@ -1071,7 +1062,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       expect(git(away.cwd, 'config', 'remote.origin.partialclonefilter')).toBe('blob:none')
       expect(git(away.cwd, 'rev-list', '--objects', '--all', '--missing=print')).toMatch(/^\?/m)
       await turn(guest, 'sandbox-marker')
-      expect((await store.sessions.getSession(id))?.lifecycle?.failure).toBeNull()
+      expect((await store.sessions.getSession(id))?.lifecycle?.failure ?? null).toBeNull()
       const nextTip = changes(away.cwd, 'sandbox-marker')
       await handoffThroughEffect(services, principal, { sessionId: id, machineId: laptop })
       const back = await landed(home, laptop, 2, nextTip, 'sandbox-marker')
