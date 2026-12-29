@@ -346,10 +346,12 @@ describe('acceptance 1: who may run which command', () => {
       personal: ['FIRST', 'SECOND'],
     })
     // Somebody else removes the project meanwhile: outside this request, which may write only once.
-    const meanwhile = Promise.withResolvers<void>()
-    const removed = meanwhile.promise.then(() => store.repos.removeRepo(path, MACHINE))
+    let meanwhile = () => {}
+    const removed = new Promise<void>((resolve) => {
+      meanwhile = resolve
+    }).then(() => store.repos.removeRepo(path, MACHINE))
     spy.mockImplementationOnce(async (...args) => {
-      meanwhile.resolve()
+      meanwhile()
       await removed
       return seal(...args)
     })
