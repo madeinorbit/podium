@@ -85,7 +85,7 @@ export function createCloudSleep(deps: SleepDeps) {
         state?.nativeSubagents?.length ||
         (await deps.workBeyondTurn(sessionId))
       ) {
-        yield { reason: 'session', sessionId }
+        yield { reason: 'session', sessionId, program: row.agentKind }
       }
     }
     for (const { sessionId, program } of deps.backgroundWork()) {

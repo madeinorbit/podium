@@ -11,7 +11,15 @@ const shell = { sessionId: 'ses_shell', terminal: 21, engine: undefined, harness
 const quietLimit = 2 * 60 * 60_000
 
 function child(pid: number, parent: number, executable: string, channels?: string): SessionProcess {
-  return { sessionId: agent.sessionId, pid, parent, executable, channels, start: '1', activity: '0' }
+  return {
+    sessionId: agent.sessionId,
+    pid,
+    parent,
+    executable,
+    channels,
+    start: '1',
+    activity: '0',
+  }
 }
 
 it('leaves the OpenCode server, PTY and stdio helpers up without hiding jobs beneath them', () => {
@@ -35,6 +43,7 @@ it('leaves the OpenCode server, PTY and stdio helpers up without hiding jobs ben
     child(34, 1, '/bin/make'),
     child(35, 99, '/bin/python'),
     { ...child(36, 21, '/bin/node', 'other'), sessionId: shell.sessionId },
+    child(37, 13, '/bin/test-runner', 'pipes'),
   )
   expect(work([agent, shell])).toEqual([
     { sessionId: agent.sessionId, program: 'sleep' },
@@ -43,6 +52,7 @@ it('leaves the OpenCode server, PTY and stdio helpers up without hiding jobs ben
     { sessionId: agent.sessionId, program: 'make' },
     { sessionId: agent.sessionId, program: 'python' },
     { sessionId: shell.sessionId, program: 'node' },
+    { sessionId: agent.sessionId, program: 'test-runner' },
   ])
 })
 
@@ -54,7 +64,12 @@ it('bounds uncertainty per process since the last CPU tick or write, even across
     child(43, 1, '/bin/sleep'),
     { ...child(44, 21, '/bin/make'), sessionId: shell.sessionId },
   ]
-  const work = createSessionWorkMonitor('instance', '/managed', () => processes, () => now)
+  const work = createSessionWorkMonitor(
+    'instance',
+    '/managed',
+    () => processes,
+    () => now,
+  )
   const programs = () => work([agent, shell]).map((job) => job.program)
   expect(programs()).toContain('unknown')
   now += quietLimit - 1

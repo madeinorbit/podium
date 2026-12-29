@@ -79,7 +79,18 @@ function* census(instanceUuid: string): Iterable<SessionProcess> {
 }
 
 const QUIET_LIMIT_MS = 2 * 60 * 60_000
-const commands = new Set(['sh', 'bash', 'dash', 'zsh', 'fish', 'ksh', 'csh', 'tcsh', 'ash', 'sleep'])
+const knownCommands = new Set([
+  'sh',
+  'bash',
+  'dash',
+  'zsh',
+  'fish',
+  'ksh',
+  'csh',
+  'tcsh',
+  'ash',
+  'sleep',
+])
 
 /** Keep only the previous sample's uncertain jobs. A reused PID starts a fresh clock. */
 export function createSessionWorkMonitor(
@@ -92,16 +103,16 @@ export function createSessionWorkMonitor(
   return (programs: readonly SessionPrograms[]): SessionJob[] => {
     const sessions = new Map(programs.map((program) => [program.sessionId, program]))
     const processes = new Map(Array.from(read(instanceUuid), (p) => [p.pid, p] as const))
-    const hosts = new Set<number>()
-    const harnesses = new Set<number>()
+    const helpers = new Set<number>()
+    const agents = new Set<number>()
     for (const { sessionId, terminal, engine, harness } of programs) {
       // The durable host(s) above a terminal or engine can also be stamped.
       for (let pid of [terminal, engine]) {
-        if (pid && harness && processes.get(pid)?.sessionId === sessionId) harnesses.add(pid)
-        while (pid && !hosts.has(pid)) {
+        if (pid && harness && processes.get(pid)?.sessionId === sessionId) agents.add(pid)
+        while (pid && !helpers.has(pid)) {
           const p = processes.get(pid)
           if (p?.sessionId !== sessionId) break
-          hosts.add(pid)
+          helpers.add(pid)
           pid = p.parent
         }
       }
@@ -116,7 +127,10 @@ export function createSessionWorkMonitor(
           p.executable.startsWith(`${harnessesDir}/`) ||
           p.executable.startsWith(`${harness.home}/`))
       ) {
-        harnesses.add(p.pid)
+        helpers.add(p.pid)
+        // The agent's server can also launch MCP. A PTY helper can launch
+        // commands with pipes, so never grant that exemption to its children.
+        if (basename(p.executable) === basename(harness.executable)) agents.add(p.pid)
       }
     }
 
@@ -126,10 +140,10 @@ export function createSessionWorkMonitor(
     for (const p of processes.values()) {
       if (
         p.channels &&
-        harnesses.has(p.parent) &&
+        agents.has(p.parent) &&
         processes.get(p.parent)?.sessionId === p.sessionId &&
         p.executable &&
-        !commands.has(basename(p.executable))
+        !knownCommands.has(basename(p.executable))
       ) {
         servers.add(p.channels)
       }
@@ -138,7 +152,7 @@ export function createSessionWorkMonitor(
     const next: typeof previous = new Map()
     const time = now()
     for (const p of processes.values()) {
-      if (hosts.has(p.pid) || harnesses.has(p.pid) || (p.channels && servers.has(p.channels))) {
+      if (helpers.has(p.pid) || (p.channels && servers.has(p.channels))) {
         continue
       }
       const program = basename(p.executable) || 'unknown'
@@ -146,7 +160,7 @@ export function createSessionWorkMonitor(
       // A person's shell commands and tool shells can deliberately sleep
       // before doing more work. Other, unidentified children hold sleep for
       // two hours since their last CPU tick or write, even if detached.
-      const shellCommand = (session && !session.harness) || commands.has(program)
+      const shellCommand = (session && !session.harness) || knownCommands.has(program)
       if (!shellCommand) {
         const key = `${p.sessionId}:${p.pid}:${p.start}:${program}`
         const last = previous.get(key)

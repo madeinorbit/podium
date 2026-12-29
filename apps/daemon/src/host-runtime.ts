@@ -280,8 +280,8 @@ import { sessionCompactCommand, sessionConfigureCommand } from './runtime/sessio
 import { sessionParkCommand } from './runtime/session-park-command'
 import { sessionRemoveCommand } from './runtime/session-remove-command'
 import { sessionRunCommand } from './runtime/session-run-command'
-import { createSessionWorkMonitor } from './runtime/session-work'
 import { SessionStartMaterialClient } from './runtime/session-start-material'
+import { createSessionWorkMonitor } from './runtime/session-work'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
