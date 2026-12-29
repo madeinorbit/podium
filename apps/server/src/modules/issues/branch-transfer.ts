@@ -308,7 +308,9 @@ export async function finish(
   const waiting = { startWaitsOn: endedId, machineId: target }
   const failWith = async (reason: string): Promise<void> => {
     const machine = await machineNameOf(store, target)
-    await failWaitingStart(store, scope, row, branchFailureSentence(machine, reason), now, waiting)
+    // With its plan, as a clone that failed: a retry sends the branch again.
+    const sentence = branchFailureSentence(machine, reason)
+    await failWaitingStart(store, scope, row, sentence, now, waiting, true)
   }
   switch (facts.for) {
     case 'start': {

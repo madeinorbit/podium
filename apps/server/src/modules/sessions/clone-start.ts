@@ -179,7 +179,9 @@ async function writeAfterClone(
   const waiting = { startWaitsOn: command.id, machineId: command.machineId }
   const fail = async (reason: string): Promise<void> => {
     const machine = await machineNameOf(store, command.machineId)
-    await failWaitingStart(store, scope, row, cloneFailureSentence(machine, reason), now, waiting)
+    // With its plan: Retry or the next message brings the code first, never an agent without it.
+    const sentence = cloneFailureSentence(machine, reason)
+    await failWaitingStart(store, scope, row, sentence, now, waiting, true)
   }
   if ('failed' in outcome) return await fail(outcome.failed)
   const read = plannedStartOf(row)
