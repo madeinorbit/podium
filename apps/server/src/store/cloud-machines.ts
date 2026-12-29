@@ -200,14 +200,29 @@ const oldestUnused = prepared((db, t) => {
         eq(c.powerDesired, 'asleep'),
         eq(c.powerObserved, 'asleep'),
         isNull(c.capacityWait),
-        // A finished sleep retains its operation reference.
-        or(isNull(c.operationKind), eq(c.operationKind, 'sleep')),
+        // A finished sleep retains its operation reference. workSaved
+        // is invalidated on every wake request and observed resumption.
+        or(and(isNull(c.operationKind), isNull(c.operationRef)), eq(c.operationKind, 'sleep')),
         isNotNull(c.unusedSince),
         isNotNull(c.deleteAt),
         eq(c.workSaved, true),
         isNotNull(c.savedAt),
         isNull(c.saveProblem),
+        eq(c.deleteUnsaved, false),
+        isNull(c.failureCode),
         isNull(c.returnJson),
+        notExists(
+          db
+            .select(one)
+            .from(t.sandboxSaves)
+            .where(
+              and(
+                sameWorkspace(t.sandboxSaves, c),
+                eq(t.sandboxSaves.machineId, c.machineId),
+                isNotNull(t.sandboxSaves.problem),
+              ),
+            ),
+        ),
         notExists(
           db
             .select(one)

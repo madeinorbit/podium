@@ -24,6 +24,23 @@ export const CAPACITY_CHECK_MS = 30_000
 // provider alone first. Keep the distinction through the operation report.
 export const PREFERRED_CREATE = 'create-preferred'
 
+/** The first provider did not work out and there is no disk we can
+ * release for it. Keep the reservation, with a fresh key for automatic
+ * placement. Running admission again here could pin it all over again. */
+export async function fallBack(store: SessionStore, row: CloudMachineRow, at: string) {
+  const { machineId } = row
+  const generation = await store.cloudMachines.setDesired(machineId, 'awake', row.generation)
+  if (generation === undefined) return
+  await store.cloudMachines.observe(machineId, {
+    provider: null,
+    powerObserved: 'provisioning',
+    observedAt: at,
+    failureCode: null,
+    failureReason: null,
+  })
+  await scheduleCloudMachineJob(store, 'create', machineId, generation)
+}
+
 export async function queueStart(
   store: SessionStore,
   kind: Start,
@@ -47,7 +64,6 @@ export async function waitForProvider(
   const id = row.machineId
   const saving = row.powerDesired === 'deleted'
   const provider = kind === 'wake' ? row.provider : (row.requestedProvider ?? row.provider)
-  const preferred = row.operationKind === PREFERRED_CREATE
   // The control plane also reports an inaccessible host or a missing image
   // as no-capacity. Only an actual shortage can justify losing a warm disk.
   const full = !failure || /full|no (room|capacity)|at capacity|cannot start another/i.test(failure)
@@ -61,7 +77,7 @@ export async function waitForProvider(
   }
   // Another use may have taken the disk before the refusal came back.
   // Return an automatic start to normal placement immediately in that case.
-  const fallback = preferred && !release
+  if (row.operationKind === PREFERRED_CREATE && !release) return await fallBack(store, row, at)
   const generation = await store.cloudMachines.setDesired(id, row.powerDesired, row.generation)
   if (generation === undefined) return
   await store.cloudMachines.observe(id, {
@@ -74,11 +90,11 @@ export async function waitForProvider(
   await store.cloudMachines.setCapacity(
     id,
     generation,
-    { kind, reason: fallback ? 'pending' : 'provider' },
+    { kind, reason: 'provider' },
     row.startOrder,
   )
   await scheduleCloudMachineJob(store, saving ? 'delete' : kind, id, generation, {
-    delayMs: release === 'released' || fallback ? 0 : CAPACITY_CHECK_MS,
+    delayMs: release === 'released' ? 0 : CAPACITY_CHECK_MS,
     byItself,
   })
   // Other members can still make progress on a different provider.
@@ -230,15 +246,18 @@ export async function admitStart(
   } else {
     const first = provider ?? offers?.first
     const release = first && (await store.cloudMachines.releaseSince(first, row.observedAt))
-    // Once a disk is free, retry the real request even if the cached offer
-    // is still full. Automatic placement can now fall back as usual.
+    // Once a disk is free, retry even if the cached offer is still full.
+    // A competing request may win that disk, so prefer the first provider
+    // as long as it still has another we could release.
     if (release === 'releasing') wait = { kind, reason: 'provider' }
-    else if (!release && kind === 'create') {
+    else if (kind === 'create') {
       const retry = before.reason === 'provider'
       const canFree =
-        first && (retry || !row.runtimeRef) && (await store.cloudMachines.oldestUnused(first))
+        first &&
+        (!provider || (retry && offers?.full)) &&
+        (await store.cloudMachines.oldestUnused(first))
       if (canFree) provider = first
-      else if (retry && offers?.full) wait = { kind, reason: 'provider' }
+      else if (!release && retry && offers?.full) wait = { kind, reason: 'provider' }
     }
   }
   if (wait) {

@@ -921,7 +921,7 @@ describe('saved sandbox disks under pressure', () => {
       startOrder: ticket?.startOrder,
       requestedProvider: null,
       powerObserved: 'provisioning',
-      operationKind: 'create',
+      provider: 'cloudkin',
     })
     expect(await w.deleting()).toEqual([oldest])
   })
