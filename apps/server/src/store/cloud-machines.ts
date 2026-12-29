@@ -62,6 +62,8 @@ export interface NewCloudMachine {
 
 /** A state the control plane reported, or the reconcile job read. */
 export interface CloudMachineObservation {
+  /** The placement may differ from the first provider offered at create time. */
+  readonly provider?: string
   readonly powerObserved: CloudMachinePowerObserved
   readonly observedAt: string
   readonly failureCode: string | null
@@ -378,6 +380,7 @@ const setObserved = prepared((db, t) =>
     db
       .update(t.cloudMachines)
       .set({
+        provider: sql.placeholder('provider'),
         powerObserved: sql.placeholder('powerObserved'),
         observedAt: sql.placeholder('observedAt'),
         failureCode: sql.placeholder('failureCode'),
@@ -561,7 +564,12 @@ export class CloudMachinesRepository {
     )
       await this.setEnd(machineId, { workSaved: false })
     const rows = await this.write(
-      async () => await setObserved(this.db).all({ machineId, ...observation }),
+      async () =>
+        await setObserved(this.db).all({
+          machineId,
+          ...observation,
+          provider: observation.provider ?? before?.provider ?? null,
+        }),
     )
     return rows.length === 1
   }

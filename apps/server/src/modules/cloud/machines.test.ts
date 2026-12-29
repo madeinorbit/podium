@@ -874,6 +874,42 @@ describe("a cloud machine is its member's alone (design 5.4)", () => {
 })
 
 describe('the reconcile job', () => {
+  it('learns the final placement even when power is unchanged, keeping a failed save visible', async () => {
+    const [store] = await stores(['ws_cloud_placement'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const id = await createdBy(w)
+    await w.runJob('create', id)
+    expect(await store.cloudMachines.get(id)).toMatchObject({ provider: 'cloudkin' })
+    const runtime = cloud.runtimes.get('rt-1')
+    if (!runtime) throw new Error('Missing runtime')
+    const warning = {
+      powerObserved: 'awake',
+      observedAt: '2026-12-14T09:59:00.000Z',
+      failureCode: 'save-failed',
+      failureReason: 'The sandbox could not be saved.',
+    } as const
+    await store.transact(async () => {
+      await store.cloudMachines.observe(id, warning)
+    })
+    cloud.runtimes.set(runtime.id, { ...runtime, provider: 'boat', state: 'awake' })
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      ...warning,
+      requestedProvider: null,
+      provider: 'boat',
+    })
+    cloud.runtimes.set(runtime.id, { ...runtime, provider: 'boat', state: 'asleep' })
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      powerObserved: 'asleep',
+      failureCode: null,
+      failureReason: null,
+      provider: 'boat',
+    })
+  })
+
+
   it('fails a machine whose runtime the cloud no longer lists: "machine lost"', async () => {
     const [store] = await stores(['ws_cloud_reconcile'])
     const cloud = fakeControlPlane()

@@ -463,6 +463,9 @@ export async function reconcileCloudMachines(
         op?.id === row.operationRef && op?.status === 'failed' && op.error?.code === 'no-capacity'
           ? endedObservation(op, at)
           : observationOf(runtime.state, runtime.failure, at)
+      // Create can acknowledge the first candidate before placement falls back to another.
+      if (runtime.state !== 'provisioning' && runtime.provider)
+        observation = { ...observation, provider: runtime.provider }
     }
     const next = observation ?? row
     // An operation past its deadline: the state it runs in has lasted too long.
