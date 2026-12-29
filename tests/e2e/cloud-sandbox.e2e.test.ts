@@ -13,6 +13,7 @@ import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
+import { releaseFolderName, writeInstallReceipt } from '@podium/harness/inventory'
 import {
   asMachineId,
   asMutationId,
@@ -33,11 +34,13 @@ import {
 } from '@podium/runtime/machine-supervisor'
 import { afterAll, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
+import { useOf as sandboxUse } from '../../apps/server/src/modules/cloud/end'
 import { heldLogin } from '../../apps/server/src/modules/machines/sandbox-login'
 import { loginWaitOf } from '../../apps/server/src/modules/machines/sandbox-login-refs'
+import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
-import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
+import { FAKE_CLAUDE_SOURCE, FAKE_TERMINAL_SOURCE } from './delivery/fake-claude'
 import { freePort, waitFor } from './delivery/world'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 
@@ -77,16 +80,85 @@ if (process.env.PODIUM_SESSION_ID && process.env.PODIUM_TEST_DELIVERY_HOME) {
 }
 `
 
-/** A machine's home with the fake agent on its PATH. */
-function installAgent(home: string): void {
+// The same terminal as Claude, with Codex's own login, resume argv and dated rollout.
+// A hook identifies the thread. The recorded file is the one the process actually opens.
+const CODEX_WITH_LOGIN = String.raw`
+const fs = require('node:fs'), path = require('node:path')
+const argv = process.argv.slice(2)
+if (argv[0] === '--version') { console.log('codex-cli 0.180.0'); process.exit(0) }
+const dir = process.env.CODEX_HOME || path.join(process.env.HOME, '.codex')
+const loggedIn = fs.existsSync(path.join(dir, 'auth.json'))
+if (argv[0] === 'login') {
+  console.log(loggedIn ? 'Logged in using ChatGPT' : 'Not logged in')
+  process.exit(loggedIn ? 0 : 1)
+}
+const id = process.env.PODIUM_SESSION_ID
+if (!id || argv.includes('app-server') || argv.includes('models')) process.exit(1)
+const nativeId = argv.includes('resume') ? argv[argv.indexOf('resume') + 3] : crypto.randomUUID()
+const cwd = process.cwd()
+const file = path.join(process.env.PODIUM_TEST_DELIVERY_DIR, id + '.jsonl')
+const folder = path.join(dir, 'sessions', '2026', '12', '28')
+fs.mkdirSync(folder, { recursive: true })
+const transcriptPath = path.join(folder, 'rollout-2026-12-28T10-00-00-' + nativeId + '.jsonl')
+const record = (entry) => fs.appendFileSync(file, JSON.stringify({ ...entry, nativeId, cwd, transcriptPath, loggedIn }) + '\n')
+record({ t: 'boot' })
+const fd = fs.openSync(transcriptPath, 'a')
+function append(type, payload) {
+  fs.writeSync(fd, JSON.stringify({ type, payload, timestamp: new Date().toISOString() }) + '\n')
+}
+if (!argv.includes('resume')) append('session_meta', { id: nativeId, cwd, originator: 'codex_cli_rs' })
+async function hook(event, prompt) {
+  await fetch('http://127.0.0.1:' + process.env.PODIUM_TEST_DELIVERY_HOOK_PORT + '/hooks/' + id, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ session_id: nativeId, transcript_path: transcriptPath, cwd, hook_event_name: event, prompt }),
+  })
+  record({ t: 'hook', event })
+}
+async function submit(text) {
+  const prompt = text.trim()
+  if (!prompt) return
+  record({ t: 'submit', prompt })
+  await hook('UserPromptSubmit', prompt)
+  append('event_msg', { type: 'user_message', message: prompt })
+  append('event_msg', { type: 'task_complete', last_agent_message: 'ok' })
+  await hook('Stop')
+}
+${FAKE_TERMINAL_SOURCE}
+`
+
+/** A machine's home with the fake agents on its PATH. */
+function installAgent(home: string, managed = false): void {
   for (const folder of ['records', 'bin']) mkdirSync(join(home, folder), { recursive: true })
-  const script = join(home, 'fake-claude.cjs')
-  writeFileSync(script, `${CLAUDE_WITH_LOGIN}\n${FAKE_CLAUDE_SOURCE}`)
-  writeFileSync(
-    join(home, 'bin', 'claude'),
-    `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
-    { mode: 0o755 },
-  )
+  for (const [command, contents] of [
+    ['claude', CLAUDE_WITH_LOGIN + FAKE_CLAUDE_SOURCE],
+    ['codex', CODEX_WITH_LOGIN],
+  ] as const) {
+    const harness = command === 'claude' ? 'claude-code' : 'codex'
+    const version = command === 'claude' ? '2.1.999' : '0.180.0'
+    // The sandbox image has only Podium's release. The daemon reads its receipt
+    // and installs the copied login under homes/podium/<harness>.
+    const root = managed
+      ? join(home, 'state', 'harnesses', harness, releaseFolderName(1, version))
+      : home
+    mkdirSync(join(root, 'bin'), { recursive: true })
+    const script = join(root, `fake-${command}.cjs`)
+    writeFileSync(script, contents)
+    writeFileSync(
+      join(root, 'bin', command),
+      `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(script)} "$@"\n`,
+      { mode: 0o755 },
+    )
+    if (managed)
+      writeInstallReceipt(root, {
+        format: 1,
+        harness,
+        version,
+        executable: `bin/${command}`,
+        integrity: { kind: 'none', reason: 'test fixture' },
+        source: 'https://downloads.example.com/fixture',
+        installedAt: new Date().toISOString(),
+      })
+  }
 }
 
 const git = (cwd: string, ...args: string[]): string =>
@@ -98,26 +170,38 @@ const bodyOf = async (request: IncomingMessage): Promise<Record<string, unknown>
   return chunks.length === 0 ? {} : JSON.parse(Buffer.concat(chunks).toString('utf8'))
 }
 
-/** The control plane's surface Podium uses, with one runtime. */
+/** The control plane's surface Podium uses, with one runtime per sandbox. */
 async function fakeControlPlane() {
   const operations: string[] = []
   const creates: Record<string, unknown>[] = []
   const at = new Date().toISOString()
-  const operation = { id: 'op-1', runtimeId: 'rt-1', kind: 'create', error: null, createdAt: at }
+  const guests = new Map<
+    string,
+    {
+      state: { value: string }
+      operation: { id: string; runtimeId: string; kind: string; error: null; createdAt: string }
+      body: Record<string, unknown>
+    }
+  >()
   const state = { value: 'provisioning' }
-  const runtime = () => ({
-    id: 'rt-1',
-    tenantId: creates[0]?.tenantId,
-    ownerId: creates[0]?.ownerId,
-    podiumMachineId: creates[0]?.podiumMachineId,
-    size: creates[0]?.size,
-    provider: 'cloudkin',
-    imageVersion: '1',
-    state: state.value,
-    failure: null,
-    operation: { ...operation, status: 'running', finishedAt: null },
-    createdAt: at,
-  })
+  const runtime = (id: string) => {
+    const guest = guests.get(id)
+    if (!guest) throw new Error('unknown guest')
+    const { state, operation, body } = guest
+    return {
+      id,
+      tenantId: body.tenantId,
+      ownerId: body.ownerId,
+      podiumMachineId: body.podiumMachineId,
+      size: body.size,
+      provider: 'cloudkin',
+      imageVersion: '1',
+      state: state.value,
+      failure: null,
+      operation: { ...operation, status: 'running', finishedAt: null },
+      createdAt: at,
+    }
+  }
   const server = createServer(async (request, response) => {
     const body = await bodyOf(request)
     const answer = (status: number, value: unknown) => {
@@ -128,17 +212,26 @@ async function fakeControlPlane() {
       return answer(401, { error: 'unauthorized' })
     if (request.method === 'POST' && request.url === '/v1/cloud-machines') {
       creates.push(body)
-      return answer(202, { runtime: runtime(), operation: runtime().operation })
+      const id = 'rt-' + creates.length
+      guests.set(id, {
+        body,
+        state: creates.length === 1 ? state : { value: 'provisioning' },
+        operation: { id: 'op-1', runtimeId: id, kind: 'create', error: null, createdAt: at },
+      })
+      return answer(202, { runtime: runtime(id), operation: runtime(id).operation })
     }
-    if (request.method === 'POST' && request.url === '/v1/runtimes/rt-1/operations') {
+    const id = request.url?.split('/')[3] ?? ''
+    const guest = guests.get(id)
+    if (guest && request.method === 'POST' && request.url?.endsWith('/operations')) {
+      const { operation, state } = guest
       operation.kind = String(body.kind)
       operations.push(operation.kind)
       operation.id = `op-${operations.length + 1}`
       state.value = operation.kind === 'sleep' ? 'sleeping' : 'waking'
-      return answer(202, { runtime: runtime(), operation: runtime().operation })
+      return answer(202, { runtime: runtime(id), operation: runtime(id).operation })
     }
     if (request.method === 'GET' && request.url?.startsWith('/v1/runtimes?'))
-      return answer(200, { runtimes: creates.length > 0 ? [runtime()] : [] })
+      return answer(200, { runtimes: Array.from(guests.keys(), runtime) })
     return answer(404, { error: 'not_found' })
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -149,17 +242,18 @@ async function fakeControlPlane() {
     creates,
     operations,
     state,
-    awake: () => {
-      state.value = 'awake'
+    awake: (id: string) => {
+      const guest = guests.get(id)
+      if (guest) guest.state.value = 'awake'
     },
     close: () => server.close(),
   }
 }
 
 // The server reads its control plane once per process: a second try would find the first one's.
-it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
+it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and back', {
   retry: 0,
-  timeout: 360_000,
+  timeout: 480_000,
 }, async () => {
   const cloud = await fakeControlPlane()
   const port = await freePort()
@@ -171,18 +265,26 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     PODIUM_CLOUD_CALLBACK_TOKEN: CALLBACK_TOKEN,
     PODIUM_PUBLIC_URL: serverHttp,
   })
-  saveConfig({ mode: 'all-in-one' })
+  saveConfig({ mode: 'all-in-one', features: { 'session-handoff': true } })
   const server = await startServer({ port, syncChild: 'off', backgroundWorker: 'inline' })
   const { sessionStore: store, live, services } = server.registry
   const processes: DaemonProcessHandle[] = []
-  let supervisor: ReturnType<typeof createMachineSupervisorConnection> | undefined
+  const supervisors: ReturnType<typeof createMachineSupervisorConnection>[] = []
   const runRoot = mkdtempSync(join(harness.base, 'cloud-'))
   const box = join(runRoot, 'box')
-  const state = join(box, 'state')
   const records = (
     sessionId: string,
-  ): Array<{ t: string; nativeId: string; event?: string; prompt?: string; cwd?: string }> => {
-    const path = join(box, 'records', `${sessionId}.jsonl`)
+    machineHome = box,
+  ): Array<{
+    transcriptPath?: string
+    loggedIn?: boolean
+    t: string
+    nativeId: string
+    event?: string
+    prompt?: string
+    cwd?: string
+  }> => {
+    const path = join(machineHome, 'records', `${sessionId}.jsonl`)
     return existsSync(path)
       ? readFileSync(path, 'utf8')
           .trim()
@@ -212,15 +314,24 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     )
     git(seed, 'add', '.')
     git(seed, 'commit', '-q', '-m', 'base')
+    writeFileSync(join(seed, 'history.txt'), 'old blob\n')
+    git(seed, 'add', '.')
+    git(seed, 'commit', '-q', '-m', 'old')
+    git(seed, 'rm', '-q', 'history.txt')
+    git(seed, 'commit', '-q', '-m', 'current')
     execFileSync('git', ['clone', '-q', '--bare', seed, bare])
+    git(bare, 'config', 'uploadpack.allowFilter', 'true')
     const laptop = store.hostMachine?.id as MachineId
     const admin = (await store.users.activeAdminIds()).values().next().value
     if (admin === undefined) throw new Error('no admin')
+    await live.machines.changeAssignment(laptop, { server: true, agentExecution: true }, 'e2e')
     await store.machines.setMachineOwner(laptop, admin)
     const home = join(runRoot, 'laptop')
     const checkout = join(home, 'shared')
     mkdirSync(home)
     execFileSync('git', ['clone', '-q', bare, checkout])
+    git(checkout, 'config', 'user.name', 'Test')
+    git(checkout, 'config', 'user.email', 'person@example.com')
     git(checkout, 'remote', 'set-url', 'origin', ORIGIN)
     await store.repos.addRepo(checkout, laptop, ORIGIN)
     const repoId = await store.repos.resolveRepoIdForPath(checkout, laptop)
@@ -244,6 +355,26 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
       join(home, '.claude.json'),
       JSON.stringify({ oauthAccount: { emailAddress: 'person@example.com' } }),
     )
+    const fakeToken =
+      'test.' +
+      Buffer.from(
+        JSON.stringify({ email: 'person@example.com', exp: Math.floor(Date.now() / 1000) + 36000 }),
+      ).toString('base64url') +
+      '.fake'
+    mkdirSync(join(home, '.codex'), { recursive: true })
+    writeFileSync(
+      join(home, '.codex', 'auth.json'),
+      JSON.stringify({
+        auth_mode: 'chatgpt',
+        tokens: {
+          account_id: 'test',
+          access_token: fakeToken,
+          id_token: fakeToken,
+          refresh_token: REFRESH,
+        },
+        last_refresh: new Date().toISOString(),
+      }),
+    )
     const laptopHooks = await freePort()
     processes.push(
       await startDaemonProcess({
@@ -252,6 +383,9 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
         env: {
           ...harness.env,
           HOME: home,
+          PODIUM_TEST_DELIVERY_DIR: join(home, 'records'),
+          PODIUM_TEST_DELIVERY_HOOK_PORT: String(laptopHooks),
+          PODIUM_TEST_DELIVERY_HOME: home,
           PATH: `${join(home, 'bin')}:${harness.env.PATH ?? ''}`,
           PODIUM_DEVELOPMENT: '1',
           PODIUM_STATE_DIR: join(home, 'state'),
@@ -386,120 +520,125 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
       10_000,
       'the runtime is stored',
     )
-    installAgent(box)
-    // The origin's address leads to the local bare repository.
-    writeFileSync(
-      join(box, '.gitconfig'),
-      `[url "${bare}"]\n\tinsteadOf = ${ORIGIN}\n[user]\n\tname = Test\n\temail = person@example.com\n`,
-    )
-    const boxEnv = {
-      ...harness.env,
-      HOME: box,
-      PATH: `${join(box, 'bin')}:${harness.env.PATH ?? ''}`,
-      PODIUM_DEVELOPMENT: '1',
-      PODIUM_STATE_DIR: state,
-      PODIUM_NO_SCOPE: '1',
-    }
-    const podium = (args: string[], input?: string): string =>
-      execFileSync(
-        process.execPath,
-        ['--conditions=@podium/source', join(ROOT, 'scripts/cli.ts'), ...args],
-        { cwd: box, env: boxEnv, encoding: 'utf8', ...(input === undefined ? {} : { input }) },
+    const enroll = async (machineId: MachineId, box: string, runtimeRef: string) => {
+      const state = join(box, 'state')
+      installAgent(box, true)
+      // The origin's address leads to the local bare repository.
+      writeFileSync(
+        join(box, '.gitconfig'),
+        `[url "file://${bare}"]\n\tinsteadOf = ${ORIGIN}\n[user]\n\tname = Test\n\temail = person@example.com\n`,
       )
-    const key = podium(['machine-key']).trim()
-    expect(key).toMatch(/^ed25519:[A-Za-z0-9_-]{43}$/)
-    const enrolled = await fetch(`${serverHttp}/internal/cloud-machines/enroll`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
-      body: JSON.stringify({
-        workspaceId: store.workspaceId,
-        runtimeRef: 'rt-1',
-        machinePublicKey: key,
-      }),
-    })
-    expect(enrolled.status).toBe(200)
-    podium(['join-config', '-'], ((await enrolled.json()) as { join: string }).join)
+      const boxEnv = {
+        ...harness.env,
+        HOME: box,
+        PATH: `${join(box, 'bin')}:${harness.env.PATH ?? ''}`,
+        PODIUM_DEVELOPMENT: '1',
+        PODIUM_STATE_DIR: state,
+        PODIUM_NO_SCOPE: '1',
+      }
+      const podium = (args: string[], input?: string): string =>
+        execFileSync(
+          process.execPath,
+          ['--conditions=@podium/source', join(ROOT, 'scripts/cli.ts'), ...args],
+          { cwd: box, env: boxEnv, encoding: 'utf8', ...(input === undefined ? {} : { input }) },
+        )
+      const key = podium(['machine-key']).trim()
+      expect(key).toMatch(/^ed25519:[A-Za-z0-9_-]{43}$/)
+      const enrolled = await fetch(`${serverHttp}/internal/cloud-machines/enroll`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
+        body: JSON.stringify({
+          workspaceId: store.workspaceId,
+          runtimeRef,
+          machinePublicKey: key,
+        }),
+      })
+      expect(enrolled.status).toBe(200)
+      podium(['join-config', '-'], ((await enrolled.json()) as { join: string }).join)
 
-    const config = JSON.parse(readFileSync(join(state, 'config.json'), 'utf8')) as ReturnType<
-      typeof loadConfig
-    >
-    const supervisorState = loadSupervisorState(state)
-    expect(supervisorState.machineId).toBe(machineId)
-    let up = false
-    supervisor = createMachineSupervisorConnection({
-      liveDirectory: true,
-      serverUrl: config.serverUrl as string,
-      stateDir: state,
-      state: supervisorState,
-      pairCode: config.pairCode as string,
-      name: 'sandbox',
-      build: {
-        appVersion: 'fixture',
-        wireSchemaDigest: wireSchemaDigest(),
-        supervisorGeneration: 1,
-      },
-      deliveryCaps: [],
-      report: () => ({
-        server: { policy: 'disabled', state: 'stopped', observedAt: new Date().toISOString() },
-        agentExecution: {
-          policy: 'enabled',
-          state: up ? 'available' : 'starting',
-          observedAt: new Date().toISOString(),
+      const config = JSON.parse(readFileSync(join(state, 'config.json'), 'utf8')) as ReturnType<
+        typeof loadConfig
+      >
+      const supervisorState = loadSupervisorState(state)
+      expect(supervisorState.machineId).toBe(machineId)
+      let up = false
+      const supervisor = createMachineSupervisorConnection({
+        liveDirectory: true,
+        serverUrl: config.serverUrl as string,
+        stateDir: state,
+        state: supervisorState,
+        pairCode: config.pairCode as string,
+        name: 'sandbox',
+        build: {
+          appVersion: 'fixture',
+          wireSchemaDigest: wireSchemaDigest(),
+          supervisorGeneration: 1,
         },
-      }),
-      onGrant: () => {},
-    })
-    supervisor.start()
-    expect(await supervisor.waitUntilConnected(15_000)).toBe(true)
-    expect(await store.machines.awaitsEnrollment(machineId)).toBe(false)
-    const hookPort = await freePort()
-    processes.push(
-      await startDaemonProcess({
-        dir: join(box, 'process'),
-        inheritEnv: false,
-        env: {
-          ...boxEnv,
-          ABDUCO_SOCKET_DIR: join(box, 'sockets'),
-          PODIUM_HOST_SOCKET_DIR: join(runRoot, 's'),
-          PODIUM_TEST_DELIVERY_DIR: join(box, 'records'),
-          PODIUM_TEST_DELIVERY_HOOK_PORT: String(hookPort),
-          PODIUM_TEST_DELIVERY_HOME: box,
-        },
-        options: {
-          serverUrl: config.serverUrl as string,
-          machineId,
-          identityDir: state,
-          backend: 'host',
-          discovery: {
-            background: false,
-            homeDir: box,
-            cachePath: join(state, 'discovery.db'),
+        deliveryCaps: [],
+        report: () => ({
+          server: { policy: 'disabled', state: 'stopped', observedAt: new Date().toISOString() },
+          agentExecution: {
+            policy: 'enabled',
+            state: up ? 'available' : 'starting',
+            observedAt: new Date().toISOString(),
           },
-          metrics: { background: false },
-          harnessUpdates: false,
-          hooks: { port: hookPort, settingsDir: join(box, 'hooks') },
-          agentRelay: { port: 0 },
-        },
-        readyTimeoutMs: 60_000,
-      }),
-    )
-    up = true
-    supervisor.report()
-    cloud.awake()
-    const ended = await fetch(`${serverHttp}/internal/cloud-machines/operation-ended`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
-      body: JSON.stringify({
-        workspaceId: store.workspaceId,
-        runtimeRef: 'rt-1',
-        operationId: 'op-1',
-        kind: 'create',
-        status: 'succeeded',
-        state: 'awake',
-        failure: null,
-      }),
-    })
-    expect(ended.status).toBe(204)
+        }),
+        onGrant: () => {},
+      })
+      supervisors.push(supervisor)
+      supervisor.start()
+      expect(await supervisor.waitUntilConnected(15_000)).toBe(true)
+      expect(await store.machines.awaitsEnrollment(machineId)).toBe(false)
+      const hookPort = await freePort()
+      processes.push(
+        await startDaemonProcess({
+          dir: join(box, 'process'),
+          inheritEnv: false,
+          env: {
+            ...boxEnv,
+            ABDUCO_SOCKET_DIR: join(box, 'sockets'),
+            PODIUM_HOST_SOCKET_DIR: join(runRoot, runtimeRef),
+            PODIUM_TEST_DELIVERY_DIR: join(box, 'records'),
+            PODIUM_TEST_DELIVERY_HOOK_PORT: String(hookPort),
+            PODIUM_TEST_DELIVERY_HOME: box,
+          },
+          options: {
+            serverUrl: config.serverUrl as string,
+            machineId,
+            identityDir: state,
+            backend: 'host',
+            discovery: {
+              background: false,
+              homeDir: box,
+              cachePath: join(state, 'discovery.db'),
+            },
+            metrics: { background: false },
+            harnessUpdates: false,
+            hooks: { port: hookPort, settingsDir: join(box, 'hooks') },
+            agentRelay: { port: 0 },
+          },
+          readyTimeoutMs: 60_000,
+        }),
+      )
+      up = true
+      supervisor.report()
+      cloud.awake(runtimeRef)
+      const ended = await fetch(`${serverHttp}/internal/cloud-machines/operation-ended`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', authorization: `Bearer ${CALLBACK_TOKEN}` },
+        body: JSON.stringify({
+          workspaceId: store.workspaceId,
+          runtimeRef,
+          operationId: 'op-1',
+          kind: 'create',
+          status: 'succeeded',
+          state: 'awake',
+          failure: null,
+        }),
+      })
+      expect(ended.status).toBe(204)
+    }
+    await enroll(machineId, box, 'rt-1')
 
     // ---- the code, the login, the worktree, the agent with its prompt ----
     const output = () => `${seen}\n${processes.at(-1)?.output(8000) ?? ''}`
@@ -682,7 +821,8 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
       powerDesired: 'awake',
     })
     expect(cloud.operations).toEqual(['sleep'])
-    const daemon = processes.at(-1)!
+    const daemon = processes.at(-1)
+    if (!daemon) throw new Error('missing sandbox daemon')
     expect(readFileSync(join(box, 'setup-ran'), 'utf8')).toBe('ran\n')
     expect(existsSync(join(box, 'resume-ran'))).toBe(false)
     await daemon.stop()
@@ -718,8 +858,184 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     expect(readFileSync(join(box, 'setup-ran'), 'utf8')).toBe('ran\n')
     expect(readFileSync(join(box, 'resume-ran'), 'utf8')).toBe('ran\n')
     expect(cloud.operations).toEqual(['sleep', 'wake'])
+
+    // A person's running session, first to a brand new sandbox, then home.
+    // These are the same effect and the same two independent daemons as a menu move.
+    for (const agentKind of ['claude-code', 'codex'] as const) {
+      const branch = 'issue/move-' + agentKind
+      const path = join(checkout, '.worktrees', 'move-' + agentKind)
+      git(checkout, 'worktree', 'add', '-q', '-b', branch, path)
+      const writer = server.registry.issues.reports.store.serverWriter
+      const issue = await server.registry.issues.crud.create(writer, {
+        repoPath: checkout,
+        machineId: laptop,
+        title: 'Move ' + agentKind,
+        startNow: false,
+      })
+      await server.registry.issues.crud.update(writer, issue.id, {
+        worktreePath: path,
+        branch,
+        stage: 'in_progress',
+      })
+      const { sessionId: id } = await live.sessions.createSession({
+        ownerUserId: admin,
+        agentKind,
+        cwd: path,
+        machineId: laptop,
+        issueId: issue.id,
+      })
+      const describeMove = async () => {
+        const row = await store.sessions.getSession(id)
+        const move = await store.machineMoves.openOf(id)
+        seen = JSON.stringify({
+          agentKind,
+          status: row?.status,
+          wait: row?.startWaitsOn,
+          resume: !!row?.resumeValue,
+          move: move?.step,
+          failure: row?.spawnFailure,
+          records: records(id, home).map((r) => r.event ?? r.t),
+        })
+        return row
+      }
+      const boots = (dir: string) => records(id, dir).filter((r) => r.t === 'boot')
+      const turn = async (dir: string, marker: string) => {
+        const stops = () => records(id, dir).filter((r) => r.event === 'Stop').length
+        const before = stops()
+        await send(id, marker)
+        await waitFor(
+          async () => !!(await describeMove())?.resumeValue && stops() > before,
+          30_000,
+          agentKind + ' saved its turn',
+          () => seen,
+        )
+      }
+      const changes = (cwd: string, marker: string) => {
+        writeFileSync(join(cwd, marker), 'committed here\n')
+        git(cwd, 'add', marker)
+        git(
+          cwd,
+          '-c',
+          'user.name=Test',
+          '-c',
+          'user.email=person@example.com',
+          'commit',
+          '-q',
+          '-m',
+          marker,
+        )
+        writeFileSync(join(cwd, 'README.md'), marker)
+        writeFileSync(join(cwd, 'draft'), marker)
+        return git(cwd, 'rev-parse', 'HEAD')
+      }
+      const landed = async (
+        dir: string,
+        machineId: MachineId,
+        count: number,
+        tip: string,
+        marker: string,
+      ) => {
+        await waitFor(
+          async () => {
+            const row = await describeMove()
+            return (
+              row?.machineId === machineId && row.status === 'live' && boots(dir).length >= count
+            )
+          },
+          60_000,
+          agentKind + ' resumed after the move',
+          () => seen,
+        )
+        const boot = boots(dir).at(-1)
+        if (!boot?.transcriptPath || !boot.cwd) throw new Error('missing agent boot')
+        expect(boot.nativeId).toBe(nativeId)
+        expect((await store.sessions.getSession(id))?.resumeValue).toBe(nativeId)
+        expect(await store.issues.getIssue(issue.id)).toMatchObject({
+          machineId,
+          branch,
+          worktreePath: boot.cwd,
+        })
+        expect(git(boot.cwd, 'branch', '--show-current')).toBe(branch)
+        expect(git(boot.cwd, 'rev-parse', 'HEAD')).toBe(tip)
+        expect(readFileSync(join(boot.cwd, 'README.md'), 'utf8')).toBe(marker)
+        expect(readFileSync(join(boot.cwd, 'draft'), 'utf8')).toBe(marker)
+        expect(git(boot.cwd, 'status', '--porcelain')).toContain('?? draft')
+        expect(readFileSync(boot.transcriptPath, 'utf8')).toContain(marker)
+        return { cwd: boot.cwd, transcript: boot.transcriptPath }
+      }
+      await waitFor(
+        async () => (await describeMove())?.status === 'live' && boots(home).length > 0,
+        40_000,
+        agentKind + ' running on laptop',
+        () => seen,
+      )
+      await turn(home, 'laptop-marker')
+      const nativeId = (await describeMove())?.resumeValue
+      const firstTip = changes(path, 'laptop-marker')
+      const principal = userCommandPrincipal(store.workspaceId, admin, 'admin')
+      const number = cloud.creates.length + 1
+      const runtimeRef = 'rt-' + number
+      const guest = join(runRoot, runtimeRef + '-home')
+      let failure: unknown
+      const moving = handoffThroughEffect(services, principal, {
+        sessionId: id,
+        machineId: CLOUD_PLACE,
+      }).catch((error: unknown) => {
+        failure = error
+      })
+      let target: MachineId | undefined
+      await waitFor(
+        async () => {
+          if (failure) return true
+          const row = await describeMove()
+          target = row?.handoffTargetMachineId ?? undefined
+          return !!target && (await store.cloudMachines.get(target))?.runtimeRef === runtimeRef
+        },
+        45_000,
+        'a sandbox was made for the move',
+        () => seen,
+      )
+      if (failure) throw failure
+      if (!target) throw new Error('no target sandbox')
+      expect(await store.cloudMachines.get(target)).toMatchObject({
+        madeForIssueId: issue.id,
+        purpose: 'sandbox',
+      })
+      await enroll(target, guest, runtimeRef)
+      const result = await moving
+      if (failure) throw failure
+      expect(result?.ok).toBe(true)
+      const away = await landed(guest, target, 1, firstTip, 'laptop-marker')
+      expect(away.transcript).toContain('/homes/podium/' + agentKind + '/')
+      expect(await heldLogin(store, target, agentKind)).toMatchObject({
+        copiedAt: expect.any(Number),
+      })
+      const config = away.transcript.split(agentKind === 'codex' ? '/sessions/' : '/projects/')[0]
+      if (!config) throw new Error('missing config folder')
+      const auth = readFileSync(
+        join(config, agentKind === 'codex' ? 'auth.json' : '.credentials.json'),
+        'utf8',
+      )
+      expect(auth.includes(REFRESH)).toBe(false)
+      expect(auth.includes(agentKind === 'codex' ? fakeToken : ACCESS)).toBe(true)
+      expect(git(away.cwd, 'config', 'remote.origin.partialclonefilter')).toBe('blob:none')
+      expect(git(away.cwd, 'rev-list', '--objects', '--all', '--missing=print')).toMatch(/^\?/m)
+      await turn(guest, 'sandbox-marker')
+      const nextTip = changes(away.cwd, 'sandbox-marker')
+      await handoffThroughEffect(services, principal, { sessionId: id, machineId: laptop })
+      const back = await landed(home, laptop, 2, nextTip, 'sandbox-marker')
+      expect(back.cwd).toBe(path)
+      expect(readFileSync(back.transcript, 'utf8')).toContain('laptop-marker')
+      expect(await sandboxUse(store, target)).toEqual({ empty: true, tasks: [], sessions: [] })
+      const departed = target
+      await waitFor(
+        async () => (await store.cloudMachines.get(departed))?.powerDesired === 'deleted',
+        30_000,
+        'the empty sandbox is retiring',
+      )
+    }
   } finally {
-    supervisor?.close()
+    for (const supervisor of supervisors) supervisor.close()
     for (const process of processes) await process.stop()
     await server.close()
     cloud.close()
