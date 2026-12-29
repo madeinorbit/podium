@@ -302,7 +302,9 @@ describe('the snapshot (1)', () => {
     const beforeBytes = bytes({ ...snapshot, entries: before })
     expect(bytes(before[0])).toBeLessThanOrEqual(110)
     expect(beforeBytes).toBeLessThanOrEqual(222 * (110 + 1) + 100)
-    expect(entryBytes - bytes(before[0])).toBeLessThanOrEqual(300)
+    // 330, not 300: whether an error can be retried and its text, which the chat needs while the
+    // session runs (POD-9451).
+    expect(entryBytes - bytes(before[0])).toBeLessThanOrEqual(330)
     expect(snapshotBytes - beforeBytes).toBe(222 * (entryBytes - bytes(before[0])))
   })
 })

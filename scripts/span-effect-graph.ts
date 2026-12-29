@@ -706,6 +706,11 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/modules/sessions/daemon-lifecycle.ts#SessionDaemonLifecyclePorts.moveFinalValues':
+    {
+      kind: 'contained',
+      why: "Writes a stopped session's final values through SessionsRepository.moveFinalValues in the report's commit: one read and one UPDATE of its row, whose change is delivered after the commit.",
+    },
   'apps/server/src/modules/issues/service/workflow.ts#IssueGitWorkflowModule.crud': {
     kind: 'contained',
     why: 'Returns the already-composed CRUD collaborator; calling the accessor writes and publishes nothing, and its methods are walked separately.',
