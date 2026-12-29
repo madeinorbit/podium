@@ -420,6 +420,15 @@ const RememberedSection = observer(function RememberedSection({
   useEffect(() => void view.loadOptions(), [view])
   const { id, name, defaults } = connection
   const line = view.rememberedLine(connection)
+  const [failed, setFailed] = useState<string>()
+  const forget = async (): Promise<void> => {
+    setFailed(undefined)
+    try {
+      await view.forgetAll(id)
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : String(error))
+    }
+  }
   const row = (
     label: string,
     stored: string | null | undefined,
@@ -446,11 +455,16 @@ const RememberedSection = observer(function RememberedSection({
         }
       >
         {line && (
-          <Button type="button" variant="outline" size="sm" onClick={() => void view.forgetAll(id)}>
+          <Button type="button" variant="outline" size="sm" onClick={() => void forget()}>
             Forget all
           </Button>
         )}
       </Row>
+      {failed && (
+        <p role="alert" className="settings-list-note settings-prose text-destructive">
+          Nothing was forgotten: {failed}
+        </p>
+      )}
       {view.options.error && (
         <div className="settings-list-note flex flex-wrap items-center gap-2">
           <p role="alert" className="settings-prose text-destructive">
