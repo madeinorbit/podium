@@ -2,6 +2,7 @@
 import { asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
+import { agentStateBody } from '../../test-support/agent-state-body'
 import { applySessionAgentState } from '../../test-support/machine-reports'
 import {
   countHopStatements,
@@ -47,7 +48,10 @@ describe('the state report ends a message-triggered turn', () => {
           [HOP_SESSION],
           () =>
             f.store.transact(async () => {
-              await reports.agentState(MACHINE, { sessionId: HOP_SESSION, state: HOP_IDLE })
+              await reports.agentState(
+                MACHINE,
+                agentStateBody({ sessionId: HOP_SESSION, state: HOP_IDLE }),
+              )
               expect((await f.store.sessions.loadSession(HOP_SESSION))?.agentState?.phase).toBe(
                 'idle',
               )

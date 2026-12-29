@@ -42,15 +42,19 @@ describe('production terminal answer identity', () => {
     const reports = testReportStore(dir)
     // Each stored state goes to the server as its machine report would (POD-7725).
     const states = openAgentStateStore(reports.db, reports)
+    let observed = Date.now()
     const owner = createAgentStateOwner({
       store: {
-        read: (sessionId) => states.read(sessionId),
-        write: (sessionId, state, replayed) => {
-          const body = states.write(sessionId, state, replayed)
+        ...states,
+        report: (...args) => {
+          const body = states.report(...args)
           // A state that only observed the same thing again is stored, not reported (POD-8033).
           if (body) {
             ingress = ingress.then(async () => {
-              await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
+              await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
+                ...body,
+                observedAt: new Date(++observed).toISOString(),
+              })
             })
           }
           return body

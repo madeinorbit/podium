@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from './live/relay'
 import type { SessionStore } from './store'
 import type { RootStoreExecutor } from './store/executor/executor'
+import { agentStateBody } from './test-support/agent-state-body'
 import { attachHostDaemon } from './test-support/host-daemon'
 import {
   reportAnyToServer,
@@ -904,10 +905,10 @@ describe('daemon frames that read an observation checkpoint: pinned at 5 and 200
           [sessionId],
           () =>
             f.store.transact(async () => {
-              await reports.agentState(f.store.hostMachine!.id, {
-                sessionId,
-                state: { ...idle, since },
-              })
+              await reports.agentState(
+                f.store.hostMachine!.id,
+                agentStateBody({ sessionId, state: { ...idle, since } }),
+              )
               const rows = await f.store.events.listEventsSince(before, {
                 kinds: ['session.phase', 'session.phase_sample', 'fleet.agent_concurrency'],
               })

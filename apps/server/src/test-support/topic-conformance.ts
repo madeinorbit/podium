@@ -63,7 +63,11 @@ import { AccountQuotaTopic, AccountUsageTopic } from '../modules/quota-history/q
 import { type SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
 import { Session } from '../modules/sessions/session'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import type { SavedSessionActivityRow, SavedSessionContextUseRow } from '../store/saved-readings'
+import type {
+  SavedSessionActivityRow,
+  SavedSessionAgentStateRow,
+  SavedSessionContextUseRow,
+} from '../store/saved-readings'
 
 export const MACHINE = asMachineId('m-conformance')
 export const OTHER_MACHINE = asMachineId('m-other')

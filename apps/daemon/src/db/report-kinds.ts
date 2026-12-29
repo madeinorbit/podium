@@ -207,7 +207,7 @@ function declareDaemonReportKinds(
       equals: (stored, next) =>
         isDeepStrictEqual(stored.state, next.state) &&
         !isWorthReporting(stored.runtime, next.runtime),
-      reReport: (body) => ({ ...body, replayed: true }),
+      reReport: (body) => ({ ...body, replayed: true as const }),
     }),
     sessionObserverIdentity: store.value(kinds.sessionObserverIdentity, {
       key: (body) => body.sessionId,
