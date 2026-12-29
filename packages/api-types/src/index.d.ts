@@ -124,6 +124,34 @@ declare const MachineFailureReason: z.ZodObject<{
 type MachineFailureReason = z.infer<typeof MachineFailureReason>;
 
 /**
+ * WHERE A CONNECTION'S ALERTS GO (POD-9406): `alerts_on` and `alerts_json` of
+ * `assistant_connections`. The key is not here: it is a sealed row of `workspace_secrets`
+ * (`ServerSecretsRepository.assistantAlertKey`), and this row says only that there is one.
+ *
+ * `alerts_on` is a column of its own because every end of a turn asks {@link wantedFor}.
+ */
+
+declare const AlertDelivery: z.ZodObject<{
+    at: z.ZodString;
+    ok: z.ZodBoolean;
+    /** What came of it, in one sentence for the person. Never the key or the answer's body. */
+    result: z.ZodString;
+    /** The task it was about; absent for a test. */
+    task: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    at: string;
+    ok: boolean;
+    result: string;
+    task?: string | undefined;
+}, {
+    at: string;
+    ok: boolean;
+    result: string;
+    task?: string | undefined;
+}>;
+type AlertDelivery = z.infer<typeof AlertDelivery>;
+
+/**
  * Events/steward aggregate — owns the durable orchestrator event log
  * (`podium_events`), the steward's KV state (`steward_state`) and the
  * event-subscription tables (`subscriptions`, `subscription_deliveries`,
@@ -541,6 +569,10 @@ interface IssueArtifactContent {
  * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
  * Alice's task asks Bob, never the task's assignee. On a one-member instance every
  * session has the same human and nothing is skipped.
+ *
+ * THE HUMAN'S ASSISTANT (POD-9407). A top session whose task or start came from an
+ * outside assistant's connection learns which one: its person may be reading through it.
+ * It stays the top seat, and the assistant is nobody to ask or to mail.
  */
 
 interface SeatCoordinator {
@@ -843,6 +875,19 @@ interface NativeLoginAttempt {
     readonly machineName: string;
     readonly status: NativeLoginAttemptStatus;
     readonly error?: string;
+}
+
+/** A connection's alerts as Settings shows them. */
+interface AssistantAlertsView {
+    /** This server can send alerts. */
+    readonly available: boolean;
+    readonly on: boolean;
+    readonly url: string | null;
+    /** A key is stored; it is never shown. */
+    readonly hasKey: boolean;
+    /** Why Podium switched them off by itself. */
+    readonly stopped: string | null;
+    readonly last: AlertDelivery | null;
 }
 
 /** What `cloud.capabilities` answers. */
@@ -1448,6 +1493,34 @@ type UpdateStartability = {
     reason: string;
 };
 
+/** One remembered choice: the id Settings chooses by, and what people call it. */
+interface AssistantDefault {
+    readonly id: string;
+    readonly name: string;
+}
+/** What it remembers to run every task with; `null` each: nothing. */
+interface AssistantDefaultsView {
+    readonly machine: AssistantDefault | null;
+    readonly agent: AssistantDefault | null;
+    readonly model: AssistantDefault | null;
+    readonly effort: string | null;
+}
+/** A machine the person can have it remember, with the agents and models there. */
+interface AssistantMachineChoice {
+    readonly id: MachineId;
+    readonly name: string;
+    readonly online: boolean;
+    readonly agents: readonly {
+        readonly id: string;
+        readonly name: string;
+        /** The newest of each kind, as the assistant's own list shows them. */
+        readonly models: readonly {
+            readonly id: string;
+            readonly name: string;
+            readonly efforts: readonly string[];
+        }[];
+    }[];
+}
 /** One connection as Settings shows it. */
 interface AssistantConnectionView {
     readonly id: AssistantConnectionId;
@@ -1458,6 +1531,7 @@ interface AssistantConnectionView {
     readonly clientName: string;
     readonly repos: readonly RepoId[] | null;
     readonly agentProfileId: string | null;
+    readonly defaults: AssistantDefaultsView;
     readonly createdAt: string;
     readonly lastUsedAt: string | null;
     /** It sees and steers its person's tasks; else only those it started. */
@@ -1482,6 +1556,12 @@ interface AssistantRepoChoice {
 type Input_assistantConnections_update = {
     agentProfile?: null | string | undefined;
     allTasks?: boolean | undefined;
+    defaults?: null | undefined | {
+        agent?: null | string | undefined;
+        effort?: null | string | undefined;
+        machine?: null | string | undefined;
+        model?: null | string | undefined;
+    };
     id: string;
     name?: null | string | undefined;
     paused?: boolean | undefined;
@@ -4952,6 +5032,7 @@ type Output_issues_mailSend = ({
 });
 type Output_issues_seat = ({
     askUserRefusal?: string | undefined;
+    assistant?: string;
     claimable?: string;
     coordinates: boolean;
     human?: string;
@@ -6843,6 +6924,20 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "assistantConnections": {
+        "alerts": TRPC.TRPCQueryProcedure<{
+            input: {
+                id: string;
+            };
+            output: AssistantAlertsView;
+            meta: unknown;
+        }>;
+        "choices": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Array<AssistantMachineChoice>;
+            meta: unknown;
+        }>;
         "list": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 [k: string]: unknown;
@@ -6864,6 +6959,25 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: {
                 id: _podium_model.AssistantConnectionId;
                 revokedAt: null | string;
+            };
+            meta: unknown;
+        }>;
+        "setAlerts": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+                key?: null | string | undefined;
+                on?: boolean | undefined;
+                url?: null | string | undefined;
+            };
+            output: AssistantAlertsView;
+            meta: unknown;
+        }>;
+        "testAlerts": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+            };
+            output: {
+                readonly queued: true;
             };
             meta: unknown;
         }>;

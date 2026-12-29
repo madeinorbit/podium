@@ -12,6 +12,7 @@ import {
   type AssistantConnectionId,
   asIssueId,
   type IssueId,
+  type MachineId,
   type RepoId,
   type UserId,
 } from '@podium/model'
@@ -34,6 +35,24 @@ const P = (name: string) => sql.placeholder(name)
 /** `home_issue_id` of a connection that never had a home issue: the column is NOT NULL. */
 const NO_HOME = asIssueId('')
 
+/**
+ * What the tasks of a connection run with unless something else is named (POD-9405), as ids; `null`:
+ * nothing is remembered. Stored as said, never checked here: a start checks them (start-options.ts).
+ */
+export interface RememberedChoices {
+  readonly machineId: MachineId | null
+  readonly agent: string | null
+  readonly model: string | null
+  readonly effort: string | null
+}
+
+export const NOTHING_REMEMBERED: RememberedChoices = {
+  machineId: null,
+  agent: null,
+  model: null,
+  effort: null,
+}
+
 /** A stored assistant connection, decoded. */
 export interface AssistantConnectionRecord {
   readonly id: AssistantConnectionId
@@ -48,6 +67,7 @@ export interface AssistantConnectionRecord {
   readonly repos: readonly RepoId[] | null
   /** The profile its tasks start with; `null`: the member's default. */
   readonly agentProfileId: string | null
+  readonly defaults: RememberedChoices
   readonly createdAt: string
   readonly lastUsedAt: string | null
   readonly revokedAt: string | null
@@ -168,6 +188,10 @@ const insertConnection = prepared((db, t) =>
       homeIssueId: P('homeIssueId'),
       reposJson: P('reposJson'),
       agentProfileId: P('agentProfileId'),
+      defaultMachineId: P('defaultMachineId'),
+      defaultAgent: P('defaultAgent'),
+      defaultModel: P('defaultModel'),
+      defaultEffort: P('defaultEffort'),
       createdAt: P('createdAt'),
       lastUsedAt: P('lastUsedAt'),
       revokedAt: P('revokedAt'),
@@ -185,6 +209,10 @@ const setConnectionPolicy = prepared((db, t) =>
       nickname: P('nickname'),
       reposJson: P('reposJson'),
       agentProfileId: P('agentProfileId'),
+      defaultMachineId: P('defaultMachineId'),
+      defaultAgent: P('defaultAgent'),
+      defaultModel: P('defaultModel'),
+      defaultEffort: P('defaultEffort'),
       allTasks: P('allTasks'),
       pausedAt: P('pausedAt'),
     })
@@ -250,6 +278,13 @@ function decodeRepos(raw: string | null): readonly RepoId[] | null {
 const encodeRepos = (repos: readonly RepoId[] | null): string | null =>
   repos === null ? null : JSON.stringify(repos)
 
+const defaultColumns = (defaults: RememberedChoices) => ({
+  defaultMachineId: defaults.machineId,
+  defaultAgent: defaults.agent,
+  defaultModel: defaults.model,
+  defaultEffort: defaults.effort,
+})
+
 function toRecord(row: typeof assistantConnections.$inferSelect): AssistantConnectionRecord {
   return {
     id: row.id,
@@ -259,6 +294,12 @@ function toRecord(row: typeof assistantConnections.$inferSelect): AssistantConne
     nickname: row.nickname,
     repos: decodeRepos(row.reposJson),
     agentProfileId: row.agentProfileId,
+    defaults: {
+      machineId: row.defaultMachineId,
+      agent: row.defaultAgent,
+      model: row.defaultModel,
+      effort: row.defaultEffort,
+    },
     createdAt: row.createdAt,
     lastUsedAt: row.lastUsedAt,
     revokedAt: row.revokedAt,
@@ -317,9 +358,10 @@ export class AssistantConnectionsRepository {
   }
 
   async insert(record: AssistantConnectionRecord): Promise<void> {
-    const { repos, legacyHome, ...rest } = record
+    const { repos, legacyHome, defaults, ...rest } = record
     await insertConnection(this.db).run({
       ...rest,
+      ...defaultColumns(defaults),
       homeIssueId: legacyHome ?? NO_HOME,
       reposJson: encodeRepos(repos),
     })
@@ -332,12 +374,14 @@ export class AssistantConnectionsRepository {
     readonly nickname: string | null
     readonly repos: readonly RepoId[] | null
     readonly agentProfileId: string | null
+    readonly defaults: RememberedChoices
     readonly allTasks: boolean
     readonly pausedAt: string | null
   }): Promise<boolean> {
-    const { repos, ...rest } = input
+    const { repos, defaults, ...rest } = input
     const result = await setConnectionPolicy(this.db).run({
       ...rest,
+      ...defaultColumns(defaults),
       reposJson: encodeRepos(repos),
     })
     return result.changes > 0

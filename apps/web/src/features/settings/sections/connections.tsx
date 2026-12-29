@@ -3,7 +3,8 @@
  * workspace (ChatGPT, Claude, …).
  *
  * The page gives the address to paste into an assistant, lists the connected ones, and opens one
- * to name it, limit its projects, choose the agent profile its tasks start with, pause or revoke it.
+ * to name it, limit its projects, choose the agent profile its tasks start with, see and change the
+ * machine, agent, model and effort it was told to remember (POD-9405), pause or revoke it.
  * It exists only where the server names an address (`assistantAddress`, surfaces.ts).
  *
  * THE NAME IS THE PERSON'S (POD-9320): an assistant may register as something nobody recognises.
@@ -28,7 +29,9 @@ import { Input } from '@/components/ui/input'
 import { useAgeNow, useDeadlineNow } from '@/lib/clock-hooks'
 import { useSettingsFrame } from '../settings-frame'
 import { settingsReceipt } from '../settings-receipt'
+import { ConnectionAlertsSection } from './connection-alerts'
 import {
+  type Choice,
   type Connection,
   type ConnectionsApi,
   ConnectionsView,
@@ -204,6 +207,7 @@ const ConnectionRow = observer(function ConnectionRow({
               connection.signIn.state === 'active' &&
               ` · reconnect after ${day(connection.signIn.until)} if unused`}
             {` · ${view.projectsLine(connection)}`}
+            {view.rememberedLine(connection) && ` · Uses ${view.rememberedLine(connection)}`}
           </span>
         }
         onClick={onOpen}
@@ -333,8 +337,8 @@ const OpenConnection = observer(function OpenConnection({
           label="Tasks"
           description={
             connection.allTasks
-              ? `${name} can see and steer your tasks in this workspace, and read their conversations, code changes and attached files.`
-              : `${name} can see and steer only the tasks it started. It does not read conversations, code changes or files.`
+              ? `${name} can see and steer all your tasks in this workspace and read their conversations, code changes and attached files. What it reads goes to the company behind it.`
+              : `${name} can see and steer only the tasks it started and read their conversations, code changes and attached files. What it reads goes to the company behind it.`
           }
           value={connection.allTasks ? 'all' : 'own'}
           options={[
@@ -367,6 +371,8 @@ const OpenConnection = observer(function OpenConnection({
             />
           ))}
       </Section>
+      <RememberedSection view={view} connection={connection} />
+      {view.alerts && <ConnectionAlertsSection api={view.alerts} id={id} name={name} />}
       <Section title="Access">
         <SwitchRow
           label={`Pause ${name}`}
@@ -399,6 +405,96 @@ const OpenConnection = observer(function OpenConnection({
         </div>
       </Section>
     </>
+  )
+})
+
+/** No choice remembered, as an option's value. */
+const NOT_SET = '__not_set__'
+
+/** What it was told to use for every task, in the assistant or here. */
+const RememberedSection = observer(function RememberedSection({
+  view,
+  connection,
+}: {
+  view: ConnectionsView
+  connection: Connection
+}): JSX.Element {
+  useEffect(() => void view.loadOptions(), [view])
+  const { id, name, defaults } = connection
+  const line = view.rememberedLine(connection)
+  const [failed, setFailed] = useState<string>()
+  const forget = async (): Promise<void> => {
+    setFailed(undefined)
+    try {
+      await view.forgetAll(id)
+    } catch (error) {
+      setFailed(error instanceof Error ? error.message : String(error))
+    }
+  }
+  const row = (
+    label: string,
+    stored: string | null | undefined,
+    options: readonly Choice[],
+    remember: (value: string | null) => Promise<void>,
+    description?: string,
+  ): JSX.Element => (
+    <SelectRow
+      label={label}
+      description={description}
+      value={stored ?? NOT_SET}
+      options={[{ value: NOT_SET, label: 'Not set' }, ...options]}
+      onChange={(value) => remember(value === NOT_SET ? null : value)}
+    />
+  )
+  return (
+    <Section title="What it remembers">
+      <Row
+        label="For every task it starts"
+        description={
+          line
+            ? `${name} uses ${line}, unless you name something else for a task.`
+            : `Nothing yet. Tell ${name} “always use …”, or choose here. What is not set, the agent profile or your own default decides.`
+        }
+      >
+        {line && (
+          <Button type="button" variant="outline" size="sm" onClick={() => void forget()}>
+            Forget all
+          </Button>
+        )}
+      </Row>
+      {failed && (
+        <p role="alert" className="settings-list-note settings-prose text-destructive">
+          Nothing was forgotten: {failed}
+        </p>
+      )}
+      {view.options.error && (
+        <div className="settings-list-note flex flex-wrap items-center gap-2">
+          <p role="alert" className="settings-prose text-destructive">
+            Couldn’t load your machines and models.
+          </p>
+          <Button type="button" size="xs" variant="outline" onClick={() => void view.loadOptions()}>
+            <RefreshCw aria-hidden="true" />
+            Try again
+          </Button>
+        </div>
+      )}
+      {row('Machine', defaults.machine?.id, view.machineOptions(connection), (value) =>
+        view.rememberMachine(id, value),
+      )}
+      {row('Agent', defaults.agent?.id, view.agentOptions(connection), (value) =>
+        view.rememberAgent(id, value),
+      )}
+      {row('Model', view.modelPicked(connection), view.modelOptions(connection), (value) =>
+        view.rememberModel(id, value),
+      )}
+      {row(
+        'Effort',
+        defaults.effort,
+        view.effortOptions(connection),
+        (value) => view.rememberEffort(id, value),
+        'How long the model thinks before acting.',
+      )}
+    </Section>
   )
 })
 

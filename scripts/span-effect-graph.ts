@@ -2477,6 +2477,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'The principal-mail ceiling adapter re-resolves the sender and reads issue visibility, returning a verdict without a hand-on, wake or external publication.',
   },
+  'apps/server/src/store/server-secrets.ts#ServerSecretsRepository.decide': {
+    kind: 'contained',
+    why: "The last check before an assistant's alert key is saved (POD-9406): it reads the connection's row, throws a refusal, and writes the alert settings beside it in the same transaction; the key was sealed before the span opened.",
+  },
   'apps/server/src/store/server-secrets.ts#ServerSecretsRepository.authorize': {
     kind: 'contained',
     why: "The saved project value's last check: it reads the caller's role and the workspace's repositories from rows and throws a refusal; the value was sealed before the span opened.",

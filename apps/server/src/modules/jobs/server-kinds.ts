@@ -62,6 +62,8 @@ export async function loadServerJobKinds(config?: Pick<PodiumConfig, 'usage'>): 
   await import('../assistant-connections/ended-job')
   // What an assistant may no longer send is taken back from the machines (POD-9278).
   await import('../assistant-connections/recheck-job')
+  // An assistant is told about a task it started (POD-9406).
+  await import('../assistant-connections/notify-job')
   // Tasks under an assistant's old home issue go to their own projects, once (POD-9313).
   await import('../assistant-connections/legacy-home-job')
 

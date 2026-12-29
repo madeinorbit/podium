@@ -11,7 +11,7 @@
  *  - a landed task: the commits its landing added, from the parent branch's own history on that
  *    machine. A landing that history does not show (made elsewhere, rewritten) is said, not
  *    guessed;
- *  - a task without a branch, which works in the project's shared folder: the uncommitted changes
+ *  - a task without a branch, which works in the repository's shared folder: the uncommitted changes
  *    there, with the note that they may be other work's too.
  *
  * A MACHINE THAT CANNOT ANSWER IS AN ANSWER: `available` false, with the reason, beside what
@@ -28,7 +28,6 @@ import {
   OFFSET_ARGUMENT,
   pageOf,
   READ_ONLY,
-  readTaskResults,
   resultWithAgentText,
   shownText,
   TASK_ARGUMENT,
@@ -38,6 +37,7 @@ import {
   literal,
   mergeView,
   quoted,
+  readTask,
   type TaskReport,
   ToolRefusal,
   textResult,
@@ -57,6 +57,7 @@ export type UnavailableReason =
   | 'no-access'
   | 'machine-unknown'
   | 'landing-not-found'
+  | 'shared-folder'
   | 'too-large'
   | 'git-failed'
 
@@ -316,6 +317,12 @@ async function readChanges(
   const machine = quoted(await ctx.services.machines.machineName(machineId), 80)
   const git = gitOf(ctx, machineId, machine)
   const range = await rangeOf(report, landed, git)
+  // What lies there is any work's, and this connection reads only what it started.
+  if (range.scope === 'shared-folder' && !ctx.principal.allTasks)
+    throw new Unavailable(
+      'shared-folder',
+      'The task has no branch of its own: it works in the project’s shared folder, where other work’s changes lie too, and this assistant may read only the tasks it started. The person can allow all their tasks in Podium: Settings › Connections.',
+    )
   const { cwd, base, to } = range
   const span = { base, ...(to ? { to } : {}) }
   const head = to ?? 'HEAD'
@@ -373,7 +380,7 @@ const SCOPE_WORDS: Record<Scope, string> = {
   branch: 'everything on the task’s branch, uncommitted work included',
   landed: 'the commits that landed',
   'shared-folder':
-    'uncommitted changes in the project’s shared folder; the task has no branch of its own, so other work’s changes may be among them',
+    'uncommitted changes in the repository’s shared folder; the task has no branch of its own, so other work’s changes may be among them',
 }
 
 const FILE_SCHEMA = {
@@ -490,7 +497,7 @@ export const GET_CHANGES_TOOL: AssistantTool = {
   },
   annotations: { title: 'Show what a task changed', ...READ_ONLY },
   async run(args, ctx) {
-    const report = await readTaskResults(ctx, String(args.task ?? ''))
+    const report = await readTask(ctx, String(args.task ?? ''))
     const ref = report.displayRef
     const merge = mergeView(report)
     const file = typeof args.file === 'string' ? args.file : undefined

@@ -191,6 +191,7 @@ export const PURE_FACTORIES: readonly { name: string; reason: string }[] = [
     name: 'defineMachineSetting',
     reason: 'a machine setting, registered in `machineSettingsRegistry` (listed)',
   },
+  { name: 'defineAssistantAlertJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineAttentionPushJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'defineBlobDeletionJob', reason: 'a job kind, registered in `jobKinds` (listed)' },
   { name: 'jobKinds', reason: 'a job kind definition registered in `jobKinds` (listed)' },

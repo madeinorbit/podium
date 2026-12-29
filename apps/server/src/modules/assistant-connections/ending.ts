@@ -2,11 +2,17 @@
  * THE END OF AN ASSISTANT CONNECTION, on rows (POD-9275): a revoke (`service.ts`) and a member's
  * removal (`members/access-follow-up-job.ts`) end a connection the same way.
  */
-import type { UserId } from '@podium/model'
+import type { AssistantConnectionId, UserId } from '@podium/model'
 import type { SessionStore } from '../../store'
 import type { AssistantConnectionRecord } from '../../store/assistant-connections'
 import { scheduleConnectionEnded } from './ended-refs'
 import { scheduleReplyRecheck } from './recheck-refs'
+
+/** The address and the key of its alerts go (POD-9406), in the caller's transaction. */
+export async function forgetAlerts(store: SessionStore, id: AssistantConnectionId): Promise<void> {
+  await store.assistantAlerts.save(id, { on: false, settings: null })
+  await store.secrets.deleteAssistantAlertKey(id)
+}
 
 /** In the caller's transaction: end the row, and schedule what its end owes. */
 export async function endConnection(
@@ -15,6 +21,7 @@ export async function endConnection(
   at: string,
 ): Promise<void> {
   if (!(await store.assistantConnections.end(connection.id, at))) return
+  await forgetAlerts(store, connection.id)
   await scheduleConnectionEnded(store, connection.id)
   // What it sent that a machine still holds is taken back (POD-9278).
   await scheduleReplyRecheck(store, connection.id)

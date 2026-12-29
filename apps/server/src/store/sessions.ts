@@ -312,6 +312,15 @@ const SEAT_FACTS = {
   resume: seatFactsOfResumeValues,
 } as const
 
+/** What these sessions' agents do, for an assistant's list (POD-9404). */
+const agentStatesOfIds = preparedFamily((db, t, size: number) =>
+  db
+    .select({ id: t.sessions.id, agentStateJson: t.sessions.agentStateJson })
+    .from(t.sessions)
+    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
+    .prepare(),
+)
+
 /** The folded cwd `idx_sessions_cwd_folded` indexes; repeat it exactly. */
 const foldedCwd = (t: StoreTables) => sql`lower(replace(${t.sessions.cwd}, '/', '\\'))`
 
@@ -2286,6 +2295,21 @@ export class SessionsRepository {
           cwd: r.cwd,
           machineId: r.machineId,
         })
+      }
+    }
+    return out
+  }
+
+  /** The agent states of the live sessions with these ids; one that reported none is left out. */
+  async agentStates(
+    sessionIds: readonly SessionId[],
+  ): Promise<Map<SessionId, NonNullable<SessionRow['agentState']>>> {
+    const out = new Map<SessionId, NonNullable<SessionRow['agentState']>>()
+    for (const chunk of chunked([...new Set(sessionIds)])) {
+      const size = inListSize(chunk.length)
+      for (const row of await agentStatesOfIds(this.db, size).all(inListValues(chunk, size))) {
+        const state = parseAgentState(row.agentStateJson)
+        if (state) out.set(row.id, state)
       }
     }
     return out

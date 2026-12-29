@@ -1,7 +1,8 @@
-import { workspaceFetch } from '@/lib/workspace-request'
 import { type AssetVerdict, classifyAssets, parseServerVersion } from '@podium/protocol'
+import { isIterationMode } from './iteration-mode'
 import { pageBundleVersion } from './logging/build-version'
 import { servedWebsiteForPage } from './served-website'
+import { currentWorkspaceSlug, workspaceFetch } from './workspace-request'
 
 /**
  * ASKING, SEPARATED FROM TELLING (POD-2762).
@@ -43,6 +44,20 @@ export interface ServedAssets {
 }
 
 /**
+ * WHO SERVES THIS PAGE'S FILES (POD-9395). Usually the server the page talks to.
+ * On Podium Cloud the app host serves the website and another host is the server,
+ * which can only say that it serves none; the app host answers `/version` for its
+ * own files. A workspace in the path is what makes a page Podium Cloud's. A shell
+ * with baked files and a page served from source never carry their server's files,
+ * so they keep asking that server, and `servedWebsiteForPage` refuses to compare.
+ */
+export function websiteOrigin(httpOrigin: string): string {
+  const { origin, protocol } = window.location
+  const hosted = /^https?:$/.test(protocol) && currentWorkspaceSlug() !== undefined
+  return hosted && !isIterationMode() ? origin : httpOrigin
+}
+
+/**
  * Ask the server whether the website it serves is still the one this page was
  * loaded from.
  *
@@ -57,14 +72,15 @@ export async function askServedAssets(
   /** Injected for the test; production reads the entry script off this document. */
   page: string | undefined = pageBundleVersion(),
 ): Promise<ServedAssets> {
+  const origin = websiteOrigin(httpOrigin)
   let server: ReturnType<typeof parseServerVersion>
   try {
-    const res = await workspaceFetch(`${httpOrigin}/version`)
+    const res = await workspaceFetch(`${origin}/version`)
     server = parseServerVersion(await res.json())
   } catch {
     return { answer: 'unreachable' }
   }
-  const served = servedWebsiteForPage(server, httpOrigin)
+  const served = servedWebsiteForPage(server, origin)
   const answer = classifyAssets(served, { bundle: page })
   return {
     answer,

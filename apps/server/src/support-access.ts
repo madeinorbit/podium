@@ -132,7 +132,9 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ...reads('workflows', ['bindings', 'get', 'list', 'prime', 'runs', 'status']),
   ...reads('workspace', ['limits']), // plan usage and limits (POD-8443): counts, no secrets
   // Queries that read a credential or a secret, or act beyond reading the workspace's records.
+  ['assistantConnections.alerts', 'deny'], // where an assistant is told about its tasks
   ['assistantConnections.list', 'deny'], // connected assistants; a support member has none
+  ['assistantConnections.choices', 'deny'], // what an assistant can be told to remember
   ['cloud.agentSetup', 'deny'],
   ['cloud.settings', 'deny'],
   ['cloud.deletePreview', 'deny'],
@@ -152,7 +154,7 @@ export const SUPPORT_PROCEDURE_RULES: ReadonlyMap<string, SupportRule> = new Map
   ['updates.checkSpace', 'deny'], // asks machines
   ['vault.status', 'deny'], // the vault
   // Every write.
-  ...writes('assistantConnections', ['revoke', 'update']),
+  ...writes('assistantConnections', ['revoke', 'setAlerts', 'testAlerts', 'update']),
   ...writes('auth', ['setDisplayName', 'setEmail', 'setLoginRequired', 'setPassword']),
   ...writes('automations', ['create', 'remove', 'setEnabled', 'update']),
   ...writes('credentials', [

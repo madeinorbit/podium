@@ -18,7 +18,7 @@ import { imageTypeOf } from './artifact-tool'
 import { parseChangedFiles, untrackedFiles } from './changes-tool'
 import { MESSAGE_TEXT_MAX } from './messages-tool'
 import { RESULT_TOOLS } from './result-tools'
-import { pageOf, RESULTS_NOT_ALLOWED } from './results'
+import { pageOf } from './results'
 import { assistantHarness } from './test-support'
 
 afterEach(async () => {
@@ -49,13 +49,23 @@ async function setup(allTasks = true) {
       data: result.structuredContent as Structured,
     }
   }
-  /** A task its person filed in Podium, with a branch and a checkout. */
-  const task = async (row: Record<string, unknown> = {}) => {
-    const { id } = await oracle.call.issues.create({
-      repoPath: '/r',
-      title: 'Fix the login',
-      startNow: false,
-    })
+  const filed = { repoPath: '/r', title: 'Fix the login', startNow: false }
+  /** File a task as the connection: who created it is stamped then, and no write changes it. */
+  const fileOwn = async (): Promise<{ id: string }> => {
+    const resolved = await services.assistantConnections.resolvePrincipal(h.connection.id)
+    if (!resolved.ok) throw new Error(resolved.message)
+    const { principal } = resolved
+    return (await services.issueCommands.dispatch(
+      { capability: principal.capability, principal },
+      'issues',
+      'create',
+      { ...filed, audience: 'human' },
+      'mcp',
+    )) as { id: string }
+  }
+  /** A task its person filed in Podium, or the assistant (`own`), with a branch and a checkout. */
+  const task = async (row: Record<string, unknown> = {}, own = false) => {
+    const { id } = own ? await fileOwn() : await oracle.call.issues.create(filed)
     const stored = await store.issues.getIssue(id)
     if (!stored) throw new Error('no issue')
     await store.issues.upsertIssue(fixtureWriteScope(), {
@@ -136,21 +146,26 @@ async function setup(allTasks = true) {
 }
 
 describe('who may read results', () => {
-  it('a connection that was not allowed all of it is refused, and told where to switch it on', async () => {
+  it('a connection allowed only what it started reads that, and nothing of another task', async () => {
     const h = await setup(false)
-    const { ref } = await h.task()
+    const own = await h.task({}, true)
+    await h.session(own.id, [{ text: 'Its answer.' }])
+    const other = await h.task()
+    await h.session(other.id, [{ text: 'the secret plan' }])
+    h.machine({ changedFiles: 'M\tsecret.ts', statusProbe: '' })
     for (const name of NAMES) {
-      const refused = await h.call(name, { task: ref })
-      expect(refused).toMatchObject({ isError: true, text: RESULTS_NOT_ALLOWED })
+      expect((await h.call(name, { task: own.ref })).isError).toBe(false)
+      const refused = await h.call(name, { task: other.ref })
+      expect(refused.isError).toBe(true)
+      expect(refused.text).toMatch(/not one of this assistant's tasks/)
     }
-    await h.services.assistantConnections.updatePolicy(h.member, h.connection.id, {
-      allTasks: true,
-    })
-    expect((await h.call('read_artifact', { task: ref })).isError).toBe(false)
-    await h.services.assistantConnections.updatePolicy(h.member, h.connection.id, {
-      allTasks: false,
-    })
-    expect((await h.call('read_artifact', { task: ref })).isError).toBe(true)
+    expect((await h.call('read_messages', { task: own.ref })).text).toContain('Its answer.')
+    // Without a branch of its own it works beside other work, which stays refused.
+    const shared = await h.task({ branch: null, worktreePath: null }, true)
+    await h.session(shared.id, [{ text: 'Done.' }])
+    const got = await h.call('get_changes', { task: shared.ref })
+    expect(got.data).toMatchObject({ available: false, unavailable: { reason: 'shared-folder' } })
+    expect(got.text).not.toContain('secret.ts')
   })
 
   it('a task in a project the connection may not use is refused by each', async () => {

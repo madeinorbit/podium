@@ -3,12 +3,14 @@ import { ServerCapabilitiesContext } from '@podium/client-core/react/server-capa
 import {
   type AssistantConnectionId,
   asAssistantConnectionId,
+  asMachineId,
   asRepoId,
 } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cloudServer } from '@/test-support/auth-capabilities'
 import { SettingsFrame } from '../settings-frame'
+import type { AlertsChange, ConnectionAlerts } from './connection-alerts-view'
 import { ConnectionsSection } from './connections'
 import type { Connection, ConnectionsApi } from './connections-view'
 
@@ -27,6 +29,7 @@ const connection = (name: string, over: Partial<Connection> = {}): Connection =>
   clientName: name,
   repos: null,
   agentProfileId: null,
+  defaults: { machine: null, agent: null, model: null, effort: null },
   createdAt: '2026-10-28T09:00:00.000Z',
   lastUsedAt: null,
   allTasks: false,
@@ -46,12 +49,21 @@ function fakeApi(initial: readonly Connection[]) {
       ],
     })),
     profiles: vi.fn(async () => [{ id: 'prof-review', name: 'Reviewer' }]),
+    choices: vi.fn(async () => [
+      {
+        id: asMachineId('m-desk'),
+        name: 'desk',
+        online: true,
+        agents: [{ id: 'codex', name: 'Codex', models: [] }],
+      },
+    ]),
     update: vi.fn(
       async ({
         id,
         name,
         repos,
         agentProfile,
+        defaults,
         allTasks,
         paused,
       }: Parameters<ConnectionsApi['update']>[0]) => {
@@ -62,6 +74,9 @@ function fakeApi(initial: readonly Connection[]) {
           ...(name === undefined ? {} : { name: name?.trim() || row.clientName }),
           ...(repos === undefined ? {} : { repos: repos && [...repos] }),
           ...(agentProfile === undefined ? {} : { agentProfileId: agentProfile }),
+          ...(defaults === null
+            ? { defaults: { machine: null, agent: null, model: null, effort: null } }
+            : {}),
           ...(allTasks === undefined ? {} : { allTasks }),
           ...(paused === undefined ? {} : { paused }),
         }
@@ -205,12 +220,40 @@ describe('Settings → Connections', () => {
     open(api)
     const detail = await detailOf('ChatGPT')
     const id = asAssistantConnectionId('acn-ChatGPT')
-    expect(detail.getByText(/only the tasks it started\./)).toBeTruthy()
+    expect(
+      detail.getByText(
+        /only the tasks it started and read their conversations.*goes to the company behind it/,
+      ),
+    ).toBeTruthy()
     fireEvent.click(detail.getByRole('button', { name: 'All my tasks' }))
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, allTasks: true }))
-    expect(await detail.findByText(/see and steer your tasks in this workspace/)).toBeTruthy()
+    expect(
+      await detail.findByText(
+        /all your tasks in this workspace and read.*goes to the company behind it/,
+      ),
+    ).toBeTruthy()
     fireEvent.click(detail.getByRole('button', { name: 'Only tasks it started' }))
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, allTasks: false }))
+  })
+
+  it('says what it remembers in plain words, and forgets it', async () => {
+    const defaults = {
+      machine: { id: 'm-desk', name: 'desk' },
+      agent: { id: 'codex', name: 'Codex' },
+      model: { id: 'gpt-6.3-astra', name: 'GPT-6.3-Astra' },
+      effort: 'high',
+    }
+    const api = fakeApi([connection('Grok', { defaults })])
+    open(api)
+    const words = 'GPT-6.3-Astra (Codex), effort high, on desk'
+    expect((await rowOf('Grok')).textContent).toContain(`Uses ${words}`)
+    const detail = await detailOf('Grok')
+    expect(detail.getByText(/Grok uses GPT-6.3-Astra \(Codex\)/)).toBeTruthy()
+    expect(detail.getByRole('combobox', { name: 'Machine' }).textContent).toContain('desk')
+    fireEvent.click(detail.getByRole('button', { name: 'Forget all' }))
+    const id = asAssistantConnectionId('acn-Grok')
+    await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, defaults: null }))
+    expect(await detail.findByText(/Nothing yet\. Tell Grok/)).toBeTruthy()
   })
 
   it('pauses and resumes one assistant, and the list says which is paused', async () => {
@@ -227,6 +270,38 @@ describe('Settings → Connections', () => {
     fireEvent.click(pause)
     await waitFor(() => expect(api.update).toHaveBeenLastCalledWith({ id, paused: false }))
     expect(await detail.findByText(/is refused while paused/)).toBeTruthy()
+  })
+
+  it('sets where it is told about its tasks, tests that, and never shows the key', async () => {
+    const id = asAssistantConnectionId('acn-Grok')
+    let alerts: ConnectionAlerts = {
+      available: true,
+      on: false,
+      url: null,
+      hasKey: false,
+      stopped: null,
+      last: null,
+    }
+    const change = vi.fn(async (_id: AssistantConnectionId, { key, ...rest }: AlertsChange) => {
+      alerts = { ...alerts, ...rest, ...(key === undefined ? {} : { hasKey: key !== null }) }
+      return alerts
+    })
+    const test = vi.fn(async () => {
+      const result = 'The server refused the key (401).'
+      alerts = { ...alerts, last: { at: at(0), ok: false, result } }
+    })
+    open({ ...fakeApi([connection('Grok')]), alerts: { read: async () => alerts, change, test } })
+    const detail = await detailOf('Grok')
+    const address = await detail.findByRole('textbox', { name: 'Webhook address' })
+    expect(detail.queryByRole('switch', { name: 'Tell Grok' })).toBeNull()
+    fireEvent.change(address, { target: { value: 'https://hooks.example/1' } })
+    fireEvent.blur(address)
+    fireEvent.click(await detail.findByRole('switch', { name: 'Tell Grok' }))
+    await waitFor(() => expect(change).toHaveBeenLastCalledWith(id, { on: true }))
+    expect(change).toHaveBeenCalledWith(id, { url: 'https://hooks.example/1' })
+
+    fireEvent.click(detail.getByRole('button', { name: 'Send a test' }))
+    expect(await detail.findByText(/refused the key/, {}, { timeout: 4_000 })).toBeTruthy()
   })
 
   it('reads again when the person comes back from the assistant’s window', async () => {

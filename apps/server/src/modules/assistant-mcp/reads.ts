@@ -2,6 +2,7 @@
 import { wordWantsAttention } from '@podium/model'
 import { type ConnectionCommandPrincipal, connectionActor } from '../../command-principal'
 import type { DataComposition } from '../../workspace-composition'
+import { taskTurnOf } from '../assistant-connections/turn'
 import { readableRepos } from '../repos/readable'
 import { seatOf } from './seats'
 import { agentStateOf } from './start-options'
@@ -38,6 +39,7 @@ export function assistantReads(
       // What the list shows beside the word, each in one read for the whole page.
       const seatIds = found.flatMap(({ node }) => node.sessions.map((s) => s.sessionId))
       const seats = new Map((await store.sessions.seatFacts('id', seatIds)).map((s) => [s.id, s]))
+      const states = await store.sessions.agentStates(seatIds)
       const offers = await store.sessions.offersOf(
         found
           .filter(({ node }) => wordWantsAttention(node.word))
@@ -59,7 +61,16 @@ export function assistantReads(
         after,
         draft: row.draft === true,
         updatedAt: row.updatedAt,
+        lastActivityAt: after.activeAt,
         agentState: agentStateIn(node),
+        turn: taskTurnOf(
+          node.sessions.map(({ sessionId, word, status }) => ({
+            sessionId,
+            word,
+            status: seats.get(sessionId)?.status ?? status,
+            agentState: states.get(sessionId),
+          })),
+        ),
         machines: machineIdsOf({ row, node, after }).flatMap((id) => {
           const name = machines.get(id)?.name
           return name === undefined ? [] : [{ name, online: connected.has(id) }]

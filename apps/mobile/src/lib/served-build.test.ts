@@ -2,6 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react'
 import { Platform } from 'react-native'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
+  HOSTED_ASK_EVERY_MS,
   readServedBuild,
   refreshToServedBuild,
   type ServedBuild,
@@ -148,6 +149,26 @@ describe('useServedBuildRefresh asks on each server build and on foreground', ()
     })
 
     await waitFor(() => expect(view.result.current.needsRefresh).toBe(true))
+  })
+
+  // There the website takes a release at its own moment, after the server's reconnect (POD-9395).
+  it('asks again on a timer on Podium Cloud, while the page is in view', async () => {
+    vi.useFakeTimers()
+    try {
+      const read = vi
+        .fn<() => Promise<ServedBuild | undefined>>()
+        .mockResolvedValueOnce({ appVersion: '0.1.1-edge.3' })
+        .mockResolvedValue({ appVersion: '0.1.1-edge.4' })
+      const view = renderHook(() =>
+        useServedBuildRefresh('server-build', read, '0.1.1-edge.3', HOSTED_ASK_EVERY_MS),
+      )
+      await act(async () => vi.advanceTimersByTimeAsync(0))
+      expect(view.result.current.needsRefresh).toBe(false)
+      await act(async () => vi.advanceTimersByTimeAsync(HOSTED_ASK_EVERY_MS))
+      expect(view.result.current.needsRefresh).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('stops asking once the offer is up: the answer cannot become false', async () => {

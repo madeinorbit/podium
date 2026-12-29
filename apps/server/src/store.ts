@@ -59,6 +59,7 @@ import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode
 import { AgentBranchesRepository } from './store/agent-branches'
 import { AgentProfilesRepository } from './store/agent-profiles'
 import { ArtifactUploadsRepository } from './store/artifact-uploads'
+import { AssistantAlertsRepository } from './store/assistant-alerts'
 import { AssistantConnectionsRepository } from './store/assistant-connections'
 import { AutomationsRepository } from './store/automations'
 import { BlobDeletionsRepository } from './store/blob-deletions'
@@ -1678,6 +1679,8 @@ export class SessionStore {
   readonly agentProfiles: AgentProfilesRepository
   /** The outside assistants members connected (POD-9275). */
   readonly assistantConnections: AssistantConnectionsRepository
+  /** Where a connection's alerts go (POD-9406). */
+  readonly assistantAlerts: AssistantAlertsRepository
   /** Advisory named lease locks — podium lock / merge-lock. */
   readonly locks: LocksRepository
   /** CLI bundle uploads in progress (POD-6963 design 2.4): their state; the bytes are blobs. */
@@ -1911,6 +1914,7 @@ export class SessionStore {
     this.workflows = new WorkflowsRepository(this.queries)
     this.agentProfiles = new AgentProfilesRepository(this.queries)
     this.assistantConnections = new AssistantConnectionsRepository(this.queries)
+    this.assistantAlerts = new AssistantAlertsRepository(this.queries)
     this.locks = new LocksRepository(this.queries)
     this.artifactUploads = new ArtifactUploadsRepository(
       this.queries,

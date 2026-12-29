@@ -615,8 +615,16 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     "The cloudMachine record builder streams the workspace's cloud machines during client bootstrap, and the reconcile job reads them every five minutes in a workspace that has one (POD-8516). A handful of rows per member; server startup never reads them.",
   ],
   [
+    'apps/server/src/store/assistant-connections.ts:connectionWithHome',
+    'The one-time job that lifts the tasks of older assistant connections out of their home issue (POD-9313), until 2027-03: one row per run, from a table with a handful of rows per workspace, never on a request.',
+  ],
+  [
     'apps/server/src/store/issue-listings.ts:issueListing',
     "Whole-table read (POD-6172): an unpaged issue listing reads every issue in its scope (one repository by its index, or all of them) and sorts it; it replaces the issue map's scan of every issue (POD-6191), and paging with a cursor bounds it.",
+  ],
+  [
+    'apps/server/src/store/issue-listings.ts:taskListing',
+    "An outside assistant's task list, read for one request of its person, never at server startup or per write (POD-9313, POD-9404): the tasks of the repositories they allowed, by the repository index, sorted by what needs them and by the last activity of a task or its agents, which no index holds. Each task costs seeks in its own sessions. Bounded by those repositories' open tasks, closed ones only when asked for.",
   ],
   [
     'apps/server/src/store/issue-listings.ts:issueCountGroups',
@@ -2059,8 +2067,9 @@ describe('POD-7034 — every statement under the operator statistics', () => {
     // Only the indexes dev/mw added after the capture are completed (POD-7118), and
     // the change log's covering names index (POD-7981), the machine-link primary key,
     // the conversation machine/epoch index (POD-8013), and the chat history pending
-    // partial index (POD-9060).
-    expect(completed).toBeLessThan(19)
+    // partial index (POD-9060), and who created an issue and a cloud machine's task (POD-9313,
+    // POD-9323).
+    expect(completed).toBeLessThan(21)
   })
 
   it(

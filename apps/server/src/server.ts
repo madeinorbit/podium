@@ -162,6 +162,7 @@ import { memberLinks } from './member-links'
 import { registerMemberRoutes } from './member-routes'
 import { processMetrics } from './metrics'
 import { registerMobilePairingRoutes } from './mobile-pairing-route'
+import { bindAssistantAlerts } from './modules/assistant-connections/notify-parts'
 import { pluginAssistantConnections } from './modules/assistant-connections/platform-port'
 import { registerChatBodyReadRoute } from './modules/chat-bodies/read-route'
 import { registerChatBodyUploadRoute } from './modules/chat-bodies/upload-route'
@@ -1700,6 +1701,8 @@ async function bootServer(
           version: appVersion,
         })
       : undefined
+  // An assistant's alerts (POD-9406): Settings asks here, the job wherever lane `worker` runs.
+  bindAssistantAlerts(database, opts.plugins)
   const workspaceEdge = createWorkspaceEdge<DataComposition>({
     mode: capabilities.mode,
     ...(assistantEndpoint

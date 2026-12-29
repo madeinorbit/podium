@@ -58,6 +58,7 @@ import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import type { SessionColumnPatch } from '../../store/sessions'
 import { NO_LIFECYCLE, type SessionRow } from '../../store/types'
+import { scheduleAssistantAlert } from '../assistant-connections/notify-refs'
 import {
   applyIssueWorktreeEnd,
   isWorkFolderReason,
@@ -391,6 +392,12 @@ async function writeEnd(
       kind: 'session.exited',
       subject: sessionId,
       payload: { code: -1, ...(row.spawnedBy ? { spawnedBy: row.spawnedBy } : {}) },
+    })
+    // The bot that started the task hears that its agent never ran (POD-9406).
+    await scheduleAssistantAlert(store, sessionId, undefined, {
+      status: 'exited',
+      exitCode: -1,
+      stoppedAt: now,
     })
   }
   // A move launches without another lifecycle edit. Once its target actually

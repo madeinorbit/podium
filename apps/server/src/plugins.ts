@@ -5,6 +5,7 @@ import type { Hono } from 'hono'
 import type { ApiServices } from './api-services'
 import type { DataEvents } from './data-events'
 import type { LivePartServices } from './live-part'
+import type { PluginAssistantAlerts } from './modules/assistant-connections/notify-parts'
 import type {
   AssistantConnectionEnded,
   PluginAssistantConnections,
@@ -284,6 +285,13 @@ export interface PodiumPlugin {
    * plugin that has it answers.
    */
   readonly assistantEndpoint?: PluginAssistantEndpoint
+  /**
+   * WHAT AN ALERT TO AN ASSISTANT NEEDS (POD-9406, modules/assistant-connections/notify-parts.ts):
+   * the links in it, and the addresses it must not go to. Present in every process, whatever its
+   * roles. Without it (every self-hosted server) alerts cannot be switched on. The first plugin
+   * that has it answers.
+   */
+  readonly assistantAlerts?: PluginAssistantAlerts
   /**
    * THE IMPORT GRANTS of moved workspaces (POD-9040, modules/workspace-import/grants.ts): the
    * hosted edition issues them on its account page and answers for them here. With it, a hosted

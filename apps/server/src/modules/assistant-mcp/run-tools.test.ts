@@ -20,6 +20,7 @@ import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { reportToServer } from '../../test-support/machine-reports'
 import { runDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { seedRows } from '../../test-support/seed-rows'
+import { sessionColumns } from '../../test-support/session-columns'
 import {
   deliverCommandsSent,
   deliveredTurn,
@@ -564,19 +565,41 @@ describe('wait_for_tasks', () => {
         })
       const first = await wait()
       expect(first.stillWaiting).toBe(true)
-      // It finished while nobody waited.
-      await h.patch(sid, { agentState: IDLE })
+      // It finished while nobody waited: the answer comes with the news, once.
+      const done = { kind: 'done' as const, summary: 'All tests pass.' }
+      await h.patch(sid, { agentState: { ...IDLE, idle: done } })
       const finished = await wait(first.cursor)
-      expect(finished.tasks[0]).toMatchObject({ word: 'idle', news: 'changed', was: 'working' })
-      expect((await wait(finished.cursor)).stillWaiting).toBe(true)
+      expect(finished.tasks[0]).toMatchObject({
+        word: 'idle',
+        news: 'changed',
+        was: 'working',
+        turn: { state: 'finished', finishedAt: T1, sessionId: sid },
+        result: { conversation: sid, agentText: { text: 'All tests pass.' } },
+      })
+      expect(await wait(finished.cursor)).toMatchObject({
+        stillWaiting: true,
+        tasks: [{ news: null, turn: { state: 'finished' }, result: null }],
+      })
       // Another whole turn went by, under the same word.
       await h.patch(sid, { agentState: { ...IDLE, turnStartedAt: '2026-12-28T11:00:00.000Z' } })
       const again = await wait(finished.cursor)
       expect(again.tasks[0]).toMatchObject({ word: 'idle', news: 'turn-ended' })
       await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
       const failed = await wait(again.cursor)
-      expect(failed.tasks[0].news).toBe('error')
+      expect(failed.tasks[0]).toMatchObject({ news: 'error', turn: { state: 'failed' } })
       expect((await wait(failed.cursor)).stillWaiting).toBe(true)
+      // A new question comes with its text and the id that reply takes.
+      await sessionColumns(h.o.reg).setOffer(h.o.reg.live.sessions.serverWriter, {
+        sessionId: sid,
+        message: 'Postgres or SQLite?',
+        actions: [],
+      })
+      await h.patch(sid, { agentState: { ...IDLE, idle: done } })
+      const asked = await wait(failed.cursor)
+      expect(asked.tasks[0]).toMatchObject({
+        news: 'needs-you',
+        asks: [{ id: expect.any(String), agentText: { message: 'Postgres or SQLite?' } }],
+      })
       expect(await h.refused('wait_for_tasks', { tasks: [task.ref], after: '???' })).toMatch(
         /not a cursor/,
       )

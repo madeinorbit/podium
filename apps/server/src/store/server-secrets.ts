@@ -43,7 +43,12 @@
 
 import { randomBytes } from 'node:crypto'
 import { createLogger } from '@podium/logger'
-import { SERVER_SECRET_KEYS, type SecretPresenceWire, type ServerSecretKey } from '@podium/model'
+import {
+  type AssistantConnectionId,
+  SERVER_SECRET_KEYS,
+  type SecretPresenceWire,
+  type ServerSecretKey,
+} from '@podium/model'
 import {
   type InstallSecretCodec,
   openInstallValue,
@@ -115,6 +120,10 @@ export const SEALED_WORKSPACE_SECRET_KEYS = [
   SESSION_TOOL_TOKEN_SECRET_KEY,
   MACHINE_UPLOAD_TOKEN_SECRET_KEY,
 ] as const
+
+/** The key an assistant's alerts are sent with (POD-9406), one row per connection. */
+const assistantAlertKeyOf = (connection: AssistantConnectionId) =>
+  `assistant-alert-key:${connection}`
 
 const environmentPrefix = 'project-env:'
 const projectKey = (repoId: string, owner: string | null) =>
@@ -927,6 +936,41 @@ export class ServerSecretsRepository {
     await vault.sealAndStore(bindingFor(key), value, (sealed) =>
       this.createOrJoinTransaction(async () => {
         await vault.assertCurrentKey(sealed.keyId)
+        await upsertSecret(this.db).run({ key, value: envelopeOf(sealed), updatedAt })
+      }),
+    )
+  }
+
+  /** The key an assistant's alerts are sent with; never plain, self-hosted included. */
+  async assistantAlertKey(connection: AssistantConnectionId): Promise<string | undefined> {
+    const key = assistantAlertKeyOf(connection)
+    const stored = (await secretValue(this.db).get({ key }))?.value
+    if (stored === undefined) return undefined
+    requireSecretEnvelope(key, stored, this.vault)
+    return await this.openRequired(key, stored)
+  }
+
+  /** Forget that key: one row, in the caller's transaction. */
+  async deleteAssistantAlertKey(connection: AssistantConnectionId): Promise<void> {
+    await deleteSecret(this.db).run({ key: assistantAlertKeyOf(connection) })
+  }
+
+  /**
+   * Replace that key. Sealed outside the writer, so never inside a transaction; `decide` runs first
+   * in the write transaction and refuses by throwing.
+   */
+  async setAssistantAlertKey(
+    connection: AssistantConnectionId,
+    value: string,
+    decide: () => Promise<void>,
+  ): Promise<void> {
+    const key = assistantAlertKeyOf(connection)
+    const vault = this.requireVault()
+    await vault.sealAndStore(bindingFor(key), value, (sealed) =>
+      this.createOrJoinTransaction(async () => {
+        await decide()
+        await vault.assertCurrentKey(sealed.keyId)
+        const updatedAt = new Date().toISOString()
         await upsertSecret(this.db).run({ key, value: envelopeOf(sealed), updatedAt })
       }),
     )

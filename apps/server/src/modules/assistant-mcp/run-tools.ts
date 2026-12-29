@@ -40,14 +40,21 @@ import {
   type TaskProfile,
 } from './run-control'
 import { agentNameOf, namedSeat, SESSION_ARG, seatOf } from './seats'
-import { agentName, matchAgent, matchModelChoice, plannedStart } from './start-options'
+import {
+  agentName,
+  choiceOf,
+  matchAgent,
+  matchModelChoice,
+  plannedStart,
+  resolveStartChoice,
+} from './start-options'
 import { assistantSteering } from './steering'
 import {
   asksOf,
   derivedUuid,
-  ensureStarted,
   issueUrl,
   readTask,
+  startFiled,
   TASK_LINE_PROPERTIES,
   type TaskReport,
   taskState,
@@ -287,7 +294,7 @@ export const INTERRUPT_TASK_TOOL: AssistantTool = {
         minLength: 1,
         maxLength: 64,
         description:
-          'The turn you saw, from get_task. When the agent is on a newer one by now, nothing is stopped. Without it, the turn that runs when this call arrives is stopped.',
+          'The turn you saw: turn.startedAt from get_task. When the agent is on a newer one by now, nothing is stopped. Without it, the turn that runs when this call arrives is stopped.',
       },
     },
     required: ['task'],
@@ -418,8 +425,13 @@ export const CONTINUE_TASK_TOOL: AssistantTool = {
           `${report.displayRef} was never started, so no agent can take your text yet. Call continue_task without text to start it, then send the text with reply.`,
         )
       }
-      await ensureStarted(ctx, report.id)
-      return await answer(ctx, report, 'started', 'its first agent is starting.')
+      const { remembered } = await startFiled(ctx, { task: report.displayRef })
+      return await answer(
+        ctx,
+        report,
+        'started',
+        `its first agent is starting${remembered ? `, with the ${remembered.join(', ')} this connection remembers` : ''}.`,
+      )
     }
     const running = isRunning(session)
     if (text === undefined && (isWorking(session) || session.status === 'starting')) {
@@ -603,23 +615,32 @@ async function saveForStart(
   agent: string | undefined,
   asked: { model?: string; effort?: string },
 ): Promise<CallToolResult> {
-  const planned = await plannedStart(
-    ctx,
-    { id: report.id, repoPath: report.repoPath, parentId: report.parentId ?? null },
-    {
-      ...(report.machineId ? { machineId: report.machineId } : {}),
-      profileId: report.agentProfileId ?? null,
-    },
-  )
-  if (planned.machineId === null) {
+  const task = { id: report.id, repoPath: report.repoPath, parentId: report.parentId ?? null }
+  const held = choiceOf(report)
+  const { profileId } = held
+  const place = report.machineId ?? ctx.connection.defaults.machineId
+  if (
+    (await plannedStart(ctx, task, { ...(place ? { machineId: place } : {}), profileId }))
+      .machineId === null
+  ) {
     throw new ToolRefusal(
       'No machine is connected to Podium now, so the model cannot be checked. Nothing was changed.',
     )
   }
-  const kind = agent ? await matchAgent(ctx, agent, planned.machineId) : planned.agent
+  // What was named, over the task's own picks and what the connection remembers, as a start takes it.
+  const named = { ...(agent ? { agent } : {}), ...asked }
+  const picked = await resolveStartChoice(ctx, named, { ...task, held })
+  const kind = picked.agent ?? held.agent
+  const machine = picked.machineId ?? held.machineId
+  const planned = await plannedStart(ctx, task, {
+    ...(kind ? { agent: kind } : {}),
+    ...(machine ? { machineId: machine } : {}),
+    profileId,
+  })
   const choice = {
-    agent: kind,
-    ...(await matchModelChoice(ctx, { agentKind: kind, machineId: planned.machineId, ...asked })),
+    agent: planned.agent,
+    ...(picked.model ? { model: picked.model } : {}),
+    ...(picked.effort ? { effort: picked.effort } : {}),
   }
   await runControl(ctx).setProfile(asIssueId(report.id), profileOf(choice))
   return await answer(ctx, report, 'saved-for-start', `its first agent will use ${chosen(choice)}.`)

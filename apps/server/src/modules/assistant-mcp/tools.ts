@@ -33,6 +33,8 @@ import type { ConnectionCommandPrincipal } from '../../command-principal'
 import type { TaskListingKeyset } from '../../store/issue-listings'
 import type { FiledIssue } from '../../store/issues'
 import type { AssistantConnectionRecord } from '../assistant-connections/service'
+import type { Turn } from '../assistant-connections/turn'
+import { SET_DEFAULTS_TOOL } from './defaults-tool'
 import { LIST_OPTIONS_TOOL } from './list-options'
 import { MERGE_TOOL } from './merge-tool'
 import { REPLY_TOOL } from './reply-tool'
@@ -80,12 +82,12 @@ export interface AssistantReads {
 
 export interface AssistantTaskQuery {
   readonly repoIds: readonly RepoId[]
-  /** Finished tasks instead of open ones. */
-  readonly closed: boolean
+  /** Closed tasks instead of open ones, or both. */
+  readonly closed: boolean | 'any'
   /** Only the tasks this connection started. */
   readonly mine: boolean
   readonly text?: string
-  /** An ISO instant: only tasks changed then or later. */
+  /** An ISO instant: only tasks on which something happened then or later. */
   readonly updatedSince?: string
   /** {@link AssistantTask.after} of the last task of the page before. */
   readonly after?: TaskListingKeyset
@@ -114,8 +116,12 @@ export interface AssistantTask {
   readonly mine: boolean
   readonly draft: boolean
   readonly updatedAt: string
-  /** What its leading agent does (`agentStateOf`); null without one. */
+  /** The later of that and its agents' last activity. */
+  readonly lastActivityAt: string
+  /** The process of its leading agent (`agentStateOf`); null without one. */
   readonly agentState: string | null
+  /** What became of its agents' latest turn. */
+  readonly turn: Turn | null
   /** Where its agents run, or else where it would: `online` is Podium's link to the machine. */
   readonly machines: readonly { readonly name: string; readonly online: boolean }[]
   readonly asking: AskSubject
@@ -180,6 +186,7 @@ export interface AssistantTool {
 export const ASSISTANT_TOOLS: readonly AssistantTool[] = [
   ...TASK_TOOLS,
   LIST_OPTIONS_TOOL,
+  SET_DEFAULTS_TOOL,
   REPLY_TOOL,
   ...RUN_TOOLS,
   WAIT_FOR_TASKS_TOOL,

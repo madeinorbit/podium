@@ -662,6 +662,7 @@ describe('the repositories it may use', () => {
       id: connection.id,
       memberId: h.admin,
       nickname: null,
+      defaults: { machineId: null, agent: null, model: null, effort: null },
       repos: [{ not: 'an id' } as never],
       agentProfileId: null,
       allTasks: false,

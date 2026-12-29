@@ -14,7 +14,9 @@
  * instead of asked for again; one that landed is answered as landed. So "still running" is
  * followed by the same call, in any process.
  *
- * `expectedHead` is the commit the person looked at. The machine compares it before it touches
+ * `expectedHead` is the commit the person looked at, and is needed: without it a merge would take
+ * whatever the branch holds by now. The schema does not list it as required, because the caller
+ * would then read a validator's words instead of what to do. The machine compares it before it touches
  * the branch, and a machine too old to compare refuses.
  */
 
@@ -36,6 +38,7 @@ import {
   taskState,
   textResult,
 } from './task-tools'
+import { ToolRefusal } from './tool-refusal'
 import type { AssistantTool, AssistantToolContext } from './tools'
 
 /** How long a call waits: under the minute after which common assistants give a tool up. */
@@ -186,7 +189,7 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
   name: 'merge_task',
   title: 'Merge a task',
   description:
-    'Merge a task’s branch into the branch it was made from, close the task and stop its agents. Only when the person asked for this task to be merged, never because it looks finished; it cannot be undone from here. Pass expectedHead, the tip of the change they looked at, so that newer commits are not merged unseen; never replace it with a newer commit they have not agreed to. Only outcome landed means merged. refused: reason and next say what to do. running: wait five seconds and call it again unchanged. unknown: stop, and give the person the link.',
+    'Merge a task’s branch into the branch it was made from, close the task and stop its agents. Only when the person asked for this task to be merged, never because it looks finished; it cannot be undone from here. Always pass expectedHead, the tip get_changes gave for the change they looked at, so that newer commits are not merged unseen; never replace it with a newer commit they have not agreed to. Only outcome landed means merged. refused: reason and next say what to do. running: wait five seconds and call it again unchanged. unknown: stop, and give the person the link.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -195,7 +198,7 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
         type: 'string',
         pattern: '^[0-9a-fA-F]{7,64}$',
         description:
-          'The newest commit of the change that was looked at, whole or at least its first 7 characters (get_changes gives it as tip). If the branch has moved on, nothing is merged.',
+          'Needed. The newest commit of the change that was looked at, whole or at least its first 7 characters (get_changes gives it as tip). If the branch has moved on, nothing is merged.',
       },
     },
     required: ['task'],
@@ -255,8 +258,13 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
   async run(args, ctx) {
     const report = await readTask(ctx, String(args.task ?? ''))
     const expectedHead =
-      typeof args.expectedHead === 'string' ? args.expectedHead.trim().toLowerCase() : undefined
-    const merge = await mergeOf(ctx, report, expectedHead ? { expectedHead } : {}, waitMs)
+      typeof args.expectedHead === 'string' ? args.expectedHead.trim().toLowerCase() : ''
+    if (expectedHead === '') {
+      throw new ToolRefusal(
+        `merge_task needs expectedHead. Call get_changes for ${report.displayRef}, tell the person what would land, and pass its tip as expectedHead if they agree. Nothing was merged.`,
+      )
+    }
+    const merge = await mergeOf(ctx, report, { expectedHead }, waitMs)
     const state = await taskState(ctx, report.id)
     const ref = report.displayRef
     const landed = merge.outcome === 'landed'

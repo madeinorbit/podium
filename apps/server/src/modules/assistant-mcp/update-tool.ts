@@ -21,9 +21,9 @@ import {
   isDecisionIssue,
   isIssueClosed,
 } from '@podium/model'
-import { TRPCError } from '@trpc/server'
-import { clientRefusalCode } from '../../client-refusal'
+import { knownLabels } from './labels'
 import {
+  isRefusal,
   issueUrl,
   literal,
   mergeView,
@@ -64,23 +64,11 @@ async function labelsAfter(
 ): Promise<string[] | undefined> {
   if (add.length + remove.length === 0) return undefined
   const key = (name: string) => name.toLowerCase()
-  const known = new Map(
-    (await ctx.services.issues.reports.labelList()).map(({ name }) => [key(name), name]),
-  )
-  const missing = add.filter((name) => !known.has(key(name)))
-  if (missing.length > 0) {
-    throw new ToolRefusal(
-      `Podium has no label ${missing.map(literal).join(', ')}. ${
-        known.size === 0
-          ? 'It has none yet'
-          : `It has ${[...known.values()].slice(0, 50).map(literal).join(', ')}`
-      }; a new one is made in Podium. Nothing was changed.`,
-    )
-  }
+  const adding = await knownLabels(ctx, add)
   const gone = new Set(remove.map(key))
   const current = report.labels ?? []
   const next = new Map(current.map((name) => [key(name), name]))
-  for (const name of add) next.set(key(name), known.get(key(name)) ?? name)
+  for (const name of adding) next.set(key(name), name)
   const labels = [...next].flatMap(([id, name]) => (gone.has(id) ? [] : [name]))
   const same = labels.length === current.length && labels.every((name) => current.includes(name))
   return same ? undefined : labels
@@ -156,11 +144,6 @@ async function editsOf(
   ]
 }
 
-const isRefusal = (error: unknown): error is Error =>
-  error instanceof TRPCError
-    ? error.code !== 'INTERNAL_SERVER_ERROR'
-    : clientRefusalCode(error) !== undefined
-
 const LABELS: JsonSchemaType = {
   type: 'array',
   maxItems: LABELS_MAX,
@@ -192,7 +175,8 @@ export const UPDATE_TOOL: AssistantTool = {
       },
       addLabels: {
         ...LABELS,
-        description: 'Labels to put on the task. They must exist in Podium already.',
+        description:
+          'Labels to put on the task. They must exist in Podium; list_options shows them.',
       },
       removeLabels: { ...LABELS, description: 'Labels to take off the task.' },
       stage: {

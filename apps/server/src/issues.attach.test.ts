@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import {
+  asAssistantConnectionId,
   asIssueId,
   asSessionId,
   asUserId,
@@ -1102,6 +1103,76 @@ describe('coordinator seat', () => {
     const top = await svc.reports.prime({ boundIssueId: root.id, sessionId: S('root') })
     expect(top).toContain('you talk to the user directly')
     expect(top).toContain('You coordinate this issue')
+  })
+
+  it('a top session its person’s assistant started learns which one, while it is connected', async () => {
+    const { svc, store, root, sessions, issueBySession } = await tree()
+    const me = firstAdminMemberId()
+    const bot = asAssistantConnectionId('conn-grok')
+    const strangers = asAssistantConnectionId('conn-of-another-member')
+    const connected = async (id: typeof bot, memberId: typeof me) =>
+      await store.assistantConnections.insert({
+        id,
+        memberId,
+        clientId: 'https://grok.example/client.json',
+        clientName: 'Grok',
+        nickname: 'My "bot"',
+        repos: null,
+        agentProfileId: null,
+        defaults: { machineId: null, agent: null, model: null, effort: null },
+        createdAt: '2026-07-06T00:00:00.000Z',
+        lastUsedAt: null,
+        revokedAt: null,
+        allTasks: true,
+        pausedAt: null,
+        legacyHome: null,
+      })
+    await seedRows(store, async () => {
+      await connected(bot, me)
+      await connected(strangers, asUserId('someone-else'))
+    })
+    const task = await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'From the bot',
+      startNow: false,
+      parentId: root.id,
+      ownerUserId: me,
+      createdByActor: `connection:${bot}`,
+    })
+    issueBySession.set(S('worker'), task.id)
+    // The task is the assistant's: whoever started the agent.
+    const seat = await svc.reports.seatFor(S('worker'))
+    expect(seat).toMatchObject({ kind: 'top', assistant: 'My "bot"' })
+    expect(seatText(seat)).toContain('The assistant "My \\"bot\\"" started this work for the user')
+    // The agent is the assistant's, on a task of the person's own.
+    Object.assign(sessions.find((one) => one.sessionId === 'helper')!, {
+      spawnedBy: `connection:${bot}`,
+    })
+    expect(await svc.reports.seatFor(S('helper'))).toMatchObject({ assistant: 'My "bot"' })
+    // Another member's assistant is not one this session's person reads through.
+    Object.assign(sessions.find((one) => one.sessionId === 'lead')!, {
+      spawnedBy: `connection:${strangers}`,
+    })
+    issueBySession.set(S('lead'), root.id)
+    expect(await svc.reports.seatFor(S('lead'))).not.toHaveProperty('assistant')
+
+    // Below a coordinator nothing changes.
+    await svc.crud.create(svc.reports.store.serverWriter, {
+      repoPath: '/r',
+      title: 'Split',
+      startNow: false,
+      parentId: root.id,
+      startedBySession: S('root'),
+    })
+    const below = await svc.reports.seatFor(S('worker'))
+    expect(below.kind).toBe('below')
+    expect(seatText(below)).not.toContain('assistant')
+
+    // Revoked: the normal text.
+    await svc.crud.close(svc.reports.store.serverWriter, root.id)
+    expect(await svc.reports.seatFor(S('worker'))).toMatchObject({ assistant: 'My "bot"' })
+    await seedRows(store, () => store.assistantConnections.end(bot, '2026-07-07T00:00:00.000Z'))
+    expect(seatText(await svc.reports.seatFor(S('worker')))).not.toContain('assistant')
   })
 })
 

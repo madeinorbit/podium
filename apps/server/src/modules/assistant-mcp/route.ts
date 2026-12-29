@@ -322,6 +322,7 @@ function mcpServer(
   version: string,
   context: Omit<AssistantToolContext, 'signal'>,
   store: DataComposition['store'],
+  alerts: boolean,
 ): McpServer {
   const server = new McpServer(
     { name: 'podium', title: 'Podium', version },
@@ -329,7 +330,7 @@ function mcpServer(
     // while a client is connected, and nothing else is offered.
     {
       capabilities: { tools: { listChanged: false } },
-      instructions: assistantInstructions(context),
+      instructions: assistantInstructions(context, alerts),
     },
   )
   for (const tool of tools) {
@@ -596,8 +597,11 @@ export class AssistantEndpoint {
       services: workspace.services,
       now: this.now,
     }
+    // Whether it may promise its person an alert (POD-9406); only the greeting says so.
+    const alerts =
+      GREETINGS.has(method ?? '') && (await workspace.services.assistantAlerts.isOn(connection.id))
     const handler = createMcpHandler(
-      () => mcpServer(this.tools, this.deps.version ?? 'dev', context, workspace.store),
+      () => mcpServer(this.tools, this.deps.version ?? 'dev', context, workspace.store, alerts),
       {
         legacy: 'stateless',
         // Nothing the endpoint offers changes, so no client may hold a stream open to hear of
