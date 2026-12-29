@@ -99,3 +99,20 @@ export function useCloudPicker() {
   }
 }
 export type CloudPicker = ReturnType<typeof useCloudPicker>
+
+/** An ordinary machine can send a running agent to a fresh sandbox. */
+export function useCloudHandoff() {
+  const { capabilities, pool } = useContext(CloudContext)
+  const picker = cloudPicker(capabilities)
+  return (session?: { machineId?: string | null; agentKind: string } | null) => {
+    if (!session || !picker.supports(session.agentKind)) return undefined
+    if (pool && session.machineId && here(pool.model('machine', session.machineId))?.isSandbox)
+      return undefined
+    return {
+      id: CLOUD_PLACE,
+      value: CLOUD_PLACE,
+      label: 'Cloud',
+      hint: picker.status(session.agentKind).description,
+    }
+  }
+}

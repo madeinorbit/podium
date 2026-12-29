@@ -10,13 +10,14 @@ import { missionView, readMissionHandoffTargets } from '@podium/client-graph/mis
 import { issueWrites } from '@podium/commands/issues-synced'
 import {
   asIssueId,
+  CLOUD_PLACE,
   DEFER_NEXT_MESSAGE,
   type IssueId,
   type IssueStage,
   isIssueStatus,
   issueStatusIntent,
   issueStatusOf,
-  type MachineId,
+  type Placement,
   snoozeUntil1h,
 } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
@@ -33,7 +34,7 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { CloudChoices } from '@/features/machines/CloudChoices'
-import { useCloudPicker } from '@/features/machines/cloud-place'
+import { useCloudHandoff, useCloudPicker } from '@/features/machines/cloud-place'
 import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
 import { CapabilityAgentItem } from '@/lib/agent-capability'
 import { useConfirm } from '@/lib/hooks/use-confirm'
@@ -189,6 +190,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
     poolInputs.handoff && 'session' in poolInputs.handoff
       ? poolInputs.handoff.session.sessionId
       : undefined
+  const cloudHandoff = useCloudHandoff()
   const targetsOpen = handoffEnabled && sub?.kind === 'handoff'
   const readTargets = useCallback(
     (pool: MobxPool) =>
@@ -270,6 +272,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
         )
       : null
   const handoffSession = handoff && 'session' in handoff ? handoff.session : null
+  const cloudTarget = cloudHandoff(handoffSession)
   const handoffCandidates =
     handoff && 'availability' in handoff && !handoff.availability.blocker
       ? handoff.availability.candidates
@@ -287,7 +290,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
   }
 
   // A `session.handoff` effect record (POD-6422); the hook tells how it ended.
-  const handoffTo = (machineId: MachineId, machineName: string): void => {
+  const handoffTo = (machineId: Placement, machineName: string): void => {
     if (!handoffSession) return
     onClose()
     handOff(handoffSession.sessionId, machineId, {
@@ -433,8 +436,9 @@ export const IssueContextMenu = observer(function IssueContextMenu({
       ? {
           sessionId: handoffSession?.sessionId,
           blocker: handoffBlocker,
-          options:
-            handoffCandidates.length === 0
+          options: [
+            ...(cloudTarget && handoffSession ? [cloudTarget] : []),
+            ...(!cloudTarget && handoffCandidates.length === 0
               ? [
                   {
                     id: 'none',
@@ -452,7 +456,8 @@ export const IssueContextMenu = observer(function IssueContextMenu({
                     rejection && handoffSession
                       ? handoffRejectionText(rejection, handoffSession.agentKind, machine)
                       : undefined,
-                })),
+                }))),
+          ],
         }
       : undefined,
   })
@@ -525,6 +530,10 @@ export const IssueContextMenu = observer(function IssueContextMenu({
         toggleLabel(value)
         return
       case 'handoff': {
+        if (cloudTarget && value === CLOUD_PLACE) {
+          handoffTo(CLOUD_PLACE, cloudTarget.label)
+          return
+        }
         const target = handoffCandidates.find((candidate) => candidate.machine.id === value)
         if (target && !target.rejection) handoffTo(target.machine.id, target.machine.name)
         return

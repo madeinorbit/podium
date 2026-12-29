@@ -17,15 +17,24 @@ export const SessionCommandStatusStrip = observer(function SessionCommandStatusS
 }) {
   const pool = useWorklistPool()
   const commands = useCommands<Trpc>().sessions
-  const records = pool?.sessionObject(sessionId).commandStatuses ?? []
+  const session = pool?.sessionObject(sessionId)
+  const records = session?.commandStatuses ?? []
+  const failure = session?.handoffFailure
   return (
-    <CommandStatusStripView
-      view={commandStripView(undefined, records)}
-      worktreePath={null}
-      asking={false}
-      onCancel={(id) => void commands.cancelEffect(id).catch(failed)}
-      onDismiss={(id) => void commands.dismissEffect(id).catch(failed)}
-      onRemove={() => {}}
-    />
+    <>
+      {failure && (
+        <div role="alert" className="px-4 py-1 text-xs text-destructive">
+          {failure}
+        </div>
+      )}
+      <CommandStatusStripView
+        view={commandStripView(undefined, records)}
+        worktreePath={null}
+        asking={false}
+        onCancel={(id) => void commands.cancelEffect(id).catch(failed)}
+        onDismiss={(id) => void commands.dismissEffect(id).catch(failed)}
+        onRemove={() => {}}
+      />
+    </>
   )
 })

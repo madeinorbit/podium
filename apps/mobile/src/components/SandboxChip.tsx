@@ -160,6 +160,7 @@ export const SandboxChip = observer(function SandboxChip({
       </View>
     )
   const line = choice.progress
+  const problem = error || session?.handoffFailure
   const title =
     sheet === 'choose'
       ? 'Put one to sleep'
@@ -231,9 +232,9 @@ export const SandboxChip = observer(function SandboxChip({
           {line.waiting && <Link label="Cancel" disabled={busy} onPress={act} />}
         </View>
       ) : null}
-      {error ? (
+      {problem ? (
         <Text accessibilityRole="alert" style={[styles.detail, styles.error]}>
-          {error}
+          {problem}
         </Text>
       ) : null}
       {sheet === 'delete' && (
@@ -320,6 +321,13 @@ export const SandboxChip = observer(function SandboxChip({
                   </Text>
                 ))}
                 <Link label={choice.label} disabled={busy || choice.disabled} onPress={act} />
+                {move && session?.harnessHandoff && (
+                  <Link
+                    label="Move to a machine"
+                    disabled={busy || !!session.handingOffTo}
+                    onPress={() => setSheet('move')}
+                  />
+                )}
                 {box.shared && (
                   <>
                     {box.tasks.map((task) => (

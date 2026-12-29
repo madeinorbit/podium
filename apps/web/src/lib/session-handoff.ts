@@ -11,7 +11,7 @@ import { useCommands } from '@podium/client-core/react'
  */
 
 import { awaitEffect, effectShortfall } from '@podium/client-graph/write/await-effect'
-import type { MachineId, SessionId } from '@podium/model/browser'
+import type { Placement, SessionId } from '@podium/model/browser'
 import { useCallback } from 'react'
 import { toast } from 'sonner'
 import { useWorklistPool } from '@/app/store-worklist-pool'
@@ -31,7 +31,7 @@ export interface HandoffNames {
 
 export function useSessionHandoff(): (
   sessionId: SessionId,
-  machineId: MachineId,
+  machineId: Placement,
   names: HandoffNames,
 ) => void {
   // The action owner, as the menus' other actions; never a store subscription.

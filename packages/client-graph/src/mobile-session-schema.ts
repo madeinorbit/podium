@@ -42,6 +42,7 @@ export const MOBILE_SESSION_SCHEMA = {
       'refLetter',
       'refDraft',
       'handoffTargetMachineId',
+      'harnessHandoff',
     ],
   },
   issue: {
