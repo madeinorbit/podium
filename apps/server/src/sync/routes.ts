@@ -79,8 +79,19 @@ function clientTypeOf(request: Request): { ok: true; value?: ClientType } | { ok
 
 type ParsedInstances = { ok: true; value: CollectionInstance[] } | { ok: false; error: string }
 
-/** A retired rule has no answer or completion marker. Other requests in the batch still run. */
-function publishedInstances(instances: readonly CollectionInstance[]): ParsedInstances {
+/** How many of a request's malformed entries its log line names. */
+const LOGGED_MALFORMED = 5
+
+/**
+ * The entries that can be answered. A retired rule, or an entry that does not fit its rule
+ * (POD-9397: a lookup without its id), has no answer or completion marker, which the client reads
+ * as refused. The other entries still run: one bad entry must not fail what was asked with it.
+ */
+function publishedInstances(
+  instances: readonly CollectionInstance[],
+  request: Request,
+): ParsedInstances {
+  const malformed: string[] = []
   const value: CollectionInstance[] = []
   for (const instance of instances) {
     try {
@@ -88,15 +99,23 @@ function publishedInstances(instances: readonly CollectionInstance[]): ParsedIns
       value.push(instance)
     } catch (error) {
       if (error instanceof UnavailableCollectionError) continue
-      if (error instanceof CollectionRequestError) return { ok: false, error: error.message }
-      throw error
+      if (!(error instanceof CollectionRequestError)) throw error
+      malformed.push(error.message)
     }
   }
+  if (malformed.length > 0)
+    transferLog.warn('sync request names malformed instances', {
+      path: new URL(request.url).pathname,
+      clientType: request.headers.get(CLIENT_TYPE_HEADER)?.slice(0, 20) ?? null,
+      malformed: malformed.length,
+      instances: instances.length,
+      errors: malformed.slice(0, LOGGED_MALFORMED).map((message) => message.slice(0, 200)),
+    })
   return { ok: true, value }
 }
 
 /** The first download's `view` parameter: the visible view's instances, as JSON. */
-function parseView(url: URL): ParsedInstances {
+function parseView(url: URL, request: Request): ParsedInstances {
   const values = url.searchParams.getAll('view')
   if (values.length === 0) return { ok: true, value: [] }
   if (values.length > 1) return { ok: false, error: 'view given twice' }
@@ -114,7 +133,7 @@ function parseView(url: URL): ParsedInstances {
   // A first download replaces what the device holds (POD-7609).
   if (parsed.data.some((instance) => instance.rowsHeld !== undefined))
     return { ok: false, error: 'a view names no held rows' }
-  return publishedInstances(parsed.data)
+  return publishedInstances(parsed.data, request)
 }
 
 /** HTTP admission and opaque byte relay; both producers run in the sync worker. */
@@ -139,7 +158,7 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
     if (wireVersion === undefined)
       return syncRefusal('unsupportedWireVersion', 'unsupported wire version')
     const url = new URL(c.req.url)
-    const view = parseView(url)
+    const view = parseView(url, c.req.raw)
     if (!view.ok) return c.json({ error: view.error }, 400)
     const since = parseSyncBootstrapSince(url.searchParams)
     const coding = negotiateContentCoding(c.req.raw.headers.get('accept-encoding'))
@@ -391,8 +410,16 @@ export function registerSyncRoutes(app: Hono, deps: SyncRouteDeps): void {
       return c.json({ error: 'body is not JSON' }, 400)
     }
     const request = CollectionFetchRequest.safeParse(body)
-    if (!request.success) return c.json({ error: 'invalid collection request' }, 400)
-    const instances = publishedInstances(request.data.instances)
+    if (!request.success) {
+      transferLog.warn('sync request is not a collection request', {
+        clientType: clientType.value ?? null,
+        issues: request.error.issues
+          .slice(0, LOGGED_MALFORMED)
+          .map((issue) => `${issue.path.join('.')}: ${issue.message}`.slice(0, 200)),
+      })
+      return c.json({ error: 'invalid collection request' }, 400)
+    }
+    const instances = publishedInstances(request.data.instances, c.req.raw)
     if (!instances.ok) return c.json({ error: instances.error }, 400)
     const coding = negotiateContentCoding(c.req.raw.headers.get('accept-encoding'))
     if (coding === 'not-acceptable') return c.body(null, 406)

@@ -28,6 +28,7 @@
  * collection definition, never a branch in this file.
  */
 
+import { createLogger } from '@podium/logger'
 import { COLLECTIONS, FetchBudget, recordOf } from '@podium/model'
 import { instanceKey } from './cache-state'
 import { SideMap, SideSet } from './side-state'
@@ -40,12 +41,21 @@ import type {
   StubRow,
 } from './types'
 
+const log = createLogger('sync:loader')
+
 /** The batch window: requests within it load in one request. */
 export const LOADER_WINDOW_MS = 50
 
 /** POD-7538 — the first and the longest wait before a stale reload that broke off is sent again. */
 export const STALE_RETRY_MS = 1_000
 export const STALE_RETRY_MAX_MS = 60_000
+
+/**
+ * POD-9397 — the most fetches one batch the server called malformed (400) may
+ * take to find the entry at fault. Past it the batch waits like any failed one,
+ * so a server that refuses everything is never flooded.
+ */
+export const ISOLATE_MAX_FETCHES = 32
 
 /** Arms a timer; returns its cancel. Tests pass a manual one. */
 export type LoaderSchedule = (run: () => void, ms: number) => () => void
@@ -172,6 +182,8 @@ export class CollectionLoader {
   private disposed = false
   /** The device started empty and its first download has not finished. */
   private fresh: boolean
+  /** POD-9397 — malformed instances already reported, by key. */
+  private readonly reported = new SideSet<string>('loader.reported')
 
   constructor(options: LoaderOptions) {
     this.replica = options.replica
@@ -208,6 +220,7 @@ export class CollectionLoader {
     if (this.disposed) return
     let added = false
     for (const request of requests) {
+      if (this.malformed(request)) continue
       const key = instanceKey(request)
       if (this.held(request)) continue
       if (this.riding.has(key)) continue
@@ -564,10 +577,11 @@ export class CollectionLoader {
     let failed = false
     try {
       await this.replica.load(requests)
-    } catch {
+    } catch (error) {
       // The answer broke off (the connection dropped mid-answer): what it
-      // installed stays, and the rest is asked again.
-      failed = true
+      // installed stays, and the rest is asked again. A batch the server
+      // called malformed would fail the same way again: it goes in parts.
+      failed = !isBadRequest(error) || !(await this.isolate(requests))
       // A browser can reject a fetch before delivering its offline event.
       // Read the platform and feed state, never the browser's error text.
       if (!this.online) this.notify('connection')
@@ -619,6 +633,54 @@ export class CollectionLoader {
     this.notify('markers')
   }
 
+  /**
+   * POD-9397 — the server called the batch malformed. One entry at fault must
+   * not keep the others from loading, so the batch goes again in halves until
+   * that entry is alone; it settles as refused (`refusedKeys`). False when
+   * another failure or the bound ended it: the rest waits like any failed batch.
+   */
+  private async isolate(requests: readonly InstanceRequest[]): Promise<boolean> {
+    const parts = halves(requests)
+    for (let fetches = 0; parts.length > 0; ) {
+      const part = parts.shift()!.filter((request) => !this.held(request))
+      if (part.length === 0) continue
+      if (this.disposed || fetches === ISOLATE_MAX_FETCHES) return false
+      fetches += 1
+      this.stats.requests += 1
+      try {
+        await this.replica.load(part)
+      } catch (error) {
+        if (!isBadRequest(error)) return false
+        parts.unshift(...halves(part))
+      }
+    }
+    return true
+  }
+
+  /**
+   * POD-9397 — whether an argument of the instance has no value: a reader
+   * asked by an id it does not have. No server can answer it, so it is never
+   * sent and reads as refused. Reported once, with the reader's stack.
+   */
+  private malformed(spec: InstanceSpec): boolean {
+    const args = spec.args
+    if (args === undefined) return false
+    for (const name in args) {
+      if (args[name] !== undefined) continue
+      const key = instanceKey(spec)
+      if (!this.reported.has(key)) {
+        this.reported.add(key)
+        log.error('a reader asked for records without an argument', {
+          collection: spec.collection,
+          argument: name,
+          stack: new Error().stack,
+        })
+      }
+      return true
+    }
+    return false
+  }
+
   /** POD-7538 — send the queue again after the current wait, then double the wait. */
   private retryLater(): void {
     if (this.retryCancel !== null || this.disposed) return
@@ -660,7 +722,7 @@ export class CollectionLoader {
 
   /** Whether an answer came back in full without this instance's marker. */
   wasRefused(spec: InstanceSpec): boolean {
-    return this.refusedKeys.has(instanceKey(spec))
+    return this.malformed(spec) || this.refusedKeys.has(instanceKey(spec))
   }
 
   /**
@@ -721,6 +783,17 @@ export class CollectionLoader {
       }
     }
   }
+}
+
+/** The server read the request and called it malformed (`SyncFormatError`, by its reason). */
+const isBadRequest = (error: unknown): boolean =>
+  (error as { reason?: unknown } | null)?.reason === 'http-400'
+
+/** Two halves to ask for apart; none of a single request, which is itself at fault. */
+const halves = (requests: readonly InstanceRequest[]): (readonly InstanceRequest[])[] => {
+  if (requests.length < 2) return []
+  const middle = Math.ceil(requests.length / 2)
+  return [requests.slice(0, middle), requests.slice(middle)]
 }
 
 const rank = (priority: LoadPriority): number => (priority === 'visible' ? 0 : 1)

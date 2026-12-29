@@ -418,6 +418,79 @@ describe('worker collection admission', () => {
   })
 })
 
+describe('a malformed entry fails alone (POD-9397)', () => {
+  const description = { collection: 'issueDescription.ofIssue', part: 'main', keys: ['A', 'B'] }
+  // What a browser sends for `{ id: undefined }`: JSON drops the argument.
+  const withoutId = { collection: 'issueProjection.one', part: 'main', args: {} }
+
+  const logged = () => vi.spyOn(transferLog, 'warn').mockImplementation(() => {})
+
+  it('answers the rest of the batch and logs the entry', async () => {
+    const f = fixture()
+    const warn = logged()
+    const response = await f.app.request('/sync/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', [CLIENT_TYPE_HEADER]: 'browser' },
+      body: JSON.stringify({ instances: [description, withoutId] }),
+    })
+    expect(response.status).toBe(200)
+    expect(f.collections).toHaveBeenCalledWith(
+      expect.objectContaining({ instances: [description] }),
+      expect.any(AbortSignal),
+    )
+    expect(warn).toHaveBeenCalledWith(
+      'sync request names malformed instances',
+      expect.objectContaining({
+        path: '/sync/collections',
+        clientType: 'browser',
+        malformed: 1,
+        instances: 2,
+        errors: ['issueProjection.one takes id, got none'],
+      }),
+    )
+  })
+
+  it('answers a request of malformed entries alone with nothing', async () => {
+    const f = fixture()
+    logged()
+    const response = await f.app.request('/sync/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ instances: [withoutId] }),
+    })
+    expect(response.status).toBe(200)
+    expect(f.collections).toHaveBeenCalledWith(
+      expect.objectContaining({ instances: [] }),
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('a first download runs without the malformed entry of its view', async () => {
+    const f = fixture()
+    logged()
+    const live = { collection: 'session.live', part: 'main' }
+    const view = encodeURIComponent(JSON.stringify([withoutId, live]))
+    const response = await f.app.request(`/sync/bootstrap?view=${view}`)
+    expect(response.status).toBe(200)
+    expect(f.bootstrap).toHaveBeenCalledWith(
+      expect.objectContaining({ view: [live] }),
+      expect.any(AbortSignal),
+    )
+  })
+
+  it('logs a body that is no collection request', async () => {
+    const f = fixture()
+    const warn = logged()
+    const response = await f.app.request('/sync/collections', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ instances: [{ part: 'main' }] }),
+    })
+    expect(response.status).toBe(400)
+    expect(warn).toHaveBeenCalledWith('sync request is not a collection request', expect.anything())
+  })
+})
+
 describe('an instance that names the rows the device holds (POD-7609)', () => {
   const archive = {
     collection: 'issueProjection.treeArchive',
@@ -459,13 +532,16 @@ describe('an instance that names the rows the device holds (POD-7609)', () => {
     expect(f.accessMoved).not.toHaveBeenCalled()
   })
 
-  it('refuses held rows of a collection with another rule', async () => {
+  it('leaves out held rows of a collection with another rule', async () => {
     const f = fixture()
     const response = await ask(f, [
       { ...archive, rowsHeld: { collection: 'issueProjection.sidebar', seq: 6 } },
     ])
-    expect(response.status).toBe(400)
-    expect(f.collections).not.toHaveBeenCalled()
+    expect(response.status).toBe(200)
+    expect(f.collections).toHaveBeenCalledWith(
+      expect.objectContaining({ instances: [] }),
+      expect.any(AbortSignal),
+    )
   })
 
   it('refuses held rows in a first download', async () => {
