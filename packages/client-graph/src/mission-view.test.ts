@@ -502,12 +502,17 @@ it('R2-1/R2-2: a coordinated deck row counts the coordinator by the shared seat 
     waiting: 1,
     matches: true,
   })
-  // The coordinator ended its turn with a question.
+  // The coordinator ended its turn with a question in plain text: no ask (POD-9385).
   const question = {
     ...idleDone,
     agentState: { phase: 'idle', since: stamp, idle: { kind: 'question' } },
   }
   expect(facts([session('coord', 'root', question)])).toMatchObject({
+    word: 'idle',
+    actionable: 0,
+    matches: false,
+  })
+  expect(facts([session('coord', 'root', { ...question, ...offered })])).toMatchObject({
     word: 'needs-you',
     actionable: 1,
     matches: true,

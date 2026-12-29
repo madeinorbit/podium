@@ -3,18 +3,26 @@ import { coordinatedSeat, type SeatSessionFacts } from './seat-attention'
 import {
   coordinatedWord,
   counterChildren,
+  countedWord,
+  countsAsWorking,
   leafTasks,
+  rollUpTaskStandings,
   rollUpTaskWords,
   type SeatWords,
   type SessionWord,
   type SessionWordFacts,
+  seatStandings,
   seatWords,
+  sessionStanding,
   sessionWord,
+  standingText,
   TASK_WORD_FILTERS,
   type TaskWord,
   type TaskWordFacts,
   tallyTaskWords,
+  type TaskStanding,
   taskHidden,
+  taskStanding,
   taskWord,
   type WordTree,
 } from './state-word'
@@ -26,13 +34,47 @@ const live = (phase: string, over: Partial<SessionWordFacts> = {}): SessionWordF
 })
 
 describe('sessionWord (D5)', () => {
-  it('Working: working, compacting, starting or reconnecting', () => {
+  it('Working: working, compacting, or starting for a message that waits', () => {
     expect(sessionWord(live('working'))).toBe('working')
     expect(sessionWord(live('compacting'))).toBe('working')
-    expect(sessionWord({ status: 'starting' })).toBe('working')
-    expect(sessionWord({ status: 'live', reconnecting: true, agentState: { phase: 'idle' } })).toBe(
-      'working',
-    )
+    expect(sessionWord({ status: 'starting', messageWaiting: true })).toBe('working')
+    expect(sessionWord({ status: 'starting' })).toBe('idle')
+  })
+
+  it('a lost link makes no work: Idle stays Idle, Working goes stale', () => {
+    for (const machineOnline of [false, undefined]) {
+      expect(sessionStanding(live('idle', { machineOnline }))).toEqual({
+        word: 'idle',
+        stale: false,
+      })
+      const working = sessionStanding(live('working', { machineOnline }))
+      expect(working).toEqual({ word: 'working', stale: true })
+      expect(countsAsWorking(working)).toBe(false)
+    }
+    expect(countsAsWorking(sessionStanding(live('working', { machineOnline: true })))).toBe(true)
+  })
+
+  it('Waiting: no turn runs, but a command or a timer does; a background agent is Working', () => {
+    const left = (waitingOn: object, machineOnline = true) =>
+      sessionStanding({
+        status: 'live',
+        machineOnline,
+        agentState: { phase: 'idle', idle: { kind: 'done' }, waitingOn },
+      })
+    expect(left({ agents: 0, commands: 1, timers: 0 })).toEqual({ word: 'waiting', stale: false })
+    expect(left({ agents: 0, commands: 0, timers: 1 }).word).toBe('waiting')
+    expect(left({ agents: 1, commands: 1, timers: 0 }).word).toBe('working')
+    expect(left({ agents: 0, commands: 0, timers: 0 }).word).toBe('idle')
+    expect(left({ agents: 0, commands: 1, timers: 0 }, false)).toEqual({
+      word: 'waiting',
+      stale: true,
+    })
+    expect(
+      sessionWord({
+        status: 'hibernated',
+        agentState: { phase: 'idle', waitingOn: { commands: 1 } },
+      }),
+    ).toBe('idle')
   })
 
   it('a parked or exited process is never Working, however stale its phase', () => {
@@ -52,17 +94,27 @@ describe('sessionWord (D5)', () => {
     expect(sessionWord({ status: 'hibernated', agentState: { phase: 'idle' } })).toBe('idle')
   })
 
-  it('no phase evidence is Working only while the PTY is busy', () => {
-    expect(sessionWord({ status: 'live', busy: true })).toBe('working')
-    expect(sessionWord({ status: 'live', busy: false })).toBe('idle')
-    expect(sessionWord(live('unknown'))).toBe('idle')
+  it('a shell has no agent state: Working while it is busy, else Idle', () => {
+    const shell = { agentKind: 'shell', status: 'live' }
+    expect(sessionWord({ ...shell, busy: true })).toBe('working')
+    expect(sessionWord({ ...shell, busy: false })).toBe('idle')
+    expect(sessionWord(shell)).toBe('idle')
   })
 
-  it('Needs you: a question, a permission request, or a pending offer', () => {
+  it('Unknown: it runs and its agent has reported nothing', () => {
+    expect(sessionWord({ status: 'live' })).toBe('unknown')
+    expect(sessionWord({ status: 'live', agentKind: 'codex', busy: true })).toBe('unknown')
+    expect(sessionWord(live('unknown'))).toBe('unknown')
+    expect(sessionWord({ status: 'hibernated' })).toBe('idle')
+  })
+
+  it('Needs you: a question dialog, a permission request, or a pending offer', () => {
     expect(sessionWord(live('needs_user'))).toBe('needs-you')
-    expect(
-      sessionWord(live('idle', { agentState: { phase: 'idle', idle: { kind: 'question' } } })),
-    ).toBe('needs-you')
+    // How a turn ended is no request (POD-9385).
+    for (const kind of ['question', 'approval', 'interrupted'] as const)
+      expect(sessionWord(live('idle', { agentState: { phase: 'idle', idle: { kind } } }))).toBe(
+        'idle',
+      )
     expect(sessionWord(live('working', { offer: { message: 'merge?' } }))).toBe('needs-you')
     expect(sessionWord(live('idle'), { pendingInteractions: 1 })).toBe('needs-you')
     expect(sessionWord({ status: 'hibernated', agentState: { phase: 'needs_user' } })).toBe(
@@ -316,6 +368,8 @@ describe('coordinated tasks (POD-2171)', () => {
   const idleDone = live('idle', { agentState: { phase: 'idle', idle: { kind: 'done' } } })
   const question = live('idle', { agentState: { phase: 'idle', idle: { kind: 'question' } } })
   const offered = { ...idleDone, offer: { message: 'Ready' } }
+  /** Anything a coordinator can answer: an offer. A plain question asks nobody. */
+  const asking = offered
   const permission = live('needs_user')
   const errored = live('errored')
   const working = live('working')
@@ -329,11 +383,12 @@ describe('coordinated tasks (POD-2171)', () => {
     expect(asDelegate(question)).toBe('idle')
     expect(asDelegate(offered)).toBe('idle')
     expect(asDelegate({ ...working, offer: { message: 'x' } })).toBe('working')
-    expect(sessionWord(question)).toBe('needs-you')
+    expect(sessionWord(asking)).toBe('needs-you')
+    expect(sessionWord(question)).toBe('idle')
   })
 
   // An epic run by `coord`; `reviewed` is a decision-free child whose agent
-  // asked a question, `building` is a child whose delegate works.
+  // made an offer, `building` is a child whose delegate works.
   const tree = (
     seats: Record<string, SeatWords[]>,
     coordinated: (id: string) => boolean,
@@ -355,7 +410,7 @@ describe('coordinated tasks (POD-2171)', () => {
   const seats = (over: Partial<Record<string, SeatWords[]>> = {}): Record<string, SeatWords[]> =>
     ({
       epic: [seatWords(idleDone, {}, true)],
-      reviewed: [seatWords(question)],
+      reviewed: [seatWords(asking)],
       building: [seatWords(working)],
       ...over,
     }) as Record<string, SeatWords[]>
@@ -364,12 +419,16 @@ describe('coordinated tasks (POD-2171)', () => {
   it('reads Working while a delegate works and a child agent asks the coordinator', () => {
     const t = tree(seats(), (id) => id === 'epic')
     expect(epicWord(t)).toBe('working')
-    // The child's own row still shows its own session's question.
+    // The child's own row still shows its own session's offer.
     expect(rollUpTaskWords('epic', t).get('reviewed')).toBe('needs-you')
+    // A plain question asks on no row, its own included.
+    const plain = tree(seats({ reviewed: [seatWords(question)] }), (id) => id === 'epic')
+    expect(rollUpTaskWords('epic', plain).get('reviewed')).toBe('idle')
   })
 
-  it('without a live coordinator the child question rolls up as before', () => {
+  it('without a live coordinator the child offer rolls up as before', () => {
     expect(epicWord(tree(seats(), () => false))).toBe('needs-you')
+    expect(epicWord(tree(seats({ reviewed: [seatWords(question)] }), () => false))).toBe('working')
   })
 
   it('escalates a delegate error and a permission prompt from anywhere below', () => {
@@ -388,7 +447,7 @@ describe('coordinated tasks (POD-2171)', () => {
     expect(
       epicWord(
         tree(
-          seats({ epic: [seatWords(offered, {}, true), seatWords(question)] }),
+          seats({ epic: [seatWords(offered, {}, true), seatWords(asking)] }),
           (id) => id === 'epic',
         ),
       ),
@@ -396,7 +455,7 @@ describe('coordinated tasks (POD-2171)', () => {
     expect(
       epicWord(
         tree(
-          seats({ epic: [seatWords(idleDone, {}, true), seatWords(question)] }),
+          seats({ epic: [seatWords(idleDone, {}, true), seatWords(asking)] }),
           (id) => id === 'epic',
         ),
       ),
@@ -503,32 +562,124 @@ describe('coordinatedSeat: one seat\u2019s whole verdict on a coordinated task (
     })
     expect(coordinatedSeat({ ...crash, archived: true }, 'delegate')).toMatchObject({ asks: false })
   })
-  it('a coordinator\u2019s question or pending interaction asks', () => {
+  it('a coordinator\u2019s offer asks, a delegate\u2019s does not, a plain question never', () => {
     const question = s({
       agentState: { phase: 'idle', since: '2026-10-26T09:00:00Z', idle: { kind: 'question' } },
     })
-    expect(coordinatedSeat(question, 'coordinator').asks).toBe(true)
-    expect(coordinatedSeat(question, 'delegate').asks).toBe(false)
+    const offered = { ...question, offer: { createdAt: '2026-10-26T10:00:00Z' } }
+    expect(coordinatedSeat(offered, 'coordinator').asks).toBe(true)
+    expect(coordinatedSeat(offered, 'delegate').asks).toBe(false)
+    expect(coordinatedSeat(question, 'coordinator').asks).toBe(false)
+  })
+  it('a question dialog or an open pending interaction asks in every role', () => {
+    const idle = s({ agentState: { phase: 'idle', idle: { kind: 'done' } } })
+    for (const role of ['coordinator', 'delegate'] as const) {
+      expect(coordinatedSeat(s({ agentState: { phase: 'needs_user' } }), role).asks).toBe(true)
+      expect(coordinatedSeat(idle, role, { count: 1 }).asks).toBe(true)
+    }
   })
 })
 
 describe('the verdict is unambiguous (review round 3)', () => {
-  const stale = [
-    { status: 'live', reconnecting: true, agentState: { phase: 'idle', idle: { kind: 'done' } } },
+  const starting = [
     { status: 'starting', agentState: { phase: 'idle', idle: { kind: 'open_todos' } } },
     { status: 'starting', agentState: { phase: 'ended' } },
   ] as const
-  it('a starting or reconnecting seat with a stale finished phase is working, never also done', () => {
-    for (const session of stale) {
+  const lost = {
+    status: 'live',
+    machineOnline: false,
+    agentState: { phase: 'idle', idle: { kind: 'done' } },
+  } as const
+  it('a seat that starts for nothing, or whose link is lost, is Idle whatever its last run left', () => {
+    for (const session of [...starting, lost]) {
       const seat = coordinatedSeat(session as SeatSessionFacts, 'delegate')
+      expect(seat).toMatchObject({ working: false, done: session === lost })
+      expect(coordinatedWord(seat)).toBe('idle')
+      expect(seatWords(session as SessionWordFacts).delegate).toBe('idle')
+    }
+  })
+  it('a seat that starts for a waiting message is working, never also done', () => {
+    for (const session of starting) {
+      const seat = coordinatedSeat(
+        { ...session, messageWaiting: true } as SeatSessionFacts,
+        'delegate',
+      )
       expect(seat).toMatchObject({ working: true, done: false })
       expect(coordinatedWord(seat)).toBe('working')
-      expect(seatWords(session as SessionWordFacts).delegate).toBe('working')
     }
   })
   it('role words translate the verdict with the session word\u2019s precedence', () => {
     const exited = { status: 'exited', stopReason: 'self', exitCode: 0 } as SessionWordFacts
     expect(seatWords(exited, {}, false, 1)).toMatchObject({ word: 'done', delegate: 'needs-you' })
     expect(seatWords(exited, { issueClosed: true }, false, 1).delegate).toBe('done')
+  })
+})
+
+describe('stale and new words on a task (POD-9385)', () => {
+  const at = (word: TaskWord, stale = false): TaskStanding => ({ word, stale })
+  const session = (word: SessionWord, stale = false) => ({ word, stale })
+  const order = [
+    at('error'),
+    at('needs-you'),
+    at('working'),
+    at('waiting'),
+    at('working', true),
+    at('waiting', true),
+    at('unknown'),
+    at('idle'),
+    at('blocked'),
+    at('not-started'),
+  ]
+  it('shows the most urgent, live Waiting before stale Working', () => {
+    for (const [i, first] of order.entries())
+      expect(taskStanding(open, { children: order.slice(i).reverse() })).toEqual(first)
+  })
+  it('carries the stale mark up from a session, not past a live one', () => {
+    const lost = session('working', true)
+    expect(taskStanding(open, { sessions: [lost, session('idle')] })).toEqual(at('working', true))
+    expect(taskStanding(open, { sessions: [lost, session('working')] })).toEqual(at('working'))
+    const tree: WordTree<string, ReturnType<typeof seatStandings>> = {
+      task: () => open,
+      children: (id) => (id === 'root' ? ['task'] : []),
+      sessions: (id) =>
+        id === 'task' ? [seatStandings({ ...live('working'), machineOnline: false })] : [],
+      coordinated: (id) => id === 'root',
+    }
+    expect(rollUpTaskStandings('root', tree)).toEqual(
+      new Map([
+        ['task', at('working', true)],
+        ['root', at('working', true)],
+      ]),
+    )
+  })
+  it('keeps a phase open while something on it waits, stale or not', () => {
+    const phase = { ...open, type: 'phase' }
+    for (const stale of [false, true])
+      expect(
+        taskStanding(phase, { sessions: [session('waiting', stale)], children: [at('done')] }),
+      ).toEqual(at('waiting', stale))
+    expect(taskStanding(phase, { sessions: [session('unknown')], children: [at('done')] })).toEqual(
+      at('done'),
+    )
+  })
+  it('counts stale work as Idle, and Waiting and Unknown as started tasks', () => {
+    expect(countedWord(at('working', true))).toBe('idle')
+    expect(countedWord(at('working'))).toBe('working')
+    expect((['waiting', 'unknown'] as TaskWord[]).filter(TASK_WORD_FILTERS.active)).toEqual([
+      'waiting',
+      'unknown',
+    ])
+  })
+  it('says a stale word in words', () => {
+    const now = Date.parse('2026-12-29T12:00:00Z')
+    const lost = session('working', true)
+    expect(standingText(session('waiting'))).toBe('Waiting')
+    expect(standingText(lost)).toBe('was working')
+    expect(standingText(lost, '2026-12-29T11:48:00Z', now)).toBe('was working, 12 min ago')
+    expect(standingText(lost, '2026-12-29T11:59:50Z', now)).toBe('was working, just now')
+    expect(standingText(lost, '2026-12-29T07:00:00Z', now)).toBe('was working, 5 h ago')
+    expect(standingText(session('waiting', true), '2026-12-26T07:00:00Z', now)).toBe(
+      'was waiting, 3 d ago',
+    )
   })
 })

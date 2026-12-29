@@ -2,6 +2,10 @@
  * What an {@link IdleVerdict} MEANS — the two questions every status surface
  * asks of a stopped agent, answered once.
  *
+ * The state word reads only the second (POD-9385): however a turn ended, the
+ * session is Idle, and a finished one shows it. The first is left for the
+ * readers that still guess a request from the verdict, until they read the word.
+ *
  *   NEEDS THE HUMAN — the agent stopped and cannot go on without us: a question,
  *   a plan awaiting approval, or a turn the human aborted (it stopped mid-work;
  *   only we know what comes next). This is the needs-you group, the amber dot,

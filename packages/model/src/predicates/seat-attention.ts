@@ -21,9 +21,9 @@
  *    (its review or merge decision, a decision-type issue, an explicit
  *    needs-human flag). One known difference, kept on purpose: an open review
  *    alone asks on the sidebar row but not in the deck's task word, which asks
- *    for the offer posted with it (a deck rule for every task). A delegate's offer, its textual question, plan
- *    approval or interrupt, and a descendant task's own requests are for the
- *    coordinator. A descendant's own requests stay on that descendant's row.
+ *    for the offer posted with it (a deck rule for every task). A delegate's offer
+ *    and a descendant task's own requests are for the coordinator. A
+ *    descendant's own requests stay on that descendant's row.
  *  - WORK rolls up from the whole sub-tree, read apart from any ask: a working
  *    delegate makes the task read Working while the coordinator idles, even if
  *    the delegate also holds an offer.
@@ -42,16 +42,19 @@
  */
 
 import type { IdleVerdict } from '../entities/session'
-import { idleVerdictFinishedTurn, idleVerdictNeedsHuman } from './idle-verdict'
+import { idleVerdictFinishedTurn } from './idle-verdict'
+import type { MachineOnline } from './session-reconnecting'
 
 /** The session facts the seat facts read; a stored row, a wire view and a model all fit. */
 export interface SeatSessionFacts {
+  /** `shell` has no agent, so no agent state: it is read from `busy`. */
+  readonly agentKind?: string | null
   readonly status?: string | null
-  /** Its machine's daemon link is down right now: the reader's derived condition
-   *  ({@link isSessionReconnecting}), never a stored status (ADR 12 D1). A
-   *  session model answers it; a stored row never carries it, so a row reader
-   *  passes it as an argument instead. */
-  readonly reconnecting?: boolean | null
+  /** The link to its machine as this reader knows it now, never a stored fact
+   *  (ADR 12 D1): `undefined` is "not known", which is not "offline". */
+  readonly machineOnline?: MachineOnline
+  /** A message waits for it, so a start is a start for a turn. */
+  readonly messageWaiting?: boolean
   readonly busy?: boolean | null
   readonly archived?: boolean | null
   readonly exitCode?: number | null
@@ -67,6 +70,12 @@ export interface SeatSessionFacts {
     readonly phase?: string | null
     readonly since?: string | null
     readonly idle?: { readonly kind?: IdleVerdict['kind'] | null } | null
+    /** What still runs although no turn does. */
+    readonly waitingOn?: {
+      readonly agents?: number
+      readonly commands?: number
+      readonly timers?: number
+    } | null
     readonly error?: { readonly class?: string | null } | null
   } | null
 }
@@ -94,11 +103,10 @@ export interface SeatAttention {
    */
   readonly humanOnly: boolean
   /**
-   * Any other request to a human: a standing offer (it outlives the process),
-   * or a stopped turn whose idle verdict needs the human (a question, plan
-   * approval, or an interrupt) while the process can still take the answer. A
-   * coordinator can answer these by mail, and an interrupt was the human's own
-   * act.
+   * Any other request to a human: a standing offer, which outlives the
+   * process. A coordinator can answer it by mail. How a turn ended is no
+   * request (POD-9385): a question in plain text, a finished answer in plan
+   * mode and a turn the human stopped are all Idle.
    */
   readonly ask: boolean
 }
@@ -120,25 +128,76 @@ export function sessionErrorFact(session: SeatSessionFacts): boolean {
 }
 
 /**
- * Working (D5): working, compacting, starting or reconnecting.
+ * WHAT A SESSION DOES, read apart from any ask: an offer never hides the work.
  *
- * A hibernated or exited process cannot be working, however stale its last
- * phase: a harness killed mid-turn freezes `working`. An agent with no phase
- * evidence (`unknown`, a shell) is working only while its PTY is busy. Read
- * apart from any ask: an offer never hides the work.
+ *  - `working`: a turn runs, a background agent does, or the process starts for
+ *    a message that waits for it.
+ *  - `waiting`: no turn runs, but a command or a timer it left behind does.
+ *  - `unknown`: it runs and its agent has reported nothing.
+ *  - `idle`: nothing runs. Also a parked process, however stale its last phase
+ *    (a harness killed mid-turn freezes `working`), and a start for no message.
+ *  - `ended`: the process or the agent is gone.
  */
-export function sessionWorkingFact(
-  session: SeatSessionFacts,
-  reconnecting: boolean = session.reconnecting === true,
-): boolean {
-  const status = session.status
-  if (status === 'starting') return true
-  if (status !== 'live') return false
-  if (reconnecting) return true
-  const phase = session.agentState?.phase
-  if (phase === 'working' || phase === 'compacting') return true
-  if (phase == null || phase === 'unknown') return session.busy === true
-  return false
+export interface SessionActivity {
+  readonly doing: 'working' | 'waiting' | 'unknown' | 'idle' | 'ended'
+  /**
+   * There is no live link to its machine, so `working` or `waiting` is only the
+   * last thing heard. A link that is not known counts as none. Never true of
+   * the others: they stay true until something happens.
+   */
+  readonly stale: boolean
+}
+
+/** The one reading of the raw agent state ({@link SessionActivity}). */
+export function sessionActivity(session: SeatSessionFacts): SessionActivity {
+  const doing = activityOf(session)
+  const moves = doing === 'working' || doing === 'waiting'
+  return { doing, stale: moves && session.machineOnline !== true }
+}
+
+function activityOf(session: SeatSessionFacts): SessionActivity['doing'] {
+  const { status, agentState: state } = session
+  if (status === 'exited') return 'ended'
+  // The phase of a starting session is its earlier run's.
+  if (status === 'starting') return session.messageWaiting ? 'working' : 'idle'
+  if (state?.phase === 'ended') return 'ended'
+  if (status !== 'live') return 'idle'
+  if (session.agentKind === 'shell') return session.busy ? 'working' : 'idle'
+  switch (state?.phase) {
+    case 'working':
+    case 'compacting':
+      return 'working'
+    case 'idle': {
+      const left = state.waitingOn
+      if ((left?.agents ?? 0) > 0) return 'working'
+      return (left?.commands ?? 0) + (left?.timers ?? 0) > 0 ? 'waiting' : 'idle'
+    }
+    case 'needs_user':
+    case 'errored':
+      return 'idle'
+    default:
+      return 'unknown'
+  }
+}
+
+/**
+ * It works, stale or not: a lookup on {@link sessionActivity} for the readers
+ * that do not know the machine link yet. POD-9446 moves them to
+ * `countsAsWorking`, which leaves stale work out, and removes this.
+ */
+export function sessionWorkingFact(session: SeatSessionFacts, _reconnecting?: boolean): boolean {
+  return sessionActivity(session).doing === 'working'
+}
+
+/** Its turn reached a natural end, or the agent ended, and nothing of it runs. */
+export function sessionTurnFinished(session: SeatSessionFacts): boolean {
+  const { doing } = sessionActivity(session)
+  if (session.status === 'starting' || doing === 'working' || doing === 'waiting') return false
+  const state = session.agentState
+  return (
+    state?.phase === 'ended' ||
+    (state?.phase === 'idle' && idleVerdictFinishedTurn(state.idle?.kind ?? undefined))
+  )
 }
 
 /** One seat's {@link SeatAttention}; `pendingInteractions` counts its open interaction rows. */
@@ -153,11 +212,7 @@ export function seatAttention(session: SeatSessionFacts, pendingInteractions = 0
       // Nobody is signed in to its harness in its sandbox (POD-9336): only its person can.
       session.startWait === 'sign-in' ||
       Boolean(session.concertmasterAskedAt),
-    ask:
-      Boolean(session.offer) ||
-      (alive &&
-        phase === 'idle' &&
-        idleVerdictNeedsHuman(session.agentState?.idle?.kind ?? undefined)),
+    ask: Boolean(session.offer),
   }
 }
 
@@ -187,13 +242,11 @@ export interface CoordinatedSeat {
   readonly asksSince: number | null
   /** Its error's class: the harness's for an `errored` phase, else `oom`, `spawn_failed` or `crashed`. */
   readonly errorClass: string | null
-  /** It computes ({@link sessionWorkingFact}), read apart from any ask. */
+  /** What it does, read apart from any ask, and whether that is stale. */
+  readonly activity: SessionActivity
+  /** It works, stale or not ({@link sessionWorkingFact}). */
   readonly working: boolean
-  /**
-   * Its turn reached a natural end, or the agent ended, and it is not working:
-   * a reconnecting or starting session keeps its last phase, and work wins.
-   * So `working` and `done` are never both true, and no reader has to choose.
-   */
+  /** {@link sessionTurnFinished}: never true together with `working`. */
   readonly done: boolean
   /** Its process is gone: exited, or the agent ended. The session word's Done. */
   readonly stopped: boolean
@@ -229,9 +282,8 @@ export function coordinatedSeat(
   role: SeatRole,
   interactions: SeatInteractions = NO_INTERACTIONS,
   taskOpen = true,
-  /** The reader's derived condition, for a stored row that cannot answer it
-   *  ({@link SeatSessionFacts.reconnecting}); a session model answers it itself. */
-  reconnecting: boolean = session.reconnecting === true,
+  /** Decides nothing: a lost link makes no work. It goes with its callers (POD-9446). */
+  _reconnecting?: boolean,
 ): CoordinatedSeat {
   const attention = seatAttention(session, interactions.count)
   const counts = taskOpen && session.archived !== true
@@ -241,7 +293,7 @@ export function coordinatedSeat(
   const state = session.agentState
   const stateSince = ms(state?.since)
   const alive = session.status !== 'exited'
-  const working = sessionWorkingFact(session, reconnecting)
+  const activity = sessionActivity(session)
   return {
     counted: counts,
     error,
@@ -253,19 +305,15 @@ export function coordinatedSeat(
           interactions.count > 0 ? interactions.since : null,
           ms(session.concertmasterAskedAt),
           !delegate && attention.ask
-            ? session.offer
-              ? (ms((session.offer as { createdAt?: string }).createdAt) ?? stateSince)
-              : stateSince
+            ? (ms((session.offer as { createdAt?: string }).createdAt) ?? stateSince)
             : null,
         )
       : null,
     errorClass: error ? seatErrorClass(session) : null,
-    working,
-    done:
-      !working &&
-      (state?.phase === 'ended' ||
-        (state?.phase === 'idle' && idleVerdictFinishedTurn(state.idle?.kind ?? undefined))),
-    stopped: !alive || state?.phase === 'ended',
+    activity,
+    working: activity.doing === 'working',
+    done: sessionTurnFinished(session),
+    stopped: activity.doing === 'ended',
   }
 }
 

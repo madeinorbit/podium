@@ -136,6 +136,8 @@ const WORD_TONE: Record<TaskWord, string> = {
   error: 'cm-dot--error',
   'needs-you': 'cm-dot--signal',
   working: 'cm-dot--live',
+  waiting: 'cm-dot--idle',
+  unknown: 'cm-dot--quiet',
   idle: 'cm-dot--idle',
   blocked: 'cm-dot--blocked',
   'not-started': 'cm-dot--quiet',

@@ -1,5 +1,6 @@
 import {
   coordinatorLive,
+  countedWord,
   counterChildren,
   dedupeSessionsByResume,
   type IssueDeck,
@@ -7,15 +8,14 @@ import {
   type IssueDeckProposal,
   type IssueDeckSession,
   type IssueId,
-  isSessionReconnecting,
   leafTasks,
   resumeKey,
-  rollUpTaskWords,
-  type SeatWords,
+  rollUpTaskStandings,
+  type SeatStandings,
   type SessionId,
   type SessionMeta,
-  seatWords,
-  type TaskWord,
+  seatStandings,
+  type TaskStanding,
   tallyTaskWords,
   taskHidden,
   toIssueTreeSession,
@@ -319,7 +319,7 @@ export async function readDecks(
   )
   const kept = new Map(senders().map((s) => [s.sessionId, s]))
   const seats = new Map<IssueId, IssueDeckSession[]>()
-  const seatWordsOf = new Map<SessionId, SeatWords>()
+  const standingsOf = new Map<SessionId, SeatStandings>()
   const connected = await store.deps.connectedMachines?.()
   for (const s of kept.values()) {
     if (!s.issueId || !admitted.has(s.issueId) || s.archived || s.agentKind === 'shell') continue
@@ -327,12 +327,12 @@ export async function readDecks(
     if (!row) continue
     const coordinator = row.coordinatorSessionId === s.sessionId
     const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
-    const words = seatWords(
-      { ...s, reconnecting: isSessionReconnecting(s.status, machineOnline) },
+    const standings = seatStandings(
+      { ...s, machineOnline, messageWaiting: (s.queuedMessageCount ?? 0) > 0 },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },
       coordinator,
     )
-    seatWordsOf.set(s.sessionId, words)
+    standingsOf.set(s.sessionId, standings)
     const session: IssueDeckSession = {
       ...toIssueTreeSession({
         ...s,
@@ -351,7 +351,8 @@ export async function readDecks(
           : row.type === 'phase'
             ? 'phase-lead'
             : 'worker',
-      word: words.word,
+      word: standings.own.word,
+      ...(standings.own.stale ? { stale: true, heardAt: s.lastActiveAt } : {}),
     }
     const list = seats.get(row.id) ?? []
     list.push(session)
@@ -373,7 +374,7 @@ export async function readDecks(
     },
     children: workChildren,
     sessions: (id: IssueId) =>
-      (seats.get(id) ?? []).map((s) => deckEntry(seatWordsOf, s.sessionId, 'seat words')),
+      (seats.get(id) ?? []).map((s) => deckEntry(standingsOf, s.sessionId, 'seat standings')),
     // POD-2171: the coordinator may sit on an ancestor, so its liveness is read
     // from every session's facts, not this row's seats. Only a boolean leaves.
     coordinated: (id: IssueId) => {
@@ -381,11 +382,13 @@ export async function readDecks(
       return coordinator != null && coordinatorLive(facts.get(coordinator))
     },
   }
-  const words = new Map<IssueId, TaskWord>()
+  const standings = new Map<IssueId, TaskStanding>()
   for (const id of [...rootIds, ...proposalIds]) {
-    for (const [child, word] of rollUpTaskWords(id, tree)) words.set(child, word)
+    for (const [child, standing] of rollUpTaskStandings(id, tree)) standings.set(child, standing)
   }
-  const wordOf = (id: IssueId) => words.get(id) ?? 'not-started'
+  const standingOf = (id: IssueId): TaskStanding =>
+    standings.get(id) ?? { word: 'not-started', stale: false }
+  const wordOf = (id: IssueId) => countedWord(standingOf(id))
   const names =
     (await assignees?.names?.(
       [...admitted]
@@ -406,7 +409,8 @@ export async function readDecks(
       type: row.type,
       stage: row.stage,
       ...(name ? { assignee: row.ownerUserId, assigneeName: name } : {}),
-      word: wordOf(id),
+      word: standingOf(id).word,
+      ...(standingOf(id).stale ? { stale: true } : {}),
       hidden: taskHidden(row),
       counter: { done: tally.done, total: tally.total },
       sessions: seats.get(id) ?? [],

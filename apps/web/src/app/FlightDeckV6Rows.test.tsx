@@ -463,7 +463,9 @@ it.each([
   ['error', { agentState: { phase: 'errored' } }],
   ['needs-you', { offer: { message: 'Review ready', createdAt: stamp } }],
   ['idle', { agentState: { phase: 'idle' } }],
-  ['working', { status: 'starting', agentState: undefined }],
+  ['working', { agentState: { phase: 'working' } }],
+  ['idle', { status: 'starting', agentState: undefined }],
+  ['unknown', { agentState: undefined }],
   ['done', { status: 'exited', stopReason: 'self' }],
 ] as const)('uses the shared session word %s without inline error or offer UI', async (word, patch) => {
   const f = await open(undefined, [session('worker', 'task', patch)])

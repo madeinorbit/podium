@@ -2,6 +2,7 @@ import {
   asSessionId,
   type IssueDeckNode,
   type IssueId,
+  type MachineId,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -19,7 +20,7 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close()
 })
 
-async function fixture() {
+async function fixture(connected?: ReadonlySet<MachineId>) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
   stores.push(store)
   await store.repos.addRepo('/repo', TEST_MACHINE_ID)
@@ -37,6 +38,7 @@ async function fixture() {
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'fixture' }),
     readRepo: async () => ({ ok: true, output: '' }),
     ...issueTestPlumbing(undefined, { store }),
+    ...(connected ? { connectedMachines: async () => connected } : {}),
   })
   const create = async (
     title: string,
@@ -182,22 +184,27 @@ it('asks only through a live coordinator, and escalates delegate exceptions (POD
     agentState: { ...agentState('idle'), idle: { kind: 'done' } },
   })
   seat('worker', task.id, { agentState: agentState('working') })
-  const asking = seat('asking', reviewed.id, {
-    agentState: { ...agentState('idle'), idle: { kind: 'question' } },
-  })
+  // The ask a coordinator answers by mail: an offer. A plain question asks nobody (POD-9385).
+  const offer = { message: 'Ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' }
+  const plainQuestion = { ...agentState('idle'), idle: { kind: 'question' as const } }
+  const asking = seat('asking', reviewed.id, { agentState: plainQuestion })
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, root.id, coordinator.sessionId)
   const words = async () => {
     const deck = await svc.reports.deck(root.id)
     const nodes = new Map(flatten(deck.root).map((row) => [row.id, row.word]))
     return { root: deck.root.word, reviewed: nodes.get(reviewed.id) }
   }
+  expect(await words()).toEqual({ root: 'working', reviewed: 'idle' })
+  asking.offer = offer
   expect(await words()).toEqual({ root: 'working', reviewed: 'needs-you' })
+  asking.offer = undefined
   asking.agentState = agentState('needs_user')
   expect(await words()).toEqual({ root: 'needs-you', reviewed: 'needs-you' })
   asking.agentState = agentState('errored')
   expect(await words()).toEqual({ root: 'error', reviewed: 'error' })
-  asking.agentState = { ...agentState('idle'), idle: { kind: 'question' } }
-  coordinator.offer = { message: 'Ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' }
+  asking.agentState = plainQuestion
+  asking.offer = offer
+  coordinator.offer = offer
   expect((await words()).root).toBe('needs-you')
   coordinator.offer = undefined
   coordinator.status = 'exited'
@@ -360,5 +367,61 @@ it('collapses parked twins across deck boundaries without letting a private twin
   expect(privateTwin.proposals[0]?.proposedBy).toEqual({
     sessionId: old.sessionId,
     displayRef: 'POD-1-A',
+  })
+})
+
+it('marks work on a machine without a link as stale, and only work', async () => {
+  const online = new Set<MachineId>([TEST_MACHINE_ID])
+  const { svc, create, seat } = await fixture(online)
+  const root = await create('Mission')
+  const task = await create('Task', root.id)
+  const queued = await create('Queued start', root.id)
+  seat('busy', task.id, { agentState: agentState('working') })
+  seat('quiet', task.id, { agentState: agentState('idle') })
+  seat('mute', task.id)
+  seat('starts', queued.id, { status: 'starting', queuedMessageCount: 1 })
+  const read = async () => {
+    const deck = await svc.reports.deck(root.id)
+    const nodes = flatten(deck.root)
+    return {
+      sessions: Object.fromEntries(
+        nodes.flatMap((n) => n.sessions.map((s) => [s.sessionId, [s.word, s.stale, s.heardAt]])),
+      ),
+      tasks: nodes.map((n) => [n.title, n.word, n.stale]),
+      working: deck.counts.working,
+      idle: deck.counts.idle,
+    }
+  }
+  expect(await read()).toEqual({
+    sessions: {
+      busy: ['working', undefined, undefined],
+      quiet: ['idle', undefined, undefined],
+      mute: ['unknown', undefined, undefined],
+      starts: ['working', undefined, undefined],
+    },
+    tasks: [
+      ['Mission', 'working', undefined],
+      ['Task', 'working', undefined],
+      ['Queued start', 'working', undefined],
+    ],
+    working: 2,
+    idle: 0,
+  })
+  online.clear()
+  const heard = '2026-10-15T00:00:00.000Z'
+  expect(await read()).toEqual({
+    sessions: {
+      busy: ['working', true, heard],
+      quiet: ['idle', undefined, undefined],
+      mute: ['unknown', undefined, undefined],
+      starts: ['working', true, heard],
+    },
+    tasks: [
+      ['Mission', 'working', true],
+      ['Task', 'working', true],
+      ['Queued start', 'working', true],
+    ],
+    working: 0,
+    idle: 2,
   })
 })

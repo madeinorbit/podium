@@ -436,7 +436,7 @@ export class FullDeck {
     return {
       all: buckets.total,
       'needs-you': t.error + t['needs-you'],
-      active: t.error + t['needs-you'] + t.working + t.idle,
+      active: t.error + t['needs-you'] + t.working + t.waiting + t.unknown + t.idle,
       'up-next': t.blocked + t['not-started'],
       done: buckets.done,
     }

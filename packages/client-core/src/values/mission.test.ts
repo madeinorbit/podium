@@ -3106,8 +3106,9 @@ describe('deckIssueState', () => {
         phase: 'idle',
         since: '2026-10-26T00:00:00Z',
         nativeSubagentCount: 0,
-        idle: { kind: 'question' },
+        idle: { kind: 'done' },
       },
+      offer,
     })
     const lead = sess('lead', { issueId: 'a', agentState: workingState })
     const child = { word: 'needs-you', delegated: 'working' } as const
@@ -3338,7 +3339,7 @@ describe('state words against the deck they replace', () => {
     [
       'a textual question at idle',
       false,
-      true,
+      false,
       sess('s', { agentState: { ...idleDone, idle: { kind: 'question' } } }),
       issue('a'),
     ],

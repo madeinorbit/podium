@@ -31,7 +31,7 @@ describe('mission task counts', () => {
   it.each([
     ['live', 'working', true],
     ['live', 'compacting', true],
-    ['starting', 'idle', true],
+    ['starting', 'idle', false],
     ['live', 'idle', false],
     ['live', 'needs_user', false],
     ['live', 'errored', false],
