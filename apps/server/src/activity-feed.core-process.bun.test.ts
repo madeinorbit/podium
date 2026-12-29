@@ -17,6 +17,7 @@ import { expect, test } from 'bun:test'
 import { SessionAgentStateLive, savedOfAgentState } from '@podium/model'
 import type { ActivityFeedEntry, ActivityFeedServerMessage } from '@podium/protocol'
 import postgres from 'postgres'
+import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { startCoreTestCluster } from './test-support/core-test-cluster'
 import type { CoreFeedFrame } from './test-support/core-test-saved-readings'
 
@@ -53,6 +54,22 @@ async function checkRunningPlan(engine: 'sqlite' | 'pg', location: string, query
   }
   const pg = postgres(location, { max: 1 })
   try {
+    // Postgres scans an empty table for free. Give the three joins history to skip, as
+    // the query-plan audit does, without publishing any rows to the running processes.
+    await pg`BEGIN`
+    await pg`INSERT INTO session_activity
+      (workspace_id, session_id, machine_id, busy, active, observed_at, saved_at)
+      SELECT ${SELF_HOSTED_WORKSPACE_ID}, 'past-' || n, 'machine-' || (n % 1000),
+        false, false, now(), n FROM generate_series(1, 10000) n`
+    await pg`INSERT INTO session_agent_state
+      (workspace_id, session_id, machine_id, state, since, waiting_agents, waiting_commands,
+       waiting_timers, observed_at, saved_at)
+      SELECT workspace_id, session_id, machine_id, 'idle', observed_at, 0, 0, 0, observed_at,
+        saved_at FROM session_activity WHERE workspace_id = ${SELF_HOSTED_WORKSPACE_ID}`
+    await pg`INSERT INTO machine_links (workspace_id, machine_id, holder, address, attached_at)
+      SELECT ${SELF_HOSTED_WORKSPACE_ID}, 'machine-' || n, 'holder', 'unix:/test.sock', n
+      FROM generate_series(0, 999) n`
+    await pg`ANALYZE session_activity, session_agent_state, machine_links`
     const rows = await pg.unsafe(`EXPLAIN (GENERIC_PLAN) ${query}`).simple()
     const plan = rows.map((row) => row['QUERY PLAN']).join('\n')
     console.log(`Postgres running set\n${plan}`)
@@ -64,6 +81,7 @@ async function checkRunningPlan(engine: 'sqlite' | 'pg', location: string, query
       )
     }
   } finally {
+    await pg`ROLLBACK`
     await pg.end()
   }
 }
