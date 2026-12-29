@@ -83,6 +83,7 @@ import {
 import { envelope } from '../../apps/server/src/modules/sync-write/outbox-test-support'
 import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
 import { appRouter } from '../../apps/server/src/router'
+import { cloudMachineWireOf } from '../../apps/server/src/store/cloud-machine-row'
 import { memberFacts } from '../../apps/server/src/store/fixtures/test-support'
 import { reportInventoryToServer } from '../../apps/server/src/test-support/daemon-inventory'
 import { runJobNow } from '../../apps/server/src/test-support/jobs'
@@ -703,6 +704,8 @@ it('ends with its task, saved first, and a message brings the work back', async 
   await w.judge(machineId)
   await w.settle()
   expect(await w.box(machineId)).toMatchObject({ powerObserved: 'deleted' })
+  const held = cloudMachineWireOf(await w.box(machineId))
+  expect(held.savedWork).toBe('held')
   expect(existsSync(worktree)).toBe(false)
   expect(await w.client.cloud.deletePreview({ machineId })).toBeNull()
   // It slept with a whole save, so nothing woke it for another one.
@@ -728,6 +731,10 @@ it('ends with its task, saved first, and a message brings the work back', async 
     'M page.txt',
   ])
   expect(await w.box(machineId)).toMatchObject({ returnJson: null, powerObserved: 'awake' })
+  expect(cloudMachineWireOf(await w.box(machineId))).toMatchObject({
+    savedWork: 'restored',
+    savedAt: held.savedAt,
+  })
   // Its harness kept no file of the conversation: it is told of the one before.
   expect(await continuedChat(w.store, sessionId)).toContain(`podium session read ${sessionId}`)
 }, 60_000)
