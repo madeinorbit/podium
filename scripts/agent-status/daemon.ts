@@ -10,11 +10,20 @@
  * login it renews is renewed for the person, too, and never copied.
  */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import { asMutationId, asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { scenarios } from './scenarios'
 
@@ -35,6 +44,20 @@ const word = (state: {
   ]
     .filter(Boolean)
     .join(' ')
+
+/** Kill every process with this text in its environment. Claude hides its own arguments. (Linux) */
+function killAll(text: string, except = 'none') {
+  for (const pid of readdirSync('/proc').filter((name) => /^\d+$/.test(name))) {
+    try {
+      const environ = readFileSync(`/proc/${pid}/environ`, 'utf8')
+      if (readlinkSync(`/proc/${pid}/exe`).includes(except)) continue
+      if (Number(pid) !== process.pid && environ.includes(text))
+        process.kill(Number(pid), 'SIGKILL')
+    } catch {
+      // Another user's, or gone.
+    }
+  }
+}
 
 /** Start over in an environment that holds nothing of the calling session or its Podium. */
 async function isolate(args: string[]): Promise<number> {
@@ -77,7 +100,7 @@ exec '${claude}' --model claude-haiku-4-5 '--allowedTools=Bash(sleep:*)' "\${arg
           PODIUM_STATUS_LAB: root,
           PODIUM_DEVELOPMENT: '1',
           PODIUM_NO_SCOPE: '1',
-          PODIUM_HOST_BIN: resolveHostBin()?.bin ?? '',
+          PODIUM_HOST_BIN: resolveHostBin() ?? '',
           PODIUM_HOST_SOCKET_DIR: join(root, 'hosts'),
           PODIUM_LOG: 'daemon:*=info',
           HOME: home,
@@ -94,13 +117,14 @@ exec '${claude}' --model claude-haiku-4-5 '--allowedTools=Bash(sleep:*)' "\${arg
     )
     return await child.exited
   } finally {
-    // Every process of this run has the folder in its environment or arguments.
-    spawnSync('pkill', ['-KILL', '-f', root])
+    // Every process of this run has the folder in its environment.
+    killAll(root)
+    await Bun.sleep(300)
     rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
   }
 }
 
-async function until(what: string, ready: () => boolean | Promise<boolean>, ms = 90_000) {
+async function until(what: string, ready: () => boolean | Promise<boolean>, ms = 30_000) {
   const start = Date.now()
   while (!(await ready())) {
     if (Date.now() - start > ms) throw new Error(`Timed out waiting for ${what}`)
@@ -128,6 +152,7 @@ async function lab(root: string, args: string[]) {
     '../../apps/server/src/modules/live-readings/saved-readings'
   )
   const { startDaemonProcess } = await import('../../tests/e2e/daemon-restart-harness')
+  const { durableSessionLabel } = await import('@podium/runtime/instance')
   const { readOrCreateLocalMachineId } = await import('@podium/runtime/local-machine')
   const machineId = readOrCreateLocalMachineId()
   const server = await startServer()
@@ -167,7 +192,26 @@ async function lab(root: string, args: string[]) {
     publish: () => {},
   })
   const { sessions } = live
+  /** What the session's terminal shows, for a run that failed. */
+  async function screenOf(id: SessionId) {
+    const { readHostOutput } = await import('../../packages/pty/src/host')
+    const { TerminalScreen } = await import('../../packages/pty/src/screen')
+    const output = await readHostOutput(durableSessionLabel(id))
+    const screen = new TerminalScreen({ cols: 120, rows: 40 })
+    screen.push(output ?? Buffer.from('no terminal'))
+    await screen.flush()
+    return screen
+      .lines(false)
+      .filter((line) => line.trim())
+      .join('\n')
+  }
   const watched = args.includes('--watched')
+  const outcomes = new Map<string, string>()
+  const settle = sessions.inbox.deliveryOutcome.bind(sessions.inbox)
+  sessions.inbox.deliveryOutcome = async (sessionId, event) => {
+    await settle(sessionId, event)
+    outcomes.set(event.rowId, event.outcome)
+  }
 
   /** One session, its states as the server reads them, and the person at its keyboard. */
   async function session(mode: string) {
@@ -176,13 +220,14 @@ async function lab(root: string, args: string[]) {
     spawnSync('git', ['init', '-q'], { cwd })
     const { sessionId } = await sessions.createSession({
       agentKind: 'claude-code',
-      driverId: 'generic-pty',
+      runtimeContract: 'generic-pty',
       cwd,
     })
     const id: SessionId = asSessionId(sessionId)
     const start = Date.now()
     const seen: { at: number; word: string }[] = []
     let over = false
+    let keys = 0
     const reader = (async () => {
       while (!over) {
         const now = (await readings.sessionNow([id])).get(id)
@@ -215,14 +260,22 @@ async function lab(root: string, args: string[]) {
           sessionId: id,
           data: Buffer.from(text).toString('base64'),
           inputOrigin: 'human',
+          input: { stream: id, seq: ++keys, clientId: 'lab' },
         }),
-      say: (text: string) =>
-        sessions.runtimeGateway.send({
+      /** A chat message, through the queue. Resolves with what became of it. */
+      async say(text: string) {
+        const row = `lab-${id}-${seen.length}`
+        const queued = await sessions.queueText({
+          writer: sessions.serverWriter,
           sessionId: id,
           text,
-          origin: 'human',
+          mutationId: asMutationId(row),
           delivery: 'when-ready',
-        }),
+        })
+        if (!queued.ok) throw new Error(`The message was refused: ${JSON.stringify(queued)}`)
+        await until('the delivery', () => outcomes.has(row))
+        return outcomes.get(row)
+      },
       state: (part: string, ms?: number) => until(part, () => last().startsWith(part), ms),
       /** After `count` states, so that one before does not count. */
       stateAfter: (count: number, part: string) =>
@@ -242,8 +295,8 @@ async function lab(root: string, args: string[]) {
     const before = JSON.stringify((await s.now())?.state)
     const count = s.seen.length
     await daemon.crash()
+    const start = Date.now()
     await daemon.restart()
-    const up = Date.now()
     await until('the daemon', online)
     const linked = Date.now()
     s.watch()
@@ -255,7 +308,7 @@ async function lab(root: string, args: string[]) {
     await Bun.sleep(2_500)
     const steady = JSON.stringify((await s.now())?.state) === before
     console.log(
-      `    restart: linked ${linked - up} ms after the start, the same state ${same - linked} ms later;` +
+      `    restart: linked ${linked - start} ms after the daemon's start, the same state ${same - linked} ms later;` +
         ` ${steady ? 'still the same' : 'NOT the same'} after 2.5 s more;` +
         ` words meanwhile: ${
           s.seen
@@ -326,8 +379,8 @@ async function lab(root: string, args: string[]) {
     async kill(s) {
       await s.say(prompt('escape'))
       await s.state('working')
-      // Its command line names the session's own settings file.
-      spawnSync('pkill', ['-KILL', '-f', join(root, 'hooks', s.id)])
+      // Its terminal host lives on, and tells the end.
+      killAll(`PODIUM_SESSION_ID=${s.id}`, 'podium-host')
       await until('the end', async () => (await s.row())?.status === 'exited')
       await Bun.sleep(300)
     },
@@ -346,6 +399,23 @@ async function lab(root: string, args: string[]) {
       await restart(s)
       await s.stateAfter(s.seen.length, 'idle (done)')
     },
+    /** The command ends, and Claude finishes a turn, while no daemon runs. */
+    async 'restart-gap'(s) {
+      await s.say(prompt('background-command'))
+      await s.state('idle (done) +')
+      const count = s.seen.length
+      await daemon.crash()
+      await Bun.sleep(13_000)
+      const start = Date.now()
+      await daemon.restart()
+      const linked = Date.now()
+      await until('the present state', () => s.seen.slice(count).length > 0, 10_000)
+      console.log(
+        `    restart: linked ${linked - start} ms after the daemon's start, ` +
+          `"${s.seen[count]?.word}" ${Date.now() - linked} ms later`,
+      )
+      await s.state('idle (done)')
+    },
     async 'restart-permission'(s) {
       await s.say(prompt('permission'))
       await s.state('blocked')
@@ -361,12 +431,10 @@ async function lab(root: string, args: string[]) {
       await s.state('idle (done) +')
       const count = s.seen.length
       const sent = Date.now()
-      const receipt = await s.say('Reply only: pong.')
-      await s.stateAfter(count, 'working')
-      console.log(
-        `    message: ${JSON.stringify(receipt).slice(0, 160)}; the agent works on it after ${Date.now() - sent} ms`,
-      )
-      await s.stateAfter(count + 1, 'idle (done) +')
+      const outcome = await s.say('Reply only: pong.')
+      console.log(`    message: ${outcome} after ${Date.now() - sent} ms, while the command ran`)
+      // Claude 2.1.358 says `done` for this turn, although the command still runs.
+      await s.stateAfter(count + 1, 'idle (done)')
       await s.stateAfter(s.seen.length, 'idle (done)')
     },
     async titles(s) {
@@ -395,7 +463,10 @@ async function lab(root: string, args: string[]) {
       let failure = ''
       try {
         await until('the session', async () => (await s.row())?.status === 'live')
-        await until('a first state', () => !['', 'unknown'].includes(s.last()), 30_000)
+        // An older Claude says nothing before its first turn.
+        await until('a first state', () => !['', 'unknown'].includes(s.last()), 6_000).catch(
+          () => {},
+        )
         await runs[name]?.(s)
       } catch (error) {
         failure = `\n    FAILED: ${error instanceof Error ? error.message : error}`
@@ -403,7 +474,7 @@ async function lab(root: string, args: string[]) {
       }
       const words = s.seen.map((entry) => `${entry.word} [${(entry.at / 1000).toFixed(1)}s]`)
       console.log(`${name}: ${words.join(' → ')}${failure}`)
-      if (failure) console.log(daemon.output(3_000))
+      if (failure) console.log(await screenOf(s.id))
       await s.end()
     }
   } finally {

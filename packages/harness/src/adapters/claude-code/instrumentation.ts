@@ -30,7 +30,23 @@ function httpHook(url: string): { hooks: { type: 'http'; url: string }[] } {
   return { hooks: [{ type: 'http', url }] }
 }
 
-export function claudeHookSettings(endpointUrl: string, opts?: { seedTheme?: boolean }): string {
+/**
+ * Whether this Claude Code has the `Interrupt` hook (2.1.335, measured 2.1.358). An older one opens
+ * a dialog at every start for a hook it does not know (measured 2.1.290), and no message gets past
+ * it. An unknown version is taken for an older one: without the hook only Claude's own report says
+ * that a turn was interrupted.
+ */
+export function claudeHasInterruptHook(version: string | undefined): boolean {
+  const [major = 0, minor = 0, patch = 0] = (/^\d+\.\d+\.\d+/.exec(version ?? '')?.[0] ?? '')
+    .split('.')
+    .map(Number)
+  return major > 2 || (major === 2 && (minor > 1 || (minor === 1 && patch >= 335)))
+}
+
+export function claudeHookSettings(
+  endpointUrl: string,
+  opts?: { seedTheme?: boolean; interruptHook?: boolean },
+): string {
   const h = httpHook(endpointUrl)
   return JSON.stringify(
     {
@@ -66,7 +82,7 @@ export function claudeHookSettings(endpointUrl: string, opts?: { seedTheme?: boo
         Stop: [h],
         StopFailure: [h],
         // The user stopped the turn. Only the status reducer reads it (POD-9458).
-        Interrupt: [h],
+        ...(opts?.interruptHook ? { Interrupt: [h] } : {}),
         // TaskCreated/Completed are DEAD on Claude Code 2.1.x (empirically never
         // fire for Task/Agent spawns). Kept registered for forward-compat only;
         // nativeSubagentCount is driven by SubagentStart/Stop below — without
@@ -545,6 +561,7 @@ async function installClaudeCodeInstrumentation(
   const settings = JSON.parse(
     claudeHookSettings(destination.endpointUrl, {
       seedTheme: destination.seedTheme ?? true,
+      interruptHook: claudeHasInterruptHook(destination.harnessContext.installation.version),
     }),
   ) as Record<string, unknown>
   if (status.statusLine) settings.statusLine = status.statusLine
