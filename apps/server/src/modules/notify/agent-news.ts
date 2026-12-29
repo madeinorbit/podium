@@ -39,10 +39,13 @@ export function agentFact(state: AgentState): AgentNews | undefined {
   return { fact: finished ? 'finished' : 'idle', ...at }
 }
 
-function isNews(was: AgentNews, next: AgentNews): boolean {
+/** `left`: its turn had ended, and what it left behind still ran. */
+function isNews(was: AgentNews, next: AgentNews, left = false): boolean {
   switch (next.fact) {
+    // Not every idle after work is a finish: an agent killed in its turn and started again is idle
+    // too, and names the turn before.
     case 'finished':
-      return was.fact === 'working' || was.fact === 'blocked' || otherTurn(was, next)
+      return left || otherTurn(was, next)
     case 'error':
       return was.fact !== 'error' || otherTurn(was, next)
     case 'blocked':
@@ -68,7 +71,10 @@ export async function agentNews(
   const news = agentFact(next)
   if (!news) return undefined
   const known = prev && agentFact(prev)
-  if (known) return isNews({ ...known, turn: known.turn ?? '' }, news) ? news : undefined
+  if (known) {
+    const left = prev.state === 'idle' && stillAtWork(prev)
+    return isNews({ ...known, turn: known.turn ?? '' }, news, left) ? news : undefined
+  }
   const [row] = await events.listEventsSince(0, {
     kinds: [SESSION_PHASE_KIND],
     subject: sessionId,

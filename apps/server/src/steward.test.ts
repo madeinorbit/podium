@@ -289,6 +289,23 @@ describe('a parent hears of its child once per piece of work (POD-9454)', () => 
     expect(await f.reports(working(7), ended(9))).toHaveLength(2)
   })
 
+  it('says it when nobody knew while the last command ended', async () => {
+    const f = await family()
+    const unknown: AgentState = { state: 'unknown', since: at(6), turnFinishedAt: at(5) }
+    expect(await f.reports(working(0), ended(5, ONE_COMMAND), unknown)).toEqual([])
+    expect(await f.reports(ended(5))).toHaveLength(1)
+  })
+
+  it('does not take the start of a child killed in its turn for a result', async () => {
+    const f = await family()
+    await f.reports(working(0), ended(5))
+    await f.acknowledge()
+    const again: AgentState = { state: 'working', since: at(7), turnFinishedAt: at(5) }
+    const unknown: AgentState = { state: 'unknown', since: at(8), turnFinishedAt: at(5) }
+    const started: AgentState = { ...ended(5), since: at(9) }
+    expect(await f.reports(again, unknown, started)).toHaveLength(1)
+  })
+
   it('says nothing of a child that has just started, or that a person stopped', async () => {
     const f = await family()
     const started: AgentState = { state: 'idle', since: at(0), outcome: 'done' }
