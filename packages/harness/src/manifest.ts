@@ -1990,6 +1990,8 @@ export interface HarnessHandoffTranscript {
     cwd: string
     homeDir: string
     resumeValue: string
+    /** The daemon found a copy in a registered home. Keep its native layout on export. */
+    located?: { stateDir: string; path: string }
   }): Promise<{ path: string; relativeDir?: string }>
 }
 

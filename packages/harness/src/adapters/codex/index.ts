@@ -42,7 +42,7 @@ import {
   OPENAI_API_KEY_VARIABLE,
 } from './plan-provider.js'
 import { codexMcpServerKey, codexPosture } from './posture.js'
-import { codexRoots } from './roots.js'
+import { codexRoots, codexRootsFor } from './roots.js'
 import {
   codexStateProvider,
   observeCodexState,
@@ -919,10 +919,13 @@ export const codexManifest: AgentManifest = {
   handoffTranscript: supported({
     transcriptPlacement: ({ homeDir, filename, relativeDir }) =>
       codexTranscriptPlacement(homeDir, relativeDir, filename),
-    async transcriptForExport({ homeDir, resumeValue }) {
-      const found = await resolvePinnedCodexRollout(resumeValue, homeDir)
+    async transcriptForExport({ homeDir, resumeValue, located }) {
+      const found = located ?? (await resolvePinnedCodexRollout(resumeValue, homeDir))
       if (!found) throw new Error('Codex transcript not found')
-      const rel = relative(codexRoots(homeDir, {}).transcripts, dirname(found.path))
+      const rel = relative(
+        codexRootsFor(homeDir, located?.stateDir).transcripts,
+        dirname(found.path),
+      )
       if (rel.startsWith('..')) throw new Error('Codex transcript is outside the sessions root')
       return { path: found.path, ...(rel ? { relativeDir: rel } : {}) }
     },

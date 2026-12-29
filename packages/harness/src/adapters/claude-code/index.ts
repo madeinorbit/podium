@@ -459,7 +459,8 @@ export const claudeCodeManifest: AgentManifest = {
   handoffTranscript: supported({
     transcriptPlacement: ({ cwd, homeDir, resumeValue }) =>
       join(homeDir, '.claude', 'projects', claudeProjectSlug(cwd), `${resumeValue}.jsonl`),
-    async transcriptForExport({ cwd, homeDir, resumeValue }) {
+    async transcriptForExport({ cwd, homeDir, resumeValue, located }) {
+      if (located) return { path: located.path }
       const path = await locateClaudeSessionFile({
         cwd,
         resumeValue,

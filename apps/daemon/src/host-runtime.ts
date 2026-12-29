@@ -1,4 +1,4 @@
-import { mkdir, readFile, rm, stat } from 'node:fs/promises'
+import { mkdir, rm, stat } from 'node:fs/promises'
 import { homedir, hostname } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
 import {
@@ -192,12 +192,7 @@ import { createFrameGuard, type FrameGuard } from './frame-guards'
 import { createFrameSink } from './frame-sink'
 import { createGrantRunner } from './grant-apply'
 import { exportConversationViaDriver } from './handoff-driver-bridge'
-import {
-  stageDirFor,
-  sweepHandoffStage,
-  transcriptExpectedAt,
-  transcriptForExport,
-} from './handoff-package'
+import { stageDirFor, sweepHandoffStage, transcriptExpectedAt } from './handoff-package'
 import { managementQuotaFetcher, resolveManagementAccount } from './harness-management.js'
 import { DaemonHarnessRuntime } from './harness-runtime'
 import { withHarnessVersionReporting } from './harness-version-reporting'
@@ -2406,14 +2401,8 @@ export async function createDaemonHostRuntime(args: {
           hasMore: slice.hasMore,
         }
       },
-      archiveTranscript: (input) =>
-        transcriptForExport({
-          agentKind: input.agentKind,
-          cwd: input.cwd,
-          resumeValue: input.resumeValue,
-          home: ctx.homeDir ?? process.env.HOME ?? '',
-        }),
-      readFileBytes: async (path) => new Uint8Array(await readFile(path)),
+      archiveTranscript: contractHost.archiveTranscript,
+      readFileBytes: contractHost.readArchiveBytes,
       now: () => Date.now(),
     },
     driverSlotsOver(ctx.sessions, args.deliveryJournal),
@@ -2735,6 +2724,7 @@ export async function createDaemonHostRuntime(args: {
     admitsTargetClaim: (input) => ctx.bindingStore.admitsTargetClaim(input),
     exportConversation: (sessionId, expected) =>
       exportConversationViaDriver(ctx, sessionId, expected),
+    archiveTranscript: contractHost.archiveTranscript,
     exportCwd: (sessionId, root) => exportCwd(ctx, sessionId, root),
     supportsHarness: (agentKind) => harnessSupportsHandoff(agentKind),
     ...(args.refreshCheckouts ? { refreshCheckouts: args.refreshCheckouts } : {}),
