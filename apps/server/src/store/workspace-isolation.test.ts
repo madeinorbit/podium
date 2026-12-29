@@ -693,7 +693,7 @@ const peopleGroup: Group = {
         wanted: await store.assistantAlerts.wantedFor(asSessionId('session-1')),
       }),
       write: async ({ store }) => {
-        await store.assistantAlerts.set(people.SHARED.connection, {
+        await store.assistantAlerts.save(people.SHARED.connection, {
           on: true,
           settings: {
             url: 'https://a.example/',

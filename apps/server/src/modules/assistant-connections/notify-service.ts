@@ -93,7 +93,7 @@ export class AssistantAlertService {
       if (key === undefined && moved && settings.keyed)
         await store.secrets.deleteAssistantAlertKey(id)
       const turnedOn = change.on ?? on
-      await store.assistantAlerts.set(id, {
+      await store.assistantAlerts.save(id, {
         on: turnedOn,
         settings: {
           ...(settings ?? NEW),

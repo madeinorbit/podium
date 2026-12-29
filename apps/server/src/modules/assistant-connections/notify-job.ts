@@ -180,7 +180,7 @@ async function note(
   const failures = ok ? 0 : more.again ? settings.failures : settings.failures + 1
   const stop =
     on && !ok && !more.again && (failures >= FAILURES_MAX || ('gone' in outcome && outcome.gone))
-  await store.assistantAlerts.set(connection, {
+  await store.assistantAlerts.save(connection, {
     on: on && !stop,
     settings: {
       ...settings,
@@ -242,7 +242,7 @@ async function runTest(work: Work, test: string, id: string): Promise<'done' | u
     if (now.settings?.url !== url) return
     const ok = outcome.kind === 'delivered'
     const last = { at: new Date().toISOString(), ok, result: outcome.result }
-    await store.assistantAlerts.set(connection, {
+    await store.assistantAlerts.save(connection, {
       on: now.on,
       settings: { ...now.settings, last, ...(ok ? { failures: 0 } : {}) },
     })

@@ -139,7 +139,7 @@ export class AssistantAlertsRepository {
       : { on: false, settings: null }
   }
 
-  async set(id: AssistantConnectionId, { on, settings }: StoredAlerts): Promise<void> {
+  async save(id: AssistantConnectionId, { on, settings }: StoredAlerts): Promise<void> {
     await setAlerts(this.db).run({ id, on, json: settings && JSON.stringify(settings) })
   }
 }
