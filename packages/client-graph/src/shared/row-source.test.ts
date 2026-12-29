@@ -364,14 +364,14 @@ function collectFeedLogs() {
   return seen
 }
 
-function expectFeedLogged(seen: LogRecord[], msg: string, error: unknown) {
+function expectFeedLogged(seen: LogRecord[], msg: string, error: Error) {
   expect(seen).toHaveLength(1)
   expect(seen[0]).toMatchObject({
     level: 'error',
     ns: 'client-graph:feed-diagnostics',
     msg,
+    err: { name: error.name, message: error.message },
   })
-  expect(seen[0]?.error).toBe(error)
 }
 
 it('counts a throwing pool listener and replaces the half-applied pool on the next flush', () => {
