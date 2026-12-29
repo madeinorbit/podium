@@ -91,6 +91,7 @@ interface Fake {
   starts: Spawn[]
   held: Map<string, { state: string; cwd: string; bind?: HeldSessionBind }>
   emit(outcome: HeldOutcome): void
+  missing(): Promise<void>
   /** What a start does: bind (default), end, or nothing. */
   onStart: 'bind' | 'fail' | 'nothing'
   material: SessionStartMaterialMessage
@@ -110,6 +111,7 @@ interface Fake {
 
 function fake(): Fake {
   const listeners = new Set<(id: SessionId, outcome: HeldOutcome) => void>()
+  let canRetry: ((label: string) => Promise<boolean>) | undefined
   const f: Fake = {
     calls: [],
     starts: [],
@@ -121,6 +123,12 @@ function fake(): Fake {
     alive: false,
     endConfirmed: true,
     transitions: new Set(),
+    missing: async () => {
+      const retry = await canRetry?.('label')
+      f.held.delete(SID)
+      if (retry) f.emit({ kind: 'released', retry: true })
+      else f.emit({ kind: 'ended', end: { kind: 'recovery-failed', reason: 'session not found' } })
+    },
     emit: (outcome) => {
       for (const listener of [...listeners]) listener(SID, outcome)
     },
@@ -128,6 +136,12 @@ function fake(): Fake {
   }
   f.deps = {
     holding: (id) => f.held.get(id),
+    onMissing: (_id, check) => {
+      canRetry = check
+      return () => {
+        canRetry = undefined
+      }
+    },
     onOutcome: (listener) => {
       listeners.add(listener)
       return () => listeners.delete(listener)
@@ -319,8 +333,7 @@ describe('the session.run kind, on the daemon', () => {
     const wake = body()
     delete wake.setup!.spawn.resume
     const running = runSessionRun(f.deps, wake, context())
-    f.held.delete(SID)
-    f.emit({ kind: 'ended', end: { kind: 'recovery-failed', reason: 'session not found' } })
+    await f.missing()
     expect((await running).state).toBe('succeeded')
     expect(f.starts).toHaveLength(1)
     expect(f.starts[0]?.resume).toBeUndefined()
@@ -497,26 +510,39 @@ describe('the session.run kind, on the daemon', () => {
     // Live, 2026-12-29: a sandbox woke, began this start and replaced its daemon five seconds later.
     it.each([
       ['a wake cut off before its process ran starts it, once', {}, 'succeeded', 1],
+      ['a wake before its first conversation also continues', { fresh: true, seen: true }, 'succeeded', 1],
       ['a process that still runs is left alone', { alive: true }, 'failed', 0],
+      ['a process probe that timed out proves nothing', { timeout: true }, 'failed', 0],
       ['a first start its binding never saw starts, once', { first: true }, 'succeeded', 1],
       ['a first prompt its program may have had is not given twice', { first: true, seen: true }, 'failed', 0],
     ] as const)('%s', async (_name, given, state, starts) => {
-      const facts: { alive?: boolean; first?: boolean; seen?: boolean } = given
+      const facts: {
+        alive?: boolean
+        first?: boolean
+        seen?: boolean
+        fresh?: boolean
+        timeout?: boolean
+      } = given
       const f = fake()
       const order = body(facts.first ? { priorStatus: undefined } : {})
-      const binding = order.setup!.spawn.binding!
+      if (!order.setup?.spawn.binding) throw new Error('expected a binding')
+      const binding = order.setup.spawn.binding
+      if (facts.first || facts.fresh) delete order.setup.spawn.resume
       if (facts.first) {
-        delete order.setup!.spawn.resume
         order.wish = { origin: 'first-start', firstStart: { binding, initialPrompt: 'do the task' } }
       }
       if (facts.seen) f.transitions.add(binding.transitionId)
       f.alive = facts.alive ?? false
+      if (facts.timeout) {
+        f.deps.alive = async () => {
+          throw new Error('timeout')
+        }
+      }
       f.held.set(SID, { state: 'recovering', cwd: '/p' })
       const rule = sessionRunCommand(f.deps).onRestart
       if (typeof rule !== 'object') throw new Error('a check rule')
       const checking = rule.check(order, context({ repeated: true }))
-      f.held.delete(SID)
-      f.emit({ kind: 'ended', end: { kind: 'recovery-failed', reason: 'session not found' } })
+      await f.missing()
       expect(await checking).toMatchObject({
         state,
         ...(state === 'failed' ? { reason: 'session not found' } : {}),
