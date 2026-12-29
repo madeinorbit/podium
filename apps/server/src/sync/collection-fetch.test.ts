@@ -24,7 +24,6 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
-  type AgentRuntimeState,
   type AutomationId,
   type AutomationRunId,
   type AutomationRunOutcome,
@@ -46,6 +45,7 @@ import {
   type RuleArgs,
   recordOf,
   type Scalar,
+  type SessionFinalState,
   testKind,
   type UserId,
 } from '@podium/model'
@@ -81,12 +81,6 @@ const BOB = asUserId('user:bob')
 
 type Line = Record<string, unknown> & { type: string }
 type Change = { entity: string; entityId: string; value: Record<string, unknown>; part?: string }
-
-const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
-  phase,
-  since: ago(1),
-  nativeSubagentCount: 0,
-})
 
 // ---------------------------------------------------------------------------
 // The world
@@ -151,7 +145,7 @@ interface PlantedSession {
   readonly row?: Partial<SessionRow>
   readonly offerAt?: string
   /** Saved agent state JSON written as is, past the schema. */
-  readonly rawAgentState?: string
+  readonly rawFinalState?: string
 }
 
 const SESSIONS: readonly PlantedSession[] = [
@@ -159,7 +153,11 @@ const SESSIONS: readonly PlantedSession[] = [
   {
     id: 's-asking',
     owner: 'a',
-    row: { status: 'exited', agentState: state('needs_user'), lastActiveAt: ago(50) },
+    row: {
+      status: 'exited',
+      finalState: { state: 'blocked', since: ago(50) },
+      lastActiveAt: ago(50),
+    },
   },
   {
     id: 's-offer',
@@ -187,12 +185,12 @@ const SESSIONS: readonly PlantedSession[] = [
     owner: 'a',
     row: { status: 'exited', issueId: 'iss_done_00' as IssueId, lastActiveAt: ago(90) },
   },
-  // The builder drops a saved agent state that fails its schema; the SQL reads it as asking.
+  // The builder drops a saved final state that fails its schema; the SQL reads it as asking.
   {
     id: 's-broken',
     owner: 'a',
     row: { status: 'exited', lastActiveAt: ago(70) },
-    rawAgentState: '{"phase":"needs_user"}',
+    rawFinalState: '{"state":"blocked"}',
   },
   // Born under the root: session.bornOf answers it to its owner only.
   {
@@ -203,7 +201,11 @@ const SESSIONS: readonly PlantedSession[] = [
   {
     id: 's-bob-old',
     owner: 'b',
-    row: { status: 'exited', lastActiveAt: ago(45), agentState: state('errored') },
+    row: {
+      status: 'exited',
+      lastActiveAt: ago(45),
+      finalState: { state: 'error', since: ago(45) },
+    },
   },
 ]
 
@@ -282,9 +284,9 @@ async function plant(store: SessionStore): Promise<{ owner: UserId }> {
     const row = sessionRow(planted, who, machine)
     await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
-      ...(planted.rawAgentState === undefined
+      ...(planted.rawFinalState === undefined
         ? {}
-        : { agentState: JSON.parse(planted.rawAgentState) as AgentRuntimeState }),
+        : { finalState: JSON.parse(planted.rawFinalState) as SessionFinalState }),
     })
     if (planted.offerAt) {
       await store.sessions.setOffer(fixtureWriteScope(), asSessionId(planted.id), {
@@ -685,7 +687,7 @@ describe('every declared collection answers its rule (acceptance 1)', () => {
     expect(nextMarker.total).toBeUndefined()
   }, 60_000)
 
-  it('leaves out a session whose saved agent state the builder drops, though the SQL selects it', async () => {
+  it('leaves out a session whose saved final state the builder drops, though the SQL selects it', async () => {
     const rule = resolveRule('session.asking')
     const statement = ruleStatement(rule, 'ids', {}, NOW, [], 0, ruleDialectOfStore(store))
     const selected = (await runCollectionStatement<{ c0: string }>(store, statement)).map(
