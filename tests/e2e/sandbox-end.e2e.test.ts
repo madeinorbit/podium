@@ -535,7 +535,10 @@ async function world() {
           .commit({ write }),
     )
   /** The agent stopped: its session is parked with its conversation's id. */
-  const park = async (sessionId: SessionId, status: 'hibernated' | 'exited' = 'hibernated') =>
+  const park = async (
+    sessionId: SessionId,
+    status: 'hibernated' | 'exited' | 'live' = 'hibernated',
+  ) =>
     await sessions(
       async (scope) =>
         await store.sessions.updateColumns(
@@ -906,6 +909,25 @@ it('saves a sandbox its provider stopped before it deletes it, and keeps one it 
   await w.say(sessionId, 'Go on.')
   await w.settle()
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(tip)
+}, 60_000)
+
+it('parks the idle agent of a sandbox its provider stopped, and a message wakes both', async () => {
+  const w = await world()
+  const { machineId, sessionId } = await w.task()
+  await w.park(sessionId, 'live')
+  await w.store.transact(async () => {
+    await observeCloudMachine(w.store, await w.box(machineId), {
+      powerObserved: 'asleep',
+      observedAt: new Date(w.clock.now).toISOString(),
+      failureCode: null,
+      failureReason: null,
+    })
+  })
+  expect(await w.store.sessions.getSession(sessionId)).toMatchObject({ status: 'hibernated' })
+  expect((await w.box(machineId)).powerDesired).toBe('asleep')
+  await w.say(sessionId, 'Go on.')
+  await w.settle()
+  expect(w.cloud.calls).toEqual(['create', 'wake'])
 }, 60_000)
 
 it('a sandbox its provider lost comes back from its last save, with the conversation', async () => {

@@ -26,7 +26,7 @@ import { advanceQueue, queueStart, waitForProvider } from './capacity'
 import { SAVE_WAKE, wakeOnUse } from './power'
 import { orderLastSave } from './prepare-sleep'
 import { orderProjectResumes } from './project-hooks'
-import { newSandboxFailed, sandboxGone } from './return'
+import { newSandboxFailed, parkRunning, sandboxGone } from './return'
 import { failSandboxStarts } from './sandbox-starts'
 import { UNREACHABLE_TEXT } from './saves'
 
@@ -207,7 +207,7 @@ export async function observeCloudMachine(
     row.operationKind !== 'sleep' &&
     observation.powerObserved === 'asleep'
   )
-    await stoppedByItself(store, row)
+    await stoppedByItself(store, row, Date.parse(observation.observedAt))
   if (observation.powerObserved === 'failed' && row.operationKind === 'prepared-sleep')
     await store.cloudMachines.setOperation(row.machineId, row.generation, null)
   if (changed && observation.powerObserved === 'awake')
@@ -246,14 +246,25 @@ export async function observeCloudMachine(
  * still wishes it awake and no use would wake it. It sleeps like any other from here on. What it
  * was in the middle of wakes it at once: a command that waits, or an agent at work.
  */
-async function stoppedByItself(store: SessionStore, row: CloudMachineRow): Promise<void> {
+async function stoppedByItself(
+  store: SessionStore,
+  row: CloudMachineRow,
+  now: number,
+): Promise<void> {
   const { machineId } = row
   const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
   if (generation === undefined) return
+  const sessions = await store.sessions.sessionsOnMachine(machineId)
   const busy =
     (await store.machineCommands.hasOpen(machineId)) ||
-    (await store.sessions.sessionsOnMachine(machineId)).some(
-      (session) => session.agentState?.phase === 'working',
+    sessions.some((session) => session.agentState?.phase === 'working')
+  // An idle agent would read as reconnecting for as long as the machine sleeps.
+  if (!busy && row.purpose === 'sandbox')
+    await parkRunning(
+      store,
+      machineId,
+      sessions.filter((session) => session.status === 'live' && session.agentKind !== 'shell'),
+      now,
     )
   // Calculate busy before ordering resume. The hook itself is never a reason to wake.
   if (row.purpose === 'sandbox')

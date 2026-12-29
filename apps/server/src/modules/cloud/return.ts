@@ -85,6 +85,25 @@ async function writeSessions(
   await asSystemWrite(async () => await writer.commit({ write }))
 }
 
+/** Their processes went with the machine, and no daemon is left to say so: parked, as a sleep does. */
+export async function parkRunning(
+  store: SessionStore,
+  machineId: MachineId,
+  running: readonly SessionRow[],
+  now: number,
+): Promise<void> {
+  if (running.length === 0) return
+  await writeSessions(store, async (scope) => {
+    for (const row of running)
+      await store.sessions.updateColumns(
+        scope,
+        row.id,
+        { status: 'hibernated', stoppedAt: row.stoppedAt ?? new Date(now).toISOString() },
+        { status: 'live', machineId },
+      )
+  })
+}
+
 const setState = async (
   store: SessionStore,
   machineId: MachineId,
@@ -189,15 +208,7 @@ export async function sandboxGone(
     if (isReturnWait(row.startWaitsOn)) waiting.push(row)
     else if (!row.archived && (await waitingInput(store, row))) waiting.push(row)
   }
-  await writeSessions(store, async (scope) => {
-    for (const row of running)
-      await store.sessions.updateColumns(
-        scope,
-        row.id,
-        { status: 'hibernated', stoppedAt: row.stoppedAt ?? new Date(now).toISOString() },
-        { status: 'live', machineId },
-      )
-  })
+  await parkRunning(store, machineId, running, now)
   if (waiting.length === 0) return
   const { holdRunForLogin } = await import('../sessions/login-start')
   const { runCommandId } = await import('../sessions/run-command')
