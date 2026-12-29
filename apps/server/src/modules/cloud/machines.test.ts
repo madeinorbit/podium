@@ -958,10 +958,11 @@ describe('the reconcile job', () => {
   })
 
   it.each([
-    ['idle: it stays asleep until its next use', false, false],
-    ['with a command waiting: it wakes at once', true, false],
-    ['met on its way down', false, true],
-  ])('takes a machine its provider stopped for asleep, %s', async (_name, busy, onTheWay) => {
+    ['idle: it stays asleep until its next use', false, null],
+    ['with a command waiting: it wakes at once', true, null],
+    ['met on its way down', false, 'sleeping'],
+    ['on record as asleep already, but still wished awake', false, 'asleep'],
+  ] as const)('takes a machine its provider stopped for asleep, %s', async (_name, busy, seen) => {
     const [store] = await stores(['ws_cloud_stopped'])
     const cloud = fakeControlPlane()
     const w = await workspace(store, cloud)
@@ -991,11 +992,20 @@ describe('the reconcile job', () => {
     const runtimeId = (await store.cloudMachines.get(machineId))?.runtimeRef ?? ''
     const runtime = cloud.runtimes.get(runtimeId)
     if (!runtime) throw new Error('Missing runtime')
-    if (onTheWay) {
+    if (seen === 'sleeping') {
       cloud.runtimes.set(runtimeId, { ...runtime, state: 'sleeping' })
       await w.runJob('reconcile')
       expect((await store.cloudMachines.get(machineId))?.powerObserved).toBe('sleeping')
     }
+    if (seen === 'asleep')
+      await store.transact(async () => {
+        await store.cloudMachines.observe(machineId, {
+          powerObserved: 'asleep',
+          observedAt: AT,
+          failureCode: null,
+          failureReason: null,
+        })
+      })
     cloud.runtimes.set(runtimeId, { ...runtime, state: 'asleep' })
     cloud.calls.length = 0
 

@@ -201,8 +201,11 @@ export async function observeCloudMachine(
     await queueStart(store, 'wake', row.machineId, row.generation)
   }
   if (
-    // Also when the reconcile met it on its way down.
-    (row.powerObserved === 'awake' || row.powerObserved === 'sleeping') &&
+    // Also when the reconcile met it on its way down, or when the row says so already: wished
+    // awake, seen asleep and nothing under way is a state no use would ever wake it from.
+    (row.powerObserved === 'awake' ||
+      row.powerObserved === 'sleeping' ||
+      (row.powerObserved === 'asleep' && !row.capacityWait)) &&
     row.powerDesired === 'awake' &&
     row.operationKind !== 'sleep' &&
     observation.powerObserved === 'asleep'
