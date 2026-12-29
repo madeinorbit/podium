@@ -13,7 +13,7 @@ export interface AnswerTargetSession {
  * its turn with a question in plain text is idle, and a working one must never get a stray digit
  * from a menu that has already closed.
  */
-export function asksQuestion(state: AgentState | undefined): state is AgentState {
+export function asksQuestion(state: AgentState | undefined): boolean {
   return state?.state === 'blocked' && state.need?.kind === 'question'
 }
 

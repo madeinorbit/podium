@@ -1,6 +1,7 @@
 import { queryAttributionEnabled } from '@podium/runtime/query-attribution'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { fixtureNow } from '../../test-support/agent-state-body'
 import { statementBudget } from '../../test-support/statement-budget'
 // Unified agent messaging (#237) — store CRUD, server-stamped
 // sender, envelope rendering + spoof containment, the full delivery
@@ -3647,6 +3648,7 @@ describe('MessageGate.send authz (target-issue scope)', () => {
       directWriter: messageTestWriter(),
       issues: fakeIssues(),
       sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
+      sessionNow: async (sessionId) => fixtureNow(sessions.find((s) => s.sessionId === sessionId)),
       messageRecords: async () => [],
     })
   }

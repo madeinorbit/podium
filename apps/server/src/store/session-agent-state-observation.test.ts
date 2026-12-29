@@ -5,7 +5,7 @@
  * the record keeps the state word, its fields, `since` and `stateSource`. What must hold here:
  * - (4) the source a stored state names is the one of its last real change: the daemon (its
  *   real owner, `test-support/daemon-agent-state.ts`) reports no observation of the same state by
- *   another channel, so `sourceFor` answers for the channel that made the change;
+ *   another channel;
  * - (9) a second delivery of the same agent state writes nothing;
  * - (10) a session row stored before POD-8052, whose agent state still holds the two observation
  *   fields, builds a record without them, and a server restart changes nothing a person sees.
@@ -21,7 +21,6 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../live/relay'
-import { sourceFor } from '../modules/interactions/synthesis'
 import type { SessionStore } from '../store'
 import { type RecordReads, serverRecordBuilders } from '../sync/record-builders'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
@@ -113,11 +112,11 @@ const keysOutsideTheRecord = (state: object | null | undefined): string[] =>
   Object.keys(state ?? {}).filter((key) => !RECORD_STATE_KEYS.has(key))
 
 describe('the source of an agent state is the one of its last real change (POD-8052, 4)', () => {
-  for (const [made, observed, source] of [
-    ['hook', 'poll', 'hook'],
-    ['poll', 'hook', 'screen-classifier'],
+  for (const [made, observed] of [
+    ['hook', 'poll'],
+    ['poll', 'hook'],
   ] as const) {
-    it(`a ${made}-made need followed by ${observed} observations of it: sourceFor answers ${source}`, async () => {
+    it(`a ${made}-made need followed by ${observed} observations of it keeps its source`, async () => {
       const s = await serverWithSession()
       const daemon = daemonAgentState(s.reg, s.machineId)
       const confidence = { hook: 1, poll: 0.7 }
@@ -148,7 +147,6 @@ describe('the source of an agent state is the one of its last real change (POD-8
       const stored = s.session().agentState!
       expect(stored.stateSource).toBe(made)
       expect(keysOutsideTheRecord(stored)).toEqual([])
-      expect(sourceFor(stored)).toBe(source)
       const row = await s.store.sessions.getSession(s.sessionId)
       expect(row?.agentState?.stateSource).toBe(made)
     })

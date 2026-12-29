@@ -1,21 +1,16 @@
-import type { AgentRuntimeState } from '@podium/model'
+import type { AgentState } from '@podium/model'
 import { asSessionId } from '@podium/model'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AutoContinueController, type AutoContinueDeps } from './auto-continue'
 
-const errored = (retryable = true): AgentRuntimeState => ({
-  phase: 'errored',
+const errored = (retryable = true): AgentState => ({
+  state: 'error',
   since: '2026-06-24T00:00:00Z',
-  nativeSubagentCount: 0,
   error: { class: 'server_error', retryable },
 })
-const working = (): AgentRuntimeState => ({
-  phase: 'working',
-  since: '2026-06-24T00:00:00Z',
-  nativeSubagentCount: 0,
-})
+const working = (): AgentState => ({ state: 'working', since: '2026-06-24T00:00:00Z' })
 
-function harness(initial: { live?: boolean; state?: AgentRuntimeState; enabled?: boolean } = {}) {
+function harness(initial: { live?: boolean; state?: AgentState; enabled?: boolean } = {}) {
   const sessionId = asSessionId('s1')
   const sent: string[] = []
   let live = initial.live ?? true
@@ -28,14 +23,14 @@ function harness(initial: { live?: boolean; state?: AgentRuntimeState; enabled?:
       return enabled
     },
     sendContinue: (id) => sent.push(id),
-    getSession: (id) => (id === sessionId ? { live, state } : undefined),
+    getSession: async (id) => (id === sessionId ? { live, state } : undefined),
   }
   return {
     c: new AutoContinueController(deps),
     sent,
     reads,
     sessionId,
-    setState: (s: AgentRuntimeState | undefined) => {
+    setState: (s: AgentState | undefined) => {
       state = s
     },
     setLive: (v: boolean) => {
@@ -156,6 +151,23 @@ describe('AutoContinueController', () => {
     const h = harness({ state: errored() })
     await h.c.onStateChange(h.sessionId, errored())
     await h.c.onStateChange(h.sessionId, errored())
+    expect(h.sent.length).toBe(1)
+  })
+
+  it.each<[string, AgentState]>([
+    [
+      'a command it left running',
+      { ...working(), state: 'idle', waitingOn: { agents: 0, commands: 1, timers: 0 } },
+    ],
+    ['a request', { ...working(), state: 'blocked', need: { kind: 'plan' } }],
+    ['nobody knowing', { ...working(), state: 'unknown' }],
+  ])('stops as soon as the error is over, also for %s', async (_what, next) => {
+    const h = harness({ state: errored() })
+    await h.c.onStateChange(h.sessionId, errored())
+    h.setState(next)
+    await h.c.onStateChange(h.sessionId, next)
+    expect(h.c.isActive(h.sessionId)).toBe(false)
+    await vi.advanceTimersByTimeAsync(60_000)
     expect(h.sent.length).toBe(1)
   })
 

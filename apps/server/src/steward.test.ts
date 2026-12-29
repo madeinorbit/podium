@@ -1,4 +1,5 @@
 import {
+  type AgentState,
   asIssueId,
   asSessionId,
   asThreadId,
@@ -12,9 +13,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { firstAdminMemberId, systemPrincipal, userCommandPrincipal } from './command-principal'
 import { type IssueDeps, IssueService } from './modules/issues/service'
 import { issueTestPlumbing } from './modules/issues/service/test-plumbing'
+import { agentNews, newsPayload } from './modules/notify/agent-news'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import {
-  isAcceptedLiveTerminalEvent,
   noticeMessageId,
   STEWARD_EVENT_LIMIT,
   type StewardDeps,
@@ -222,125 +223,85 @@ describe('TRIGGER_RULES', () => {
   })
 })
 
-describe('Steward causal terminal gate', () => {
-  const baseEvent = {
-    id: 1,
-    ts: T,
-    kind: 'session.phase',
-    subject: 'child',
-    repoPath: null,
-  }
-  const accepted = {
-    phase: 'idle',
-    verdict: 'done',
-    transitionId: 'terminal-1',
-    transitionKind: 'turn_terminal',
-    provenance: 'live',
-    observerGeneration: 7,
-    providerCursor: { segmentId: 'claude:one', components: { transcript: 40 } },
-    turnEpoch: 1,
-    priorPhase: 'working',
-    nextPhase: 'idle',
-  }
-
-  it('rejects bootstrap, replay, same-phase refresh, and no-input causal terminals', () => {
-    for (const payload of [
-      { ...accepted, provenance: 'bootstrap' },
-      { ...accepted, provenance: 'replay' },
-      { ...accepted, transitionKind: 'activity' },
-      { ...accepted, priorPhase: 'idle' },
-      { ...accepted, turnEpoch: 0 },
-      { phase: 'idle', verdict: 'done', transitionId: 'partial-v1' },
-    ]) {
-      const event = { ...baseEvent, payload }
-      expect(isAcceptedLiveTerminalEvent(event)).toBe(false)
-      expect(TRIGGER_RULES['session.phase']!(event)).toBe('ackfallback:child')
-    }
+describe('a parent hears of its child once per piece of work (POD-9454)', () => {
+  const T0 = '2026-07-01T10:00:00.000Z'
+  const at = (minutes: number) => new Date(Date.parse(T0) + minutes * 60_000).toISOString()
+  const working = (minutes: number): AgentState => ({ state: 'working', since: at(minutes) })
+  /** The turn ended at `minutes`; what it left behind still runs. */
+  const ended = (minutes: number, waitingOn?: AgentState['waitingOn']): AgentState => ({
+    state: 'idle',
+    since: at(minutes),
+    outcome: 'done',
+    turnFinishedAt: at(minutes),
+    ...(waitingOn ? { waitingOn } : {}),
   })
+  const ONE_COMMAND = { agents: 0, commands: 1, timers: 0 }
 
-  it('nudges a parent once for one accepted live terminal cursor; duplicate/restart replay is inert', async () => {
-    const sessions = [
-      fakeSession({ sessionId: asSessionId('parent'), status: 'hibernated', cwd: '/r/p' }),
-      fakeSession({
-        sessionId: asSessionId('child'),
-        status: 'live',
-        cwd: '/r/c',
-        spawnedBy: 'session:parent',
-      }),
-    ]
-    const { steward, sendNotice, store } = await harness({ sessions })
-    await store.events.appendEvent({
-      ts: T1,
-      kind: 'session.phase',
-      subject: 'child',
-      payload: accepted,
+  /** A parked parent, its running child, and the child's live reports as the server takes them. */
+  async function family() {
+    const h = await harness({
+      sessions: [
+        fakeSession({ sessionId: asSessionId('parent'), status: 'hibernated', cwd: '/r/p' }),
+        fakeSession({
+          sessionId: asSessionId('child'),
+          status: 'live',
+          cwd: '/r/c',
+          spawnedBy: 'session:parent',
+        }),
+      ],
     })
-    await steward.tick()
-    expect(sendNotice).toHaveBeenCalledTimes(1)
-    await store.events.appendEvent({
-      ts: T2,
-      kind: 'session.phase',
-      subject: 'child',
-      payload: accepted,
-    })
-    await steward.tick()
-    expect(sendNotice).toHaveBeenCalledTimes(1)
-    await store.events.appendEvent({
-      ts: T3,
-      kind: 'session.phase',
-      subject: 'child',
-      payload: {
-        ...accepted,
-        transitionId: 'bootstrap-restart',
-        provenance: 'bootstrap',
-        observerGeneration: 8,
+    let prev: AgentState | undefined
+    return {
+      ...h,
+      async reports(...states: AgentState[]) {
+        for (const next of states) {
+          const news = await agentNews(h.store.events, asSessionId('child'), prev, next)
+          prev = next
+          if (news)
+            await h.store.events.appendEvent({
+              ts: next.since,
+              kind: 'session.phase',
+              subject: 'child',
+              payload: newsPayload(news),
+            })
+        }
+        await h.steward.tick()
+        return h.sendNotice.mock.calls.map((call) => String(call[1]))
       },
-    })
-    await steward.tick()
-    expect(sendNotice).toHaveBeenCalledTimes(1)
-  })
-  it('nudges exactly once when final child bookkeeping closes working to idle', async () => {
-    const sessions = [
-      fakeSession({ sessionId: asSessionId('parent'), status: 'hibernated', cwd: '/r/p' }),
-      fakeSession({
-        sessionId: asSessionId('child'),
-        status: 'live',
-        cwd: '/r/c',
-        spawnedBy: 'session:parent',
-      }),
-    ]
-    const { steward, sendNotice, store } = await harness({ sessions })
-    const closure = {
-      ...accepted,
-      transitionId: 'child-close-1',
-      transitionKind: 'subagent_bookkeeping',
-      providerCursor: { segmentId: 'claude:one', components: { transcript: 55 } },
+      acknowledge: async () =>
+        await h.arbiter.retireFactKey('sessionparentnudge:phase-reported:child', T),
     }
-    expect(isAcceptedLiveTerminalEvent({ ...baseEvent, payload: closure })).toBe(true)
-    expect(
-      isAcceptedLiveTerminalEvent({
-        ...baseEvent,
-        payload: { ...closure, priorPhase: 'idle' },
-      }),
-    ).toBe(false)
+  }
 
-    await store.events.appendEvent({
-      ts: T1,
-      kind: 'session.phase',
-      subject: 'child',
-      payload: closure,
-    })
-    await steward.tick()
-    expect(sendNotice).toHaveBeenCalledTimes(1)
+  it('says nothing while the child waits for its own command, and finished when that ended', async () => {
+    const f = await family()
+    expect(await f.reports(working(0), ended(5, ONE_COMMAND))).toEqual([])
+    expect(await f.reports(ended(5))).toEqual([expect.stringContaining('finished')])
+  })
 
-    await store.events.appendEvent({
-      ts: T2,
-      kind: 'session.phase',
-      subject: 'child',
-      payload: closure,
-    })
-    await steward.tick()
-    expect(sendNotice).toHaveBeenCalledTimes(1)
+  it('says it once, also when the same end is reported again after nobody knew', async () => {
+    const f = await family()
+    expect(await f.reports(working(0), ended(5))).toHaveLength(1)
+    await f.acknowledge()
+    const unknown: AgentState = { state: 'unknown', since: at(6), turnFinishedAt: at(5) }
+    expect(await f.reports(ended(5), unknown, ended(5))).toHaveLength(1)
+    // The next piece of work is another one.
+    expect(await f.reports(working(7), ended(9))).toHaveLength(2)
+  })
+
+  it('says nothing of a child that has just started, or that a person stopped', async () => {
+    const f = await family()
+    const started: AgentState = { state: 'idle', since: at(0), outcome: 'done' }
+    const stopped: AgentState = { state: 'idle', since: at(3), outcome: 'interrupted' }
+    expect(await f.reports(started, working(1), stopped)).toEqual([])
+  })
+
+  it('says that it failed, once', async () => {
+    const f = await family()
+    const failed: AgentState = { state: 'error', since: at(2), turnFinishedAt: at(2) }
+    expect(await f.reports(working(0), failed, failed)).toEqual([
+      expect.stringContaining('errored'),
+    ])
   })
 })
 
@@ -2412,13 +2373,10 @@ describe('StewardService session-parent wake (POD-904 / §07b)', () => {
 
   it.each(
     (['hibernated', 'exited'] as const).flatMap((status) =>
-      (['legacy', 'causal'] as const).flatMap((source) =>
-        (['idle', 'errored'] as const).map((phase) => ({ status, source, phase })),
-      ),
+      (['idle', 'errored'] as const).map((phase) => ({ status, phase })),
     ),
-  )('POD-5128: consumes a queued $source $phase phase after the child is $status without reporting settlement', async ({
+  )('POD-5128: consumes a queued $phase phase after the child is $status without reporting settlement', async ({
     status,
-    source,
     phase,
   }) => {
     const childId = asSessionId('child')
@@ -2458,18 +2416,6 @@ describe('StewardService session-parent wake (POD-904 / §07b)', () => {
         sessionStatus: 'live',
         phase,
         ...(phase === 'idle' ? { verdict: 'done' } : {}),
-        ...(source === 'causal'
-          ? {
-              transitionId: 'terminal-before-stop',
-              transitionKind: 'turn_terminal',
-              provenance: 'live',
-              observerGeneration: 3,
-              turnEpoch: 2,
-              providerCursor: { segmentId: 'child-rollout', components: { file: 42 } },
-              priorPhase: 'working',
-              nextPhase: phase,
-            }
-          : {}),
       },
     })
     sessions[1] = fakeSession({
@@ -2496,7 +2442,7 @@ describe('StewardService session-parent wake (POD-904 / §07b)', () => {
           stoppedAt: '2026-07-02T12:19:13.703Z',
           producer: 'notify.session.stateChanged',
           producerSessionStatus: 'live',
-          phase,
+          fact: phase === 'idle' ? 'finished' : 'error',
           disposition: 'ignored-stopped',
         }),
       )

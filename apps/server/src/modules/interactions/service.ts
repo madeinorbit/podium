@@ -680,7 +680,7 @@ export class InteractionService {
       })
       return
     }
-    if (!asksQuestion(state)) return
+    if (!state || !asksQuestion(state)) return
     await this.onStateChanged({ sessionId, next: state }, delivery)
   }
 

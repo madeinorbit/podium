@@ -88,7 +88,7 @@ export async function askAnswer(
           target.status,
           target.machineId ? connected?.has(target.machineId) : undefined,
         ),
-        ...(now ? { state: now.state.state } : {}),
+        ...(now ? { phase: now.state.state } : {}),
         ...(target.issueId ? { issueId: target.issueId } : {}),
       }
     : null

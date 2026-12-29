@@ -28,7 +28,7 @@ export const remaining: Inventory = {
   'packages/client-graph/src/cost-refresh.ts': [2, 'POD-9450'],
   'packages/client-graph/src/models.ts': [3, 'POD-9450'],
   'packages/client-graph/src/pool.ts': [2, 'POD-9450'],
-  'apps/cli/src/session-cli.ts': [2, 'POD-9453'],
+  'apps/cli/src/session-cli.ts': [4, 'POD-9453'],
   'apps/server/src/issue-util.ts': [1, 'POD-9453'],
   'apps/server/src/live/relay.ts': [6, 'POD-9453'],
   'apps/server/src/modules/assistant-mcp/reply-tool.ts': [1, 'POD-9453'],

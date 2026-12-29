@@ -1,4 +1,5 @@
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { fixtureNow } from '../../test-support/agent-state-body'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 // Cross-harness subagent spawn + bounded await (#237): gate authz ordering, deliberate-only issue creation, #285
 // pass-through metadata, parent provenance, and the never-hangs await contract.
@@ -109,6 +110,9 @@ async function harness(opts?: {
   sleep?: (ms: number) => Promise<void>
   /** The workspace change-log wake-up `awaitAgent` subscribes to (POD-8164). */
   changes?: MessageGateDeps['changes']
+  /** What the child does now, and the signal that it changed (POD-9454). */
+  sessionNow?: MessageGateDeps['sessionNow']
+  agentStateChanged?: MessageGateDeps['agentStateChanged']
   /** Fake clock shared by service + gate (awaitAgent freshness tests). */
   now?: () => string
   /** Reuse a prior harness's store — simulates a server restart. */
@@ -174,6 +178,10 @@ async function harness(opts?: {
     directWriter: messageTestWriter(),
     issues,
     sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
+    sessionNow:
+      opts?.sessionNow ??
+      (async (sessionId) => fixtureNow(sessions.find((s) => s.sessionId === sessionId))),
+    ...(opts?.agentStateChanged ? { agentStateChanged: opts.agentStateChanged } : {}),
     // Every session here is the first admin's, the human every capability in
     // this file acts for (POD-6283: only a session's own human mails it).
     sessionOwnerUserId: async (sessionId) =>
@@ -999,13 +1007,13 @@ describe('agent await (bounded, never hangs)', () => {
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 0,
-    })) as { done: boolean; result: string; snapshot: { phase?: string } }
+    })) as { done: boolean; result: string; snapshot: { state?: string } }
     expect(r.done).toBe(false)
     expect(r.result).toBe('working')
     expect(r.snapshot).toMatchObject({
       sessionId: asSessionId('child1'),
       status: 'live',
-      phase: 'working',
+      state: 'working',
     })
   })
 
@@ -1027,12 +1035,12 @@ describe('agent await (bounded, never hangs)', () => {
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 300,
-    })) as { done: boolean; result: string; snapshot: { phase?: string; need?: unknown } }
+    })) as { done: boolean; result: string; snapshot: { state?: string; need?: unknown } }
     expect(r).toMatchObject({
       done: true,
       result: 'blocked',
       snapshot: {
-        phase: 'needs_user',
+        state: 'blocked',
         need: { kind: 'question', summary: 'pick a model' },
       },
     })
@@ -1054,12 +1062,12 @@ describe('agent await (bounded, never hangs)', () => {
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 300,
-    })) as { done: boolean; result: string; snapshot: { phase?: string; error?: unknown } }
+    })) as { done: boolean; result: string; snapshot: { state?: string; error?: unknown } }
     expect(r).toMatchObject({
       done: true,
       result: 'blocked',
       snapshot: {
-        phase: 'errored',
+        state: 'error',
         error: { class: 'rate_limit', retryable: true },
       },
     })
@@ -1156,6 +1164,71 @@ describe('agent await (bounded, never hangs)', () => {
     expect(r).toMatchObject({ done: false, result: 'working' })
     expect(Date.now() - started).toBeGreaterThanOrEqual(900)
     expect(wake.count()).toBe(0)
+  })
+
+  /** The child's saved agent state, and the signal that it changed. No entry in the change log. */
+  const savedState = (first: AgentState) => {
+    const wake = wakeUps()
+    let state = first
+    return {
+      ports: {
+        sessionNow: async () => ({ state }),
+        agentStateChanged: (sessionId: SessionId, listener: () => void) => {
+          expect(sessionId).toBe('child1')
+          return wake.changes(listener)
+        },
+      },
+      ready: wake.ready,
+      count: wake.count,
+      becomes(next: AgentState) {
+        state = next
+        wake.fire()
+      },
+    }
+  }
+  const awaitChild = (gate: MessageGate, timeoutSeconds: number) =>
+    gate.dispatch(PARENT, undefined, 'awaitAgent', {
+      sessionId: asSessionId('child1'),
+      timeoutSeconds,
+    }) as Promise<{ done: boolean; result: string; snapshot: Record<string, unknown> }>
+  const idle: AgentState = { state: 'idle', since: 't', outcome: 'done' }
+
+  it.each([
+    { agents: 0, commands: 1, timers: 0 },
+    { agents: 0, commands: 0, timers: 1 },
+    { agents: 1, commands: 0, timers: 0 },
+  ])('a child that ended its turn and left %o running is not done', async (waitingOn) => {
+    const saved = savedState({ ...idle, waitingOn })
+    const { gate, retired } = await harness({ sessions: [child({})], ...saved.ports })
+    expect(await awaitChild(gate, 0)).toMatchObject({
+      done: false,
+      result: 'working',
+      snapshot: { state: 'idle', waitingOn },
+    })
+    expect(retired).toEqual([])
+  })
+
+  it('is done within a second after the command ended, with no turn and no change-log entry', async () => {
+    const saved = savedState({ ...idle, waitingOn: { agents: 0, commands: 1, timers: 0 } })
+    const { gate } = await harness({ sessions: [child({})], ...saved.ports })
+    const pending = awaitChild(gate, 30)
+    await saved.ready
+    const at = Date.now()
+    saved.becomes(idle)
+    expect(await pending).toMatchObject({ done: true, result: 'done' })
+    expect(Date.now() - at).toBeLessThan(1_000)
+    expect(saved.count()).toBe(0)
+  })
+
+  it('answers unknown at the time limit when nobody knows what the child does', async () => {
+    const saved = savedState({ state: 'unknown', since: 't' })
+    const { gate, retired } = await harness({ sessions: [child({})], ...saved.ports })
+    expect(await awaitChild(gate, 1)).toMatchObject({
+      done: false,
+      result: 'unknown',
+      snapshot: { state: 'unknown' },
+    })
+    expect(retired).toEqual([])
   })
 
   it('surfaces the child ack (rich result wins over settle / exit)', async () => {

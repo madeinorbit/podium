@@ -43,6 +43,7 @@ import type { Capability } from '../../issue-authz'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { fixtureNow } from '../../test-support/agent-state-body'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { runDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
@@ -454,6 +455,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
       directWriter: messageTestWriter(),
       issues,
       sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
+      sessionNow: async (sessionId) => fixtureNow(sessions.find((s) => s.sessionId === sessionId)),
       messageRecords: async (userId, ids, transcriptSessionId) =>
         await readMessageRecords(
           { messages: store.messages, sessions: store.sessions, queued: store.sync },

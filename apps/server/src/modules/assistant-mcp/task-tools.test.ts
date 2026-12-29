@@ -10,6 +10,7 @@
 import { readFileSync } from 'node:fs'
 import {
   type AgentRuntimeState,
+  type AgentState,
   asSessionId,
   firstAdminMemberId,
   type IssueDeck,
@@ -596,25 +597,27 @@ describe('a finished turn (POD-9404)', () => {
     expect(await words('idle', 'error')).toEqual(['finishes'])
   })
 
-  it.each<[string, string, Partial<AgentRuntimeState>, string | undefined]>([
-    ['works', 'live', { phase: 'working' }, 'working'],
-    ['asks inside its turn', 'live', { phase: 'needs_user' }, 'asked-you'],
-    ['ended on a question', 'live', { idle: { kind: 'question' } }, 'asked-you'],
-    ['left to-dos', 'live', { idle: { kind: 'open_todos' } }, 'waiting-for-open-todos'],
-    ['was stopped by a person', 'live', { idle: { kind: 'interrupted' } }, 'interrupted'],
-    ['was put to sleep at work', 'hibernated', { phase: 'working' }, 'interrupted'],
-    ['finished and sleeps', 'hibernated', { idle: { kind: 'done' } }, 'finished'],
+  it.each<[string, string, Partial<AgentState>, string | undefined]>([
+    ['works', 'live', { state: 'working' }, 'working'],
+    ['asks inside its turn', 'live', { state: 'blocked' }, 'asked-you'],
+    ['finished', 'live', { outcome: 'done' }, 'finished'],
     [
-      'compacts after it finished',
+      'waits for its own command',
       'live',
-      { phase: 'compacting', compactingFrom: { phase: 'idle', idle: { kind: 'done' } } },
-      'finished',
+      { outcome: 'done', waitingOn: { agents: 0, commands: 1, timers: 0 } },
+      'working',
     ],
-    ['has had no turn', 'live', { idle: { kind: 'done' }, turnStartedAt: undefined }, undefined],
+    ['was stopped by a person', 'live', { outcome: 'interrupted' }, 'interrupted'],
+    ['was put to sleep at work', 'hibernated', { state: 'working' }, 'interrupted'],
+    ['finished and sleeps', 'hibernated', { outcome: 'done' }, 'finished'],
+    ['compacts after it finished', 'live', { turnFinishedAt: ENDED }, 'finished'],
+    ['has had no turn', 'live', { outcome: 'done', turnStartedAt: undefined }, undefined],
     ['stopped, nobody knows why', 'live', {}, undefined],
+    ['nobody knows anything of', 'live', { state: 'unknown' }, undefined],
   ])('an agent that %s', (_what, status, over, expected) => {
     const seat = { sessionId: asSessionId(derivedUuid('s')), word: 'idle' as const, status }
-    expect(turnOf({ ...seat, agentState: state(over) })?.state).toBe(expected)
+    const agentState: AgentState = { state: 'idle', since: ENDED, turnStartedAt: AT, ...over }
+    expect(turnOf({ ...seat, agentState })?.state).toBe(expected)
   })
 
   it('an earlier message never stands in for an answer that is not stored yet', async () => {
@@ -624,7 +627,8 @@ describe('a finished turn (POD-9404)', () => {
         sessionId,
         word: 'idle',
         status: 'live',
-        agentState: state({ idle: { kind: 'done', ...(summary ? { summary } : {}) } }),
+        agentState: { state: 'idle', since: ENDED, outcome: 'done', turnStartedAt: AT },
+        quote: summary,
       })
     const answer = async (items: object[], summary?: string) =>
       await lastAnswer(

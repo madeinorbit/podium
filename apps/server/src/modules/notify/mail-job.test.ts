@@ -7,6 +7,7 @@ import { publicServerInfo } from '../../readiness-route'
 import { serverCapabilities } from '../../server-mode'
 import type { SessionStore } from '../../store'
 import { seedAgentSessions } from '../../test-support/agent-session-rows'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { crashBetweenEffectAndFinish, runJobNow, runJobTwice } from '../../test-support/jobs'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -279,19 +280,13 @@ describe('away email', () => {
   it('mails the waiting session owner without sending a machine path', async () => {
     const session = await store.sessions.getSession(sessionId)
     if (!session) throw Error('missing session')
-    const state = {
-      phase: 'needs_user' as const,
-      since: new Date().toISOString(),
-      nativeSubagentCount: 0,
-    }
     await store.transact(async () => {
       await seedSessionRow(store, fixtureWriteScope(), {
         ...session,
         status: 'live',
-        agentStateLive: true,
-        agentState: state,
       })
-      await scheduleAttentionPush(store, sessionId, owner, undefined, state)
+      await saveAgentState(store, sessionId, { state: 'blocked', since: new Date().toISOString() })
+      await scheduleAttentionPush(store, sessionId, owner)
     })
     await run(target(attentionPushJob.kind, sessionId))
     await run(email('agent-attention'))

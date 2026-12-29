@@ -48,7 +48,13 @@ const menuItem = (multiSelect = false): TranscriptItem =>
     }),
   }) as unknown as TranscriptItem
 
-function harness(opts: { phase?: string; needKind?: string; items?: TranscriptItem[] } = {}) {
+function harness(
+  opts: {
+    state?: AgentState['state']
+    needKind?: 'question' | 'permission' | 'plan'
+    items?: TranscriptItem[]
+  } = {},
+) {
   const answerAskUserQuestion = vi.fn(async () => ({ ok: true }))
   // The text fallback is the answerer's own message (POD-4846).
   const send = vi.fn(
@@ -62,9 +68,11 @@ function harness(opts: { phase?: string; needKind?: string; items?: TranscriptIt
     getSession: (id) =>
       id === 'sess_1'
         ? {
-            agentState: opts.phase
-              ? { phase: opts.phase, ...(opts.needKind ? { need: { kind: opts.needKind } } : {}) }
-              : undefined,
+            state: {
+              state: opts.state ?? 'unknown',
+              since: '',
+              ...(opts.needKind ? { need: { kind: opts.needKind } } : {}),
+            },
           }
         : undefined,
     sessions: { answerAskUserQuestion },
@@ -76,7 +84,7 @@ function harness(opts: { phase?: string; needKind?: string; items?: TranscriptIt
 
 describe('deliverAnswerToSession (issue #53)', () => {
   it('types the matched option digit into a live menu', async () => {
-    const h = harness({ phase: 'needs_user', needKind: 'question', items: [menuItem()] })
+    const h = harness({ state: 'blocked', needKind: 'question', items: [menuItem()] })
     const r = await deliver(h.deps, {
       sessionId: asSessionId('sess_1'),
       answer: 'No',
@@ -93,7 +101,7 @@ describe('deliverAnswerToSession (issue #53)', () => {
   })
 
   it("textFallback delivers as the answerer's own message when no menu is live", async () => {
-    const h = harness({ phase: 'idle' })
+    const h = harness({ state: 'idle' })
     const r = await deliver(h.deps, {
       sessionId: asSessionId('sess_1'),
       answer: 'ship it',
@@ -119,7 +127,7 @@ describe('deliverAnswerToSession (issue #53)', () => {
   it('fails closed on a live menu the answer cannot match — even with textFallback', async () => {
     // Free text must never land on top of an open native menu: no text send,
     // no digits, an explicit refusal instead.
-    const h = harness({ phase: 'needs_user', needKind: 'question', items: [menuItem()] })
+    const h = harness({ state: 'blocked', needKind: 'question', items: [menuItem()] })
     const r = await deliver(h.deps, {
       sessionId: asSessionId('sess_1'),
       answer: 'maybe tomorrow',
@@ -132,9 +140,9 @@ describe('deliverAnswerToSession (issue #53)', () => {
   })
 
   it('menu-only mode (the MCP tool contract) refuses without a live menu', async () => {
-    const h = harness({ phase: 'idle' })
+    const h = harness({ state: 'idle' })
     const r = await deliver(h.deps, { sessionId: asSessionId('sess_1'), answer: 'Yes' })
-    expect(r).toEqual({ ok: false, message: 'no pending question (phase=idle)' })
+    expect(r).toEqual({ ok: false, message: 'no pending question (state=idle)' })
     expect(h.send).not.toHaveBeenCalled()
   })
 
@@ -150,7 +158,7 @@ describe('deliverAnswerToSession (issue #53)', () => {
   })
 
   it('propagates a failed text send instead of claiming delivery', async () => {
-    const h = harness({ phase: 'idle' })
+    const h = harness({ state: 'idle' })
     h.send.mockResolvedValueOnce({
       ok: false,
       disposition: 'dead_letter',
@@ -165,7 +173,7 @@ describe('deliverAnswerToSession (issue #53)', () => {
   })
 
   it('a stored answer whose push the transport refused is still delivered, by the sweep', async () => {
-    const h = harness({ phase: 'idle' })
+    const h = harness({ state: 'idle' })
     h.send.mockResolvedValueOnce({ ok: false, disposition: 'queued', reason: 'machine offline' })
     const r = await deliver(h.deps, {
       sessionId: asSessionId('sess_1'),

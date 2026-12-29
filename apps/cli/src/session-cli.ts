@@ -92,7 +92,7 @@ interface AskWire {
   ackId?: string
   reason?: string
   clamped?: boolean
-  snapshot: { sessionId: SessionId; status: string; state?: string; issueId?: IssueId } | null
+  snapshot: { sessionId: SessionId; status: string; phase?: string; issueId?: IssueId } | null
 }
 
 function contextLabel(
@@ -190,7 +190,7 @@ function renderRecap(r: SessionRecapResult): string {
 function renderAsk(a: AskWire): string {
   if (a.answered) return a.answer ?? '(empty answer)'
   const snap = a.snapshot
-    ? ` — session ${a.snapshot.sessionId} is ${a.snapshot.status}${a.snapshot.state ? `/${a.snapshot.state}` : ''}`
+    ? ` — session ${a.snapshot.sessionId} is ${a.snapshot.status}${a.snapshot.phase ? `/${a.snapshot.phase}` : ''}`
     : ''
   return `no answer yet (question ${a.questionId} sent${a.clamped ? ', clamped' : ''})${snap}`
 }

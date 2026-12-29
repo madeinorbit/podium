@@ -303,11 +303,9 @@ describe('session end follow-ups without a relay', () => {
     )
     const asking = service.onStateChanged({
       sessionId: SESSION,
-      prev: undefined,
       next: {
-        phase: 'needs_user',
+        state: 'blocked',
         since: FOLLOW_UP_AT,
-        nativeSubagentCount: 0,
         need: { kind: 'question' },
       },
     })

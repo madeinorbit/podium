@@ -18,6 +18,7 @@ import { userCommandPrincipal } from '../command-principal'
 import { SessionRegistry } from '../live/relay'
 import { sessionCommandCtx } from '../live/session-command-ctx'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
+import { sessionNowOf } from '../modules/live-readings/session-now'
 import { dispatchSessionCommand } from '../modules/sessions/command-plane'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -264,7 +265,7 @@ describe('production terminal answer identity', () => {
 
       const result = await deliverAnswerToSession(
         {
-          getSession: (id) => registry.live.sessions.sessionById(id),
+          getSession: async (id) => await sessionNowOf(store, id),
           sessions: registry.live.sessions,
           messages: registry.services.messages,
           writer: messageTestWriter(),

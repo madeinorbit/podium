@@ -5,17 +5,23 @@ import { cp, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { type AgentKind, type AgentRuntimeState, asMachineId, type MachineId } from '@podium/model'
+import {
+  type AgentKind,
+  type AgentRuntimeState,
+  type AgentState,
+  asMachineId,
+  type MachineId,
+} from '@podium/model'
 import {
   CAP_METADATA_DELTA,
   CAP_SYNC_HTTP_V1,
   CLIENT_WIRE_VERSION,
   createHandshakeDialer,
   type DialerDeps,
+  type FeedResumeMessage,
   MachineChallenge,
   machineHelloTranscript,
   TRPC_REQUEST_HEADERS,
-  type FeedResumeMessage,
 } from '@podium/protocol'
 import { machinePublicKeyWire, signWithMachine } from '@podium/runtime/machine-credential'
 import { mintSigningKeyPair, type SigningKeyPair } from '@podium/runtime/signing'
@@ -212,6 +218,9 @@ export type CoreSessionRowOp =
       }
     }
   | { op: 'read'; sessionId: string }
+  /** What the session does now, saved and signalled as its machine's report is, with no reaction.
+   *  Answers how many entries that added to the change log. */
+  | { op: 'agentState'; sessionId: string; state: AgentState }
 
 /**
  * A session operation a test runs inside a Core (POD-7682): create a session on a machine, read
