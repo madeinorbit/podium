@@ -138,8 +138,8 @@ describe('the final values migration', () => {
       db.exec('DELETE FROM sync_feed')
       for (const ws of FEEDS)
         db.prepare(
-          'INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq) VALUES (?, ?, 1, ?, 0, 0)',
-        ).run(ws, `feed-${ws}`, SINCE)
+          'INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq) VALUES (?, ?, 1, 0, 0, 0)',
+        ).run(ws, `feed-${ws}`)
       const kind = db.prepare(
         'INSERT INTO sync_kind (workspace_id, kind, generation) VALUES (?, ?, ?)',
       )
@@ -246,7 +246,7 @@ describe('the final values migration', () => {
         await client`DELETE FROM sync_feed`
         for (const ws of FEEDS)
           await client`INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq)
-            VALUES (${ws}, ${`feed-${ws}`}, 1, ${SINCE}, 0, 0)`
+            VALUES (${ws}, ${`feed-${ws}`}, 1, 0, 0, 0)`
         await client`INSERT INTO sync_kind (workspace_id, kind, generation)
           VALUES ('ws-a', 'session', 7), ('ws-a', 'issueProjection', 4)`
 
