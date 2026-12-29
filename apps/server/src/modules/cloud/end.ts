@@ -33,7 +33,7 @@ import { deleteCommandFiles } from '../machine-commands'
 import { heldBranchId } from './agent-branches'
 import { SANDBOX_END } from './end-refs'
 import { scheduleCloudMachineJob } from './jobs-refs'
-import { stopping } from './power'
+import { savingBeforeDelete, stopping } from './power'
 import { letGoOf, UNREACHABLE_TEXT, unsavedWork } from './saves'
 
 const DAY_MS = 86_400_000
@@ -104,7 +104,7 @@ export async function endSandboxesOf(store: SessionStore, member: UserId): Promi
       continue
     }
     await letGoOf(store, await store.sandboxSaves.ofMachine(row.machineId))
-    if (row.powerDesired === 'deleted' && row.operationKind !== 'preparing-end') continue
+    if (row.powerDesired === 'deleted' && !savingBeforeDelete(row)) continue
     await store.cloudMachines.setEnd(row.machineId, { deleteUnsaved: true })
     await deleteByItself(store, row)
   }

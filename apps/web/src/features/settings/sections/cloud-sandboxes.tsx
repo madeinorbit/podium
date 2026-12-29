@@ -122,7 +122,7 @@ const SandboxRow = observer(function SandboxRow({
       </td>
       <td className="whitespace-nowrap @min-[690px]:pr-4">
         <span className="settings-micro block @min-[690px]:hidden">Sleep after</span>
-        {canSetSleepAfter ? (
+        {canSetSleepAfter && cloud.powerDesired !== 'deleted' ? (
           <button
             type="button"
             className="inline-flex items-center gap-1 text-left text-text-strong hover:underline"

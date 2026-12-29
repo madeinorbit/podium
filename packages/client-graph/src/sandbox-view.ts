@@ -21,6 +21,11 @@ export function sandboxes(pool: MobxPool) {
   return pool.sources.view('sandboxes', () => new Sandboxes(pool))
 }
 
+// Keep an outstanding last save visible to its owner, but never offer its sandbox to join.
+const waitingToDelete = (cloud: CloudMachineWire) =>
+  cloud.powerDesired === 'deleted' &&
+  (cloud.capacityWait?.kind === 'wake' || cloud.powerObserved === 'waking')
+
 /** The working set, grouped once while visible. Never infer occupancy from
  * madeForIssueId. It describes the origin even after a session moves. */
 class Sandboxes {
@@ -34,19 +39,23 @@ class Sandboxes {
     })
   }
   @lazy({ equals: compareShallow }) get named() {
-    return this.machines.filter((machine) => machine.owned && machine.use === 'granted')
+    return this.machines.filter(
+      (machine) =>
+        machine.owned && machine.use === 'granted' && machine.cloud?.powerDesired !== 'deleted',
+    )
   }
   at(machineId: string | undefined | null) {
     const machine = machineId && here(this.pool.model('machine', machineId))
     return machine &&
       machine.cloud?.purpose === 'sandbox' &&
-      machine.cloud.powerDesired !== 'deleted'
+      (machine.cloud.powerDesired !== 'deleted' || waitingToDelete(machine.cloud))
       ? this.sandbox(machine)
       : undefined
   }
 }
 
 export function powerLabel(cloud: CloudMachineWire, online: boolean) {
+  if (waitingToDelete(cloud)) return 'Waiting'
   if (online) return 'Running'
   if (cloud.capacityWait) return 'Waiting'
   if (cloud.powerObserved === 'failed') return 'Failed'
@@ -233,6 +242,13 @@ export type StartSession = Pick<
 >
 
 export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
+  if (waitingToDelete(cloud)) {
+    return {
+      label: cloud.capacityWait
+        ? 'Waiting for room to wake this sandbox and save its work before deleting it.'
+        : 'Waking this sandbox to save its work before deleting it.',
+    }
+  }
   if (cloud.capacityWait && !online) {
     const { awake, limit, kind, reason } = cloud.capacityWait
     // A provider refusal can mean there is no disk for another sandbox.

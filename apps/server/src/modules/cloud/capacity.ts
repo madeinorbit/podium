@@ -9,7 +9,7 @@ import type { CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
-import { scheduleCloudMachineJob } from './jobs-refs'
+import { CLOUD_MACHINE_JOBS, CloudMachineJobPayload, scheduleCloudMachineJob } from './jobs-refs'
 
 type Start = CloudCapacityWait['kind']
 type Limits = WorkspaceLimits['cloudMachines']
@@ -36,9 +36,11 @@ export async function waitForProvider(
   row: CloudMachineRow,
   kind: Start,
   at: string,
+  byItself?: true,
 ) {
   const id = row.machineId
-  const generation = await store.cloudMachines.setDesired(id, 'awake', row.generation)
+  const saving = row.powerDesired === 'deleted'
+  const generation = await store.cloudMachines.setDesired(id, row.powerDesired, row.generation)
   if (generation === undefined) return
   await store.cloudMachines.observe(id, {
     powerObserved: kind === 'create' ? 'provisioning' : 'asleep',
@@ -52,7 +54,10 @@ export async function waitForProvider(
     { kind, reason: 'provider' },
     row.startOrder,
   )
-  await scheduleCloudMachineJob(store, kind, id, generation, { delayMs: CAPACITY_CHECK_MS })
+  await scheduleCloudMachineJob(store, saving ? 'delete' : kind, id, generation, {
+    delayMs: CAPACITY_CHECK_MS,
+    byItself,
+  })
   // Other members can still make progress on a different provider.
   await advanceQueue(store)
 }
@@ -79,6 +84,7 @@ interface Member {
   awake: number
   last: number
   first?: Place
+  save?: Place
 }
 
 /** FIFO within a member, then prefer members holding fewer places and those
@@ -92,8 +98,10 @@ function queue(places: Place[], limits?: Limits, checking?: MachineId) {
     const member: Member = members.get(owner) ?? { awake: 0, last: 0 }
     members.set(owner, member)
     if (place.capacityWait) {
-      if (!member.first || (place.startOrder ?? 0) < (member.first.startOrder ?? 0))
-        member.first = place
+      // A last save releases a disk. It must not queue behind a create that needs that disk.
+      const key = place.powerDesired === 'deleted' ? 'save' : 'first'
+      const earlier = member[key]
+      if (!earlier || (place.startOrder ?? 0) < (earlier.startOrder ?? 0)) member[key] = place
       continue
     }
     member.last = Math.max(member.last, place.startOrder ?? 0)
@@ -105,24 +113,41 @@ function queue(places: Place[], limits?: Limits, checking?: MachineId) {
     member.awake++
     awake++
   }
-  const eligible = [...members.values()].filter(
-    ({ first, awake }) =>
-      first &&
-      (!limits || awake < limits.awakePerMember) &&
-      (first.machineId === checking || first.capacityWait?.reason !== 'provider'),
-  )
+  const eligible = [...members.values()]
+    .filter((member) => !limits || member.awake < limits.awakePerMember)
+    .flatMap((member) => {
+      const first = [member.save, member.first].find(
+        (place) =>
+          place && (place.machineId === checking || place.capacityWait?.reason !== 'provider'),
+      )
+      return first ? [{ ...member, first }] : []
+    })
   eligible.sort(
     (a, b) =>
+      Number(b.first.powerDesired === 'deleted') - Number(a.first.powerDesired === 'deleted') ||
       a.awake - b.awake ||
       a.last - b.last ||
-      (a.first?.startOrder ?? 0) - (b.first?.startOrder ?? 0),
+      (a.first.startOrder ?? 0) - (b.first.startOrder ?? 0),
   )
   return { members, awake, next: eligible[0]?.first }
 }
 
 async function expedite(store: SessionStore, next?: Place) {
-  if (next?.capacityWait)
-    await scheduleCloudMachineJob(store, next.capacityWait.kind, next.machineId, next.generation)
+  if (!next?.capacityWait) return
+  const { machineId, generation } = next
+  if (next.powerDesired === 'deleted') {
+    // Moving the existing job forward must keep an automatic delete's save protections.
+    const job = await store.database.jobs.get(
+      store.workspaceId,
+      CLOUD_MACHINE_JOBS.delete.kind,
+      machineId,
+    )
+    if (!job?.payloadJson) return
+    const { byItself } = CloudMachineJobPayload.parse(JSON.parse(job.payloadJson))
+    await scheduleCloudMachineJob(store, 'delete', machineId, generation, { byItself })
+  } else {
+    await scheduleCloudMachineJob(store, next.capacityWait.kind, machineId, generation)
+  }
 }
 
 /** A place was freed. Do not wait for the next plan check. */
