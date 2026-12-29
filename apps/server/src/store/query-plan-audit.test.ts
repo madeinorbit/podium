@@ -615,6 +615,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     "Whole-table read (POD-6172): an unpaged issue listing reads every issue in its scope (one repository by its index, or all of them) and sorts it; it replaces the issue map's scan of every issue (POD-6191), and paging with a cursor bounds it.",
   ],
   [
+    'apps/server/src/store/issue-listings.ts:taskListing',
+    "An outside assistant's task list, read for one request of its person, never at server startup or per write (POD-9313, POD-9404): the tasks of the repositories they allowed, by the repository index, sorted by what needs them and by the last activity of a task or its agents, which no index holds. Each task costs seeks in its own sessions. Bounded by those repositories' open tasks, closed ones only when asked for.",
+  ],
+  [
     'apps/server/src/store/issue-listings.ts:issueCountGroups',
     'Whole-table read (POD-6172): counts every issue in a listing scope by stage, priority, type and assignee, in SQL rather than over the issue map (POD-6191).',
   ],

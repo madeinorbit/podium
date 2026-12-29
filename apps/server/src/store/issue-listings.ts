@@ -494,7 +494,7 @@ export const taskListing = preparedFamily((db, t, key: string) => {
   const rank = sql<number>`CASE WHEN ${waits} THEN 0 WHEN ${running} THEN 1 ELSE 2 END`
   // Through the task's own sessions by name: for a `max` SQLite would rather walk the
   // workspace's sessions by their last activity until one is this task's.
-  const agentsAt = sql`(SELECT max(${sessions.lastActiveAt}) FROM ${throughIndex(db, sessions, 'idx_sessions_issue')} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')})`
+  const agentsAt = sql`(SELECT max(${sessions.lastActiveAt}) FROM ${throughIndex(db, sessions, 'idx_sessions_issue_archived')} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')})`
   const later = dialectOf(db) === 'pg' ? sql.raw('GREATEST') : sql.raw('max')
   const activeAt = sql<string>`${later}(${issues.updatedAt}, coalesce(${agentsAt}, ${issues.updatedAt}))`
   const afterActiveAt = param(issues.updatedAt, 'afterActiveAt')
