@@ -1737,6 +1737,32 @@
       "encoded": "{\"device\":\"device\",\"user\":\"user\",\"createdAt\":\"createdAt\",\"expiresAt\":\"expiresAt\"}"
     },
     {
+      "schema": "CloudCapacityWait",
+      "variant": "minimal",
+      "wire": {
+        "kind": "create",
+        "reason": "pending"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"create\",\"reason\":\"pending\"}"
+    },
+    {
+      "schema": "CloudCapacityWait",
+      "variant": "full",
+      "wire": {
+        "kind": "create",
+        "reason": "pending",
+        "awake": 1,
+        "limit": 1
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"kind\":\"create\",\"reason\":\"pending\",\"awake\":1,\"limit\":1}"
+    },
+    {
       "schema": "CloudMachinePowerDesired",
       "variant": "minimal",
       "wire": "awake",
@@ -1842,6 +1868,12 @@
         "size": "small",
         "powerDesired": "awake",
         "powerObserved": "provisioning",
+        "capacityWait": {
+          "kind": "create",
+          "reason": "pending",
+          "awake": 1,
+          "limit": 1
+        },
         "observedAt": "observedAt",
         "failureCode": "failureCode",
         "failureReason": "failureReason",
@@ -1856,7 +1888,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"machineId\":\"machineId\",\"madeForIssueId\":\"madeForIssueId\",\"purpose\":\"sandbox\",\"provider\":\"provider\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"savedAt\":\"savedAt\",\"saveProblem\":\"saveProblem\",\"deleteAt\":\"deleteAt\",\"returning\":true,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
+      "encoded": "{\"machineId\":\"machineId\",\"madeForIssueId\":\"madeForIssueId\",\"purpose\":\"sandbox\",\"provider\":\"provider\",\"size\":\"small\",\"powerDesired\":\"awake\",\"powerObserved\":\"provisioning\",\"capacityWait\":{\"kind\":\"create\",\"reason\":\"pending\",\"awake\":1,\"limit\":1},\"observedAt\":\"observedAt\",\"failureCode\":\"failureCode\",\"failureReason\":\"failureReason\",\"sleepAfterMinutes\":1,\"savedAt\":\"savedAt\",\"saveProblem\":\"saveProblem\",\"deleteAt\":\"deleteAt\",\"returning\":true,\"createdByUserId\":\"createdByUserId\",\"createdAt\":\"createdAt\"}"
     },
     {
       "schema": "CloudPlace",

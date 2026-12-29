@@ -2493,6 +2493,59 @@
       "encoded": "{\"saved\":{\"work\":[{\"file\":\"saved.work[0].file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"saved.work[0].mark\",\"repoPath\":\"saved.work[0].repoPath\",\"origin\":\"saved.work[0].origin\",\"worktreePath\":\"saved.work[0].worktreePath\",\"branch\":\"saved.work[0].branch\",\"tip\":\"0123456789abcdef0123456789abcdef01234567\",\"wip\":\"0123456789abcdef0123456789abcdef01234567\",\"stash\":[\"0123456789abcdef0123456789abcdef01234567\"],\"basis\":[\"0123456789abcdef0123456789abcdef01234567\"],\"commits\":1,\"files\":1,\"leftOut\":[\"saved.work[0].leftOut[0]\"],\"leftOutCount\":1}],\"conversations\":[{\"file\":\"saved.conversations[0].file\",\"sizeBytes\":1,\"unchanged\":true,\"problem\":\"too-large\",\"mark\":\"saved.conversations[0].mark\",\"sessionId\":\"saved.conversations[0].sessionId\"}]}}"
     },
     {
+      "schema": "ProjectHookBody",
+      "variant": "minimal",
+      "wire": {
+        "sessionId": "sessionId",
+        "repoId": "repoId",
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"repoId\":\"repoId\",\"path\":\"path\"}"
+    },
+    {
+      "schema": "ProjectHookBody",
+      "variant": "full",
+      "wire": {
+        "sessionId": "sessionId",
+        "repoId": "repoId",
+        "path": "path"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"sessionId\":\"sessionId\",\"repoId\":\"repoId\",\"path\":\"path\"}"
+    },
+    {
+      "schema": "ProjectHookReport",
+      "variant": "minimal",
+      "wire": {
+        "ran": true,
+        "failed": true,
+        "log": "log"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ran\":true,\"failed\":true,\"log\":\"log\"}"
+    },
+    {
+      "schema": "ProjectHookReport",
+      "variant": "full",
+      "wire": {
+        "ran": true,
+        "failed": true,
+        "log": "log",
+        "logPath": "logPath"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"ran\":true,\"failed\":true,\"log\":\"log\",\"logPath\":\"logPath\"}"
+    },
+    {
       "schema": "RepoCloneCommandBody",
       "variant": "minimal",
       "wire": {
@@ -3247,6 +3300,7 @@
         "recovery": true,
         "held": "durable",
         "initialPrompt": true,
+        "setupNotice": "setupNotice",
         "deliveryJournal": "deliveryJournal",
         "attempts": 1,
         "attachments": [
@@ -3262,7 +3316,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\",\"origin\":\"human\",\"delivery\":\"when-ready\",\"recovery\":true,\"held\":\"durable\",\"initialPrompt\":true,\"deliveryJournal\":\"deliveryJournal\",\"attempts\":1,\"attachments\":[{\"id\":\"attachments[0].id\",\"path\":\"attachments[0].path\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}]}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"rowId\":\"rowId\",\"origin\":\"human\",\"delivery\":\"when-ready\",\"recovery\":true,\"held\":\"durable\",\"initialPrompt\":true,\"setupNotice\":\"setupNotice\",\"deliveryJournal\":\"deliveryJournal\",\"attempts\":1,\"attachments\":[{\"id\":\"attachments[0].id\",\"path\":\"attachments[0].path\",\"filename\":\"attachments[0].filename\",\"mediaType\":\"attachments[0].mediaType\",\"kind\":\"image\"}]}"
     },
     {
       "schema": "SessionDeliverCommandResult",

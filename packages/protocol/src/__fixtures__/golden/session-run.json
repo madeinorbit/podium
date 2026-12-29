@@ -3197,6 +3197,11 @@
       "variant": "full/arm0",
       "wire": {
         "type": "sessionStartMaterial",
+        "projectResumePending": true,
+        "projectEnv": {
+          "projectEnv.key": "projectEnv.projectEnv.key"
+        },
+        "setupNotice": "setupNotice",
         "requestId": "requestId",
         "ok": true,
         "reason": "reason",
@@ -3227,13 +3232,18 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionStartMaterial\",\"requestId\":\"requestId\",\"ok\":true,\"reason\":\"reason\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"env\",\"variable\":\"access.delivery.variable\",\"secret\":\"access.delivery.secret\"}},\"instructions\":[{\"source\":\"instructions[0].source\",\"content\":\"instructions[0].content\"}],\"toolMounts\":[{\"name\":\"podium\",\"url\":\"https://example.test/toolMounts%5B0%5D.url\",\"headers\":{\"toolMounts[0].headers.key\":\"toolMounts[0].headers.toolMounts[0].headers.key\"}}]}"
+      "encoded": "{\"type\":\"sessionStartMaterial\",\"projectResumePending\":true,\"projectEnv\":{\"projectEnv.key\":\"projectEnv.projectEnv.key\"},\"setupNotice\":\"setupNotice\",\"requestId\":\"requestId\",\"ok\":true,\"reason\":\"reason\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"env\",\"variable\":\"access.delivery.variable\",\"secret\":\"access.delivery.secret\"}},\"instructions\":[{\"source\":\"instructions[0].source\",\"content\":\"instructions[0].content\"}],\"toolMounts\":[{\"name\":\"podium\",\"url\":\"https://example.test/toolMounts%5B0%5D.url\",\"headers\":{\"toolMounts[0].headers.key\":\"toolMounts[0].headers.toolMounts[0].headers.key\"}}]}"
     },
     {
       "schema": "SessionStartMaterialMessage",
       "variant": "full/arm1",
       "wire": {
         "type": "sessionStartMaterial",
+        "projectResumePending": true,
+        "projectEnv": {
+          "projectEnv.key": "projectEnv.projectEnv.key"
+        },
+        "setupNotice": "setupNotice",
         "requestId": "requestId",
         "ok": false,
         "reason": "reason",
@@ -3263,7 +3273,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"sessionStartMaterial\",\"requestId\":\"requestId\",\"ok\":false,\"reason\":\"reason\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"home\",\"homeId\":\"access.delivery.homeId\"}},\"instructions\":[{\"source\":\"instructions[0].source\",\"content\":\"instructions[0].content\"}],\"toolMounts\":[{\"name\":\"podium\",\"url\":\"https://example.test/toolMounts%5B0%5D.url\",\"headers\":{\"toolMounts[0].headers.key\":\"toolMounts[0].headers.toolMounts[0].headers.key\"}}]}"
+      "encoded": "{\"type\":\"sessionStartMaterial\",\"projectResumePending\":true,\"projectEnv\":{\"projectEnv.key\":\"projectEnv.projectEnv.key\"},\"setupNotice\":\"setupNotice\",\"requestId\":\"requestId\",\"ok\":false,\"reason\":\"reason\",\"access\":{\"credentialId\":\"access.credentialId\",\"delivery\":{\"kind\":\"home\",\"homeId\":\"access.delivery.homeId\"}},\"instructions\":[{\"source\":\"instructions[0].source\",\"content\":\"instructions[0].content\"}],\"toolMounts\":[{\"name\":\"podium\",\"url\":\"https://example.test/toolMounts%5B0%5D.url\",\"headers\":{\"toolMounts[0].headers.key\":\"toolMounts[0].headers.toolMounts[0].headers.key\"}}]}"
     },
     {
       "schema": "SessionStartMaterialRequestMessage",
