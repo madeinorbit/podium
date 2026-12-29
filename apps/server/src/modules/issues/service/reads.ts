@@ -40,9 +40,11 @@ import {
   otherRefRule,
   selfRefRule,
 } from '@podium/protocol'
+import { connectionOfActor } from '../../../command-principal'
 import { jaccard, tokenize } from '../../../issue-similarity'
 import { sessionsForIssue } from '../../../issue-util'
 import type { IssueRow, SessionStore, StoredIssueUserState } from '../../../store'
+import { connectionName } from '../../../store/assistant-connections'
 import { withReadBatch } from '../../../store/executor/read-batch'
 import type {
   IssueListingInput,
@@ -1556,6 +1558,17 @@ export class IssueReportsModule {
         id === sessionId
           ? self?.ownerUserId
           : (await this.store.deps.readSessionFactsById(id))?.ownerUserId,
+      assistant: async (task) => {
+        // Who started the agent first, then who created its task. Only one that acts for
+        // this session's own human, and only while it is connected.
+        for (const actor of new Set([self?.spawnedBy, task?.createdByActor])) {
+          const id = connectionOfActor(actor)
+          const connection = id && (await this.store.deps.store.assistantConnections.get(id))
+          if (connection && !connection.revokedAt && connection.memberId === self?.ownerUserId)
+            return connectionName(connection)
+        }
+        return undefined
+      },
     })
     if (seat.kind !== 'top' || !self?.ownerUserId) return seat
     const users = this.store.deps.store.users

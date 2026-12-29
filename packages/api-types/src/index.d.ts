@@ -541,6 +541,10 @@ interface IssueArtifactContent {
  * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
  * Alice's task asks Bob, never the task's assignee. On a one-member instance every
  * session has the same human and nothing is skipped.
+ *
+ * THE HUMAN'S ASSISTANT (POD-9407). A top session whose task or start came from an
+ * outside assistant's connection learns which one: its person may be reading through it.
+ * It stays the top seat, and the assistant is nobody to ask or to mail.
  */
 
 interface SeatCoordinator {
@@ -4952,6 +4956,7 @@ type Output_issues_mailSend = ({
 });
 type Output_issues_seat = ({
     askUserRefusal?: string | undefined;
+    assistant?: string;
     claimable?: string;
     coordinates: boolean;
     human?: string;

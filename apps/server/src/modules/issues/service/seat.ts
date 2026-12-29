@@ -18,10 +18,15 @@
  * coordinator and asks the nearest of Bob's, or Bob. A top coordinator of Bob's on
  * Alice's task asks Bob, never the task's assignee. On a one-member instance every
  * session has the same human and nothing is skipped.
+ *
+ * THE HUMAN'S ASSISTANT (POD-9407). A top session whose task or start came from an
+ * outside assistant's connection learns which one: its person may be reading through it.
+ * It stays the top seat, and the assistant is nobody to ask or to mail.
  */
 
 import type { IssueId, SessionId, UserId } from '@podium/model'
 import type { IssueRow } from '../../../store/types'
+import { literal } from '../../assistant-mcp/tool-refusal'
 
 export interface SeatCoordinator {
   issueId: IssueId
@@ -41,6 +46,9 @@ export type SessionSeat =
       claimable?: string
       /** The session's own human by name, when the instance is shared (POD-6296). */
       human?: string
+      /** What the assistant that started this work for the human is called now,
+       *  while it is connected (POD-9407). A client chose it: data, shown quoted. */
+      assistant?: string
     }
   /** Below a coordinator: ask it, never the user. */
   | { kind: 'below'; coordinates: boolean; coordinator: SeatCoordinator }
@@ -54,6 +62,8 @@ export interface SeatFacts {
   ref(row: IssueRow): Promise<string>
   /** The human a session acts for: its owner (POD-6283). Undefined when unknown. */
   sessionHuman(sessionId: SessionId): UserId | undefined | Promise<UserId | undefined>
+  /** The connected assistant that started the session or its task, by name. */
+  assistant(task: IssueRow | undefined): Promise<string | undefined>
 }
 
 export async function resolveSeat(
@@ -87,9 +97,13 @@ export async function resolveSeat(
       },
     }
   }
-  return own && !coordinates
-    ? { kind: 'top', coordinates, claimable: await facts.ref(own) }
-    : { kind: 'top', coordinates }
+  const assistant = await facts.assistant(own)
+  return {
+    kind: 'top',
+    coordinates,
+    ...(own && !coordinates ? { claimable: await facts.ref(own) } : {}),
+    ...(assistant === undefined ? {} : { assistant }),
+  }
 }
 
 // The unified mail CLI: `podium issue mail send` takes no --expect-response, and a
@@ -97,6 +111,12 @@ export async function resolveSeat(
 // confirm the scope (both RUN 2026-10-15).
 const askCommand = (c: SeatCoordinator): string =>
   `\`podium mail send --to ${c.ref} --body "…" --expect-response --outside-scope\``
+
+/** What a session its human's assistant started does differently. `(via …)` is how
+ *  `labelledText` (assistant-mcp/reply-tool.ts) ends what the human sends through it. */
+const assistantText = (name: string): string =>
+  `\nThe assistant ${literal(name)} started this work for the user, who may read and answer through it or in Podium itself. Their messages sent through it end in "(via …)" with that name. Do not assume that it sees your files or terminal output.` +
+  '\nSo end each finished piece of work with a short final message that stands on its own: what was done, the evidence, what is open. Put a decision as `podium offer` or as a question with clear choices, not only in prose. Otherwise work as usual.'
 
 /** The `podium:seat` instruction and the seat line in `prime`. */
 export function seatText(seat: SessionSeat): string {
@@ -108,7 +128,7 @@ export function seatText(seat: SessionSeat): string {
       ? ` This issue has no active coordinator. If the user named you coordinator or you orchestrate other agent sessions, claim it: \`podium issue coordinator ${seat.claimable} --claim\`.`
       : ''
     const user = seat.human ? ` (${seat.human}, the person you act for)` : ''
-    return `Your seat: no coordinator sits above you, so you talk to the user${user} directly (questions, \`podium offer\`).${leads}${open}`
+    return `Your seat: no coordinator sits above you, so you talk to the user${user} directly (questions, \`podium offer\`).${leads}${open}${seat.assistant === undefined ? '' : assistantText(seat.assistant)}`
   }
   const c = seat.coordinator
   return (
