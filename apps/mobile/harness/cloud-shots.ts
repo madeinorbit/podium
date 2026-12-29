@@ -67,8 +67,16 @@ try {
     'waking',
     'failed',
   ]
-  for (const scene of queue ? ['queued'] : steps) {
+  for (const scene of queue ? ['host-full', 'queued'] : steps) {
     await show(scene)
+    if (scene === 'host-full') {
+      await page.getByText('No room for another sandbox right now').waitFor()
+      await expect(page.getByRole('button', { name: 'Put one to sleep' })).toHaveCount(0)
+      for (const name of ['Run on a machine instead', 'Cancel'])
+        await expect(page.getByRole('button', { name, exact: true })).toBeInViewport({ ratio: 1 })
+      await capture(scene)
+      continue
+    }
     if (scene === 'queued') {
       await page.getByText('Waiting for a free sandbox (2 of 2 awake)').waitFor()
       for (const name of ['Put one to sleep', 'Run on a machine instead', 'Cancel'])

@@ -71,14 +71,16 @@ export function SandboxStartLine({
       </span>
       {line.waiting ? (
         <>
-          <button
-            type="button"
-            className="font-medium text-text-strong hover:underline"
-            disabled={busy}
-            onClick={putToSleep}
-          >
-            Put one to sleep
-          </button>
+          {line.offerSleep && (
+            <button
+              type="button"
+              className="font-medium text-text-strong hover:underline"
+              disabled={busy}
+              onClick={putToSleep}
+            >
+              Put one to sleep
+            </button>
+          )}
           {instead}
           <button type="button" className="hover:underline" disabled={busy} onClick={cancel}>
             Cancel

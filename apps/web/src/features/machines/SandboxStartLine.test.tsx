@@ -139,3 +139,19 @@ it('offers sleep, move and cancellation while the sandbox waits without failing'
     )?.label,
   ).toBe('Waiting for a free sandbox')
 })
+
+it('keeps a full host queued without suggesting that sleep will free disk', () => {
+  const waiting = { ...cloud, capacityWait: { kind: 'create', reason: 'provider' } } as const
+  render(
+    <SandboxStartLine
+      line={startLine(waiting, false, session)}
+      putToSleep={vi.fn()}
+      instead={<button type="button">Run on a machine instead</button>}
+    />,
+  )
+  expect(screen.getByRole('status').textContent).toBe('No room for another sandbox right now')
+  expect(screen.queryByRole('button', { name: 'Put one to sleep' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Run on a machine instead' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy()
+})

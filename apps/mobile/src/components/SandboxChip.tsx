@@ -191,11 +191,10 @@ export const SandboxChip = observer(function SandboxChip({
         ))}
       {line?.failure || line?.waiting ? (
         <View style={styles.actions}>
-          {line.waiting ? (
+          {line.offerSleep && (
             <Link label="Put one to sleep" disabled={busy} onPress={() => setSheet('choose')} />
-          ) : (
-            <Link label="Retry" disabled={busy} onPress={act} />
           )}
+          {line.failure && <Link label="Retry" disabled={busy} onPress={act} />}
           {move && (
             <Link
               label="Run on a machine instead"

@@ -15,7 +15,7 @@ export function sandboxFixture(scene: string) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
   const live = liveFixture(pool)
   const observed =
-    scene === 'queued'
+    scene === 'queued' || scene === 'host-full'
       ? 'provisioning'
       : ['asleep', 'waking', 'failed', 'provisioning'].includes(scene)
         ? scene
@@ -55,7 +55,9 @@ export function sandboxFixture(scene: string) {
             capacityWait:
               scene === 'queued'
                 ? { kind: 'create', reason: 'limit', awake: 2, limit: 2 }
-                : undefined,
+                : scene === 'host-full'
+                  ? { kind: 'create', reason: 'provider' }
+                  : undefined,
             failureCode: scene === 'failed' ? 'limit' : null,
             createdAt,
             observedAt: createdAt,
