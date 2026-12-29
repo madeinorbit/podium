@@ -423,6 +423,11 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
     return { label: `Sign in to ${agent}`, needsSignIn: true }
   const label =
     waking && progress.step === 'sandbox' ? 'Waking' : sandboxStepLabel(progress.step, agent)
+  // A session that predates the last save is starting again, even if its
+  // harness has no resume reference. A new helper on the same disk is not.
+  const createdAt = session?.createdAt ?? cloud.createdAt
+  const continuing =
+    session?.resumable || (cloud.savedAt && Date.parse(createdAt) <= Date.parse(cloud.savedAt))
   return {
     label,
     failure: progress.failure,
@@ -431,10 +436,9 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
       ? cloud.powerObserved === 'waking'
         ? cloud.observedAt
         : null
-      : // A conversation that continues was created long before this start.
-        session?.resumable
+      : continuing
         ? null
-        : (session?.createdAt ?? cloud.createdAt),
+        : createdAt,
   }
 }
 

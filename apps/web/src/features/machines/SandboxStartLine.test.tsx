@@ -2,9 +2,10 @@ import { powerLabel, type StartSession, startLine } from '@podium/client-graph/s
 import { asMachineId, asUserId, type CloudMachineWire } from '@podium/model/browser'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
+import { useClock } from '@/lib/clock-hooks'
 import { SandboxStartLine } from './SandboxStartLine'
 
-vi.mock('@/lib/clock-hooks', () => ({ useClock: () => Date.parse('2026-01-01T10:00:12Z') }))
+vi.mock('@/lib/clock-hooks', () => ({ useClock: vi.fn(() => Date.parse('2026-01-01T10:00:12Z')) }))
 afterEach(cleanup)
 
 const createdAt = '2026-01-01T10:00:00Z'
@@ -66,6 +67,24 @@ it('counts a first start from its creation, never a start that continues a conve
   const first = startLine(awake, true, session)
   expect(first?.since).toBe(session.createdAt)
   expect(startLine(awake, true, { ...session, resumable: true })).toEqual({ ...first, since: null })
+})
+
+it('keeps the wake clock when OpenCode starts without a resume reference', () => {
+  const old: StartSession = { ...session, agentKind: 'opencode', createdAt: '2026-01-01T09:51:43Z' }
+  const waking = {
+    ...cloud,
+    powerObserved: 'waking' as const,
+    savedAt: '2026-01-01T09:57:00Z',
+    observedAt: '2026-01-01T10:00:10Z',
+  }
+  vi.mocked(useClock).mockReturnValueOnce(Date.parse(waking.observedAt))
+  const { rerender } = render(<SandboxStartLine line={startLine(waking, false, old)} />)
+  expect(screen.getByText('0s')).toBeTruthy()
+  const awake = { ...waking, powerObserved: 'awake' as const }
+  rerender(<SandboxStartLine line={startLine(awake, true, old)} />)
+  expect(screen.getByRole('status').textContent).toBe('Starting OpenCode')
+  expect(screen.getByText('2s')).toBeTruthy()
+  expect(startLine(awake, true, session)?.since).toBe(session.createdAt)
 })
 
 it('replaces automatic sign-in progress with the sandbox login action when needed', () => {
