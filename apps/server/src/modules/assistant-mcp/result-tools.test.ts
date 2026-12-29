@@ -142,6 +142,7 @@ describe('who may read results', () => {
     await h.session(own.id, [{ text: 'Its answer.' }])
     const other = await h.task()
     await h.session(other.id, [{ text: 'the secret plan' }])
+    h.machine({ changedFiles: 'M\tsecret.ts', statusProbe: '' })
     for (const name of NAMES) {
       expect((await h.call(name, { task: own.ref })).isError).toBe(false)
       const refused = await h.call(name, { task: other.ref })
@@ -156,7 +157,6 @@ describe('who may read results', () => {
       worktreePath: null,
     })
     await h.session(shared.id, [{ text: 'Done.' }])
-    h.machine({ changedFiles: 'M\tsecret.ts', statusProbe: '' })
     const got = await h.call('get_changes', { task: shared.ref })
     expect(got.data).toMatchObject({ available: false, unavailable: { reason: 'shared-folder' } })
     expect(got.text).not.toContain('secret.ts')
