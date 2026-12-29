@@ -21,6 +21,7 @@ import {
   type SessionId,
 } from '@podium/model'
 import type { AnyMachineQueryKind } from '@podium/protocol'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
@@ -453,7 +454,8 @@ describe('a start in a sandbox', () => {
     expect(await runOf(r.store, id)).toBeUndefined()
     expect((await rowOf(r.store, id)).startWaitsOn).toBe(loginWaitId('copy', SANDBOX, 'codex'))
     expect((await box()).powerDesired).toBe('awake')
-    // Asleep again before it came: whoever asks next wakes it again.
+    // Parked and asleep again before it came: whoever asks next wakes it again.
+    await r.store.sessions.updateColumns(fixtureWriteScope(), id, { status: 'hibernated' }, {})
     await sleep()
     await ask()
     expect((await box()).powerDesired).toBe('awake')

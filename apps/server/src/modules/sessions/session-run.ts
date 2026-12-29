@@ -70,6 +70,7 @@ import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { chatIsLost } from '../cloud/continued-chat'
+import { wakeForRead } from '../cloud/power'
 import { isReturnWait } from '../cloud/return-refs'
 import { projectEnvironment, setupNotice } from '../cloud/project-environment'
 import { resolveSessionAccess } from '../credentials/access'
@@ -355,8 +356,11 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
-    if (parked(status) && (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)))
+    if (parked(status) && (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn))) {
+      // It waits already, and its sandbox may have gone to sleep since.
+      await wakeForRead(this.ports.store, row.machineId)
       return { ok: true, requested: true }
+    }
     if (parked(status) || restart) {
       const resolved = await this.credentialFor(
         session,
