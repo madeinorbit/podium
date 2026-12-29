@@ -118,11 +118,14 @@ export function registerPhoneServiceWorker(
     registered = Promise.resolve(undefined)
     return registered
   }
-  const servedByWorker = container.controller !== null
+  let servedByWorker = container.controller !== null
   container.addEventListener('controllerchange', async () => {
     // A first install claims an uncontrolled page: nothing it runs came from an
-    // older precache, so there is nothing to reload for.
-    if (!servedByWorker) return
+    // older precache, so there is nothing to reload for. The next one replaces that.
+    if (!servedByWorker) {
+      servedByWorker = true
+      return
+    }
     // Its own build's worker taking over replaces nothing this page runs.
     if (await env.runsServedBuild()) return
     if (reloading || cancelTakeover) return

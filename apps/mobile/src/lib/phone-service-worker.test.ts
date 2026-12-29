@@ -188,13 +188,16 @@ describe('registerPhoneServiceWorker', () => {
     expect(page.location.reload).toHaveBeenCalledTimes(1)
   })
 
-  it('does not reload when the first install claims an uncontrolled page', async () => {
+  it('does not reload when the first install claims an uncontrolled page, but at the next', async () => {
     const sw = container(null, registration())
     const page = env(sw)
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
     await settled()
     expect(page.location.reload).not.toHaveBeenCalled()
+    sw.dispatch('controllerchange')
+    await settled()
+    expect(page.location.reload).toHaveBeenCalledOnce()
   })
 })
 
