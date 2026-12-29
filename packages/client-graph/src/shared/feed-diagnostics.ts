@@ -19,6 +19,6 @@ export class FeedDiagnostics {
     this.errors += 1
     const count = (this.counts[kind] ?? 0) + 1
     this.counts[kind] = count
-    if (count === 1) log.error(`[pool feed] ${kind} failed`, { error })
+    if (count === 1) log.error(`[pool feed] ${kind} failed`, { err: error })
   }
 }

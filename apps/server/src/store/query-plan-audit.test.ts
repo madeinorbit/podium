@@ -215,6 +215,10 @@ const MIN_MAX_SEEK =
   'against 43 ms for a read of the whole workspace). The plan names only the workspace (POD-7024).'
 const ALLOWLIST: ReadonlyMap<string, string> = new Map([
   [
+    'apps/server/src/store/machine-moves.ts:incoming',
+    "Whether a move towards this machine is still open: reads the workspace's open moves through machine_moves_open_session, which holds no ended move, and stops at the first. A handful at most: one per session being moved right now.",
+  ],
+  [
     'apps/server/src/store/workspace-package.ts:pageRows',
     "The workspace package exporter/importer's bounded keyset page (POD-9039): at most PACKAGE_PAGE (500) rows of one workspace in its primary-key order, first page or after the last key. Only an explicit export/import runs it; the workspace prefix is the page's own range.",
   ],

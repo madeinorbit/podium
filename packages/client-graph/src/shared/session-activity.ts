@@ -13,6 +13,17 @@ export interface SessionActivityQuestion {
   excluded?: readonly string[] | ReadonlySet<string>
 }
 
+/** The same folder keys must be filed and notified. POSIX identity is literal,
+ * but both /repo and /repo/ contain /repo/src, and / contains absolute paths. */
+export function sessionActivityRoots(cwd: string): string[] {
+  if (machinePathSeparator(cwd) === '\\') return machinePathAncestors(machinePathKey(cwd))
+  const roots = new Set([cwd])
+  for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1)) {
+    if (at > 0) roots.add(cwd.slice(0, at))
+    roots.add(cwd.slice(0, at + 1))
+  }
+  return [...roots]
+}
 
 /**
  * When a session was last active (epoch ms): the newer of its record's
@@ -148,14 +159,11 @@ export function createSessionActivityIndex(collapsed: (id: string) => boolean) {
     set(id: string, row: Readonly<Record<string, unknown>> | undefined) {
       const before = facts.get(id)
       const cwd = row?.cwd
-      const roots = typeof cwd === 'string' ? [key('exact', cwd), key('within', cwd)] : []
-      if (typeof cwd === 'string' && machinePathSeparator(cwd) === '\\')
-        roots.push(...machinePathAncestors(cwd).map(path => key('within', path)))
-      else if (typeof cwd === 'string')
-        for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1))
-          roots.push(key('within', cwd.slice(0, at)))
-      const keys = [...new Set(roots)],
-        next = row ? { keys, at: Date.parse(String(row.lastActiveAt ?? '')) || 0 } : undefined
+      const keys =
+        typeof cwd === 'string'
+          ? [key('exact', cwd), ...sessionActivityRoots(cwd).map((path) => key('within', path))]
+          : []
+      const next = row ? { keys, at: Date.parse(String(row.lastActiveAt ?? '')) || 0 } : undefined
       if (before)
         file(
           id,

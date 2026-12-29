@@ -78,6 +78,7 @@ export const claudeCodeStateProvider: AgentStateProvider = {
   },
   translate: (payload, account) => claudeCodeInstrumentation.payloadCodec.decode(payload, account),
   screen: classifyClaudeScreen,
+  drawsInputBox: true,
   bootEvents: async (opts) => withStateChannel(await claudeBootEvents(opts), 'classifier'),
 }
 

@@ -141,6 +141,7 @@ import {
   driverLocalCursor,
   ESC,
   RAW_FIRST_TURN_ATTACHMENT_REFUSAL,
+  INPUT_BOX_WAIT_MS,
   SUBMIT_CR_DELAY_MS,
   sessionHealth,
   stampRuntimeEvent,
@@ -2611,6 +2612,10 @@ export function createTerminalRuntime(
         phase: () => host.trackedState(session.sessionId)?.phase,
         ...(host.readInput ? { readInput: () => host.readInput!(session.sessionId) } : {}),
         ...(host.dialogOpen ? { dialogOpen: () => host.dialogOpen!(session.sessionId) } : {}),
+        inputBoxPending: () =>
+          host.drawsInputBox?.(session.sessionId) === true &&
+          session.liveAtMs !== undefined &&
+          host.now() - session.liveAtMs < INPUT_BOX_WAIT_MS,
         inputHeld: (notice) =>
           log[notice.kind === 'gave-up' ? 'warn' : 'info'](
             notice.dialog

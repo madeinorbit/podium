@@ -1,13 +1,13 @@
 import { concertmasterRowMurmur } from '@podium/client-core/values'
 import { lazy } from '@podium/mobx-helpers'
-import { DEFER_NEXT_MESSAGE } from '@podium/model/browser'
+import { DEFER_NEXT_MESSAGE, leafTasks } from '@podium/model/browser'
 import { issueDisplayRef, issueRefText } from '@podium/protocol'
 import { compareShallow, compareStructural } from 'mobx'
 import { isConcertmasterSession } from '../concertmaster'
 import { omitGone } from '../lookup'
 import type { IssueModel, ModelHost } from '../models'
 import { noticeSessionDeliveryAttention } from '../notice-views'
-import { isExcluded } from '../shared/predicates'
+import { isExcluded, isFinished, issueAbandoned } from '../shared/predicates'
 import {
   isDraftNameSession,
   type RowOriginTick,
@@ -1321,16 +1321,67 @@ export class WorklistIssue implements HeldIssue, RowView {
     return formalMemberOf(this.host.rollupInputs.loadedIssue(this.id))
   }
 
+  /** The policy holds open tasks and their ancestors. Count the remaining
+   * closed branches from stubs without adding their rows to the sidebar.
+   * Each resident child contributes its own closure through the normal fold. */
+  @lazy({ equals: compareStructural })
+  private get historicalUnits(): UnitCounts | undefined {
+    const { collections, tables } = this.worklist.pool
+    if (!collections.available) return undefined
+    const children = collections.childIds(this.id)
+    if (children === LOADING || children.every((id) => tables.issue.has(id))) return undefined
+    let members = 0,
+      done = 0,
+      pending = 0
+    const leaves = leafTasks(this.id, {
+      task: (id) => {
+        if (id === this.id || tables.issue.has(id)) return undefined
+        const stub = collections.stubOf(id)
+        if (!stub) {
+          pending++
+          return undefined
+        }
+        if (isExcluded(stub)) return undefined
+        if (stub.type !== 'phase') members++
+        return stub
+      },
+      children: (id) => {
+        const ids = collections.childIds(id)
+        if (ids !== LOADING) return ids
+        pending++
+        return []
+      },
+    })
+    for (const id of leaves) {
+      if (id === this.id) continue
+      const stub = collections.stubOf(id)
+      if (!stub || !isFinished(stub)) pending++
+      // Like unitOwnFields, skip abandoned work and vacated spin-off origins.
+      else if (!issueAbandoned(stub) && this.host.rollupInputs.spinOffCount(id) === 0) done++
+    }
+    return { members, units: done, done, pending }
+  }
+
   // POD-7173: one pass over the children's records per burst; the narrow
   // fields below read the fold, each telling its readers only when it moved.
   @lazy({ equals: compareStructural })
   private get unitsBelowCounts(): UnitCounts {
-    return unitCountsBelow(this.host.rollupInputs, this.id, this.formalChildIds)
+    const held = unitCountsBelow(this.host.rollupInputs, this.id, this.formalChildIds)
+    const history = this.historicalUnits
+    if (!history) return held
+    return {
+      members: held.members + history.members,
+      units: held.units + history.units,
+      done: held.done + history.done,
+      pending: held.pending + history.pending,
+    }
   }
 
   @lazy({ equals: compareStructural })
   private get unitsBelowProgress(): Units['progress'] {
-    return unitProgressBelow(this.host.rollupInputs, this.id, this.formalChildIds)
+    const held = unitProgressBelow(this.host.rollupInputs, this.id, this.formalChildIds)
+    const history = this.historicalUnits
+    return history ? { ...held, done: held.done + history.done } : held
   }
 
   @lazy
@@ -1616,18 +1667,9 @@ export class WorklistIssue implements HeldIssue, RowView {
         }
   }
   @lazy({ equals: compareStructural }) get progress(): SidebarProgress | typeof LOADING {
-    // The resident child index can omit old completed branches on a fresh
-    // device. A displayed count holds the declared relation before folding
-    // it, just as the flight deck does. Stubs let leaves answer without a
-    // tree fetch, and list readiness remains independent of this demand.
-    if (this.host.collections.available) {
-      const children = this.host.collections.childIds(this.id)
-      if (
-        children === LOADING ||
-        (children.length > 0 && this.issue.children.members === LOADING)
-      )
-        return LOADING
-    }
+    // Keep the row usable while the device is still receiving its stubs.
+    if (this.host.collections.available && this.host.collections.childIds(this.id) === LOADING)
+      return LOADING
     const below = this.unitsBelow,
       own = this.unitOwn
     if (below.pending > 0 || own.cold) return LOADING

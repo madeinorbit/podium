@@ -95,6 +95,14 @@ export const READY_QUIET_MS = 600
 /** Ceiling on waiting for quiet — a chatty session still gets its queue. */
 export const READY_MAX_MS = 6_000
 export const READY_POLL_MS = 200
+/**
+ * How long after its start a program that draws an input box is given to draw
+ * it. Claude keeps what is typed before that and puts it in the box when it
+ * comes up, with the Enter turned into a line break: the text then sits there
+ * unsent (measured on 2.1.352). Quiet output does not say the box is up: a
+ * slow machine is quiet while the program loads.
+ */
+export const INPUT_BOX_WAIT_MS = 30_000
 export const QUEUE_DRAIN_DEADLINE_MS = 25_000
 export const QUEUE_MESSAGE_SPACING_MS = 400
 
@@ -341,6 +349,11 @@ export interface TerminalInjectionPorts {
    * cannot tell.
    */
   dialogOpen?(): Promise<boolean>
+  /**
+   * Whether the program draws an input box `readInput` can find and started
+   * within {@link INPUT_BOX_WAIT_MS}: a missing box is then one still to come.
+   */
+  inputBoxPending?(): boolean
   /** A send waits on, or gave up on, a box holding text (POD-9033). */
   inputHeld?(notice: InputHeldNotice): void
   /** Foreign writes while the host owns the writer lease; undefined otherwise. */
@@ -652,6 +665,15 @@ export function createTerminalInjection(
     return { draft, ours: true }
   }
 
+  /** Nothing is typed into a program that is still starting: wait for its input
+   *  box, or for a dialog in its place, which the check after this one answers. */
+  async function awaitInputBox(signal: AbortSignal | undefined): Promise<void> {
+    while (ports.inputBoxPending?.() && ports.running() && !signal?.aborted) {
+      if ((await readInput()) !== undefined || (await dialogOpen())) return
+      await sleep(READY_POLL_MS)
+    }
+  }
+
   /** Rows waiting on the box, by turn id: the text they saw, and since when. */
   const heldRows = new Map<string, { draft: string; since: number }>()
 
@@ -832,6 +854,7 @@ export function createTerminalInjection(
     // BEFORE ANY WATCH IS ARMED: the Enter for text already in the box makes
     // a prompt entry, which is those sends', never this one's (POD-9033).
     // Synchronous without input evidence: the paste goes out as before.
+    if (ports.inputBoxPending?.()) await awaitInputBox(options.signal)
     if (ports.readInput || ports.dialogOpen) {
       const held = await flushInputBox()
       if (held) return holdOnInput(held, options.turnId)

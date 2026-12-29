@@ -40,6 +40,7 @@ describe('submit recovery input evidence', () => {
         provider,
         { seedOnFrame: false },
       )
+      expect(host.drawsInputBox?.(sessionId)).toBe(true)
       paint('retained text')
       await expect(host.readInput?.(sessionId)).resolves.toBe('retained text')
       paint('')
@@ -52,6 +53,7 @@ describe('submit recovery input evidence', () => {
       )
       await expect(host.dialogOpen?.(sessionId)).resolves.toBe(true)
       observers.clearSession(sessionId)
+      expect(host.drawsInputBox?.(sessionId)).toBe(false)
       await expect(host.dialogOpen?.(sessionId)).resolves.toBe(false)
       await expect(host.readInput?.(sessionId)).resolves.toBeUndefined()
     } finally {

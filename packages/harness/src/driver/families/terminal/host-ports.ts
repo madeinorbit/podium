@@ -182,6 +182,8 @@ export interface TerminalHostPorts {
   readInput?(sessionId: SessionId): Promise<string | undefined>
   /** Whether a dialog on the current screen would take what is typed (POD-9245). */
   dialogOpen?(sessionId: SessionId): Promise<boolean>
+  /** Whether this session's harness draws an input box `readInput` can find. */
+  drawsInputBox?(sessionId: SessionId): boolean
   /**
    * The observation lease the server issued with the spawn or reattach this
    * host is carrying out for a session — the generation and binding version

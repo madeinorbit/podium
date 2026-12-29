@@ -7,19 +7,14 @@ import { asMutationId } from '@podium/model'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPoolTransactions } from './transactions'
 
-/** Commands with no row to paint: replicated per-user rows reconciled by a
- *  read (pins, tab order, layout, personal settings) and the plain chat send.
- *  ADR 3 D6: absence is valid; they still show as pending. */
-const PAINTS_NOTHING = new Set([
-  // Effect records paint from their own data (PoolLaunches, POD-6408).
-  'effectCreate',
-  'effectDismiss',
-  'sendText',
-])
+/** Machine commands paint a pending effect and dismissal removes it.
+ * Session launches have their own placeholder (PoolLaunches, POD-6408). */
+const PAINTS_NOTHING = new Set(['sendText'])
 
 /** One input that satisfies every reducer's reads. */
 const INPUT = {
   id: 'i-1',
+  kind: 'worktree.free',
   sessionId: 's-1',
   name: ' Renamed ',
   archived: true,
