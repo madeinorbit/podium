@@ -658,6 +658,48 @@ describe('ParentProcess', () => {
     expect(probedPorts, 'the daemon question goes to the port our own server named').toEqual([4173])
   })
 
+  it('keeps a slow sandbox alive but stops notifying for a frozen daemon', async () => {
+    vi.useFakeTimers()
+    const clock = fakeClock()
+    const child = new FakeChild(819).readyOnIdentity({ role: 'daemon', version: '2.0.0' })
+    const pets: number[] = []
+    const parent = track(
+      new ParentProcess({
+        port: 19099,
+        children: ['daemon'],
+        installBinary: '/opt/podium/podium',
+        env: { PODIUM_APP_VERSION: '2.0.0', PODIUM_CLOUD_MACHINE: '1', WATCHDOG_USEC: '300000000' },
+        spawn: () => child as unknown as ReturnType<SpawnChildFn>,
+        probeDaemonHealth: async () => daemonHealthy('2.0.0'),
+        probeHealth: async () => healthy('2.0.0'),
+        notify: (state) => {
+          if (state === 'WATCHDOG=1') pets.push(clock.now())
+        },
+        now: clock.now,
+        sleep: async (ms) => clock.advance(ms),
+        exit: () => {},
+      }),
+    )
+    await parent.start()
+    expect(pets).toHaveLength(1)
+    // A tick every 30 s and a heartbeat every 60 s still make progress.
+    const tick = async (ms: number) => {
+      clock.advance(ms)
+      await vi.advanceTimersByTimeAsync(500)
+    }
+    await tick(30_000)
+    await tick(30_000)
+    child.deliver(encodeLifecycle({ type: 'heartbeat' }))
+    await tick(30_000)
+    expect(pets).toHaveLength(4)
+    await tick(60_000)
+    await tick(90_000)
+    expect(pets).toHaveLength(4)
+    child.deliver(encodeLifecycle({ type: 'heartbeat' }))
+    await tick(30_000)
+    expect(pets).toHaveLength(5)
+  })
+
   it('extends cold startup only on new stages and recovers READY after its first gate times out', async () => {
     vi.useFakeTimers()
     const clock = fakeClock()

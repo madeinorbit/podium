@@ -336,7 +336,7 @@ export interface ParentProcessDeps {
   childEnv?: () => NodeJS.ProcessEnv
   /** How long a component may claim to be running without advancing (watchdog). */
   componentWedgedMs?: number
-  /** Watchdog pet cadence. Default: half of WATCHDOG_USEC, per systemd's margin. */
+  /** Watchdog pet cadence. Default: half of WATCHDOG_USEC, capped at 30 s in sandboxes. */
   watchdogPetMs?: number
   /**
    * How long a successor gets to become healthy before the handover is aborted.
@@ -677,7 +677,11 @@ export class ParentProcess {
       now: deps.now ?? Date.now,
       sleep: deps.sleep ?? sleep,
     }
-    this.petIntervalMs = deps.watchdogPetMs ?? watchdogPetIntervalMs(this.env.WATCHDOG_USEC)
+    // Keep several chances to notify systemd inside a sandbox's five-minute window.
+    const interval = watchdogPetIntervalMs(this.env.WATCHDOG_USEC)
+    this.petIntervalMs =
+      deps.watchdogPetMs ??
+      (this.env.PODIUM_CLOUD_MACHINE === '1' ? Math.min(interval, 30_000) : interval)
     this.bootGeneration = this.deps.now()
     // Inherited from the predecessor that ran the swap. An explicit dep wins:
     // the composition root may know better, and a test must be able to say so.
@@ -2069,6 +2073,27 @@ export class ParentProcess {
     const now = this.deps.now()
     if (now - this.lastPetMs < this.petIntervalMs) return
     this.lastPetMs = now
+    // A daemon-only sandbox has a separate parent event loop. Once ready, the
+    // child's five-second heartbeat proves that its own loop still runs, even
+    // while slow probes or a server reconnect are pending. Allow a minute of
+    // silence before withholding notifications. systemd supplies the final
+    // deadline, and a fresh beat resumes notifications without a restart.
+    if (
+      this.env.PODIUM_CLOUD_MACHINE === '1' &&
+      !this.childOrder.includes('server') &&
+      this.snap.children.daemon.status === 'running'
+    ) {
+      const daemon = this.lifecycle('daemon')
+      if (daemon?.ready) {
+        const silentMs = now - Math.max(daemon.ready.atMs, daemon.lastHeartbeatMs ?? 0)
+        if (silentMs > 60_000) {
+          log.warn('withholding sandbox watchdog notification until the daemon responds', {
+            silentMs,
+          })
+          return
+        }
+      }
+    }
     const decision = watchdogPetDecision({
       ...(this.lastProbeJanitor ? { janitor: this.lastProbeJanitor } : {}),
       advance: this.advance,
