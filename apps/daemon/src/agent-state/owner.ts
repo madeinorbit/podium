@@ -105,6 +105,8 @@ export interface AgentStateOwner {
   restore(sessionId: SessionId, state: ObservedAgentState): ObservedAgentState | undefined
   /** The stored state, or `undefined`. */
   current(sessionId: SessionId): ObservedAgentState | undefined
+  /** The local agent state, including work left after the turn, before the report gate. */
+  readAgent(sessionId: SessionId): AgentState | undefined
   /**
    * The session's process ends: report the state the gate still holds, now. Call it before the
    * session's end is reported, or the server drops the state as one of a session that stopped.
@@ -347,6 +349,9 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     },
     current(sessionId) {
       return deps.store.read(sessionId)
+    },
+    readAgent(sessionId) {
+      return deps.store.readAgent(sessionId)
     },
     end,
     restate(sessionId) {
