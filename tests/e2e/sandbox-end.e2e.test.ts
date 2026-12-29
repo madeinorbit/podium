@@ -11,6 +11,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
+  appendFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -22,6 +23,8 @@ import {
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { MemoryBlobStorage, MemoryBucket } from '@podium/blob-store/memory'
+import { harnessResumeKind, transcriptRecordMapperFor } from '@podium/harness/metadata'
+import { fileByteSource, fileIdFor, readFileItems } from '@podium/harness/store'
 import {
   asMachineId,
   asUserId,
@@ -573,7 +576,16 @@ async function world() {
     )
   const ranAs = async (sessionId: SessionId, agentKind: string) =>
     await sessions(
-      async (scope) => await store.sessions.updateColumns(scope, sessionId, { agentKind }, {}),
+      async (scope) =>
+        await store.sessions.updateColumns(
+          scope,
+          sessionId,
+          {
+            agentKind,
+            resumeKind: harnessResumeKind(agentKind) ?? null,
+          },
+          {},
+        ),
     )
   const close = async (issueId: IssueId) =>
     await registry.issues.crud.update(registry.issues.reports.store.serverWriter, issueId, {
@@ -976,6 +988,79 @@ it('a sandbox its provider lost comes back from its last save, with the conversa
   expect(git(worktree, 'rev-parse', 'HEAD')).toBe(saved)
   expect(readFileSync(join(w.daemonOf(machineId).stateDir, talk), 'utf8')).toContain('hello')
   expect(await continuedChat(w.store, sessionId)).toBeNull()
+}, 60_000)
+
+it.each([
+  'claude-code',
+  'codex',
+] as const)('continues the stored %s chat after deleting and restoring its file', async (agentKind) => {
+  const w = await world()
+  w.chats.kept = true
+  const { issueId, sessionId, machineId, worktree } = await w.task()
+  await w.ranAs(sessionId, agentKind)
+  const native = (await w.store.sessions.getSession(sessionId))?.resumeValue
+  const parse = transcriptRecordMapperFor(agentKind)
+  if (!native || !parse) throw new Error('missing native conversation')
+  const dir = w.daemonOf(machineId).stateDir
+  mkdirSync(dir, { recursive: true })
+  const file = join(dir, `${native}.jsonl`)
+  const writeReply = (text: string) => {
+    const record =
+      agentKind === 'claude-code'
+        ? {
+            type: 'assistant',
+            sessionId: native,
+            uuid: crypto.randomUUID(),
+            timestamp: AT,
+            message: { role: 'assistant', content: [{ type: 'text', text }] },
+          }
+        : {
+            type: 'response_item',
+            timestamp: AT,
+            payload: {
+              type: 'message',
+              role: 'assistant',
+              content: [{ type: 'output_text', text }],
+            },
+          }
+    appendFileSync(file, JSON.stringify(record) + '\n')
+  }
+  // The fake machine re-reads the whole file through the harness's native grammar.
+  // Codex has no native message id here. The stamp bound to the thread survives.
+  const read = async (generation: number) => {
+    const items = await readFileItems(fileByteSource(file), fileIdFor(native), parse)
+    const segmentId =
+      agentKind === 'claude-code'
+        ? `claude:${native}:file-${generation}`
+        : `codex-rollout:1:${generation}`
+    const results = await w.registry.live.sessions.runtimeEventGate.recordBatch(
+      sessionId,
+      items.map((item, index) => ({
+        t: 'item',
+        item: { kind: 'complete', item },
+        at: AT,
+        provenance: 'live',
+        observerGeneration: generation,
+        turnEpoch: generation === 1 ? 3 : 0,
+        cursor: { segmentId, components: { seq: index + 1 } },
+      })),
+    )
+    expect(results.map((r) => r.kind)).toEqual(items.map(() => 'accepted'))
+    return (await w.store.chatItems.newest(sessionId, 10)).items.map(({ item }) => item.text)
+  }
+  writeReply('before deletion')
+  expect(await read(1)).toEqual(['before deletion'])
+  const plan = await w.registry.services.cloudMachines.plan()
+  await w.store.transact(
+    async () => await w.registry.services.cloudMachines.setPower(machineId, 'deleted', plan),
+  )
+  await w.settle()
+  expect(existsSync(file)).toBe(false)
+  await w.add(issueId, worktree)
+  await w.settle()
+  expect(readFileSync(file, 'utf8')).toContain('before deletion')
+  writeReply('after return')
+  expect(await read(2)).toEqual(['before deletion', 'after return'])
 }, 60_000)
 
 it('neither stays nor comes back for an agent whose start failed', async () => {
