@@ -204,15 +204,10 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       sending.set(sessionId, held)
     }
     held.runtime = runtime
-    if (!replayed) held.live = true
+    // Back at the state last reported, nothing live is left to tell.
+    const known = isDeepStrictEqual(deps.store.reported(sessionId)?.state, agent)
+    held.live = !known && (held.live || !replayed)
     held.gate.offer(agent)
-    // The state is the one last reported, so the gate holds nothing. What the old readers see
-    // can still have changed (the verdict of an idle turn): the report store decides.
-    if (isDeepStrictEqual(deps.store.reported(sessionId)?.state, agent)) {
-      const wasLive = held.live
-      held.live = false
-      report(sessionId, agent, runtime, { replayed: !wasLive })
-    }
   }
 
   const end = (sessionId: SessionId): void => {

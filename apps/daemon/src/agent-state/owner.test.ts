@@ -900,7 +900,6 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     const changes: Array<[string, Record<string, unknown>, 'hook' | 'poll']> = [
       ['a need', { kind: 'needs_user', need: 'permission', summary: 'Run it?' }, 'hook'],
       ['idle', { kind: 'turn_completed', verdict: { kind: 'done' } }, 'poll'],
-      ['a subagent', { kind: 'task_delta', delta: 1, agentId: 'a1' }, 'hook'],
     ]
     let ms = 10_000
     for (const [what, change, source] of changes) {
@@ -941,7 +940,12 @@ describe('only a real change of the state is reported (POD-8052)', () => {
       expect(row.stateObservedAt, what).toBe(atMs(ms + 1))
       ms += 10_000
     }
+    // A subagent changes only the old form: stored, and nothing is sent for it (POD-9448).
+    const quiet = d.set.length
+    d.sink(frame(id, channel({ kind: 'task_delta', delta: 1, agentId: 'a1' }, ms, 'hook', 1)))
     expect(d.owner.current(id)).toMatchObject({ phase: 'idle', nativeSubagentCount: 1 })
+    expect(d.set).toHaveLength(quiet)
+    ms += 10_000
     // A new `since` alone (a snapshot of a new working stretch) is a real change too.
     const before = d.set.length
     d.sink(
@@ -1022,7 +1026,7 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     second.close()
   })
 
-  it('a synthetic 10 minute working session: a report for the start, each real change and the end, none for 89 observations', () => {
+  it('a synthetic 10 minute working session: a report for the start and the end, none for 89 observations and two changes of the subagents', () => {
     const d = daemonAt(tempDir())
     const id = asSessionId(randomUUID())
     d.sink(frame(id, turnStarted(1, at(0))))
@@ -1066,8 +1070,8 @@ describe('only a real change of the state is reported (POD-8052)', () => {
     // Every stored state: the start, 89 observations, 3 changes.
     expect(d.rowWrites()).toBe(93)
     // Before POD-8052 a refresh 300 s after the last change (395.3 s) was reported too.
-    expect(d.set.map((body) => body.state.phase)).toEqual(['working', 'working', 'working', 'idle'])
-    expect(d.set.map((body) => body.state.nativeSubagentCount)).toEqual([0, 1, 0, 0])
+    // Since POD-9448 the subagents during a turn are not reported either.
+    expect(d.set.map((body) => body.state.phase)).toEqual(['working', 'idle'])
     for (const body of d.set) noObservation(body)
     d.close()
   })

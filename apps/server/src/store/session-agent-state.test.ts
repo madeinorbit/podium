@@ -338,6 +338,15 @@ describe('a report through the server', () => {
     expect(await s.now()).toMatchObject({ state: 'unknown', turnFinishedAt: at(10) })
   })
 
+  it('one of a starting session with no open run is kept (3)', async () => {
+    const s = await server()
+    vi.spyOn(s.store.machineCommands, 'openOfKindInPartition').mockResolvedValue(undefined)
+    s.reg.live.sessions.sessions.get(s.id)!.status = 'starting'
+    await s.store.sessions.updateColumns(fixtureWriteScope(), s.id, { status: 'starting' })
+    await s.report({ state: working, observedAt: at(2) })
+    expect(await s.now()).toEqual(working)
+  })
+
   it('one of the process before a start is dropped until the run has started (3)', async () => {
     const s = await server()
     await s.report({ state: blocked, observedAt: at(2) })
@@ -354,9 +363,10 @@ describe('a report through the server', () => {
     expect(await s.now()).toMatchObject({ state: 'unknown' })
     await s.report({ state: { ...blocked, since: at(3) }, observedAt: at(3) })
     expect(await s.now()).toMatchObject({ state: 'unknown' })
+    // The first report right after the run's own "started": a trust dialog blocks at once.
     state = 'running'
-    await s.report({ state: { ...working, since: at(6) }, observedAt: at(4) })
-    expect(await s.now()).toMatchObject({ state: 'working', since: at(6) })
+    await s.report({ state: { ...blocked, since: at(6) }, observedAt: at(4) })
+    expect(await s.now()).toMatchObject({ state: 'blocked', since: at(6), need: blocked.need })
     // Before a session's first run there was no process: whatever is reported is its own.
     state = 'handed-over'
     runId = runCommandId.forFirstStart(s.id)

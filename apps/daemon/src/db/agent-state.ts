@@ -9,13 +9,11 @@
  *
  * {@link AgentStateStore.report} sets the session's `sessionAgentState` machine report (POD-7725)
  * once the owner's send gate let the state through. The report's value is kept in `report_values`,
- * which is also "the state last reported". Nothing is stored when the state equals it and the old
- * state differs from it at most in `stateObservedAt`, `stateConfidence` and `stateSource`
- * (`isWorthReporting`). There is no time rule (POD-8052): a poll or a hook that sees the same
- * state again is stored and never reported. That `stateSource` is not compared is deliberate: a
- * hook and a poll that see the same phase in turn would otherwise report on every alternation. The
- * reported state therefore carries the source of its last real change, which is what the server
- * reads it for (the source of an ask).
+ * which is also "the state last reported": a state equal to it stores nothing. Only the
+ * `AgentState` is compared. How, when and through which channel the old state was observed
+ * (POD-8052), or how many subagents run during a turn, is not in it and is never reported for
+ * itself. There is no time rule. The old form in a report therefore carries the `stateSource` of
+ * the last real change, which is what the server reads it for (the source of an ask).
  *
  * What leaves the machine is the old state without `stateObservedAt` and `stateConfidence`
  * (`reportedAgentState`).
@@ -31,7 +29,7 @@ import { type AgentState, agentStateFromRuntime, asSessionId, type SessionId } f
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import type { SqlStatement } from '@podium/runtime/sqlite'
 import { connectionOf, type DaemonDatabase } from './connection'
-import { isWorthReporting, machineReportsOf, reportedAgentState } from './report-kinds'
+import { machineReportsOf, reportedAgentState } from './report-kinds'
 import type { ReportStore } from './reports'
 
 /** The kind of the report, as the report store keys it. */
@@ -149,12 +147,7 @@ export function openAgentStateStore(
         const agent = agentOf(row)
         const runtime = observedOf(row)
         const last = reported(row.session_id)
-        if (
-          last &&
-          isDeepStrictEqual(last.state, agent) &&
-          !isWorthReporting(last.runtime, runtime)
-        )
-          return []
+        if (last && isDeepStrictEqual(last.state, agent)) return []
         return [
           { sessionId: asSessionId(row.session_id), agent, runtime, reported: last !== undefined },
         ]

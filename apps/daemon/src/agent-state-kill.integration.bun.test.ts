@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import { createAgentStateOwner } from './agent-state/owner'
-import { isWorthReporting, openAgentStateStore, SESSION_AGENT_STATE } from './db'
+import { openAgentStateStore, SESSION_AGENT_STATE } from './db'
 import {
   closeTestReportStore,
   releaseTestReportStores,
@@ -121,7 +121,6 @@ describe('an agent state and its report survive a kill together', () => {
         expect(waiting).toHaveLength(1)
         expect(waiting[0]!.state).toEqual(store.reported('kill-session')!.runtime!)
         expect(waiting[0]!.agent).toEqual(store.readAgent('kill-session')!)
-        expect(isWorthReporting(waiting[0]!.state, state)).toBe(false)
         const { stateObservedAt: _o, stateSource: _s, stateConfidence: _c, ...rest } = state
         expect(waiting[0]!.state).toMatchObject(rest)
         expect(waiting[0]!.state).not.toHaveProperty('stateObservedAt')

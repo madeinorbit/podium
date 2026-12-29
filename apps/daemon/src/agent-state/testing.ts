@@ -2,7 +2,7 @@
  * An agent state owner over an in-memory store, for tests that need the daemon's one owner of
  * the agent state (POD-7682) without a daemon database. The bodies of the `sessionAgentState`
  * machine reports it would store are kept in order in `reports`: like the daemon database's
- * store, only a state worth telling the server is reported (POD-8033, `isWorthReporting`), and
+ * store, only a state that differs from the one last reported is reported, and
  * without its observation (POD-8052, `reportedAgentState`). Its gate holds nothing back unless
  * the test passes one: the waits have their own tests (`send-gate.test.ts`, `owner.test.ts`).
  */
@@ -13,7 +13,6 @@ import type { MachineReportBody } from '@podium/protocol/daemon'
 import {
   type AgentStateReportBody,
   type AgentStateStore,
-  isWorthReporting,
   nextObservedAt,
   reportedAgentState,
 } from '../db'
@@ -60,13 +59,7 @@ export function memoryAgentStateOwner(
     reported: (sessionId) => reported.get(sessionId),
     report: (sessionId, agent, runtime, { replayed, again } = {}) => {
       const last = reported.get(sessionId)
-      if (
-        last &&
-        again !== true &&
-        isDeepStrictEqual(last.state, agent) &&
-        !isWorthReporting(last.runtime, runtime)
-      )
-        return undefined
+      if (last && again !== true && isDeepStrictEqual(last.state, agent)) return undefined
       const body: AgentStateReportBody = {
         sessionId: asSessionId(sessionId),
         state: agent,

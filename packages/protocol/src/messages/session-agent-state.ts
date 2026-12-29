@@ -41,6 +41,8 @@ export const SessionAgentStateReport = z.object({
   /**
    * The same state in the old form, for the readers of the session record's `agentState` only. It
    * goes with that field ("Old fields out of the record"); a report without it leaves the field.
+   * It rides along and never causes a report: a change in it alone (the subagent count during a
+   * turn) is not sent, and the field catches up with the next change of `state`.
    * Never how sure or when the machine last observed it (POD-8052): those stay on
    * the machine, and a state that differs from the one last reported only in them is not
    * reported at all.

@@ -6,8 +6,8 @@
  * epoch reports each of them again:
  * - `sessionAgentState`: the generic table, one per session (POD-9448), so its value is stamped
  *   with `observedAt` like every source of a saved reading. Reported again it is `replayed`: the
- *   server stores the value and starts no reactions for it. Two values are equal when the state
- *   is and the old one differs at most in its observation (`isWorthReporting`, POD-8052);
+ *   server stores the value and starts no reactions for it. Two values are equal when their
+ *   `state` is: the old form beside it never causes a report;
  * - `sessionObserverIdentity` (POD-7757): the lease of each `observation_checkpoints` row (its
  *   provider, provider session id, binding version and generation); the checkpoint itself is
  *   never reported.
@@ -123,30 +123,6 @@ export function reportedAgentState(state: ObservedAgentState): AgentRuntimeState
   return rest
 }
 
-/** The state without the three fields that say only how and when it was last observed. */
-function withoutObservation(state: ObservedAgentState): Record<string, unknown> {
-  const {
-    stateObservedAt: _at,
-    stateSource: _source,
-    stateConfidence: _confidence,
-    ...rest
-  } = state
-  return rest
-}
-
-/**
- * Whether `next` is worth telling the server, given the state last reported: anything but the
- * observation (`stateObservedAt`, `stateConfidence`, `stateSource`) differs. With nothing
- * reported yet, it is.
- */
-export function isWorthReporting(
-  reported: ObservedAgentState | undefined,
-  next: ObservedAgentState | undefined,
-): boolean {
-  if (reported === undefined || next === undefined) return reported !== next
-  return !isDeepStrictEqual(withoutObservation(reported), withoutObservation(next))
-}
-
 /**
  * The machine report store of the database `reports` writes to, with every kind of this daemon
  * declared: made at the first call, the same one after. Every store of a feature that reports
@@ -204,9 +180,7 @@ function declareDaemonReportKinds(
     machineQuotaHistory: store.event(kinds.machineQuotaHistory),
     sessionAgentState: store.value(kinds.sessionAgentState, {
       key: (body) => body.sessionId,
-      equals: (stored, next) =>
-        isDeepStrictEqual(stored.state, next.state) &&
-        !isWorthReporting(stored.runtime, next.runtime),
+      equals: (stored, next) => isDeepStrictEqual(stored.state, next.state),
       reReport: (body) => ({ ...body, replayed: true as const }),
     }),
     sessionObserverIdentity: store.value(kinds.sessionObserverIdentity, {

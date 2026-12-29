@@ -82,7 +82,6 @@ export {
 export {
   type DaemonReportKinds,
   type DaemonReports,
-  isWorthReporting,
   machineReportsOf,
   reportedAgentState,
 } from './report-kinds'

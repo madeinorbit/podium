@@ -32,7 +32,7 @@ import { type AgentStateStore, openAgentStateStore, SESSION_AGENT_STATE } from '
 import { connectionOf } from './connection'
 import { DAEMON_MIGRATIONS } from './drizzle-manifest.generated'
 import { openDaemonDatabase } from './open'
-import { isWorthReporting, machineReportsOf, reportedAgentState } from './report-kinds'
+import { machineReportsOf, reportedAgentState } from './report-kinds'
 import type { ReportStore } from './reports'
 
 const T0 = Date.parse('2026-12-01T10:00:00.000Z')
@@ -105,38 +105,36 @@ const holdsNoObservation = (reports: ReportStore) => {
   }
 }
 
-describe('isWorthReporting (POD-8052)', () => {
-  it('ignores the observation alone, at any distance in time and whichever channel saw it', () => {
-    const reported = working(0)
-    expect(isWorthReporting(undefined, reported)).toBe(true)
-    expect(isWorthReporting(reported, working(1, {}, 'hook'))).toBe(false)
-    expect(isWorthReporting(reported, working(5 * 60 * 1_000))).toBe(false)
-    expect(isWorthReporting(reported, working(24 * 60 * 60 * 1_000, {}, 'hook'))).toBe(false)
-    // An observation that drops its provenance is no change of its own either.
+describe('what is worth reporting (POD-8052, POD-9448)', () => {
+  /** Whether `next` is reported after `working(0)` was. */
+  const reportsAfter = (next: ObservedAgentState): boolean => {
+    const reports = open()
+    const store = openAgentStateStore(reports.db, reports)
+    write(store, 's', working(0))
+    return write(store, 's', next) !== undefined
+  }
+
+  it('is not the observation alone, at any distance in time and whichever channel saw it', () => {
+    expect(reportsAfter(working(1, {}, 'hook'))).toBe(false)
+    expect(reportsAfter(working(24 * 60 * 60 * 1_000, {}, 'hook'))).toBe(false)
     const { stateSource: _s, stateConfidence: _c, stateObservedAt: _o, ...bare } = working(5)
-    expect(isWorthReporting(reported, bare)).toBe(false)
-    // Nor is one whose time does not parse.
-    expect(isWorthReporting(working(0, { stateObservedAt: 'later' }), working(1))).toBe(false)
+    expect(reportsAfter(bare)).toBe(false)
   })
 
-  it('compares against the reported form too: a reported state without the two fields', () => {
-    expect(isWorthReporting(sent(working(0)), working(60_000, {}, 'hook'))).toBe(false)
+  it('is not a change of the old form alone: the subagents during a turn', () => {
+    expect(reportsAfter(working(1, { nativeSubagentCount: 1 }))).toBe(false)
   })
 
-  it('reports any change of the rest at once', () => {
-    const reported = working(0)
+  it('is every change of the state itself, at once', () => {
     const changes: Array<Partial<ObservedAgentState>> = [
       { phase: 'idle', idle: { kind: 'done' } },
       { phase: 'needs_user', need: { kind: 'question' } },
       { since: atMs(1) },
-      { turnStartedAt: atMs(1) },
       { workingMsTotal: 1 },
-      { nativeSubagentCount: 1 },
-      { awaitingSubagents: true },
+      { nativeSubagentCount: 1, awaitingSubagents: true },
     ]
-    for (const change of changes) {
-      expect(isWorthReporting(reported, working(1, change)), JSON.stringify(change)).toBe(true)
-    }
+    for (const change of changes)
+      expect(reportsAfter(working(1, change)), JSON.stringify(change)).toBe(true)
   })
 })
 
@@ -153,7 +151,7 @@ describe('the agent state store (POD-8033, POD-8052)', () => {
     expect(waiting(reports).map((body) => body.runtime)).toEqual([sent(working(0))])
 
     // A real change one millisecond later, with the source of that moment.
-    const changed = working(1_001, { nativeSubagentCount: 1 }, 'hook')
+    const changed = working(1_001, { workingMsTotal: 1 }, 'hook')
     expect(write(store, 's', changed)?.runtime).toEqual(sent(changed))
     expect(store.read('s')).toEqual(changed)
     expect(store.reported('s')?.runtime).toEqual(sent(changed))
