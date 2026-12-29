@@ -1179,10 +1179,12 @@ export function agentStateOf(status: string, machineOnline: boolean | null): str
 
 /** The word a text line opens with: Podium's own, unless its agent only waits for a machine. */
 export const stateLabel = (wordLabel: string, agentState: string | null | undefined): string =>
-  wordLabel !== TASK_WORD_LABEL.working
-    ? wordLabel
-    : agentState === 'queued'
-      ? 'Queued'
+  // Queued follows from the start that waits for its machine, not from the word it has meanwhile.
+  agentState === 'queued' &&
+  (wordLabel === TASK_WORD_LABEL.idle || wordLabel === TASK_WORD_LABEL.working)
+    ? 'Queued'
+    : wordLabel !== TASK_WORD_LABEL.working
+      ? wordLabel
       : agentState === 'unreachable'
         ? 'Unreachable'
         : wordLabel

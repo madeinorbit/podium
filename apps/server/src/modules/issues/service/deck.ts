@@ -9,6 +9,7 @@ import {
   type IssueDeckSession,
   type IssueId,
   leafTasks,
+  messageWaiting,
   resumeKey,
   rollUpTaskStandings,
   type SeatStandings,
@@ -328,7 +329,7 @@ export async function readDecks(
     const coordinator = row.coordinatorSessionId === s.sessionId
     const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
     const standings = seatStandings(
-      { ...s, machineOnline, messageWaiting: (s.queuedMessageCount ?? 0) > 0 },
+      { ...s, machineOnline, messageWaiting: messageWaiting(s) },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },
       coordinator,
     )

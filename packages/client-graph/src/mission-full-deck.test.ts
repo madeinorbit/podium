@@ -1,8 +1,9 @@
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
-import { autorun } from 'mobx'
+import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
+import { liveFixture } from './live-fixture'
 import type { FullDeck } from './mission-full-deck'
 import { MissionScreen } from './mission-screen'
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
@@ -811,7 +812,7 @@ describe('execution buckets', () => {
   })
 
   it('includes shell and ordinary agent sessions in the raw execution fact', async () => {
-    const { full } = await open({
+    const { full, pool } = await open({
       issues: [
         issue('root', 1, null),
         issue('shell-task', 2, 'root', { stage: 'backlog' }),
@@ -819,14 +820,18 @@ describe('execution buckets', () => {
       ],
       sessions: [
         // A shell has no agent state: it is read from `busy` (POD-9385).
-        session('shell', 'shell-task', '', {
-          agentKind: 'shell',
-          agentState: undefined,
-          busy: true,
-        }),
+        session('shell', 'shell-task', '', { agentKind: 'shell', agentState: undefined }),
         session('agent', 'agent-task', 'working'),
       ],
     })
+    runInAction(() =>
+      liveFixture(pool).live.applyActivityFeed([
+        {
+          kind: 'snapshot',
+          entries: [{ id: 'shell', activityAt: stamp, busy: true, live: true }],
+        },
+      ]),
+    )
     expect(tracked(() => full.buckets)).toEqual({
       total: 2,
       done: 0,

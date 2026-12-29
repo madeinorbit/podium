@@ -58,9 +58,9 @@ describe('a reconnecting session', () => {
       }
       expect(pool.row('session', 'a')).toBe(before)
       expect(pool.visibleInputs.loadedSession('a')).toBe(loaded)
-      // The roll-up reads it where it reads: a reconnecting seat is working.
+      // A lost link is no work and hides none (POD-9385): the seat does what it did.
       const verdict = verdictPartOf(pool.visibleInputs, 'a')
-      expect(typeof verdict === 'object' && verdict?.roles.delegate.working).toBe(true)
+      expect(typeof verdict === 'object' && verdict?.roles.delegate.working).toBe(false)
     } finally {
       pool.dispose()
     }
@@ -79,7 +79,7 @@ describe('a reconnecting session', () => {
     try {
       expect(runs).toEqual({ a: 1, b: 1 })
       live.online('m-a', false)
-      expect(pool.sessionObject('a').workingFact).toBe(true)
+      expect(pool.sessionObject('a').workingFact).toBe(false)
       expect(runs).toEqual({ a: 2, b: 1 })
       live.online('m-a', true)
       expect(runs).toEqual({ a: 3, b: 1 })

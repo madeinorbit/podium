@@ -158,7 +158,7 @@ it('shows marker-derived seats and shared session words, excluding non-roster se
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, phase.id, lead.sessionId)
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, task.id, worker.sessionId)
   const deck = await svc.reports.deck(root.id)
-  expect(deck.root.sessions[0]).toMatchObject({ seat: 'coordinator', word: 'idle' })
+  expect(deck.root.sessions[0]).toMatchObject({ seat: 'coordinator', word: 'unknown' })
   expect(deck.root.children[0]?.sessions[0]).toMatchObject({ seat: 'phase-lead', word: 'idle' })
   const row = deck.root.children[0]!.children[0]!
   expect(row.sessions).toEqual([
@@ -250,7 +250,8 @@ it('lists formal and provenance proposals with author and placement, excluding d
   const deck = await svc.reports.deck(root.id)
   expect(deck.root.children.map((row) => row.id)).toEqual([accepted.id])
   expect(deck.counts).toMatchObject({ total: 1, 'not-started': 1, 'needs-you': 0 })
-  expect(deck.root.word).toBe('idle')
+  // Its author runs and has reported nothing.
+  expect(deck.root.word).toBe('unknown')
   expect(deck.proposals).toEqual([
     expect.objectContaining({ id: proposal.id, placement: 'own-issue' }),
     expect.objectContaining({
@@ -387,7 +388,7 @@ it('marks work on a machine without a link as stale, and only work', async () =>
       sessions: Object.fromEntries(
         nodes.flatMap((n) => n.sessions.map((s) => [s.sessionId, [s.word, s.stale, s.heardAt]])),
       ),
-      tasks: nodes.map((n) => [n.title, n.word, n.stale]),
+      tasks: Object.fromEntries(nodes.map((n) => [n.title, [n.word, n.stale]])),
       working: deck.counts.working,
       idle: deck.counts.idle,
     }
@@ -399,11 +400,11 @@ it('marks work on a machine without a link as stale, and only work', async () =>
       mute: ['unknown', undefined, undefined],
       starts: ['working', undefined, undefined],
     },
-    tasks: [
-      ['Mission', 'working', undefined],
-      ['Task', 'working', undefined],
-      ['Queued start', 'working', undefined],
-    ],
+    tasks: {
+      Mission: ['working', undefined],
+      Task: ['working', undefined],
+      'Queued start': ['working', undefined],
+    },
     working: 2,
     idle: 0,
   })
@@ -416,11 +417,11 @@ it('marks work on a machine without a link as stale, and only work', async () =>
       mute: ['unknown', undefined, undefined],
       starts: ['working', true, heard],
     },
-    tasks: [
-      ['Mission', 'working', true],
-      ['Task', 'working', true],
-      ['Queued start', 'working', true],
-    ],
+    tasks: {
+      Mission: ['working', true],
+      Task: ['working', true],
+      'Queued start': ['working', true],
+    },
     working: 0,
     idle: 2,
   })

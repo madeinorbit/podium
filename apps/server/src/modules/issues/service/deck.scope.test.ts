@@ -313,7 +313,7 @@ const shape = (n: IssueDeckNode): unknown => ({
 function expectMission(result: IssueDeck): void {
   expect(shape(result.root)).toEqual({
     id: ROOT,
-    seats: ['coord:coordinator:idle'],
+    seats: ['coord:coordinator:unknown'],
     blockers: [],
     children: [
       {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { coordinatedSeat, type SeatSessionFacts } from './seat-attention'
+import { coordinatedSeat, messageWaiting, type SeatSessionFacts } from './seat-attention'
 import {
   coordinatedWord,
   counterChildren,
@@ -39,6 +39,17 @@ describe('sessionWord (D5)', () => {
     expect(sessionWord(live('compacting'))).toBe('working')
     expect(sessionWord({ status: 'starting', messageWaiting: true })).toBe('working')
     expect(sessionWord({ status: 'starting' })).toBe('idle')
+  })
+
+  it('a message waits in the queue, or travels with the start', () => {
+    expect(messageWaiting({ queuedMessageCount: 1 })).toBe(true)
+    expect(messageWaiting({ startsWithPrompt: true })).toBe(true)
+    expect(messageWaiting({ queuedMessageCount: 0, startsWithPrompt: false })).toBe(false)
+    expect(messageWaiting({})).toBe(false)
+    // It says something of a start only.
+    expect(sessionWord({ status: 'live', messageWaiting: true, agentState: { phase: 'idle' } })).toBe(
+      'idle',
+    )
   })
 
   it('a lost link makes no work: Idle stays Idle, Working goes stale', () => {

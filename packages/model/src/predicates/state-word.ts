@@ -28,9 +28,9 @@ import {
   coordinatedSeat,
   seatAsks,
   type SeatSessionFacts,
-  type SessionActivity,
+  type SessionDoing,
   seatAttention,
-  sessionActivity,
+  sessionDoing,
   sessionErrorFact,
 } from './seat-attention'
 
@@ -95,7 +95,7 @@ export function sessionAsksFact(
 const settled = (word: SessionWord): SessionStanding => ({ word, stale: false })
 
 /** What a session does, as a standing: what is left once it neither errs nor asks. */
-const standingOf = ({ doing, stale }: SessionActivity): SessionStanding => ({
+const standingOf = ({ doing, stale }: SessionDoing): SessionStanding => ({
   word: doing === 'ended' ? 'done' : doing,
   stale,
 })
@@ -106,7 +106,7 @@ const standingOf = ({ doing, stale }: SessionActivity): SessionStanding => ({
  * Done: its issue is closed or it is archived. Closing outranks everything else,
  * because it is the user's own "this is finished" and nothing on the task may
  * keep asking (POD-1072). Then Error, then Needs you, then what the session does
- * ({@link sessionActivity}): Done once its process or agent is gone, Working,
+ * ({@link sessionDoing}): Done once its process or agent is gone, Working,
  * Waiting, Unknown, or Idle.
  */
 export function sessionStanding(
@@ -116,7 +116,7 @@ export function sessionStanding(
   if (context.issueClosed || session.archived) return settled('done')
   if (sessionErrorFact(session)) return settled('error')
   if (sessionAsksFact(session, context)) return settled('needs-you')
-  return standingOf(sessionActivity(session))
+  return standingOf(sessionDoing(session))
 }
 
 /** {@link sessionStanding} without the stale mark, for readers of the word alone. */

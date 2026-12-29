@@ -53,8 +53,11 @@ export interface SeatSessionFacts {
   /** The link to its machine as this reader knows it now, never a stored fact
    *  (ADR 12 D1): `undefined` is "not known", which is not "offline". */
   readonly machineOnline?: MachineOnline
-  /** A message waits for it, so a start is a start for a turn. */
+  /** A message waits for it, so a start is a start for a turn: {@link messageWaiting}. */
   readonly messageWaiting?: boolean
+  /** Its current run was started with a prompt, which travels in the run command
+   *  and not in the queue. Says something only while it is `starting`. */
+  readonly startsWithPrompt?: boolean
   readonly busy?: boolean | null
   readonly archived?: boolean | null
   readonly exitCode?: number | null
@@ -138,7 +141,7 @@ export function sessionErrorFact(session: SeatSessionFacts): boolean {
  *    (a harness killed mid-turn freezes `working`), and a start for no message.
  *  - `ended`: the process or the agent is gone.
  */
-export interface SessionActivity {
+export interface SessionDoing {
   readonly doing: 'working' | 'waiting' | 'unknown' | 'idle' | 'ended'
   /**
    * There is no live link to its machine, so `working` or `waiting` is only the
@@ -148,14 +151,24 @@ export interface SessionActivity {
   readonly stale: boolean
 }
 
-/** The one reading of the raw agent state ({@link SessionActivity}). */
-export function sessionActivity(session: SeatSessionFacts): SessionActivity {
+/** The fact `messageWaiting` from a session record: a queued message, or the prompt
+ *  its start carries. */
+export function messageWaiting(
+  session: Pick<SeatSessionFacts, 'startsWithPrompt'> & {
+    readonly queuedMessageCount?: number | undefined
+  },
+): boolean {
+  return (session.queuedMessageCount ?? 0) > 0 || session.startsWithPrompt === true
+}
+
+/** The one reading of the raw agent state ({@link SessionDoing}). */
+export function sessionDoing(session: SeatSessionFacts): SessionDoing {
   const doing = activityOf(session)
   const moves = doing === 'working' || doing === 'waiting'
   return { doing, stale: moves && session.machineOnline !== true }
 }
 
-function activityOf(session: SeatSessionFacts): SessionActivity['doing'] {
+function activityOf(session: SeatSessionFacts): SessionDoing['doing'] {
   const { status, agentState: state } = session
   if (status === 'exited') return 'ended'
   // The phase of a starting session is its earlier run's.
@@ -181,17 +194,17 @@ function activityOf(session: SeatSessionFacts): SessionActivity['doing'] {
 }
 
 /**
- * It works, stale or not: a lookup on {@link sessionActivity} for the readers
+ * It works, stale or not: a lookup on {@link sessionDoing} for the readers
  * that do not know the machine link yet. POD-9446 moves them to
  * `countsAsWorking`, which leaves stale work out, and removes this.
  */
 export function sessionWorkingFact(session: SeatSessionFacts, _reconnecting?: boolean): boolean {
-  return sessionActivity(session).doing === 'working'
+  return sessionDoing(session).doing === 'working'
 }
 
 /** Its turn reached a natural end, or the agent ended, and nothing of it runs. */
 export function sessionTurnFinished(session: SeatSessionFacts): boolean {
-  const { doing } = sessionActivity(session)
+  const { doing } = sessionDoing(session)
   if (session.status === 'starting' || doing === 'working' || doing === 'waiting') return false
   const state = session.agentState
   return (
@@ -243,7 +256,7 @@ export interface CoordinatedSeat {
   /** Its error's class: the harness's for an `errored` phase, else `oom`, `spawn_failed` or `crashed`. */
   readonly errorClass: string | null
   /** What it does, read apart from any ask, and whether that is stale. */
-  readonly activity: SessionActivity
+  readonly activity: SessionDoing
   /** It works, stale or not ({@link sessionWorkingFact}). */
   readonly working: boolean
   /** {@link sessionTurnFinished}: never true together with `working`. */
@@ -293,7 +306,7 @@ export function coordinatedSeat(
   const state = session.agentState
   const stateSince = ms(state?.since)
   const alive = session.status !== 'exited'
-  const activity = sessionActivity(session)
+  const activity = sessionDoing(session)
   return {
     counted: counts,
     error,

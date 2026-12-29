@@ -12,7 +12,6 @@ import {
   type IssueDeckProposal,
   type IssueDeckSession,
   type IssueId,
-  isSessionReconnecting,
   leafTasks,
   resumeKey,
   rollUpTaskWords,
@@ -228,7 +227,7 @@ export async function readDeckBefore(
     const coordinator = row.coordinatorSessionId === s.sessionId
     const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
     const words = seatWords(
-      { ...s, reconnecting: isSessionReconnecting(s.status, machineOnline) },
+      { ...s, machineOnline },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },
       coordinator,
     )
