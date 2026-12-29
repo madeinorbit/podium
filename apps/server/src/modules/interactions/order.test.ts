@@ -46,7 +46,7 @@ const PRINCIPAL: InboxPrincipalReference = {
   delegation: null,
 }
 
-/** The state's own interview names two options; the transcript names two others. */
+/** The state's own interview names two options; the same question's transcript item two others. */
 const asks = (since: string): AgentState => ({
   state: 'blocked',
   since,
@@ -68,7 +68,7 @@ const TRANSCRIPT_QUESTION = {
   toolInputJson: JSON.stringify({
     questions: [
       {
-        question: 'Which store?',
+        question: 'Which database?',
         multiSelect: false,
         options: [{ label: 'Rows' }, { label: 'Files' }],
       },

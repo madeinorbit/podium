@@ -2499,7 +2499,7 @@ describe('StewardService session-parent wake (POD-904 / §07b)', () => {
           sessionStatus: 'live',
           producer: 'legacy',
           producerSessionStatus: 'unknown',
-          phase,
+          fact: phase === 'idle' ? 'finished' : 'error',
           disposition: 'eligible',
         }),
       )

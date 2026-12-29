@@ -12,6 +12,7 @@ import { seedSessionRow } from '../../test-support/session-row-seed'
 import { countStatements } from '../../test-support/statement-count'
 import { createJobKinds, type JobKinds } from '../jobs/kinds'
 import { sessionNowOf } from '../live-readings/session-now'
+import { newsPayload, SESSION_PHASE_KIND } from './agent-news'
 import { ATTENTION_PUSH, scheduleAttentionPush } from './attention-push'
 import { defineAttentionPushJob } from './attention-push-job'
 import { tellAgentState } from './tell-agent-state'
@@ -31,7 +32,16 @@ async function change(next: AgentState, tell = true) {
     await seedSessionRow(store, fixtureWriteScope(), { ...row, status: 'live' })
     const prev = (await sessionNowOf(store, id))?.state
     await saveAgentState(store, id, next)
-    if (tell) await tellAgentState(store, { ...row, sessionId: id, status: 'live' }, prev, next)
+    if (!tell) return
+    const news = await tellAgentState(store, { ...row, sessionId: id, status: 'live' }, prev, next)
+    // As the notify service records it, in the same transaction.
+    if (news)
+      await store.events.appendEvent({
+        ts: at,
+        kind: SESSION_PHASE_KIND,
+        subject: id,
+        payload: newsPayload(news),
+      })
   })
 }
 

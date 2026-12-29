@@ -12,9 +12,17 @@
  * of Alice's that one of her sessions started and coordinates.
  */
 
-import { asIssueId, asSessionId, type IssueId, pinRowId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  type AgentState,
+  asIssueId,
+  asSessionId,
+  type IssueId,
+  pinRowId,
+} from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TASKS_VISIBLE_TO_ALL_MEMBERS } from './modules/issues/registry'
+import { reportToServer } from './test-support/machine-reports'
 import {
   changedIds,
   MEMBERS,
@@ -357,6 +365,39 @@ describe('MU-06: no path carries Alice’s execution-private task fields to Bob'
       expect(summary.title).not.toBe('')
     }
     expect((await summaryOf('alice')).sessionSummaries).toEqual(bob.sessionSummaries)
+  })
+
+  it('D13: a teammate sees live only while the session works, whatever else it does (POD-9454)', async () => {
+    const at = (minute: number) => `2099-01-01T10:0${minute}:00.000Z`
+    const summary = async (minute: number, state: AgentState, runtime: AgentRuntimeState) => {
+      const refusal = await reportToServer(
+        f.handle.registry,
+        f.machines.alice,
+        'sessionAgentState',
+        { sessionId: f.sessions.alice, state, runtime, observedAt: at(minute) },
+      )
+      expect(refusal).toBeUndefined()
+      const { sessionSummaries } = (await (
+        await f.as('bob')
+      ).trpc.issues.get.query({ id: f.tasks.alice } as never)) as {
+        sessionSummaries: Array<{ owner: string | null; title: string; state: string }>
+      }
+      const hers = sessionSummaries.filter((s) => s.owner === MEMBERS.alice.id)
+      expect(hers.map((s) => Object.keys(s).sort())).toEqual([['owner', 'state', 'title']])
+      return hers[0]?.state
+    }
+    const old = (minute: number, phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
+      phase,
+      since: at(minute),
+      nativeSubagentCount: 0,
+    })
+    expect(await summary(1, { state: 'working', since: at(1) }, old(1, 'working'))).toBe('live')
+    const command = { agents: 0, commands: 1, timers: 0 }
+    const waiting: AgentState = { state: 'idle', since: at(2), waitingOn: command }
+    expect(await summary(2, waiting, old(2, 'idle'))).toBe('idle')
+    expect(await summary(3, { state: 'blocked', since: at(3) }, old(3, 'needs_user'))).toBe('idle')
+    expect(await summary(4, { state: 'error', since: at(4) }, old(4, 'errored'))).toBe('idle')
+    expect(await summary(5, { state: 'unknown', since: at(5) }, old(5, 'unknown'))).toBe('idle')
   })
 
   it('listings, search, tree, graph and counts: Bob sees the task without its pointers', async () => {
