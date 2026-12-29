@@ -963,6 +963,10 @@ export class MobxPool {
     return this.object('session', id) as SessionModel
   }
 
+  sessionAgentKind(id: string): string | undefined {
+    return this.queries.sessionStoredField(id, 'agentKind')
+  }
+
   sessionArchiveField(id: string): boolean | undefined {
     return this.queries.sessionStoredField(id, 'archived')
   }

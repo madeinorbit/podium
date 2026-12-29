@@ -42,6 +42,13 @@ describe('agent state read boundary', () => {
       ),
     ).toEqual([])
   })
+  it('tracks state aliases, nested bindings and comparisons independently of UI phases', () => {
+    expect(phaseReads(path, "state.phase === 'working'")).toEqual([1])
+    expect(phaseReads(path, 'const {agentState:{phase: current}} = s')).toEqual([1])
+    expect(
+      phaseReads(path, "const {phase} = page; session.agentState?.need; page.phase === 'loading'"),
+    ).toEqual([])
+  })
   it('rejects additions, reductions and deleted files until the list shrinks', () => {
     const debt = { [path]: [1, 'POD-9450'] } as const
     const read = 's.agentState?.phase\n'

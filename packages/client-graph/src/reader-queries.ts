@@ -36,6 +36,7 @@ type SessionAtomKind =
   | 'order'
   | 'presence'
   | 'archived'
+  | 'agentKind'
   | `activity:${'all' | 'agents'}:${'within' | 'exact'}`
   | 'workspace:within'
 
@@ -939,6 +940,8 @@ export class ReaderQueries {
     this.publishSessionActivity(previous, beforeVisible, next, afterVisible)
     if (beforePresent !== (next !== undefined))
       this.sessionAtoms.get(`presence:${id}`)?.reportChanged()
+    if (previous?.agentKind !== next?.agentKind)
+      this.sessionAtoms.get(`agentKind:${id}`)?.reportChanged()
     if (previous?.archived !== next?.archived)
       this.sessionAtoms.get(`archived:${id}`)?.reportChanged()
     const after = next?.issueId
@@ -1892,10 +1895,12 @@ export class ReaderQueries {
     return this.sessionQuestions().present(id)
   }
   /** Raw addressed field input for SessionModel; readers ask the model's fact. */
-  sessionStoredField(id: string, field: 'archived'): boolean | undefined {
+  sessionStoredField(id: string, field: 'archived'): boolean | undefined
+  sessionStoredField(id: string, field: 'agentKind'): string | undefined
+  sessionStoredField(id: string, field: 'archived' | 'agentKind'): boolean | string | undefined {
     this.observeSession(field, id)
     this.counts.scalarVisits++
-    return this.sessionQuestions().fact(id)?.archived
+    return this.sessionQuestions().fact(id)?.[field]
   }
   orderKey(id: string): string {
     this.observeSession('order', id)

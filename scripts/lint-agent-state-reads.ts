@@ -68,7 +68,7 @@ export const remaining: Inventory = {
   'apps/server/src/modules/notify/attention-push-job.ts': [1, 'POD-9454'],
   'apps/server/src/modules/notify/mail-job.ts': [1, 'POD-9454'],
   'apps/server/src/modules/notify/service.ts': [3, 'POD-9454'],
-  'apps/server/src/notify.ts': [5, 'POD-9454'],
+  'apps/server/src/notify.ts': [7, 'POD-9454'],
 }
 
 const rawWords = new Set([
@@ -102,8 +102,7 @@ export function phaseReads(path: string, source: string): number[] {
   const mark = (node: ts.Node) => positions.add(node.getStart(file))
   const states = new Set(['agentState', 'compactingFrom'])
   const phases = new Set(['agentPhase'])
-  const sessionSnapshot =
-    /\b(?:SessionId|sessionId)\b/.test(source) && /\bsnapshot\??\.phase\b/.test(source)
+  const sessionSnapshot = /\bsnapshot\??\.(?:status|sessionId)\b/.test(source)
   const agentSource =
     /\b(?:AgentRuntimeState|AgentPhase|agentState|agentPhase|compacting|needs_user|errored|seatOf)\b/.test(
       source,
@@ -132,6 +131,8 @@ export function phaseReads(path: string, source: string): number[] {
       isPhase(value) &&
       (phases.has(nameOf(value)!) ||
         (ts.isIdentifier(value) && !presentation) ||
+        ((ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value)) &&
+          /^(?:agent|state|prev|next|runtime)$/.test(nameOf(value.expression) ?? '')) ||
         (agentSource && !presentation))
     )
       mark(value)
@@ -149,15 +150,21 @@ export function phaseReads(path: string, source: string): number[] {
           phases.add(node.name.text)
       }
     }
-    if (ts.isBindingElement(node) && ts.isIdentifier(node.name)) {
+    if (
+      ts.isBindingElement(node) &&
+      ts.isObjectBindingPattern(node.parent) &&
+      ts.isIdentifier(node.name)
+    ) {
       const name = nameOf(node.propertyName ?? node.name)
       if (name === 'agentState') states.add(node.name.text)
       const owner = node.parent.parent
       if (
         name === 'agentPhase' ||
         (name === 'phase' &&
-          ((!presentation && agentSource) ||
-            (ts.isVariableDeclaration(owner) && owner.initializer && isState(owner.initializer))))
+          ((ts.isVariableDeclaration(owner) && owner.initializer && isState(owner.initializer)) ||
+            (ts.isBindingElement(owner) &&
+              nameOf(owner.propertyName ?? owner.name) === 'agentState') ||
+            (ts.isParameter(owner) && /AgentRuntimeState/.test(owner.type?.getText(file) ?? ''))))
       ) {
         mark(node)
         phases.add(node.name.text)
@@ -176,7 +183,10 @@ export function phaseReads(path: string, source: string): number[] {
               /^(?:agent|state|prev|next|previous|runtime|was|now|from|p|payload|s)$/.test(
                 receiver,
               )) ||
-            (agentSource && !receiver && !presentation)))
+            (agentSource &&
+              !receiver &&
+              node.expression.kind !== ts.SyntaxKind.ThisKeyword &&
+              !presentation)))
       )
         mark(node)
     }
@@ -228,9 +238,22 @@ export function findings(
 
 function* sources(): IterableIterator<[string, string]> {
   const root = fileURLToPath(new URL('../', import.meta.url))
+  // Application sources and tooling. The archived browser test drivers in
+  // docs/evidence and vendored editor skills are not repository runtime code.
   const paths = execFileSync(
     'git',
-    ['ls-files', '-z', '--cached', '--others', '--exclude-standard'],
+    [
+      'ls-files',
+      '-z',
+      '--cached',
+      '--others',
+      '--exclude-standard',
+      '--',
+      'apps',
+      'packages',
+      'scripts',
+      'tools',
+    ],
     { cwd: root, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   )
   for (const path of paths.split('\0')) {

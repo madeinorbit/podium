@@ -231,7 +231,8 @@ export interface ModelHost {
   /** The pool's shared session object, including an addressed absent session. */
   sessionObject(id: string): SessionModel
   issueObject(id: string): IssueModel
-  /** Addressed raw archived field, independent of payload/residency. */
+  /** Addressed session fields, independent of payload/residency. */
+  sessionAgentKind(id: string): string | undefined
   sessionArchiveField(id: string): boolean | undefined
   /** Open pending interactions addressed to a session (`MobxPool.sessionOpenInteractions`). */
   sessionOpenInteractions(id: string): SeatInteractions
@@ -1453,6 +1454,7 @@ export class SessionModel extends EntityModel {
   // side-state: declaration: a fixed table, never written after module initialization
   static override readonly answers = new Set([
     'archived',
+    'agentKind',
     'unread',
     'cwd',
     'issueId',
@@ -2000,12 +2002,11 @@ export class SessionModel extends EntityModel {
       | undefined
   }
 
-  /** The row as the pool holds it, or its load started when the feed is about to bring it. */
-  @lazy
-  private get declaredRow(): StoredRow | typeof LOADING | undefined {
-    return this.residentRow === LOADING
-      ? (omitGone(this.host.row('session', this.id)) as StoredRow | typeof LOADING | undefined)
-      : this.residentRow
+  /** The standing distinguishes shells from agents. Observe just the filed kind
+   * so renewing a working session never prepares its display fields. */
+  @lazy get agentKind(): SessionView['agentKind'] {
+    return (this.host.sessionAgentKind(this.id) ||
+      this.storedField('agentKind')) as SessionView['agentKind']
   }
 
   /** The pool holds the session's record (without asking for an absent one). */
