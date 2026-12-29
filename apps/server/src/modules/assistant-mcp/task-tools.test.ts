@@ -27,7 +27,7 @@ import { sessionColumns } from '../../test-support/session-columns'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { followIssueStart, runStarted } from '../../test-support/session-run'
 import { storeSql } from '../../test-support/store-sql'
-import { lastAnswer, turnOf } from '../assistant-connections/turn'
+import { lastActivityOf, lastAnswer, turnOf } from '../assistant-connections/turn'
 import { effectWriterOf } from '../issues/work-effects'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { assistantReads } from './reads'
@@ -559,7 +559,8 @@ describe('a finished turn (POD-9404)', () => {
       task.sessionId,
       {
         agentState: state({ idle: { kind: 'done', summary: 'See /home/robin/notes.' } }),
-        lastActiveAt: ENDED,
+        // Its process was drawn anew an hour later: nobody worked then.
+        lastActiveAt: '2099-01-01T11:18:11.000Z',
       },
       [
         { role: 'user', text: 'finishes' },
@@ -574,12 +575,13 @@ describe('a finished turn (POD-9404)', () => {
       word: 'idle',
       turn: { state: 'finished', startedAt: AT, finishedAt: ENDED, failure: null },
       result: {
+        session: task.sessionId,
         conversation: task.sessionId,
         cut: false,
         agentText: { text: 'Dark mode is in.\n\nSee ~/notes.' },
       },
       lastActivityAt: ENDED,
-      sessions: [{ state: 'ready', turn: null, turnState: 'finished' }],
+      sessions: [{ state: 'ready', openTurn: null, turn: null, turnState: 'finished' }],
     })
     expect(got.text).toContain('Dark mode is in.')
 
@@ -589,6 +591,11 @@ describe('a finished turn (POD-9404)', () => {
       { task: task.task, lastActivityAt: ENDED, turn: { state: 'finished' }, agentState: 'ready' },
     ])
     expect(since.tasks[0].updatedAt < ENDED).toBe(true)
+    expect((await h.ok('list_tasks', { updatedSince: '2099-01-01T11:00:00Z' })).tasks).toEqual([])
+    const inTurn = async (...turns: string[]) =>
+      (await h.ok('list_tasks', { turns })).tasks.map((t: { title: string }) => t.title)
+    expect(await inTurn('finished', 'failed')).toEqual(['finishes'])
+    expect(await inTurn('asked-you')).toEqual([])
     await h.o.call.issues.close({ id: other.id, reason: 'done' })
     const words = async (...asked: string[]) =>
       (await h.ok('list_tasks', { words: asked })).tasks.map((t: { title: string }) => t.title)
@@ -617,6 +624,18 @@ describe('a finished turn (POD-9404)', () => {
     expect(turnOf({ ...seat, agentState: state(over) })?.state).toBe(expected)
   })
 
+  it('a crash after the turn counts as activity, a sleep does not', () => {
+    const seat = {
+      sessionId: asSessionId(derivedUuid('s')),
+      agentState: state({ idle: { kind: 'done' as const } }),
+      lastActiveAt: '2099-01-01T12:00:00.000Z',
+    }
+    const at = (word: 'idle' | 'error', status: string) =>
+      lastActivityOf(AT, [{ ...seat, word, status }])
+    expect(at('idle', 'hibernated')).toBe(ENDED)
+    expect(at('error', 'exited')).toBe(seat.lastActiveAt)
+  })
+
   it('an earlier message never stands in for an answer that is not stored yet', async () => {
     const sessionId = asSessionId(derivedUuid('s'))
     const turn = (summary?: string) =>
@@ -643,6 +662,7 @@ describe('a finished turn (POD-9404)', () => {
     })
     expect(await answer([said, { role: 'user', text: 'Go on' }])).toBeNull()
     expect(await answer([{ role: 'assistant', text: 'One line.\nAnother long line.' }])).toEqual({
+      session: sessionId,
       conversation: sessionId,
       at: ENDED,
       cut: true,

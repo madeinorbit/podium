@@ -571,15 +571,25 @@ describe('wait_for_tasks', () => {
       const finished = await wait(first.cursor)
       expect(finished.tasks[0]).toMatchObject({
         word: 'idle',
-        news: 'changed',
+        news: 'turn-ended',
         was: 'working',
         turn: { state: 'finished', finishedAt: T1, sessionId: sid },
         result: { conversation: sid, agentText: { text: 'All tests pass.' } },
       })
-      expect(await wait(finished.cursor)).toMatchObject({
-        stillWaiting: true,
+      // Told already, and nothing runs: waiting on is no use.
+      const rest = await wait(finished.cursor)
+      expect(rest).toMatchObject({
+        stillWaiting: false,
         tasks: [{ news: null, turn: { state: 'finished' }, result: null }],
       })
+      expect(rest.next).toMatch(/Nothing new.*stop waiting/)
+      // Who waits for the first time hears that it is over.
+      const late = await wait()
+      expect(late).toMatchObject({
+        stillWaiting: false,
+        tasks: [{ news: 'turn-ended', result: { agentText: { text: 'All tests pass.' } } }],
+      })
+      expect(late.next).toMatch(/stop waiting.*was over before this call/)
       // Another whole turn went by, under the same word.
       await h.patch(sid, { agentState: { ...IDLE, turnStartedAt: '2026-12-28T11:00:00.000Z' } })
       const again = await wait(finished.cursor)
@@ -587,7 +597,15 @@ describe('wait_for_tasks', () => {
       await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
       const failed = await wait(again.cursor)
       expect(failed.tasks[0]).toMatchObject({ news: 'error', turn: { state: 'failed' } })
-      expect((await wait(failed.cursor)).stillWaiting).toBe(true)
+      expect((await wait(failed.cursor)).tasks[0].news).toBe(null)
+      // One that began to work again is no news.
+      await h.patch(sid, { agentState: { ...IDLE, idle: done } })
+      const idle = await wait(failed.cursor)
+      await h.patch(sid, { agentState: WORKING })
+      expect(await wait(idle.cursor)).toMatchObject({
+        stillWaiting: true,
+        tasks: [{ word: 'working', news: null }],
+      })
       // A new question comes with its text and the id that reply takes.
       await sessionColumns(h.o.reg).setOffer(h.o.reg.live.sessions.serverWriter, {
         sessionId: sid,

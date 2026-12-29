@@ -12,6 +12,7 @@
  */
 
 import { isAgentFieldSet, type ModelChoiceWire } from '@podium/model'
+import { ALERT_STATES } from '../assistant-connections/notify-service'
 import { connectionName } from '../assistant-connections/service'
 import { REMEMBERED_SCHEMA, rememberedLine } from './defaults-tool'
 import { labelNames } from './labels'
@@ -79,7 +80,8 @@ function agentView(
       ...(JSON.stringify(model.efforts ?? []) === usual ? {} : { efforts: model.efforts ?? [] }),
       ...(on.length === lists.length ? {} : { machines: on }),
     })),
-    moreModels: total - shown.length,
+    // With `model` every match is shown, and the others are not what was asked for.
+    moreModels: filter.model ? 0 : total - shown.length,
   }
 }
 
@@ -150,8 +152,14 @@ export const LIST_OPTIONS_TOOL: AssistantTool = {
             description: 'Why start_task refuses what is remembered now, and what to do.',
           },
           profile: { ...NULLABLE, description: 'The agent profile chosen for you in Settings.' },
+          alerts: {
+            type: 'string',
+            enum: [...ALERT_STATES],
+            description:
+              'Whether Podium calls your webhook when a task you started finishes a step, needs an answer or fails; there is no other kind of alert. off: never promise one; only the person can switch it on, in Podium: Settings › Connections › this assistant › Tell it when something happens. stopped: Podium switched it off because its calls failed; the person sees why there. unavailable: this Podium sends none.',
+          },
         },
-        required: ['name', 'tasks', 'repos', 'remembered', 'problem', 'profile'],
+        required: ['name', 'tasks', 'repos', 'remembered', 'problem', 'profile', 'alerts'],
       },
       default: {
         type: 'object',
@@ -240,7 +248,7 @@ export const LIST_OPTIONS_TOOL: AssistantTool = {
             moreModels: {
               type: 'integer',
               description:
-                'Models not shown; pass agent or model to see them. start_task takes them by name.',
+                'Older or further models not shown; pass model with a part of their name to see them. Always 0 with model: every match is shown. start_task takes them by name.',
             },
           },
           required: ['agent', 'name', 'efforts', 'models', 'moreModels'],
@@ -278,15 +286,17 @@ export const LIST_OPTIONS_TOOL: AssistantTool = {
     const { connection, principal } = ctx
     const { defaults } = connection
     const repo = typeof args.repo === 'string' ? await resolveRepo(ctx, args.repo) : undefined
-    const [fleet, rows, saved, { planned, problem }, labels, repos, names] = await Promise.all([
-      readFleet(ctx),
-      repo ? ctx.reads.repos() : [],
-      ctx.services.agentProfiles.list(),
-      withNothingNamed(ctx, repo),
-      labelNames(ctx),
-      principal.repos === null ? null : allowedRepoNames(ctx),
-      ctx.services.machines.machineNames(defaults.machineId ? [defaults.machineId] : []),
-    ])
+    const [fleet, rows, saved, { planned, problem }, labels, repos, names, alerts] =
+      await Promise.all([
+        readFleet(ctx),
+        repo ? ctx.reads.repos() : [],
+        ctx.services.agentProfiles.list(),
+        withNothingNamed(ctx, repo),
+        labelNames(ctx),
+        principal.repos === null ? null : allowedRepoNames(ctx),
+        ctx.services.machines.machineNames(defaults.machineId ? [defaults.machineId] : []),
+        ctx.services.assistantAlerts.state(connection.id),
+      ])
     const only = {
       agent: args.agent === undefined ? undefined : agentNamed(String(args.agent)),
       machine: args.machine === undefined ? undefined : machineNamed(fleet, String(args.machine)),
@@ -342,6 +352,7 @@ export const LIST_OPTIONS_TOOL: AssistantTool = {
         remembered: rememberedView(defaults, fleet, names),
         problem,
         profile,
+        alerts,
       },
       default: {
         agent: agentName(planned.agent),
@@ -365,6 +376,7 @@ export const LIST_OPTIONS_TOOL: AssistantTool = {
     const lines = [
       `You are ${literal(c.name)}. You may use ${c.tasks === 'all' ? 'all of the person’s tasks' : 'only the tasks you started'} in ${c.repos === null ? 'every repository' : `these repositories: ${c.repos.map(literal).join(', ') || 'none'}`}.`,
       `Remembered for every task: ${rememberedLine(c.remembered) ?? 'nothing'}`,
+      `Alerts to your webhook: ${c.alerts}`,
       ...(problem ? [`start_task without a name is refused now: ${problem}`] : []),
       `Default: ${d.agent}, ${d.model ? literal(d.model) : 'its default model'}${d.effort ? `, effort ${literal(d.effort)}` : ''}${d.machine ? `, on ${literal(d.machine)}` : ', no machine is online'}${d.profile ? ` (profile ${literal(d.profile)})` : ''}`,
       ...(nothing ? [nothing] : []),

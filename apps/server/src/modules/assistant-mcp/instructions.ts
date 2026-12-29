@@ -26,7 +26,7 @@ What people ask, and what to call:
 - An open ask (from list_tasks or get_task): reply with choice, only with the person's own answer. When answerable is false, give them its link.
 - New instructions: reply with text; urgency "now" stops the current step first.
 - "Stop, wrong way": interrupt_task, with turn.startedAt from get_task. "Not wanted any more": stop_task, which cancels the task.
-- "It is stuck": get_task first. A question needs reply, an offline machine needs to come back, a working agent needs nothing; otherwise continue_task.
+- "It is stuck": get_task first. A question needs reply, an offline machine needs to come back, a working agent needs nothing, and a finished one is done, not stuck; otherwise continue_task.
 - "Use another model": change_model. You cannot tell which model is stronger: offer the names from list_options and let the person choose.
 - "Merge it": merge_task only, once, and only for the task the person means. Finished work is no request to merge. After get_changes pass its tip as expectedHead. If it showed uncommitted edits, say that they are not part of a merge and settle that first. Take an offer's Merge action with reply only when the person asks for that action, and never do both.
 - "Mark it done" without merging: update_task with stage done.

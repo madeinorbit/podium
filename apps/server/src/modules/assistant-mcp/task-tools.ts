@@ -65,7 +65,12 @@ import { guardConnectionReply } from '../assistant-connections/guard'
 import { type AssistantRepoChoice, repoChoices } from '../assistant-connections/registry'
 import { repoBaseName, withRepoNames } from '../assistant-connections/repo-names'
 import { connectionName } from '../assistant-connections/service'
-import { taskTurnOf } from '../assistant-connections/turn'
+import {
+  lastActivityOf,
+  TURN_STATES,
+  type TurnState,
+  taskTurnOf,
+} from '../assistant-connections/turn'
 import { unsupportedAnswerReason } from '../interactions/service'
 import { commandAccess } from '../issues/command-ctx'
 import { knownLabels } from './labels'
@@ -91,7 +96,7 @@ import {
 } from './start-options'
 import { oneLine } from './text'
 import { literal, ToolRefusal } from './tool-refusal'
-import type { AskSubject, AssistantTool, AssistantToolContext } from './tools'
+import type { AskSubject, AssistantTask, AssistantTool, AssistantToolContext } from './tools'
 import {
   answerLine,
   answerOf,
@@ -821,7 +826,7 @@ const WORD: JsonSchemaType = {
   type: 'string',
   enum: [...TASK_WORDS],
   description:
-    "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine.",
+    "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which.",
 }
 const AGENT_TEXT: JsonSchemaType = {
   type: 'object',
@@ -1206,7 +1211,8 @@ function keysetOf(cursor: string): TaskListingKeyset {
 
 const LAST_ACTIVITY: JsonSchemaType = {
   type: 'string',
-  description: 'When something last happened: a change of the task or activity of its agents.',
+  description:
+    'When something last happened: the task changed, or an agent worked, ended its turn or failed. An agent that is put to sleep or woken does not move it.',
 }
 
 const listTasks: AssistantTool = {
@@ -1230,6 +1236,14 @@ const listTasks: AssistantTool = {
         minItems: 1,
         maxItems: TASK_WORDS.length,
         description: 'Only tasks with one of these words, e.g. ["needs-you", "error"].',
+      },
+      turns: {
+        type: 'array',
+        items: { type: 'string', enum: [...TURN_STATES] },
+        minItems: 1,
+        maxItems: TURN_STATES.length,
+        description:
+          'Only tasks whose turn.state is one of these, e.g. ["finished", "failed"] for what agents are through with.',
       },
       mine: { type: 'boolean', description: 'true: only the tasks this assistant started.' },
       text: {
@@ -1355,9 +1369,17 @@ const listTasks: AssistantTool = {
       typeof asked === 'string'
         ? [(await resolveRepo(ctx, asked)).id]
         : named.filter((choice) => mayUse(ctx, choice.id)).map((choice) => choice.id)
-    // A word is the deck's to say, so a filter by it looks at more tasks than it lists. One more
+    // A word is the deck's to say, so a filter by it, by a turn or by the time of the last activity
+    // looks at more tasks than it lists. One more
     // than is looked at says whether there are others.
-    const looked = words.size === 0 || onlyDone ? limit : LIST_READ_MAX
+    const turns = new Set((args.turns ?? []) as TurnState[])
+    const plain = (words.size === 0 || onlyDone) && turns.size === 0 && since === undefined
+    const looked = plain ? limit : LIST_READ_MAX
+    const fits = ({ node, turn, lastActivityAt }: AssistantTask): boolean =>
+      (words.size === 0 || words.has(node.word)) &&
+      (turns.size === 0 || (turn !== null && turns.has(turn.state))) &&
+      // The read's own time also moves when an agent is put to sleep.
+      (since === undefined || Date.parse(lastActivityAt) >= since)
     const found = await ctx.reads.tasks({
       repoIds,
       closed: words.has('done') && !onlyDone ? 'any' : onlyDone,
@@ -1372,7 +1394,7 @@ const listTasks: AssistantTool = {
     for (const task of found.slice(0, looked)) {
       if (page.length === limit) break
       last = task.after
-      if (words.size === 0 || words.has(task.node.word)) page.push(task)
+      if (fits(task)) page.push(task)
     }
     const nextCursor = last && last.id !== found.at(-1)?.after.id ? cursorOf(last) : null
     const listed = page.sort((a, b) => urgency(a.node.word) - urgency(b.node.word))
@@ -1545,7 +1567,8 @@ const getTask: AssistantTool = {
     const merge = mergeView(report)
     const landing = mergeLine(report, merge)
     const shown = await shownText(ctx)
-    const latestTurn = taskTurnOf(turnSeats(report, state.node))
+    const seats = turnSeats(report, state.node)
+    const latestTurn = taskTurnOf(seats)
     const turn = turnView(latestTurn, shown)
     const result = await answerOf(ctx, latestTurn, shown, ANSWER_MAX)
     const structured = {
@@ -1561,11 +1584,7 @@ const getTask: AssistantTool = {
       merge,
       turn,
       result,
-      lastActivityAt: (report.sessions ?? []).reduce(
-        (latest, { lastActiveAt }) =>
-          lastActiveAt && lastActiveAt > latest ? lastActiveAt : latest,
-        report.updatedAt,
-      ),
+      lastActivityAt: lastActivityOf(report.updatedAt, seats),
       sessions: await sessionRuns(ctx, report, state.node),
       summary: report.description,
       asks,

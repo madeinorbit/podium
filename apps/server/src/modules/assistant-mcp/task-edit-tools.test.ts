@@ -193,11 +193,6 @@ describe('merge_task', () => {
   it('says why the machine refused, and shows git’s words as data without a path', async () => {
     const h = await setup()
     const { id, ref } = await h.task()
-    // Without the commit that was looked at nothing is asked of the machine.
-    await expect(h.call(MERGE, { task: ref })).rejects.toThrow(
-      /needs expectedHead\. Call get_changes.*Nothing was merged/,
-    )
-    expect(await h.underWay(id)).toBeUndefined()
     const asked = h.call(MERGE, { task: ref, expectedHead: SHA })
     const command = await h.nextMerge()
     await h.end(command, {

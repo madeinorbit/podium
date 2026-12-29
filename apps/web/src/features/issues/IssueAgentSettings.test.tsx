@@ -10,6 +10,7 @@ import { IssueAgentSettings } from './IssueAgentSettings'
 const state = vi.hoisted(() => ({
   updateIssue: vi.fn(async () => {}),
   settings: undefined as { codingHarness: string } | undefined,
+  autoMachine: undefined as string | undefined,
 }))
 vi.mock('@/lib/my-preferences', () => ({
   useMyCodingHarness: () => state.settings?.codingHarness,
@@ -17,6 +18,10 @@ vi.mock('@/lib/my-preferences', () => ({
 vi.mock('@/app/store', () => ({
   readFixture: (select: (store: unknown) => unknown) =>
     select({ updateIssue: state.updateIssue, trpc: {} }),
+}))
+vi.mock('@/app/command-launch-data', () => ({
+  useCommandTargetMachines: (_repo: unknown, _machines: unknown, kinds: string[]) =>
+    Object.fromEntries(kinds.map((kind) => [kind, state.autoMachine])),
 }))
 vi.mock('./use-agent-fleet-options', () => ({
   useAgentFleet: () => ({
@@ -29,7 +34,9 @@ afterEach(() => {
   cleanup()
   closeSetupAgents()
   modelCatalogFixture.current = {}
+  modelCatalogFixture.byMachine = {}
   state.settings = undefined
+  state.autoMachine = undefined
   vi.clearAllMocks()
 })
 
@@ -55,6 +62,20 @@ it('follows my coding harness for auto and pins it with a chosen model', async (
       defaultModel: 'reported-codex',
     }),
   )
+})
+
+it('lists the models of the machine Auto would start on', async () => {
+  state.autoMachine = 'machine-a'
+  modelCatalogFixture.byMachine = {
+    'machine-a': {
+      catalog: { 'claude-code': [{ value: 'opus', label: 'Opus on A' }] },
+      status: 'ready',
+    },
+  }
+  render(<IssueAgentSettings issue={makeIssue({ defaultAgent: 'claude-code' })} machines={[]} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Model' }))
+  expect(await screen.findByRole('menuitem', { name: 'Opus on A' })).toBeTruthy()
+  expect(screen.queryByText(/model list is unavailable/)).toBeNull()
 })
 
 it('keeps an explicit issue harness authoritative over my coding harness', () => {

@@ -974,6 +974,7 @@ export interface SessionRunView extends RunView {
   readonly state: string
   readonly turn: string | null
   readonly turnState: TurnState | null
+  readonly openTurn: string | null
 }
 
 const NULLABLE = { type: ['string', 'null'] } as const
@@ -1022,15 +1023,16 @@ export const SESSION_RUNS_SCHEMA = {
         type: 'string',
         description: STATE_WORDS,
       },
-      turn: {
+      openTurn: {
         ...NULLABLE,
         description:
-          'When the turn it works on began, for interrupt_task; null while it works on none.',
+          'When the turn it is in now began, for interrupt_task; null while it is in none, as after a finished one.',
       },
+      turn: { ...NULLABLE, description: 'The old name of openTurn.' },
       turnState: { ...NULLABLE, description: 'What became of its latest turn, as in turn.state.' },
       ...RUN_PROPERTIES,
     },
-    required: ['sessionId', 'state', 'turn', 'turnState', ...RUN_REQUIRED],
+    required: ['sessionId', 'state', 'openTurn', 'turn', 'turnState', ...RUN_REQUIRED],
   },
 } as const
 
@@ -1075,18 +1077,25 @@ interface LiveSession {
   readonly status?: string
   readonly machineId?: MachineId
   readonly agentState?: AgentRuntimeState
+  readonly lastActiveAt?: string
 }
 
 /** The agents seated on a task, as their turns are read (`turnOf`). */
 export function turnSeats(
   task: { readonly sessions?: readonly LiveSession[] },
   node: Pick<IssueDeckNode, 'sessions'>,
-): TurnSeat[] {
+): (TurnSeat & { readonly lastActiveAt?: string | undefined })[] {
   const live = new Map((task.sessions ?? []).map((session) => [session.sessionId, session]))
   return node.sessions.map(({ sessionId, word, status }) => {
     const row = live.get(sessionId)
     // The row's own status: the deck shows both a start and a run as reconnecting.
-    return { sessionId, word, status: row?.status ?? status, agentState: row?.agentState }
+    return {
+      sessionId,
+      word,
+      status: row?.status ?? status,
+      agentState: row?.agentState,
+      lastActiveAt: row?.lastActiveAt,
+    }
   })
 }
 
@@ -1113,11 +1122,13 @@ export async function sessionRuns(
     const view = views[index]
     if (!view) return []
     const agent = seat.agentState
+    const openTurn = agent && IN_TURN.has(agent.phase) ? (agent.turnStartedAt ?? null) : null
     return [
       {
         sessionId: seat.sessionId,
         state: agentStateOf(seat.status, view.machineOnline),
-        turn: agent && IN_TURN.has(agent.phase) ? (agent.turnStartedAt ?? null) : null,
+        openTurn,
+        turn: openTurn,
         turnState: turnOf(seat)?.state ?? null,
         ...view,
       },
@@ -1136,7 +1147,7 @@ export async function taskRun(
 ): Promise<{ readonly run: RunView; readonly state: string } | null> {
   const [first] = await sessionRuns(ctx, task, node)
   if (first) {
-    const { sessionId: _id, state, turn: _turn, turnState: _state, ...run } = first
+    const { sessionId: _id, state, openTurn: _open, turn: _turn, turnState: _state, ...run } = first
     return { run, state }
   }
   // A pick a machine stopped offering since is the start's to report, on the task.

@@ -309,7 +309,7 @@ export const FAMILY_SHAPES: ReadonlyMap<string, readonly (string | number)[]> = 
   // A flight deck's seat columns, provenance, children and open asks (POD-7431).
   ['apps/server/src/store/sessions.ts:seatFactsOfIssueIds', SIZES],
   ['apps/server/src/store/sessions.ts:seatFactsOfIds', SIZES],
-  ['apps/server/src/store/sessions.ts:agentStatesOfIds', SIZES],
+  ['apps/server/src/store/sessions.ts:agentActivityOfIds', SIZES],
   ['apps/server/src/store/sessions.ts:seatFactsOfResumeValues', SIZES],
   ['apps/server/src/store/issues.ts:liveIssuesStartedBy', SIZES],
   ['apps/server/src/store/issues.ts:liveUnarchivedChildRows', SIZES],

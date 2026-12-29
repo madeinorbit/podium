@@ -158,7 +158,7 @@
         "word": {
           "type": "string",
           "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
-          "description": "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine."
+          "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
         },
         "wordLabel": {
           "type": "string",
@@ -287,11 +287,28 @@
           "items": {
             "type": "string",
             "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
-            "description": "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine."
+            "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
           },
           "minItems": 1,
           "maxItems": 7,
           "description": "Only tasks with one of these words, e.g. [\"needs-you\", \"error\"]."
+        },
+        "turns": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "working",
+              "finished",
+              "asked-you",
+              "waiting-for-open-todos",
+              "interrupted",
+              "failed"
+            ]
+          },
+          "minItems": 1,
+          "maxItems": 6,
+          "description": "Only tasks whose turn.state is one of these, e.g. [\"finished\", \"failed\"] for what agents are through with."
         },
         "mine": {
           "type": "boolean",
@@ -345,7 +362,7 @@
               "word": {
                 "type": "string",
                 "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
-                "description": "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine."
+                "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
               },
               "wordLabel": {
                 "type": "string",
@@ -381,7 +398,7 @@
               },
               "lastActivityAt": {
                 "type": "string",
-                "description": "When something last happened: a change of the task or activity of its agents."
+                "description": "When something last happened: the task changed, or an agent worked, ended its turn or failed. An agent that is put to sleep or woken does not move it."
               },
               "turn": {
                 "type": ["object", "null"],
@@ -583,7 +600,7 @@
         "word": {
           "type": "string",
           "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
-          "description": "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine."
+          "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
         },
         "wordLabel": {
           "type": "string",
@@ -688,9 +705,13 @@
           "type": ["object", "null"],
           "description": "The last thing the agent said in that turn: its answer when turn is finished. Null while it works.",
           "properties": {
-            "conversation": {
+            "session": {
               "type": "string",
               "description": "Pass it to read_messages to read the rest."
+            },
+            "conversation": {
+              "type": "string",
+              "description": "The old name of session."
             },
             "at": {
               "type": ["string", "null"]
@@ -710,11 +731,11 @@
               "required": ["text"]
             }
           },
-          "required": ["conversation", "at", "cut", "agentText"]
+          "required": ["session", "conversation", "at", "cut", "agentText"]
         },
         "lastActivityAt": {
           "type": "string",
-          "description": "When something last happened: a change of the task or activity of its agents."
+          "description": "When something last happened: the task changed, or an agent worked, ended its turn or failed. An agent that is put to sleep or woken does not move it."
         },
         "sessions": {
           "type": "array",
@@ -729,9 +750,13 @@
                 "type": "string",
                 "description": "The agent’s process, not its work: turn in get_task says whether it works or finished. queued: its machine is offline, and it starts when that is back. starting. ready: it is up and takes messages. unreachable: it was up, then its machine went offline. parked: asleep, a message wakes it. stopped."
               },
+              "openTurn": {
+                "type": ["string", "null"],
+                "description": "When the turn it is in now began, for interrupt_task; null while it is in none, as after a finished one."
+              },
               "turn": {
                 "type": ["string", "null"],
-                "description": "When the turn it works on began, for interrupt_task; null while it works on none."
+                "description": "The old name of openTurn."
               },
               "turnState": {
                 "type": ["string", "null"],
@@ -773,6 +798,7 @@
             "required": [
               "sessionId",
               "state",
+              "openTurn",
               "turn",
               "turnState",
               "agent",
@@ -934,7 +960,7 @@
         "word": {
           "type": "string",
           "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
-          "description": "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine."
+          "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
         },
         "wordLabel": {
           "type": "string",

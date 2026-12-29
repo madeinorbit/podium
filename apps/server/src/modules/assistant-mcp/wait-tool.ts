@@ -75,8 +75,8 @@ interface Watched {
   /** What news is measured from: the caller's cursor, else the first read of this call. */
   before: Seen | undefined
   now: Seen
-  /** The caller was told of it before, by the cursor it passed. */
-  readonly told: boolean
+  /** Its news was there before this call. */
+  early: boolean
   stage: string
   turn: Turn | null
   /** The open asks behind `now`. */
@@ -97,11 +97,20 @@ function turnEnded(before: Seen, now: Seen): boolean {
   })
 }
 
-export function newsSince(before: Seen | undefined, now: Seen): News | null {
+/**
+ * `ended`: the task's latest turn is over. It counts when the caller was told nothing yet: the
+ * agent may have been through before the first wait began.
+ */
+export function newsSince(before: Seen | undefined, now: Seen, ended: boolean): News | null {
   const { word } = now
   const ends = word === 'needs-you' || word === 'error' || word === 'done' ? word : null
-  if (before === undefined) return ends
-  if (before.word !== word) return ends ?? 'changed'
+  if (before === undefined) return ends ?? (word === 'idle' && ended ? 'turn-ended' : null)
+  if (before.word !== word) {
+    if (ends) return ends
+    if (turnEnded(before, now)) return 'turn-ended'
+    // An agent that only began, or was only woken.
+    return before.word === 'idle' && word === 'working' ? null : 'changed'
+  }
   if (now.asks.some((ask) => !before.asks.includes(ask))) return 'needs-you'
   // The same word again after another turn: it failed again, or finished another step.
   return turnEnded(before, now) ? (word === 'error' ? word : 'turn-ended') : null
@@ -156,7 +165,8 @@ async function readNow(ctx: AssistantToolContext, task: Watched): Promise<void> 
   task.asks = asks
   task.turn = taskTurnOf(seats)
   task.records = recordsOf(node)
-  task.news = newsSince(task.before, task.now)
+  task.news = newsSince(task.before, task.now, task.turn !== null && !task.turn.open)
+  task.early = task.news !== null && task.before === undefined
   task.before ??= task.now
 }
 
@@ -239,6 +249,9 @@ async function watch(
   })
 }
 
+/** Words under which nothing goes on by itself. */
+const AT_REST: ReadonlySet<TaskWord> = new Set(['idle', 'error', 'done'])
+
 const NEWS_TEXT: Readonly<Record<News, string>> = {
   'needs-you': 'needs the person',
   error: 'failed; continue_task tries again',
@@ -252,7 +265,7 @@ const NULLABLE_WORD: JsonSchemaType = { type: ['string', 'null'] }
 export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
   name: 'wait_for_tasks',
   title: 'Wait for tasks',
-  description: `Wait until something happens on up to ${WAIT_MAX_TASKS} tasks, instead of calling get_task again and again. It answers when a task needs the person, failed, is done, changes its word or finishes a step (which can leave the work open), with the new question or the agent's answer, so get_task is not needed after it; else after ${WAIT_MAX_SECONDS} seconds with stillWaiting. To wait on, call it with the same tasks and the last cursor as after; nothing in between is missed. Put all tasks in one call. Podium sends nothing after you stop calling, unless the person switched on alerts for you in Settings: when you cannot keep waiting, tell the person so.`,
+  description: `Wait until something happens on up to ${WAIT_MAX_TASKS} tasks, instead of calling get_task again and again. It answers when a task needs the person, failed, is done, changes its word or finishes a step (which can leave the work open), with the new question or the agent's answer, so get_task is not needed after it; else after ${WAIT_MAX_SECONDS} seconds. An agent that was through before your first call is answered at once. While stillWaiting is true, call it again with the last cursor as after; nothing in between is missed. When it is false and next says that nothing runs, stop. Put all tasks in one call. Podium sends nothing after you stop calling, unless alerts are on (connection.alerts in list_options): when you cannot keep waiting and they are not, tell the person so.`,
   inputSchema: {
     type: 'object',
     properties: {
@@ -285,7 +298,8 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
     properties: {
       stillWaiting: {
         type: 'boolean',
-        description: 'true: the time is up and nothing happened yet; call again to wait on.',
+        description:
+          'true: the time is up, nothing happened yet and something may still; call again. false: there is news, or nothing runs on any of these tasks, so waiting on is no use: see next.',
       },
       cursor: { type: 'string', description: 'Pass it as after in the next call.' },
       next: { type: 'string', description: 'What to do now.' },
@@ -299,7 +313,7 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
               ...NULLABLE_WORD,
               enum: ['needs-you', 'error', 'done', 'changed', 'turn-ended', null],
               description:
-                'What is new on this task. changed: only its word. turn-ended: an agent finished a step under the same word. null: nothing.',
+                'What is new on this task. turn-ended: an agent ended its turn; turn says how. changed: only its word. null: nothing.',
             },
             was: {
               ...NULLABLE_WORD,
@@ -352,7 +366,7 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
         id,
         ref: displayRef,
         before: told.get(id),
-        told: told.has(id),
+        early: false,
         now: { word: 'not-started', asks: [], turns: {} },
         stage: '',
         turn: null,
@@ -368,24 +382,40 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
     } finally {
       leave?.()
     }
-    const stillWaiting = tasks.every((task) => task.news === null)
-    const resting = tasks.filter((task) => task.news === null && task.now.word === 'idle')
-    const rest =
-      resting.length > 0
-        ? ` No agent works on ${resting.map((task) => task.ref).join(', ')} now; waiting changes nothing there. continue_task or reply gets it going.`
-        : ''
-    const next = !stillWaiting
-      ? 'Tell the person what is new. To wait on, call wait_for_tasks again with this cursor as after.'
-      : leave
-        ? `Nothing happened yet. Call wait_for_tasks again with this cursor as after to wait on.${rest}`
-        : `This was not waited for: other calls already wait. Put all tasks in one call, or call again with this cursor in half a minute.${rest}`
+    const news = tasks.some((task) => task.news !== null)
+    const resting = tasks.filter((task) => AT_REST.has(task.now.word))
+    const allRest = resting.length === tasks.length
+    const stillWaiting = !news && !allRest
+    const refsOf = (some: readonly Watched[]) => some.map((task) => task.ref).join(', ')
+    // One that was over before anybody waited may be older than words just sent to the agent.
+    const early = tasks.filter((task) => task.early && task.news === 'turn-ended')
+    const next = [
+      news ? 'Tell the person what is new.' : allRest ? 'Nothing new.' : 'Nothing happened yet.',
+      ...(allRest
+        ? [
+            'Nothing runs on these tasks now, so stop waiting; reply gives an agent new instructions.',
+          ]
+        : leave
+          ? ['To wait on, call wait_for_tasks again with this cursor as after.']
+          : [
+              'Other calls already wait, so this one did not. Put all tasks in one call, or call again with this cursor in half a minute.',
+            ]),
+      ...(!allRest && resting.length > 0
+        ? [`Leave out ${refsOf(resting)}: nothing runs there.`]
+        : []),
+      ...(early.length > 0
+        ? [
+            `The turn on ${refsOf(early)} was over before this call. If you have only just sent that agent something, call again with this cursor for what comes of it.`,
+          ]
+        : []),
+    ].join(' ')
     const shown = await shownText(ctx)
     const structured = {
       stillWaiting,
       cursor: cursorOf(tasks),
       next,
       tasks: await Promise.all(
-        tasks.map(async ({ ref, now, before, told, stage, news, turn, asks }) => ({
+        tasks.map(async ({ ref, now, before, stage, news, turn, asks }) => ({
           task: ref,
           url: issueUrl(ctx, ref),
           word: now.word,
@@ -394,11 +424,7 @@ export const WAIT_FOR_TASKS_TOOL: AssistantTool = {
           news,
           was: before?.word ?? null,
           turn: turnView(turn, shown),
-          // A task that rested all along is no news, but the caller may not know its answer yet.
-          result:
-            news !== null || (!told && now.word === 'idle')
-              ? await answerOf(ctx, turn, shown, ANSWER_MAX)
-              : null,
+          result: news === null ? null : await answerOf(ctx, turn, shown, ANSWER_MAX),
           asks: news === null ? [] : asks,
         })),
       ),

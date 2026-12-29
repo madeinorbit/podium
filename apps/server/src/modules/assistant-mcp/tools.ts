@@ -116,7 +116,7 @@ export interface AssistantTask {
   readonly mine: boolean
   readonly draft: boolean
   readonly updatedAt: string
-  /** The later of that and its agents' last activity. */
+  /** The later of that and what its agents last did (`lastActivityOf`). */
   readonly lastActivityAt: string
   /** The process of its leading agent (`agentStateOf`); null without one. */
   readonly agentState: string | null

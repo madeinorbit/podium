@@ -113,11 +113,30 @@ export function taskTurnOf(seats: readonly TurnSeat[]): Turn | null {
   return first ?? null
 }
 
+/**
+ * When something last happened on a task: its own change, or what its agents did. An agent whose
+ * turn ended counts by that end: its process moves the row's time again when it is put to sleep
+ * or drawn anew, and nobody worked then. One that works, failed or crashed counts by its row.
+ */
+export function lastActivityOf(
+  updatedAt: string,
+  seats: readonly (TurnSeat & { readonly lastActiveAt?: string | null | undefined })[],
+): string {
+  return seats.reduce((latest, seat) => {
+    const turn = turnOf(seat)
+    const at =
+      turn?.state === 'failed' ? seat.lastActiveAt : (turn?.finishedAt ?? seat.lastActiveAt)
+    return at && at > latest ? at : latest
+  }, updatedAt)
+}
+
 /** Items looked at for the answer: behind it may stand the tool calls the turn ended with. */
 const ITEMS_READ = 50
 
 export interface TurnAnswer {
   /** The conversation it is from: `read_messages` takes it. */
+  readonly session: SessionId
+  /** Its old name. */
   readonly conversation: SessionId
   readonly at: string | null
   /** There is, or may be, more of it. */
@@ -165,6 +184,7 @@ export async function lastAnswer(
   if (!answer) return null
   const page = pageOf(read.shown(answer.text), 0, max)
   return {
+    session: sessionId,
     conversation: sessionId,
     at: answer.at,
     cut: !whole || page.nextOffset !== null,
