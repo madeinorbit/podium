@@ -447,6 +447,7 @@ export const opencodeManifest: AgentManifest = {
         ? { contextOwnedSessionId: input.resumeValue }
         : {}),
       homeDir: input.account.home,
+      env: input.account.env,
       ...(input.startedAtMs !== undefined ? { startedAtMs: input.startedAtMs } : {}),
       onSession: (opencodeSessionId) => host.onResumeValue(opencodeSessionId),
       onModel: (model, effort) => host.onModel?.(model, effort),

@@ -176,10 +176,9 @@ export async function fetchClaudeQuota(deps: QuotaProbeOptions): Promise<AgentQu
     return { ...base, status: 'unauthenticated' }
   }
   if (!token) return { ...base, status: 'unauthenticated' }
-  // The account identity (email) lives in ~/.claude.json, separate from the
-  // credential token, so the overlay can label the account and dedupe machines
-  // signed into the same one. Best-effort — absence just omits the account.
-  const account = await readClaudeAccount(deps.account.home, subscriptionType)
+  // Claude reads .claude.json in HOME unless the account selects CLAUDE_CONFIG_DIR.
+  const stateDir = deps.account.env.CLAUDE_CONFIG_DIR?.trim() || deps.account.home
+  const account = await readClaudeAccount(stateDir, subscriptionType)
   const withAcct = account ? { ...base, account } : base
   if (typeof expiresAt === 'number' && expiresAt <= now) {
     return { ...withAcct, status: 'expired', error: 'token expired (refreshes on next Claude use)' }
@@ -207,7 +206,7 @@ export async function fetchClaudeQuota(deps: QuotaProbeOptions): Promise<AgentQu
   }
 }
 
-/** The Claude account for the overlay: email from ~/.claude.json (oauthAccount),
+/** The Claude account for the overlay: email from .claude.json (oauthAccount),
  *  plan from the credential's subscriptionType. Best-effort — returns undefined
  *  when neither is available so the wire simply omits `account`. */
 async function readClaudeAccount(

@@ -5,6 +5,7 @@ import { asSessionId } from '@podium/model'
 import type { SessionObservationCheckpointV1 } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import { testAccount } from '../../driver/testing/harness-context.js'
+import { withHomeScope } from '../../harness-context.js'
 import { acceptAgentObservation, initialAgentState, reduceAgentState } from '../../observer.js'
 import { agentStateProviderFor } from '../../registry.js'
 import { codexStateProvider } from '../codex/state-provider.js'
@@ -2352,7 +2353,8 @@ describe('bootEvents', () => {
   it('resume → classifies the tail and stamps the last DATED record time, not the mtime', async () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-boot-home-'))
     const cwd = '/home/dev/my.app'
-    const projectDir = join(home, '.claude', 'projects', '-home-dev-my-app')
+    const config = join(home, 'selected')
+    const projectDir = join(config, 'projects', '-home-dev-my-app')
     await mkdir(projectDir, { recursive: true })
     const transcript = join(projectDir, 'conv1.jsonl')
     const realActivity = '2026-06-19T17:45:23.251Z'
@@ -2376,7 +2378,7 @@ describe('bootEvents', () => {
     const events = await claudeCodeStateProvider.bootEvents?.({
       cwd,
       resumeValue: 'conv1',
-      account: testAccount('claude-code', home),
+      account: withHomeScope('claude-code', testAccount('claude-code', home), config),
     })
     expect(events).toEqual([
       {

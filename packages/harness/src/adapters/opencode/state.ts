@@ -14,7 +14,7 @@ import {
   type AgentStateProvider,
   withStateChannel,
 } from '../../agent-state/types.js'
-import type { HarnessAccountScope } from '../../manifest.js'
+import type { HarnessAccountScope, HarnessEnvironment } from '../../manifest.js'
 import { withEventTime } from '../../observer.js'
 import type { OpencodeMessagePartRow } from '../../transcript-types.js'
 import { type StatTick, scheduleStatPoll } from '../../transcript-types.js'
@@ -109,6 +109,7 @@ export function observeOpencodeState(opts: {
    * supply this proof. Missing proof keeps Store context publication closed. */
   contextOwnedSessionId?: string
   homeDir: string
+  env?: HarnessEnvironment
   /** Explicit store path for tests/embedders that already selected one. */
   databasePath?: string
   startedAtMs?: number
@@ -199,13 +200,16 @@ export function observeOpencodeState(opts: {
       return undefined
     }
   }
-  const databasePathFor = (rt: OpencodeCoreRuntime): string | undefined =>
+  // Only an explicitly selected or session-owned database permits discovery by cwd.
+  const sessionDatabasePathFor = (rt: OpencodeCoreRuntime): string | undefined =>
     opts.databasePath ??
     rt.opencodeDbPathForSession({
       homeDir: opts.homeDir,
       podiumSessionId: opts.podiumSessionId,
       resumeValue: opts.resumeValue,
     })
+  const databasePathFor = (rt: OpencodeCoreRuntime): string =>
+    sessionDatabasePathFor(rt) ?? rt.opencodeDbPath(opts.homeDir, opts.env)
   const getDb = (rt: OpencodeCoreRuntime): OpencodeDb => {
     db ??= rt.openOpencodeDb(opts.homeDir, databasePathFor(rt))
     return db
@@ -268,8 +272,7 @@ export function observeOpencodeState(opts: {
     try {
       const candidates = rt.findOpencodeSessions(handle, opts.cwd, discoverSinceMs)
       if (candidates.length === 0) return
-      const databasePath = databasePathFor(rt)
-      if (!databasePath) {
+      if (!sessionDatabasePathFor(rt)) {
         if (!identityFailureReported) {
           identityFailureReported = true
           opts.onEvents([
@@ -528,7 +531,8 @@ async function opencodeBootEvents(opts: {
       homeDir: opts.account.home,
       podiumSessionId: opts.podiumSessionId,
       resumeValue: opts.resumeValue,
-    })
+    }) ??
+    rt.opencodeDbPath(opts.account.home, opts.account.env)
   const db = rt.openOpencodeDb(opts.account.home, databasePath)
   if (!db) return [{ kind: 'session_started' }]
   try {

@@ -2,7 +2,7 @@ import { appendFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
-import { harnessAccount } from '../../harness-context.js'
+import { harnessAccount, withHomeScope } from '../../harness-context.js'
 import { scanHostUsageSources } from '../../inventory/usage.js'
 import type { HarnessAccountScope } from '../../manifest.js'
 import { fileBuckets, mergeBuckets, UsageScanCache, windowBuckets } from '../../usage-records.js'
@@ -574,15 +574,19 @@ describe('fetchClaudeQuota', () => {
     expect(r.account).toEqual({ email: 'me@example.com', plan: 'max' })
   })
 
-  it('still carries the account on an expired token so the overlay can label it', async () => {
+  it('labels an expired login from the selected config directory', async () => {
     const home = homeWithCreds({
       claudeAiOauth: { accessToken: 't', expiresAt: now - 1, subscriptionType: 'max' },
     })
+    const config = join(home, '.claude')
     writeFileSync(
-      join(home, '.claude.json'),
+      join(config, '.claude.json'),
       JSON.stringify({ oauthAccount: { emailAddress: 'me@example.com' } }),
     )
-    const r = await fetchClaudeQuota({ account: acct(home), now })
+    const r = await fetchClaudeQuota({
+      account: withHomeScope('claude-code', acct(home), config),
+      now,
+    })
     expect(r.status).toBe('expired')
     expect(r.account?.email).toBe('me@example.com')
   })

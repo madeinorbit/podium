@@ -15,6 +15,7 @@ import type { AgentObservation } from '@podium/protocol'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { testAccount } from '../../driver/testing/harness-context.js'
+import { withHomeScope } from '../../harness-context.js'
 import {
   acceptAgentObservation,
   initialAgentState,
@@ -2131,10 +2132,11 @@ describe('codexBootEvents (resumed session classification)', () => {
       meta('th-1'),
       rec('task_complete', '2026-07-06T10:05:00.000Z', { last_agent_message: 'All done.' }),
     ])
+    const personal = testAccount('codex', join(home, 'personal'))
     const events = await codexStateProvider.bootEvents!({
       cwd: '/repo/x',
       resumeValue: 'th-1',
-      account: testAccount('codex', home),
+      account: withHomeScope('codex', personal, join(home, '.codex')),
     })
     expect(events[0]?.kind).toBe('turn_completed')
   })

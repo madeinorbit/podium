@@ -99,6 +99,7 @@ export async function claudeBootEvents(opts: {
       resumeValue: opts.resumeValue,
       ...(opts.pathHint ? { pathHint: opts.pathHint } : {}),
       homeDir: opts.account.home,
+      env: opts.account.env,
     })
     if (!transcript) return [{ kind: 'session_started' }]
     try {

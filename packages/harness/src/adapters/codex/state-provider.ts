@@ -127,6 +127,7 @@ async function codexBootEvents(opts: {
       const rollout = await findCodexRolloutPath({
         resumeValue: opts.resumeValue,
         homeDir: opts.account.home,
+        codexHome: opts.account.roots.state,
       })
       if (rollout) {
         const seed = endDeadTurn(
