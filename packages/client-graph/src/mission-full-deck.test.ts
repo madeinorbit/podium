@@ -263,6 +263,8 @@ describe('counting', () => {
       error: 1,
       'needs-you': 1,
       working: 1,
+      waiting: 0,
+      unknown: 0,
       idle: 0,
       blocked: 1,
       'not-started': 4,
@@ -816,7 +818,12 @@ describe('execution buckets', () => {
         issue('agent-task', 3, 'root', { stage: 'backlog' }),
       ],
       sessions: [
-        session('shell', 'shell-task', 'working', { agentKind: 'shell' }),
+        // A shell has no agent state: it is read from `busy` (POD-9385).
+        session('shell', 'shell-task', '', {
+          agentKind: 'shell',
+          agentState: undefined,
+          busy: true,
+        }),
         session('agent', 'agent-task', 'working'),
       ],
     })

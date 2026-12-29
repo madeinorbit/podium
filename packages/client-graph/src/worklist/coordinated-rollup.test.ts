@@ -628,12 +628,14 @@ describe('review round 3', () => {
     { status: 'starting', agentState: { phase: 'ended', since: stamp } },
   ]
 
-  it('R3-1: a starting or reconnecting child delegate with a stale finished phase reads Working', () => {
+  // Turned round by POD-9385: neither a lost link nor a start without a waiting
+  // message is work. The start with one is in the model's state-word.test.ts.
+  it('R3-1: a starting or reconnecting child delegate with a stale finished phase does not work', () => {
     for (const helper of stale) {
       // The child in review is idle too, so only the stale helper can make the epic work.
       const pool = away(fixture({ ...quiet, reviewed: idleDone, busy: helper }))
       try {
-        expectRow(pool, 'epic', { phase: 'working', asking: false })
+        expectRow(pool, 'epic', { phase: 'queued', asking: false })
       } finally {
         pool.dispose()
       }
@@ -651,13 +653,13 @@ describe('review round 3', () => {
         }),
       )
       try {
-        expectRow(pool, 'epic', { phase: 'working' })
-        let working = false
+        expectRow(pool, 'epic', { phase: 'queued' })
+        let working = true
         const stop = autorun(() => {
           working = worklistView(pool).row(pool.issueObject('epic')).visibleWorking
         })
         stop()
-        expect(working).toBe(true)
+        expect(working).toBe(false)
       } finally {
         pool.dispose()
       }
