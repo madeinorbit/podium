@@ -1452,6 +1452,34 @@ type UpdateStartability = {
     reason: string;
 };
 
+/** One remembered choice: the id Settings chooses by, and what people call it. */
+interface AssistantDefault {
+    readonly id: string;
+    readonly name: string;
+}
+/** What it remembers to run every task with; `null` each: nothing. */
+interface AssistantDefaultsView {
+    readonly machine: AssistantDefault | null;
+    readonly agent: AssistantDefault | null;
+    readonly model: AssistantDefault | null;
+    readonly effort: string | null;
+}
+/** A machine the person can have it remember, with the agents and models there. */
+interface AssistantMachineChoice {
+    readonly id: MachineId;
+    readonly name: string;
+    readonly online: boolean;
+    readonly agents: readonly {
+        readonly id: string;
+        readonly name: string;
+        /** The newest of each kind, as the assistant's own list shows them. */
+        readonly models: readonly {
+            readonly id: string;
+            readonly name: string;
+            readonly efforts: readonly string[];
+        }[];
+    }[];
+}
 /** One connection as Settings shows it. */
 interface AssistantConnectionView {
     readonly id: AssistantConnectionId;
@@ -1462,6 +1490,7 @@ interface AssistantConnectionView {
     readonly clientName: string;
     readonly repos: readonly RepoId[] | null;
     readonly agentProfileId: string | null;
+    readonly defaults: AssistantDefaultsView;
     readonly createdAt: string;
     readonly lastUsedAt: string | null;
     /** It sees and steers its person's tasks; else only those it started. */
@@ -1486,6 +1515,12 @@ interface AssistantRepoChoice {
 type Input_assistantConnections_update = {
     agentProfile?: null | string | undefined;
     allTasks?: boolean | undefined;
+    defaults?: null | undefined | {
+        agent?: null | string | undefined;
+        effort?: null | string | undefined;
+        machine?: null | string | undefined;
+        model?: null | string | undefined;
+    };
     id: string;
     name?: null | string | undefined;
     paused?: boolean | undefined;
@@ -6847,6 +6882,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "assistantConnections": {
+        "choices": TRPC.TRPCQueryProcedure<{
+            input: (undefined) | ({
+                [k: string]: unknown;
+            } & {});
+            output: Array<AssistantMachineChoice>;
+            meta: unknown;
+        }>;
         "list": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 [k: string]: unknown;
