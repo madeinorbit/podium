@@ -430,7 +430,7 @@ describe('start: false', () => {
     const record = `eff_${derivedUuid('assistant-start', h.connectionId, row.id, 1)}`
     expect(await h.services.effects.get(record)).toBeUndefined()
     const begun = await h.call('start_task', { task: data.task })
-    expect(['starting', 'running']).toContain(begun.data.agentState)
+    expect(['starting', 'ready']).toContain(begun.data.agentState)
     expect(begun.data.runsWith.model).toBe('claude-fable-5-2')
   })
 })
