@@ -1060,7 +1060,10 @@ describe('a malformed entry fails alone', () => {
     for (const i of [1, 2, 3, 4, 6, 7, 8])
       expect(d.loader.isComplete(oneRecord(ISSUE, `I${i}`)), `I${i}`).toBeDefined()
     expect(d.loader.wasRefused(oneRecord(ISSUE, 'I5'))).toBe(true)
-    // Settled: reading it again sends nothing.
+    // Settled: once what the others come with is in, reading it again sends nothing.
+    // The replica reports the refused fetch once.
+    await d.replica.settled().catch(() => undefined)
+    await settle(d)
     const sent = count.sent
     d.loader.request([oneRecord(ISSUE, 'I5')], 'visible')
     await settle(d)
