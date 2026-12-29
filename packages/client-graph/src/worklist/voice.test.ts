@@ -1,5 +1,6 @@
 import { autorun } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
+import { liveFixture } from '../live-fixture'
 import { MobxPool } from '../pool'
 import { WorklistIssue } from './issue'
 import { worklistView } from './view-model'
@@ -16,6 +17,58 @@ const base: RowVoiceInput = {
 }
 
 describe('Work voice projections', () => {
+  it('shows the same word and tone on a staffed sidebar and phone work row across a lost link', () => {
+    const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.now() })
+    const link = liveFixture(pool)
+    const stamp = new Date(Date.now() - 12 * 60_000).toISOString()
+    const issue = {
+      id: 'task',
+      title: 'Task',
+      stage: 'in_progress',
+      seq: 1,
+      repoId: 'repo',
+      deps: [],
+      updatedAt: stamp,
+      createdAt: stamp,
+    }
+    const session = (agentState: object) => ({
+      kind: 'session',
+      id: 's',
+      value: {
+        sessionId: 's',
+        machineId: 'm',
+        issueId: 'task',
+        status: 'live',
+        agentKind: 'codex',
+        title: 'Agent',
+        cwd: '/repo',
+        lastActiveAt: stamp,
+        agentState: { since: stamp, ...agentState },
+      },
+    })
+    link.online('m', true)
+    pool.apply({
+      type: 'replace',
+      rows: [
+        { kind: 'issue', id: 'task', value: issue },
+        session({ phase: 'idle', waitingOn: { commands: 1 } }),
+      ] as never,
+    })
+    try {
+      const row = worklistView(pool).knownRow('task')
+      if (!row) throw new Error('Missing fixture task')
+      expect(row.voice).toMatchObject({ word: 'Waiting', tone: 'active' })
+      pool.apply({ type: 'update', rows: [session({ phase: 'working' })] as never })
+      expect(row.voice).toMatchObject({ word: 'Working', tone: 'working' })
+      link.online('m', false)
+      expect(row.voice).toMatchObject({ word: 'was working, 12 min ago', tone: 'idle' })
+      pool.apply({ type: 'update', rows: [session({ phase: 'errored' })] as never })
+      expect(row.voice).toMatchObject({ word: 'Error', tone: 'error' })
+    } finally {
+      pool.dispose()
+    }
+  })
+
   it('preserves the former full voice across status, precedence, continuation and progress combinations', () => {
     const issues = [
       ...['backlog', 'planning', 'in_progress', 'review', 'done'].map((stage) => ({

@@ -10,6 +10,9 @@ import {
   issueLanding,
   issueStatusLabel,
   issueStatusOf,
+  type SessionStanding,
+  standingText,
+  standingTone,
 } from '@podium/model/browser'
 import type { SidebarRowValues, SidebarTiming } from './sidebar-row'
 
@@ -43,7 +46,17 @@ export interface RowVoice {
   sub: string | null
 }
 
+const toneOf = {
+  error: 'error',
+  attention: 'needs',
+  working: 'working',
+  ready: 'active',
+  neutral: 'idle',
+} as const satisfies Record<ReturnType<typeof standingTone>, RowTone>
+
 export interface RowVoiceInput {
+  /** The agent word for a staffed row. Unstaffed tasks keep their workflow status. */
+  agent?: (SessionStanding & { label?: string }) | undefined
   decision: 'merge' | 'review' | null
   phase: SidebarTiming['phase']
   working: boolean
@@ -98,6 +111,14 @@ export function rowVoiceState(input: RowVoiceInput): RowVoiceState {
   }
   if (status === 'cancelled' || status === 'duplicate' || status === 'superseded')
     return { tone: 'closed', word: ISSUE_STATUS_LABELS[status], sub: null, fraction: null }
+  const agent = input.agent
+  if (agent && !(input.awaitingFirstPrompt && agent.word === 'unknown'))
+    return {
+      tone: toneOf[standingTone(agent)],
+      word: agent.label ?? standingText(agent),
+      sub: null,
+      fraction: 'detail',
+    }
   if (input.phase === 'waiting')
     return { tone: 'needs', word: 'Waiting on you', sub: null, fraction: 'detail' }
   if (input.working) return { tone: 'working', word: 'Working', sub: null, fraction: 'detail' }

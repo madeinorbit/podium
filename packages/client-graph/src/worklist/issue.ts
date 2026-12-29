@@ -1,6 +1,12 @@
 import { concertmasterRowMurmur } from '@podium/client-core/values'
 import { lazy } from '@podium/mobx-helpers'
-import { DEFER_NEXT_MESSAGE, leafTasks } from '@podium/model/browser'
+import {
+  coordinatedStanding,
+  DEFER_NEXT_MESSAGE,
+  leafTasks,
+  type TaskStandings,
+  taskStandings,
+} from '@podium/model/browser'
 import { issueDisplayRef, issueRefText } from '@podium/protocol'
 import { compareShallow, compareStructural } from 'mobx'
 import { isConcertmasterSession } from '../concertmaster'
@@ -130,11 +136,46 @@ export class WorklistIssue implements HeldIssue, RowView {
       owner = this.issue.assignee
     return viewer && owner && owner !== viewer ? owner : undefined
   }
+  /** Fold this row's visible seats and its already nested rows with the same
+   * coordinator and delegate lookups as the flight deck. */
+  @lazy({ equals: compareStructural })
+  private get rowStandings(): TaskStandings {
+    const lead = this.issue.ownFacts.coordinatorSessionId
+    return taskStandings(this.issue, {
+      coordinated: this.coordinated,
+      seats: this.sessions.map((session) => ({
+        own: session.standing,
+        lead: session.id === lead,
+        coordinator: coordinatedStanding(session.coordinatorSeat),
+        delegate: coordinatedStanding(session.delegateSeat),
+      })),
+      children: this.nested.flatMap((id) => this.worklist.knownRow(id)?.rowStandings ?? []),
+    })
+  }
+
+  @lazy({ equals: compareStructural })
+  private get agentVoice(): RowVoiceInput['agent'] {
+    if (!this.visibleSessionIds.length) return undefined
+    const { word, stale } = this.rowStandings.own
+    if (word === 'blocked' || word === 'not-started' || word === 'done') return undefined
+    if (stale) {
+      for (const id of this.visibleSessionIds) {
+        const session = this.worklist.pool.sessionObject(id)
+        if (session.standing.stale && session.word === word)
+          return { word, stale, label: session.standingLabel }
+      }
+    }
+    return { word, stale }
+  }
+
   /** Keep optional detail reads behind the voice branch that needs them. */
   private voiceInput(): RowVoiceInput {
     const row = this
     return {
       issue: this.issue,
+      get agent() {
+        return row.agentVoice
+      },
       get decision() {
         return row.decision
       },
@@ -1781,9 +1822,7 @@ export class WorklistIssue implements HeldIssue, RowView {
   }
   @lazy get quietDraft() {
     const first = this.sessions[0]
-    return (
-      this.sessionOnlyDraft && !first?.busy && (!first || first.word === 'unknown')
-    )
+    return this.sessionOnlyDraft && !first?.busy && (!first || first.word === 'unknown')
   }
   /** Phone emphasis also suppresses visibleUnread for a quiet session-only draft. */
   @lazy get emphasizeUnread() {

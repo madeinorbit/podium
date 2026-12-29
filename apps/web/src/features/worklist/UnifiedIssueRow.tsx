@@ -102,7 +102,7 @@ export interface UnifiedIssueRowMenuData {
  *
  * What a subtree still owes this row is its summary. Task progress comes from
  * the formal child-task rollup, while attention and the fleet remain separate
- * agent signals. The status words never infer task state from those sessions.
+ * agent signals. Staffed rows read their word from the worklist companion.
  *
  * Agent drafts (a draft issue whose only content is agents, no worktree) click
  * straight into their session; real issues select the mission.
@@ -265,23 +265,22 @@ function UnifiedIssueRowInner({
   // where they tabulate. A finished row's `67:44 total` does not: it is the tail
   // of a sentence, prose rather than a reading — and on a done row the meta
   // column is already spoken for by the tuck chip.
-  const voice = rowVoice({
-    decision,
-    phase,
-    working,
-    awaitingFirstPrompt: model?.awaitingFirstPrompt,
-    showsChildProgress: model?.showsChildProgress ?? progress.total > 0,
-    progress,
-    issue,
-    continuation:
-      model?.continuation ??
-      (continuationStatus
+  const voice =
+    model?.voice ??
+    rowVoice({
+      decision,
+      phase,
+      working,
+      showsChildProgress: progress.total > 0,
+      progress,
+      issue,
+      continuation: continuationStatus
         ? {
             kind: continuationStatus.split(' · ')[0] ?? continuationStatus,
             ref: continuationStatus.split(' · ').slice(1).join(' · '),
           }
-        : null),
-  })
+        : null,
+    })
   // A CONCERTMASTER'S ROW (POD-7705): its face for the dot, its murmur or its
   // open asks for the word. Every other row keeps its own voice.
   const concertmaster = model?.concertmasterVoice ?? null
