@@ -171,6 +171,14 @@ describe('podium session CLI', () => {
       )
     })
 
+    it('says that a slow move goes on when the relay stops waiting', async () => {
+      const c = client()
+      c.sessions.handoff.mutate.mockRejectedValueOnce(new Error('agent relay timed out'))
+      await expect(runSessionCli(['handoff', 's1', '--to', 'cloud'], c)).rejects.toThrow(
+        /no answer yet: .*Podium goes on with it.*podium session status s1/u,
+      )
+    })
+
     it('refuses an unknown machine name without calling handoff', async () => {
       const c = client()
       await expect(runSessionCli(['handoff', 's1', '--to', 'quiet'], c)).rejects.toThrow(

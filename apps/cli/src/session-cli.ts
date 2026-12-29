@@ -386,7 +386,17 @@ export async function runSessionCli(
       // SessionCliError, and leaking a second class here would print the wrong prefix.
       throw error instanceof MachineCliError ? new SessionCliError(error.message) : error
     }
-    const r = await client.sessions.handoff.mutate({ sessionId, machineId })
+    let r: Awaited<ReturnType<typeof client.sessions.handoff.mutate>>
+    try {
+      r = await client.sessions.handoff.mutate({ sessionId, machineId })
+    } catch (error) {
+      // The relay gives up long before a move that first makes a sandbox can end.
+      if (error instanceof Error && error.message === 'agent relay timed out')
+        throw new SessionCliError(
+          `no answer yet: a move can take several minutes, and Podium goes on with it. Do not ask again; \`podium session status ${sessionId}\` shows the machine it is on`,
+        )
+      throw error
+    }
     if (!r.ok) throw new SessionCliError(r.reason ?? 'handoff was not accepted')
     return args.json === true
       ? JSON.stringify({ command, ok: true, sessionId, machineId, newCwd: r.newCwd })
