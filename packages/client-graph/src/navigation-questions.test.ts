@@ -172,17 +172,18 @@ it('keeps the loading port addressed before the pool import resolves', () => {
   }
 })
 
-it('anchors archived/headless/shell sessions with invalid timestamps and releases addressed path observers', () => {
+it('anchors an archived shell with an invalid timestamp and releases addressed path observers', () => {
   const f = fixture([session('anchor', '/unlisted/sub', { agentKind: 'shell', lastActiveAt: '' })])
   let value = false,
     runs = 0
   const stop = autorun(() => {
     runs++
-    value = f.provider.hasWorktreeSession!('/unlisted') === true
+    value = f.provider.hasWorktreeSession!('/unlisted/') === true
   })
   try {
     expect(value).toBe(true)
-    expect(f.provider.hasWorktreeSession!('/unlisted/')).toBe(false)
+    expect(f.provider.hasWorktreeSession!('/unlisted')).toBe(true)
+    expect(f.provider.hasWorktreeSession!('/unlisted/s')).toBe(false)
     f.publish({
       type: 'update',
       rows: [
@@ -202,6 +203,32 @@ it('anchors archived/headless/shell sessions with invalid timestamps and release
     stop()
     f.publish({ type: 'update', rows: [session('anchor', '/unlisted/sub')] })
     expect(runs).toBe(2)
+  } finally {
+    stop()
+    f.pool.dispose()
+  }
+})
+
+it('updates folder activity for a nested agent at the filesystem root and a trailing slash', () => {
+  const f = fixture([session('agent', '/repo/src', { archived: false })])
+  const seen: number[][] = []
+  const stop = autorun(() => {
+    seen.push(
+      ['/', '/repo/', ''].map((root) =>
+        f.pool.queries.activity({ kind: 'commandRootActivity', roots: [root], agentsOnly: true }),
+      ),
+    )
+  })
+  try {
+    const later = '2021-01-01T00:00:00Z'
+    expect(seen.at(-1)).toEqual([Date.parse(old), Date.parse(old), 0])
+    f.publish({
+      type: 'update',
+      rows: [session('agent', '/repo/src', { archived: false, lastActiveAt: later })],
+    })
+    expect(seen.at(-1)).toEqual([Date.parse(later), Date.parse(later), 0])
+    f.publish({ type: 'update', rows: [session('agent', '/repository', { archived: false })] })
+    expect(seen.at(-1)).toEqual([Date.parse(old), 0, 0])
   } finally {
     stop()
     f.pool.dispose()

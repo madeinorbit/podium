@@ -32,6 +32,9 @@ import { LOADING } from './worklist/rollup'
  * bundle and the list rules the deck components applied to it are deleted;
  * the answers they gave, case by case, are the fingerprints frozen when both
  * ran side by side (each case compared field by field before the deletion).
+ * Removing the synthetic shipping roots changed the seeded corpus. For that
+ * change we replayed the new corpus on the last green reader (c558f28233)
+ * and verified every serialized answer matched before updating the hashes.
  * Every moved fact is covered: views, folds, search, archive, cold crews and
  * the phone's crew, header issue and deck lists.
  */

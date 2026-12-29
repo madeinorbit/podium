@@ -318,10 +318,12 @@ export function createPoolHost({
         return slot.publication
       },
     )
-    const deferred = useDeferredValue(current)
+    // Keep the deferred input stable on a cold attach. Deferring a new publication
+    // there would schedule a second render even though there is no viewport to keep.
+    const deferred = useDeferredValue(current.startup ? current : null)
     // Only the same pool's warm handoff is deferrable. Principal changes,
     // disposal and errors take effect immediately, with no retired records.
-    return current.pool !== null && deferred.startup?.pool === current.pool ? deferred : current
+    return current.pool !== null && deferred?.startup?.pool === current.pool ? deferred : current
   }
 
   function usePool(options?: { readonly releaseStartup?: boolean }): MobxPool | null {

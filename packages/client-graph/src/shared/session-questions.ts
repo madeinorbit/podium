@@ -1,14 +1,14 @@
 import { attentionGroup } from '@podium/client-core/focus'
 import type { SessionView } from '@podium/client-core/session-values'
 import { type IssueCloseMemberCounts, isSessionWorking } from '@podium/client-core/values'
-import { machinePathAncestors, machinePathKey, machinePathSeparator } from '@podium/model/browser'
+import { machinePathAncestors, machinePathKey } from '@podium/model/browser'
 import {
   createBucketWriter,
   createKeyedAnswer,
   createKeyedAnswerBuilder,
   type KeyedAnswer,
 } from '../query-result'
-import type { SessionActivityQuestion } from './session-activity'
+import { type SessionActivityQuestion, sessionActivityRoots } from './session-activity'
 import { sessionReferenceKey } from './session-reference'
 
 type Row = Readonly<Record<string, unknown>>
@@ -175,19 +175,6 @@ const compareReference = (a: ReferenceSession, b: ReferenceSession) =>
   a.order < b.order ? -1 : a.order > b.order ? 1 : a.id.localeCompare(b.id)
 const compareSetupAgent = (a: SetupAgent, b: SetupAgent) =>
   a.at > b.at ? -1 : a.at < b.at ? 1 : a.setupOrder - b.setupOrder || a.id.localeCompare(b.id)
-function paths(cwd: string): string[] {
-  if (machinePathSeparator(cwd) === '\\')
-    return [
-      `exact:${machinePathKey(cwd)}`,
-      ...machinePathAncestors(machinePathKey(cwd)).map((path) => `within:${path}`),
-    ]
-  const out = new Set([`exact:${cwd}`, `within:${cwd}`])
-  for (let at = cwd.indexOf('/'); at >= 0; at = cwd.indexOf('/', at + 1)) {
-    if (at > 0) out.add(`within:${cwd.slice(0, at)}`)
-    out.add(`within:${cwd.slice(0, at + 1)}`)
-  }
-  return [...out]
-}
 function same(a: SessionQuestionFacts | undefined, b: SessionQuestionFacts | undefined): boolean {
   return (
     a === b ||
@@ -304,7 +291,10 @@ export function createSessionQuestions(
   }
   function activityPaths(value: SessionQuestionFacts): string[] {
     activityPathsBuilt++
-    const cwdPaths = paths(value.cwd)
+    const cwdPaths = [
+      `exact:${machinePathKey(value.cwd)}`,
+      ...sessionActivityRoots(value.cwd).map((path) => `within:${path}`),
+    ]
     const keys = cwdPaths.map((path) => `activity:${path}`)
     return value.agentKind === 'shell'
       ? keys

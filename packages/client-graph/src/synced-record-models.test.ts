@@ -51,6 +51,7 @@ function fixture() {
   const rows = new Map<ReplicaKind, Map<string, Readonly<Record<string, unknown>>>>()
   for (const [, kind, row] of examples) rows.set(kind, new Map([[row.id, row]]))
   rows.set('machineAccess', new Map([[machineAccess.entityId, machineAccess.value]]))
+  rows.set('cloudMachines', new Map())
   rows.set('sessions', new Map([['seat', { sessionId: 'seat', cwd: '/synthetic', title: 'Spawned session',
     status: 'live', archived: false, agentKind: 'codex', lastActiveAt: stamp, createdAt: stamp }]]))
   let addressed: (batch: ReplicaAddressedBatch) => void = () => {}
@@ -90,14 +91,32 @@ function fixture() {
 it('schema-installed model fields preserve every old wire answer on the same fixtures', () => {
   const f = fixture()
   try {
-    // Every stored machine fact is a schema field: the record's and my access
-    // row's (the live condition is the model's own, POD-6644).
-    const live = new Set(['services', 'lastSeenAt', 'presenceSource', 'availability', 'daemonReadiness'])
-    const machineFields = [...new Set([...Object.keys(MachineProjection.shape), ...Object.keys(MachineAccessWire.shape)])]
-      .filter(field => field !== 'userId' && field !== 'machineId' && !live.has(field))
+    // The cloud record joins as one optional field beside the machine and access fields.
+    const live = new Set([
+      'services',
+      'lastSeenAt',
+      'presenceSource',
+      'availability',
+      'daemonReadiness',
+    ])
+    const machineFields = [
+      ...new Set([
+        ...Object.keys(MachineProjection.shape),
+        ...Object.keys(MachineAccessWire.shape),
+        'cloud',
+      ]),
+    ].filter((field) => field !== 'userId' && field !== 'machineId' && !live.has(field))
     expect(Object.keys(SCHEMA.machine.fields).sort()).toEqual(machineFields.sort())
     // Transient target explanations are request answers; stored facts stay on the model.
     const host = requireHere(f.pool.model('machine', 'host'))
+    expect(host.cloud).toBeUndefined()
+    const cloud = { machineId: 'host', purpose: 'sandbox', powerObserved: 'asleep' }
+    f.publish('cloudMachines', 'host', cloud)
+    expect(host.cloud).toEqual(cloud)
+    expect(host.isSandbox).toBe(true)
+    f.publish('cloudMachines', 'host', undefined)
+    expect(host.cloud).toBeUndefined()
+    expect(host.isSandbox).toBe(false)
     for (const field of Object.keys(machine).filter((field) => field !== 'targetUnavailableReason'))
       expect(Reflect.get(host, field), `machine.${field}`).toEqual(Reflect.get(machine, field))
     for (const [entity, , row] of examples) {

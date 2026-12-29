@@ -152,6 +152,7 @@ describe('the sidebar', () => {
     // The children and spin-offs the policy holds; the ones closed long ago are not read.
     expect(epic.childIds).toEqual(['C1', 'C3'])
     expect(epic.spinOffIds).toEqual(['S1'])
+    expect(epic.progress).toMatchObject({ total: 3, done: 2 })
     expect(opened.requestedKeys()).toEqual([])
   })
 })
@@ -315,6 +316,7 @@ describe('the header and navigation', () => {
       },
     )
     await opened.untilIdle()
+    expect(headerView(opened.pool).folded().progress).toMatchObject({ total: 3, done: 2 })
     expect(opened.requestedKeys()).toEqual([])
   })
 })
