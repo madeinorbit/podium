@@ -622,6 +622,10 @@ const WHOLE_TABLE_READS: ReadonlyMap<string, string> = new Map([
     'A keyset page of stored git observations joined to live issues, bounded by requested page size. The first page walks the observation primary key.',
   ],
   [
+    'apps/server/src/store/assistant-connections.ts:connectionWithHome',
+    'The one-time job that lifts the tasks of older assistant connections out of their home issue (POD-9313), until 2027-03: one row per run, from a table with a handful of rows per workspace, never on a request.',
+  ],
+  [
     'apps/server/src/store/issue-listings.ts:issueListing',
     "Whole-table read (POD-6172): an unpaged issue listing reads every issue in its scope (one repository by its index, or all of them) and sorts it; it replaces the issue map's scan of every issue (POD-6191), and paging with a cursor bounds it.",
   ],

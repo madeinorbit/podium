@@ -68,6 +68,12 @@ export const API_MODULE_STATE_ALLOWLIST: readonly ApiModuleStateEntry[] = [
     reason: 'the process roles configured once at start, used outside a call-specific query route',
   },
   {
+    file: 'modules/assistant-mcp/wait-tool.ts',
+    name: 'waiting',
+    reason:
+      "how many requests of this process a workspace's assistants hold open now: its share of the process's own request slots, never a stored fact",
+  },
+  {
     file: 'modules/sessions/transcript-buffer.ts',
     name: 'processBudget',
     reason:
