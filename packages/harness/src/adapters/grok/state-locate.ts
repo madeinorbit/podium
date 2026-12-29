@@ -11,8 +11,8 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'nod
 import type { HarnessContext } from '../../harness-context-types.js'
 import { type HarnessEnvironment, selectedRoot } from '../../manifest.js'
 
-/** Same shape as `GrokSessionPaths` — kept local so this file does not import the provider. */
-interface GrokSessionPaths {
+export interface GrokSessionPaths {
+  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
   sessionId: string
   sessionDir: string
   summaryPath: string
@@ -53,7 +53,7 @@ export async function locateGrokSessionPaths(opts: {
   const fromHint = opts.pathHint ? pathsFromHint(opts.pathHint, opts.sessionId) : null
   if (fromHint && (await sessionMtimeMs(fromHint)) !== null) return fromHint
 
-  const exact = derivedPaths(opts.cwd, opts.sessionId, opts.homeDir, opts.env)
+  const exact = grokSessionPaths(opts)
   if ((await sessionMtimeMs(exact)) !== null) return exact
 
   const sessionsRoot = join(grokRoot(opts.homeDir, opts.env), 'sessions')
@@ -213,15 +213,17 @@ export async function grokAcpUpdatesPath(
     })
     if (paths) return paths.updatesPath
   }
-  return derivedPaths(cwd, sessionId, account.home, account.env).updatesPath
+  return grokSessionPaths({ cwd, sessionId, homeDir: account.home, env: account.env }).updatesPath
 }
 
-function derivedPaths(
-  cwd: string,
-  sessionId: string,
-  homeDir: string,
-  env?: HarnessEnvironment,
-): GrokSessionPaths {
+export function grokSessionPaths(opts: {
+  cwd: string
+  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
+  sessionId: string
+  homeDir: string
+  env?: HarnessEnvironment
+}): GrokSessionPaths {
+  const { cwd, sessionId, homeDir, env } = opts
   return pathsFromDir(
     join(grokRoot(homeDir, env), 'sessions', encodeURIComponent(cwd), sessionId),
     sessionId,
@@ -238,7 +240,7 @@ function pathsFromDir(sessionDir: string, sessionId: string): GrokSessionPaths {
   }
 }
 
-function grokRoot(homeDir: string, env?: HarnessEnvironment): string {
+export function grokRoot(homeDir: string, env?: HarnessEnvironment): string {
   return selectedRoot(env ?? {}, 'GROK_HOME', homeDir, '.grok')
 }
 

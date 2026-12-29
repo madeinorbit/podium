@@ -17,6 +17,7 @@ import type { AgentStateEvent, ProviderAgentStateEvent } from '../../agent-state
 import { withStateChannel } from '../../agent-state/types.js'
 import type {
   HarnessAccountScope,
+  HarnessEnvironment,
   HarnessInstrumentation,
   InstalledInstrumentation,
   InstrumentationDestination,
@@ -24,6 +25,9 @@ import type {
 } from '../../manifest.js'
 import { withEventTime } from '../../observer.js'
 import { classifyGrokIdleTranscript, type GrokPlanState, withGrokOpenTodos } from './state.js'
+import { grokRoot, grokSessionPaths } from './state-locate.js'
+
+export { grokSessionPaths }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null
@@ -169,7 +173,7 @@ export async function ensurePodiumGrokHooks(opts: {
   /** Where Podium's handlers now are, for the install ledger (POD-7388). */
   hookFile?: InstrumentationHookFile
 }> {
-  const grokHome = opts.grokHome ?? join(opts.homeDir, '.grok')
+  const grokHome = opts.grokHome ?? grokRoot(opts.homeDir)
   if (!existsSync(grokHome)) return { installed: false, changed: false, reason: 'no GROK_HOME' }
 
   const hooksDir = join(grokHome, 'hooks')
@@ -217,41 +221,12 @@ const TAIL_BYTES = 128 * 1024
 
 export const PODIUM_GROK_HOOK_URL_ENV = 'PODIUM_GROK_HOOK_URL'
 
-export interface GrokSessionPaths {
-  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
-  sessionId: string
-  sessionDir: string
-  summaryPath: string
-  updatesPath: string
-  chatHistoryPath: string
-}
-
-export function grokSessionPaths(opts: {
-  cwd: string
-  /** UNBRANDED BY DECISION: a provider/harness-native session id, not a Podium SessionId. */
-  sessionId: string
-  homeDir: string
-}): GrokSessionPaths {
-  const sessionDir = join(
-    grokRoot(opts.homeDir),
-    'sessions',
-    encodeURIComponent(opts.cwd),
-    opts.sessionId,
-  )
-  return {
-    sessionId: opts.sessionId,
-    sessionDir,
-    summaryPath: join(sessionDir, 'summary.json'),
-    updatesPath: join(sessionDir, 'updates.jsonl'),
-    chatHistoryPath: join(sessionDir, 'chat_history.jsonl'),
-  }
-}
-
 interface GrokTranslationOptions {
   classifyIdleVerdict?: boolean
   /** The session's account home, for a Stop payload that names its session
    *  by id only. Absent: no derived path is read (never `homedir()`). */
   homeDir?: string
+  env?: HarnessEnvironment
   onVerdictRead?: () => void
   planState?: GrokPlanState
 }
@@ -305,10 +280,7 @@ export async function translateGrokUpdatePayload(
       // that must settle the phase — without it that trailing chunk (→ activity →
       // 'working') leaves the session stuck 'working' once the turn ends. This is
       // the provider owning its run-state verdict; the reducer only transports it.
-      const classified =
-        options.classifyIdleVerdict === false
-          ? undefined
-          : await classifyStopPayload(payload, options.homeDir, options.onVerdictRead)
+      const classified = await classifyStopPayload(payload, options)
       const verdict = withGrokOpenTodos(classified, options.planState, stopReason === 'end_turn')
       return withEventTime([{ kind: 'turn_completed', ...(verdict ? { verdict } : {}) }], at)
     }
@@ -400,10 +372,7 @@ async function grokLifecycleEvents(
       return [{ kind: 'needs_user', need: 'permission', ...(summary ? { summary } : {}) }]
     }
     case 'stop': {
-      const verdict =
-        options.classifyIdleVerdict === false
-          ? undefined
-          : await classifyStopPayload(payload, options.homeDir, options.onVerdictRead)
+      const verdict = await classifyStopPayload(payload, options)
       return [{ kind: 'turn_completed', ...(verdict ? { verdict } : {}) }]
     }
     case 'stop_cancelled':
@@ -447,13 +416,13 @@ function grokQuestionSummary(fields: Record<string, unknown>): string | undefine
 export async function classifyStopPayload(
   payload: Record<string, unknown>,
   /** The session's account home; the payload's own path wins over it. */
-  homeDir: string | undefined,
-  onVerdictRead?: () => void,
+  { homeDir, env, onVerdictRead, classifyIdleVerdict }: GrokTranslationOptions,
 ): Promise<{ kind: 'done' | 'question' | 'approval'; summary?: string } | undefined> {
+  if (classifyIdleVerdict === false) return undefined
   const path =
     stringField(payload, 'chat_history_path') ??
     stringField(payload, 'chatHistoryPath') ??
-    (homeDir !== undefined ? grokHookChatHistoryPath(payload, homeDir) : undefined)
+    (homeDir !== undefined ? grokHookChatHistoryPath(payload, homeDir, env) : undefined)
   if (!path) return undefined
   onVerdictRead?.()
   try {
@@ -466,6 +435,7 @@ export async function classifyStopPayload(
 function grokHookChatHistoryPath(
   payload: Record<string, unknown>,
   homeDir: string,
+  env?: HarnessEnvironment,
 ): string | undefined {
   const sessionId = stringField(payload, 'sessionId') ?? stringField(payload, 'session_id')
   const cwd =
@@ -473,7 +443,7 @@ function grokHookChatHistoryPath(
     stringField(payload, 'workspaceRoot') ??
     stringField(payload, 'workspace_root')
   if (!sessionId || !cwd) return undefined
-  return grokSessionPaths({ cwd, sessionId, homeDir }).chatHistoryPath
+  return grokSessionPaths({ cwd, sessionId, homeDir, env }).chatHistoryPath
 }
 
 export async function readGrokChatHistoryTail(path: string): Promise<unknown[]> {
@@ -502,10 +472,6 @@ export async function readGrokChatHistoryTail(path: string): Promise<unknown[]> 
   } finally {
     await handle.close()
   }
-}
-
-export function grokRoot(homeDir: string): string {
-  return join(homeDir, '.grok')
 }
 
 /** Grok reports provider failures in retry_state and in the authoritative
@@ -609,7 +575,7 @@ async function decodeGrokHookPayload(
   account: HarnessAccountScope,
 ): Promise<ProviderAgentStateEvent[]> {
   return withStateChannel(
-    await translateGrokUpdatePayload(payload, { homeDir: account.home }),
+    await translateGrokUpdatePayload(payload, { homeDir: account.home, env: account.env }),
     'poll',
   )
 }
