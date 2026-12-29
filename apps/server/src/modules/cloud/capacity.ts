@@ -100,6 +100,9 @@ function queue(places: Place[], limits?: Limits, checking?: MachineId) {
     if (place.capacityWait) {
       // A last save releases a disk. It must not queue behind a create that needs that disk.
       const key = place.powerDesired === 'deleted' ? 'save' : 'first'
+      // One that waits for room at its provider steps aside: the next may want another provider,
+      // or wake a sandbox whose disk is there already.
+      if (place.capacityWait.reason === 'provider' && place.machineId !== checking) continue
       const earlier = member[key]
       if (!earlier || (place.startOrder ?? 0) < (earlier.startOrder ?? 0)) member[key] = place
       continue
@@ -116,10 +119,7 @@ function queue(places: Place[], limits?: Limits, checking?: MachineId) {
   const eligible = [...members.values()]
     .filter((member) => !limits || member.awake < limits.awakePerMember)
     .flatMap((member) => {
-      const first = [member.save, member.first].find(
-        (place) =>
-          place && (place.machineId === checking || place.capacityWait?.reason !== 'provider'),
-      )
+      const first = member.save ?? member.first
       return first ? [{ ...member, first }] : []
     })
   eligible.sort(

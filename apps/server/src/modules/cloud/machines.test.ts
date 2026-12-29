@@ -681,6 +681,26 @@ describe('waiting for an awake place', () => {
     expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${bob}:create:1`)
   })
 
+  it('a start that waits for room at its provider holds up nothing behind it', async () => {
+    const [store] = await stores(['ws_cloud_aside'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const first = await createdBy(w)
+    const second = await createdBy(w)
+    await store.transact(async () => {
+      const row = await store.cloudMachines.get(first)
+      if (!row) throw new Error('no row')
+      const wait = { kind: 'create', reason: 'provider' } as const
+      await store.cloudMachines.setCapacity(first, row.generation, wait, row.startOrder)
+    })
+    await w.runJob('create', second)
+    expect((await store.cloudMachines.get(second))?.capacityWait).toBeNull()
+    expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${second}:create:1`)
+    // Room again: the first one starts as well.
+    await w.runJob('create', first)
+    expect((await store.cloudMachines.get(first))?.capacityWait).toBeNull()
+  })
+
   it('reads a raised limit and does not time out the queue', async () => {
     const [store] = await stores(['ws_cloud_raise'])
     const cloud = fakeControlPlane()
