@@ -460,7 +460,7 @@ it('protects End Session and hides Hibernate during a working turn with an offer
     issues: [vessel({ isDraftVessel: false })],
   })
   fireEvent.click(await screen.findByLabelText('Session actions'))
-  const end = await screen.findByLabelText('End Session')
+  const end = await screen.findByLabelText('End session')
   expect(screen.queryByLabelText('Hibernate')).toBeNull()
   fireEvent.click(end)
   expect(await screen.findByText('End this session?')).toBeTruthy()
