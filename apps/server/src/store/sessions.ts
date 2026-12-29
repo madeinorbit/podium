@@ -312,10 +312,14 @@ const SEAT_FACTS = {
   resume: seatFactsOfResumeValues,
 } as const
 
-/** What these sessions' agents do, for an assistant's list (POD-9404). */
-const agentStatesOfIds = preparedFamily((db, t, size: number) =>
+/** What these sessions' agents do and when they last did, for an assistant's list (POD-9404). */
+const agentActivityOfIds = preparedFamily((db, t, size: number) =>
   db
-    .select({ id: t.sessions.id, agentStateJson: t.sessions.agentStateJson })
+    .select({
+      id: t.sessions.id,
+      agentStateJson: t.sessions.agentStateJson,
+      lastActiveAt: t.sessions.lastActiveAt,
+    })
     .from(t.sessions)
     .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
     .prepare(),
@@ -2300,16 +2304,16 @@ export class SessionsRepository {
     return out
   }
 
-  /** The agent states of the live sessions with these ids; one that reported none is left out. */
-  async agentStates(
+  /** The agent state and last activity of the live sessions with these ids. */
+  async agentActivity(
     sessionIds: readonly SessionId[],
-  ): Promise<Map<SessionId, NonNullable<SessionRow['agentState']>>> {
-    const out = new Map<SessionId, NonNullable<SessionRow['agentState']>>()
+  ): Promise<Map<SessionId, Pick<SessionRow, 'agentState' | 'lastActiveAt'>>> {
+    const out = new Map<SessionId, Pick<SessionRow, 'agentState' | 'lastActiveAt'>>()
     for (const chunk of chunked([...new Set(sessionIds)])) {
       const size = inListSize(chunk.length)
-      for (const row of await agentStatesOfIds(this.db, size).all(inListValues(chunk, size))) {
-        const state = parseAgentState(row.agentStateJson)
-        if (state) out.set(row.id, state)
+      for (const row of await agentActivityOfIds(this.db, size).all(inListValues(chunk, size))) {
+        const agentState = parseAgentState(row.agentStateJson)
+        out.set(row.id, { lastActiveAt: row.lastActiveAt, ...(agentState ? { agentState } : {}) })
       }
     }
     return out

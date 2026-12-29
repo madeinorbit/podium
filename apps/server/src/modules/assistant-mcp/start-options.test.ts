@@ -290,6 +290,10 @@ describe('list_options', () => {
       },
       expect.objectContaining({ agent: 'codex', efforts: LEVELS, moreModels: 1 }),
     ])
+    // A filter by model shows every match, and counts none that was not asked for.
+    const opus = (await h.call('list_options', { model: 'opus' })).data.agents
+    expect(opus.every((each: Structured) => each.moreModels === 0)).toBe(true)
+    expect(data.connection.alerts).toBe('unavailable')
     expect(data.profiles).toContainEqual({
       name: 'my-review',
       description: 'For my-review.',

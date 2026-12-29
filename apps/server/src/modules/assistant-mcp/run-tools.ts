@@ -373,7 +373,7 @@ export const CONTINUE_TASK_TOOL: AssistantTool = {
   name: 'continue_task',
   title: 'Get a task going again',
   description:
-    'Get the agent on a task working again. Use it when a task is stuck: its word is error or idle, the agent was interrupted, or it fell asleep. The agent goes on with its conversation and files; when it cannot be woken, a new agent takes over on the same branch. Pass text to say what to do next. When the task waits for an answer (needs-you with an ask in get_task), use reply instead.',
+    'Get the agent on a task working again. Look at turn.state in get_task first: use it when that is failed, interrupted or waiting-for-open-todos, or when no agent works and turn is null. Not when it is finished: that agent is done, not stuck, even when it is asleep, and needs new instructions (text here, or reply) only when the person has some. The agent goes on with its conversation and files; when it cannot be woken, a new agent takes over on the same branch. When the task waits for an answer (needs-you with an ask in get_task), use reply instead.',
   inputSchema: {
     type: 'object',
     properties: {

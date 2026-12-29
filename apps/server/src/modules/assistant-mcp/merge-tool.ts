@@ -38,7 +38,6 @@ import {
   taskState,
   textResult,
 } from './task-tools'
-import { ToolRefusal } from './tool-refusal'
 import type { AssistantTool, AssistantToolContext } from './tools'
 
 /** How long a call waits: under the minute after which common assistants give a tool up. */
@@ -189,7 +188,7 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
   name: 'merge_task',
   title: 'Merge a task',
   description:
-    'Merge a task’s branch into the branch it was made from, close the task and stop its agents. Only when the person asked for this task to be merged, never because it looks finished; it cannot be undone from here. Always pass expectedHead, the tip get_changes gave for the change they looked at, so that newer commits are not merged unseen; never replace it with a newer commit they have not agreed to. Only outcome landed means merged. refused: reason and next say what to do. running: wait five seconds and call it again unchanged. unknown: stop, and give the person the link.',
+    'Merge a task’s branch into the branch it was made from, close the task and stop its agents. Only when the person asked for this task to be merged, never because it looks finished; it cannot be undone from here. Pass as expectedHead the tip get_changes gave for the change they looked at, so that newer commits are not merged unseen; never replace it with a newer commit they have not agreed to. Only outcome landed means merged. refused: reason and next say what to do. running: wait five seconds and call it again unchanged. unknown: stop, and give the person the link.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -198,10 +197,10 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
         type: 'string',
         pattern: '^[0-9a-fA-F]{7,64}$',
         description:
-          'Needed. The newest commit of the change that was looked at, whole or at least its first 7 characters (get_changes gives it as tip). If the branch has moved on, nothing is merged.',
+          'The newest commit of the change that was looked at, whole or at least its first 7 characters (get_changes gives it as tip). If the branch has moved on, nothing is merged.',
       },
     },
-    required: ['task'],
+    required: ['task', 'expectedHead'],
     additionalProperties: false,
   },
   outputSchema: {
@@ -257,13 +256,7 @@ export const mergeTool = (waitMs: number): AssistantTool => ({
   },
   async run(args, ctx) {
     const report = await readTask(ctx, String(args.task ?? ''))
-    const expectedHead =
-      typeof args.expectedHead === 'string' ? args.expectedHead.trim().toLowerCase() : ''
-    if (expectedHead === '') {
-      throw new ToolRefusal(
-        `merge_task needs expectedHead. Call get_changes for ${report.displayRef}, tell the person what would land, and pass its tip as expectedHead if they agree. Nothing was merged.`,
-      )
-    }
+    const expectedHead = String(args.expectedHead).toLowerCase()
     const merge = await mergeOf(ctx, report, { expectedHead }, waitMs)
     const state = await taskState(ctx, report.id)
     const ref = report.displayRef

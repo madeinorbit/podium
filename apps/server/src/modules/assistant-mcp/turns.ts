@@ -88,7 +88,8 @@ export const RESULT_SCHEMA: JsonSchemaType = {
   description:
     'The last thing the agent said in that turn: its answer when turn is finished. Null while it works.',
   properties: {
-    conversation: { type: 'string', description: 'Pass it to read_messages to read the rest.' },
+    session: { type: 'string', description: 'Pass it to read_messages to read the rest.' },
+    conversation: { type: 'string', description: 'The old name of session.' },
     at: NULLABLE,
     cut: { type: 'boolean', description: 'There may be more: read_messages has all of it.' },
     agentText: {
@@ -98,5 +99,5 @@ export const RESULT_SCHEMA: JsonSchemaType = {
       required: ['text'],
     },
   },
-  required: ['conversation', 'at', 'cut', 'agentText'],
+  required: ['session', 'conversation', 'at', 'cut', 'agentText'],
 }

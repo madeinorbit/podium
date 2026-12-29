@@ -130,14 +130,18 @@ describe('both protocol versions', () => {
     expect(client.getInstructions()).toContain(`the Podium workspace "${slug}"`)
     // It may promise an alert only once its person switched alerts on (POD-9406).
     expect(client.getInstructions()).toContain('never promise an alert')
+    const alerts = async () => await h.services.assistantAlerts.state(h.connection.id)
+    expect(await alerts()).toBe('unavailable')
     bindAssistantAlertParts(h.store.database, {
       workspaceAppUrl: async () => TEST_WORKSPACE_PAGE,
       ownHosts: [],
     })
+    expect(await alerts()).toBe('off')
     await h.services.assistantAlerts.change(h.member, h.connection.id, {
       url: 'https://hooks.bot.example/1',
       on: true,
     })
+    expect(await alerts()).toBe('on')
     const again = await h.client(era)
     expect(again.getInstructions()).toContain('Podium calls your webhook')
     await again.close()
