@@ -124,6 +124,34 @@ declare const MachineFailureReason: z.ZodObject<{
 type MachineFailureReason = z.infer<typeof MachineFailureReason>;
 
 /**
+ * WHERE A CONNECTION'S ALERTS GO (POD-9406): `alerts_on` and `alerts_json` of
+ * `assistant_connections`. The key is not here: it is a sealed row of `workspace_secrets`
+ * (`ServerSecretsRepository.assistantAlertKey`), and this row says only that there is one.
+ *
+ * `alerts_on` is a column of its own because every end of a turn asks {@link wantedFor}.
+ */
+
+declare const AlertDelivery: z.ZodObject<{
+    at: z.ZodString;
+    ok: z.ZodBoolean;
+    /** What came of it, in one sentence for the person. Never the key or the answer's body. */
+    result: z.ZodString;
+    /** The task it was about; absent for a test. */
+    task: z.ZodOptional<z.ZodString>;
+}, "strip", z.ZodTypeAny, {
+    at: string;
+    ok: boolean;
+    result: string;
+    task?: string | undefined;
+}, {
+    at: string;
+    ok: boolean;
+    result: string;
+    task?: string | undefined;
+}>;
+type AlertDelivery = z.infer<typeof AlertDelivery>;
+
+/**
  * Events/steward aggregate — owns the durable orchestrator event log
  * (`podium_events`), the steward's KV state (`steward_state`) and the
  * event-subscription tables (`subscriptions`, `subscription_deliveries`,
@@ -847,6 +875,19 @@ interface NativeLoginAttempt {
     readonly machineName: string;
     readonly status: NativeLoginAttemptStatus;
     readonly error?: string;
+}
+
+/** A connection's alerts as Settings shows them. */
+interface AssistantAlertsView {
+    /** This server can send alerts. */
+    readonly available: boolean;
+    readonly on: boolean;
+    readonly url: string | null;
+    /** A key is stored; it is never shown. */
+    readonly hasKey: boolean;
+    /** Why Podium switched them off by itself. */
+    readonly stopped: string | null;
+    readonly last: AlertDelivery | null;
 }
 
 /** What `cloud.capabilities` answers. */
@@ -6883,6 +6924,13 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
         }>;
     };
     "assistantConnections": {
+        "alerts": TRPC.TRPCQueryProcedure<{
+            input: {
+                id: string;
+            };
+            output: AssistantAlertsView;
+            meta: unknown;
+        }>;
         "choices": TRPC.TRPCQueryProcedure<{
             input: (undefined) | ({
                 [k: string]: unknown;
@@ -6911,6 +6959,25 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             output: {
                 id: _podium_model.AssistantConnectionId;
                 revokedAt: null | string;
+            };
+            meta: unknown;
+        }>;
+        "setAlerts": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+                key?: null | string | undefined;
+                on?: boolean | undefined;
+                url?: null | string | undefined;
+            };
+            output: AssistantAlertsView;
+            meta: unknown;
+        }>;
+        "testAlerts": TRPC.TRPCMutationProcedure<{
+            input: {
+                id: string;
+            };
+            output: {
+                readonly queued: true;
             };
             meta: unknown;
         }>;
