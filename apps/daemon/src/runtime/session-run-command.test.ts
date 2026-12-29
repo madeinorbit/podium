@@ -497,16 +497,17 @@ describe('the session.run kind, on the daemon', () => {
     // Live, 2026-12-29: a sandbox woke, began this start and replaced its daemon five seconds later.
     it.each([
       ['a wake cut off before its process ran starts it, once', {}, 'succeeded', 1],
+      ['a wake before its first conversation also continues', { fresh: true, seen: true }, 'succeeded', 1],
       ['a process that still runs is left alone', { alive: true }, 'failed', 0],
       ['a first start its binding never saw starts, once', { first: true }, 'succeeded', 1],
       ['a first prompt its program may have had is not given twice', { first: true, seen: true }, 'failed', 0],
     ] as const)('%s', async (_name, given, state, starts) => {
-      const facts: { alive?: boolean; first?: boolean; seen?: boolean } = given
+      const facts: { alive?: boolean; first?: boolean; seen?: boolean; fresh?: boolean } = given
       const f = fake()
       const order = body(facts.first ? { priorStatus: undefined } : {})
       const binding = order.setup!.spawn.binding!
+      if (facts.first || facts.fresh) delete order.setup!.spawn.resume
       if (facts.first) {
-        delete order.setup!.spawn.resume
         order.wish = { origin: 'first-start', firstStart: { binding, initialPrompt: 'do the task' } }
       }
       if (facts.seen) f.transitions.add(binding.transitionId)
