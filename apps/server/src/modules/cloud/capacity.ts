@@ -83,8 +83,26 @@ export async function providerFull(provider: CloudRuntimeProvider, row: CloudMac
 interface Member {
   awake: number
   last: number
-  first?: Place
-  save?: Place
+  starts: Place[]
+  saves: Place[]
+}
+
+/** The first in line that can go. One that waits for room at its provider steps aside, but not for
+ * a create that needs the same room: a wake has its disk, and another provider may have room. */
+function firstOf(line: Place[], checking?: MachineId) {
+  const full: Place[] = []
+  for (const place of line.sort((a, b) => (a.startOrder ?? 0) - (b.startOrder ?? 0))) {
+    if (place.capacityWait?.reason === 'provider' && place.machineId !== checking) full.push(place)
+    else if (
+      place.capacityWait?.kind !== 'create' ||
+      !full.some(
+        ({ capacityWait, requestedProvider }) =>
+          capacityWait?.kind === 'create' &&
+          (requestedProvider === null || requestedProvider === place.requestedProvider),
+      )
+    )
+      return place
+  }
 }
 
 /** FIFO within a member, then prefer members holding fewer places and those
@@ -95,16 +113,11 @@ function queue(places: Place[], limits?: Limits, checking?: MachineId) {
   let awake = 0
   for (const place of places) {
     const owner = place.createdByUserId
-    const member: Member = members.get(owner) ?? { awake: 0, last: 0 }
+    const member: Member = members.get(owner) ?? { awake: 0, last: 0, starts: [], saves: [] }
     members.set(owner, member)
     if (place.capacityWait) {
       // A last save releases a disk. It must not queue behind a create that needs that disk.
-      const key = place.powerDesired === 'deleted' ? 'save' : 'first'
-      // One that waits for room at its provider steps aside: the next may want another provider,
-      // or wake a sandbox whose disk is there already.
-      if (place.capacityWait.reason === 'provider' && place.machineId !== checking) continue
-      const earlier = member[key]
-      if (!earlier || (place.startOrder ?? 0) < (earlier.startOrder ?? 0)) member[key] = place
+      member[place.powerDesired === 'deleted' ? 'saves' : 'starts'].push(place)
       continue
     }
     member.last = Math.max(member.last, place.startOrder ?? 0)
@@ -119,7 +132,7 @@ function queue(places: Place[], limits?: Limits, checking?: MachineId) {
   const eligible = [...members.values()]
     .filter((member) => !limits || member.awake < limits.awakePerMember)
     .flatMap((member) => {
-      const first = member.save ?? member.first
+      const first = firstOf(member.saves, checking) ?? firstOf(member.starts, checking)
       return first ? [{ ...member, first }] : []
     })
   eligible.sort(

@@ -681,24 +681,37 @@ describe('waiting for an awake place', () => {
     expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${bob}:create:1`)
   })
 
-  it('a start that waits for room at its provider holds up nothing behind it', async () => {
+  it('a start that waits for room at its provider does not hold up a wake behind it', async () => {
     const [store] = await stores(['ws_cloud_aside'])
     const cloud = fakeControlPlane()
     const w = await workspace(store, cloud)
-    const first = await createdBy(w)
-    const second = await createdBy(w)
+    const sleeper = await createdBy(w)
+    await w.runJob('create', sleeper)
+    applied(await w.submitAs(w.alice, 'member', 'cloud.sleep', { machineId: sleeper }))
+    await w.runJob('sleep', sleeper)
+    await store.transact(
+      async () =>
+        await applyOperationEnded(store, {
+          workspaceId: store.workspaceId,
+          runtimeRef: 'rt-1',
+          operationId: 'op-2',
+          kind: 'sleep',
+          status: 'succeeded',
+          state: 'asleep',
+          failure: null,
+        }),
+    )
+    const waiting = await createdBy(w)
     await store.transact(async () => {
-      const row = await store.cloudMachines.get(first)
+      const row = await store.cloudMachines.get(waiting)
       if (!row) throw new Error('no row')
       const wait = { kind: 'create', reason: 'provider' } as const
-      await store.cloudMachines.setCapacity(first, row.generation, wait, row.startOrder)
+      await store.cloudMachines.setCapacity(waiting, row.generation, wait, row.startOrder)
     })
-    await w.runJob('create', second)
-    expect((await store.cloudMachines.get(second))?.capacityWait).toBeNull()
-    expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${second}:create:1`)
-    // Room again: the first one starts as well.
-    await w.runJob('create', first)
-    expect((await store.cloudMachines.get(first))?.capacityWait).toBeNull()
+    applied(await w.submitAs(w.alice, 'member', 'cloud.wake', { machineId: sleeper }))
+    await w.runJob('wake', sleeper)
+    expect((await store.cloudMachines.get(sleeper))?.capacityWait).toBeNull()
+    expect(cloud.calls.at(-1)).toMatch(/^wake /)
   })
 
   it('reads a raised limit and does not time out the queue', async () => {

@@ -145,6 +145,7 @@ const places = prepared((db, t) =>
       generation: t.cloudMachines.generation,
       powerDesired: t.cloudMachines.powerDesired,
       powerObserved: t.cloudMachines.powerObserved,
+      requestedProvider: t.cloudMachines.requestedProvider,
       startOrder: t.cloudMachines.startOrder,
       capacityWait: t.cloudMachines.capacityWait,
     })
