@@ -122,48 +122,14 @@ const defaultIo: InstanceProcessReapIo = {
   sleep: (ms) => sleepFor(ms),
 }
 
-/**
- * A command still running in a shell may have printed nothing for minutes.
- * Inspect only this instance's session processes. A shell's own prompt and
- * the harness itself are long lived. Their child processes are work, even
- * after the caller returned to the prompt (including detached build tools).
- */
-export function sessionChildrenRunning(
-  instanceUuid: string,
-  terminalPids: readonly number[],
-): boolean {
-  if (process.platform !== 'linux') return false
-  const owners = new Map<number, string>()
-  const parents = new Map<number, number>()
+/** Ownership for the idle census, including jobs detached from their terminal. */
+export function* instanceSessionProcesses(instanceUuid: string) {
+  if (process.platform !== 'linux') return
   for (const pid of defaultIo.listPids()) {
     const owner = defaultIo.readEnvironment(pid)
     if (!owner?.sessionId || owner.instanceUuid !== instanceUuid) continue
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-      const [state, parent] = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-      if (state === 'Z') continue
-      owners.set(pid, owner.sessionId)
-      parents.set(pid, Number(parent))
-    } catch {
-      /* The process exited during the census. */
-    }
+    yield { pid, sessionId: owner.sessionId }
   }
-  // A durable terminal host is also stamped and can be reparented to
-  // init. The actual program pid comes from the host's WELCOME. Neither
-  // that program nor the host(s) above it are background work.
-  const terminals = new Set<number>()
-  for (const root of terminalPids) {
-    let pid: number | undefined = root
-    while (pid && !terminals.has(pid)) {
-      terminals.add(pid)
-      pid = parents.get(pid)
-    }
-  }
-  for (const [pid, parent] of parents) {
-    if (terminals.has(pid)) continue
-    if (parent === 1 || owners.get(pid) === owners.get(parent) || terminals.has(parent)) return true
-  }
-  return false
 }
 
 export interface InstanceProcessReapResult {

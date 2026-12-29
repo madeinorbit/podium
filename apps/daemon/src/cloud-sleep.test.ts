@@ -31,7 +31,7 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
       nativeSubagentCount: 0,
     }),
     workBeyondTurn: async (id) => id === 'ses_a' && busy === 'harness',
-    backgroundWork: () => busy === 'build',
+    backgroundWork: () => busy === 'build' ? [{ sessionId: 'ses_a', program: 'make' }] : [],
     terminals: () => (busy === 'terminal' ? ['ses_a'] : []),
     viewer: () => busy === 'viewer',
     commandRunning: () => busy === 'command',
@@ -81,6 +81,7 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
       expect(result.terminalOpen).toBe(activity === 'terminal')
       expect(result.working).toBe(['agent', 'harness', 'build'].includes(activity))
       if (activity === 'agent') expect(result.workingSessionIds).toEqual(['ses_b'])
+      if (activity === 'build') expect(result.workingSessionIds).toEqual(['ses_a'])
     }
     await advance(0)
     await advance(interval - 1)

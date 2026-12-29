@@ -20,6 +20,7 @@ import {
 } from '@podium/protocol/daemon'
 import type { HeldSessionRecord } from './db'
 import type { CommandKinds, CommandRunContext } from './machine-commands/kinds'
+import type { SessionJob } from './runtime/session-work'
 import type { DaemonSettings } from './settings'
 
 const log = createLogger('daemon:cloud-sleep')
@@ -36,7 +37,7 @@ interface SleepDeps {
   viewer(): boolean
   commandRunning(): boolean
   commandRevision(): number
-  backgroundWork(): boolean
+  backgroundWork(): SessionJob[]
   report(idle: Idle): void
   stop(): Promise<boolean>
   /**
@@ -69,7 +70,9 @@ export function createCloudSleep(deps: SleepDeps) {
   function setting() {
     return deps.settings.currentSetting('machine', deps.machineId, CLOUD_SLEEP_SETTING)
   }
-  async function work(ids?: string[]) {
+  // The idle clock needs only the first reason. Manual sleep confirmation
+  // lists every affected session, including detached commands.
+  async function* work() {
     for (const row of deps.rows()) {
       const sessionId = asSessionId(row.sessionId)
       const state = deps.state(sessionId)
@@ -82,23 +85,33 @@ export function createCloudSleep(deps: SleepDeps) {
         state?.nativeSubagents?.length ||
         (await deps.workBeyondTurn(sessionId))
       ) {
-        if (!ids) return true
-        ids.push(sessionId)
+        yield { reason: 'session', sessionId }
       }
     }
-    return Boolean(ids?.length) || deps.backgroundWork()
+    for (const { sessionId, program } of deps.backgroundWork()) {
+      yield { reason: 'background', sessionId, program }
+    }
   }
-  async function busy() {
+  async function busyReason() {
     const previous = commands
     commands = deps.commandRevision()
-    return (
-      commands !== previous ||
-      deps.commandRunning() ||
-      deps.terminals().length > 0 ||
-      deps.viewer() ||
-      (await work()) ||
-      deps.commandRevision() !== commands
-    )
+    if (commands !== previous || deps.commandRunning()) return { reason: 'command' }
+    const terminal = deps.terminals()[0]
+    if (terminal) return { reason: 'terminal', sessionId: terminal }
+    if (deps.viewer()) return { reason: 'viewer' }
+    for await (const reason of work()) return reason
+    if (deps.commandRevision() !== commands) return { reason: 'command' }
+  }
+  let lastReason: string | undefined
+  async function busy() {
+    const reason = await busyReason()
+    const key = JSON.stringify(reason)
+    if (key !== lastReason) {
+      if (reason) log.info('Sandbox stays awake', reason)
+      else log.info('Sandbox idle clock started')
+      lastReason = key
+    }
+    return !!reason
   }
   async function sample() {
     if (closed || stopping || checking) return
@@ -125,6 +138,7 @@ export function createCloudSleep(deps: SleepDeps) {
   }
   function arm() {
     reset()
+    lastReason = undefined
     if (timer) clearInterval(timer)
     timer = undefined
     if (!closed && setting()?.value) {
@@ -188,12 +202,12 @@ export function createCloudSleep(deps: SleepDeps) {
     sample,
     reset,
     async check() {
-      const workingSessionIds: string[] = []
-      const working = await work(workingSessionIds)
+      const workingSessionIds = new Set<string>()
+      for await (const { sessionId } of work()) workingSessionIds.add(sessionId)
       const terminalSessionIds = deps.terminals()
       return {
-        working,
-        workingSessionIds,
+        working: workingSessionIds.size > 0,
+        workingSessionIds: [...workingSessionIds],
         terminalOpen: terminalSessionIds.length > 0,
         terminalSessionIds,
       }
