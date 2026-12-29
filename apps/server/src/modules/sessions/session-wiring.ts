@@ -25,6 +25,7 @@ import { ClientRegistry } from '../../gateway/client-registry'
 import { harnessInterrupt } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { RUNTIME_EVENT_LOG_KIND } from '../../store/runtime-event-kind'
 import { wakeForRead } from '../cloud/power'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
@@ -1067,6 +1068,24 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       ),
     chatItems: store.chatItems,
     events: store.events,
+    priorHandoff: async (sessionId, updatedAt) => {
+      const [last] = await store.events.listEventsSince(0, {
+        subject: sessionId,
+        kinds: ['session.handoff', RUNTIME_EVENT_LOG_KIND],
+        order: 'desc',
+        limit: 1,
+      })
+      if (last?.kind !== 'session.handoff' || last.ts <= updatedAt) return
+      const row = await store.sessions.getSession(sessionId)
+      if (
+        !row?.resumeKind ||
+        !row.resumeValue ||
+        row.deletedAt ||
+        (last.payload as { toMachineId?: string } | null)?.toMachineId !== row.machineId
+      )
+        return
+      return { kind: row.resumeKind, value: row.resumeValue }
+    },
     session: (sessionId) => bag.sessions.get(sessionId),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
