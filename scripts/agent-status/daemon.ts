@@ -1,0 +1,422 @@
+/**
+ * THE STATE TEST WITH A WHOLE PODIUM (POD-9458): a real Claude Code in the terminal of a real
+ * daemon, and the state read where the server reads it (`sessionNow`). A lab run, as `record.ts`:
+ * it needs a signed-in `claude`, spends quota and is in no gate.
+ *
+ *     bun run test:agent-status:daemon -- [--watched] [--claude <binary>] [scenario ...]
+ *
+ * Server, daemon, home folder and Claude's own files live in one temporary folder. Nothing of an
+ * installed Podium is read or touched. Only Claude's secure storage is the real one, so that a
+ * login it renews is renewed for the person, too, and never copied.
+ */
+import { spawnSync } from 'node:child_process'
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
+import { homedir, tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import type { ControlMessage } from '@podium/protocol/daemon'
+import { scenarios } from './scenarios'
+
+const word = (state: {
+  state: string
+  need?: { kind: string; summary?: string } | undefined
+  outcome?: string | undefined
+  waitingOn?: { agents: number; commands: number; timers: number } | undefined
+  error?: { class: string } | undefined
+}) =>
+  [
+    state.state,
+    state.need && `(${state.need.kind}${state.need.summary ? `: ${state.need.summary}` : ''})`,
+    state.outcome && `(${state.outcome})`,
+    state.error && `(${state.error.class})`,
+    state.waitingOn &&
+      `+ ${state.waitingOn.agents} agents, ${state.waitingOn.commands} commands, ${state.waitingOn.timers} timers`,
+  ]
+    .filter(Boolean)
+    .join(' ')
+
+/** Start over in an environment that holds nothing of the calling session or its Podium. */
+async function isolate(args: string[]): Promise<number> {
+  const { resolveHostBin } = await import('../../packages/pty/src/host-bin')
+  const claudeAt = args.indexOf('--claude')
+  const claude = claudeAt >= 0 ? resolve(args[claudeAt + 1] ?? '') : Bun.which('claude')
+  if (!claude) throw new Error('No claude on the PATH')
+  const root = mkdtempSync(join(tmpdir(), 'pd-status-'))
+  try {
+    const home = join(root, 'home')
+    const bin = join(root, 'bin')
+    for (const dir of [home, bin, join(home, '.claude')]) mkdirSync(dir, { recursive: true })
+    writeFileSync(
+      join(home, '.claude.json'),
+      JSON.stringify({ hasCompletedOnboarding: true, lastOnboardingVersion: '2.1.358' }),
+    )
+    // Podium starts this one. The mode and the allowed command are the scenario's.
+    writeFileSync(
+      join(bin, 'claude'),
+      `#!/usr/bin/env bash
+export CLAUDE_SECURESTORAGE_CONFIG_DIR='${process.env.CLAUDE_SECURESTORAGE_CONFIG_DIR ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude')}'
+export DISABLE_AUTOUPDATER=1 CLAUDE_CODE_SUBAGENT_MODEL=claude-haiku-4-5
+case " $* " in *" --settings "*) ;; *) exec '${claude}' "$@" ;; esac
+args=(); mode=
+for arg in "$@"; do
+  if [ "$mode" ]; then arg=$(cat '${root}/mode'); mode=; fi
+  if [ "$arg" = --permission-mode ]; then mode=1; fi
+  args+=("$arg")
+done
+exec '${claude}' --model claude-haiku-4-5 '--allowedTools=Bash(sleep:*)' "\${args[@]}"
+`,
+    )
+    chmodSync(join(bin, 'claude'), 0o755)
+    writeFileSync(join(root, 'mode'), 'default')
+    const { HTTPS_PROXY, NO_PROXY, USER } = process.env
+    const child = Bun.spawn(
+      [process.execPath, '--conditions=@podium/source', import.meta.path, ...args],
+      {
+        env: {
+          PODIUM_STATUS_LAB: root,
+          PODIUM_DEVELOPMENT: '1',
+          PODIUM_NO_SCOPE: '1',
+          PODIUM_HOST_BIN: resolveHostBin()?.bin ?? '',
+          PODIUM_HOST_SOCKET_DIR: join(root, 'hosts'),
+          PODIUM_LOG: 'daemon:*=info',
+          HOME: home,
+          USER,
+          PATH: `${bin}:${process.env.PATH}`,
+          TMPDIR: root,
+          LANG: 'C.UTF-8',
+          TERM: 'xterm-256color',
+          ...(HTTPS_PROXY && { HTTPS_PROXY }),
+          ...(NO_PROXY && { NO_PROXY }),
+        },
+        stdio: ['ignore', 'inherit', 'inherit'],
+      },
+    )
+    return await child.exited
+  } finally {
+    // Every process of this run has the folder in its environment or arguments.
+    spawnSync('pkill', ['-KILL', '-f', root])
+    rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
+  }
+}
+
+async function until(what: string, ready: () => boolean | Promise<boolean>, ms = 90_000) {
+  const start = Date.now()
+  while (!(await ready())) {
+    if (Date.now() - start > ms) throw new Error(`Timed out waiting for ${what}`)
+    await Bun.sleep(40)
+  }
+}
+
+const freePort = () =>
+  new Promise<number>((done) => {
+    const probe = createServer().listen(0, '127.0.0.1', () => {
+      const { port } = probe.address() as { port: number }
+      probe.close(() => done(port))
+    })
+  })
+
+async function lab(root: string, args: string[]) {
+  const { applyHarnessEnv } = await import('../../tests/e2e/harness-env')
+  const { stateDir } = applyHarnessEnv(9958)
+  writeFileSync(
+    join(stateDir, 'config.json'),
+    JSON.stringify({ configVersion: 2, mode: 'all-in-one', persistence: 'systemd' }),
+  )
+  const { startServer } = await import('../../apps/server/src/test-support/enrolled-server')
+  const { SavedReadings } = await import(
+    '../../apps/server/src/modules/live-readings/saved-readings'
+  )
+  const { startDaemonProcess } = await import('../../tests/e2e/daemon-restart-harness')
+  const { readOrCreateLocalMachineId } = await import('@podium/runtime/local-machine')
+  const machineId = readOrCreateLocalMachineId()
+  const server = await startServer()
+  const { live, sessionStore } = server.registry
+  await live.machines.changeAssignment(machineId, { server: true, agentExecution: true }, 'lab')
+  await sessionStore.machines.setMachineOwner(machineId, await firstAdminMemberId(sessionStore))
+  const daemon = await startDaemonProcess({
+    dir: join(root, 'daemon'),
+    options: {
+      serverUrl: `ws://127.0.0.1:${server.port}`,
+      machineToken: server.machineToken,
+      machineId,
+      identityDir: root,
+      backend: 'host',
+      harnessUpdates: false,
+      discovery: {
+        background: false,
+        cachePath: join(root, 'discovery.db'),
+        homeDir: join(root, 'home'),
+      },
+      metrics: { background: false },
+      // The same after a restart: a running Claude keeps the address it was started with.
+      hooks: { port: await freePort(), settingsDir: join(root, 'hooks') },
+      agentRelay: { port: await freePort() },
+    },
+  })
+  const online = async () =>
+    (await live.machines.listMachines()).some(
+      (machine) =>
+        machine.id === machineId &&
+        machine.online &&
+        machine.inventory?.agents.some((agent) => agent.kind === 'claude-code' && agent.installed),
+    )
+  const readings = new SavedReadings({
+    repository: sessionStore.savedReadings,
+    links: { linkedHere: () => false, holder: undefined },
+    publish: () => {},
+  })
+  const { sessions } = live
+  const watched = args.includes('--watched')
+
+  /** One session, its states as the server reads them, and the person at its keyboard. */
+  async function session(mode: string) {
+    writeFileSync(join(root, 'mode'), mode)
+    const cwd = mkdtempSync(join(root, 'project-'))
+    spawnSync('git', ['init', '-q'], { cwd })
+    const { sessionId } = await sessions.createSession({
+      agentKind: 'claude-code',
+      driverId: 'generic-pty',
+      cwd,
+    })
+    const id: SessionId = asSessionId(sessionId)
+    const start = Date.now()
+    const seen: { at: number; word: string }[] = []
+    let over = false
+    const reader = (async () => {
+      while (!over) {
+        const now = (await readings.sessionNow([id])).get(id)
+        const next = now && word(now.state)
+        if (next && next !== seen.at(-1)?.word) seen.push({ at: Date.now() - start, word: next })
+        await Bun.sleep(40)
+      }
+    })()
+    const last = () => seen.at(-1)?.word ?? ''
+    const now = async () => (await readings.sessionNow([id])).get(id)
+    const toDaemon = (message: ControlMessage) => void live.machines.toMachine(machineId, message)
+    return {
+      id,
+      seen,
+      last,
+      now,
+      /** What the server sends the daemon while a device has the terminal open. */
+      watch: () =>
+        watched &&
+        toDaemon({
+          type: 'sessionPriority',
+          sessionId: id,
+          priority: 0,
+          nativeView: true,
+          attached: true,
+        }),
+      key: (text: string) =>
+        toDaemon({
+          type: 'input',
+          sessionId: id,
+          data: Buffer.from(text).toString('base64'),
+          inputOrigin: 'human',
+        }),
+      say: (text: string) =>
+        sessions.runtimeGateway.send({
+          sessionId: id,
+          text,
+          origin: 'human',
+          delivery: 'when-ready',
+        }),
+      state: (part: string, ms?: number) => until(part, () => last().startsWith(part), ms),
+      /** After `count` states, so that one before does not count. */
+      stateAfter: (count: number, part: string) =>
+        until(part, () => seen.slice(count).some((entry) => entry.word.startsWith(part))),
+      row: () => sessionStore.sessions.getSession(id),
+      async end() {
+        over = true
+        await reader
+        toDaemon({ type: 'kill', sessionId: id })
+      },
+    }
+  }
+  type Session = Awaited<ReturnType<typeof session>>
+
+  /** Kill the daemon, start it again, and say how long until the state is the same and live. */
+  async function restart(s: Session) {
+    const before = JSON.stringify((await s.now())?.state)
+    const count = s.seen.length
+    await daemon.crash()
+    await daemon.restart()
+    const up = Date.now()
+    await until('the daemon', online)
+    const linked = Date.now()
+    s.watch()
+    await until('the same state', async () => {
+      const now = await s.now()
+      return now?.live === true && JSON.stringify(now.state) === before
+    })
+    const same = Date.now()
+    await Bun.sleep(2_500)
+    const steady = JSON.stringify((await s.now())?.state) === before
+    console.log(
+      `    restart: linked ${linked - up} ms after the start, the same state ${same - linked} ms later;` +
+        ` ${steady ? 'still the same' : 'NOT the same'} after 2.5 s more;` +
+        ` words meanwhile: ${
+          s.seen
+            .slice(count)
+            .map((entry) => entry.word)
+            .join(' → ') || 'none'
+        }`,
+    )
+    if (!steady) process.exitCode = 1
+  }
+
+  const prompt = (name: string) => scenarios.find((s) => s.name === name)?.prompt ?? ''
+  const runs: Record<string, (s: Session) => Promise<void>> = {
+    async 'plain-turn'(s) {
+      await s.say(prompt('plain-turn'))
+      await s.state('idle (done)')
+    },
+    async 'background-command'(s) {
+      await s.say(prompt('background-command'))
+      await s.state('idle (done) +')
+      await s.stateAfter(s.seen.length, 'idle (done)')
+    },
+    async 'background-subagent'(s) {
+      await s.say(prompt('background-subagent'))
+      await s.state('idle (done) +')
+      await s.stateAfter(s.seen.length, 'idle (done)')
+    },
+    async 'cancelled-subagent'(s) {
+      await s.say(prompt('cancelled-subagent'))
+      await s.state('idle (done)')
+      await Bun.sleep(4_000)
+    },
+    async escape(s) {
+      await s.say(prompt('escape'))
+      await s.state('working')
+      await Bun.sleep(5_000)
+      s.key('\x1b')
+      await s.state('idle')
+    },
+    async permission(s) {
+      await s.say(prompt('permission'))
+      await s.state('blocked')
+      await Bun.sleep(600)
+      s.key('\r')
+      await s.state('idle (done)')
+    },
+    async question(s) {
+      await s.say(prompt('question'))
+      await s.state('blocked')
+      await Bun.sleep(600)
+      s.key('\r')
+      await s.state('idle (done)')
+    },
+    async plan(s) {
+      await s.say(prompt('plan'))
+      await s.state('blocked')
+      await Bun.sleep(600)
+    },
+    async compaction(s) {
+      await s.say(prompt('compaction'))
+      await s.state('idle (done)')
+      const count = s.seen.length
+      s.key('/compact')
+      await Bun.sleep(400)
+      s.key('\r')
+      await s.stateAfter(count, 'idle')
+    },
+    async kill(s) {
+      await s.say(prompt('escape'))
+      await s.state('working')
+      // Its command line names the session's own settings file.
+      spawnSync('pkill', ['-KILL', '-f', join(root, 'hooks', s.id)])
+      await until('the end', async () => (await s.row())?.status === 'exited')
+      await Bun.sleep(300)
+    },
+    async 'restart-turn'(s) {
+      await s.say(prompt('escape'))
+      await s.state('working')
+      await Bun.sleep(4_000)
+      s.watch()
+      await restart(s)
+      await s.state('idle (done)')
+    },
+    async 'restart-command'(s) {
+      await s.say(prompt('background-command').replace('sleep 7', 'sleep 25'))
+      await s.state('idle (done) +')
+      s.watch()
+      await restart(s)
+      await s.stateAfter(s.seen.length, 'idle (done)')
+    },
+    async 'restart-permission'(s) {
+      await s.say(prompt('permission'))
+      await s.state('blocked')
+      await Bun.sleep(1_000)
+      s.watch()
+      await restart(s)
+      s.key('\r')
+      await s.state('idle (done)')
+    },
+    /** A message for an agent that waits for its own command goes in at once. */
+    async 'message-waiting'(s) {
+      await s.say(prompt('background-command').replace('sleep 7', 'sleep 30'))
+      await s.state('idle (done) +')
+      const count = s.seen.length
+      const sent = Date.now()
+      const receipt = await s.say('Reply only: pong.')
+      await s.stateAfter(count, 'working')
+      console.log(
+        `    message: ${JSON.stringify(receipt).slice(0, 160)}; the agent works on it after ${Date.now() - sent} ms`,
+      )
+      await s.stateAfter(count + 1, 'idle (done) +')
+      await s.stateAfter(s.seen.length, 'idle (done)')
+    },
+    async titles(s) {
+      await s.say('Reply only: ok. This is about counting the red apples in a basket.')
+      await s.state('idle (done)')
+      await Bun.sleep(5_000)
+      console.log(`    unnamed title: ${(await s.row())?.title}`)
+      s.key('/rename apple basket')
+      await Bun.sleep(400)
+      s.key('\r')
+      await Bun.sleep(3_000)
+      const row = await s.row()
+      console.log(`    renamed title: ${row?.title} (name: ${row?.name ?? 'none'})`)
+    },
+  }
+
+  const names = args.filter((arg, i) => !arg.startsWith('--') && args[i - 1] !== '--claude')
+  for (const name of names)
+    if (!runs[name]) throw new Error(`Choose: ${Object.keys(runs).join(', ')}`)
+  try {
+    await until('the daemon and its claude', online)
+    const version = spawnSync('claude', ['--version'], { encoding: 'utf8' }).stdout.trim()
+    console.log(`${version}${watched ? ', watched' : ''}`)
+    for (const name of names.length ? names : Object.keys(runs)) {
+      const s = await session(name === 'plan' ? 'plan' : 'default')
+      let failure = ''
+      try {
+        await until('the session', async () => (await s.row())?.status === 'live')
+        await until('a first state', () => !['', 'unknown'].includes(s.last()), 30_000)
+        await runs[name]?.(s)
+      } catch (error) {
+        failure = `\n    FAILED: ${error instanceof Error ? error.message : error}`
+        process.exitCode = 1
+      }
+      const words = s.seen.map((entry) => `${entry.word} [${(entry.at / 1000).toFixed(1)}s]`)
+      console.log(`${name}: ${words.join(' → ')}${failure}`)
+      if (failure) console.log(daemon.output(3_000))
+      await s.end()
+    }
+  } finally {
+    writeFileSync(join(root, 'daemon.log'), daemon.output())
+    if (daemon.alive()) await daemon.crash()
+    await server.close()
+  }
+}
+
+const root = process.env.PODIUM_STATUS_LAB
+const args = process.argv.slice(2)
+if (root) {
+  await lab(root, args)
+  process.exit()
+}
+process.exitCode = await isolate(args)
