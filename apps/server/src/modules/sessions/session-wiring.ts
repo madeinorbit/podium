@@ -1068,6 +1068,9 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       ),
     chatItems: store.chatItems,
     events: store.events,
+    relocationGeneration: async (sessionId) =>
+      (await store.observationCheckpoints.get(sessionId))?.observationGeneration,
+    // LEGACY(remove-after: 2027-04): recover moves made before the server marked the checkpoint.
     priorHandoff: async (sessionId, updatedAt) => {
       const [last] = await store.events.listEventsSince(0, {
         subject: sessionId,
@@ -1076,12 +1079,23 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
         limit: 1,
       })
       if (last?.kind !== 'session.handoff' || last.ts <= updatedAt) return
+      const move = last.payload as {
+        sessionId?: string
+        fromMachineId?: string
+        toMachineId?: string
+      } | null
+      if (
+        move?.sessionId !== sessionId ||
+        !move.fromMachineId ||
+        move.fromMachineId === move.toMachineId
+      )
+        return
       const row = await store.sessions.getSession(sessionId)
       if (
         !row?.resumeKind ||
         !row.resumeValue ||
         row.deletedAt ||
-        (last.payload as { toMachineId?: string } | null)?.toMachineId !== row.machineId
+        move.toMachineId !== row.machineId
       )
         return
       return { kind: row.resumeKind, value: row.resumeValue }

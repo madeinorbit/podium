@@ -146,6 +146,8 @@ export interface RuntimeEventGatePorts {
     | 'runtimeEventProjectionCursor'
     | 'saveRuntimeEventProjectionCursor'
   >
+  /** A later launch may have superseded the move without emitting an event. */
+  relocationGeneration?(sessionId: SessionId): Promise<number | undefined>
   /** For moves committed before the checkpoint carried their authorization. */
   priorHandoff?(
     sessionId: SessionId,
@@ -568,22 +570,28 @@ export class RuntimeEventGate {
     })
   }
 
-  private async admissionHead(sessionId: SessionId, event: RuntimeEvent) {
+  private async admissionHead(
+    sessionId: SessionId,
+    event: RuntimeEvent,
+  ): Promise<(RuntimeEventCheckpoint & { minimumGeneration?: number }) | null> {
     const current = await this.ports.events.runtimeEventCheckpoint(sessionId)
     if (!current) return null
     this.readySessions.add(sessionId)
+    let relocation = current.relocation
     // An old server acknowledged (and dropped) every event after a move. Its
     // most recent committed handoff still proves a single change of file.
     if (
-      !current.relocation &&
+      !relocation &&
       event.observerGeneration > current.observerGeneration &&
-      compareProviderCursor(current.cursor, event.cursor) === 'incomparable' &&
-      !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)
+      (event.turnEpoch < current.turnEpoch ||
+        (compareProviderCursor(current.cursor, event.cursor) === 'incomparable' &&
+          !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)))
     ) {
-      const relocation = await this.ports.priorHandoff?.(sessionId, current.updatedAt)
-      if (relocation) return { ...current, relocation }
+      relocation = await this.ports.priorHandoff?.(sessionId, current.updatedAt)
     }
-    return current
+    if (!relocation) return current
+    const minimumGeneration = await this.ports.relocationGeneration?.(sessionId)
+    return { ...current, relocation, minimumGeneration }
   }
 
   private async recordUnlogged(
@@ -948,7 +956,7 @@ export class RuntimeEventGate {
 
   private decide(
     sessionId: SessionId,
-    current: RuntimeEventCheckpoint,
+    current: RuntimeEventCheckpoint & { minimumGeneration?: number },
     event: RuntimeEvent,
   ):
     | { kind: 'accept' }
@@ -959,7 +967,10 @@ export class RuntimeEventGate {
     // The target may have restarted before it sent anything, so generations
     // can skip here just as they can on ordinary adoption.
     if (current.relocation) {
-      if (event.observerGeneration <= current.observerGeneration)
+      if (
+        event.observerGeneration <= current.observerGeneration ||
+        event.observerGeneration < (current.minimumGeneration ?? 0)
+      )
         return { kind: 'rejected', reason: 'stale-observer-generation' }
       return matchesRelocatedConversation(
         sessionId,

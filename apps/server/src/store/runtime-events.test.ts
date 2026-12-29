@@ -3256,6 +3256,14 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       await accepted({ ...bind(8, 'sandbox-again'), turnEpoch: 1 })
       await refused(turn(8, 'sandbox-again', 1, 2, 'started'), 'terminal-epoch-closed')
       await accepted(turn(8, 'sandbox-again', 2, 2, 'started'))
+
+      // A silent launch in between: its delayed outbox must not claim the next move.
+      await store.events.relocateRuntimeCheckpoints([{ sessionId, resume }])
+      await store.observationCheckpoints.raiseGenerations([
+        { sessionId, observationGeneration: 10 },
+      ])
+      await refused(bind(9, 'obsolete'), 'stale-observer-generation')
+      await accepted(bind(10, 'latest'))
     } finally {
       await f.close()
     }
