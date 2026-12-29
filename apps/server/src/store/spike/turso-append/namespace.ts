@@ -48,7 +48,12 @@ import { randomBytes } from 'node:crypto'
 export const PREFIX_ENV = 'PODIUM_SPIKE_TABLE_PREFIX'
 
 /** The physical table names this slice creates, without any prefix. */
-export const SPIKE_TABLE_BASENAMES = ['changes', 'change_latest', 'locks', 'feed_identity'] as const
+export const SPIKE_TABLE_BASENAMES = [
+  'changes',
+  'change_latest',
+  'locks',
+  'feed_identity',
+] as const
 
 /**
  * Mint a fresh namespace.

@@ -1,6 +1,5 @@
 /** Shared read-quarantine helpers for the per-aggregate repositories. */
 
-import { createLogger } from '@podium/logger'
 /**
  * Parse a JSON text column that should hold `string[]`, tolerating corruption.
  * A single malformed value (bad JSON, or valid JSON of the wrong shape) must not
@@ -9,6 +8,7 @@ import { createLogger } from '@podium/logger'
  * and warn so it stays observable.
  */
 import type { UserId } from '@podium/model'
+import { createLogger } from '@podium/logger'
 
 const log = createLogger('server:store')
 

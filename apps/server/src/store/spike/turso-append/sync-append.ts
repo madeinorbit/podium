@@ -386,7 +386,10 @@ export async function appendChangesNested(
  * independently of what is retained. 0 means the table has never been inserted
  * into — SQLite does not create the row until the first insert.
  */
-export async function maxChangeSeq(session: DriverSession, tables: SpikeTables): Promise<number> {
+export async function maxChangeSeq(
+  session: DriverSession,
+  tables: SpikeTables,
+): Promise<number> {
   // The name is read off the drizzle table rather than spelled again, so the
   // lookup key and the table it asks about cannot drift apart [POD-3358]. This
   // is the statement most easily forgotten when a namespace is introduced: it
@@ -451,7 +454,10 @@ export async function latestChangeStates(
   db: QueryDb,
   tables: SpikeTables,
 ): Promise<ChangeReadRow[]> {
-  const query = db.select().from(tables.changeLatest).orderBy(asc(tables.changeLatest.seq))
+  const query = db
+    .select()
+    .from(tables.changeLatest)
+    .orderBy(asc(tables.changeLatest.seq))
   const result = await session.execute(statement(query, 'all', 'read'))
   return result.rows.map(mapLatestRow)
 }

@@ -132,12 +132,7 @@ describe('operationLoader', () => {
       // The answers are the read scope's, whichever context read them.
       await runInScope(span(), async () => {
         expect(await loader.load('first-a')).toBe('first-a')
-        expect(await loader.loadMany(['root', 'drain'])).toEqual(
-          new Map([
-            ['root', 'root'],
-            ['drain', 'drain'],
-          ]),
-        )
+        expect(await loader.loadMany(['root', 'drain'])).toEqual(new Map([['root', 'root'], ['drain', 'drain']]))
       })
       expect(await loader.load('second')).toBe('second')
     })

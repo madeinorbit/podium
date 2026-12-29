@@ -149,12 +149,7 @@ export function operationLoader<K, V>(
     /** A read-scope memo's fetchers, by the unit or drain they run in. */
     fetchers: WeakMap<object, Held>
   }
-  const newMemo = (): Memo => ({
-    version,
-    answers: new Map(),
-    held: { version, loader: null },
-    fetchers: new WeakMap(),
-  })
+  const newMemo = (): Memo => ({ version, answers: new Map(), held: { version, loader: null }, fetchers: new WeakMap() })
   const memoSlot = readScopeSlot<Memo>(newMemo)
   const operationMemo = operationSlot<Memo>(newMemo)
   // Keyed weakly by the unit or frame that owns them, so an ended span's go
@@ -186,12 +181,7 @@ export function operationLoader<K, V>(
       // DataLoader reuses no more than the scope does: outside an explicit
       // scope, each call is one live read wherever it runs.
       const shared = current(currentReadScope().slot(memoSlot))
-      const owner =
-        scope.kind === 'transaction'
-          ? scope.frame.unit
-          : scope.kind === 'post-commit'
-            ? scope
-            : undefined
+      const owner = scope.kind === 'transaction' ? scope.frame.unit : scope.kind === 'post-commit' ? scope : undefined
       if (owner === undefined) return { shared, fetcher: shared.held }
       let fetcher = shared.fetchers.get(owner)
       if (!fetcher) {
@@ -214,10 +204,8 @@ export function operationLoader<K, V>(
           : currentReadScope().slot(memoSlot),
     )
     const fetcher =
-      scope.kind === 'transaction'
-        ? current(memoOn(scope.frame.unit)).held
-        : scope.kind === 'post-commit'
-          ? current(memoOn(scope)).held
+      scope.kind === 'transaction' ? current(memoOn(scope.frame.unit)).held
+        : scope.kind === 'post-commit' ? current(memoOn(scope)).held
           : shared.held
     return { shared, fetcher }
   }

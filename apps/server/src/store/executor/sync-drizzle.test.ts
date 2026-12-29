@@ -1,8 +1,8 @@
-import { types } from 'node:util'
 import { openDatabase } from '@podium/runtime/sqlite'
 import { eq, sql } from 'drizzle-orm'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 import type { SqliteRemoteDatabase } from 'drizzle-orm/sqlite-proxy'
+import { types } from 'node:util'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createBunSqliteDriver } from './bun-driver'
 import { queryClientOver, type Statement } from './driver'
@@ -130,9 +130,7 @@ describe('builder-declared statement intent', () => {
       expect(JSON.stringify(result)).toBe('{"id":1,"note_body":"search result"}')
     }
     expect(await db.get(sql`select * from intent_notes where id = 2`)).toBeUndefined()
-    const reserved = await db.get<{ length: string; map: null }>(
-      sql`select 'column' as length, null as map`,
-    )
+    const reserved = await db.get<{ length: string; map: null }>(sql`select 'column' as length, null as map`)
     expect(reserved).toEqual({ length: 'column', map: null })
   })
 

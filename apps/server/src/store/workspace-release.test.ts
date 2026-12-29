@@ -10,7 +10,6 @@
 import { createIdentityCore, sweepIdentityExpiry } from '@podium/identity'
 import { asMachineId, asWorkspaceId, newMemberId, type WorkspaceId } from '@podium/model'
 import { afterEach, describe, expect, it } from 'vitest'
-import { VAULT_REWRAP } from '../modules/credentials/vault-rewrap'
 import { type SessionStore, StoreDatabase } from '../store'
 import {
   clonePgTestDatabase,
@@ -18,6 +17,7 @@ import {
   testStoreEngine,
 } from '../test-support/pg-test-database'
 import { openWorkspaceStores } from '../test-support/workspace-stores'
+import { VAULT_REWRAP } from '../modules/credentials/vault-rewrap'
 import { StoreUnhealthyError } from './executor/errors'
 import { applyAfterCommit } from './executor/executor'
 import type { StatementObservation } from './executor/statement-probe'
