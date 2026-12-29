@@ -53,6 +53,7 @@ export * from './dead-letter'
 export * from './entities/agent'
 // Named agent setups (flight deck D3/D4): the shared resolver and the .md shape.
 export * from './entities/agent-profile'
+export * from './entities/agent-state'
 export * from './entities/automation'
 export * from './entities/cloud-machine'
 // The Concertmaster's curated conversation (POD-7211).
