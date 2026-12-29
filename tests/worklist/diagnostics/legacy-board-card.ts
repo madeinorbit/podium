@@ -6,7 +6,7 @@ import { omitGone } from '@podium/client-graph/lookup'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { confirmedWorkingAgentCount, type TaskProgress } from '@podium/client-core/values'
-import { agentActivityAt, asIssueId, asSessionId, CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS, ISSUE_STAGES } from '@podium/model/browser'
+import { asIssueId, asSessionId, countedWord, ISSUE_STAGES } from '@podium/model/browser'
 import { ISSUE_BOARD_SUMMARIES } from '../../../packages/client-graph/src/issue-board-schema'
 import type { MobxPool } from '../../../packages/client-graph/src/pool'
 import { isFinished } from '../../../packages/client-graph/src/shared/predicates'
@@ -116,7 +116,7 @@ export function readLegacyBoardCard(
       if (seat === LOADING) return LOADING
       if (!seat) continue
       total++
-      const phase = seat.agentState?.phase ?? 'unknown'
+      const phase = countedWord(pool.sessionObject(sid).standing)
       byPhase[phase] = (byPhase[phase] ?? 0) + 1
       if (Date.parse(seat.lastActiveAt) > readTime) unread = true
     }
@@ -135,13 +135,7 @@ export function readLegacyBoardCard(
     }
   }
   function workingAgents(seats: readonly SessionView[]): number {
-    for (const seat of seats) {
-      if (seat.status !== 'live' || seat.archived || seat.agentKind === 'shell' ||
-        !['working', 'compacting'].includes(seat.agentState?.phase ?? '')) continue
-      const at = agentActivityAt(seat)
-      if (at !== undefined) pool.clock.passed(at + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS)
-    }
-    return confirmedWorkingAgentCount(seats, pool.clock.peekNow())
+    return confirmedWorkingAgentCount(seats.map(seat => pool.sessionObject(seat.sessionId) as SessionView))
   }
   function progress(id: string): Loaded<TaskProgress | null> {
     if (pool.graph.many('issue', id, 'treeChildren')[Symbol.iterator]().next().done) return null
