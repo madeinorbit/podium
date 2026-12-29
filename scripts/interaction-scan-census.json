@@ -28890,6 +28890,28 @@
     },
     {
       "file": "packages/client-graph/src/worklist/issue.ts",
+      "holder": "WorklistIssue/historicalUnits",
+      "rule": "consume:every",
+      "tokens": "bff140d27eda559e3249e8d3d16a971e99905c97409c882b7d868b18cf50d695",
+      "gate": [
+        "exit:then:b83dbabc0cb935dfdfa0d10dc4a7464c16fc5c31fd2f31b213fc2badaa3776f4",
+        "||:9806e064e0d688243d901bc93699923cebf0398faa307dd68c488a43bfe0867a"
+      ],
+      "origin": [
+        "165fef48ceb3b1f4b823e54ba5fdf4b469c8440d4be0f0c150e77dab19a69a63",
+        "9bef12b346050058e5d677d242d3d9175898f536d1dbc3e2ce307c1f8b4443cf"
+      ],
+      "fingerprint": "aa9a632536f14d6ac02c9d657c3492a06c014a95f1a153faa737e344ec292584",
+      "count": 1,
+      "classification": "bounded local work",
+      "owner": "POD-9412",
+      "trigger": "A drawn sidebar row counting the closed branches below its own issue",
+      "bound": "The issue's own direct child ids, stopping at the first one that is not in the sidebar",
+      "reason": "Whether every direct child is resident already, so that its own closure counts and no stub has to be read (8fd532abd4).",
+      "guard": "packages/client-graph/src/worklist/progress-empty-device.test.ts"
+    },
+    {
+      "file": "packages/client-graph/src/worklist/issue.ts",
       "holder": "WorklistIssue/concertmasterSession",
       "rule": "loop:for-of",
       "tokens": "4a32e9ca3dd5976402e83223b7ad3e7caf5e4564fc454151eabe0c8ece166e67",
