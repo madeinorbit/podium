@@ -65,6 +65,8 @@ export function claudeHookSettings(endpointUrl: string, opts?: { seedTheme?: boo
         Notification: [{ matcher: 'permission_prompt', ...h }],
         Stop: [h],
         StopFailure: [h],
+        // The user stopped the turn. Only the status reducer reads it (POD-9458).
+        Interrupt: [h],
         // TaskCreated/Completed are DEAD on Claude Code 2.1.x (empirically never
         // fire for Task/Agent spawns). Kept registered for forward-compat only;
         // nativeSubagentCount is driven by SubagentStart/Stop below — without

@@ -15,6 +15,8 @@ export interface StatusRecord {
 export interface StatusReducer {
   status(record: StatusRecord, at: string): AgentState | undefined
   hook(payload: Record<string, unknown>, at: string): AgentState | undefined
+  /** The first records are all in: background work the seed counted and none of them names is over. */
+  caughtUp(at: string): AgentState | undefined
   readonly reported: boolean
 }
 
@@ -142,6 +144,12 @@ function background(seed?: Waiting) {
     tasks.set(id, kind)
   }
 
+  // Only a seed counts agents or commands without naming them.
+  function forgetUnnamed() {
+    remaining.agents = 0
+    remaining.commands = 0
+  }
+
   function agent(id: string) {
     subagents.add(id)
     if (tasks.has(id)) tasks.set(id, 'agents')
@@ -153,7 +161,7 @@ function background(seed?: Waiting) {
     return total.agents || total.commands || total.timers ? total : undefined
   }
 
-  return { replace, observe, agent, counts }
+  return { replace, observe, forgetUnnamed, agent, counts }
 }
 
 /** OSC owns the state. Hooks distinguish work left after a turn and fill in
@@ -336,6 +344,10 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
   return {
     status,
     hook,
+    caughtUp(at) {
+      tasks.forgetUnnamed()
+      return change(at)
+    },
     get reported() {
       return reported
     },

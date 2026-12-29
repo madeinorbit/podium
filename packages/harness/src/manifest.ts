@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type {
   AcceptedCredential,
   AgentQuotaWire,
+  AgentState,
   HarnessRef,
   ResumeRef,
   SandboxLoginWay,
@@ -44,6 +45,7 @@ export type {
 } from './transcript-types.js'
 export { declaredValue, supported, unsupported } from './transcript-types.js'
 
+import type { StatusReducer } from './adapters/claude-code/status.js'
 import type {
   AgentStateEventSource,
   AgentStateProvider,
@@ -2234,6 +2236,13 @@ export interface AgentManifest {
   /** Hook/observer state provider. Unsupported ⇒ phase stays 'unknown' rather
    *  than being guessed from another harness's output conventions. */
   state: Declared<AgentStateProvider>
+  /**
+   * Turns what the agent itself reports in its terminal (OSC 7501), with its hooks, into its state
+   * (POD-9458). Its terminal host then answers the agent's question whether status is supported.
+   * Absent ⇒ the host does not answer, and {@link state} alone tells the state. `seed` is the
+   * session's last known state.
+   */
+  statusReducer?: (seed?: AgentState) => StatusReducer
   /** Hook install layout, payload codec and transport (POD-4472). Unsupported ⇒
    *  this harness posts no hook payloads; observation is poll/classifier only
    *  and the family installs no per-session hook wiring. */

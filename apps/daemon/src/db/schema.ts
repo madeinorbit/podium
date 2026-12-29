@@ -232,6 +232,11 @@ export const sessionAgentState = sqliteTable('session_agent_state', {
   agentState: text('agent_state'),
   /** Not used since POD-9448, and NULL: `report_values` holds what was last reported. */
   reportedState: text('reported_state'),
+  /**
+   * 1 once the agent process reported its own state (POD-9458): `agent_state` is then what it
+   * said, no longer the form of `state`. Until the next start of a process it stays so.
+   */
+  selfReported: integer('self_reported'),
   /** Milliseconds since the epoch of the last write of this row. */
   updatedAt: integer('updated_at').notNull(),
 })

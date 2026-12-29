@@ -43,7 +43,12 @@ import {
   tailTranscript,
 } from '@podium/harness/store'
 import { createLogger } from '@podium/logger'
-import { type AgentKind, CLAUDE_CODE_HARNESS_KIND, type SessionId } from '@podium/model'
+import {
+  type AgentKind,
+  type AgentState,
+  CLAUDE_CODE_HARNESS_KIND,
+  type SessionId,
+} from '@podium/model'
 import type { DurableAttachment, ScreenReader } from '@podium/process/screen'
 import type {
   AccessField,
@@ -62,6 +67,7 @@ import type {
   DaemonMessage,
   MachineReportBody,
 } from '@podium/protocol/daemon'
+import type { AgentStateOwner } from './agent-state'
 import {
   identityChanged,
   type ObservationCheckpointStore,
@@ -143,6 +149,9 @@ export interface SessionObserversDeps {
   /** The observers' folded reading, handed to the terminal driver; the driver's state change
    *  events then reach the agent state owner (POD-7682). */
   onState?: (observation: TerminalStateObservation) => void
+  /** The owner of each session's agent state, for what an agent reports itself (POD-9458). Absent
+   *  (tests): only the old detection runs. */
+  agentState?: Pick<AgentStateOwner, 'report' | 'currentAgent'>
   /** Each causal observation that passes its lease, handed to the terminal driver in process
    *  (POD-7682). It used to reach the driver as the `agentObservation` frame on its way to the
    *  server; nothing about it is sent now. */
@@ -354,6 +363,16 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     withdrawnEpoch?: number
   }
   const causalLeases = new Map<string, CausalLease>()
+  /**
+   * WHAT THE AGENT REPORTS ITSELF (POD-9458): one reducer per terminal connection of a harness
+   * that has one, fed with the terminal's status records and the raw hooks. It runs beside the old
+   * detection, which goes on telling the terminal driver when turns start and end. Until the first
+   * record arrives it says nothing, and an agent that never reports keeps the old detection.
+   */
+  const statusSources = new Map<
+    SessionId,
+    { attachment: DurableAttachment; onHook(payload: Record<string, unknown>): void; stop(): void }
+  >()
   const claudeCausal = new Map<string, ClaudeCausalTracker>()
   /**
    * A provider rebind the daemon decided and whose answer the observer has not taken yet (one
@@ -1666,6 +1685,53 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     }
   }
 
+  const stopStatus = (sessionId: SessionId): void => {
+    statusSources.get(sessionId)?.stop()
+    statusSources.delete(sessionId)
+  }
+  const startStatus = (
+    sessionId: SessionId,
+    adapter: HarnessAdapter | undefined,
+    attachment: DurableAttachment,
+  ): void => {
+    // A fresh lease on a connection this daemon still holds: its reducer missed nothing.
+    if (statusSources.get(sessionId)?.attachment === attachment) return
+    stopStatus(sessionId)
+    const owner = deps.agentState
+    if (!adapter?.statusReducer || !attachment.onStatus || !owner) return
+    // After a restart, or on a renewed connection, it goes on from the last known state.
+    let state = owner.currentAgent(sessionId)
+    const reducer = adapter.statusReducer(state)
+    let live = true
+    let caughtUp = false
+    const take = (next: AgentState | undefined): void => {
+      if (next) state = next
+      if (caughtUp && state) owner.report(sessionId, state)
+    }
+    const now = () => new Date().toISOString()
+    const off = attachment.onStatus((record) => {
+      const first = !reducer.reported
+      take(reducer.status(record, now()))
+      if (!first) return
+      // The first records come in one go, on subscription or with the host's picture, and only
+      // together say where the agent stands. From then on the agent's own word is the state.
+      queueMicrotask(() => {
+        if (!live) return
+        const next = reducer.caughtUp(now())
+        caughtUp = true
+        take(next)
+      })
+    })
+    statusSources.set(sessionId, {
+      attachment,
+      onHook: (payload) => take(reducer.hook(payload, now())),
+      stop() {
+        live = false
+        off()
+      },
+    })
+  }
+
   // The daemon services an adapter's observation drives, closed over one
   // session. Every per-agent difference is behind these five callbacks.
   const hostFor = (
@@ -1923,6 +1989,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       }
     }
     const adapter = adapterForKind(msg.agentKind)
+    startStatus(msg.sessionId, adapter, session)
     const observationProvider = ObservationProvider.safeParse(adapter?.kind)
     if (
       observationProvider.success &&
@@ -2274,11 +2341,12 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         causalLease.providerSessionId !== null &&
         harnessSessionId !== causalLease.providerSessionId,
     )
+    const hookEventName = hookString(payload, 'hook_event_name', 'hookEventName')
+    const confirmsNewBinding =
+      hookEventName === 'SessionStart' || hookEventName === 'UserPromptSubmit'
+    if (changedCausalBinding && !confirmsNewBinding) return
+    if (fields) statusSources.get(sessionId)?.onHook(fields)
     if (changedCausalBinding) {
-      const hookEventName = hookString(payload, 'hook_event_name', 'hookEventName')
-      const confirmsNewBinding =
-        hookEventName === 'SessionStart' || hookEventName === 'UserPromptSubmit'
-      if (!confirmsNewBinding) return
       const bindingHooks = pendingBindingHooks.get(sessionId) ?? new Map<string, unknown>()
       bindingHooks.set(harnessSessionId!, payload)
       pendingBindingHooks.set(sessionId, bindingHooks)
@@ -2415,6 +2483,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const clearSession = (sessionId: SessionId): void => {
     cancelPendingIdleEmit(sessionId)
     gitCapture.clearSession(sessionId)
+    stopStatus(sessionId)
     trackers.delete(sessionId)
     freshBootIdle.delete(sessionId)
     screenObservers.get(sessionId)?.dispose()
@@ -2445,6 +2514,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     for (const id of [...pendingIdleEmits.keys()]) cancelPendingIdleEmit(id)
     for (const id of [...pendingRebinds.keys()]) cancelPendingRebind(id)
     for (const id of [...observations.keys()]) stopObservation(id)
+    for (const id of [...statusSources.keys()]) stopStatus(id)
     for (const observer of screenObservers.values()) observer.dispose()
     screenObservers.clear()
     earlyScreenFrames.clear()

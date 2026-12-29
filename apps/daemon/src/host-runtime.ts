@@ -1059,6 +1059,7 @@ export async function createDaemonHostRuntime(args: {
     // Commits and touched files reach the server only on the driver's runtime event stream.
     onGitActivity: (activity) => terminalRuntime?.observe(activity),
     onState: (observation) => terminalRuntime?.observeState(observation),
+    ...(args.agentState ? { agentState: args.agentState } : {}),
     // POD-7682: the observers accept their own observations against the checkpoints in the
     // daemon database and hand each one to the terminal driver in process.
     onObservation: (observation) =>

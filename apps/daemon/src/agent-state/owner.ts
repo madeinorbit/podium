@@ -36,6 +36,12 @@
  *   rules for a rebuilt state (`carryAcrossRebuild`). With no stored state, the fold starts from
  *   the working time total the server sent in the spawn or reattach message.
  *
+ * - AN AGENT THAT REPORTS ITSELF (POD-9458) reaches the owner through {@link
+ *   AgentStateOwner.report}, as an `AgentState`. The first such state settles the session's
+ *   source, in its row, until the next start of a process: from then on the runtime events go on
+ *   being folded into the old form, for the daemon's own readers (delivery, hibernation, a stop
+ *   waiting for its turn), and set no `AgentState` and no report any more.
+ *
  * Nothing here waits for the server: the report waits in the database and is sent when it can.
  */
 import { isDeepStrictEqual } from 'node:util'
@@ -103,7 +109,17 @@ export interface AgentStateOwner {
    * as a snapshot, so the stored working time total carries on.
    */
   restore(sessionId: SessionId, state: ObservedAgentState): ObservedAgentState | undefined
-  /** The stored state, or `undefined`. */
+  /**
+   * What the agent itself says it does (POD-9458), with its turn times. Stored, and offered to the
+   * gate when it changed. The old detection sets no state of this session after it.
+   */
+  report(sessionId: SessionId, state: AgentState): void
+  /**
+   * The stored `AgentState`, whichever source set it. For a session with none, the working time
+   * total its spawn or reattach message brought, as `unknown`; `undefined` without that.
+   */
+  currentAgent(sessionId: SessionId): AgentState | undefined
+  /** The stored state in its old form, as the observers see it, or `undefined`. */
   current(sessionId: SessionId): ObservedAgentState | undefined
   /** The local agent state, including work left after the turn, before the report gate. */
   readAgent(sessionId: SessionId): AgentState | undefined
@@ -156,6 +172,63 @@ function turnRefusal(order: SessionOrder, event: StateEvent): string | undefined
   if (event.turnEpoch > order.turnEpoch && !(event.provenance === 'bootstrap' && isSnapshot(event)))
     return 'turn-epoch-jump'
   return undefined
+}
+
+/**
+ * The old form of a state the agent reported itself, for the report's field `runtime`. It goes
+ * with that field (POD-9453). Made from the state and not taken from the old detection, which can
+ * be behind it. Only what `AgentState` does not hold comes from there: the subagents.
+ */
+function oldFormOf(agent: AgentState, seen: ObservedAgentState): ObservedAgentState {
+  const { nativeSubagentCount, nativeSubagents } = seen
+  const base = {
+    since: agent.since,
+    nativeSubagentCount,
+    ...(nativeSubagents && { nativeSubagents }),
+    ...(agent.workingMsTotal !== undefined && { workingMsTotal: agent.workingMsTotal }),
+    ...(agent.turnStartedAt !== undefined && { turnStartedAt: agent.turnStartedAt }),
+    // Each request it reports is one of its own, never the same one read off the screen again.
+    stateSource: 'hook' as const,
+  }
+  switch (agent.state) {
+    case 'working':
+    case 'unknown':
+      return { ...base, phase: agent.state }
+    case 'blocked': {
+      const { kind, ...content } = agent.need ?? { kind: 'permission' as const }
+      // The old form knows a plan as the permission its tool asks for, and a sign-in not at all.
+      if (kind === 'plan') {
+        const toolName = 'ExitPlanMode'
+        return {
+          ...base,
+          phase: 'needs_user',
+          need: { kind: 'permission', summary: toolName, ask: { toolName } },
+        }
+      }
+      return {
+        ...base,
+        phase: 'needs_user',
+        need: { ...content, kind: kind === 'auth' ? 'question' : kind },
+      }
+    }
+    case 'idle': {
+      const agents = agent.waitingOn?.agents ?? 0
+      if (agents > 0) {
+        const { nativeSubagents: _list, ...rest } = base
+        const list = nativeSubagents?.length === agents ? { nativeSubagents } : {}
+        return {
+          ...rest,
+          ...list,
+          phase: 'working',
+          nativeSubagentCount: agents,
+          awaitingSubagents: true,
+        }
+      }
+      return { ...base, phase: 'idle', ...(agent.outcome && { idle: { kind: agent.outcome } }) }
+    }
+    case 'error':
+      return { ...base, phase: 'errored', ...(agent.error && { error: agent.error }) }
+  }
 }
 
 export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwner {
@@ -222,17 +295,20 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
   const store = (
     sessionId: SessionId,
     next: ObservedAgentState,
-    replayed = false,
+    { replayed = false, starts = false } = {},
   ): ObservedAgentState | undefined => {
     // Stored as JSON: compare and keep what a read returns, so `undefined` fields cannot make
     // an equal state look changed.
     const value = JSON.parse(JSON.stringify(next)) as ObservedAgentState
     let agent: AgentState
+    // A new process has not said anything yet.
+    const selfReported = !starts && deps.store.selfReported(sessionId)
     try {
       // The state before this one says whether a turn finished: the stored one, also after a
       // daemon restart.
-      agent = agentStateFromRuntime(value, deps.store.readAgent(sessionId))
-      deps.store.write(sessionId, value, agent)
+      const prev = deps.store.readAgent(sessionId)
+      agent = selfReported && prev ? prev : agentStateFromRuntime(value, prev)
+      deps.store.write(sessionId, value, agent, selfReported)
     } catch (error) {
       // Not stored (the disk is full; the report store logs the cause): the stored state stays
       // the last one written, and the next change folds from it. Nothing is reported that is
@@ -241,7 +317,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       log.error('agent state not stored', { sessionId, err: error })
       return undefined
     }
-    offer(sessionId, agent, value, replayed)
+    if (!selfReported) offer(sessionId, agent, value, replayed)
     deps.onChanged?.(sessionId, value, replayed)
     for (const listener of listeners) {
       try {
@@ -270,8 +346,10 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
 
   // A state the last daemon stored and did not report: it was held by the gate when the daemon
   // stopped, or no build reported it in this form yet. The latter starts nothing on the server.
-  for (const { sessionId, agent, runtime, reported } of deps.store.unreported())
-    report(sessionId, agent, runtime, { replayed: !reported })
+  for (const { sessionId, agent, runtime, selfReported, reported } of deps.store.unreported())
+    report(sessionId, agent, selfReported ? oldFormOf(agent, runtime) : runtime, {
+      replayed: !reported,
+    })
 
   return {
     observe(sessionId, event) {
@@ -319,7 +397,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       if (next === prev) return undefined
       if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), prev)) return undefined
       // A bootstrap folds history again: the server stores the value and reacts to none of it.
-      return store(sessionId, next, event.provenance === 'bootstrap')
+      return store(sessionId, next, { replayed: event.provenance === 'bootstrap' })
     },
     onSpawn(sessionId, workingMsTotal) {
       orders.delete(sessionId)
@@ -332,8 +410,12 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       // total and the turn marker carry over; the rest is rebuilt.
       const at = new Date(now()).toISOString()
       const rebuilt = carryAcrossRebuild(initialAgentState(at), stored)
-      if (isDeepStrictEqual(JSON.parse(JSON.stringify(rebuilt)), stored)) return
-      store(sessionId, rebuilt)
+      if (
+        isDeepStrictEqual(JSON.parse(JSON.stringify(rebuilt)), stored) &&
+        !deps.store.selfReported(sessionId)
+      )
+        return
+      store(sessionId, rebuilt, { starts: true })
     },
     onReattach(sessionId, workingMsTotal) {
       orders.delete(sessionId)
@@ -345,7 +427,29 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       const next = reduceAgentState(prev, { kind: 'state_snapshot', state }, state.since)
       if (isDeepStrictEqual(JSON.parse(JSON.stringify(next)), prev)) return undefined
       // The snapshot of a process that survived a reattach: nothing new happened in it.
-      return store(sessionId, next, true)
+      return store(sessionId, next, { replayed: true })
+    },
+    report(sessionId, state) {
+      const agent = JSON.parse(JSON.stringify(state)) as AgentState
+      const settled = deps.store.selfReported(sessionId)
+      if (settled && isDeepStrictEqual(deps.store.readAgent(sessionId), agent)) return
+      const seen = base(sessionId, agent.since)
+      try {
+        deps.store.write(sessionId, seen, agent, true)
+      } catch (error) {
+        log.error('agent state not stored', { sessionId, err: error })
+        return
+      }
+      // Never history: a restarted daemon is told the present state again, and only one that
+      // differs from the stored state gets here.
+      offer(sessionId, agent, oldFormOf(agent, seen), false)
+    },
+    currentAgent(sessionId) {
+      const stored = deps.store.readAgent(sessionId)
+      if (stored) return stored
+      const workingMsTotal = seeds.get(sessionId)
+      if (workingMsTotal === undefined) return undefined
+      return { state: 'unknown', since: new Date(now()).toISOString(), workingMsTotal }
     },
     current(sessionId) {
       return deps.store.read(sessionId)
@@ -358,7 +462,9 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       end(sessionId)
       const runtime = deps.store.read(sessionId)
       const agent = deps.store.readAgent(sessionId)
-      if (runtime && agent) report(sessionId, agent, runtime, { replayed: true, again: true })
+      if (!runtime || !agent) return
+      const old = deps.store.selfReported(sessionId) ? oldFormOf(agent, runtime) : runtime
+      report(sessionId, agent, old, { replayed: true, again: true })
     },
     onChange(listener) {
       listeners.add(listener)

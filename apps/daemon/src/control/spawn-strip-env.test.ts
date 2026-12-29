@@ -203,6 +203,19 @@ it('runs a sign-in pane whose access names a home inside that home (credential m
   }
 })
 
+it('lets the host answer the status question of an agent that has a reducer, and no other (POD-9458)', async () => {
+  const claude = await spawnOptionsFor({ sessionId: 'status-claude', agentKind: 'claude-code' })
+  expect(claude).toHaveProperty('agentStatus', true)
+  const codex = await spawnOptionsFor({ sessionId: 'status-codex', agentKind: 'codex' })
+  expect(codex).not.toHaveProperty('agentStatus')
+  const login = await spawnOptionsFor({
+    sessionId: 'status-login',
+    agentKind: 'shell',
+    loginHarness: 'claude-code',
+  })
+  expect(login).not.toHaveProperty('agentStatus')
+})
+
 it('leaves a plain operator shell alone', async () => {
   const opts = await spawnOptionsFor({ sessionId: 'strip-shell', agentKind: 'shell' })
   expect(opts.stripEnv).toEqual([])

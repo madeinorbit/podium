@@ -47,14 +47,18 @@ export function memoryAgentStateOwner(
   const now = opts.now ?? Date.now
   const rows = new Map<string, ObservedAgentState>()
   const agents = new Map<string, AgentState>()
+  const selfReporting = new Set<string>()
   const reports: MachineReportBody<'sessionAgentState'>[] = []
   const reported = new Map<string, MachineReportBody<'sessionAgentState'>>()
   const store: AgentStateStore = {
     read: (sessionId) => rows.get(sessionId),
     readAgent: (sessionId) => agents.get(sessionId),
-    write: (sessionId, state, agent) => {
+    selfReported: (sessionId) => selfReporting.has(sessionId),
+    write: (sessionId, state, agent, selfReported) => {
       rows.set(sessionId, state)
       agents.set(sessionId, agent)
+      if (selfReported) selfReporting.add(sessionId)
+      else selfReporting.delete(sessionId)
     },
     reported: (sessionId) => reported.get(sessionId),
     report: (sessionId, agent, runtime, { replayed, again } = {}) => {

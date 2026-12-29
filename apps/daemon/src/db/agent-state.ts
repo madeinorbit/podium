@@ -5,7 +5,8 @@
  * {@link AgentStateStore.write} keeps every changed state in both forms: as observed
  * (`ObservedAgentState`), from which the reducer folds the next event (its confidence rule needs
  * the exact time and confidence of that observation), and as the `AgentState` it means, from
- * which the next one gets its turn times.
+ * which the next one gets its turn times. For a session whose agent reports its own state
+ * (POD-9458) the second form is what the agent said, and the row says so.
  *
  * {@link AgentStateStore.report} sets the session's `sessionAgentState` machine report (POD-7725)
  * once the owner's send gate let the state through. The report's value is kept in `report_values`,
@@ -43,6 +44,8 @@ export interface UnreportedAgentState {
   readonly sessionId: SessionId
   readonly agent: AgentState
   readonly runtime: ObservedAgentState
+  /** The agent itself said `agent`; `runtime` is only what the old detection saw beside it. */
+  readonly selfReported: boolean
   /** False when no state of the session was reported in this form yet. */
   readonly reported: boolean
 }
@@ -52,8 +55,18 @@ export interface AgentStateStore {
   read(sessionId: string): ObservedAgentState | undefined
   /** The same state as an `AgentState`, with its turn times. */
   readAgent(sessionId: string): AgentState | undefined
-  /** Store one state in both forms (in the caller's transaction, when one is open). */
-  write(sessionId: string, state: ObservedAgentState, agent: AgentState): void
+  /** Whether the session's agent process reports its own state (POD-9458). */
+  selfReported(sessionId: string): boolean
+  /**
+   * Store one state in both forms (in the caller's transaction, when one is open), and whether
+   * the agent itself reported `agent`.
+   */
+  write(
+    sessionId: string,
+    state: ObservedAgentState,
+    agent: AgentState,
+    selfReported?: boolean,
+  ): void
   /** What was last reported for one session, or `undefined` when nothing was. */
   reported(sessionId: string): AgentStateReportBody | undefined
   /**
@@ -85,22 +98,24 @@ export function openAgentStateStore(
   const now = opts.now ?? Date.now
   const statement = (text: string): SqlStatement => sql.prepare(text)
   const select = statement(
-    'SELECT state, agent_state FROM session_agent_state WHERE session_id = ?',
+    'SELECT state, agent_state, self_reported FROM session_agent_state WHERE session_id = ?',
   )
   const selectHeld = statement(
-    'SELECT s.session_id, s.state, s.agent_state FROM session_agent_state s ' +
+    'SELECT s.session_id, s.state, s.agent_state, s.self_reported FROM session_agent_state s ' +
       'JOIN held_sessions h ON h.session_id = s.session_id ORDER BY s.session_id',
   )
   const selectReported = statement('SELECT body FROM report_values WHERE kind = ? AND key = ?')
   const waiting = statement('SELECT body FROM reports WHERE value_key = ?')
   const upsert = statement(
-    'INSERT INTO session_agent_state (session_id, state, agent_state, updated_at) ' +
-      'VALUES (?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, ' +
-      'agent_state = excluded.agent_state, updated_at = excluded.updated_at',
+    'INSERT INTO session_agent_state (session_id, state, agent_state, self_reported, updated_at) ' +
+      'VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id) DO UPDATE SET state = excluded.state, ' +
+      'agent_state = excluded.agent_state, self_reported = excluded.self_reported, ' +
+      'updated_at = excluded.updated_at',
   )
   interface Row {
     readonly state: string
     readonly agent_state: string | null
+    readonly self_reported: number | null
   }
   const observedOf = (row: Row) => JSON.parse(row.state) as ObservedAgentState
   // A row written before the new form existed (POD-9448) is converted when it is read.
@@ -121,9 +136,18 @@ export function openAgentStateStore(
       const row = select.get(sessionId) as Row | undefined
       return row ? agentOf(row) : undefined
     },
-    write(sessionId, state, agent) {
+    selfReported(sessionId) {
+      return (select.get(sessionId) as Row | undefined)?.self_reported === 1
+    },
+    write(sessionId, state, agent, selfReported = false) {
       reports.transaction(() =>
-        upsert.run(sessionId, JSON.stringify(state), JSON.stringify(agent), now()),
+        upsert.run(
+          sessionId,
+          JSON.stringify(state),
+          JSON.stringify(agent),
+          selfReported ? 1 : null,
+          now(),
+        ),
       )
     },
     reported,
@@ -149,7 +173,13 @@ export function openAgentStateStore(
         const last = reported(row.session_id)
         if (last && isDeepStrictEqual(last.state, agent)) return []
         return [
-          { sessionId: asSessionId(row.session_id), agent, runtime, reported: last !== undefined },
+          {
+            sessionId: asSessionId(row.session_id),
+            agent,
+            runtime,
+            selfReported: row.self_reported === 1,
+            reported: last !== undefined,
+          },
         ]
       })
     },

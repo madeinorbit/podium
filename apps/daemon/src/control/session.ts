@@ -9,6 +9,7 @@ import {
   type HarnessContext,
   type HarnessInstallation,
   type HarnessVersionDiagnostic,
+  harnessAdapterFor,
   harnessCapabilitiesFor,
   harnessChildEnv,
   harnessCommand,
@@ -512,6 +513,18 @@ export function sendBind(ctx: DaemonContext, facts: BindFacts): void {
 }
 
 /**
+ * THE AGENT'S OWN STATUS, READ AGAIN (POD-9458). A terminal attached at the tail has not seen what
+ * the agent reported before; the host's picture holds it. The bind that follows asks for a picture
+ * itself when pictures are on and nobody watches. In every other case nobody may ask, so this does.
+ */
+function askForStatus(ctx: DaemonContext, sessionId: SessionId, agentKind: AgentKind): void {
+  if (!harnessAdapterFor(agentKind)?.statusReducer) return
+  if (picturesActive(ctx, sessionId) && !ctx.outputScheduler.isWatched(sessionId)) return
+  const terminal = ctx.sessions.get(sessionId)?.terminal
+  if (terminal?.needsSeed) terminal.requestPicture()
+}
+
+/**
  * ONE FRAME OF A CLIENT TERMINAL'S OUTPUT — the client-terminal host's `frames`
  * port. Headed output feeds the session's headless model and 1049 mode, as
  * bridge output does (P1b, POD-3918), and is the session's activity (POD-7679);
@@ -944,6 +957,8 @@ export async function launchTerminalProcess(
       cwd: cmd.cwd,
       cols: orderFrame.geometry.cols,
       rows: orderFrame.geometry.rows,
+      // The host answers the agent's question whether status is supported (POD-9458).
+      ...(harnessAdapterFor(agentKind)?.statusReducer ? { agentStatus: true } : {}),
       env: child.env,
       // The session's account is the one its HOME is logged into — which is only
       // true if this harness's own credential vars cannot reach it by inheritance
@@ -993,6 +1008,7 @@ export async function launchTerminalProcess(
     })
     // The size event above ran before these observers existed: tell them now.
     ctx.observers.onResize?.(sessionId, geometry.cols, geometry.rows)
+    askForStatus(ctx, sessionId, agentKind)
     // An adopted spawn started nothing: the durable master for this label was still
     // running and we reattached to it (POD-1945 — a Resume used to die on
     // "address already in use" instead). Report it as the attach it is, so the row
@@ -2967,6 +2983,7 @@ export async function recoverTerminalProcess(
     // the reset requested after bind; a C host on that link gets live bytes
     // only (SPEC v4 H6).
     if (profile && !picturesAccepted(ctx)) await terminal.replay(HOST_REPLAY_TAIL_BYTES)
+    askForStatus(ctx, msg.sessionId, msg.agentKind)
     return {
       terminal: adaptTerminal(terminal),
       announce: () => {

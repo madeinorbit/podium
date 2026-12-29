@@ -39,6 +39,7 @@ import { claudeCodePosture } from './posture.js'
 import { claudeRoots } from './roots.js'
 import { claudeProjectSlug, locateClaudeSessionFile } from './state-locate.js'
 import { claudeCodeStateProvider } from './state-provider.js'
+import { createClaudeStatusReducer } from './status.js'
 import { claudeChainPaths, claudeCodeTranscript } from './transcript.js'
 import { claudeUsage } from './usage.js'
 
@@ -380,6 +381,7 @@ export const claudeCodeManifest: AgentManifest = {
   }),
 
   state: supported(claudeCodeStateProvider),
+  statusReducer: createClaudeStatusReducer,
   instrumentation: supported(claudeCodeInstrumentation),
   stateChannels: [
     {

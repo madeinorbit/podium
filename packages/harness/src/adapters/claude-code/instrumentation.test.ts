@@ -47,5 +47,6 @@ describe('claudeCodeInstrumentation.payloadCodec', () => {
     expect(installed.file?.path).toBe('/settings/s1.json')
     expect(installed.file?.contents).toContain('http://127.0.0.1:1/hooks/s1')
     expect(installed.degradedReason).toBeUndefined()
+    expect(JSON.parse(installed.file?.contents ?? '').hooks).toHaveProperty('Interrupt')
   })
 })

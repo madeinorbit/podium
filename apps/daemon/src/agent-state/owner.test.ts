@@ -1109,6 +1109,96 @@ describe('only a real change of the state is reported (POD-8052)', () => {
  * state at once; the server gets it when the gate lets it through, before the session's end, or
  * at the daemon's next start.
  */
+describe('an agent that reports its own state (POD-9458)', () => {
+  const waiting: AgentState = {
+    state: 'idle',
+    outcome: 'done',
+    since: at(30),
+    turnStartedAt: at(0),
+    turnFinishedAt: at(30),
+    waitingOn: { agents: 0, commands: 1, timers: 0 },
+  }
+  const idle = { phase: 'idle', since: at(40), nativeSubagentCount: 0 }
+  const seen = (id: SessionId, change: object, epoch = 1, generation = 1) =>
+    frame(id, stateChange({ ...change }, epoch, at(40), generation))
+
+  it('keeps its word over the old detection, also after a daemon restart', () => {
+    const dir = tempDir()
+    const d = daemonAt(dir)
+    const id = asSessionId(randomUUID())
+    hold(d.reports, id)
+    d.owner.onSpawn(id, 700)
+    expect(d.owner.currentAgent(id)).toMatchObject({ state: 'unknown', workingMsTotal: 700 })
+    d.sink(frame(id, turnStarted(1, at(0))))
+    d.sink(seen(id, { kind: 'prompt_submitted' }))
+    d.owner.report(id, waiting)
+    d.owner.report(id, waiting)
+    const reported = d.set.length
+    d.sink(seen(id, { kind: 'state_snapshot', state: idle }))
+    // The daemon's own readers have the old form, the server the agent's word.
+    expect(d.owner.current(id)?.phase).toBe('idle')
+    expect(d.owner.currentAgent(id)).toEqual(waiting)
+    expect(d.set).toHaveLength(reported)
+    d.close()
+
+    const next = daemonAt(dir)
+    expect(next.set).toEqual([])
+    next.owner.onReattach(id, undefined)
+    next.sink(seen(id, { kind: 'state_snapshot', state: { ...idle, phase: 'working' } }, 1, 2))
+    expect(next.owner.currentAgent(id)).toEqual(waiting)
+    expect(next.set).toEqual([])
+    // Another process has not said anything yet.
+    next.owner.onSpawn(id, undefined)
+    next.sink(seen(id, { kind: 'state_snapshot', state: idle }, 1, 3))
+    expect(next.owner.currentAgent(id)).toMatchObject({ state: 'idle' })
+    expect(next.owner.currentAgent(id)?.waitingOn).toBeUndefined()
+    next.close()
+  })
+
+  it('reports each state in its old form, too, whatever the old detection saw', () => {
+    const d = daemonAt(tempDir())
+    const id = asSessionId(randomUUID())
+    const since = at(10)
+    const interview = { questions: [{ question: 'Red?', options: [{ label: 'Red' }] }] }
+    const cases: [Omit<AgentState, 'since'>, object][] = [
+      [{ state: 'working' }, { phase: 'working' }],
+      [
+        { state: 'blocked', need: { kind: 'question', summary: 'Red?', interview } },
+        { phase: 'needs_user', need: { kind: 'question', summary: 'Red?', interview } },
+      ],
+      [
+        { state: 'blocked', need: { kind: 'plan', summary: 'approve plan' } },
+        { phase: 'needs_user', need: { kind: 'permission', ask: { toolName: 'ExitPlanMode' } } },
+      ],
+      [
+        { state: 'blocked', need: { kind: 'auth', summary: 'sign in' } },
+        { phase: 'needs_user', need: { kind: 'question', summary: 'sign in' } },
+      ],
+      [
+        { state: 'idle', outcome: 'done', waitingOn: { agents: 2, commands: 0, timers: 0 } },
+        { phase: 'working', awaitingSubagents: true, nativeSubagentCount: 2 },
+      ],
+      [
+        { state: 'idle', outcome: 'interrupted' },
+        { phase: 'idle', idle: { kind: 'interrupted' } },
+      ],
+      [{ state: 'idle' }, { phase: 'idle' }],
+      [
+        { state: 'error', error: { class: 'rate_limit', retryable: true } },
+        { phase: 'errored', error: { class: 'rate_limit', retryable: true } },
+      ],
+    ]
+    for (const [state, runtime] of cases) {
+      d.owner.report(id, { ...state, since, workingMsTotal: 5 })
+      expect(d.set.at(-1)?.state).toMatchObject({ ...runtime, since, workingMsTotal: 5 })
+    }
+    expect(d.set).toHaveLength(cases.length)
+    d.owner.restate(id)
+    expect(d.set.at(-1)).toMatchObject({ state: { phase: 'errored' }, replayed: true })
+    d.close()
+  })
+})
+
 describe('the send gate stands on the report path only', () => {
   afterEach(() => {
     vi.useRealTimers()

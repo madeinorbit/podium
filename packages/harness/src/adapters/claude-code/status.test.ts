@@ -262,6 +262,20 @@ describe('the parent turn and its background work', () => {
     })
   })
 
+  it('drops seeded work that none of the first records names', () => {
+    const reducer = createClaudeStatusReducer({
+      ...done,
+      waitingOn: { agents: 0, commands: 2, timers: 1 },
+      since: 'waiting',
+    })
+    expect(reducer.status(root, '1')).toBeUndefined()
+    expect(reducer.status(child, '2')).toBeUndefined()
+    expect(reducer.caughtUp('3')?.waitingOn).toEqual({ agents: 0, commands: 1, timers: 1 })
+    // A later snapshot names its work, so nothing of it can be dropped.
+    reducer.hook(hook('Stop', { background_tasks: [{ id: 'two', type: 'shell' }] }), '4')
+    expect(reducer.caughtUp('5')).toBeUndefined()
+  })
+
   it('ends cancelled-subagent without waiting even if the final Stop is lost', () => {
     const events = recording('cancelled-subagent').filter(
       (e) => e.from !== 'hook' || e.payload.hook_event_name !== 'Stop',
