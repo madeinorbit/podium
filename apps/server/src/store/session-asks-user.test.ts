@@ -329,7 +329,10 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
   it('follows the many-row upsert', async () => {
     const ids = ['s-many-a', 's-many-b', 's-many-c']
     const write = async (states: (SessionFinalState | null)[]) => {
-      const next = ids.map((id, i) => ({ ...(rows.get(id) ?? row(id)), finalState: states[i] }))
+      const next = ids.map((id, i) => ({
+        ...(rows.get(id) ?? row(id, { status: 'exited' })),
+        finalState: states[i],
+      }))
       for (const r of next) rows.set(r.id, r)
       await seedSessionRows(store, fixtureWriteScope(), next)
     }

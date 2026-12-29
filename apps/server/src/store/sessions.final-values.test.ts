@@ -20,6 +20,7 @@ import {
   type SessionMeta,
   sessionStanding,
 } from '@podium/model'
+import type { WriteScope } from '@podium/sync'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,6 +30,7 @@ import { sessionUpdateStatements } from '../modules/sessions/session-columns'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
+import { seedSessionRow } from '../test-support/session-row-seed'
 import { runEnded } from '../test-support/session-run'
 import { countStatements } from '../test-support/statement-count'
 import { storeSql } from '../test-support/store-sql'
@@ -127,8 +129,12 @@ async function server() {
   /** The record's changes since `from`, as every client app gets them. */
   const changes = async (sessionId: SessionId, from: number) =>
     (await store.sync.changesSince(from, 100_000))
-      .filter((change) => change.entity === 'session' && change.id === sessionId)
-      .map((change) => change.value as SessionMeta | undefined)
+      .filter((change) => change.entity === 'session' && change.entityId === sessionId)
+      .map((change) => JSON.parse(change.payload ?? 'null') as SessionMeta | null)
+  /** A write of the store that is no session column write, in a commit of its own. */
+  const commit = async (write: (scope: WriteScope) => Promise<unknown>) => {
+    await reg.live.sessions.serverWriter.commit({ write })
+  }
   const row = async (sessionId: SessionId) => (await store.sessions.getSession(sessionId))!
   const final = async (sessionId: SessionId) => {
     const { finalActivityAt, finalTurnFinishedAt, finalState } = await row(sessionId)
@@ -145,6 +151,7 @@ async function server() {
     end,
     position,
     changes,
+    commit,
     row,
     final,
   }
@@ -223,7 +230,7 @@ describe('a stop', () => {
     expect(
       await s.store.sessions.softDeleteForIssue(fixtureWriteScope(), [id], issue, at(60)),
     ).toEqual([id])
-    await s.store.sessions.restoreDeletedForIssue(fixtureWriteScope(), issue)
+    await s.commit((scope) => s.store.sessions.restoreDeletedForIssue(scope, issue))
     expect(await s.row(id)).toMatchObject({ status: 'exited', stopReason: 'forced' })
     expect(await s.final(id)).toEqual({
       finalActivityAt: at(40),
@@ -283,19 +290,20 @@ describe('a stop', () => {
       expect(await asksUser(s, id)).toBe(finalState !== null)
     }
     const offered = await s.live()
-    await s.store.sessions.setOffer(fixtureWriteScope(), offered, {
-      message: 'Ready',
-      actions: [],
-      createdAt: at(1),
-    })
+    const offer = { message: 'Ready', actions: [], createdAt: at(1) }
+    await s.commit((scope) => s.store.sessions.setOffer(scope, offered, offer))
     expect(await asksUser(s, offered)).toBe(true)
   })
 
-  it('reads what it writes in one statement more than the write', async () => {
+  it('reads what it writes in one statement', async () => {
     const s = await server()
-    const id = await s.live()
-    const { statements } = await countStatements(s.store, () =>
-      s.store.sessions.updateColumns(fixtureWriteScope(), id, { status: 'exited' }),
+    const live = await s.row(await s.live())
+    const store = await openTestStore(':memory:')
+    closers.push(() => store.close())
+    const { issueId: _, refIssueId: __, refLetter: ___, ...row } = live
+    await seedSessionRow(store, fixtureWriteScope(), row)
+    const { statements } = await countStatements(store, () =>
+      store.sessions.updateColumns(fixtureWriteScope(), row.id, { status: 'exited' }),
     )
     expect(statements).toBe(2)
   })
@@ -314,18 +322,25 @@ describe('a stop', () => {
 describe("an assistant's task list", () => {
   it('puts the task of a blocked or failed agent first, while it runs and after its stop', async () => {
     const s = await server()
+    await s.store.repos.addRepo('/r', s.machineId)
+    const issue = await s.reg.services.issues.crud.create(s.reg.live.sessions.serverWriter, {
+      repoPath: '/r',
+      title: 'Task',
+      startNow: false,
+    })
     const id = await s.live()
-    const { issueId, ownerUserId, machineId } = await s.row(id)
-    const issue = (await s.store.issues.getIssue(issueId!))!
+    await s.store.sessions.updateColumns(fixtureWriteScope(), id, { issueId: issue.id })
+    const { ownerUserId, machineId } = await s.row(id)
+    const { repoId } = (await s.store.issues.getIssue(issue.id))!
     const rank = async () =>
       (
         await s.store.issues.listTasksOf({
-          repoIds: [issue.repoId!],
+          repoIds: [repoId!],
           member: ownerUserId!,
           closed: false,
           limit: 10,
         })
-      ).find(({ row }) => row.id === issueId)?.after.rank
+      ).find(({ row }) => row.id === issue.id)?.after.rank
     expect(await rank()).toBe(1)
     await s.state(id, blocked, at(51))
     expect(await rank()).toBe(0)
