@@ -185,6 +185,8 @@ async function world() {
       },
     } as never
     switch (kind) {
+      case 'cloud.projectSetup':
+        return { state: 'succeeded', result: { ran: false, failed: false, log: '' } }
       case 'branch.tips':
         return await branches.tips.run(body as never, context)
       case 'branch.export':
@@ -224,7 +226,14 @@ async function world() {
       }
     }
   }
-  const KINDS = ['repo.clone', 'branch.tips', 'branch.export', 'branch.import', 'session.run']
+  const KINDS = [
+    'repo.clone',
+    'cloud.projectSetup',
+    'branch.tips',
+    'branch.export',
+    'branch.import',
+    'session.run',
+  ]
   /** Every machine but `away` does all its open work, in order, until nothing is left. */
   const work = async (away: readonly MachineId[] = []): Promise<void> => {
     for (let round = 0; round < 60; round++) {
