@@ -148,7 +148,7 @@ const agentStateCount = z.number().int().nonnegative()
 /**
  * `session.agentState` — what a session's agent does, as its daemon last reported it (POD-9448),
  * a SAVED reading: one row per session outside the change log. It is {@link AgentState} with flat
- * fields, without the content of a request or an error, which stays on the server
+ * fields, without the content of a request, which stays on the server
  * ({@link SessionAgentStateSaved}). While the session starts, and after a move to another machine,
  * it reads `unknown` until the machine that runs it reports.
  */
@@ -161,6 +161,9 @@ export const SessionAgentStateLive = z.object({
   /** How the last turn of an `idle` agent ended. */
   outcome: z.enum(['done', 'interrupted']).nullable(),
   errorClass: z.string().nullable(),
+  /** A blind "continue" is worth offering (`AgentError.retryable`). */
+  errorRetryable: z.boolean().nullable(),
+  errorDetail: z.string().nullable(),
   /** Background work left after the turn ended; all 0 when there is none. */
   waitingAgents: agentStateCount,
   waitingCommands: agentStateCount,
@@ -194,6 +197,8 @@ export function savedOfAgentState(state: AgentState, observedAt: string): Sessio
     needKind: need?.kind ?? null,
     outcome: state.outcome ?? null,
     errorClass: error?.class ?? null,
+    errorRetryable: error?.retryable ?? null,
+    errorDetail: error?.detail ?? null,
     waitingAgents: waitingOn?.agents ?? 0,
     waitingCommands: waitingOn?.commands ?? 0,
     waitingTimers: waitingOn?.timers ?? 0,
@@ -233,6 +238,8 @@ export function unknownAgentState(saved: SessionAgentStateSaved): SessionAgentSt
     needKind: null,
     outcome: null,
     errorClass: null,
+    errorRetryable: null,
+    errorDetail: null,
     waitingAgents: 0,
     waitingCommands: 0,
     waitingTimers: 0,

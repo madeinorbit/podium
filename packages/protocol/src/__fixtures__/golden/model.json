@@ -13893,6 +13893,8 @@
         "needKind": null,
         "outcome": null,
         "errorClass": null,
+        "errorRetryable": null,
+        "errorDetail": null,
         "waitingAgents": 1,
         "waitingCommands": 1,
         "waitingTimers": 1,
@@ -13903,7 +13905,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":null,\"outcome\":null,\"errorClass\":null,\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":null,\"turnFinishedAt\":null,\"workingMsTotal\":null}"
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":null,\"outcome\":null,\"errorClass\":null,\"errorRetryable\":null,\"errorDetail\":null,\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":null,\"turnFinishedAt\":null,\"workingMsTotal\":null}"
     },
     {
       "schema": "SessionAgentStateLive",
@@ -13914,6 +13916,8 @@
         "needKind": "permission",
         "outcome": "done",
         "errorClass": "errorClass",
+        "errorRetryable": true,
+        "errorDetail": "errorDetail",
         "waitingAgents": 1,
         "waitingCommands": 1,
         "waitingTimers": 1,
@@ -13924,7 +13928,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1}"
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"errorClass\",\"errorRetryable\":true,\"errorDetail\":\"errorDetail\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1}"
     },
     {
       "schema": "SessionAgentStateSaved",
@@ -13935,6 +13939,8 @@
         "needKind": null,
         "outcome": null,
         "errorClass": null,
+        "errorRetryable": null,
+        "errorDetail": null,
         "waitingAgents": 1,
         "waitingCommands": 1,
         "waitingTimers": 1,
@@ -13946,7 +13952,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":null,\"outcome\":null,\"errorClass\":null,\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":null,\"turnFinishedAt\":null,\"workingMsTotal\":null,\"contentJson\":null}"
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":null,\"outcome\":null,\"errorClass\":null,\"errorRetryable\":null,\"errorDetail\":null,\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":null,\"turnFinishedAt\":null,\"workingMsTotal\":null,\"contentJson\":null}"
     },
     {
       "schema": "SessionAgentStateSaved",
@@ -13957,6 +13963,8 @@
         "needKind": "permission",
         "outcome": "done",
         "errorClass": "errorClass",
+        "errorRetryable": true,
+        "errorDetail": "errorDetail",
         "waitingAgents": 1,
         "waitingCommands": 1,
         "waitingTimers": 1,
@@ -13968,7 +13976,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1,\"contentJson\":\"contentJson\"}"
+      "encoded": "{\"state\":\"working\",\"since\":\"since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"errorClass\",\"errorRetryable\":true,\"errorDetail\":\"errorDetail\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"turnStartedAt\",\"turnFinishedAt\":\"turnFinishedAt\",\"workingMsTotal\":1,\"contentJson\":\"contentJson\"}"
     },
     {
       "schema": "SessionAggregate",

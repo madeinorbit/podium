@@ -142,6 +142,32 @@ describe('the saved row', () => {
     expect(await store.sync.changesSince(from, 10_000)).toEqual([])
   })
 
+  it('says of an error whether it can be retried and its text, until the next state or start', async () => {
+    const store = await open()
+    const id = await row(store, 's-error')
+    const facts = async () => {
+      const value = (await store.savedReadings.sessionAgentStates([id])).get(id)!.value
+      const [running] = await store.savedReadings.runningSessionActivities([id])
+      const { errorClass, errorRetryable, errorDetail } = value
+      expect(running?.agent?.value).toMatchObject({ errorClass, errorRetryable, errorDetail })
+      return [errorClass, errorRetryable, errorDetail]
+    }
+    const failed = (retryable: boolean, detail?: string): AgentState => ({
+      state: 'error',
+      since: at(1),
+      error: { class: 'rate_limit', retryable, ...(detail ? { detail } : {}) },
+    })
+    await save(store, id, failed(false, 'Usage limit reached'), at(1))
+    expect(await facts()).toEqual(['rate_limit', false, 'Usage limit reached'])
+    await save(store, id, failed(true), at(2))
+    expect(await facts()).toEqual(['rate_limit', true, null])
+    await save(store, id, working, at(3))
+    expect(await facts()).toEqual([null, null, null])
+    await save(store, id, failed(true, 'Try again later'), at(4))
+    await store.sessions.updateColumns(fixtureWriteScope(), id, { status: 'starting' })
+    expect(await facts()).toEqual([null, null, null])
+  })
+
   it('refuses a late value and a repeated one of the same machine (2)', async () => {
     const store = await open()
     const id = await row(store, 's-late')

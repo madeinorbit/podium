@@ -1,7 +1,7 @@
 {
   "version": "7",
   "dialect": "sqlite",
-  "id": "74b76f04-ba22-411f-8edd-64395e83152b",
+  "id": "3fa5bb6e-679c-4aea-83a9-a1c38f791147",
   "prevIds": [
     "a96f50ff-6732-4312-a0e8-6dab8bb9b014"
   ],
@@ -12135,6 +12135,26 @@
       "default": null,
       "generated": null,
       "name": "error_class",
+      "entityType": "columns",
+      "table": "session_agent_state"
+    },
+    {
+      "type": "integer",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "error_retryable",
+      "entityType": "columns",
+      "table": "session_agent_state"
+    },
+    {
+      "type": "text",
+      "notNull": false,
+      "autoincrement": false,
+      "default": null,
+      "generated": null,
+      "name": "error_detail",
       "entityType": "columns",
       "table": "session_agent_state"
     },

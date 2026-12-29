@@ -68,6 +68,8 @@ const BOOLEAN_COLUMNS = [
   'session_activity.active',
   'session_activity.busy',
   // The stored agent state came from a live report, not replayed history (POD-7757).
+  // Whether the agent's error can be retried (POD-9451).
+  'session_agent_state.error_retryable',
   'sessions.agent_state_live',
   'sessions.archived',
   // The materialized asking flag is maintained by the offer/checkpoint triggers.

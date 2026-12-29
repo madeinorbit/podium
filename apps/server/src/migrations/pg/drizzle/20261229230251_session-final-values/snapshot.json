@@ -1,7 +1,7 @@
 {
   "version": "8",
   "dialect": "postgres",
-  "id": "86b5d0d7-e10f-4a04-910a-963b0b6ad696",
+  "id": "505b3b20-aaef-4c20-bd8e-6a2b3be14d9a",
   "prevIds": [
     "d9119631-07a2-49fb-b05f-4fe14caf9caa"
   ],
@@ -15951,6 +15951,32 @@
       "generated": null,
       "identity": null,
       "name": "error_class",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_agent_state"
+    },
+    {
+      "type": "boolean",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "error_retryable",
+      "entityType": "columns",
+      "schema": "public",
+      "table": "session_agent_state"
+    },
+    {
+      "type": "text COLLATE \"C\"",
+      "typeSchema": null,
+      "notNull": false,
+      "dimensions": 0,
+      "default": null,
+      "generated": null,
+      "identity": null,
+      "name": "error_detail",
       "entityType": "columns",
       "schema": "public",
       "table": "session_agent_state"

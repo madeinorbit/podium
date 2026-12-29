@@ -1748,6 +1748,8 @@ export const sessionAgentState = sqliteTable(
     needKind: text('need_kind').$type<SessionAgentStateSaved['needKind']>(),
     outcome: text('outcome').$type<SessionAgentStateSaved['outcome']>(),
     errorClass: text('error_class'),
+    errorRetryable: integer('error_retryable', { mode: 'boolean' }),
+    errorDetail: text('error_detail'),
     waitingAgents: integer('waiting_agents').notNull(),
     waitingCommands: integer('waiting_commands').notNull(),
     waitingTimers: integer('waiting_timers').notNull(),

@@ -3372,6 +3372,9 @@ export const sessionAgentState = pgTable(
     needKind: textC('need_kind').$type<SqliteRow<'sessionAgentState'>['needKind']>(),
     outcome: textC('outcome').$type<SqliteRow<'sessionAgentState'>['outcome']>(),
     errorClass: textC('error_class').$type<SqliteRow<'sessionAgentState'>['errorClass']>(),
+    errorRetryable:
+      boolean('error_retryable').$type<SqliteRow<'sessionAgentState'>['errorRetryable']>(),
+    errorDetail: textC('error_detail').$type<SqliteRow<'sessionAgentState'>['errorDetail']>(),
     waitingAgents: int8('waiting_agents')
       .notNull()
       .$type<SqliteRow<'sessionAgentState'>['waitingAgents']>(),

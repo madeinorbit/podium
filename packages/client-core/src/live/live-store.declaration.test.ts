@@ -49,6 +49,8 @@ const values = {
     needKind: null,
     outcome: 'done',
     errorClass: null,
+    errorRetryable: null,
+    errorDetail: null,
     waitingAgents: 0,
     waitingCommands: 1,
     waitingTimers: 0,

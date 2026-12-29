@@ -7,7 +7,11 @@
 -- flag are made again. The session record carries the new values, hence its generation. A session
 -- the build before this one stops during a rolling deploy keeps the values written here.
 -- starts_with_prompt: whether the last start carried a prompt inside its run command.
+-- error_retryable, error_detail: two more facts of a running agent's error for the activity feed; a
+-- row has them from its next report on.
 -- reactions: none, because nothing happened to the sessions: the values restate what each row held.
+ALTER TABLE "session_agent_state" ADD COLUMN "error_retryable" boolean;--> statement-breakpoint
+ALTER TABLE "session_agent_state" ADD COLUMN "error_detail" text COLLATE "C";--> statement-breakpoint
 ALTER TABLE "sessions" ADD COLUMN "final_activity_at" timestamp(3) with time zone;--> statement-breakpoint
 ALTER TABLE "sessions" ADD COLUMN "final_turn_finished_at" timestamp(3) with time zone;--> statement-breakpoint
 ALTER TABLE "sessions" ADD COLUMN "final_state_json" json;--> statement-breakpoint
