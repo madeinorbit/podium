@@ -22,7 +22,7 @@
  * A database written by a newer schema is refused, never rewritten.
  */
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, renameSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { hostname as osHostname } from 'node:os'
 import { join } from 'node:path'
 import { BUILTIN_HARNESS_KINDS, type BuiltinHarnessKind, type SessionId } from '@podium/model'
@@ -276,6 +276,7 @@ type Probe =
 export class InstallLedger {
   readonly path: string
   readonly harnessesDir: string
+  private readonly launcherFile?: string
   private readonly now: () => Date
   private readonly pid: number
   private readonly hostname: string
@@ -294,6 +295,10 @@ export class InstallLedger {
   ) {
     this.harnessesDir = options.harnessesDir
     this.path = join(options.harnessesDir, LEDGER_FILE)
+    // Only sandbox images with PATH launchers create this directory.
+    const launcher = join(options.harnessesDir, 'launcher')
+    if (statSync(launcher, { throwIfNoEntry: false })?.isDirectory())
+      this.launcherFile = join(launcher, 'releases.json')
     this.now = options.now
     this.pid = options.pid
     this.hostname = options.hostname
@@ -329,6 +334,7 @@ export class InstallLedger {
     }
     const ledger = new InstallLedger(probe.db, resolved)
     if (probe.kind === 'uninitialized') ledger.initialize(damage)
+    ledger.refreshLauncher()
     return ledger
   }
 
@@ -397,10 +403,11 @@ export class InstallLedger {
 
   /** Stop selecting this install before deleting any release. Holds the install lock. */
   requestRemoval(kind: BuiltinHarnessKind, lock: InstallLock): void {
-    if (!lock.held()) throw new InstallLockLostError()
-    this.sql(
-      'UPDATE managed_install SET removing_at = COALESCE(removing_at, ?), paused = 1 WHERE kind = ?',
-    ).run(this.isoNow(), kind)
+    this.changeReleases(lock, () => {
+      this.sql(
+        'UPDATE managed_install SET removing_at = COALESCE(removing_at, ?), paused = 1 WHERE kind = ?',
+      ).run(this.isoNow(), kind)
+    })
   }
 
   /** Finish only after the release folders have gone and no managed process uses them. */
@@ -492,7 +499,7 @@ export class InstallLedger {
    * clears the last install error.
    */
   publishRelease(kind: BuiltinHarnessKind, number: number, lock: InstallLock): ManagedInstall {
-    return this.withLock(lock, () => {
+    return this.changeReleases(lock, () => {
       const row = this.require(kind)
       if (number === row.current) throw new Error(`release ${number} of ${kind} is already current`)
       if (number >= row.nextNumber)
@@ -529,7 +536,7 @@ export class InstallLedger {
     lock: InstallLock,
     reason: string,
   ): { row: ManagedInstall; rejected?: string } {
-    return this.withLock(lock, () => {
+    return this.changeReleases(lock, () => {
       const row = this.require(kind)
       if (row.previous == null)
         throw new NothingToGoBackToError(kind, 'there is no previous release')
@@ -801,6 +808,44 @@ export class InstallLedger {
     })
   }
 
+  /**
+   * A read-only shell cannot create SQLite's WAL sidecars. Give it just the
+   * published release numbers; executable paths still come from the receipts.
+   * Invalidate before commit so a crash cannot leave a rejected release in
+   * use. A missing file is rebuilt from committed rows here or on next open.
+   */
+  private changeReleases<T>(lock: InstallLock, body: () => T): T {
+    const result = this.withLock(lock, () => {
+      const value = body()
+      if (this.launcherFile) rmSync(this.launcherFile, { force: true })
+      return value
+    })
+    this.refreshLauncher()
+    return result
+  }
+
+  private refreshLauncher(): void {
+    const file = this.launcherFile
+    if (!file || existsSync(file)) return
+    try {
+      // Serialize repairs with publishers. Never publish an uncommitted row.
+      this.writeAtomically(() => {
+        const releases = this.list()
+          .filter((row) => row.current !== null && !row.removingAt)
+          .map((row) => [row.kind, row.current])
+        const temp = `${file}.tmp`
+        rmSync(temp, { force: true })
+        writeFileSync(temp, JSON.stringify(Object.fromEntries(releases)), {
+          mode: 0o600,
+          flag: 'wx',
+        })
+        renameSync(temp, file)
+      })
+    } catch {
+      // The install already committed. Leave the file missing for a retry.
+    }
+  }
+
   private writeAtomically<T>(body: () => T): T {
     this.db.exec('BEGIN IMMEDIATE')
     try {
@@ -846,6 +891,7 @@ export class InstallLedger {
       ).get()
       if (hasMeta) return
       this.db.exec(SCHEMA)
+      if (this.launcherFile) rmSync(this.launcherFile, { force: true })
       this.sql("INSERT INTO meta (key, value) VALUES ('schema_version', ?)").run(
         String(INSTALL_LEDGER_SCHEMA_VERSION),
       )

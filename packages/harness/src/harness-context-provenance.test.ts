@@ -131,5 +131,25 @@ describe('the child env refuses Podium’s install in the person’s folder (M9)
     )
     expect(context.installation.executable).toBe(MANAGED.path)
     expect(harnessChildEnv(context, {}).env.CODEX_HOME).toBe(PODIUM_HOME.dir)
+    expect(harnessChildEnv(context, {}).env.PODIUM_MANAGED_AGENT_RELEASE).toBeUndefined()
+  })
+
+  it('gives the sandbox launcher the session’s managed release, scoped to its own command', () => {
+    const inventory = snapshot([EXTERNAL], [MANAGED])
+    const sandbox = {
+      ...inventory,
+      commandEnvironment: {
+        ...inventory.commandEnvironment,
+        env: {
+          ...inventory.commandEnvironment.env,
+          PODIUM_MANAGED_AGENT_LAUNCHER: '/bin/launcher',
+        },
+      },
+    }
+    const context = withHarnessHome(harnessContext(sandbox, 'codex', HOME, 'podium'), PODIUM_HOME)
+    const layers = { sessionEnv: { PODIUM_MANAGED_AGENT_RELEASE: 'codex:9' } }
+    expect(harnessChildEnv(context, layers).env.PODIUM_MANAGED_AGENT_RELEASE).toBe('codex:2')
+    const external = harnessContext(sandbox, 'codex', HOME)
+    expect(harnessChildEnv(external, layers).env.PODIUM_MANAGED_AGENT_RELEASE).toBeUndefined()
   })
 })

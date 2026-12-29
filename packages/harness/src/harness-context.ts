@@ -438,6 +438,15 @@ export function harnessChildEnv(
     ...podiumVars,
     ...(podiumCliPath ? { PODIUM_CLI_PATH: podiumCliPath } : {}),
   }
+  // The sandbox's PATH launcher can run this same release from its receipt,
+  // even after an update or when the inventory chose the previous release.
+  // A different command in the same shell must still follow its own install.
+  if (context.env.PODIUM_MANAGED_AGENT_LAUNCHER) {
+    const { provenance, release } = context.installation
+    if (provenance === 'managed' && release !== undefined)
+      env.PODIUM_MANAGED_AGENT_RELEASE = `${kind}:${release}`
+    else delete env.PODIUM_MANAGED_AGENT_RELEASE
+  }
   // An operator folder selector the child does not carry (dropped for a named
   // account, or never set) is deleted at the boundary too, so a process layer
   // that spreads the daemon's own env underneath cannot bring the daemon's
