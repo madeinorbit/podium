@@ -1,3 +1,4 @@
+import { addSink, type LogRecord } from '@podium/logger'
 import type { MachineReportBody } from '@podium/protocol/daemon'
 import { expect, it } from 'vitest'
 import { createCloudSleep } from './cloud-sleep'
@@ -31,7 +32,7 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
       nativeSubagentCount: 0,
     }),
     workBeyondTurn: async (id) => id === 'ses_a' && busy === 'harness',
-    backgroundWork: () => busy === 'build',
+    backgroundWork: () => (busy === 'build' ? [{ sessionId: 'ses_a', program: 'make' }] : []),
     terminals: () => (busy === 'terminal' ? ['ses_a'] : []),
     viewer: () => busy === 'viewer',
     commandRunning: () => busy === 'command',
@@ -69,6 +70,16 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
         repeated: false,
       },
     )
+  const blockers: LogRecord[] = []
+  const dispose = addSink({
+    name: 'sleep-test',
+    minLevel: 'info',
+    write(record) {
+      if (record.ns === 'daemon:cloud-sleep' && record.reason === 'background') {
+        blockers.push(record)
+      }
+    },
+  })
   try {
     await advance(0)
     await advance(10 * interval)
@@ -77,11 +88,14 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
     for (const activity of ['agent', 'harness', 'terminal', 'build', 'viewer', 'command']) {
       await advance(0)
       await advance(interval, activity)
+      await advance(0, activity)
       const result = await judgment.check()
       expect(result.terminalOpen).toBe(activity === 'terminal')
       expect(result.working).toBe(['agent', 'harness', 'build'].includes(activity))
       if (activity === 'agent') expect(result.workingSessionIds).toEqual(['ses_b'])
+      if (activity === 'build') expect(result.workingSessionIds).toEqual(['ses_a'])
     }
+    expect(blockers).toMatchObject([{ sessionId: 'ses_a', program: 'make' }])
     await advance(0)
     await advance(interval - 1)
     expect(reports).toEqual([])
@@ -97,6 +111,13 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
     await advance(0)
     await advance(interval)
     expect(reports).toHaveLength(2)
+    // A background job started after the report, before the final check.
+    busy = 'build'
+    expect((await prepare()).state).toBe('skipped')
+    expect(blockers).toHaveLength(2)
+    expect(events).toEqual([])
+    await advance(0)
+    await advance(interval)
     // A failed save stops nobody.
     saveFails = true
     expect(await prepare()).toEqual({ state: 'failed', reason: 'save' })
@@ -107,6 +128,7 @@ it('one idle clock for the whole guest, with a final check before parking', asyn
     expect((await prepare()).state).toBe('succeeded')
     expect(events).toEqual(['save', 'stop', 'save again'])
   } finally {
+    dispose()
     judgment.close()
   }
 })

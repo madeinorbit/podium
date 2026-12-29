@@ -268,7 +268,6 @@ import {
   engineEnvBuilder,
   engineSocketRoot,
 } from './runtime/host'
-import { sessionChildrenRunning } from './runtime/instance-process-reaper'
 import { createDaemonMachineRuntime, type DaemonMachineRuntime } from './runtime/machine-runtime'
 import type { ClientTerminalKind } from './runtime/opencode-attach'
 import { createClientTerminalsFor } from './runtime/opencode-attach'
@@ -282,6 +281,7 @@ import { sessionParkCommand } from './runtime/session-park-command'
 import { sessionRemoveCommand } from './runtime/session-remove-command'
 import { sessionRunCommand } from './runtime/session-run-command'
 import { SessionStartMaterialClient } from './runtime/session-start-material'
+import { createSessionWorkMonitor } from './runtime/session-work'
 import {
   codexAppServerVersionProbe,
   grokAcpVersionProbe,
@@ -2559,6 +2559,7 @@ export async function createDaemonHostRuntime(args: {
       const { machineCommands, machineCommandKinds, discoveryReports, heldSessionStore } = args
       if (machineCommands && machineCommandKinds && discoveryReports) {
         const conversations = conversationHomes(ctx)
+        const sessionWork = createSessionWorkMonitor(ctx.instanceUuid, harnessesDir)
         machineCommandKinds.register('sandbox.restore', sandboxRestoreKind({ conversations }))
         cloudSleep = createCloudSleep({
           machineId,
@@ -2574,13 +2575,19 @@ export async function createDaemonHostRuntime(args: {
           commandRunning: () => machineCommands.hasWork(),
           commandRevision: () => machineCommands.activityRevision,
           backgroundWork: () =>
-            sessionChildrenRunning(
-              ctx.instanceUuid,
-              [...ctx.sessions.entries()].flatMap(([, session]) =>
-                session.terminal?.kind === 'headed' && session.terminal.pid
-                  ? [session.terminal.pid]
-                  : [],
-              ),
+            sessionWork(
+              [...ctx.sessions.entries()].map(([sessionId, session]) => {
+                const context = session.harnessContext
+                return {
+                  sessionId,
+                  terminal: session.terminal?.pid,
+                  engine: session.driver?.binding.process.pid,
+                  harness: context && {
+                    executable: context.installation.executable,
+                    home: context.harnessHome?.dir ?? context.roots.state,
+                  },
+                }
+              }),
             ),
           workBeyondTurn: async (id) => {
             const handle = ctx.agentRuntime?.handleFor(id)
