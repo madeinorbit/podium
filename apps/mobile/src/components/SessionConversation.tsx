@@ -458,9 +458,10 @@ const SessionConversationBody = observer(function SessionConversationBody({
     else setPeekIssue(referencedIssue)
   }, [requestedRef, referencedIssue, onOpenTerminalRef])
   const machine = useSessionContextMachine(session.machineId)
-  const sandbox = pool && sandboxes(pool).at(session.machineId)
+  const sandbox = pool && sandboxes(pool).forDisplay(session.machineId)
   const sandboxLine = sandbox?.progress(model.session)
-  const sleep = sandbox ? model.session?.cloudSleepState : undefined
+  const sleep =
+    sandbox?.state === 'Deleted' ? 'deleted' : sandbox ? model.session?.cloudSleepState : undefined
   const sessionId = session.sessionId
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.

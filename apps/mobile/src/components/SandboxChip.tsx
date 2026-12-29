@@ -27,9 +27,10 @@ import { ChevronDown, Cloud, Moon, Play, RefreshCw, X } from './icons'
 import { PressableScale } from './PressableScale'
 
 export function sandboxComposerPlaceholder(
-  state: SessionModel['cloudSleepState'],
+  state: SessionModel['cloudSleepState'] | 'deleted',
   fallback: string,
 ) {
+  if (state === 'deleted') return 'Message to start a new sandbox'
   if (state === 'waking') return 'Message while it wakes…'
   return state ? 'Message to wake it' : fallback
 }

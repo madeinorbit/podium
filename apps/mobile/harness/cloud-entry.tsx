@@ -109,7 +109,10 @@ function Conversation({ scene }: { scene: string }) {
         )}
       </View>
       <Composer
-        placeholder={sandboxComposerPlaceholder(session.cloudSleepState, 'Message the agent…')}
+        placeholder={sandboxComposerPlaceholder(
+          box.state === 'Deleted' ? 'deleted' : session.cloudSleepState,
+          'Message the agent…',
+        )}
         onSend={async () => {}}
       />
     </View>
