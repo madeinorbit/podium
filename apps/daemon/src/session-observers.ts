@@ -2407,6 +2407,10 @@ export function createSessionObservers(deps: SessionObserversDeps) {
   const dialogOpen = async (sessionId: SessionId): Promise<boolean> =>
     (await screenObservers.get(sessionId)?.read())?.dialogOpen ?? false
 
+  /** Whether this session's screen is read and its harness draws an input box. */
+  const drawsInputBox = (sessionId: SessionId): boolean =>
+    screenObservers.has(sessionId) && trackers.get(sessionId)?.provider.drawsInputBox === true
+
   /** Tear down every observer + tail + tracker one session holds (exit/kill path). */
   const clearSession = (sessionId: SessionId): void => {
     cancelPendingIdleEmit(sessionId)
@@ -2456,6 +2460,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     trackedState,
     readInput,
     dialogOpen,
+    drawsInputBox,
     onInterruptRequested,
     recordInputOrigin,
     titleSeen,

@@ -82,6 +82,7 @@ export function daemonRuntimeHost(
     trackedState: (sessionId) => ctx.observers.trackedState(sessionId),
     readInput: (sessionId) => ctx.observers.readInput(sessionId),
     dialogOpen: (sessionId) => ctx.observers.dialogOpen(sessionId),
+    drawsInputBox: (sessionId) => ctx.observers.drawsInputBox(sessionId),
     foreignWrites: {
       count: (sessionId) => ctx.sessions.foreignWrites(sessionId),
       orderTrustworthy: (sessionId) => ctx.sessions.orderTrustworthy(sessionId),

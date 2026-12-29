@@ -202,6 +202,8 @@ export interface AgentStateProvider {
    * typed text asks for it (POD-9033).
    */
   screen?(lines: readonly string[], dimless?: () => readonly string[]): AgentScreenObservation
+  /** `screen` reports the harness's input box as `inputDraft` whenever it is drawn. */
+  drawsInputBox?: true
   /**
    * Events to seed state at spawn, once the CLI is up. Needed because some
    * harnesses emit nothing at interactive boot (Claude Code fires no SessionStart
