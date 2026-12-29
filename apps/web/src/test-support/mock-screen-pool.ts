@@ -42,7 +42,7 @@ import { createChatContextReader } from '@podium/client-graph/chat-context'
 import { settingsRepositoryId } from '@podium/client-graph/settings-schema'
 import { settingsView } from '@podium/client-graph/settings-views'
 import { isExcluded, isFinished, isMessageRecordAttention } from '@podium/model'
-import { sessionWorkingFact } from '@podium/model/browser'
+import { countsAsWorking, type SeatSessionFacts, sessionStanding } from '@podium/model/browser'
 import { computed, observable, reaction, runInAction } from 'mobx'
 import {
   useCallback,
@@ -224,12 +224,7 @@ function fixtureSidebarRow(
       sessions.length > 0,
       sessions.some(
         (session) =>
-          !session.archived &&
-          sessionWorkingFact({
-            status: session.status,
-            busy: session.busy,
-            agentState: { phase: session.agentState?.phase },
-          }),
+          countsAsWorking(sessionStanding(session as SeatSessionFacts)),
       ),
     )
   }

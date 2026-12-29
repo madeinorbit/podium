@@ -22,8 +22,9 @@ import {
   asMutationId,
   asSessionId,
   isIssueClosed,
+  messageWaiting,
   type SessionId,
-  sessionWord,
+  sessionStanding,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
@@ -133,7 +134,14 @@ async function bodyOf(
           tool,
           turnOf({
             sessionId: row.id,
-            word: sessionWord(row),
+            // The deck already read the link, messages and pending interactions.
+            word:
+              node.sessions.find((seat) => seat.sessionId === row.id)?.word ??
+              sessionStanding({
+                ...row,
+                machineOnline: undefined,
+                messageWaiting: messageWaiting(row),
+              }).word,
             status: row.status,
             agentState: state,
           }),

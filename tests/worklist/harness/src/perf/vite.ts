@@ -95,8 +95,8 @@ export function instrumentProductWork(code: string, id: string): string | undefi
     // headerWorkingSession helper remains a parity reference only.
     code = once(
       code,
-      'return this.session.known && this.session.computingFresh',
-      "return __measureHeader('pool.workingSession', () => this.session.known && this.session.computingFresh)",
+      'return this.session.known && this.session.confirmedWorking',
+      "return __measureHeader('pool.workingSession', () => this.session.known && this.session.confirmedWorking)",
       file,
     )
   } else if (file.endsWith('/packages/client-graph/src/header-session.ts')) {

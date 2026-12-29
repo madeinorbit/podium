@@ -298,8 +298,6 @@ export interface MurmurFacts {
   activity: ChatActivity | null
   /** The session's lifecycle status (`live`, `hibernated`, `exited`…). */
   status?: string | undefined
-  /** The agent's phase, when the harness reports one. */
-  phase?: string | undefined
   /** The turn ended with helpers still running. */
   awaitingHelpers?: boolean | undefined
   /** The agent's machine cannot be reached. */
@@ -331,7 +329,6 @@ export function murmurStateOf(facts: MurmurFacts): MurmurState {
   if (activity?.transient === 'just-sent') return 'sending'
   if (activity?.transient === 'waking') return 'waking'
   if (activity?.tone === 'working') {
-    if (/^compacting/i.test(activity.label) || facts.phase === 'compacting') return 'compacting'
     if (facts.toolInFlight) return 'working'
     if (facts.awaitingHelpers) return 'awaiting-helpers'
     return facts.transcriptKnown ? 'thinking' : 'working'
@@ -340,7 +337,6 @@ export function murmurStateOf(facts: MurmurFacts): MurmurState {
   if (activity?.tone === 'error') return 'error'
   if (activity?.label === 'interrupted') return 'interrupted'
   if ((facts.openAsks ?? 0) > 0) return 'needs-you'
-  if (facts.awaitingHelpers) return 'awaiting-helpers'
   if (facts.status === 'hibernated') return 'hibernated'
   return 'idle'
 }

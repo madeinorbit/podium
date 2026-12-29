@@ -3,6 +3,8 @@ import {
   type ChatActivity,
   type ChatRow,
   formatClock,
+  isOfferOnlyAttention,
+  sessionErrorLabel,
   toolCallPhrase,
 } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
@@ -39,15 +41,6 @@ import { WorkingMark } from '@/lib/motion/WorkingMark'
  * precision; an idle clock counting "17m 39s → 17m 40s" is motion that says
  * nothing, redrawing 59 times to change one digit the reader was never reading.
  */
-
-/** `chatActivity` speaks in session-state terms ("needs answer") because the
- *  sidebar and the tab strip label sessions, not readers. At the end of the feed
- *  the reader IS the one being addressed, so the phrase says so. */
-const WAITING_LABEL: Record<string, string> = {
-  'needs answer': 'Waiting for your answer',
-  'needs permission': 'Waiting for your approval',
-  'plan ready': 'Plan ready for your approval',
-}
 
 type TailMode = 'working' | 'sending' | 'wait' | 'waiting' | 'error' | 'interrupted' | 'note'
 
@@ -172,30 +165,19 @@ export function transcriptTailState(
   // NEEDS-YOU IS SAID ONCE (POD-2076). A pending decision is an offer, and the
   // offer card above the composer already says "Needs your decision · 8h"; a
   // second divider at the foot of the feed saying the same thing was noise.
-  if (activity?.tone === 'attention' && activity.label === 'waiting on decision') return null
   if (activity?.tone === 'attention') {
-    return {
-      mode: 'waiting',
-      label: WAITING_LABEL[activity.label] ?? 'Waiting for you',
-      since: fallbackSince,
-    }
+    if (session && isOfferOnlyAttention(session)) return null
+    return { mode: 'waiting', label: activity.label, since: fallbackSince }
   }
   if (activity?.tone === 'error') {
-    // The badge label IS the phrase now (POD-1601) — it used to be `error:
-    // rate_limit`, so this stripped the prefix and un-snaked the token to get
-    // something readable. `agentBadge` reads the same phrase table every other
-    // surface does, so there is nothing left to undo.
     return {
       mode: 'error',
-      label: 'Agent stopped with an error',
-      detail: activity.label,
+      label: activity.label,
+      detail: session ? (sessionErrorLabel(session) ?? undefined) : undefined,
       since: fallbackSince,
     }
   }
-  if (activity?.label === 'interrupted') {
-    return { mode: 'interrupted', label: 'Interrupted by you', since: fallbackSince }
-  }
-  if (activity) return { mode: 'note', label: activity.label, since: fallbackSince }
+  if (activity) return { mode: 'note', label: activity.label, timerless: true }
   // NOTHING IS THE RIGHT ENDING (POD-993 round 3). There was an `idle` row here —
   // a dot, the word "Idle" and a clock counting since the last activity — and it
   // was the most common state of the tail, because most transcripts most of the

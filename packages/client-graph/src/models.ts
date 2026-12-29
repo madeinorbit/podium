@@ -81,7 +81,7 @@ export type {
   WorkflowRunModel,
 } from './workflow-models'
 
-import { attentionGroup, effectiveRecency } from '@podium/client-core/focus'
+import { effectiveRecency } from '@podium/client-core/focus'
 import type { SessionLiveFields, SessionView } from '@podium/client-core/session-values'
 import {
   ISSUE_ADD_SESSION_KIND,
@@ -96,8 +96,8 @@ import {
   groupRelations,
   type IssueCloseMemberCounts,
   type IssueCloseScalarSubject,
+  type MotionPhase,
   type ReferentExit,
-  motionPhase as sessionMotion,
   type TaskProgress,
 } from '@podium/client-core/values'
 import {
@@ -106,22 +106,28 @@ import {
   asSessionId,
   type CoordinatedSeat,
   coordinatedSeat,
+  countedWord,
+  countsAsWorking,
   credentialRefusalOfCode,
   inPersonalSet,
   isExcluded,
   isFinished,
   isSessionReconnecting,
   isTurnOpen,
+  messageWaiting,
   NO_INTERACTIONS,
   readEffectStatus,
   SESSION_INTERRUPT_KIND,
   type SeatInteractions,
   type SeatRole,
-  type SeatSessionFacts,
+  type SessionStanding,
   type SessionWord,
-  type SessionWordFacts,
-  sessionWord,
-  sessionWorkingFact,
+  seatErrorClass,
+  sessionStanding,
+  sessionTurnFinished,
+  standingGroup,
+  standingMotion,
+  standingText,
   wordWantsAttention,
 } from '@podium/model/browser'
 import type { ReaderQueries } from './reader-queries'
@@ -150,7 +156,6 @@ import { modelRelationRead } from './shared/model-relation-read'
 import type { RelationReader } from './shared/relation-reader'
 import { FEED_SPELLING } from './shared/repo-from-lane'
 import { awaitingMergeOf, type EntityName, type ModelSchema, SCHEMA } from './shared/schema'
-import { computingDeadlineOf } from './shared/session-facts'
 import type { SliceIssue, SliceSession, SliceWorktree } from './shared/slice-types'
 import type { StoredRow } from './tables'
 import {
@@ -165,7 +170,6 @@ import {
   type ViewInputs,
 } from './views'
 import {
-  isSessionWorking,
   LOADING,
   type Loaded as LoadedRow,
   type OwnFacts,
@@ -1199,7 +1203,7 @@ export class IssueModel extends EntityModel {
       const session = this.host.sessionObject(id)
       try {
         if (!session.exists) continue
-        const phase = session.phase
+        const phase = countedWord(session.standing)
         const previous = phases.get(phase)
         phases.set(
           phase,
@@ -1689,13 +1693,22 @@ export class SessionModel extends EntityModel {
    * not reconnecting, so an app started offline never shows a stale answer.
    */
   @lazy get reconnecting(): boolean {
-    const machineId = this.machineId
-    return (
-      isSessionReconnecting(
-        this.status,
-        machineId ? this.host.live?.onlineOf(machineId) : undefined,
-      ) && !this.cloudSleepState
-    )
+    return isSessionReconnecting(this.status, this.machineOnline) && !this.cloudSleepState
+  }
+
+  @lazy get machineOnline(): boolean | undefined {
+    return this.machineId ? this.host.live?.onlineOf(this.machineId) : undefined
+  }
+
+  @lazy get machineLastSeenAt(): string | undefined {
+    const condition = this.machineId
+      ? this.host.live?.machineConditions.get(this.machineId)
+      : undefined
+    return (condition && lastValue(condition)?.lastSeenAt) ?? this.activityAt
+  }
+
+  @lazy get messageWaiting(): boolean {
+    return messageWaiting(this)
   }
 
   // Live readings (POD-6764): conditions from this user's LiveStore, never
@@ -2042,18 +2055,15 @@ export class SessionModel extends EntityModel {
   }
 
   @lazy get workingFact(): boolean {
-    return this.exists && !this.archived && sessionWorkingFact(this)
+    return countsAsWorking(this.standing)
   }
 
-  // Unlike verdict.working, atWork includes starting/reconnecting before motion.
-  @lazy
-  get atWork(): boolean {
-    return this.open && (this.status === 'starting' || this.reconnecting || this.workingMotion)
+  @lazy get atWork(): boolean {
+    return this.workingFact
   }
 
-  @lazy // Motion lets an offer/question override execution; verdict.working reports execution alone.
-  get motion(): ReturnType<typeof sessionMotion> {
-    return this.exists ? sessionMotion(this as SessionView) : 'queued'
+  @lazy get motion(): MotionPhase {
+    return standingMotion(this.standing, this.exists && sessionTurnFinished(this))
   }
 
   @lazy
@@ -2066,9 +2076,9 @@ export class SessionModel extends EntityModel {
     return !this.open || this.motion === 'done'
   }
 
-  @lazy // Execution alone; the sidebar verdict reads more.
+  @lazy
   get executing(): boolean {
-    return this.exists && isSessionWorking(this as unknown as SliceSession)
+    return this.workingFact
   }
 
   @lazy
@@ -2148,31 +2158,32 @@ export class SessionModel extends EntityModel {
   }
 
   private roleSeat(role: SeatRole): CoordinatedSeat {
-    return coordinatedSeat(
-      this as unknown as SeatSessionFacts,
-      role,
-      this.openInteractions,
-      this.taskOpen,
-    )
+    return coordinatedSeat(this, role, this.openInteractions, this.taskOpen)
   }
 
   @lazy get errorClass(): string | null {
-    return this.open && this.phase === 'errored'
-      ? (this.agentState?.error?.class ?? 'unknown')
-      : null
+    return this.word === 'error' ? seatErrorClass(this) : null
   }
 
   @lazy get unstarted(): boolean {
     return unstarted(this as unknown as SliceSession)
   }
 
-  // State word (D5): the one answer the deck, the phone and the CLI give.
-  @lazy
-  get word(): SessionWord {
-    if (!this.exists) return 'done'
-    const issueId = this.issueId
-    const issueClosed = issueId ? this.host.issueObject(issueId).finished === true : false
-    return sessionWord(this as unknown as SessionWordFacts, { issueClosed })
+  /** The shared session answer, including a lost or not yet known link. */
+  @lazy({ equals: compareStructural }) get standing(): SessionStanding {
+    return sessionStanding(this, {
+      issueClosed: !this.exists || !this.taskOpen,
+      pendingInteractions: this.openInteractions.count,
+    })
+  }
+
+  @lazy get word(): SessionWord {
+    return this.standing.word
+  }
+
+  @lazy get standingLabel(): string {
+    const heard = this.standing.stale ? this.machineLastSeenAt : undefined
+    return standingText(this.standing, heard, heard ? now(60_000) : 0)
   }
 
   /** Error or Needs you: the two words that carry the colour and the dot. */
@@ -2180,28 +2191,10 @@ export class SessionModel extends EntityModel {
     return wordWantsAttention(this.word)
   }
 
-  /** Fresh execution evidence is a session fact; views decide which agents to show.
-   *  A reconnecting session has none: its machine's link is down, so its preserved
-   *  phase no longer confirms work now. */
-  @lazy
-  get computingDeadline(): number | undefined {
-    if (this.reconnecting) return undefined
-    const row = this.declaredRow
-    return computingDeadlineOf(
-      row === LOADING ? undefined : (row as SessionView | undefined),
-      lastValue(this.activityReading)?.activityAt,
-    )
-  }
-
-  @lazy
-  get computingFresh(): boolean {
-    return this.computingDeadline !== undefined && !this.host.inputs.passed(this.computingDeadline)
-  }
-
   /** Formal task progress counts confirmed non-shell agents. */
   @lazy
   get confirmedWorking(): boolean {
-    return this.agentKind !== 'shell' && this.computingFresh
+    return this.agentKind !== 'shell' && this.workingFact
   }
 
   // History: one scalar per question, shared by navigation and every mission.
@@ -2248,7 +2241,7 @@ export class SessionModel extends EntityModel {
 
   // Attention and ordering are session facts shared by the phone inbox and roster.
   @lazy get attentionGroup() {
-    return attentionGroup(this as SessionView)
+    return standingGroup(this.standing)
   }
 
   @lazy get recency(): string {

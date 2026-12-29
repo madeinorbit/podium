@@ -1,7 +1,9 @@
+import { motionPhase } from '@podium/client-core/values'
+import type { SeatSessionFacts } from '@podium/model/browser'
 import { describe, expect, it, vi } from 'vitest'
 import { MobxPool } from '../pool'
 import type { SliceSession } from '../shared/slice-types'
-import { LOADING, motionPhase, roleVerdictOf, seatVerdictOf } from './rollup'
+import { LOADING, roleVerdictOf, seatVerdictOf } from './rollup'
 import { roleWaiting, roleWorking, sidebarSessionFacts } from './sidebar-row'
 import { worklistView } from './view-model'
 
@@ -52,7 +54,7 @@ describe('shared session facts equal the old verdict on identical records', () =
           fleet: model.fleet,
           working: model.workingTimer,
           waitingOpen: model.motion === 'waiting' ? model.waitingTimer : undefined,
-          waitingFinished: motionPhase(row, true) === 'waiting' ? model.waitingTimer : undefined,
+          waitingFinished: motionPhase(row as SeatSessionFacts, true) === 'waiting' ? model.waitingTimer : undefined,
           // The delegate role's timers and error class (POD-2171), from the shared seat derivation.
           workingDelegated: roleWorking(
             roleVerdictOf(model.delegateSeat, model.stateSinceMs),

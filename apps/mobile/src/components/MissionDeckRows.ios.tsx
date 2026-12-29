@@ -27,7 +27,7 @@ import { here } from '@podium/client-graph/lookup'
 import { settled } from '@podium/client-graph/mission-view'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { type IssueStatus, issueStatusOf } from '@podium/model'
-import { SESSION_WORD_LABEL, type SessionWord, TASK_WORD_LABEL } from '@podium/model/browser'
+import type { SessionWord } from '@podium/model/browser'
 import { observer } from 'mobx-react-lite'
 import { useWindowDimensions } from 'react-native'
 import { useContentVisible } from '../lib/visible-content'
@@ -101,7 +101,8 @@ export const DeckTaskRow = observer(function DeckTaskRow({
 }: DeckTaskRowProps) {
   // A cold row's facts are still loading: draw its place, not a throw.
   const facts = settled(() => ({
-    word: task.word,
+    word: task.standing.stale ? ('unknown' as const) : task.word,
+    staleLabel: task.standing.stale ? task.row.state.label : undefined,
     status: task.row.status,
     title: task.row.title,
     ref: task.row.displayRef,
@@ -134,7 +135,7 @@ export const DeckTaskRow = observer(function DeckTaskRow({
   }
   const { word, title, ref, foldable, open } = facts
   const blockers = word === 'blocked' ? settled(() => task.unmetBlockedByIds.length) : 0
-  const label = taskWordText(word, blockers === LOADING ? 0 : blockers)
+  const label = facts.staleLabel ?? taskWordText(word, blockers === LOADING ? 0 : blockers)
   const body = (
     <HStack
       alignment="top"
@@ -247,7 +248,7 @@ export const DeckAgentRow = observer(function DeckAgentRow({
   if (!session) return null
   const name = seatName(task, sessionId, session)
   const model = sessionModelLabel(session)
-  const word = session.word
+  const word = session.standing.stale ? 'unknown' : session.word
   const step = (Math.min(indent, MAX_INDENT) + 1) * INDENT
   return (
     <HStack
@@ -258,7 +259,7 @@ export const DeckAgentRow = observer(function DeckAgentRow({
         frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }),
         contentShape(shapes.rectangle()),
         accessibilityElement('ignore'),
-        accessibilityLabel(`${name}, ${SESSION_WORD_LABEL[word]}${current ? ', open' : ''}`),
+        accessibilityLabel(`${name}, ${session.standingLabel}${current ? ', open' : ''}`),
         ...(current ? [accessibilityAddTraits(['isSelected'])] : []),
         listRowPress(onPress),
         accessibilityIdentifier('deck-agent'),
@@ -283,7 +284,7 @@ export const DeckAgentRow = observer(function DeckAgentRow({
         >
           {name}
         </Text>
-        <SessionMeta word={word} model={model} seed={sessionId} />
+        <SessionMeta label={session.standingLabel} word={word} model={model} seed={sessionId} />
       </VStack>
     </HStack>
   )
@@ -303,7 +304,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
   const session = here(task.deck.screen.pool.model('session', sessionId))
   if (!session) return null
   const name = seatName(task, sessionId, session)
-  const word = session.word
+  const word = session.standing.stale ? 'unknown' : session.word
   const model = sessionModelLabel(session)
   return (
     <HStack
@@ -314,7 +315,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
         frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }),
         contentShape(shapes.rectangle()),
         accessibilityElement('ignore'),
-        accessibilityLabel(`${name}, ${SESSION_WORD_LABEL[word]}${current ? ', open' : ''}`),
+        accessibilityLabel(`${name}, ${session.standingLabel}${current ? ', open' : ''}`),
         ...(current ? [accessibilityAddTraits(['isSelected'])] : []),
         listRowPress(onPress),
         accessibilityIdentifier('deck-seat'),
@@ -338,7 +339,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
         >
           {name}
         </Text>
-        <SessionMeta word={word} model={model} seed={sessionId} />
+        <SessionMeta label={session.standingLabel} word={word} model={model} seed={sessionId} />
       </VStack>
     </HStack>
   )
@@ -354,7 +355,8 @@ export const DeckPhaseHeading = observer(function DeckPhaseHeading({
     title: phase.row.title,
     open: phase.open,
     status: phase.row.status,
-    word: phase.word,
+    word: phase.standing.stale ? ('unknown' as const) : phase.word,
+    label: phase.row.state.label,
     complete: phase.workComplete,
   }))
   if (facts === LOADING) {
@@ -381,7 +383,7 @@ export const DeckPhaseHeading = observer(function DeckPhaseHeading({
       onPress={() => phase.deck.toggleFold(phase.id)}
       modifiers={[
         buttonStyle('plain'),
-        accessibilityLabel(`${title}, ${TASK_WORD_LABEL[facts.word]}, ${done} of ${total} done`),
+        accessibilityLabel(`${title}, ${facts.label}, ${done} of ${total} done`),
         accessibilityValue(open ? 'Expanded' : 'Collapsed'),
         accessibilityAddTraits(['isHeader']),
         accessibilityIdentifier('deck-phase'),
@@ -511,17 +513,19 @@ function SessionMark({ word, line }: { word: SessionWord; line: number }) {
 }
 
 function SessionMeta({
+  label,
   word,
   model,
   seed,
 }: {
+  label: string
   word: SessionWord
   model: string | null
   seed: string
 }) {
   return (
     <HStack spacing={0} modifiers={[frame({ maxWidth: Infinity, alignment: 'leading' })]}>
-      <StateWord word={word} seed={seed} label={SESSION_WORD_LABEL[word]} preserve />
+      <StateWord word={word} seed={seed} label={label} preserve />
       {model ? (
         <Text
           modifiers={[

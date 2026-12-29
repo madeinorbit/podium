@@ -2,7 +2,7 @@ import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { keyedComputed } from '@podium/mobx-helpers'
 import { SIDEBAR_STAGES } from '@podium/model'
-import { asIssueId, asSessionId, machinePathBasename, machinePathKey } from '@podium/model/browser'
+import { asIssueId, asSessionId, countedWord, machinePathBasename, machinePathKey } from '@podium/model/browser'
 import { issueRefText } from '@podium/protocol'
 import { headerView } from './header-views'
 import { createBoardLayout } from './issue-board-layout'
@@ -172,7 +172,7 @@ export function createIssueBoardSource(
         if (seat === LOADING) return LOADING
         if (!seat) continue
         total++
-        const phase = seat.agentState?.phase ?? 'unknown'
+        const phase = countedWord(pool.sessionObject(sid).standing)
         byPhase[phase] = (byPhase[phase] ?? 0) + 1
       }
       // Unread follows the activity of every session in memory, archived

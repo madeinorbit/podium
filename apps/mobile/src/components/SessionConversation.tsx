@@ -774,8 +774,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
   )
   const tailState = useMemo(
     () => ({
-      label:
-        activity?.label ?? (conversation.session?.agentPhase === 'idle' ? 'Idle' : session.status),
+      label: activity?.label ?? conversation.session?.standingLabel ?? session.status,
       tone:
         activity?.tone === 'working' || activity?.tone === 'attention' || activity?.tone === 'error'
           ? activity.tone
@@ -783,7 +782,7 @@ const SessionConversationBody = observer(function SessionConversationBody({
       since: conversation.tailSince,
       waking: activity?.transient === 'waking',
     }),
-    [activity, conversation.session?.agentPhase, conversation.tailSince, session.status],
+    [activity, conversation.session?.standingLabel, conversation.tailSince, session.status],
   )
   // Flips when the first streamed text starts or the last ends, not per frame.
   const previewText = model.hasPreviewText

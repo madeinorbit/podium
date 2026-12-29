@@ -1,7 +1,7 @@
-import { isAgentConfirmedComputing } from '@podium/model'
 import { isFinished } from '@podium/model/browser'
 import { withoutShells } from '../focus'
 import type { SessionView } from '../session-values'
+import { isSessionWorking } from './session-status'
 
 export interface RankedTaskIssue {
   deletedAt?: string
@@ -142,9 +142,12 @@ export function taskStateWord(
 }
 
 /** The desktop and iPhone spelling of a confirmed computing-agent count. */
-export function confirmedWorkingAgentCount(sessions: readonly SessionView[], now: number): number {
+export function confirmedWorkingAgentCount(
+  sessions: readonly SessionView[],
+  _now?: number,
+): number {
   return withoutShells([...sessions]).reduce(
-    (count, session) => count + (isAgentConfirmedComputing(session, now) ? 1 : 0),
+    (count, session) => count + (isSessionWorking(session) ? 1 : 0),
     0,
   )
 }

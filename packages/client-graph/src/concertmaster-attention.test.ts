@@ -3,12 +3,14 @@
  * on the shared session model every surface reads (sidebar row, tab dot, deck
  * word, motion timer), and only while the `concertmaster` feature is on.
  */
-import { agentBadge, sessionDotTone } from '@podium/client-core/values'
+
+import { attentionGroup } from '@podium/client-core/focus'
+import { agentBadge, motionPhase, sessionDotTone } from '@podium/client-core/values'
+import type { SeatSessionFacts } from '@podium/model/browser'
 import { describe, expect, it } from 'vitest'
 import { seedInstancePreferences } from './instance-preferences-fixture'
 import { MobxPool } from './pool'
 import type { SliceSession } from './shared/slice-types'
-import { attentionGroup, motionPhase } from './worklist/rollup'
 import { sidebarSessionFacts } from './worklist/sidebar-row'
 
 const stamp = '2026-12-02T11:00:00.000Z'
@@ -70,11 +72,12 @@ describe("a Concertmaster's open ask", () => {
       concertmasterAskedAt: asked,
       agentState: { phase: 'working', since: stamp, nativeSubagentCount: 0 },
     })
-    expect(attentionGroup(working)).toBe('needsYou')
-    expect(attentionGroup(working, false)).toBe('needsYou')
-    // Under a finished row too: unlike an offer, closing does not retire it.
-    expect(motionPhase(working, true)).toBe('waiting')
+    const facts = working as SeatSessionFacts
+    expect(attentionGroup(facts)).toBe('needsYou')
+    expect(motionPhase(facts, false)).toBe('waiting')
+    // A closed task is Done, including a seat that used to have an open ask.
+    expect(motionPhase(facts, true)).toBe('done')
     expect(sidebarSessionFacts(working).waitingOpen?.sinceMs).toBe(Date.parse(asked))
-    expect(agentBadge(working as never)).toMatchObject({ tone: 'attention', label: 'needs you' })
+    expect(agentBadge(working as never)).toMatchObject({ tone: 'attention', label: 'Needs you' })
   })
 })

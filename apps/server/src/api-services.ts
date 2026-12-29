@@ -2134,6 +2134,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
     // Relayed and MCP capabilities, resolved in this store (POD-7558), from rows (POD-8187).
     principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
+    connectedMachines: async () => await machines.connectedSet(),
     listSessionsForIssue: async (worktreePath, issueId, forUser) =>
       await sessionRecords.listForIssue(
         worktreePath,

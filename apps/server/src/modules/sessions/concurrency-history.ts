@@ -4,15 +4,18 @@
  * WHERE THE COUNT IS TAKEN (POD-8049, design "Records and realtime" 7.2): only in the machine
  * process, on its bus events `session.stateRecorded` and `session.exited`, from the sessions it
  * holds in memory. One machine-role process holds a workspace's live machine traffic, so its
- * count is the workspace's. Each sample reads the saved activity of the sessions it may count
- * (`live`, phase `working` or `compacting`) in ONE statement, so an agent that works silently,
- * its record time standing still, stays counted through its reading.
+ * count is the workspace's. Work follows the current standing and the machine link.
  *
  * THE HISTORY READ (`sessions.concurrencyHistory`) NEVER TAKES A SAMPLE. It is served by an api
  * process, which holds no session and no machine link: a sample there would count zero and save
  * a wrong row. The read only reads the saved `fleet.agent_concurrency` events.
  */
-import { isAgentConfirmedComputing } from '@podium/model'
+import {
+  countsAsWorking,
+  messageWaiting,
+  type SeatSessionFacts,
+  sessionStanding,
+} from '@podium/model'
 import type { EventsRepository, PodiumEventRecord } from '../../store/events'
 import type { EventBus } from '../bus'
 import { ObservationDedupe } from './observation-dedupe'
@@ -42,58 +45,30 @@ interface ConcurrencyChange {
   count: number
 }
 
-/**
- * The registry holds every session it has ever seen, including the exited and
- * the parked, and their last observed phase is deliberately preserved. So the
- * count must ask confirmed liveness too. Without it the skyline
- * had a floor that only ratcheted upward: every agent that ever died mid-turn
- * kept counting, and the strip read "13 agents working" for hours (POD-730).
- * A session whose machine has no daemon connected is excluded as well (passed as
- * the predicate's `reconnecting`; POD-7684 replaced the server's own per-session
- * mark with the machine's connection): the preserved phase is useful for
- * recovery, but it is no longer evidence of work happening now.
- */
+export type CountedSession = Pick<Session, 'sessionId' | 'machineId' | 'status'> & SeatSessionFacts
+
+/** Like the header, count only agents whose Working standing is current. */
 export function workingAgentCount(
   sessions: Iterable<CountedSession>,
-  nowMs: number,
-  machineConnected: (machineId: Session['machineId']) => boolean = () => true,
-  readingActivityAt: (sessionId: Session['sessionId']) => string | null | undefined = () =>
-    undefined,
+  machineConnected?: (machineId: Session['machineId']) => boolean,
 ): number {
   let count = 0
   for (const session of sessions) {
-    const reconnecting = !machineConnected(session.machineId)
-    if (
-      isAgentConfirmedComputing(
-        { ...pickComputing(session), reconnecting },
-        nowMs,
-        readingActivityAt(session.sessionId),
-      )
-    )
-      count += 1
+    if (session.agentKind === 'shell') continue
+    const standing = sessionStanding({
+      status: session.status,
+      archived: session.archived,
+      agentKind: session.agentKind,
+      agentState: session.agentState,
+      offer: session.offer,
+      concertmasterAskedAt: session.concertmasterAskedAt,
+      startWait: session.startWait,
+      machineOnline: machineConnected?.(session.machineId),
+      messageWaiting: messageWaiting(session),
+    })
+    if (countsAsWorking(standing)) count++
   }
   return count
-}
-
-/** What the count reads of a session. */
-export type CountedSession = Pick<
-  Session,
-  'sessionId' | 'agentState' | 'status' | 'archived' | 'lastActiveAt' | 'machineId'
->
-
-/** The sessions whose saved activity a sample reads: those the count could confirm. */
-function mayCount(session: CountedSession): boolean {
-  const phase = session.agentState?.phase
-  return session.status === 'live' && (phase === 'working' || phase === 'compacting')
-}
-
-function pickComputing(s: Pick<Session, 'agentState' | 'status' | 'archived' | 'lastActiveAt'>) {
-  return {
-    agentState: s.agentState,
-    status: s.status,
-    archived: s.archived,
-    lastActiveAt: s.lastActiveAt,
-  }
 }
 
 function concurrencyChange(event: PodiumEventRecord): ConcurrencyChange | null {
@@ -192,15 +167,8 @@ export class AgentConcurrencyHistory {
   constructor(
     private readonly deps: {
       sessions: () => Iterable<CountedSession>
-      /** Whether the machine's daemon is connected now (POD-7684). Absent: always. */
+      /** Whether the machine's daemon is connected now (POD-7684). Absent: unknown. */
       machineConnected?: (machineId: Session['machineId']) => boolean
-      /**
-       * The saved fine activity time of these sessions (POD-8049), in one statement; a session
-       * with none is absent. Absent: the record's times alone.
-       */
-      readActivityAt?: (
-        sessionIds: readonly Session['sessionId'][],
-      ) => Promise<ReadonlyMap<string, string | null>>
       events: Pick<EventsRepository, 'appendEventGrouped'>
       bus: EventBus
       now: () => number
@@ -225,22 +193,7 @@ export class AgentConcurrencyHistory {
   }
 
   async capture(): Promise<number> {
-    const sessions = [...this.deps.sessions()]
-    const counted = sessions.filter(mayCount).map((session) => session.sessionId)
-    let readings: ReadonlyMap<string, string | null> = new Map()
-    if (counted.length > 0 && this.deps.readActivityAt) {
-      try {
-        readings = await this.deps.readActivityAt(counted)
-      } catch {
-        // Unread, the count judges from the record times, as before the readings existed.
-      }
-    }
-    const count = workingAgentCount(
-      sessions,
-      this.deps.now(),
-      this.deps.machineConnected,
-      (sessionId) => readings.get(sessionId),
-    )
+    const count = workingAgentCount(this.deps.sessions(), this.deps.machineConnected)
     if (count === (this.recording?.count ?? this.lastRecordedCount.read())) return count
     const recording = { count }
     this.recording = recording

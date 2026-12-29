@@ -20,15 +20,15 @@
  * holds the session's conversation while it is shown.
  */
 
+import { chatActivity } from '@podium/client-core/values'
 import { isConcertmasterSession } from '@podium/client-graph/concertmaster'
 import { here } from '@podium/client-graph/lookup'
 import { missionView } from '@podium/client-graph/mission-view'
 import type { MobxPool } from '@podium/client-graph/pool'
 import { observer } from '@podium/client-graph/react'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
-import { chatActivity } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model/browser'
-import { TASK_WORD_LABEL, type TaskWord } from '@podium/model/browser'
+import { countedWord, type TaskWord } from '@podium/model/browser'
 import type { SyncSubmitTransport } from '@podium/protocol'
 import { Music2 } from 'lucide-react'
 import { type JSX, type ReactNode, useState } from 'react'
@@ -168,16 +168,23 @@ const TaskRow = observer(function TaskRow({
       <button
         data-pressable
         type="button"
-        className={cn('cm-task', depth > 0 && 'cm-task--nested', word === 'done' && 'cm-task--done')}
+        className={cn(
+          'cm-task',
+          depth > 0 && 'cm-task--nested',
+          word === 'done' && 'cm-task--done',
+        )}
         onClick={() => onOpen(id)}
         title={`Open ${row.displayRef}`}
         data-testid="concertmaster-task"
         data-word={word}
       >
-        <span className={cn('cm-dot', WORD_TONE[word])} aria-hidden="true" />
+        <span
+          className={cn('cm-dot', WORD_TONE[row.state.standings.own.stale ? 'unknown' : word])}
+          aria-hidden="true"
+        />
         <span className="min-w-0 flex-1 truncate">{row.title}</span>
         <span className="cm-task-word">
-          {TASK_WORD_LABEL[word]}
+          {row.state.label}
           {typeof agents === 'number' && agents > 1 ? ` · ${agents}` : ''}
         </span>
       </button>
@@ -216,7 +223,9 @@ const WorkingOn = observer(function WorkingOn({
   }
   const open = deck ? ids.filter((id) => deck.model(id)?.word !== 'done') : []
   const done = deck ? ids.filter((id) => deck.model(id)?.word === 'done') : []
-  const active = open.filter((id) => deck?.model(id)?.word === 'working').length
+  const active = open.filter(
+    (id) => deck && countedWord(deck.model(id).state.standings.own) === 'working',
+  ).length
   return (
     <Section
       title="Working on"

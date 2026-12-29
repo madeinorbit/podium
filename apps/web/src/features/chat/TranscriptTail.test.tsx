@@ -1,5 +1,5 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import type { ChatActivity, ChatRow } from '@podium/client-core/values'
+import { type ChatActivity, type ChatRow, chatActivity } from '@podium/client-core/values'
 import type { TranscriptItem } from '@podium/model'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -32,7 +32,7 @@ const toolRow = (item: TranscriptItem): ChatRow =>
   ({ kind: 'tools', blocks: [{ item }], blockIndices: [0], title: 'Ran a tool' }) as ChatRow
 
 const session = (agentState: SessionView['agentState']): SessionView =>
-  ({ agentState }) as unknown as SessionView
+  ({ agentState, status: 'live', machineOnline: true }) as unknown as SessionView
 
 const tail = (): HTMLElement | null => host.querySelector('[data-testid="feed-tail"]')
 const figure = (): string | undefined => host.querySelector('.feed-tail-figure')?.textContent ?? ''
@@ -96,19 +96,24 @@ describe('TranscriptTail', () => {
   })
 
   it('addresses the reader when the agent is waiting on them, and stays still', () => {
-    mount({ label: 'needs answer', tone: 'attention' }, ago(130_000))
+    mount({ label: 'Needs you', tone: 'attention' }, ago(130_000))
     expect(tail()?.dataset.tail).toBe('waiting')
-    // The session-state phrase is rewritten for the person being asked.
-    expect(host.textContent).toContain('Waiting for your answer')
+    expect(host.textContent).toContain('Needs you')
     expect(figure()).toBe('2m')
     expect(host.querySelector('.pod-mark')).toBeNull()
     // Not dimmed: a question waiting on the human must not recede.
     expect(tail()?.dataset.stale).toBeUndefined()
   })
 
-  it('names the approval case as an approval', () => {
-    mount({ label: 'needs permission', tone: 'attention' })
-    expect(host.textContent).toContain('Waiting for your approval')
+  it('names a real permission request with the shared word', () => {
+    const row = session({
+      phase: 'needs_user',
+      need: { kind: 'permission' },
+      since: ago(1000),
+      nativeSubagentCount: 0,
+    })
+    mount(chatActivity(row, false), undefined, row)
+    expect(host.textContent).toContain('Needs you')
   })
 
   it('names an unresolved shell dependency and holds the glyph still', () => {
@@ -179,15 +184,25 @@ describe('TranscriptTail', () => {
     expect(host.textContent).toContain('Waiting on 1 agent')
   })
 
-  it('composes interrupted and error stops instead of falling back to idle', () => {
-    mount({ label: 'interrupted', tone: 'idle' }, ago(30_000))
-    expect(tail()?.dataset.tail).toBe('interrupted')
-    expect(host.textContent).toContain('Interrupted by you')
-
-    mount({ label: 'rate limited', tone: 'error' }, ago(30_000))
+  it('leaves interrupted turns quiet and keeps the reason alongside Error', () => {
+    const stopped = session({
+      phase: 'idle',
+      idle: { kind: 'interrupted' },
+      since: ago(30_000),
+      nativeSubagentCount: 0,
+    })
+    mount(chatActivity(stopped, false), undefined, stopped)
+    expect(tail()).toBeNull()
+    const failed = session({
+      phase: 'errored',
+      error: { class: 'rate_limit', retryable: true },
+      since: ago(30_000),
+      nativeSubagentCount: 0,
+    })
+    mount(chatActivity(failed, false), undefined, failed)
     expect(tail()?.dataset.tail).toBe('error')
-    expect(host.textContent).toContain('Agent stopped with an error')
-    expect(host.textContent).toContain('rate limited')
+    expect(host.textContent).toContain('Error')
+    expect(host.textContent).toContain('Rate limited')
   })
 
   // NOTHING IS THE RIGHT ENDING (POD-993 round 3). There was an `idle` row here

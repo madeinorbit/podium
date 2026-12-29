@@ -7,6 +7,7 @@ import {
   type SessionCardModel,
   sessionActiveAgo,
   sessionActivityMs,
+  sessionStateLabel,
 } from '@podium/client-core/values'
 import { observer } from '@podium/client-graph/react'
 import type { SessionMeta } from '@podium/model'
@@ -67,9 +68,7 @@ export function hidesDraftDot(
   session: (Pick<SessionMeta, 'agentState'> & { readonly busy?: boolean | undefined }) | undefined,
 ): boolean {
   if (!issue?.isDraftVessel || !session) return false
-  if (model.dotTone !== 'ready' && model.dotTone !== 'neutral') return false
-  const phase = session.agentState?.phase
-  return (phase === undefined || phase === 'unknown') && !session.busy
+  return model.dotTone === 'neutral' && !session.busy && !session.agentState
 }
 
 /**
@@ -251,7 +250,8 @@ const styles = StyleSheet.create({
 const SessionSubtitle = observer(function SessionSubtitle({
   session,
 }: {
-  session: SessionMeta & Pick<SessionView, 'activityTimeMs'>
+  session: SessionMeta & Pick<SessionView, 'activityTimeMs' | 'standing' | 'standingLabel'>
 }) {
-  return `${panelLabel(session.agentKind)} · ${session.status} · ${sessionActiveAgo(session, useAgeNow(sessionActivityMs(session)))}`
+  const now = useAgeNow(sessionActivityMs(session))
+  return `${panelLabel(session.agentKind)} · ${sessionStateLabel(session, now)}${session.standing?.stale ? '' : ` · ${sessionActiveAgo(session, now)}`}`
 })

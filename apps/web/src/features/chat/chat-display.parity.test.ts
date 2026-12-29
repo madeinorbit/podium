@@ -11,7 +11,7 @@ import {
   transcriptPhase,
 } from '@podium/client-core/values'
 import { MobxPool } from '@podium/client-graph'
-import { asSessionId, isAgentComputing } from '@podium/model'
+import { asSessionId, countsAsWorking } from '@podium/model'
 import { autorun, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { ChatViewModel } from './chat-view-model'
@@ -137,7 +137,7 @@ function oldAnswers(f: ReturnType<typeof fixture>) {
       pendingIndex >= 0,
     ),
     turnActive:
-      (session !== undefined && isAgentComputing(session)) || f.conversation.sends.justSent,
+      (session !== undefined && countsAsWorking(session.standing)) || f.conversation.sends.justSent,
     attribution: transcriptAttributionTable(session),
   }
 }

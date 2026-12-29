@@ -30,24 +30,8 @@ export type ConcertmasterRowSession = Pick<
 /** The murmur a Concertmaster's row shows, or null when it has nothing to say (idle). */
 export function concertmasterRowMurmur(session: ConcertmasterRowSession): Murmur | null {
   const state = murmurStateOf({
-    // Read field by field: the session may be a model whose fields are getters.
-    activity: chatActivity(
-      {
-        status: session.status,
-        queuedMessageCount: session.queuedMessageCount,
-        desired: session.desired,
-        revision: session.revision,
-        lifecycleFailure: session.lifecycleFailure,
-        spawnFailure: session.spawnFailure,
-        agentState: session.agentState,
-        offer: session.offer,
-        busy: undefined,
-      },
-      false,
-    ),
-    status: session.status ?? undefined,
-    phase: session.agentState?.phase,
-    awaitingHelpers: session.agentState?.awaitingSubagents,
+    activity: chatActivity(session, false),
+    status: session.status,
   })
   return murmurOf(state)
 }

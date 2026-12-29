@@ -23,13 +23,15 @@ import {
   asIssueId,
   asUserId,
   authorize,
-  isAgentComputing,
+  countsAsWorking,
   isDecisionIssue,
   isIssueClosed,
   isPersonCapability,
   issueAllowedActions,
+  messageWaiting,
   placeFields,
   SHARED_MACHINE_ACCOUNT_WARNING,
+  sessionStanding,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
@@ -139,10 +141,19 @@ async function sessionSummaries(
   const rows = await ctx.deps.executionFacts.store.sessions.getSessions(
     all.map((session) => session.sessionId),
   )
+  const connected = await ctx.deps.connectedMachines?.()
   return all.map((session) => ({
     owner: rows.get(session.sessionId)?.ownerUserId ?? null,
     title: session.name ?? session.title,
-    state: isAgentComputing(session) ? 'live' : 'idle',
+    state: countsAsWorking(
+      sessionStanding({
+        ...session,
+        machineOnline: session.machineId ? connected?.has(session.machineId) : undefined,
+        messageWaiting: messageWaiting(session),
+      }),
+    )
+      ? 'live'
+      : 'idle',
   }))
 }
 
@@ -461,7 +472,7 @@ async function assertNoWorkingSessionsForAgentClose(
   if (!issue) return
   const working = (
     await ctx.deps.listSessionsForIssue(issue.worktreePath ?? null, issue.id)
-  ).filter((session) => isAgentComputing(session))
+  ).filter((session) => sessionStanding(session).word === 'working')
   if (working.length === 0) return
   const self = ctx.caller.capability.actorSessionId
   const ownIncluded = working.some((session) => session.sessionId === self)

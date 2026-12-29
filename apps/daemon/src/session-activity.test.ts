@@ -7,7 +7,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { ObservedAgentState } from '@podium/harness'
-import { asSessionId, CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS, recordOf } from '@podium/model'
+import { asSessionId, recordOf } from '@podium/model'
 import {
   type DaemonMessage,
   SESSION_ACTIVE_WINDOW_MS,
@@ -548,11 +548,8 @@ describe('the fine activity time (POD-8054, 4)', () => {
     expect(d.keeper.current(AGENT)?.activityAt).toBe('2026-12-03T10:00:09.000Z')
   })
 
-  it('its smallest gap is at most half the age a working agent stays confirmed for (POD-8055)', () => {
-    // An agent observed working sets the reading at most once per gap; the confirmed-working
-    // predicate reads that time, so it must not age out between two values.
+  it('spaces activity readings at least one minute apart (POD-8055)', () => {
     expect(TIMES_GAP_MS).toBe(60_000)
-    expect(TIMES_GAP_MS).toBeLessThanOrEqual(CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS / 2)
   })
 
   it("a shell's output moves it only while busy", () => {

@@ -54,6 +54,7 @@ export interface SeatSessionFacts {
    *  (ADR 12 D1): `undefined` is "not known", which is not "offline". */
   readonly machineOnline?: MachineOnline
   /** A message waits for it, so a start is a start for a turn: {@link messageWaiting}. */
+  readonly queuedMessageCount?: number
   readonly messageWaiting?: boolean
   /** Its current run was started with a prompt, which travels in the run command
    *  and not in the queue. Says something only while it is `starting`. */
@@ -154,9 +155,7 @@ export interface SessionDoing {
 /** The fact `messageWaiting` from a session record: a queued message, or the prompt
  *  its start carries. */
 export function messageWaiting(
-  session: Pick<SeatSessionFacts, 'startsWithPrompt'> & {
-    readonly queuedMessageCount?: number | undefined
-  },
+  session: Pick<SeatSessionFacts, 'startsWithPrompt' | 'queuedMessageCount' | 'status'>,
 ): boolean {
   return (session.queuedMessageCount ?? 0) > 0 || session.startsWithPrompt === true
 }
@@ -172,7 +171,8 @@ function activityOf(session: SeatSessionFacts): SessionDoing['doing'] {
   const { status, agentState: state } = session
   if (status === 'exited') return 'ended'
   // The phase of a starting session is its earlier run's.
-  if (status === 'starting') return session.messageWaiting ? 'working' : 'idle'
+  if (status === 'starting')
+    return (session.messageWaiting ?? messageWaiting(session)) ? 'working' : 'idle'
   if (state?.phase === 'ended') return 'ended'
   if (status !== 'live') return 'idle'
   if (session.agentKind === 'shell') return session.busy ? 'working' : 'idle'
@@ -191,15 +191,6 @@ function activityOf(session: SeatSessionFacts): SessionDoing['doing'] {
     default:
       return 'unknown'
   }
-}
-
-/**
- * It works, stale or not: a lookup on {@link sessionDoing} for the readers
- * that do not know the machine link yet. POD-9446 moves them to
- * `countsAsWorking`, which leaves stale work out, and removes this.
- */
-export function sessionWorkingFact(session: SeatSessionFacts, _reconnecting?: boolean): boolean {
-  return sessionDoing(session).doing === 'working'
 }
 
 /** Its turn reached a natural end, or the agent ended, and nothing of it runs. */
@@ -257,7 +248,7 @@ export interface CoordinatedSeat {
   readonly errorClass: string | null
   /** What it does, read apart from any ask, and whether that is stale. */
   readonly activity: SessionDoing
-  /** It works, stale or not ({@link sessionWorkingFact}). */
+  /** Its activity is work, even if stale. Use countsAsWorking for counts. */
   readonly working: boolean
   /** {@link sessionTurnFinished}: never true together with `working`. */
   readonly done: boolean
@@ -295,8 +286,6 @@ export function coordinatedSeat(
   role: SeatRole,
   interactions: SeatInteractions = NO_INTERACTIONS,
   taskOpen = true,
-  /** Decides nothing: a lost link makes no work. It goes with its callers (POD-9446). */
-  _reconnecting?: boolean,
 ): CoordinatedSeat {
   const attention = seatAttention(session, interactions.count)
   const counts = taskOpen && session.archived !== true

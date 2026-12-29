@@ -1,5 +1,5 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import { computingDeadlineOf } from './shared/session-facts'
+import { hostSessionWord, isSessionWorking } from '@podium/client-core/values'
 
 export type WorkingSession = Pick<SessionView, 'sessionId' | 'title' | 'name' | 'displayRef' | 'agentKind'>
 
@@ -9,13 +9,8 @@ export const EMPTY_HOST_AGGREGATE = {
 }
 export type HeaderAggregate = typeof EMPTY_HOST_AGGREGATE
 
-export const headerWorkingDeadline = computingDeadlineOf
-
-/** Each resident session contributes independently. The deadline atom changes
- * only when evidence expires, so a minute tick never scans the idle fleet. */
-export function headerWorkingSession(row: SessionView | undefined, passed: (at: number) => boolean): WorkingSession | null {
-  const deadline = headerWorkingDeadline(row)
-  if (!row || deadline === undefined || passed(deadline)) return null
+export function headerWorkingSession(row: SessionView | undefined): WorkingSession | null {
+  if (!row || row.agentKind === 'shell' || !isSessionWorking(row)) return null
   return { sessionId: row.sessionId, title: row.title, name: row.name,
     displayRef: row.displayRef, agentKind: row.agentKind }
 }
@@ -23,7 +18,7 @@ export function headerWorkingSession(row: SessionView | undefined, passed: (at: 
 export function headerHostSession(row: SessionView | undefined) {
   if (!row || !['live', 'starting'].includes(row.status)) return null
   return { cwd: row.cwd, machineId: row.machineId, archived: !!row.archived,
-    status: row.status, phase: row.agentState?.phase, resumable: !!row.resumable }
+    status: row.status, word:hostSessionWord(row), resumable: !!row.resumable }
 }
 
 /** Rail location ignores activity phase; changing phase cannot rescan repos. */

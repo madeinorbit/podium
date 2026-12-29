@@ -1,6 +1,4 @@
-import { here, omitGone, requireHere } from './lookup'
 import type { SessionView } from '@podium/client-core/session-values'
-import { CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS } from '@podium/model/browser'
 import { autorun } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import { headerModel } from './header-companion'
@@ -8,6 +6,8 @@ import { headerEntities } from './header-entities'
 import { headerWorkingSession } from './header-session'
 import { HeaderSessions } from './header-sessions'
 import { headerView } from './header-views'
+import { liveFixture } from './live-fixture'
+import { here, omitGone, requireHere } from './lookup'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 import { worklistView } from './worklist/view-model'
@@ -18,7 +18,7 @@ const issue = (id: string, seq: number) => ({ id, seq, title: `Task ${id}`, stag
   repoId: 'repo', parentId: null, deps: [], archived: false, createdAt: stamp(), updatedAt: stamp() })
 const session = (id: string, patch: Partial<SessionView> = {}): SessionView => ({
   sessionId: id, title: `Agent ${id}`, name: `Name ${id}`, status: 'live', cwd: '/header',
-  agentKind: 'codex', lastActiveAt: stamp(), refRepoId: 'repo', refSeq: 1, refLetter: 'A',
+  machineId:'machine', agentKind: 'codex', lastActiveAt: stamp(), refRepoId: 'repo', refSeq: 1, refLetter: 'A',
   agentState: { phase: 'working', since: stamp(), nativeSubagentCount: 0 }, ...patch,
 } as SessionView)
 
@@ -27,6 +27,7 @@ function fixture() {
     ? { status: 'exited', stoppedAt: stamp(NOW - 30 * 86_400_000) } : {})]))
   const pool = new MobxPool({ selectedIssueId: 'one', coarseNow: NOW }, undefined,
     { load: (_kind, id) => rows.get(id), schedule: () => () => {} })
+  liveFixture(pool, ()=>NOW).online('machine', true)
   pool.apply({ type: 'replace', rows: [
     { kind: 'repo', id: 'repo', value: { id: 'repo', prefix: 'HEAD', repoPath: '/header' } as never },
     ...['one', 'two'].map((id, i) => ({ kind: 'issue' as const, id, value: issue(id, i + 1) })),
@@ -107,7 +108,7 @@ describe('header display answers', () => {
     const stop = autorun(() => { index.workingIds(); headerModel(f.pool).selectedIssue })
     const parity = () => {
       const expected = [...f.rows.keys()].map(id => headerWorkingSession(
-        f.pool.sessionObject(id) as SessionView, at => f.pool.clock.passed(at)))
+        f.pool.sessionObject(id) as SessionView))
         .filter(value => value !== null && !f.rows.get(value.sessionId)?.archived)
         .sort((a, b) => a!.sessionId < b!.sessionId ? -1 : 1)
       expect(index.workingIds().map(id => displayedSession(f.pool.sessionObject(id)))).toEqual(expected)
@@ -133,7 +134,7 @@ describe('header display answers', () => {
       parity()
       f.pool.applyLocals({ selectedIssueId: null, coarseNow: NOW }, new Set(['selectedIssueId']))
       parity()
-      f.pool.clock.advance(NOW + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS + 1)
+      f.pool.clock.advance(NOW + 3_600_000)
       parity()
       f.pool.clock.advance(NOW)
       f.pool.applyLocals({ selectedIssueId: 'one' }, new Set(['selectedIssueId']))

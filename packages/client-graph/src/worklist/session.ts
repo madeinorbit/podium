@@ -1,9 +1,10 @@
-import { compareStructural } from 'mobx'
+import { isOfferOnlyAttention, motionPhase } from '@podium/client-core/values'
 import { lazy } from '@podium/mobx-helpers'
+import { coordinatorLive, type SeatSessionFacts, sessionErrorFact } from '@podium/model/browser'
+import { compareStructural } from 'mobx'
 import { hostOf, type SessionModel } from '../models'
 import type { SliceSession } from '../shared/slice-types'
-import { coordinatorLive, type SeatSessionFacts, sessionErrorFact } from '@podium/model/browser'
-import { attentionGroup, isOfferOnlyAttention, LOADING, type Loaded as LoadedRow, motionPhase, type RoleVerdict, roleVerdictOf, type SeatVerdict } from './rollup'
+import { LOADING, type Loaded as LoadedRow, type RoleVerdict, roleVerdictOf, type SeatVerdict } from './rollup'
 import { roleWaiting, roleWorking, type SidebarSessionFacts, type SidebarSessionOrder } from './sidebar-row'
 import { type Retention, retentionOf, type SessionVisibility, withLiveBusy } from './visible'
 
@@ -133,7 +134,7 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictFinished(): SeatVerdict['finished'] {
-    return motionPhase(this.verdictRow, true, () => this.session.executing)
+    return motionPhase(this.session, true)
   }
 
   private get verdictRoles(): SeatVerdict['roles'] {
@@ -234,7 +235,7 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictSidebarOrderWorking(): SidebarSessionOrder['working'] {
-    return attentionGroup(this.verdictRow) === 'working'
+    return this.session.workingFact
   }
 
   @lazy
@@ -257,7 +258,7 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictSidebarOrderOfferOnly(): SidebarSessionOrder['offerOnly'] {
-    return isOfferOnlyAttention(this.verdictRow)
+    return isOfferOnlyAttention(this.session)
   }
 
 }

@@ -247,6 +247,17 @@ export class ReaderQueries {
    * Bound once by the pool when its LiveStore arrives; released with the queries.
    */
   bindActivity(live: LiveStore): void {
+    // A link change can move a session between working and idle without a row write.
+    this.stopTables.push(observe(live.machineConditions, (change)=>{
+      const before = change.type !== 'add' && change.oldValue.known && change.oldValue.value.online
+      const after = change.type !== 'delete' && change.newValue.known && change.newValue.value.online
+      if (before === after) return
+      for(const id of this.index().relations.members('machine', change.name,'sessions')) {
+        const row = this.pool.tables.session.get(id) as Readonly<Record<string, unknown>>|undefined
+        if(row) this.changeSessionFacts(id, questions=>questions.set(id, this.filedSession(id, row)))
+      }
+      if(!this.publishing) this.publishQueries()
+    }))
     this.stopTables.push(
       observe(live.sessionActivityFeed, (change) => {
         const id = change.name
@@ -291,8 +302,9 @@ export class ReaderQueries {
     }
     const lastActiveAt = typeof row.lastActiveAt === 'string' ? row.lastActiveAt : null
     const activityAt = sessionActivityAtOf(lastActiveAt, reading)
-    return activityAt && activityAt !== row.lastActiveAt
-      ? { ...row, lastActiveAt: activityAt }
+    const machineOnline=typeof row.machineId === 'string' ? live.onlineOf(row.machineId) : undefined
+    return (activityAt && activityAt !== row.lastActiveAt) || machineOnline !== undefined
+      ? { ...row, machineOnline, lastActiveAt: activityAt || row.lastActiveAt }
       : row
   }
   private changeWorktree(id: string, row: Readonly<Record<string, unknown>> | undefined): void {

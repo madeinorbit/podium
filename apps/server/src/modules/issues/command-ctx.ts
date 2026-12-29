@@ -178,6 +178,7 @@ export interface IssueCommandDeps {
    *  own handful, never the fleet. `forUser` is the reader: a read handed to a
    *  person carries only the sessions they may read (POD-6285). Omitted, it is
    *  the server's own lookup. */
+  connectedMachines?(): Promise<ReadonlySet<import('@podium/model').MachineId>>
   listSessionsForIssue(
     worktreePath: string | null,
     issueId: IssueId,

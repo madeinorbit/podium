@@ -1,4 +1,4 @@
-import { sessionWorkingFact } from '@podium/model/browser'
+import { countsAsWorking, sessionStanding } from '@podium/model/browser'
 import { describe, expect, it } from 'vitest'
 import { missionTaskBucket, tallyMissionBuckets } from './mission'
 
@@ -39,7 +39,9 @@ describe('mission task counts', () => {
     ['exited', 'working', false],
     ['live', 'ended', false],
   ] as const)('%s / %s uses the execution fact', (status, phase, working) => {
-    const computes = sessionWorkingFact({ status, agentState: { phase } })
+    const computes = countsAsWorking(
+      sessionStanding({ status, machineOnline: true, agentState: { phase } }),
+    )
     expect(computes).toBe(working)
     expect(missionTaskBucket({ stage: 'in_progress' }, true, computes)).toBe(
       working ? 'working' : 'waiting',

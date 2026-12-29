@@ -1,10 +1,4 @@
-import {
-  type AgentRuntimeState,
-  asMachineId,
-  asSessionId,
-  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
-  recordOf,
-} from '@podium/model'
+import { type AgentRuntimeState, asMachineId, asSessionId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -77,6 +71,7 @@ it('keeps the parent count after a savepoint rollback and retries after a batch 
   const session = live('idle')
   const history = new AgentConcurrencyHistory({
     sessions: () => [session],
+    machineConnected: (id) => id === CONNECTED,
     events: store.events,
     bus: new EventBus(),
     now: () => NOW,
@@ -163,6 +158,7 @@ describe('AgentConcurrencyHistory', () => {
     }
     const history = new AgentConcurrencyHistory({
       sessions: () => sessions,
+      machineConnected: (id) => id === CONNECTED,
       events,
       bus,
       now: () => NOW,
@@ -218,6 +214,7 @@ describe('AgentConcurrencyHistory', () => {
     }
     const history = new AgentConcurrencyHistory({
       sessions: () => sessions,
+      machineConnected: (id) => id === CONNECTED,
       events,
       bus,
       now: () => NOW,
@@ -235,60 +232,17 @@ describe('AgentConcurrencyHistory', () => {
   })
 })
 
-describe('the saved activity time in the count (POD-8049)', () => {
-  const recorder = (sessions: FakeSession[], reads: (readonly string[])[], activityAt: string) => {
-    const rows: PodiumEventRecord[] = []
-    const history = new AgentConcurrencyHistory({
-      sessions: () => sessions,
-      readActivityAt: async (ids) => {
-        reads.push(ids)
-        return new Map(ids.map((id) => [id, activityAt]))
-      },
-      events: {
-        async appendEventGrouped(
-          input: Omit<PodiumEventRecord, 'id' | 'repoPath'> & { repoPath?: string | null },
-        ) {
-          rows.push({ id: rows.length + 1, repoPath: input.repoPath ?? null, ...input })
-          return rows.length
-        },
-      },
-      bus: new EventBus(),
-      now: () => NOW,
-    })
-    return { history, rows }
-  }
-  /** Working, but the record's times are older than the evidence window. */
-  const quietRecord = (sessionId: string): FakeSession => {
-    const old = new Date(NOW - 2 * CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS).toISOString()
-    return {
-      ...live('working', asSessionId(sessionId)),
+describe('a saved time does not decide the count', () => {
+  it('counts a quiet working session only while the link is known live', () => {
+    const old = new Date(NOW - 3_600_000).toISOString()
+    const quiet = {
+      ...live('working'),
       lastActiveAt: old,
       agentState: { ...state('working'), since: old },
     }
-  }
-
-  it('(12) a fresh reading time confirms a turn whose record time is old; none does not', () => {
-    const session = quietRecord('s-quiet')
-    const fresh = new Date(NOW - 1_000).toISOString()
-    expect(workingAgentCount([session], NOW)).toBe(0)
-    expect(workingAgentCount([session], NOW, undefined, () => fresh)).toBe(1)
-    // An older reading than the record never lowers it.
-    expect(workingAgentCount([live('working')], NOW, undefined, () => session.lastActiveAt)).toBe(1)
-  })
-
-  it('(12) a sample reads the activity once, for the live working and compacting sessions only', async () => {
-    const reads: (readonly string[])[] = []
-    const sessions = [
-      quietRecord('s-working'),
-      { ...quietRecord('s-compacting'), agentState: state('compacting') },
-      { ...quietRecord('s-idle'), agentState: state('idle') },
-      { ...quietRecord('s-exited'), status: 'exited' as const },
-    ]
-    const { history, rows } = recorder(sessions, reads, new Date(NOW).toISOString())
-    expect(await history.capture()).toBe(2)
-    expect(reads).toEqual([['s-working', 's-compacting']])
-    expect(rows.map((row) => row.payload)).toEqual([{ count: 2 }])
-    history.dispose()
+    expect(workingAgentCount([quiet])).toBe(0)
+    expect(workingAgentCount([quiet], () => false)).toBe(0)
+    expect(workingAgentCount([quiet], () => true)).toBe(1)
   })
 })
 
@@ -396,32 +350,18 @@ describe('readAgentConcurrencyHistory against the real event log', () => {
 })
 
 describe('workingAgentCount', () => {
-  it('counts a silently working thirty-minute turn through the activity reading alone (POD-8055, 11)', () => {
-    // The record keeps the turn's start; the daemon's activity value moves once per gap.
-    const gap = recordOf('session').liveReadings['session.activity'].source.minGapMs ?? 60_000
-    const session = live('working')
-    let readingAt = NOW
-    let lastSent = NOW
-    let previousObservation = NOW
-    // At a gap boundary the value can be one observation behind. Check every 5 s.
-    for (let elapsed = 0; elapsed <= 30 * 60_000; elapsed += 5_000) {
-      const now = NOW + elapsed
-      if (now - lastSent >= gap) {
-        readingAt = previousObservation
-        lastSent = now
-      }
-      expect(
-        workingAgentCount(
-          [session],
-          now,
-          (id) => id === CONNECTED,
-          () => new Date(readingAt).toISOString(),
-        ),
-        `at ${elapsed} ms`,
-      ).toBe(1)
-      previousObservation = now
-    }
-    expect(session.lastActiveAt).toBe(new Date(NOW).toISOString())
+  it('counts a start for a waiting message and excludes offers, shells and background commands', () => {
+    expect(
+      workingAgentCount(
+        [
+          { ...live('idle'), status: 'starting', queuedMessageCount: 1 },
+          { ...live('working'), offer: {} },
+          { ...live('working'), agentKind: 'shell', busy: true },
+          { ...live('idle'), agentState: { ...state('idle'), waitingOn: { commands: 1 } } },
+        ],
+        () => true,
+      ),
+    ).toBe(1)
   })
 
   it('counts only agents that are both alive and computing', () => {
@@ -440,7 +380,6 @@ describe('workingAgentCount', () => {
           // is the machine's connection (POD-7684).
           { ...live('working'), machineId: DROPPED },
         ],
-        NOW,
         (machineId) => machineId === CONNECTED,
       ),
     ).toBe(2)

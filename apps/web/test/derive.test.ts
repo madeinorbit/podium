@@ -53,6 +53,7 @@ const session = (cwd: string): SessionView =>
     title: 't',
     cwd,
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-06-03T00:00:00.000Z',
     lastActiveAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
@@ -325,9 +326,17 @@ const sessionWithState = (agentState?: SessionView['agentState']): SessionView =
 })
 
 describe('agentBadge', () => {
-  it('hides for uninstrumented or unknown sessions', () => {
-    expect(agentBadge(sessionWithState())).toBeNull()
-    expect(agentBadge(sessionWithState(stateAt('unknown')))).toBeNull()
+  it('uses Unknown for uninstrumented or unknown sessions', () => {
+    expect(agentBadge(sessionWithState())).toEqual({
+      label: 'Unknown',
+      tone: 'muted',
+      showContinue: false,
+    })
+    expect(agentBadge(sessionWithState(stateAt('unknown')))).toEqual({
+      label: 'Unknown',
+      tone: 'muted',
+      showContinue: false,
+    })
   })
 
   it('names an observed state gap instead of presenting idle', () => {
@@ -335,32 +344,32 @@ describe('agentBadge', () => {
       agentBadge(
         sessionWithState(stateAt('unknown', { observationGap: { reason: 'transcript_disabled' } })),
       ),
-    ).toEqual({ label: 'state unavailable', tone: 'muted', showContinue: false })
+    ).toEqual({ label: 'Unknown', tone: 'muted', showContinue: false })
   })
 
   it('working / compacting are calm working tones', () => {
     expect(agentBadge(sessionWithState(stateAt('working')))).toEqual({
-      label: 'working',
+      label: 'Working',
       tone: 'working',
       showContinue: false,
     })
     expect(agentBadge(sessionWithState(stateAt('compacting')))).toEqual({
-      label: 'compacting',
+      label: 'Working',
       tone: 'working',
       showContinue: false,
     })
   })
 
-  it('idle verdicts: done/interrupted are calm, actionable blockers want attention', () => {
+  it('idle verdicts stay quiet without a request', () => {
     expect(agentBadge(sessionWithState(stateAt('idle', { idle: { kind: 'done' } })))).toEqual({
-      label: 'idle',
+      label: 'Idle',
       tone: 'idle',
       showContinue: false,
     })
     expect(
       agentBadge(sessionWithState(stateAt('idle', { idle: { kind: 'interrupted' } }))),
     ).toEqual({
-      label: 'interrupted',
+      label: 'Idle',
       tone: 'idle',
       showContinue: false,
     })
@@ -368,32 +377,32 @@ describe('agentBadge', () => {
       agentBadge(
         sessionWithState(stateAt('idle', { idle: { kind: 'question', summary: 'A or B?' } })),
       )?.tone,
-    ).toBe('attention')
+    ).toBe('idle')
     expect(
       agentBadge(sessionWithState(stateAt('idle', { idle: { kind: 'approval' } })))?.label,
-    ).toBe('plan ready')
+    ).toBe('Idle')
     // POD-415: visible on the row, and quiet — the same tone as 'interrupted',
     // so the dot stays blue and the session never reads as needing you.
     expect(agentBadge(sessionWithState(stateAt('idle', { idle: { kind: 'open_todos' } })))).toEqual(
       {
-        label: 'todos open',
+        label: 'Idle',
         tone: 'idle',
         showContinue: false,
       },
     )
   })
 
-  it('needs_user is attention with the need spelled out', () => {
+  it('a real request says Needs you', () => {
     expect(
       agentBadge(sessionWithState(stateAt('needs_user', { need: { kind: 'permission' } }))),
     ).toEqual({
-      label: 'needs permission',
+      label: 'Needs you',
       tone: 'attention',
       showContinue: false,
     })
     expect(
       agentBadge(sessionWithState(stateAt('needs_user', { need: { kind: 'question' } })))?.label,
-    ).toBe('needs answer')
+    ).toBe('Needs you')
   })
 
   it('errored names the failure in words; Continue only when retryable', () => {
@@ -405,7 +414,7 @@ describe('agentBadge', () => {
       // NOT `error: rate_limit` (POD-1601): `error.class` is a raw harness
       // token — Cursor sends the literal `failed` — and the badge is the one
       // place the operator reads fastest.
-      label: 'rate limited',
+      label: 'Error',
       tone: 'error',
       showContinue: true,
     })
@@ -427,12 +436,12 @@ describe('agentBadge', () => {
     [undefined],
   ])('never leaks the %s class into the badge', (cls) => {
     const error = cls === undefined ? {} : { error: { class: cls, retryable: false } }
-    expect(agentBadge(sessionWithState(stateAt('errored', error)))?.label).toBe('agent errored')
+    expect(agentBadge(sessionWithState(stateAt('errored', error)))?.label).toBe('Error')
   })
 
   it('ended is muted', () => {
     expect(agentBadge(sessionWithState(stateAt('ended')))).toEqual({
-      label: 'ended',
+      label: 'Done',
       tone: 'muted',
       showContinue: false,
     })
@@ -446,6 +455,7 @@ const base = (over: Partial<SessionViewInput>): SessionView =>
     title: 't',
     cwd: '/',
     status: 'live',
+    machineOnline: true,
     createdAt: '',
     lastActiveAt: '',
     origin: { kind: 'spawn' },
@@ -468,21 +478,21 @@ describe('returnedFromSnooze', () => {
 })
 
 describe('chatActivity', () => {
-  it('shows Working… while the agent phase is working', () => {
+  it('shows Working while the agent phase is working', () => {
     expect(
       chatActivity(
         base({ agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } }),
         false,
       ),
-    ).toEqual({ label: 'Working…', tone: 'working' })
+    ).toEqual({ label: 'Working', tone: 'working' })
   })
-  it('shows Compacting… while compacting', () => {
+  it('shows Working while compacting', () => {
     expect(
       chatActivity(
         base({ agentState: { phase: 'compacting', since: '', nativeSubagentCount: 0 } }),
         false,
       ),
-    ).toEqual({ label: 'Compacting…', tone: 'working' })
+    ).toEqual({ label: 'Working', tone: 'working' })
   })
   it('surfaces attention states (needs answer)', () => {
     expect(
@@ -497,11 +507,11 @@ describe('chatActivity', () => {
         }),
         false,
       ),
-    ).toEqual({ label: 'needs answer', tone: 'attention' })
+    ).toEqual({ label: 'Needs you', tone: 'attention' })
   })
   it('falls back to PTY busy for uninstrumented kinds', () => {
     expect(chatActivity(base({ agentKind: 'shell', busy: true }), false)).toEqual({
-      label: 'Working…',
+      label: 'Working',
       tone: 'working',
     })
   })
@@ -513,7 +523,7 @@ describe('chatActivity', () => {
       ),
     ).toEqual({ label: 'Sending', tone: 'idle', transient: 'just-sent' })
   })
-  it('never shows Working… for a parked session with a preserved working phase (#161)', () => {
+  it('never shows Working for a parked session with a preserved working phase (#161)', () => {
     for (const status of ['hibernated', 'exited'] as const) {
       expect(
         chatActivity(
@@ -541,7 +551,7 @@ describe('chatActivity', () => {
         }),
         false,
       ),
-    ).toEqual({ label: 'needs answer', tone: 'attention' })
+    ).toEqual({ label: 'Needs you', tone: 'attention' })
   })
   it('shows nothing when idle and not just-sent', () => {
     expect(
@@ -619,15 +629,15 @@ describe('chatActivity', () => {
 
     it('does NOT beat work happening now — the agent already picked the turn up', () => {
       expect(sent({ agentState: { phase: 'working', since: '', nativeSubagentCount: 0 } })).toEqual(
-        { label: 'Working…', tone: 'working' },
+        { label: 'Working', tone: 'working' },
       )
       expect(
         sent({ agentState: { phase: 'compacting', since: '', nativeSubagentCount: 0 } }),
-      ).toEqual({ label: 'Compacting…', tone: 'working' })
+      ).toEqual({ label: 'Working', tone: 'working' })
       // Uninstrumented kinds have no phase to report; the PTY's own busy flag is
       // still a live observation and still outranks the optimistic row.
       expect(sent({ agentKind: 'shell', busy: true })).toEqual({
-        label: 'Working…',
+        label: 'Working',
         tone: 'working',
       })
     })
@@ -636,7 +646,7 @@ describe('chatActivity', () => {
       // POD-1595 review. Getting `busy` above the optimistic row must not also
       // put it above the attention badge: `agentBadge` answers from `meta.offer`
       // BEFORE it looks at `agentState`, so an uninstrumented session with an
-      // offer and a live PTY would have read "Working…" and lost the offer line
+      // offer and a live PTY would have read "Working" and lost the offer line
       // entirely — with no send anywhere in sight.
       expect(
         chatActivity(
@@ -651,7 +661,7 @@ describe('chatActivity', () => {
           }),
           false,
         ),
-      ).toEqual({ label: 'waiting on decision', tone: 'attention' })
+      ).toEqual({ label: 'Needs you', tone: 'attention' })
     })
 
     it('still yields to waking on a parked session', () => {

@@ -1,7 +1,7 @@
 import type { AgentRuntimeState } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import type { IssueViewModel } from '../values/issue-type'
 import type { SessionView, SessionViewInput } from '../session-values'
+import type { IssueViewModel } from '../values/issue-type'
 import { formatClock, motionPhase, motionTiming } from './index'
 
 const NOW = Date.parse('2026-07-06T12:00:00.000Z')
@@ -13,6 +13,7 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
     lastActiveAt: new Date(NOW - 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
+    machineOnline: true,
     busy: false,
     archived: false,
     title: 'some title',
@@ -40,10 +41,10 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     expect(motionPhase(sess({ agentState: agentState({ phase: 'errored' }) }))).toBe('waiting')
   })
 
-  it('idle with a pending verdict (question/approval) is waiting', () => {
+  it('text questions and approval verdicts without a request stay quiet', () => {
     for (const kind of ['question', 'approval'] as const) {
       expect(motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind } }) }))).toBe(
-        'waiting',
+        'queued',
       )
     }
   })
@@ -106,9 +107,9 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     expect(motionPhase(sess({ agentKind: 'shell', busy: false }))).toBe('queued')
   })
 
-  it('booting / exited / uninstrumented-quiet sessions are queued (dim stillness)', () => {
+  it('an empty start and an unknown session are quiet, an exit is done', () => {
     expect(motionPhase(sess({ status: 'starting' }))).toBe('queued')
-    expect(motionPhase(sess({ status: 'exited' }))).toBe('queued')
+    expect(motionPhase(sess({ status: 'exited' }))).toBe('done')
     expect(motionPhase(sess())).toBe('queued') // live but no agentState yet
   })
 })

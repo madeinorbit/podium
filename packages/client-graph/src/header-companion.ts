@@ -1,10 +1,11 @@
+import { hostSessionWord } from '@podium/client-core/values'
+import { companion, lazy } from '@podium/mobx-helpers'
+import type { headerDockSession, headerHostSession, headerWorkingSession } from './header-session'
 import { here, omitGone } from './lookup'
-import { worklistView } from './worklist/view-model'
-import { lazy, companion } from '@podium/mobx-helpers'
 import type { IssueModel, SessionModel } from './models'
 import type { MobxPool } from './pool'
-import { headerDockSession, headerHostSession, headerWorkingSession } from './header-session'
 import { LOADING } from './worklist/rollup'
+import { worklistView } from './worklist/view-model'
 
 /** The header has its own presentation rules, independent of the worklist. */
 export class HeaderSession {
@@ -12,24 +13,11 @@ export class HeaderSession {
   get id() { return this.session.id }
   @lazy
   get working(): boolean {
-    return this.headerWorkingPresent && !this.session.archived
+    return this.session.known && this.session.confirmedWorking
   }
-  @lazy
-  private get headerWorkingPresent(): boolean {
-    return this.session.known && this.session.computingFresh
-  }
-
-  // Header presentation
 
   get headerWorking(): NonNullable<ReturnType<typeof headerWorkingSession>> | null {
-    if (!this.headerWorkingPresent) return null
-    return this.headerWorkingEvidence
-  }
-
-  /** Evidence is retained across expiry so a clock rewind can restore it. */
-  get headerWorkingEvidence(): NonNullable<ReturnType<typeof headerWorkingSession>> | null {
-    if (!this.session.known || this.session.computingDeadline === undefined) return null
-    return this.headerWorkingFields
+    return this.working ? this.headerWorkingFields : null
   }
 
   /** Legacy readers can still ask for these fields individually. Display leaves read the companion scalars. */
@@ -84,7 +72,7 @@ export class HeaderSession {
       get machineId() { return model.headerHostMachineId },
       get archived() { return model.headerHostArchived },
       get status() { return model.headerHostStatus },
-      get phase() { return model.headerHostPhase },
+      get word() { return model.headerHostWord },
       get resumable() { return model.headerHostResumable },
     }
   }
@@ -110,8 +98,8 @@ export class HeaderSession {
   }
 
   @lazy
-  private get headerHostPhase(): NonNullable<ReturnType<typeof headerHostSession>>['phase'] {
-    return this.session.agentState?.phase
+  private get headerHostWord(): NonNullable<ReturnType<typeof headerHostSession>>['word'] {
+    return hostSessionWord(this.session)
   }
 
   @lazy

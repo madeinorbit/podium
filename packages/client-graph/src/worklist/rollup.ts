@@ -1,5 +1,5 @@
-import { missionTaskBucket, type MissionTaskBucket } from '@podium/client-core/values'
-import { type CoordinatedSeat, coordinatedSeat, coordinatorLive, NO_INTERACTIONS, type SeatInteractions, type SeatRole, type SeatSessionFacts, taskOwnAsks } from '@podium/model/browser'
+import { type MissionTaskBucket, missionTaskBucket, motionPhase } from '@podium/client-core/values'
+import { type CoordinatedSeat, coordinatedSeat, coordinatedStanding, coordinatorLive, countsAsWorking, NO_INTERACTIONS, type SeatInteractions, type SeatRole, type SeatSessionFacts, sessionStanding, standingMotion, taskOwnAsks } from '@podium/model/browser'
 import { isFinished } from '../shared/predicates'
 /**
  * The row roll-ups: `phase`, `working`, `asking`,
@@ -74,8 +74,8 @@ import { unmergedDeliveryOf } from '../shared/schema'
 import type { SliceIssue, SlicePhase, SliceSession } from '../shared/slice-types'
 import { issueAbandoned } from '../views'
 import {
-  combineSidebarSessions,
   combineSidebarSessionField,
+  combineSidebarSessions,
   delegatedSidebarFacts,
   exceptionSidebarFacts,
   NO_SIDEBAR_SESSIONS,
@@ -86,119 +86,6 @@ import {
   sidebarSessionOrder,
   sortedSidebarSessions,
 } from './sidebar-row'
-
-// ------------------------------------------------------------ session rules
-
-interface AgentStateRead {
-  readonly phase?: unknown
-  readonly since?: string
-  readonly observationGap?: unknown
-  readonly idle?: { readonly kind?: unknown }
-}
-
-function stateOf(session: SliceSession): AgentStateRead | undefined {
-  return (session.agentState ?? undefined) as AgentStateRead | undefined
-}
-
-function idleKindOf(session: SliceSession): unknown {
-  return stateOf(session)?.idle?.kind
-}
-
-/** `idleVerdictNeedsHuman` (`model/src/predicates/idle-verdict.ts`). */
-function idleNeedsHuman(kind: unknown): boolean {
-  return kind === 'question' || kind === 'approval' || kind === 'interrupted'
-}
-
-/** `idleVerdictFinishedTurn` (same file). */
-function idleFinishedTurn(kind: unknown): boolean {
-  return kind === 'done' || kind === 'open_todos'
-}
-
-function busy(session: SliceSession): boolean {
-  return (session as { readonly busy?: unknown }).busy === true
-}
-
-/**
- * `attentionGroup` (`client-core/src/focus.ts:25-60`); `withOffer: false`
- * asks it as if the session had no standing offer (`hasNonOfferNeedsYou`).
- */
-export function attentionGroup(
-  session: SliceSession,
-  withOffer = true,
-): 'needsYou' | 'working' | 'idle' {
-  if (withOffer && session.offer) return 'needsYou'
-  // A Concertmaster's open ask (POD-7536): a non-offer ask.
-  if (session.concertmasterAskedAt) return 'needsYou'
-  const phase = stateOf(session)?.phase
-  if (phase === 'needs_user' || phase === 'errored') return 'needsYou'
-  if (phase === 'idle') return idleNeedsHuman(idleKindOf(session)) ? 'needsYou' : 'idle'
-  if (phase === 'working' || phase === 'compacting') {
-    return session.status === 'exited' || session.status === 'hibernated' ? 'idle' : 'working'
-  }
-  if (session.agentKind === 'shell') return busy(session) ? 'working' : 'idle'
-  return session.status === 'live' || session.status === 'starting' ? 'working' : 'idle'
-}
-
-/** `agentBadge(meta).tone` on an unfinished issue (`session-status.ts:154-230`). */
-function badgeTone(session: SliceSession): string | null {
-  if (session.offer || session.concertmasterAskedAt) return 'attention'
-  const state = stateOf(session)
-  if (state === undefined) return null
-  switch (state.phase) {
-    case 'unknown':
-      return state.observationGap ? 'muted' : null
-    case 'working':
-    case 'compacting':
-      return 'working'
-    case 'idle': {
-      const kind = idleKindOf(session)
-      return kind === 'question' || kind === 'approval' ? 'attention' : 'idle'
-    }
-    case 'needs_user':
-      return 'attention'
-    case 'errored':
-      return 'error'
-    case 'ended':
-      return 'muted'
-    default:
-      return null
-  }
-}
-
-/** `isSessionWorking` = `sessionDotTone(s) === 'working'` (`session-status.ts:361-386, 428`). */
-export function isSessionWorking(session: SliceSession): boolean {
-  if (session.status === 'exited') return false
-  if (session.status === 'starting') return false
-  const tone = badgeTone(session)
-  if (tone !== null) return tone === 'working' && session.status !== 'hibernated'
-  return session.agentKind === 'shell' && busy(session)
-}
-
-/** `hasNonOfferNeedsYou` (`session-status.ts:491-495`). */
-function hasNonOfferNeedsYou(session: SliceSession): boolean {
-  return attentionGroup(session, false) === 'needsYou'
-}
-
-/** `isOfferOnlyAttention` (`session-status.ts:484-486`). */
-export function isOfferOnlyAttention(session: SliceSession): boolean {
-  return Boolean(session.offer) && !hasNonOfferNeedsYou(session)
-}
-
-/**
- * `motionPhase(s, rowIssue)` (`session-status.ts:455-474`), with the row's
- * issue reduced to the one fact it reads: whether the ROW is finished.
- */
-export function motionPhase(session: SliceSession, rowFinished: boolean, executing: () => boolean = () => isSessionWorking(session)): SlicePhase {
-  if (attentionGroup(session) === 'needsYou') {
-    if (!(rowFinished && session.offer && !hasNonOfferNeedsYou(session))) return 'waiting'
-  }
-  const state = stateOf(session)
-  if (state?.phase === 'ended' || (state?.phase === 'idle' && idleFinishedTurn(state.idle?.kind))) {
-    return 'done'
-  }
-  if (executing()) return 'working'
-  return 'queued'
-}
 
 /**
  * A seat's verdict in one role on a coordinated task (POD-2171): the model's
@@ -215,11 +102,13 @@ export interface RoleVerdict {
 }
 
 export function roleVerdictOf(seat: CoordinatedSeat, stateSinceMs: number): RoleVerdict {
+  const standing = coordinatedStanding(seat)
+  const working=countsAsWorking(standing)
   const since = Number.isFinite(stateSinceMs) ? stateSinceMs : null
   return {
-    phase: seat.asks ? 'waiting' : seat.done ? 'done' : seat.working ? 'working' : 'queued',
-    working: seat.working,
-    workingSinceMs: seat.working ? since : null,
+    phase: standingMotion(standing, seat.done),
+    working,
+    workingSinceMs: working ? since : null,
     waitingSinceMs: seat.asks ? (seat.asksSince ?? since) : null,
     errorClass: seat.errorClass,
   }
@@ -270,24 +159,25 @@ export function seatVerdictOf(
   session: SliceSession,
   interactions: SeatInteractions = NO_INTERACTIONS,
   taskOpen = true,
-  /** Derived from the machine's LiveStore condition by the caller; rows never carry it. */
-  reconnecting = false,
 ): SeatVerdict {
-  const working = isSessionWorking(session)
-  const stateSince = Date.parse(stateOf(session)?.since ?? session.lastActiveAt)
+  const facts = session as SeatSessionFacts
+  const standing = sessionStanding(facts, {issueClosed: !taskOpen, pendingInteractions: interactions.count})
+  const working = countsAsWorking(standing)
+  const stateSince = Date.parse(session.agentState?.since ?? session.lastActiveAt)
+  const shown = {...session, standing}
   const role = (name: SeatRole): RoleVerdict =>
-    roleVerdictOf(coordinatedSeat(session as SeatSessionFacts, name, interactions, taskOpen, reconnecting), stateSince)
+    roleVerdictOf(coordinatedSeat(facts, name, interactions, taskOpen), stateSince)
   const roles = { coordinator: role('coordinator'), delegate: role('delegate') }
   return {
-    open: motionPhase(session, false),
-    finished: motionPhase(session, true),
+    open: motionPhase(shown as SeatSessionFacts),
+    finished: motionPhase(facts, true),
     roles,
     present: coordinatorLive(session),
     working,
     workingSinceMs: working && Number.isFinite(stateSince) ? stateSince : null,
     id: session.sessionId,
-    sidebarFacts: sidebarSessionFacts(session, roles.delegate),
-    sidebarOrder: sidebarSessionOrder(session),
+    sidebarFacts: sidebarSessionFacts(shown, roles.delegate),
+    sidebarOrder: sidebarSessionOrder(shown),
   }
 }
 

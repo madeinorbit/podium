@@ -17,6 +17,7 @@ const base = (over: Partial<SessionViewInput> = {}): SessionView =>
     title: 't',
     cwd: '/w',
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-06-12T08:00:00.000Z',
     lastActiveAt: '2026-06-12T08:00:00.000Z',
     origin: { kind: 'spawn' },
@@ -93,7 +94,7 @@ describe('attentionGroup', () => {
     expect(attentionGroup(base({ agentState: state('needs_user') }))).toBe('needsYou')
     expect(attentionGroup(base({ agentState: state('errored') }))).toBe('needsYou')
   })
-  it('idle splits on the verdict: done and open todos are calm, question/approval want you', () => {
+  it('idle verdicts, including text questions and plans, stay quiet', () => {
     expect(attentionGroup(base({ agentState: state('idle', { idle: { kind: 'done' } }) }))).toBe(
       'idle',
     )
@@ -105,9 +106,7 @@ describe('attentionGroup', () => {
       attentionGroup(base({ agentState: state('idle', { idle: { kind: 'open_todos' } }) })),
     ).toBe('idle')
     for (const kind of ['question', 'approval'] as const) {
-      expect(attentionGroup(base({ agentState: state('idle', { idle: { kind } }) }))).toBe(
-        'needsYou',
-      )
+      expect(attentionGroup(base({ agentState: state('idle', { idle: { kind } }) }))).toBe('idle')
     }
   })
   it('working/compacting run without us', () => {
@@ -118,9 +117,8 @@ describe('attentionGroup', () => {
     expect(attentionGroup(base({ agentKind: 'shell' }))).toBe('idle')
     expect(attentionGroup(base({ agentKind: 'shell', busy: true }))).toBe('working')
   })
-  it('other uninstrumented sessions fall back to process status', () => {
-    // A live, uninstrumented non-shell (e.g. Codex pre-instrumentation) reads as working.
-    expect(attentionGroup(base({ agentKind: 'codex' }))).toBe('working')
+  it('a missing report is unknown, in the idle group', () => {
+    expect(attentionGroup(base({ agentKind: 'codex' }))).toBe('idle')
     expect(attentionGroup(base({ status: 'exited', exitCode: 0 }))).toBe('idle')
     expect(attentionGroup(base({ status: 'hibernated' }))).toBe('idle')
   })

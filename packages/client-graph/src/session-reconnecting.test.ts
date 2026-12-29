@@ -51,7 +51,7 @@ describe('a reconnecting session', () => {
       const loaded = pool.visibleInputs.loadedSession('a')
       live.online('m-a', false)
       expect(pool.sessionObject('a').reconnecting).toBe(true)
-      expect(pool.visibleInputs.sessionReconnecting?.('a')).toBe(true)
+      expect(pool.visibleInputs.sessionMachineOnline?.('a')).toBe(false)
       for (const row of [pool.row('session', 'a'), pool.visibleInputs.loadedSession('a')]) {
         expect(row).toBeTypeOf('object')
         expect(Object.hasOwn(row as object, 'reconnecting')).toBe(false)
@@ -72,7 +72,7 @@ describe('a reconnecting session', () => {
     const stops = (['a', 'b'] as const).map((id) =>
       autorun(() => {
         pool.sessionObject(id).workingFact
-        pool.visibleInputs.sessionReconnecting?.(id)
+        pool.visibleInputs.sessionMachineOnline?.(id)
         runs[id]++
       }),
     )
@@ -83,7 +83,7 @@ describe('a reconnecting session', () => {
       expect(runs).toEqual({ a: 2, b: 1 })
       live.online('m-a', true)
       expect(runs).toEqual({ a: 3, b: 1 })
-      // Unknown is not offline: no change for a session on that machine.
+      // Unknown is stale but does not prove a disconnect.
       live.online('m-b', undefined)
       expect(pool.sessionObject('b').reconnecting).toBe(false)
       expect(runs.a).toBe(3)

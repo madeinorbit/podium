@@ -6,7 +6,6 @@ import { MailReply, type MailReplyApi } from '@podium/client-graph/mail-reply'
 import type { CurrentMessageRecord } from '@podium/client-graph/message-models'
 
 import { lazy } from '@podium/mobx-helpers'
-import { isAgentComputing } from '@podium/model'
 import { actionBound, compareStructural, observable } from 'mobx'
 import { MobileTranscriptSearch } from './conversation-presentation'
 import type { MobileConversation } from './mobile-conversation'
@@ -141,12 +140,7 @@ export class MobileChatViewModel {
     return this.service.sends.interruptError
   }
   @lazy({ equals: compareStructural }) get activity() {
-    return phoneChatActivity(
-      this.session,
-      this.justSent,
-      this.offer,
-      this.service.sends.wakeRequestedAt,
-    )
+    return phoneChatActivity(this.session, this.justSent, this.service.sends.wakeRequestedAt)
   }
   @lazy get tailSince() {
     const activity = this.activity
@@ -162,7 +156,7 @@ export class MobileChatViewModel {
     })
   }
   @lazy get turnActive(): boolean {
-    return (this.session !== undefined && isAgentComputing(this.session)) || this.justSent
+    return this.session?.executing === true || this.justSent
   }
   @lazy get justSent() {
     return this.service.sends.justSent

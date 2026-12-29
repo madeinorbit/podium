@@ -1,8 +1,14 @@
 import type { SessionId } from '@podium/model'
-import { machinePathBasename } from '@podium/model'
+import { machinePathBasename, standingText } from '@podium/model'
 import { issueRefText } from '@podium/protocol'
 import { relativeAgeText } from '../age'
-import { type AttentionGroup, attentionGroup, attentionSummary } from '../focus'
+import {
+  type AttentionGroup,
+  attentionGroup,
+  attentionSummary,
+  type StandingSource,
+  viewStanding,
+} from '../focus'
 import type { SessionView } from '../session-values'
 import type { IssueViewModel } from '../values/issue-type'
 import { type DotTone, isUnstartedSession, panelLabel, sessionDotTone } from './session-status'
@@ -11,6 +17,7 @@ export interface SessionCardModel {
   sessionId: SessionId
   title: string
   subtitle: string
+  stateLabel: string
   issueLabel: string | null
   summary: string | null
   group: AttentionGroup
@@ -26,15 +33,24 @@ export function sessionTitle(session: SessionView): string {
   return cwdName || session.agentKind
 }
 
+export function sessionStateLabel(session: StandingSource, now?: number): string {
+  const standing = viewStanding(session)
+  return standing.stale
+    ? (session.standingLabel ?? standingText(standing, session.machineLastSeenAt, now))
+    : standingText(standing)
+}
+
 export function sessionCardModel(
   session: SessionView,
   issue: Pick<IssueViewModel, 'seq' | 'title'> | undefined,
   now?: number,
 ): SessionCardModel {
+  const stateLabel = sessionStateLabel(session, now)
   return {
     sessionId: session.sessionId,
     title: sessionTitle(session),
-    subtitle: `${panelLabel(session.agentKind)} · ${session.status}${now === undefined ? '' : ` · ${sessionActiveAgo(session, now)}`}`,
+    stateLabel,
+    subtitle: `${panelLabel(session.agentKind)} · ${stateLabel}${now === undefined || viewStanding(session).stale ? '' : ` · ${sessionActiveAgo(session, now)}`}`,
     issueLabel: issue ? `${issueRefText(issue.seq)} ${issue.title}` : null,
     summary: attentionSummary(session),
     group: attentionGroup(session),

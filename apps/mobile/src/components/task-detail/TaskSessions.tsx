@@ -4,7 +4,6 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { readoutModel, sessionTitle } from '@podium/client-core/values'
 import { here } from '@podium/client-graph/lookup'
 import type { SessionId } from '@podium/model'
-import { SESSION_WORD_LABEL } from '@podium/model/browser'
 import { StyleSheet, View } from 'react-native'
 import { issueObserver as observer } from '../../client/issue-observer'
 import { useMobilePool } from '../../client/mobile-pool'
@@ -67,11 +66,11 @@ const TaskSessionRow = observer(function TaskSessionRow({
   const role = session.sessionId === issue.coordinatorSessionId ? 'Coordinator' : 'Agent'
   const agent = `${issueAgentLabel(session.agentKind)} · ${role}`
   const model = modelName(session.agentKind, readoutModel(view))
-  const word = session.word
+  const word = session.standing.stale ? 'unknown' : session.word
   return (
     <PressableScale
       accessibilityRole="button"
-      accessibilityLabel={`${name}, ${agent}, ${model} · ${SESSION_WORD_LABEL[word]}`}
+      accessibilityLabel={`${name}, ${agent}, ${model} · ${session.standingLabel}`}
       accessibilityHint="Opens the session"
       onPress={() => onOpenSession(sessionId)}
       scaleTo={1}
@@ -98,7 +97,7 @@ const TaskSessionRow = observer(function TaskSessionRow({
             seed={sessionId}
             style={[styles.meta, { color: deckWordColor(word) }]}
           >
-            {SESSION_WORD_LABEL[word]}
+            {session.standingLabel}
           </WorkingWord>
           <Text style={[styles.meta, styles.metadata]}>
             {` · ${model === 'Auto' ? '' : `${model} · `}${role}`}

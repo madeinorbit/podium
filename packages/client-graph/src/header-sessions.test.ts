@@ -1,22 +1,22 @@
-import { omitGone } from './lookup'
-import { attachHeaderRequests, type HeaderRequestsApi } from './header-requests'
-import { headerEntities } from './header-entities'
-import { headerView } from './header-views'
-import { liveFixture } from './live-fixture'
 import type { SessionView } from '@podium/client-core/session-values'
 import { createHostSessionAggregatesSelector, occupiedRootsFromKey } from '@podium/client-core/values'
 import {
-  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
-  isAgentConfirmedComputing,
-  type MachineId,
+  countsAsWorking,
+  type MachineId, sessionStanding,
 } from '@podium/model/browser'
 import { autorun, observe, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
+import { historyLoader } from '../../../tests/worklist/shared/src/history-loader'
+import { headerEntities } from './header-entities'
+import { attachHeaderRequests, type HeaderRequestsApi } from './header-requests'
 import { EMPTY_HOST_AGGREGATE } from './header-session'
 import { HeaderSessions } from './header-sessions'
+import { headerView } from './header-views'
+import { liveFixture } from './live-fixture'
+import { omitGone } from './lookup'
 import { MobxPool } from './pool'
-import { historyLoader } from '../../../tests/worklist/shared/src/history-loader'
+
 const NO_REQUESTS = { settings: { get: { query: async () => ({}) } } } as unknown as HeaderRequestsApi
 
 const NOW = Date.parse('2026-10-03T00:00:00Z')
@@ -72,6 +72,8 @@ function fixture(coldCount = 0, options: { offDevice?: boolean } = {}) {
     schedule: () => () => {},
     ...(options.offDevice ? { loader: () => history.port } : {}),
   })
+  const link=liveFixture(pool, ()=>NOW)
+  for(const id of HOSTS) link.online(id, true)
   const apply = (id: string, value: SessionView | undefined) => {
     if (value) rows.set(id, value)
     else rows.delete(id)
@@ -340,9 +342,9 @@ describe('incremental header sessions', () => {
         f.change('cold-0', { status: 'live', agentState: state('working') })
       })
       expect(headerView(f.pool).workingCount()).toBe(2)
-      // Unknown is not offline: an app that has no reading yet counts as before.
+      // Unknown is stale even though it does not prove a disconnect.
       live.online(HOSTS[0]!, undefined)
-      expect(headerView(f.pool).workingCount()).toBe(2)
+      expect(headerView(f.pool).workingCount()).toBe(0)
       // The machine's link drops. No session row changes: the count follows the
       // LiveStore condition alone.
       live.online(HOSTS[0]!, false)
@@ -458,9 +460,9 @@ describe('incremental header sessions', () => {
       for (const id of HOSTS) headerView(f.pool).aggregate(id)
     })
     const parity = () => {
-      const rows = [...f.rows.values()]
+      const rows = [...f.rows.values()].map(row=>({...row, machineOnline:true}))
       const expected = rows
-        .filter((row) => isAgentConfirmedComputing(row, f.pool.clock.current))
+        .filter((row) => row.agentKind !== 'shell' && countsAsWorking(sessionStanding(row)))
         .sort((a, b) => (a.sessionId < b.sessionId ? -1 : 1))
       expect(headerView(f.pool).working()).toEqual(
         expected.map(({ sessionId, title, name, displayRef, agentKind }) => ({
@@ -528,7 +530,7 @@ describe('incremental header sessions', () => {
     }
   })
 
-  it('expires only affected evidence, preserves the inclusive boundary, and handles rewinds for resident and cold members', () => {
+  it('keeps quiet connected agents counted through long turns and clock rewinds', () => {
     const f = fixture(1)
     f.change('resident-0', { agentState: state('working') })
     f.change('cold-0', {
@@ -547,14 +549,9 @@ describe('incremental header sessions', () => {
       count.reset()
       tick(NOW + 60_000)
       expect(count.ids).toEqual([])
-      tick(NOW + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS)
+      tick(NOW + 3_600_000)
       expect(ids).toEqual(['cold-0', 'resident-0'])
-      count.reset()
-      tick(NOW + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS + 1)
-      expect(ids).toEqual(['cold-0'])
-      expect([...new Set(count.ids)]).toEqual(['resident-0'])
-      tick(NOW + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS + 1001)
-      expect(ids).toEqual([])
+      expect(count.ids).toEqual([])
       tick(NOW)
       expect(ids).toEqual(['cold-0', 'resident-0'])
       expect(f.load).not.toHaveBeenCalled()

@@ -1,6 +1,6 @@
 import { attentionGroup } from '@podium/client-core/focus'
 import type { SessionView } from '@podium/client-core/session-values'
-import { type IssueCloseMemberCounts, isSessionWorking } from '@podium/client-core/values'
+import type { IssueCloseMemberCounts } from '@podium/client-core/values'
 import { machinePathAncestors, machinePathKey } from '@podium/model/browser'
 import {
   createBucketWriter,
@@ -674,7 +674,7 @@ export function createSessionQuestions(
         closeWorking:
           !row.archived &&
           row.agentKind !== 'shell' &&
-          isSessionWorking(row as unknown as SessionView),
+          group === 'working',
         referenceKey: sessionReferenceKey(row),
         agentKind: String(row.agentKind ?? ''),
         setupOrder: setupOrder(id),

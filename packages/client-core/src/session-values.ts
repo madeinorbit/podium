@@ -1,6 +1,6 @@
 /** Session display joins (POD-4974 S2). The replica keeps only server truth.
  * A present companion wins even when its cell is null, empty or absent. */
-import type { Geometry, SessionMeta, SessionMetaInput } from '@podium/model'
+import type { Geometry, SessionMeta, SessionMetaInput, SessionStanding } from '@podium/model'
 import { formatSessionRef } from '@podium/protocol'
 import { activityAfterRead } from './values/unread'
 
@@ -22,6 +22,12 @@ export interface SessionValues {
  * Absent means unknown (no reading yet), not "false".
  */
 export interface SessionLiveFields {
+  /** Live facts on the shared model. A row without a link cannot confirm work. */
+  readonly machineOnline?: boolean | undefined
+  readonly machineLastSeenAt?: string | undefined
+  readonly messageWaiting?: boolean | undefined
+  readonly standing?: SessionStanding | undefined
+  readonly standingLabel?: string | undefined
   /** The session is writing to its terminal now. */
   readonly busy?: boolean | undefined
   /** The last human input into the session (ISO 8601). */

@@ -18,7 +18,7 @@
  * `not-started`, and `done` only when the issue is closed. A task's
  * word rolls up from its own sessions AND its sub-issues' words, so a parent
  * always shows its most urgent descendant, except that under a live
- * coordinator only exceptions ask (POD-2171, {@link taskWords}).
+ * coordinator only exceptions ask (POD-2171, {@link taskStandings}).
  */
 
 import { issueAbandoned } from './issue-landing'
@@ -26,9 +26,9 @@ import { isFinished } from './issue-lifecycle'
 import {
   type CoordinatedSeat,
   coordinatedSeat,
-  seatAsks,
   type SeatSessionFacts,
   type SessionDoing,
+  seatAsks,
   seatAttention,
   sessionDoing,
   sessionErrorFact,
@@ -317,24 +317,8 @@ export function taskStanding(task: TaskWordFacts, parts: TaskStandingParts = {})
   return { word: started ? 'idle' : 'not-started', stale: false }
 }
 
-/** {@link TaskStandingParts} for a reader that has only the words. */
-export interface TaskWordParts {
-  readonly sessions?: Iterable<SessionWord>
-  readonly children?: Iterable<TaskWord>
-  readonly delegated?: boolean
-}
-
 /** A bare word as a standing: its reader knows of no stale mark. */
 const fresh = <W>(word: W): { readonly word: W; readonly stale: false } => ({ word, stale: false })
-
-/** {@link taskStanding} without the stale mark, from words alone. */
-export function taskWord(task: TaskWordFacts, parts: TaskWordParts = {}): TaskWord {
-  return taskStanding(task, {
-    sessions: [...(parts.sessions ?? [])].map(fresh),
-    children: [...(parts.children ?? [])].map(fresh),
-    delegated: parts.delegated === true,
-  }).word
-}
 
 /** One session as a task's standing reads it (POD-2171). */
 export interface SeatStandings {
@@ -345,14 +329,6 @@ export interface SeatStandings {
   /** As a delegate: only an exception asks. */
   readonly delegate: SessionStanding
   /** It holds the task's coordinator seat. */
-  readonly lead?: boolean
-}
-
-/** {@link SeatStandings} without the stale marks. */
-export interface SeatWords {
-  readonly word: SessionWord
-  readonly coordinator: SessionWord
-  readonly delegate: SessionWord
   readonly lead?: boolean
 }
 
@@ -397,36 +373,12 @@ export function seatStandings(
   }
 }
 
-/** {@link seatStandings} without the stale marks. */
-export function seatWords(...args: Parameters<typeof seatStandings>): SeatWords {
-  const { own, coordinator, delegate, lead } = seatStandings(...args)
-  return {
-    word: own.word,
-    coordinator: coordinator.word,
-    delegate: delegate.word,
-    lead: lead === true,
-  }
-}
-
-const freshSeat = (seat: SeatWords): SeatStandings => ({
-  own: fresh(seat.word),
-  coordinator: fresh(seat.coordinator),
-  delegate: fresh(seat.delegate),
-  lead: seat.lead === true,
-})
-
 /** A task's two standings (POD-2171, `seat-attention.ts`). */
 export interface TaskStandings {
   /** On the task's own row. */
   readonly own: TaskStanding
   /** What it shows an ancestor whose coordinator is live: only work and exceptions. */
   readonly delegated: TaskStanding
-}
-
-/** {@link TaskStandings} without the stale marks. */
-export interface TaskWords {
-  readonly word: TaskWord
-  readonly delegated: TaskWord
 }
 
 /**
@@ -467,26 +419,6 @@ export function taskStandings(
   }
 }
 
-/** {@link taskStandings} without the stale marks, from words alone. */
-export function taskWords(
-  task: TaskWordFacts,
-  parts: {
-    readonly seats?: Iterable<SeatWords>
-    readonly children?: Iterable<TaskWords>
-    readonly coordinated?: boolean
-  } = {},
-): TaskWords {
-  const { own, delegated } = taskStandings(task, {
-    seats: [...(parts.seats ?? [])].map(freshSeat),
-    children: [...(parts.children ?? [])].map((child) => ({
-      own: fresh(child.word),
-      delegated: fresh(child.delegated),
-    })),
-    coordinated: parts.coordinated === true,
-  })
-  return { word: own.word, delegated: delegated.word }
-}
-
 /** Cancelled, duplicate and superseded issues count as done and are hidden
  *  (D6). A done row that is not abandoned shows under "Show done". */
 export function taskHidden(task: TaskWordFacts): boolean {
@@ -500,7 +432,7 @@ export function taskHidden(task: TaskWordFacts): boolean {
 /** The tree the roll-up and the counts walk. `children` lists direct
  *  sub-issues; a callback rather than a map so a pool, a store read and a
  *  fixture all answer it without copying. */
-export interface WordTree<Id, Seat = SeatWords> {
+export interface WordTree<Id, Seat = SeatStandings> {
   readonly task: (id: Id) => TaskWordFacts | undefined
   readonly children: (id: Id) => Iterable<Id>
   readonly sessions: (id: Id) => Iterable<Seat>
@@ -544,17 +476,6 @@ export function rollUpTaskStandings<Id>(
   }
   visit(root)
   return new Map([...standings].map(([id, both]) => [id, both.own]))
-}
-
-/** {@link rollUpTaskStandings} without the stale marks, from words alone. */
-export function rollUpTaskWords<Id>(root: Id, tree: WordTree<Id>): Map<Id, TaskWord> {
-  const standings = rollUpTaskStandings(root, {
-    task: (id: Id) => tree.task(id),
-    children: (id) => tree.children(id),
-    sessions: (id) => [...tree.sessions(id)].map(freshSeat),
-    coordinated: (id) => tree.coordinated?.(id) === true,
-  })
-  return new Map([...standings].map(([id, standing]) => [id, standing.word]))
 }
 
 /** A phase groups work and is never itself a unit of work in counts (D1). */

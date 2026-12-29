@@ -58,13 +58,13 @@ it('keeps each phone reader independent while sharing its session draft and stre
     expect(second.searching).toBe(false)
     expect(second.find.query).toBe('')
     expect(second.find.cursor).toBe(0)
-    expect(first.activity).toEqual(phoneChatActivity(row as never, false, undefined, undefined))
+    expect(first.activity).toEqual(phoneChatActivity(row as never, false, undefined))
     await service.sends.sendOffer('continue', row.offer.createdAt)
     const { offer: _offer, ...answered } = row // The original phone answer on a plain fixture.
-    expect(first.activity).toEqual(phoneChatActivity(answered as never, true, undefined, undefined))
+    expect(first.activity).toEqual(phoneChatActivity(answered as never, true, undefined))
     expect(() =>
       expect({ ...first.activity, label: 'wrong' }).toEqual(
-        phoneChatActivity(answered as never, true, undefined, undefined),
+        phoneChatActivity(answered as never, true, undefined),
       ),
     ).toThrow()
     first.setDraft('shared draft')
@@ -94,7 +94,7 @@ it('keeps each phone reader independent while sharing its session draft and stre
     })
     expect(chrome).not.toHaveBeenCalled()
   } finally {
-    stops.forEach((stop) => stop())
+    for (const stop of stops) stop()
     closeFirst()
     closeSecond()
     service.dispose()

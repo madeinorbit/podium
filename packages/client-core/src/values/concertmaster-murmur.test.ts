@@ -401,7 +401,7 @@ describe('murmurStateOf', () => {
     [{ activity: null, status: 'hibernated' }, 'hibernated'],
     [{ activity: { label: 'Sending', tone: 'idle', transient: 'just-sent' } }, 'sending'],
     [{ activity: { ...working, transient: 'waking' } }, 'waking'],
-    [{ activity: { label: 'Compacting…', tone: 'working' } }, 'compacting'],
+    [{ activity: { label: 'Working', tone: 'working' } }, 'working'],
     [{ activity: working }, 'working'],
     [{ activity: working, transcriptKnown: true }, 'thinking'],
     [{ activity: working, transcriptKnown: true, toolInFlight: true }, 'working'],

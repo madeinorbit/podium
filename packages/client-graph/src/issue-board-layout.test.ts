@@ -1,6 +1,5 @@
 import {
   asIssueId,
-  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
   ISSUE_BOARD_STAGES,
 } from '@podium/model/browser'
 import { autorun, observable, runInAction } from 'mobx'
@@ -9,6 +8,7 @@ import { issueBoardStats } from '../../../tests/worklist/harness/src/perf/issue-
 import { boardCards } from './issue-board-cards'
 import type { BoardOptions } from './issue-board-schema'
 import { createIssueBoardSource } from './issue-board-source'
+import { liveFixture } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 
@@ -286,7 +286,7 @@ it('keeps filtered-parent promotion, nested rows, cycles and terminal reasons in
   }
 })
 
-it('expires a confirmed descendant worker at its deadline without minute card keys', () => {
+it('counts a quiet descendant worker until its machine connection drops', () => {
   const f = setup(0)
   f.pool.apply({
     type: 'replace',
@@ -301,7 +301,7 @@ it('expires a confirmed descendant worker at its deadline without minute card ke
         kind: 'session',
         id: 'worker',
         value: {
-          sessionId: 'worker',
+          sessionId: 'worker', machineId:'machine',
           issueId: 'child',
           status: 'live',
           agentKind: 'codex',
@@ -311,6 +311,8 @@ it('expires a confirmed descendant worker at its deadline without minute card ke
       },
     ],
   })
+  const link=liveFixture(f.pool, ()=>now)
+  link.online('machine', true)
   let progress: unknown,
     runs = 0
   const stop = autorun(() => {
@@ -323,10 +325,10 @@ it('expires a confirmed descendant worker at its deadline without minute card ke
       ran = runs
     runInAction(() => f.pool.clock.advance(now + 60_000))
     expect(progress).toBe(before)
-    runInAction(() => f.pool.clock.advance(now + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS))
+    runInAction(() => f.pool.clock.advance(now + 3_600_000))
     expect(progress).toBe(before)
     expect(runs).toBe(ran)
-    runInAction(() => f.pool.clock.advance(now + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS + 1))
+    link.online('machine', false)
     expect(progress).toEqual({ total: 1, done: 0, liveAgents: 0 })
   } finally {
     stop()

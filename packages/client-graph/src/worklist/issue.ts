@@ -1782,7 +1782,7 @@ export class WorklistIssue implements HeldIssue, RowView {
   @lazy get quietDraft() {
     const first = this.sessions[0]
     return (
-      this.sessionOnlyDraft && !first?.busy && (first?.agentState?.phase ?? 'unknown') === 'unknown'
+      this.sessionOnlyDraft && !first?.busy && (!first || first.word === 'unknown')
     )
   }
   /** Phone emphasis also suppresses visibleUnread for a quiet session-only draft. */

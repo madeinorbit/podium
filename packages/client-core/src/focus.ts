@@ -1,22 +1,15 @@
-import { idleVerdictNeedsHuman, type WorkState } from '@podium/model'
+import {
+  type SessionStanding,
+  type SessionWordFacts,
+  sessionStanding,
+  standingGroup,
+  type WorkState,
+} from '@podium/model'
 import { type SessionView, sessionActivityAt } from './session-values'
 
 export { cardAge, cardAgeNextChangeAt, relativeTime, relativeTimeNextChangeAt } from './age'
 
-/**
- * The home board's attention triage. The whole point of the product: the user
- * should know where they're needed without reading terminals.
- *
- *   needsYou — the agent is blocked on the human (question, permission, plan
- *              approval, retryable error, a turn the human interrupted).
- *   idle     — finished or quiet; ordered by recency so "parked just now" beats
- *              "parked last week". A turn that ended with open todos lands here:
- *              it finished, and an unfinished list is not a request (POD-415).
- *   working  — running fine without us; lowest priority for the eyes.
- *
- * Archived sessions never appear here (callers filter), exited shells aren't
- * attention-worthy and group as idle.
- */
+/** Attention groups are a lookup on the shared session standing. */
 export interface HomeGroups {
   needsYou: SessionView[]
   idle: SessionView[]
@@ -25,41 +18,19 @@ export interface HomeGroups {
 
 export type AttentionGroup = keyof HomeGroups
 
-export function attentionGroup(s: SessionView): AttentionGroup {
-  // Offers are explicit requests for a human decision. Reading the transcript
-  // clears unread, but it must not make the offer (or its issue row) look idle.
-  if (s.offer) return 'needsYou'
-  // A Concertmaster's open ask (POD-7536) waits for its person whatever the
-  // agent does meanwhile, like a question the agent blocks on.
-  if (s.concertmasterAskedAt) return 'needsYou'
-  const phase = s.agentState?.phase
-  if (phase === 'needs_user' || phase === 'errored') return 'needsYou'
-  if (phase === 'idle') {
-    // Which verdicts are a REQUEST is the model's answer, not a `!== 'done'`
-    // test here: 'open_todos' ends the turn like 'done' and is merely reported
-    // (idleVerdictNeedsHuman), so a fleet of agents with leftover list items
-    // does not fill this group. [POD-415]
-    return idleVerdictNeedsHuman(s.agentState?.idle?.kind) ? 'needsYou' : 'idle'
-  }
-  if (phase === 'working' || phase === 'compacting') {
-    // A gone or parked process cannot be working, however stale its last phase
-    // verdict. A harness that emits no terminal event on an abrupt exit (Grok,
-    // killed mid-turn) freezes its last live phase at 'working'; the transported
-    // status is the ground truth and overrides it, so the row leaves the working
-    // bucket.
-    if (s.status === 'exited' || s.status === 'hibernated') return 'idle'
-    return 'working'
-  }
-  // Shells have no harness instrumentation: a shell sitting at its prompt is idle,
-  // not working. The server's debounced `busy` flag (a process writing to the PTY)
-  // is the real signal, so a shell only reads as working while a command runs.
-  if (s.agentKind === 'shell') return s.busy ? 'working' : 'idle'
-  // Other uninstrumented kinds (Codex/Grok pre-instrumentation, unknown phase):
-  // fall back to liveness — a live process counts as working, a parked one idle.
-  if (s.status === 'live' || s.status === 'starting') {
-    return 'working'
-  }
-  return 'idle'
+export type StandingSource = SessionWordFacts & {
+  readonly standing?: SessionStanding | undefined
+  readonly standingLabel?: string | undefined
+  readonly machineLastSeenAt?: string | undefined
+}
+
+/** Use the shared model when present. A standalone row follows the same rule. */
+export function viewStanding(session: StandingSource, issueClosed = false): SessionStanding {
+  return (!issueClosed && session.standing) || sessionStanding(session, { issueClosed })
+}
+
+export function attentionGroup(s: StandingSource): AttentionGroup {
+  return standingGroup(viewStanding(s))
 }
 
 /**
@@ -71,24 +42,25 @@ export function attentionGroup(s: SessionView): AttentionGroup {
 export function attentionSummary(s: SessionView): string | null {
   const state = s.agentState
   if (!state) return null
-  if (state.phase === 'needs_user') {
+  const { word } = viewStanding(s)
+  if (word === 'needs-you' && state.need) {
     if (state.need?.summary) return state.need.summary
     return state.need?.kind === 'question'
       ? 'Asked you a question.'
       : 'Waiting for permission to continue.'
   }
-  if (state.phase === 'errored') {
+  if (word === 'error') {
     const cls = state.error?.class ?? 'unknown'
     return state.error?.retryable
       ? `Stopped on a retryable error (${cls}).`
       : `Stopped on an error (${cls}).`
   }
-  if (state.phase === 'idle') {
+  if (word === 'idle') {
     switch (state.idle?.kind) {
       case 'question':
         return state.idle.summary ?? 'Ended its turn on a question.'
       case 'approval':
-        return state.idle.summary ?? 'Has a plan waiting for your approval.'
+        return state.idle.summary ?? null
       case 'open_todos':
         return state.idle.summary ?? 'Stopped with unfinished todos.'
       default:

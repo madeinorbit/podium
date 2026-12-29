@@ -22,11 +22,11 @@ import {
 } from '@podium/client-core/values'
 import { companion, lazy } from '@podium/mobx-helpers'
 import {
+  countedWord,
   counterChildren,
   isFinished,
   leafTasks,
-  TASK_WORD_FILTERS,
-  type TaskWord,
+  TASK_WORD_FILTERS, type TaskWord,
   type TaskWordTally,
   tallyTaskWords,
   taskHidden,
@@ -88,6 +88,9 @@ export class FullDeckTask {
   /** The task word (D6), rolled up from its crew and its sub-issues. */
   @lazy get word(): TaskWord {
     return this.row.word
+  }
+  @lazy get standing() {
+    return this.row.state.standings.own
   }
   @lazy get attention(): boolean {
     return wordWantsAttention(this.word)
@@ -159,7 +162,7 @@ export class FullDeckTask {
   } {
     const { done, total } = tallyTaskWords(
       counterChildren(this.id, this.deck.tree),
-      (id) => this.deck.task(id).word,
+      (id) => countedWord(this.deck.task(id).standing),
     )
     return { done, total }
   }
@@ -421,7 +424,7 @@ export class FullDeck {
   }
   /** Leaf words for the filters and done line. */
   @lazy({ equals: compareStructural }) get tally(): TaskWordTally {
-    return tallyTaskWords(this.leafIds, (id) => this.task(id).word)
+    return tallyTaskWords(this.leafIds, (id) => countedWord(this.task(id).standing))
   }
   /** The tab counts and the Done toggle's count. */
   @lazy({ equals: compareStructural }) get counts(): FullDeckCounts {

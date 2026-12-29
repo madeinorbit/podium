@@ -83,7 +83,6 @@ export function liveMurmur(
   const state = murmurStateOf({
     activity,
     status: session?.status,
-    phase: session?.agentPhase,
     awaitingHelpers: session?.agentState?.awaitingSubagents,
     offline: view.presenceOfflineMachineName !== null,
     toolInFlight: tool !== undefined,

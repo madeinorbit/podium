@@ -2,33 +2,31 @@ import { describe, expect, it } from 'vitest'
 import { coordinatedSeat, messageWaiting, type SeatSessionFacts } from './seat-attention'
 import {
   coordinatedWord,
-  counterChildren,
   countedWord,
+  counterChildren,
   countsAsWorking,
   leafTasks,
   rollUpTaskStandings,
-  rollUpTaskWords,
-  type SeatWords,
+  type SeatStandings,
   type SessionWord,
   type SessionWordFacts,
   seatStandings,
-  seatWords,
   sessionStanding,
   sessionWord,
   standingText,
   TASK_WORD_FILTERS,
+  type TaskStanding,
   type TaskWord,
   type TaskWordFacts,
   tallyTaskWords,
-  type TaskStanding,
   taskHidden,
   taskStanding,
-  taskWord,
   type WordTree,
 } from './state-word'
 
 const live = (phase: string, over: Partial<SessionWordFacts> = {}): SessionWordFacts => ({
   status: 'live',
+  machineOnline: true,
   agentState: { phase },
   ...over,
 })
@@ -47,9 +45,9 @@ describe('sessionWord (D5)', () => {
     expect(messageWaiting({ queuedMessageCount: 0, startsWithPrompt: false })).toBe(false)
     expect(messageWaiting({})).toBe(false)
     // It says something of a start only.
-    expect(sessionWord({ status: 'live', messageWaiting: true, agentState: { phase: 'idle' } })).toBe(
-      'idle',
-    )
+    expect(
+      sessionWord({ status: 'live', messageWaiting: true, agentState: { phase: 'idle' } }),
+    ).toBe('idle')
   })
 
   it('a lost link makes no work: Idle stays Idle, Working goes stale', () => {
@@ -186,9 +184,9 @@ describe("a Concertmaster's open ask (POD-7536)", () => {
     expect(sessionWord({ status: 'exited', stopReason: 'self', concertmasterAskedAt: ASKED })).toBe(
       'needs-you',
     )
-    expect(seatWords(live('idle', { concertmasterAskedAt: ASKED }), {}, false).delegate).toBe(
-      'needs-you',
-    )
+    expect(
+      seatStandings(live('idle', { concertmasterAskedAt: ASKED }), {}, false).delegate.word,
+    ).toBe('needs-you')
     // Closing still outranks it, as it does every ask.
     expect(sessionWord(live('idle', { concertmasterAskedAt: ASKED }), { issueClosed: true })).toBe(
       'done',
@@ -211,43 +209,63 @@ describe("a Concertmaster's open ask (POD-7536)", () => {
   })
 })
 
-describe('taskWord (D6)', () => {
+const fresh = <T extends TaskWord>(word: T) => ({ word, stale: false })
+
+describe('taskStanding (D6)', () => {
   it('ranks Error > Needs you > Working > Idle', () => {
-    const all: SessionWord[] = ['idle', 'working', 'needs-you', 'error']
-    expect(taskWord(open, { sessions: all })).toBe('error')
-    expect(taskWord(open, { sessions: all.slice(0, 3) })).toBe('needs-you')
-    expect(taskWord(open, { sessions: all.slice(0, 2) })).toBe('working')
-    expect(taskWord(open, { sessions: ['idle', 'done'] })).toBe('idle')
+    const all = [fresh('idle'), fresh('working'), fresh('needs-you'), fresh('error')]
+    expect(taskStanding(open, { sessions: all }).word).toBe('error')
+    expect(taskStanding(open, { sessions: all.slice(0, 3) }).word).toBe('needs-you')
+    expect(taskStanding(open, { sessions: all.slice(0, 2) }).word).toBe('working')
+    expect(taskStanding(open, { sessions: [fresh('idle'), fresh('done')] }).word).toBe('idle')
   })
 
   it('Error ranks above Working (overturns POD-1601)', () => {
-    expect(taskWord(open, { sessions: ['working', 'error'] })).toBe('error')
+    expect(taskStanding(open, { sessions: [fresh('working'), fresh('error')] }).word).toBe('error')
   })
 
   it('rolls up sub-issues: a parent shows its most urgent descendant', () => {
-    expect(taskWord(open, { children: ['done', 'needs-you', 'working'] })).toBe('needs-you')
-    expect(taskWord(open, { sessions: ['working'], children: ['error'] })).toBe('error')
-    expect(taskWord(open, { children: ['blocked', 'not-started'] })).toBe('blocked')
+    expect(
+      taskStanding(open, { children: [fresh('done'), fresh('needs-you'), fresh('working')] }).word,
+    ).toBe('needs-you')
+    expect(
+      taskStanding(open, { sessions: [fresh('working')], children: [fresh('error')] }).word,
+    ).toBe('error')
+    expect(taskStanding(open, { children: [fresh('blocked'), fresh('not-started')] }).word).toBe(
+      'blocked',
+    )
   })
 
   it('Done only when the issue is closed, never because the children are', () => {
-    expect(taskWord({ ...open, stage: 'done' }, { sessions: ['error'] })).toBe('done')
-    expect(taskWord({ ...open, closedReason: 'cancelled' })).toBe('done')
-    expect(taskWord(open, { children: ['done', 'done'] })).toBe('idle')
+    expect(taskStanding({ ...open, stage: 'done' }, { sessions: [fresh('error')] }).word).toBe(
+      'done',
+    )
+    expect(taskStanding({ ...open, closedReason: 'cancelled' }).word).toBe('done')
+    expect(taskStanding(open, { children: [fresh('done'), fresh('done')] }).word).toBe('idle')
   })
 
   it('a phase is Done once all its sub-issues are, closed or not (POD-2178)', () => {
     const phase = { ...open, type: 'phase' }
-    expect(taskWord(phase, { children: ['done', 'done'] })).toBe('done')
-    expect(taskWord(phase, { sessions: ['idle'], children: ['done'] })).toBe('done')
+    expect(taskStanding(phase, { children: [fresh('done'), fresh('done')] }).word).toBe('done')
+    expect(taskStanding(phase, { sessions: [fresh('idle')], children: [fresh('done')] }).word).toBe(
+      'done',
+    )
     // An empty phase is a placeholder, not finished work.
-    expect(taskWord(phase)).toBe('not-started')
-    expect(taskWord(phase, { children: ['done', 'not-started'] })).toBe('idle')
+    expect(taskStanding(phase).word).toBe('not-started')
+    expect(taskStanding(phase, { children: [fresh('done'), fresh('not-started')] }).word).toBe(
+      'idle',
+    )
     // A lead still working or asking keeps the phase open.
-    expect(taskWord(phase, { sessions: ['needs-you'], children: ['done'] })).toBe('needs-you')
-    expect(taskWord(phase, { sessions: ['working'], children: ['done'] })).toBe('working')
+    expect(
+      taskStanding(phase, { sessions: [fresh('needs-you')], children: [fresh('done')] }).word,
+    ).toBe('needs-you')
+    expect(
+      taskStanding(phase, { sessions: [fresh('working')], children: [fresh('done')] }).word,
+    ).toBe('working')
     // The phase's own request to a human still asks.
-    expect(taskWord({ ...phase, needsHuman: true }, { children: ['done'] })).toBe('needs-you')
+    expect(taskStanding({ ...phase, needsHuman: true }, { children: [fresh('done')] }).word).toBe(
+      'needs-you',
+    )
   })
 
   it('cancelled, duplicate and superseded count as done and are hidden', () => {
@@ -259,35 +277,45 @@ describe('taskWord (D6)', () => {
   })
 
   it('a started task with nothing running reads Idle, never stalled or retired', () => {
-    expect(taskWord(open, { sessions: ['done'] })).toBe('idle')
-    expect(taskWord({ ...open, stage: 'review' })).toBe('idle')
-    expect(taskWord({ ...open, stage: 'in_progress' })).toBe('idle')
+    expect(taskStanding(open, { sessions: [fresh('done')] }).word).toBe('idle')
+    expect(taskStanding({ ...open, stage: 'review' }).word).toBe('idle')
+    expect(taskStanding({ ...open, stage: 'in_progress' }).word).toBe('idle')
   })
 
   it('Blocked: an unmet dependency and nothing running', () => {
-    expect(taskWord({ ...open, blocked: true })).toBe('blocked')
-    expect(taskWord({ ...open, blocked: true }, { sessions: ['done'] })).toBe('blocked')
-    expect(taskWord({ ...open, stage: 'review', blocked: true })).toBe('blocked')
-    expect(taskWord({ ...open, blocked: true }, { sessions: ['idle'] })).toBe('idle')
-    expect(taskWord({ ...open, blocked: true }, { sessions: ['working'] })).toBe('working')
+    expect(taskStanding({ ...open, blocked: true }).word).toBe('blocked')
+    expect(taskStanding({ ...open, blocked: true }, { sessions: [fresh('done')] }).word).toBe(
+      'blocked',
+    )
+    expect(taskStanding({ ...open, stage: 'review', blocked: true }).word).toBe('blocked')
+    expect(taskStanding({ ...open, blocked: true }, { sessions: [fresh('idle')] }).word).toBe(
+      'idle',
+    )
+    expect(taskStanding({ ...open, blocked: true }, { sessions: [fresh('working')] }).word).toBe(
+      'working',
+    )
   })
 
   it('an open decision and an explicit needs-human flag read Needs you', () => {
-    expect(taskWord({ ...open, type: 'decision' })).toBe('needs-you')
-    expect(taskWord({ ...open, type: 'decision', blocked: true })).toBe('needs-you')
-    expect(taskWord({ ...open, type: 'decision', closedReason: 'done' })).toBe('done')
-    expect(taskWord({ ...open, needsHuman: true })).toBe('needs-you')
+    expect(taskStanding({ ...open, type: 'decision' }).word).toBe('needs-you')
+    expect(taskStanding({ ...open, type: 'decision', blocked: true }).word).toBe('needs-you')
+    expect(taskStanding({ ...open, type: 'decision', closedReason: 'done' }).word).toBe('done')
+    expect(taskStanding({ ...open, needsHuman: true }).word).toBe('needs-you')
   })
 
   it('review alone is not Needs you: the offer posted with it is', () => {
-    expect(taskWord({ ...open, stage: 'review' }, { sessions: ['done'] })).toBe('idle')
-    expect(taskWord({ ...open, stage: 'review' }, { sessions: ['needs-you'] })).toBe('needs-you')
+    expect(taskStanding({ ...open, stage: 'review' }, { sessions: [fresh('done')] }).word).toBe(
+      'idle',
+    )
+    expect(
+      taskStanding({ ...open, stage: 'review' }, { sessions: [fresh('needs-you')] }).word,
+    ).toBe('needs-you')
   })
 
   it('Not started: nothing taken up, nothing below', () => {
-    expect(taskWord(open)).toBe('not-started')
-    expect(taskWord({ ...open, stage: 'proposed' })).toBe('not-started')
-    expect(taskWord(open, { children: ['not-started'] })).toBe('not-started')
+    expect(taskStanding(open).word).toBe('not-started')
+    expect(taskStanding({ ...open, stage: 'proposed' }).word).toBe('not-started')
+    expect(taskStanding(open, { children: [fresh('not-started')] }).word).toBe('not-started')
   })
 })
 
@@ -314,13 +342,17 @@ const TREE: WordTree<string> = {
   task: (id) => NODES[id],
   children: (id) => NODES[id]?.children ?? [],
   sessions: (id) =>
-    (NODES[id]?.sessions ?? []).map((word) => ({ word, coordinator: word, delegate: word })),
+    (NODES[id]?.sessions ?? []).map((word) => ({
+      own: fresh(word),
+      coordinator: fresh(word),
+      delegate: fresh(word),
+    })),
 }
 
 describe('trees', () => {
   it('rolls up every word under the root', () => {
-    const words = rollUpTaskWords('mission', TREE)
-    expect(Object.fromEntries(words)).toEqual({
+    const words = rollUpTaskStandings('mission', TREE)
+    expect(Object.fromEntries([...words].map(([id, standing]) => [id, standing.word]))).toEqual({
       A1: 'done',
       A2a: 'blocked',
       A2: 'working',
@@ -338,7 +370,7 @@ describe('trees', () => {
       children: (id) => (id === 'x' ? ['y'] : ['x']),
       sessions: () => [],
     }
-    expect(rollUpTaskWords('x', cyclic).get('x')).toBe('not-started')
+    expect(rollUpTaskStandings('x', cyclic).get('x')?.word).toBe('not-started')
   })
 
   it('counts leaves for the gauge, never phases or parents (D1)', () => {
@@ -354,10 +386,10 @@ describe('trees', () => {
   })
 
   it('tallies words; abandoned closes count as done (D6)', () => {
-    const words = rollUpTaskWords('mission', TREE)
-    const tally = tallyTaskWords(leafTasks('mission', TREE), (id) => words.get(id) as TaskWord)
+    const words = rollUpTaskStandings('mission', TREE)
+    const tally = tallyTaskWords(leafTasks('mission', TREE), (id) => countedWord(words.get(id)!))
     expect(tally).toMatchObject({ total: 4, done: 2, blocked: 1, 'needs-you': 1 })
-    const row = tallyTaskWords(counterChildren('A', TREE), (id) => words.get(id) as TaskWord)
+    const row = tallyTaskWords(counterChildren('A', TREE), (id) => countedWord(words.get(id)!))
     expect(`${row.done}/${row.total}`).toBe('2/3')
   })
 
@@ -387,7 +419,7 @@ describe('coordinated tasks (POD-2171)', () => {
 
   it('a delegate asks only when held at a prompt only a human can answer', () => {
     const asDelegate = (s: SessionWordFacts, pendingInteractions = 0) =>
-      seatWords(s, {}, false, pendingInteractions).delegate
+      seatStandings(s, {}, false, pendingInteractions).delegate.word
     expect(asDelegate(permission)).toBe('needs-you')
     expect(asDelegate(idleDone, 1)).toBe('needs-you')
     expect(asDelegate(errored)).toBe('error')
@@ -401,7 +433,7 @@ describe('coordinated tasks (POD-2171)', () => {
   // An epic run by `coord`; `reviewed` is a decision-free child whose agent
   // made an offer, `building` is a child whose delegate works.
   const tree = (
-    seats: Record<string, SeatWords[]>,
+    seats: Record<string, SeatStandings[]>,
     coordinated: (id: string) => boolean,
     extra: Record<string, TaskWordFacts & { children?: string[] }> = {},
   ): WordTree<string> => {
@@ -418,47 +450,51 @@ describe('coordinated tasks (POD-2171)', () => {
       coordinated,
     }
   }
-  const seats = (over: Partial<Record<string, SeatWords[]>> = {}): Record<string, SeatWords[]> =>
+  const seats = (
+    over: Partial<Record<string, SeatStandings[]>> = {},
+  ): Record<string, SeatStandings[]> =>
     ({
-      epic: [seatWords(idleDone, {}, true)],
-      reviewed: [seatWords(asking)],
-      building: [seatWords(working)],
+      epic: [seatStandings(idleDone, {}, true)],
+      reviewed: [seatStandings(asking)],
+      building: [seatStandings(working)],
       ...over,
-    }) as Record<string, SeatWords[]>
-  const epicWord = (t: WordTree<string>) => rollUpTaskWords('epic', t).get('epic')
+    }) as Record<string, SeatStandings[]>
+  const epicWord = (t: WordTree<string>) => rollUpTaskStandings('epic', t).get('epic')?.word
 
   it('reads Working while a delegate works and a child agent asks the coordinator', () => {
     const t = tree(seats(), (id) => id === 'epic')
     expect(epicWord(t)).toBe('working')
     // The child's own row still shows its own session's offer.
-    expect(rollUpTaskWords('epic', t).get('reviewed')).toBe('needs-you')
+    expect(rollUpTaskStandings('epic', t).get('reviewed')?.word).toBe('needs-you')
     // A plain question asks on no row, its own included.
-    const plain = tree(seats({ reviewed: [seatWords(question)] }), (id) => id === 'epic')
-    expect(rollUpTaskWords('epic', plain).get('reviewed')).toBe('idle')
+    const plain = tree(seats({ reviewed: [seatStandings(question)] }), (id) => id === 'epic')
+    expect(rollUpTaskStandings('epic', plain).get('reviewed')?.word).toBe('idle')
   })
 
   it('without a live coordinator the child offer rolls up as before', () => {
     expect(epicWord(tree(seats(), () => false))).toBe('needs-you')
-    expect(epicWord(tree(seats({ reviewed: [seatWords(question)] }), () => false))).toBe('working')
+    expect(epicWord(tree(seats({ reviewed: [seatStandings(question)] }), () => false))).toBe(
+      'working',
+    )
   })
 
   it('escalates a delegate error and a permission prompt from anywhere below', () => {
-    expect(epicWord(tree(seats({ building: [seatWords(errored)] }), (id) => id === 'epic'))).toBe(
-      'error',
-    )
     expect(
-      epicWord(tree(seats({ building: [seatWords(permission)] }), (id) => id === 'epic')),
+      epicWord(tree(seats({ building: [seatStandings(errored)] }), (id) => id === 'epic')),
+    ).toBe('error')
+    expect(
+      epicWord(tree(seats({ building: [seatStandings(permission)] }), (id) => id === 'epic')),
     ).toBe('needs-you')
   })
 
   it('asks for the coordinator itself, never for a delegate\u2019s question', () => {
     expect(
-      epicWord(tree(seats({ epic: [seatWords(offered, {}, true)] }), (id) => id === 'epic')),
+      epicWord(tree(seats({ epic: [seatStandings(offered, {}, true)] }), (id) => id === 'epic')),
     ).toBe('needs-you')
     expect(
       epicWord(
         tree(
-          seats({ epic: [seatWords(offered, {}, true), seatWords(asking)] }),
+          seats({ epic: [seatStandings(offered, {}, true), seatStandings(asking)] }),
           (id) => id === 'epic',
         ),
       ),
@@ -466,7 +502,7 @@ describe('coordinated tasks (POD-2171)', () => {
     expect(
       epicWord(
         tree(
-          seats({ epic: [seatWords(idleDone, {}, true), seatWords(asking)] }),
+          seats({ epic: [seatStandings(idleDone, {}, true), seatStandings(asking)] }),
           (id) => id === 'epic',
         ),
       ),
@@ -474,46 +510,46 @@ describe('coordinated tasks (POD-2171)', () => {
   })
 
   it('keeps a descendant\u2019s own requests on its own row', () => {
-    const quiet = seats({ building: [seatWords(idleDone)], reviewed: [] })
+    const quiet = seats({ building: [seatStandings(idleDone)], reviewed: [] })
     for (const building of [
       { type: 'task', stage: 'in_progress', needsHuman: true },
       { type: 'decision', stage: 'review' },
     ] as const) {
-      const words = rollUpTaskWords(
+      const words = rollUpTaskStandings(
         'epic',
         tree(quiet, (id) => id === 'epic', { building }),
       )
-      expect(words.get('building')).toBe('needs-you')
-      expect(words.get('epic')).toBe('idle')
+      expect(words.get('building')?.word).toBe('needs-you')
+      expect(words.get('epic')?.word).toBe('idle')
       expect(epicWord(tree(quiet, () => false, { building }))).toBe('needs-you')
     }
   })
 
   it('reads a delegate\u2019s work apart from its suppressed offer, and counts open interactions', () => {
     const offeredWorking = { ...working, offer: { message: 'Ready' } }
-    expect(seatWords(offeredWorking)).toEqual({
-      word: 'needs-you',
-      coordinator: 'needs-you',
-      delegate: 'working',
+    expect(seatStandings(offeredWorking)).toEqual({
+      own: fresh('needs-you'),
+      coordinator: fresh('needs-you'),
+      delegate: fresh('working'),
       lead: false,
     })
     // The role words count open interactions even where the plain word is not given them.
-    expect(seatWords(idleDone, {}, true, 1)).toMatchObject({
-      word: 'idle',
-      coordinator: 'needs-you',
+    expect(seatStandings(idleDone, {}, true, 1)).toMatchObject({
+      own: fresh('idle'),
+      coordinator: fresh('needs-you'),
     })
-    expect(seatWords(idleDone, { pendingInteractions: 1 }).delegate).toBe('needs-you')
-    const pending = seats({ building: [seatWords(idleDone, { pendingInteractions: 1 })] })
+    expect(seatStandings(idleDone, { pendingInteractions: 1 }).delegate.word).toBe('needs-you')
+    const pending = seats({ building: [seatStandings(idleDone, { pendingInteractions: 1 })] })
     expect(epicWord(tree(pending, (id) => id === 'epic'))).toBe('needs-you')
   })
 
   it('a nested coordinator asks on its own row and only escalates exceptions further up', () => {
     const nested = (sub: SessionWordFacts) =>
       tree(
-        seats({ building: [seatWords(sub, {}, true), seatWords(working)] }),
+        seats({ building: [seatStandings(sub, {}, true), seatStandings(working)] }),
         (id) => id === 'epic' || id === 'building',
       )
-    expect(rollUpTaskWords('epic', nested(offered)).get('building')).toBe('needs-you')
+    expect(rollUpTaskStandings('epic', nested(offered)).get('building')?.word).toBe('needs-you')
     expect(epicWord(nested(offered))).toBe('working')
     expect(epicWord(nested(permission))).toBe('needs-you')
   })
@@ -606,7 +642,7 @@ describe('the verdict is unambiguous (review round 3)', () => {
       const seat = coordinatedSeat(session as SeatSessionFacts, 'delegate')
       expect(seat).toMatchObject({ working: false, done: session === lost })
       expect(coordinatedWord(seat)).toBe('idle')
-      expect(seatWords(session as SessionWordFacts).delegate).toBe('idle')
+      expect(seatStandings(session as SessionWordFacts).delegate.word).toBe('idle')
     }
   })
   it('a seat that starts for a waiting message is working, never also done', () => {
@@ -621,8 +657,11 @@ describe('the verdict is unambiguous (review round 3)', () => {
   })
   it('role words translate the verdict with the session word\u2019s precedence', () => {
     const exited = { status: 'exited', stopReason: 'self', exitCode: 0 } as SessionWordFacts
-    expect(seatWords(exited, {}, false, 1)).toMatchObject({ word: 'done', delegate: 'needs-you' })
-    expect(seatWords(exited, { issueClosed: true }, false, 1).delegate).toBe('done')
+    expect(seatStandings(exited, {}, false, 1)).toMatchObject({
+      own: fresh('done'),
+      delegate: fresh('needs-you'),
+    })
+    expect(seatStandings(exited, { issueClosed: true }, false, 1).delegate.word).toBe('done')
   })
 })
 

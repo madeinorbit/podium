@@ -135,13 +135,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.concurrencyHistory = new AgentConcurrencyHistory({
     sessions: () => bag.sessions.values(),
     machineConnected: (machineId) => machines.linkedHere(machineId),
-    // POD-8049: one statement per sample, for the sessions it may count.
-    readActivityAt: async (sessionIds) =>
-      new Map(
-        [...(await deps.savedReadings.readSavedReadings('session.activity', sessionIds))].map(
-          ([id, reading]) => [id, reading.value.activityAt],
-        ),
-      ),
     events: store.events,
     bus: bag.bus,
     now: () => bag.now(),

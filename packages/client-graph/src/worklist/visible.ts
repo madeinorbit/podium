@@ -89,10 +89,10 @@ import { isExcluded, isFinished } from '../shared/predicates'
 
 import { matchesWhere, SIDEBAR_STAGES, type Where } from '@podium/model'
 import {
+  countsAsWorking,
   type SeatInteractions,
-  type SeatSessionFacts,
-  sessionErrorFact,
-  sessionWorkingFact,
+  type SeatSessionFacts, sessionDoing,
+  sessionErrorFact, sessionStanding, sessionTurnFinished,
 } from '@podium/model/browser'
 import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
 import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
@@ -165,9 +165,8 @@ export interface VisibleInputs {
   loadedIssue(id: string): Loaded<SliceIssue>
   /** A RESIDENT session row; `LOADING` while it is on its way. */
   loadedSession(id: string): Loaded<SliceSession>
-  /** Whether a session reads as reconnecting: its model's derived condition
-   *  (ADR 12 D1). Rows never carry it. Absent: not known, so not reconnecting. */
-  sessionReconnecting?(id: string): boolean
+  /** Only a positive machine reading can confirm work. */
+  sessionMachineOnline?(id:string):boolean|undefined
   /** Whether a session is writing to its terminal now: its model's live reading
    *  (POD-6764). Rows never carry it. Absent or unknown: not busy. */
   sessionBusy?(id: string): boolean
@@ -386,19 +385,12 @@ export interface Retention {
   readonly readMs: number | null
 }
 
-/** `idleVerdictFinishedTurn` (`model/src/predicates/idle-verdict.ts:37-55`). */
-function finishedTurn(kind: unknown): boolean {
-  return kind === 'done' || kind === 'open_todos'
-}
-
 export function retentionOf(session: SliceSession | undefined): Retention | null {
   if (session === undefined) return null
-  const state = session.agentState as
-    | (SliceSession['agentState'] & { idle?: { kind?: unknown } })
-    | undefined
-  const phase = state?.phase
-  const idleDone = phase === 'idle' && finishedTurn(state?.idle?.kind)
-  const finishedRaw = session.stoppedAt ?? (phase === 'ended' ? state?.since : undefined)
+  const state = session.agentState
+  const facts = session as SeatSessionFacts
+  const idleDone = sessionTurnFinished(facts)
+  const finishedRaw = session.stoppedAt ?? (sessionDoing(facts).doing === 'ended' ? state?.since : undefined)
   return {
     issueId: session.issueId,
     archived: session.archived === true,
@@ -487,29 +479,25 @@ export interface SessionVisibility {
 /**
  * THE ROW AS A ROLL-UP READS IT, WITH ITS ONE LIVE READING (POD-6764).
  *
- * `busy` left the synced record: it is a condition in the LiveStore, answered by
- * the session model. A roll-up reads rows, and the only thing it asks `busy` for
- * is a session with no agent phase to go by (a shell, or a harness that reports
- * none), so only such a running session is asked, and only then is its topic
- * held. The stored row is never written: a busy session is read through a
- * shallow copy that lives for this one computation.
+ * A resident row has neither the link nor the shell's live busy flag.
+ * Join them only for this read. No agent needs a per-session busy subscription.
  */
 export function withLiveBusy<T extends SliceSession>(
-  input: Pick<VisibleInputs, 'sessionBusy'>,
+  input: Pick<VisibleInputs, 'sessionBusy'|'sessionMachineOnline'>,
   id: string,
   row: T,
 ): T {
   if (row.status !== 'live' && row.status !== 'starting') return row
-  const phase = (row.agentState as { phase?: unknown } | null | undefined)?.phase
-  if (row.agentKind !== 'shell' && phase != null && phase !== 'unknown') return row
-  return input.sessionBusy?.(id) === true ? { ...row, busy: true } : row
+  const machineOnline=input.sessionMachineOnline?.(id)
+  const busy = row.agentKind === 'shell' && input.sessionBusy?.(id)
+  return machineOnline === undefined && !busy ? row : { ...row, machineOnline, ...(busy ? {busy:true} : {}) }
 }
 
 /** A seat's verdict from the resident row. */
 export function verdictPartOf(
   input: Pick<
     VisibleInputs,
-    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'
+    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionMachineOnline' | 'sessionBusy'
   >,
   id: string,
 ): Loaded<SeatVerdict> {
@@ -521,7 +509,6 @@ export function verdictPartOf(
     row,
     input.openInteractions?.(id),
     task === undefined || !isFinished(task),
-    input.sessionReconnecting?.(id) === true,
   )
 }
 
@@ -533,7 +520,7 @@ export function directSessionVisibility(
     | 'loadedSession'
     | 'openInteractions'
     | 'issueRow'
-    | 'sessionReconnecting'
+    | 'sessionMachineOnline'
     | 'sessionBusy'
   >,
   id: string,
@@ -614,11 +601,10 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
           if (session === LOADING) throw LOADING
           working ||= Boolean(
             session &&
-              !session.archived &&
-              sessionWorkingFact(
+              countsAsWorking(sessionStanding(
                 withLiveBusy(input, sessionId, session) as SeatSessionFacts,
-                input.sessionReconnecting?.(sessionId) === true,
-              ),
+                {issueClosed: isFinished(issue), pendingInteractions:input.openInteractions?.(sessionId)?.count}
+              )),
           )
         }
         return missionTaskBucket(

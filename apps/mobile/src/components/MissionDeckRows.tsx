@@ -2,12 +2,7 @@ import { here } from '@podium/client-graph/lookup'
 import { settled } from '@podium/client-graph/mission-view'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { issueStatusOf } from '@podium/model'
-import {
-  SESSION_WORD_LABEL,
-  type SessionWord,
-  TASK_WORD_LABEL,
-  type TaskWord,
-} from '@podium/model/browser'
+import type { SessionWord, TaskWord } from '@podium/model/browser'
 import { observer } from 'mobx-react-lite'
 import type { ReactNode } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
@@ -38,7 +33,8 @@ export const DeckPhaseHeading = observer(function DeckPhaseHeading({
     title: phase.row.title,
     open: phase.open,
     status: phase.row.status,
-    word: phase.word,
+    word: phase.standing.stale ? ('unknown' as const) : phase.word,
+    label: phase.row.state.label,
     complete: phase.workComplete,
   }))
   if (facts === LOADING) return <View style={styles.section} accessibilityLabel="Loading phase" />
@@ -50,7 +46,7 @@ export const DeckPhaseHeading = observer(function DeckPhaseHeading({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${title}, ${TASK_WORD_LABEL[facts.word]}, ${done} of ${total} done`}
+      accessibilityLabel={`${title}, ${facts.label}, ${done} of ${total} done`}
       accessibilityState={{ expanded: open }}
       aria-expanded={open}
       onPress={() => phase.deck.toggleFold(phase.id)}
@@ -88,7 +84,8 @@ export const DeckTaskRow = observer(function DeckTaskRow({
 }: DeckTaskRowProps) {
   // A cold row's facts are still loading: draw its place, not a throw.
   const facts = settled(() => ({
-    word: task.word,
+    word: task.standing.stale ? ('unknown' as const) : task.word,
+    staleLabel: task.standing.stale ? task.row.state.label : undefined,
     status: task.row.status,
     title: task.row.title,
     ref: task.row.displayRef,
@@ -109,7 +106,7 @@ export const DeckTaskRow = observer(function DeckTaskRow({
   }
   const { word, title, ref, foldable, open } = facts
   const blockers = word === 'blocked' ? settled(() => task.unmetBlockedByIds.length) : 0
-  const label = taskWordText(word, blockers === LOADING ? 0 : blockers)
+  const label = facts.staleLabel ?? taskWordText(word, blockers === LOADING ? 0 : blockers)
   return (
     <View collapsable={false} style={styles.line}>
       <View style={[styles.gutter, styles.taskGlyph, { marginLeft: Math.min(indent, 3) * INDENT }]}>
@@ -185,7 +182,7 @@ export const DeckAgentRow = observer(function DeckAgentRow({
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={`${name}, ${SESSION_WORD_LABEL[session.word]}${current ? ', open' : ''}`}
+      accessibilityLabel={`${name}, ${session.standingLabel}${current ? ', open' : ''}`}
       accessibilityState={{ selected: current }}
       aria-selected={current}
       pressRetentionOffset={12}
@@ -201,25 +198,27 @@ export const DeckAgentRow = observer(function DeckAgentRow({
           { marginLeft: GUTTER + space.md + Math.min(indent, 3) * INDENT },
         ]}
       >
-        <SessionGlyph word={session.word} />
+        <SessionGlyph word={session.standing.stale ? 'unknown' : session.word} />
       </View>
       <View style={styles.seatText}>
         <Text style={styles.agentName} numberOfLines={2}>
           {name}
         </Text>
         <WorkingWord
-          active={session.word === 'working'}
+          active={session.workingFact}
           seed={sessionId}
           style={styles.meta}
           numberOfLines={2}
           glint={
             <>
-              {SESSION_WORD_LABEL[session.word]}
+              {session.standingLabel}
               <Text style={{ color: color.clear }}>{model ? ` · ${model}` : ''}</Text>
             </>
           }
         >
-          <Text style={wordTone(session.word)}>{SESSION_WORD_LABEL[session.word]}</Text>
+          <Text style={wordTone(session.standing.stale ? 'unknown' : session.word)}>
+            {session.standingLabel}
+          </Text>
           {model ? ` · ${model}` : ''}
         </WorkingWord>
       </View>
@@ -240,7 +239,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
   const session = here(task.deck.screen.pool.model('session', sessionId))
   if (!session) return null
   const name = seatName(task, sessionId, session)
-  const word = SESSION_WORD_LABEL[session.word]
+  const word = session.standingLabel
   const model = sessionModelLabel(session)
   return (
     <Pressable
@@ -256,7 +255,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
       testID="deck-seat"
     >
       <View style={[styles.gutter, styles.seatGlyph]}>
-        <SessionGlyph word={session.word} />
+        <SessionGlyph word={session.standing.stale ? 'unknown' : session.word} />
       </View>
       <View style={[styles.seatBody, !first && styles.separated]}>
         <View style={styles.seatText}>
@@ -264,7 +263,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
             {name}
           </Text>
           <WorkingWord
-            active={session.word === 'working'}
+            active={session.workingFact}
             seed={sessionId}
             style={styles.meta}
             numberOfLines={2}
@@ -275,7 +274,7 @@ export const DeckSeatRow = observer(function DeckSeatRow({
               </>
             }
           >
-            <Text style={wordTone(session.word)}>{word}</Text>
+            <Text style={wordTone(session.standing.stale ? 'unknown' : session.word)}>{word}</Text>
             {model ? ` · ${model}` : ''}
           </WorkingWord>
         </View>

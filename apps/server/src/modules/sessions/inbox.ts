@@ -33,9 +33,9 @@ import {
   asAgentIdentityId,
   asMutationId,
   asUserId,
-  isAgentComputing,
   isNotInConversationCause,
   type NotInConversationCause,
+  sessionStanding,
 } from '@podium/model'
 import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
 import { asDelegationRef, type DelegationRef, MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
@@ -819,7 +819,7 @@ export class SessionInbox {
    */
   private abortKeyFor(session: Session): string | undefined {
     const abort = this.deps.harnessInterrupt(session.agentKind)
-    if (abort.quitsWhenIdle && !isAgentComputing(session)) return undefined
+    if (abort.quitsWhenIdle && sessionStanding(session).word !== 'working') return undefined
     return abort.bytes
   }
 

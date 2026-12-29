@@ -25,8 +25,8 @@ it.each([
   ],
   [
     'packages/client-graph/src/header-companion.ts',
-    'this.session.computingFresh',
-    'this.session.renamedComputingFresh',
+    'this.session.confirmedWorking',
+    'this.session.renamedConfirmedWorking',
   ],
   [
     'packages/client-graph/src/header-session.ts',

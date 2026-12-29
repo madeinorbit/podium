@@ -18,13 +18,19 @@
  */
 import {
   type AgentKind,
+  countsAsWorking,
   type IssueProjection,
-  idleVerdictFinishedTurn,
   machinePathBasename,
+  seatAttention,
+  seatErrorClass,
+  sessionTurnFinished,
+  standingMotion,
+  standingText,
+  standingTone,
 } from '@podium/model'
 import { isFinished } from '@podium/model/browser'
 import type { HarnessDescriptorWire } from '@podium/protocol'
-import { attentionGroup } from '../focus'
+import { type StandingSource, viewStanding } from '../focus'
 import type { SessionView } from '../session-values'
 import { errorPhrase } from './error-phrase'
 import { harnessDescriptorFor } from './harness-labels'
@@ -156,79 +162,27 @@ export interface AgentBadge {
   showContinue: boolean
 }
 
-/** Map harness-observed runtime state to the little badge on a session row.
- *  Null = nothing to show (uninstrumented agent kinds stay clean). */
+const badgeTones = {
+  working: 'working',
+  attention: 'attention',
+  error: 'error',
+  ready: 'idle',
+  neutral: 'muted',
+} as const
+
+/** The badge and chat use their existing palette for the standing's dot tone. */
 export function agentBadge(
-  meta: Pick<SessionView, 'agentState' | 'offer' | 'concertmasterAskedAt'>,
+  meta: StandingSource & Pick<SessionView, 'agentState' | 'offer' | 'concertmasterAskedAt'>,
   issue?: Pick<IssueProjection, 'stage' | 'closedReason'>,
-  offer = meta.offer,
-): AgentBadge | null {
-  // An offer is an explicit pending decision even when the turn that produced
-  // it has already classified as idle/done. Keep every status surface (session
-  // dot, sidebar meta, chat activity) amber until that offer is cleared —
-  // except on a finished issue, where the close retired the decision (POD-290).
-  const issueFinished = issue !== undefined && isFinished(issue)
-  if (offer && !issueFinished) {
-    return { label: 'waiting on decision', tone: 'attention', showContinue: false }
-  }
-  // A Concertmaster's open ask (POD-7536): its person is needed, whatever the
-  // agent does meanwhile. Not retired by a finished issue: the ask is open
-  // until its person or its agent settles it.
-  if (meta.concertmasterAskedAt) {
-    return { label: 'needs you', tone: 'attention', showContinue: false }
-  }
-  const s = meta.agentState
-  if (!s) return null
-  if (s.phase === 'unknown') {
-    return s.observationGap
-      ? { label: 'state unavailable', tone: 'muted', showContinue: false }
-      : null
-  }
-  switch (s.phase) {
-    case 'working':
-      return { label: 'working', tone: 'working', showContinue: false }
-    case 'compacting':
-      return { label: 'compacting', tone: 'working', showContinue: false }
-    case 'idle': {
-      switch (s.idle?.kind) {
-        case 'question':
-          return { label: 'needs answer', tone: 'attention', showContinue: false }
-        case 'approval':
-          return { label: 'plan ready', tone: 'attention', showContinue: false }
-        // Quiet but visible, like 'interrupted' below: the turn ended, the list
-        // did not. With a fleet running that is ordinary, so it names itself on
-        // the row and stops there — no amber, no sound, no needs-you (POD-415).
-        case 'open_todos':
-          return { label: 'todos open', tone: 'idle', showContinue: false }
-        case 'interrupted':
-          return { label: 'interrupted', tone: 'idle', showContinue: false }
-        default:
-          return { label: 'idle', tone: 'idle', showContinue: false }
-      }
-    }
-    case 'needs_user':
-      return {
-        label: s.need?.kind === 'question' ? 'needs answer' : 'needs permission',
-        tone: 'attention',
-        showContinue: false,
-      }
-    case 'errored':
-      return {
-        // The WORDS, not the class token (POD-1601). This badge used to print
-        // `error: max_output_tokens` — a log line wearing a row's clothes, in
-        // the one place the operator reads fastest. Same table the task-level
-        // rollups use, so a row and the task above it never disagree.
-        //
-        // The provider's bounded detail rides along when it has one (POD-2604),
-        // so the badge still says WHICH failure and not only its category.
-        label: s.error?.detail
-          ? `${errorPhrase(s.error.class, 'lower')}: ${s.error.detail}`
-          : errorPhrase(s.error?.class, 'lower'),
-        tone: 'error',
-        showContinue: s.error?.retryable ?? false,
-      }
-    case 'ended':
-      return { label: 'ended', tone: 'muted', showContinue: false }
+): AgentBadge {
+  const standing = viewStanding(meta, issue !== undefined && isFinished(issue))
+  const error = standing.word === 'error' ? meta.agentState?.error : undefined
+  return {
+    label: standing.stale
+      ? (meta.standingLabel ?? standingText(standing, meta.machineLastSeenAt))
+      : standingText(standing),
+    tone: badgeTones[standingTone(standing)],
+    showContinue: error?.retryable === true,
   }
 }
 
@@ -305,8 +259,7 @@ export function phoneSessionWaking(
 ): boolean {
   if (!meta) return false
   if (wakeRequestedAt === null) return false
-  if (meta.agentState?.phase === 'errored' && meta.agentState.error?.retryable === false)
-    return false
+  if (meta.agentState?.error?.retryable === false) return false
   const queued = (meta.queuedMessageCount ?? 0) > 0
   if (meta.status === 'hibernated') return queued || justSent
   if (meta.status === 'exited') {
@@ -321,121 +274,38 @@ export function phoneSessionWaking(
   return false
 }
 
-/**
- * The activity row shown pinned to the bottom of the chat view, or null for
- * nothing. Reuses `agentBadge` for instrumented agents; falls back to the PTY
- * `busy` signal for uninstrumented kinds; and shows an optimistic, still
- * "Sending" state immediately after a submit (`justSent`) before the first
- * `working` event lands.
- *
- * A parked process (hibernated/exited) cannot be working, however fresh the
- * preserved `working` phase — the header already says so, and the activity row
- * must not contradict it. Last-state *attention* labels are kept: a parked
- * "needs answer" is still true and worth surfacing.
- *
- * WAKING WINS OVER EVERY PRESERVED LABEL (POD-762). Once a message is waiting on
- * a parked agent, the one thing the operator needs to know is that it is coming
- * up and their text goes in when it does. A stale "needs answer" from before the
- * hibernate is true but it is not the answer to the question they just asked by
- * pressing Enter, and it reads as "nothing happened".
- *
- * AND SO DOES SENDING (POD-1595). The same reasoning was applied to exactly one
- * branch and then not to the rest. `justSent` used to be the LAST test in this
- * function, under every verdict `agentBadge` produces — so a send into a session
- * carrying an offer, a question, a plan, an error or an open todo list showed
- * the operator, underneath the prompt they had just pressed Enter on, the state
- * of the turn BEFORE it. "Waiting on your decision" is not a description of a
- * message in flight, and it did not budge until the daemon's first observation
- * of the new turn arrived, which for a prompt carrying large attachments is ten
- * or fifteen seconds later. The feed read as though nothing had happened.
- *
- * Every one of those verdicts is a statement about the PREVIOUS turn, and
- * pressing Enter is what answers them — so the send now outranks them all. What
- * still outranks the send is anything describing work happening NOW: a `working`
- * badge, and the PTY's own `busy` for uninstrumented kinds. Both are live
- * observations rather than a turn's parting verdict, so neither can be the stale
- * claim this is about. Freshness is the caller's job: `justSent` stays true only
- * while the daemon has said nothing about the new turn (see `useChatSend`), so
- * an ask raised three seconds into the turn still reaches the tail at once.
- *
- * NOTE THE SHAPE OF THE PTY BRANCH. It is asked TWICE rather than hoisted, and
- * that is deliberate: `busy` outranks the optimistic send, but it does NOT
- * outrank an attention badge, and it never did. Hoisting it to the top of the
- * list to get the first of those would have bought the second by accident — an
- * uninstrumented session with an offer and a live PTY would have read "Working…"
- * and dropped the offer line entirely, with no send anywhere in sight.
- */
-export function chatActivity(
-  meta: (SessionWakeFields & Pick<SessionView, 'agentState' | 'offer' | 'busy'>) | undefined,
-  justSent: boolean,
-  offer = meta?.offer,
-): ChatActivity | null {
-  if (!meta) return null
-  if (sessionWaking(meta, justSent)) return wakingActivity
-  const parked = meta.status === 'hibernated' || meta.status === 'exited'
-  const badge = agentBadge(meta, undefined, offer)
-  if (badge?.tone === 'working' && !parked) {
-    return { label: badge.label === 'compacting' ? 'Compacting…' : 'Working…', tone: 'working' }
-  }
-  const ptyWorking = !meta.agentState && meta.busy && !parked
-  // A live PTY beats the optimistic row — it is an observation of now — but the
-  // send still beats everything the last turn left behind.
-  if (justSent) {
-    return ptyWorking
-      ? { label: 'Working…', tone: 'working' }
-      : { label: 'Sending', tone: 'idle', transient: 'just-sent' }
-  }
-  if (badge?.tone === 'attention') return { label: badge.label, tone: 'attention' }
-  // Errors and meaningful passive stops belong at the end of the transcript,
-  // too. They used to disappear here even though `agentBadge` had already
-  // classified them, leaving the feed to fall back to a generic idle clock.
-  // Keep ordinary idle silent; only a stop that explains the turn survives.
-  if (badge?.tone === 'error') return { label: badge.label, tone: 'error' }
-  if (badge?.tone === 'idle' && (badge.label === 'interrupted' || badge.label === 'todos open')) {
-    return { label: badge.label, tone: 'idle' }
-  }
-  if (ptyWorking) return { label: 'Working…', tone: 'working' }
-  return null
+type ChatSession = StandingSource & Pick<SessionView, 'agentState' | 'offer' | 'busy'>
+
+/** The two temporary hand-offs take precedence until a live turn answers.
+ * Idle and Done leave the transcript at its last message as before. */
+function activityLine(meta: ChatSession, justSent: boolean): ChatActivity | null {
+  const { label, tone } = agentBadge(meta)
+  if (justSent && tone !== 'working')
+    return { label: 'Sending', tone: 'idle', transient: 'just-sent' }
+  const { word } = viewStanding(meta)
+  if (word === 'idle' || word === 'done') return null
+  return { label, tone }
 }
 
-/** PHONE ONLY (POD-2471): {@link chatActivity} under {@link phoneSessionWaking}. */
+export function chatActivity(
+  meta: (SessionWakeFields & ChatSession) | undefined,
+  justSent: boolean,
+): ChatActivity | null {
+  if (!meta) return null
+  return sessionWaking(meta, justSent) ? wakingActivity : activityLine(meta, justSent)
+}
+
+/** The phone has its own wake token. The standing and optimistic send are shared. */
 export function phoneChatActivity(
   meta:
-    | Pick<
-        SessionView,
-        'status' | 'queuedMessageCount' | 'stoppedAt' | 'agentState' | 'offer' | 'busy'
-      >
+    | (Pick<SessionView, 'status' | 'queuedMessageCount' | 'stoppedAt'> & ChatSession)
     | undefined,
   justSent: boolean,
-  offer = meta?.offer,
   wakeRequestedAt?: number | null,
 ): ChatActivity | null {
   if (!meta) return null
   if (phoneSessionWaking(meta, justSent, wakeRequestedAt)) return wakingActivity
-  const parked = meta.status === 'hibernated' || meta.status === 'exited'
-  const badge = agentBadge(meta, undefined, offer)
-  if (badge?.tone === 'working' && !parked) {
-    return { label: badge.label === 'compacting' ? 'Compacting…' : 'Working…', tone: 'working' }
-  }
-  const ptyWorking = !meta.agentState && meta.busy && !parked
-  // A live PTY beats the optimistic row — it is an observation of now — but the
-  // send still beats everything the last turn left behind.
-  if (justSent && !parked) {
-    return ptyWorking
-      ? { label: 'Working…', tone: 'working' }
-      : { label: 'Sending', tone: 'idle', transient: 'just-sent' }
-  }
-  if (badge?.tone === 'attention') return { label: badge.label, tone: 'attention' }
-  // Errors and meaningful passive stops belong at the end of the transcript,
-  // too. They used to disappear here even though `agentBadge` had already
-  // classified them, leaving the feed to fall back to a generic idle clock.
-  // Keep ordinary idle silent; only a stop that explains the turn survives.
-  if (badge?.tone === 'error') return { label: badge.label, tone: 'error' }
-  if (badge?.tone === 'idle' && (badge.label === 'interrupted' || badge.label === 'todos open')) {
-    return { label: badge.label, tone: 'idle' }
-  }
-  if (ptyWorking) return { label: 'Working…', tone: 'working' }
-  return null
+  return activityLine(meta, justSent && meta.status !== 'hibernated' && meta.status !== 'exited')
 }
 
 // Four semantic status colours, identical across every surface (sidebar, tabs,
@@ -447,88 +317,24 @@ export function phoneChatActivity(
 //   neutral   → grey    (exited carries no live colour)
 export type DotTone = 'working' | 'attention' | 'error' | 'ready' | 'neutral'
 
-/**
- * The status-dot tone for a session row/tab/card — the single source of truth
- * for agent colour, shared by every mode so the semantics never drift.
- *
- * Hibernated sessions KEEP their last *attention-worthy* status colour: the
- * server preserves `agentState` across a hibernate (the kill is the expected
- * result, so `onExit` leaves the phase intact), so a hibernated agent that
- * "needs input" still reads yellow. Hibernation is conveyed only by the
- * grayed/italic `.dot.parked` row, not by draining the dot to grey. The one
- * exception is `working`: a parked process cannot be working, however fresh
- * its preserved phase, so a hibernated "working" session reads ready (blue)
- * — matching `attentionGroup`, which already treats it as idle.
- */
-export function sessionDotTone(s: SessionView): DotTone {
-  // Exited (process gone, phase cleared server-side): no live status colour.
-  if (s.status === 'exited') return 'neutral'
-  // Booting: not working yet → blue.
-  if (s.status === 'starting') return 'ready'
-  const badge = agentBadge(s)
-  if (badge) {
-    switch (badge.tone) {
-      case 'working':
-        return s.status === 'hibernated' ? 'ready' : 'working'
-      case 'attention':
-        return 'attention'
-      case 'error':
-        return 'error'
-      case 'idle': // finished a turn, nothing pending → ready for your next message
-        return 'ready'
-      case 'muted': // ended
-        return 'neutral'
-    }
-  }
-  // Uninstrumented live session: a shell is "working" (green) only while a command
-  // runs; otherwise it — and a fresh agent that hasn't started a turn — is blue.
-  if (s.agentKind === 'shell') return s.busy ? 'working' : 'ready'
-  return 'ready'
+export function sessionDotTone(s: StandingSource): DotTone {
+  return standingTone(viewStanding(s))
 }
 
-/**
- * THE SESSION STOPPED ON AN ERROR — the one fact every issue-level rollup used
- * to lose (POD-1601).
- *
- * The harness already publishes it: `agentBadge` names the failure, the
- * session dot goes red, `attentionGroup` calls it `needsYou`. But nothing that
- * summarises a TASK asked the question, so an issue whose only agent had died
- * kept wearing the word its stage implied — `In review`, `Standing by` — and the
- * one surface that could have said otherwise was the session row the operator
- * had to unfold to reach.
- *
- * Deliberately NOT gated on `error.retryable`. Retryability answers "will
- * Continue help", which is a question about the CONTROL to offer; whether the
- * run stopped is a question about the STATE, and a fatal error is the one that
- * least deserves to be silent.
- */
-export function sessionErrored(s: SessionView): boolean {
-  return s.agentState?.phase === 'errored'
+export function sessionErrored(s: StandingSource): boolean {
+  return viewStanding(s).word === 'error'
 }
 
-/** Sentence case, or null when this session did not stop on an error. */
 export function sessionErrorLabel(s: SessionView): string | null {
-  const state = s.agentState
-  if (state?.phase !== 'errored') return null
-  return errorPhrase(state.error?.class, 'sentence')
+  return sessionErrored(s) ? errorPhrase(seatErrorClass(s) ?? undefined, 'sentence') : null
 }
 
-/** The same phrase in the worklist row's lower-case grammar. */
 export function sessionErrorLine(s: SessionView): string | null {
-  const state = s.agentState
-  if (state?.phase !== 'errored') return null
-  return errorPhrase(state.error?.class, 'lower')
+  return sessionErrored(s) ? errorPhrase(seatErrorClass(s) ?? undefined, 'lower') : null
 }
 
-/**
- * Is the session actively doing work right now? The single predicate behind the
- * close/archive guard (#115) — kept in lock-step with the green status dot
- * (`sessionDotTone === 'working'`), so "still working" in a confirm prompt means
- * exactly what the green dot does: an instrumented agent in its `working` /
- * `compacting` phase, or an uninstrumented shell with a command running (`busy`).
- */
-export function isSessionWorking(s: SessionView): boolean {
-  return sessionDotTone(s) === 'working'
+export function isSessionWorking(s: StandingSource): boolean {
+  return countsAsWorking(viewStanding(s))
 }
 
 // ---------------------------------------------------------------------------
@@ -543,60 +349,25 @@ export function isSessionWorking(s: SessionView): boolean {
  */
 export type MotionPhase = 'queued' | 'working' | 'waiting' | 'done'
 
-/**
- * Collapse harness phase + shell busyness + liveness into the motion phase.
- * Kept in lock-step with the existing grammar: `waiting` is exactly
- * `attentionGroup === 'needsYou'` (offer/question/permission/error — hibernated
- * sessions keep their last phase, so a parked "needs input" still reads amber),
- * and `working` is exactly `isSessionWorking` (the green-dot predicate). A
- * finished run (`idleVerdictFinishedTurn` or `ended`) is `done` — including a
- * turn that ended with open todos, which finished and merely says so on the row
- * (POD-415); starting/exited/uninstrumented-quiet sessions fall through to
- * `queued`.
- */
 export function motionPhase(
-  s: SessionView,
-  issue?: Pick<IssueProjection, 'stage' | 'closedReason'>,
+  s: StandingSource,
+  issue?: boolean | Pick<IssueProjection, 'stage' | 'closedReason'>,
 ): MotionPhase {
-  const state = s.agentState
-  // Offers outlive the turn that created them, so attention must win over the
-  // transcript's terminal idle/done verdict — unless the owning issue is already
-  // finished. Closing retires offers server-side (POD-290); this guard also
-  // drops historical stale offers so a closed row cannot keep demanding a
-  // decision. Open review work still counts.
-  if (attentionGroup(s) === 'needsYou') {
-    const finished = issue !== undefined && isFinished(issue)
-    if (!(finished && s.offer && !hasNonOfferNeedsYou(s))) return 'waiting'
-  }
-  if (
-    state?.phase === 'ended' ||
-    (state?.phase === 'idle' && idleVerdictFinishedTurn(state.idle?.kind))
-  ) {
-    return 'done'
-  }
-  if (isSessionWorking(s)) return 'working'
-  return 'queued'
+  return standingMotion(
+    viewStanding(s, typeof issue === 'boolean' ? issue : issue !== undefined && isFinished(issue)),
+    sessionTurnFinished(s),
+  )
 }
 
-/**
- * Is this session's needs-you nothing but its standing offer?
- *
- * The offer IS the ask, so whoever else is already counting that same ask can
- * use this to avoid counting it twice — see `rowWaitingCount`, where an agent
- * that moved its issue to `review` AND posted an offer (which the agent prime
- * instructs it to do) otherwise reads as two things needing you.
- */
-export function isOfferOnlyAttention(s: SessionView): boolean {
-  return Boolean(s.offer) && !hasNonOfferNeedsYou(s)
-}
-
-/** True when attention would still be needsYou even without a standing offer —
- *  questions, permissions, errors, open todos. Used so a finished issue only
- *  ignores offer-driven attention, not a real live need. */
-function hasNonOfferNeedsYou(s: SessionView): boolean {
-  if (!s.offer) return attentionGroup(s) === 'needsYou'
-  const withoutOffer = { ...s, offer: undefined }
-  return attentionGroup(withoutOffer) === 'needsYou'
+/** Suppress a second count of an offer when the row already counts the same decision. */
+export function isOfferOnlyAttention(
+  s: StandingSource & { readonly openInteractions?: { count: number } },
+): boolean {
+  return (
+    Boolean(s.offer) &&
+    viewStanding(s).word === 'needs-you' &&
+    !seatAttention(s, s.openInteractions?.count).humanOnly
+  )
 }
 
 /** Canonical timer inputs derived from one session's persisted runtime state.

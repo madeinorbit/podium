@@ -98,6 +98,7 @@ function sess(id: string, over: Partial<SessionViewInput> = {}): SessionView {
     cwd: '/r/acme',
     agentKind: 'claude-code',
     status: 'live',
+    machineOnline: true,
     busy: false,
     archived: false,
     createdAt: '2026-07-01T00:00:00.000Z',
@@ -1248,12 +1249,7 @@ describe('buildFlightDeckRows', () => {
 
     it.each([
       ['mid-turn', { agentState: workingState }],
-      ['still starting up', { status: 'starting' as const }],
-      // A live session whose model answers reconnecting (ADR 12 D1); rows never carry it.
-      [
-        'reconnecting',
-        { status: 'live' as const, reconnecting: true } as Partial<SessionViewInput>,
-      ],
+      ['starting with queued work', { status: 'starting' as const, queuedMessageCount: 1 }],
     ])('in Working keeps an open task whose agent is %s', (_label, over) => {
       const idle = [issue('root'), issue('c', { parentId: 'root', seq: 1, stage: 'planning' })]
       const staffed = [sess('s-c', { issueId: 'c', ...over })]
@@ -1261,6 +1257,15 @@ describe('buildFlightDeckRows', () => {
         'root@0',
         'c@1',
       ])
+    })
+
+    it.each([
+      ['starting without a message', { status: 'starting' as const }],
+      ['reconnecting', { machineOnline: false, agentState: workingState }],
+    ])('in Working hides the child that is %s', (_label, over) => {
+      const idle = [issue('root'), issue('c', { parentId: 'root', seq: 1, stage: 'planning' })]
+      const staffed = [sess('s-c', { issueId: 'c', ...over })]
+      expect(shape(buildFlightDeckRows(idle, staffed, 'root', 'working'))).toEqual(['root@0'])
     })
 
     /**
@@ -2184,7 +2189,7 @@ describe('deckSessions', () => {
 
   it('narrows an open task to the agents actually at work', () => {
     const busy = sess('busy', { agentState: workingState })
-    const spawning = sess('spawning', { status: 'starting' })
+    const spawning = sess('spawning', { status: 'starting', queuedMessageCount: 1 })
     const asking = sess('asking', { offer })
     const finished = sess('finished', { agentState: finishedState })
     const parked = sess('parked', { status: 'hibernated' })
@@ -3089,12 +3094,17 @@ describe('deckIssueState', () => {
   it('rolls a sub-issue up: a parent shows its most urgent descendant (D6)', () => {
     const live = sess('s', { issueId: 'a', agentState: workingState })
     expect(
-      deckIssueState(issue('a'), [live], { children: [{ word: 'error', delegated: 'error' }] })
-        .state,
+      deckIssueState(issue('a'), [live], {
+        children: [
+          { own: { word: 'error', stale: false }, delegated: { word: 'error', stale: false } },
+        ],
+      }).state,
     ).toBe('error')
     expect(
       deckIssueState(issue('a', { stage: 'backlog' }), [], {
-        children: [{ word: 'blocked', delegated: 'blocked' }],
+        children: [
+          { own: { word: 'blocked', stale: false }, delegated: { word: 'blocked', stale: false } },
+        ],
       }).state,
     ).toBe('blocked')
   })
@@ -3111,15 +3121,24 @@ describe('deckIssueState', () => {
       offer,
     })
     const lead = sess('lead', { issueId: 'a', agentState: workingState })
-    const child = { word: 'needs-you', delegated: 'working' } as const
+    const child = {
+      own: { word: 'needs-you', stale: false },
+      delegated: { word: 'working', stale: false },
+    } as const
     const parent = issue('a', { coordinatorSessionId: 'lead' } as never)
     const coordinated = deckIssueState(parent, [lead, asking], {
       children: [child],
       coordinated: true,
     })
-    expect(coordinated).toMatchObject({ state: 'working', delegated: 'working' })
+    expect(coordinated).toMatchObject({
+      state: 'working',
+      standings: { delegated: { word: 'working', stale: false } },
+    })
     expect(deckIssueState(parent, [lead, asking], { children: [child] }).state).toBe('needs-you')
-    const escalated = { word: 'needs-you', delegated: 'needs-you' } as const
+    const escalated = {
+      own: { word: 'needs-you', stale: false },
+      delegated: { word: 'needs-you', stale: false },
+    } as const
     expect(deckIssueState(parent, [lead], { children: [escalated], coordinated: true }).state).toBe(
       'needs-you',
     )
@@ -3137,7 +3156,15 @@ describe('deckIssueState', () => {
 
     it('says Error instead of the stage word, with the attention dot', () => {
       const state = deckIssueState(issue('a', { stage: 'review' }), [dead()])
-      expect(state).toEqual({ state: 'error', delegated: 'error', label: 'Error', attention: true })
+      expect(state).toEqual({
+        state: 'error',
+        standings: {
+          own: { word: 'error', stale: false },
+          delegated: { word: 'error', stale: false },
+        },
+        label: 'Error',
+        attention: true,
+      })
     })
 
     // D6 overturns POD-1601: Error ranks above a second agent still running,

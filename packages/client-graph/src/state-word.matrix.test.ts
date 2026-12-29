@@ -1,3 +1,15 @@
+import { attentionGroup } from '@podium/client-core/focus'
+import type { SessionView } from '@podium/client-core/session-values'
+import {
+  agentBadge,
+  chatActivity,
+  confirmedWorkingAgentCount,
+  isSessionWorking,
+  motionPhase,
+  phoneChatActivity,
+  sessionCardModel,
+  sessionDotTone,
+} from '@podium/client-core/values'
 import {
   countsAsWorking,
   type MachineOnline,
@@ -9,6 +21,7 @@ import {
   sessionWord,
   standingGroup,
   standingMotion,
+  standingText,
   standingTone,
 } from '@podium/model/browser'
 import { describe, expect, it } from 'vitest'
@@ -101,6 +114,31 @@ const rows = (['live', 'hibernated', 'exited', 'starting'] as const).flatMap((st
   ),
 )
 
+function expectScreens(facts: SessionWordFacts, standing: SessionStanding, finished: boolean) {
+  const session = {
+    ...facts,
+    agentKind: 'codex',
+    sessionId: 'one',
+    title: 'Review',
+  } as unknown as SessionView
+  const { word, stale } = standing
+  const [group, dotTone, motion] = LOOK[lookKey(word, stale, finished)]!
+  const label = standingText(standing)
+  const tone = dotTone === 'ready' ? 'idle' : dotTone === 'neutral' ? 'muted' : dotTone
+  expect([attentionGroup(session), sessionDotTone(session), motionPhase(session)]).toEqual([
+    group,
+    dotTone,
+    motion,
+  ])
+  expect(isSessionWorking(session)).toBe(group === 'working')
+  expect(confirmedWorkingAgentCount([session])).toBe(Number(group === 'working'))
+  expect(agentBadge(session)).toMatchObject({ label, tone })
+  const line = word === 'idle' || word === 'done' ? null : { label, tone }
+  expect(chatActivity(session, false)).toEqual(line)
+  expect(phoneChatActivity(session, false)).toEqual(line)
+  expect(sessionCardModel(session, undefined)).toMatchObject({ stateLabel: label, group, dotTone })
+}
+
 describe('the state word, every input', () => {
   it('covers 4 statuses, 3 links, 13 agent states and 2 message states', () => {
     expect(rows).toHaveLength(4 * 3 * 13 * 2)
@@ -109,9 +147,12 @@ describe('the state word, every input', () => {
   it.each(rows)('$name reads $word (stale: $stale)', ({ facts, word, stale, finished }) => {
     const standing = sessionStanding(facts)
     expect(standing).toEqual({ word, stale })
+    expectScreens(facts, standing, finished)
     expect(sessionWord(facts)).toBe(word)
     expect(countsAsWorking(standing)).toBe(word === 'working' && !stale)
-    expect(looks(standing, sessionTurnFinished(facts))).toEqual(LOOK[lookKey(word, stale, finished)])
+    expect(looks(standing, sessionTurnFinished(facts))).toEqual(
+      LOOK[lookKey(word, stale, finished)],
+    )
   })
 
   it('gives Waiting its look, which no agent state of today can say', () => {
@@ -123,9 +164,19 @@ describe('the state word, every input', () => {
     for (const online of [true, false]) {
       const standing = sessionStanding(facts(online))
       expect(standing).toEqual({ word: 'waiting', stale: !online })
+      expectScreens(facts(online), standing, false)
       expect(looks(standing, sessionTurnFinished(facts(online)))).toEqual(
         LOOK[lookKey('waiting', !online, false)],
       )
+    }
+  })
+
+  it('keeps Sending and Waking until the run starts', () => {
+    for (const activity of [chatActivity, phoneChatActivity]) {
+      expect(activity({ status: 'live' } as SessionView, true)?.label).toBe('Sending')
+      expect(
+        activity({ status: 'hibernated', queuedMessageCount: 1 } as SessionView, false)?.label,
+      ).toBe('Waking the agent…')
     }
   })
 

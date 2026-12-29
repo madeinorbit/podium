@@ -31,7 +31,6 @@ import {
   coordinatedSeat,
   coordinatorLive,
   leafTasks,
-  sessionWorkingFact,
 } from '@podium/model/browser'
 import { expect } from 'vitest'
 import type { MobileScreenInput } from './mobile-screens-snapshot'
@@ -154,7 +153,7 @@ function referenceProgress(source: ReferenceState, rootId?: string) {
       own.length > 0 ||
         Boolean(issue.memberSessionIds?.length) ||
         sessions.some((session) => session.refIssueId === id),
-      [...own, ...members].some((session) => !session.archived && sessionWorkingFact(session)),
+      [...own, ...members].some((session) => isSessionWorking(session)),
     )
   })
   facts.progress.set(rootId ?? '', progress)

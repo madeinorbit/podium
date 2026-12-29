@@ -32,6 +32,7 @@ const session = (over: Partial<SessionView> = {}): SessionView =>
     sessionId: asSessionId('s1'),
     cwd: '/repo',
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-01-01T00:00:00.000Z',
     lastActiveAt: '2026-01-01T00:00:00.000Z',
     origin: 'operator',
@@ -540,7 +541,7 @@ describe('composer, queue, offer and activity', () => {
         } as Partial<SessionView>),
         justSent: false,
       }),
-    ).toEqual({ label: 'interrupted', tone: 'idle' })
+    ).toBeNull()
     expect(
       chatActivityState({
         session: session({
@@ -548,6 +549,6 @@ describe('composer, queue, offer and activity', () => {
         } as Partial<SessionView>),
         justSent: false,
       }),
-    ).toEqual({ label: 'rate limited', tone: 'error' })
+    ).toEqual({ label: 'Error', tone: 'error' })
   })
 })
