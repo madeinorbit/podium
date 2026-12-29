@@ -10,7 +10,7 @@
  * - THE SANDBOX IS NOT CONNECTED (it is being made, or it sleeps): the row parks. The connect
  *   brings it back (`sandboxConnected`); nothing here wakes a sandbox.
  * - NOBODY USES THE HARNESS THERE any more: the row parks, and the next start looks again.
- * - THE COPY FAILED: three attempts, then every waiting start fails with a sentence that names
+ * - THE COPY FAILED: three attempts (six for a sandbox that does not answer), then every waiting start fails with a sentence that names
  *   the harness, the machine and what to do. With no start waiting, a renewal tries again in five
  *   minutes: the person's machine may be back, or have renewed its token, by then.
  *
@@ -48,6 +48,8 @@ import './login-queries'
 const log = createLogger('server:machines')
 
 export const SANDBOX_LOGIN_ATTEMPTS = 3
+/** For a sandbox that does not answer: one that updates itself is away for up to a minute. */
+const AWAY_ATTEMPTS = 6
 /** The next copy is asked for this long before the token ends. */
 export const RENEW_BEFORE_MS = 30 * 60_000
 /** How soon a renewal that brought nothing newer is tried again. */
@@ -60,6 +62,8 @@ type Queries = NonNullable<JobRunContext<SandboxLoginPayload>['machineQueries']>
 
 /** Why the copy did not come, as the end of "Couldn't start: …". */
 class CopyFailed extends Error {}
+/** The sandbox was asked and did not answer. */
+class SandboxAway extends CopyFailed {}
 
 const ADVICE = (name: string) => `Sign in to ${name} in this sandbox, or choose another credential`
 
@@ -137,7 +141,10 @@ async function install(
     throw new CopyFailed(`the sandbox did not take your ${name} login. Try again`)
   } catch (error) {
     if (!(error instanceof MachineQueryRefused)) throw error
-    throw new CopyFailed(`the sandbox did not take your ${name} login (${error.reason}). Try again`)
+    const away = ['link-lost', 'timeout', 'machine-offline'].includes(error.reason)
+    throw new (away ? SandboxAway : CopyFailed)(
+      `the sandbox did not take your ${name} login (${error.reason}). Try again`,
+    )
   }
 }
 
@@ -151,7 +158,7 @@ export function defineSandboxLoginJob(
     maxItems: 1,
     holdMs: HOLD_MS,
     keepHoldAtStop: true,
-    retry: { limit: SANDBOX_LOGIN_ATTEMPTS, baseMs: 1_000 },
+    retry: { limit: AWAY_ATTEMPTS, baseMs: 1_000 },
     atLimit: 'park',
     run: async (ctx) => {
       const { payload, store } = ctx
@@ -240,7 +247,8 @@ export function defineSandboxLoginJob(
         if (rows.length === 0) {
           return { again: { delayMs: RENEW_RETRY_MS } } satisfies JobOutcome
         }
-        if (ctx.attempt < SANDBOX_LOGIN_ATTEMPTS) throw error
+        if (ctx.attempt < (error instanceof SandboxAway ? AWAY_ATTEMPTS : SANDBOX_LOGIN_ATTEMPTS))
+          throw error
         return await ctx.commit(
           async () => {
             if (harnessSandboxLogin(harness).runsWithoutLogin) await release()
