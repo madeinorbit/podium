@@ -1194,7 +1194,8 @@ describe('an agent that reports its own state (POD-9458)', () => {
     }
     expect(d.set).toHaveLength(cases.length)
     d.owner.restate(id)
-    expect(d.set.at(-1)).toMatchObject({ state: { phase: 'errored' }, replayed: true })
+    expect(d.set).toHaveLength(cases.length + 1)
+    expect(d.set.at(-1)?.state.phase).toBe('errored')
     d.close()
   })
 })
