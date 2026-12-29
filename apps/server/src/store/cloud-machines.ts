@@ -30,7 +30,7 @@ import type {
   UserId,
 } from '@podium/model'
 import { DEFAULT_CLOUD_SLEEP_AFTER_MINUTES } from '@podium/model'
-import { asc, eq, gt, isNull, ne, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, isNull, ne, notExists, or, sql } from 'drizzle-orm'
 import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import type { CloudMachineRow } from './cloud-machine-row'
@@ -43,6 +43,7 @@ import {
   param,
   prepared,
   preparedFamily,
+  sameWorkspace,
   WORKSPACE,
 } from './executor/sync-drizzle'
 
@@ -126,6 +127,38 @@ const byMachine = prepared((db, t) =>
     )
     .prepare(),
 )
+
+// A failed start rolls back the task's machine, but the sandbox it made may
+// still be there. An agent's separate checkout is never the task's sandbox.
+const previousStart = prepared((db, t) => {
+  const c = t.cloudMachines
+  const a = t.agentBranches
+  return db
+    .select({ machineId: c.machineId })
+    .from(c)
+    .where(
+      inWorkspace(
+        c,
+        eq(c.purpose, 'sandbox'),
+        eq(c.madeForIssueId, param(c.madeForIssueId, 'issueId')),
+        eq(c.createdByUserId, param(c.createdByUserId, 'owner')),
+        eq(c.size, param(c.size, 'size')),
+        sql`coalesce(${c.requestedProvider}, '') = ${sql.placeholder('provider')}`,
+        ne(c.powerDesired, 'deleted'),
+        ne(c.powerObserved, 'failed'),
+        ne(c.powerObserved, 'deleted'),
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(a)
+            .where(and(sameWorkspace(a, c), eq(a.machineId, c.machineId))),
+        ),
+      ),
+    )
+    .orderBy(desc(c.createdAt), asc(c.machineId))
+    .limit(1)
+    .prepare()
+})
 
 // The workspace writer assigns a total order even when starts share a clock tick.
 const lastStart = prepared((db, t) =>
@@ -427,6 +460,11 @@ export class CloudMachinesRepository {
 
   async places() {
     return await places(this.db).all()
+  }
+
+  async previousStart(issueId: IssueId, owner: UserId, size: CloudMachineSize, provider?: string) {
+    return (await previousStart(this.db).get({ issueId, owner, size, provider: provider ?? '' }))
+      ?.machineId
   }
 
   /** Under the workspace lock. A retry for capacity keeps its original place. */
