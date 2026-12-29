@@ -7,6 +7,7 @@
 import { TRPCError } from '@trpc/server'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { memberFacts } from '../../store/fixtures/test-support'
+import { bindAssistantAlertParts } from '../assistant-connections/notify-parts'
 import { disposeOracles } from '../sessions/oracle-support'
 import { DEFAULT_ASSISTANT_MCP_LIMITS } from './limits'
 import { assistantEndpointAddress, PROTECTED_RESOURCE_METADATA_PATH } from './resource'
@@ -127,6 +128,19 @@ describe('both protocol versions', () => {
     expect((await client.listTools()).tools.map((tool) => tool.name)).toEqual(['whoami'])
     const slug = TEST_WORKSPACE_PAGE.split('/w/')[1]
     expect(client.getInstructions()).toContain(`the Podium workspace "${slug}"`)
+    // It may promise an alert only once its person switched alerts on (POD-9406).
+    expect(client.getInstructions()).toContain('never promise an alert')
+    bindAssistantAlertParts(h.store.database, {
+      workspaceAppUrl: async () => TEST_WORKSPACE_PAGE,
+      ownHosts: [],
+    })
+    await h.services.assistantAlerts.change(h.member, h.connection.id, {
+      url: 'https://hooks.bot.example/1',
+      on: true,
+    })
+    const again = await h.client(era)
+    expect(again.getInstructions()).toContain('Podium calls your webhook')
+    await again.close()
     expect(JSON.parse(textOf(await client.callTool({ name: 'whoami', arguments: {} })))).toEqual({
       connection: h.connection.id,
       actsFor: h.member,

@@ -23,6 +23,7 @@ import {
   asSessionId,
   isIssueClosed,
   type SessionId,
+  sessionWord,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
@@ -31,16 +32,17 @@ import { spawnPromptMessageId } from '../../message-ids'
 import type { SessionStore } from '../../store'
 import type { SessionRow } from '../../store/types'
 import { assistantReads } from '../assistant-mcp/reads'
-import { shownText } from '../assistant-mcp/results'
 import { assistantRunReads } from '../assistant-mcp/run-control'
 import { asksOf, issueUrl, quoted, readTask, taskState } from '../assistant-mcp/task-tools'
 import type { AssistantToolContext } from '../assistant-mcp/tools'
+import { answerOf, shownText } from '../assistant-mcp/turns'
 import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
 import { type Alert, alertBody, alertEventId, alertOf, testBody } from './notify-event'
 import { type AssistantAlertParts, assistantAlertParts } from './notify-parts'
 import { ASSISTANT_ALERT, type AssistantAlertPayload, scheduleAlertRetry } from './notify-refs'
 import { type SendOutcome, sendAlert } from './notify-send'
 import type { ResolvedConnection } from './service'
+import { turnOf } from './turn'
 
 export const FAILURES_MAX = 5
 /** The waits before the tries after the first. */
@@ -124,13 +126,26 @@ async function bodyOf(
     state?.need?.interview?.questions[0]?.question ??
     state?.need?.summary ??
     state?.idle?.summary
-  // The answer is conversation: only for a connection that may read it (results.ts).
-  const answer = tool.principal.allTasks ? state?.idle?.summary : undefined
+  // The task is its own, so it may read what the agent said there (turn.ts).
+  const answer =
+    kind === 'finished'
+      ? await answerOf(
+          tool,
+          turnOf({
+            sessionId: row.id,
+            word: sessionWord(row),
+            status: row.status,
+            agentState: state,
+          }),
+          shown,
+          ANSWER_MAX,
+        )
+      : undefined
   const agentText =
     kind === 'needs-answer'
       ? { question: capped(question && shown(question), QUESTION_MAX) }
       : kind === 'finished'
-        ? { answer: capped(answer && shown(answer), ANSWER_MAX) }
+        ? { answer: answer?.agentText.text }
         : {}
   const task = report.displayRef
   return {

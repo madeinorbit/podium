@@ -82,7 +82,7 @@ const network = (addresses: readonly string[] = [PUBLIC]) => ({
   },
 })
 
-async function setup(options: { allTasks?: boolean } = {}) {
+async function setup() {
   const o = await makeOracle()
   const { store } = o
   const { services } = o.reg
@@ -91,7 +91,6 @@ async function setup(options: { allTasks?: boolean } = {}) {
   const outcome = await services.assistantConnections.connect(admin, {
     clientId: 'https://grok.example/client.json',
     clientName: 'Grok',
-    allTasks: options.allTasks ?? true,
   })
   if (!outcome.ok) throw new Error(outcome.reason)
   const { id } = outcome.connection
