@@ -393,7 +393,25 @@ async function writeEnd(
       payload: { code: -1, ...(row.spawnedBy ? { spawnedBy: row.spawnedBy } : {}) },
     })
   }
-  await acknowledge(store, scope, row, status, failure, body.wish.revision)
+  // A move launches without another lifecycle edit. Once its target actually
+  // starts, a settled failure to start on the old machine no longer applies.
+  const lifecycle = row.lifecycle
+  if (
+    adopted?.role === 'target' &&
+    command.state === 'succeeded' &&
+    lifecycle?.desired === 'running' &&
+    lifecycle.failure &&
+    lifecycle.observedRevision === lifecycle.revision
+  ) {
+    await store.sessions.updateColumns(
+      scope,
+      sessionId,
+      { lifecycleFailure: null },
+      { machineId: command.machineId, revision: lifecycle.revision },
+    )
+  } else {
+    await acknowledge(store, scope, row, status, failure, body.wish.revision)
+  }
   if (status !== 'starting' && status !== 'live') {
     // The run did not leave the session running: a closed issue's worktree it was asked for may
     // be unused again (POD-7674). Asked here, after the row is as the end leaves it.

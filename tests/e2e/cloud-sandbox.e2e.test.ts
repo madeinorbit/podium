@@ -35,9 +35,11 @@ import {
 import { afterAll, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { useOf as sandboxUse } from '../../apps/server/src/modules/cloud/end'
+import { commandEndedContext } from '../../apps/server/src/modules/machine-commands'
 import { heldLogin } from '../../apps/server/src/modules/machines/sandbox-login'
 import { loginWaitOf } from '../../apps/server/src/modules/machines/sandbox-login-refs'
 import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
+import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
 import { FAKE_CLAUDE_SOURCE, FAKE_TERMINAL_SOURCE } from './delivery/fake-claude'
@@ -995,6 +997,33 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       )
       await turn(home, 'laptop-marker')
       const nativeId = (await describeMove())?.resumeValue
+      // A refused start can still be displayed on the session's last running wish.
+      await asSystemWrite(async () =>
+        commandEndedContext(store)
+          .ledger.writes.system('sessions.lifecycle')
+          .commit({
+            write: async (scope) => {
+              const wish = await store.sessions.wish(scope, id, {
+                desired: 'running',
+                force: false,
+                byUser: null,
+                byAgent: null,
+              })
+              if (!wish) throw new Error('missing running wish')
+              const { revision } = wish
+              await store.sessions.updateColumns(
+                scope,
+                id,
+                {
+                  observedRevision: revision,
+                  lifecycleFailure: JSON.stringify({ revision, reason: 'earlier start failed' }),
+                },
+                { revision },
+              )
+            },
+          }),
+      )
+      expect((await store.sessions.getSession(id))?.lifecycle?.failure).toBeTruthy()
       const firstTip = changes(path, 'laptop-marker')
       const principal = userCommandPrincipal(store.workspaceId, admin, 'admin')
       let failure: unknown
@@ -1042,6 +1071,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       expect(git(away.cwd, 'config', 'remote.origin.partialclonefilter')).toBe('blob:none')
       expect(git(away.cwd, 'rev-list', '--objects', '--all', '--missing=print')).toMatch(/^\?/m)
       await turn(guest, 'sandbox-marker')
+      expect((await store.sessions.getSession(id))?.lifecycle?.failure).toBeNull()
       const nextTip = changes(away.cwd, 'sandbox-marker')
       await handoffThroughEffect(services, principal, { sessionId: id, machineId: laptop })
       const back = await landed(home, laptop, 2, nextTip, 'sandbox-marker')
