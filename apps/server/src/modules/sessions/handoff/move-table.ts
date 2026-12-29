@@ -241,6 +241,13 @@ export function decideEnd(move: MoveFacts, ended: LegEnd): MoveTransition {
         // A second process must not start while the first owner's end is unknown: no run.
         return end(move, 'failed', 'retirement-unconfirmed')
       }
+      if (
+        ended.state === 'failed' &&
+        ended.handedOver &&
+        (ended.reason === 'missing-transcript' || ended.reason === 'package-too-large')
+      ) {
+        return step(move, 'aborting', [ABORT_SOURCE], { reason: `export-${ended.reason}` })
+      }
       // A success reached its machine; any other end that did not was never stopped or claimed.
       if (ended.state !== 'succeeded' && !ended.handedOver) {
         return end(move, 'failed', `export-${endWord(ended)}`)

@@ -592,6 +592,23 @@ describe('7. a leg ending unknown, in each step', () => {
     await endsClean(id)
   })
 
+  it('keeps the conversation failure on the effect after the source rolls back', async () => {
+    await harness()
+    const id = await moveTo('exporting')
+    await h.report(SRC, legs(id).export, {
+      state: 'failed',
+      reason: 'export-failed',
+      result: { error: 'Claude transcript not found' },
+    })
+    await h.report(SRC, legs(id).abortSource, { state: 'succeeded' })
+    await recordFailed(
+      'export-missing-transcript',
+      /couldn't find the saved conversation.*session stayed there/,
+    )
+    await stillOnSource({ rollback: rollbackRunOf(id) })
+    await endsClean(id)
+  })
+
   it("aborting: the source's abort unknown ends rolled-back with no run", async () => {
     await harness()
     const id = await moveTo('exporting')
