@@ -60,9 +60,12 @@ describe('the phone service worker', () => {
     expect(sw).not.toContain('.br"')
   })
 
-  it('answers every /mobile navigation with the precached page', () => {
-    expect(sw).toContain('"/mobile/index.html"')
-    expect(sw).toContain(String.raw`allowlist:[/^\/mobile(\/|\?|$)/]`)
+  it('asks the network for every /mobile page, with the precached one behind it', () => {
+    expect(sw).toMatch(/fallbackURL:\s*"\/mobile\/index\.html"/)
+    expect(sw).toContain(String.raw`/^\/mobile(\/|\?|$)/`)
+    // Workbox's own page answers never ask the network [POD-9395].
+    expect(sw).not.toContain('NavigationRoute(')
+    expect(sw).toMatch(/directoryIndex:\s*null/)
   })
 
   it('waits for the handshake: it takes over on SKIP_WAITING, not by itself', () => {

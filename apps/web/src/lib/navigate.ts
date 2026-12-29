@@ -1,4 +1,5 @@
 import { flushLogsBeforeUnload } from '@podium/client-core/logging'
+import { workspaceSlug } from '@podium/client-core/router'
 import { reloadLog } from '@/lib/logging/update-logs'
 import { freshInterfaceUrl } from './reload-route'
 
@@ -58,7 +59,13 @@ interface ReloadWindow {
   location: { reload(): void }
 }
 
-/** Network-only recovery also works while the old worker is still busy. */
+/**
+ * Network-only recovery also works while the old worker is still busy.
+ *
+ * On Podium Cloud the network entry is not this app: its host answers `/` with
+ * the list of workspaces, and the page the person was on would be lost. There
+ * the page reloads in place, which asks the network first (POD-9395).
+ */
 export function navigateFreshInterface(reason: string, fields: Record<string, unknown> = {}): void {
   reloadLog.info('loading the current interface from the server', {
     site: 'force-reload',
@@ -66,7 +73,8 @@ export function navigateFreshInterface(reason: string, fields: Record<string, un
     ...fields,
   })
   flushLogsBeforeUnload()
-  window.location.replace(freshInterfaceUrl(window.location.href))
+  if (workspaceSlug(window.location.pathname)) window.location.reload()
+  else window.location.replace(freshInterfaceUrl(window.location.href))
 }
 
 /**

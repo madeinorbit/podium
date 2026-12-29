@@ -13,8 +13,10 @@ const readWeb = (rel: string) =>
 describe('installable PWA wiring', () => {
   it('the service worker falls back to the shell but never shadows the live API/WS routes', () => {
     const cfg = readWeb('vite.config.ts')
-    expect(cfg).toContain("navigateFallback: '/index.html'")
-    expect(cfg).toContain('navigateFallbackDenylist: NAVIGATION_FALLBACK_DENYLIST')
+    // Neither of workbox's own page answers, which never ask the network [POD-9395].
+    expect(cfg).toContain('navigateFallback: null')
+    expect(cfg).toContain('directoryIndex: null')
+    expect(cfg).toContain('deny: NAVIGATION_FALLBACK_DENYLIST')
     expect(cfg).toContain("'/mobile': { target: BACKEND")
     expect(cfg).toContain("'/desktop-stream': { target: BACKEND, ws: true")
     expect(cfg).toContain('\x27/version\x27: { target: BACKEND')

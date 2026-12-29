@@ -79,7 +79,11 @@ export function UpdatesProvider({
           announce yet, and announcing that we are looking would be noise on
           every single load. */}
       <Suspense fallback={null}>
-        {serverUpdates ? <UpdatesEngine httpOrigin={httpOrigin} /> : <ClientWorker />}
+        {serverUpdates ? (
+          <UpdatesEngine httpOrigin={httpOrigin} />
+        ) : (
+          <ClientWorker httpOrigin={httpOrigin} />
+        )}
       </Suspense>
       {children}
     </>

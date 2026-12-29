@@ -85,9 +85,13 @@ function env(
     location: { href: MOBILE_URL, pathname: '/mobile/work', reload: vi.fn(), replace: vi.fn() },
     dev: false,
     whenLoaded: (run) => run(),
+    runsServedBuild: async () => false,
     ...overrides,
   } as PhoneServiceWorkerEnv & { location: FakeLocation }
 }
+
+/** The page has asked which build is served, and acted on the answer. */
+const settled = () => new Promise((done) => setTimeout(done))
 
 afterEach(() => {
   resetPhoneServiceWorkerForTests()
@@ -103,6 +107,7 @@ describe('registerPhoneServiceWorker', () => {
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
     sw.dispatch('controllerchange')
+    await settled()
     expect(page.location.reload).not.toHaveBeenCalled()
     visibility.visibilityState = 'hidden'
     target.dispatch('visibilitychange')
@@ -119,6 +124,7 @@ describe('registerPhoneServiceWorker', () => {
     const page = env(sw, { visibility: visibility as unknown as Document })
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
+    await settled()
     const refresh = refreshPhoneBuild(page)
     await vi.waitFor(() => expect(waiting.postMessage).toHaveBeenCalled())
     waiting.become('activated')
@@ -164,6 +170,7 @@ describe('registerPhoneServiceWorker', () => {
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
     sw.dispatch('controllerchange')
+    await settled()
     expect(page.location.reload).toHaveBeenCalledTimes(1)
   })
 
@@ -172,6 +179,7 @@ describe('registerPhoneServiceWorker', () => {
     const page = env(sw)
     await registerPhoneServiceWorker(page)
     sw.dispatch('controllerchange')
+    await settled()
     expect(page.location.reload).not.toHaveBeenCalled()
   })
 })
@@ -278,29 +286,35 @@ describe('refreshPhoneBuild', () => {
 })
 
 describe('phone reload route', () => {
-  // POD-9211: on a slow network the handover above ends at the network entry with the new worker
-  // still downloading. Nobody else would ever ask it to take over.
-  it('from the network entry, its worker takes over once installed, without another reload', async () => {
+  // The page came from the network, by a reload (POD-9395) or by the network entry of a slow
+  // Refresh (POD-9211), and its worker is still downloading. Nobody else would ask it to take over.
+  it('a page newer than its worker hands over once that is installed, without a reload', async () => {
     const installing = worker('installing')
     const reg = registration({ active: worker('activated') })
     reg.installing = installing
     const sw = container(worker('activated'), reg)
-    const page = env(sw, { fromNetworkEntry: true })
+    let newest = true
+    const page = env(sw, { runsServedBuild: async () => newest })
     await registerPhoneServiceWorker(page)
     expect(installing.postMessage).not.toHaveBeenCalled()
     installing.become('installed')
+    await settled()
     expect(installing.postMessage).toHaveBeenCalledExactlyOnceWith({ type: 'SKIP_WAITING' })
     sw.dispatch('controllerchange')
+    await settled()
     expect(page.location.reload).not.toHaveBeenCalled()
     // The next release, taken by another tab, is a takeover like any other.
+    newest = false
     sw.dispatch('controllerchange')
+    await settled()
     expect(page.location.reload).toHaveBeenCalledOnce()
   })
 
-  it('an ordinary page leaves a new worker waiting', async () => {
+  it('a page of an older build leaves a new worker waiting', async () => {
     const waiting = worker('installed')
     const page = env(container(worker('activated'), registration({ waiting })))
     await registerPhoneServiceWorker(page)
+    await settled()
     expect(waiting.postMessage).not.toHaveBeenCalled()
   })
 
