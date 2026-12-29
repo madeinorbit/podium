@@ -2489,6 +2489,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'The principal-mail ceiling adapter re-resolves the sender and reads issue visibility, returning a verdict without a hand-on, wake or external publication.',
   },
+  'apps/server/src/store/server-secrets.ts#ServerSecretsRepository.authorize': {
+    kind: 'contained',
+    why: "The saved project value's last check: it reads the caller's role and the workspace's repositories from rows and throws a refusal; the value was sealed before the span opened.",
+  },
   'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.queuedMessagePosition': {
     kind: 'contained',
     why: 'Reads the current durable inbox queue and computes the source message ordinal; it never enqueues, drains or delivers input.',
