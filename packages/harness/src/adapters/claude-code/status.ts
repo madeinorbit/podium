@@ -164,6 +164,7 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
   const requests = new Map<string, Need>()
   const tasks = background(seed?.waitingOn)
   let reported = false
+  let startup = seed?.state !== 'working'
   let previous = seed
   let turn: 'open' | 'stopped' | 'interrupted' | 'failed' | 'ended' | undefined = seed?.waitingOn
     ? 'stopped'
@@ -180,12 +181,13 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
   function need(record: StatusRecord): Need {
     const kind = record.kind ?? 'permission'
     const content = requests.get(record.id)
-    if (content?.kind === kind) return content
     if (content?.kind === 'plan' && kind === 'permission') {
       return { kind: 'plan', summary: record.msg ?? content.summary ?? 'plan awaiting approval' }
     }
-    // Startup dialogs (e.g. folder trust) and sign-in have no tool hook.
-    if (record.msg && (kind === 'auth' || (!record.id && (!turn || turn === 'ended')))) {
+    if (content && (!record.kind || content.kind === kind)) return content
+    // Only startup dialogs and sign-in have no tool content to wait for.
+    // Once OSC reports work, even the first tool hook can still be in flight.
+    if (record.msg && (kind === 'auth' || (!record.id && startup))) {
       return { kind, summary: record.msg }
     }
     return { kind }
@@ -234,6 +236,7 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
 
   function status(record: StatusRecord, at: string) {
     const { id, state } = record
+    if (!id && state === 'working') startup = false
     if (!reported && !id && state === 'blocked' && seed?.need && !requests.has(id)) {
       requests.set(id, seed.need)
     }
@@ -298,6 +301,7 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
       case 'PreToolUse':
       case 'PostToolUse':
       case 'PostToolUseFailure':
+        startup = false
         turn = 'open'
         manual = false
         error = undefined
@@ -313,6 +317,7 @@ export function createClaudeStatusReducer(seed?: AgentState): StatusReducer {
         break
       case 'Interrupt':
         turn = 'interrupted'
+        if (records.get('')?.state === 'idle') outcome = 'interrupted'
         break
       case 'PreCompact':
       case 'PostCompact':

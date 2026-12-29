@@ -271,6 +271,34 @@ describe('the parent turn and its background work', () => {
 })
 
 describe('requests and failures', () => {
+  it('leaves a tool prompt bare for the send gate when OSC beats every hook', () => {
+    const reducer = createClaudeStatusReducer()
+    reducer.status(root, '1')
+    const blocked = { id: '', state: 'blocked', kind: 'permission', msg: 'approve Bash' } as const
+    expect(reducer.status(blocked, '2')?.need).toEqual({ kind: 'permission' })
+    expect(reducer.hook(hook('UserPromptSubmit'), '3')).toBeUndefined()
+    expect(reducer.hook(hook('PermissionRequest', { tool_name: 'Bash' }), '4')).toMatchObject({
+      state: 'blocked',
+      since: '2',
+      need: { ask: { toolName: 'Bash' } },
+    })
+  })
+
+  it.each(['before', 'after'])('interrupts a blocked request with Interrupt %s idle', (order) => {
+    const reducer = createClaudeStatusReducer()
+    reducer.status(root, '1')
+    reducer.status({ id: '', state: 'blocked', kind: 'question' }, '2')
+    if (order === 'before') expect(reducer.hook(hook('Interrupt'), '3')).toBeUndefined()
+    const idle = reducer.status({ id: '', state: 'idle' }, '4')
+    const result = order === 'before' ? idle : (reducer.hook(hook('Interrupt'), '5') ?? idle)
+    expect(result).toEqual({
+      state: 'idle',
+      outcome: 'interrupted',
+      since: '4',
+      turnStartedAt: '1',
+    })
+  })
+
   it.each(['permission', 'question', 'plan'])('joins %s content either side of blocked', (name) => {
     const entries = recording(name)
     const blocked = entries.find((e) => e.from === 'osc' && e.raw.startsWith('state=blocked'))
