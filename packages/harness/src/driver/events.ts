@@ -255,8 +255,11 @@ export function createRuntimeEventStream(
 
       while (true) {
         let found = false
-        for (const entry of source.log) {
-          if (entry.seq <= lastSeq) continue
+        // A COPY, never the live array: the driver trims its log from the front
+        // while this reader is parked at `yield`, and an array iterator keeps
+        // its index, so every entry moved down past it was skipped for good. A
+        // long turn's final answer went missing that way (POD-9401).
+        for (const entry of source.log.filter((candidate) => candidate.seq > lastSeq)) {
           found = true
           lastSeq = entry.seq
           const event =

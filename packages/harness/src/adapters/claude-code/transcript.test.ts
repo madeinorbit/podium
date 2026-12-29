@@ -620,6 +620,60 @@ describe('claudeRecordToItems — final answer vs intermediate narration', () =>
       { id: 'a-think', role: 'thinking', text: 'hmm', thinking: { visibility: 'summary' } },
     ])
   })
+
+  /** The head of a real signature (Claude Code 2.1.358): bytes 2 > 1 > 8 name the
+   *  kind of block. The rest, which only the API can read, is left out. */
+  const signed = (kind: string): string => {
+    const field = (tag: number, body: number[]): number[] => [tag, body.length, ...body]
+    const name = [...new TextEncoder().encode(kind)]
+    const header = [0x08, 0x24, 0x18, 0x02, 0x38, 0x01, ...field(0x42, name)]
+    return btoa(String.fromCharCode(0x08, 0x04, ...field(0x12, field(0x0a, header))))
+  }
+  const blocks = (content: unknown[], stop_reason = 'tool_use') => ({
+    type: 'assistant',
+    uuid: 'a-note',
+    message: { id: 'msg_1', role: 'assistant', stop_reason, content },
+  })
+
+  it('reads a progress update signed as narration as a message, not a thought (POD-9321)', () => {
+    const rec = blocks([
+      { type: 'thinking', thinking: 'The run is green.\n\n', signature: signed('narration') },
+    ])
+    expect(claudeRecordToItems(rec)).toEqual([
+      { id: 'a-note', role: 'assistant', text: 'The run is green.', streamId: 'msg_1:thinking' },
+    ])
+  })
+
+  it('never marks a progress update as the answer, whatever ended the turn (POD-9321)', () => {
+    const rec = blocks(
+      [
+        { type: 'thinking', thinking: 'Checking.', signature: signed('narration') },
+        { type: 'text', text: 'Done.' },
+      ],
+      'end_turn',
+    )
+    expect(claudeRecordToItems(rec)).toEqual([
+      {
+        id: 'a-note:thinking:0',
+        role: 'assistant',
+        text: 'Checking.',
+        streamId: 'msg_1:thinking',
+      },
+      { id: 'a-note', role: 'assistant', text: 'Done.', streamId: 'msg_1', answer: true },
+    ])
+  })
+
+  it('keeps reasoning, and any signature it cannot read, as a thought (POD-9321)', () => {
+    const narration = signed('narration')
+    for (const signature of [signed('thinking'), narration.slice(0, 12), '%%%', '', undefined]) {
+      const [item] = claudeRecordToItems(blocks([{ type: 'thinking', thinking: 'hmm', signature }]))
+      expect(item).toMatchObject({ role: 'thinking', thinking: { visibility: 'summary' } })
+    }
+    const [empty] = claudeRecordToItems(
+      blocks([{ type: 'thinking', thinking: '', signature: narration }]),
+    )
+    expect(empty).toMatchObject({ role: 'thinking', thinking: { visibility: 'redacted' } })
+  })
 })
 
 describe('claudeRecordToItems — AskUserQuestion tool', () => {
