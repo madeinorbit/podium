@@ -13,6 +13,7 @@ import { ImageTags, isImageBlock } from '../shared/images.js'
 import { safeToolCommandJson } from '../shared/tool-command.js'
 import { safeToolEditJsonFromInput } from '../shared/tool-edit.js'
 import { claudeToolEffects } from '../shared/tool-effects.js'
+import { isClaudeNarrationBlock } from './narration.js'
 import { locateClaudeSessionFile } from './state-locate.js'
 
 /**
@@ -678,8 +679,9 @@ function assistantItems(
   const content = message.content
   if (!Array.isArray(content)) return []
   const items: TranscriptItem[] = []
-  const thoughts: TranscriptThinking[] = []
-  const thoughtTexts: string[] = []
+  /** The message's thinking blocks in order. One without `thinking` is a
+   *  progress update for the reader, not a thought (POD-9321). */
+  const thoughts: { text: string; thinking?: TranscriptThinking }[] = []
   const textParts: string[] = []
   for (const block of content) {
     if (typeof block !== 'object' || block === null) continue
@@ -689,8 +691,11 @@ function assistantItems(
       // (POD-9052). Claude 4+ models return a SUMMARY of their thinking;
       // with display omitted the block holds a signature and no text.
       const text = b.type === 'thinking' && typeof b.thinking === 'string' ? b.thinking.trim() : ''
-      thoughtTexts.push(text)
-      thoughts.push({ visibility: text ? 'summary' : 'redacted' })
+      thoughts.push(
+        text && isClaudeNarrationBlock(b)
+          ? { text }
+          : { text, thinking: { visibility: text ? 'summary' : 'redacted' } },
+      )
     } else if (b.type === 'text' && typeof b.text === 'string') {
       textParts.push(b.text)
     } else if (b.type === 'tool_use' && typeof b.name === 'string') {
@@ -741,15 +746,18 @@ function assistantItems(
     typeof message.id === 'string' && message.id ? claudeThinkingStreamId(message.id) : undefined
   items.unshift(
     ...thoughts.map(
-      (thinking, slot): TranscriptItem => ({
+      ({ text: blockText, thinking }, slot): TranscriptItem => ({
         id: uuid ? (shareRecord ? `${uuid}:thinking:${slot}` : uuid) : '',
         ...(thoughtStream
           ? { streamId: slot === 0 ? thoughtStream : `${thoughtStream}:${slot}` }
           : {}),
-        role: 'thinking',
+        // A progress update reads like any text between two steps: a message,
+        // never the answer. It keeps the thought's stream identity, because
+        // that is what its live row was drawn under.
+        role: thinking ? 'thinking' : 'assistant',
         ts,
-        text: thoughtTexts[slot] ?? '',
-        thinking,
+        text: blockText,
+        ...(thinking ? { thinking } : {}),
       }),
     ),
   )

@@ -103,8 +103,11 @@ async function collect(handle: { events(from: 'bootstrap'): AsyncIterable<Runtim
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0))
 
+/** The head of a signature whose kind (2 > 1 > 8) reads "narration". */
+const NARRATION_SIGNATURE = btoa('\x08\x04\x12\x0d\x0a\x0b\x42\x09narration')
+
 /** The record Claude Code writes for one thinking block, read by the real reader. */
-function thoughtRecord(text: string, ts: string): TranscriptItem[] {
+function thoughtRecord(text: string, ts: string, signature = 'sig'): TranscriptItem[] {
   return claudeRecordToItems({
     type: 'assistant',
     uuid: 'rec-thought-1',
@@ -114,7 +117,7 @@ function thoughtRecord(text: string, ts: string): TranscriptItem[] {
       id: 'msg_1',
       role: 'assistant',
       stop_reason: null,
-      content: [{ type: 'thinking', thinking: text, signature: 'sig' }],
+      content: [{ type: 'thinking', thinking: text, signature }],
     },
   })
 }
@@ -194,6 +197,38 @@ describe('Claude SDK thinking stream', () => {
     const streamedMs = Date.parse(at(13)) - Date.parse(thought[0]!.thinking!.startedAt)
     const itemMs = Date.parse(item.thinking!.endTs!) - Date.parse(item.ts!)
     expect(Math.abs(itemMs - streamedMs)).toBeLessThan(1000)
+    w.runtime.dispose()
+  })
+
+  it('replaces the live thought with the message when it was a progress update (POD-9321)', async () => {
+    const w = world()
+    const handle = await w.runtime.createWithId(SESSION, spec())
+    const events = await collect(handle)
+    await handle.watch('fine')
+    await handle.send({ id: 't1', text: 'why?' }, { origin: 'human', delivery: 'when-ready' })
+    const input = w.turn()
+    w.setNow(at(1))
+    input.onThinking?.({ phase: 'start', messageId: 'msg_1' })
+    input.onThinking?.({ phase: 'text', messageId: 'msg_1', text: 'The run is green.' })
+    input.onThinking?.({ phase: 'end', messageId: 'msg_1' })
+    w.file(thoughtRecord('The run is green.', at(2), NARRATION_SIGNATURE))
+    await settle()
+
+    const finished = events.flatMap((event) =>
+      event.t === 'item' && event.item.kind === 'complete' && event.item.item.role !== 'user'
+        ? [event.item.item]
+        : [],
+    )
+    expect(finished).toHaveLength(1)
+    expect(finished[0]).toMatchObject({ role: 'assistant', text: 'The run is green.' })
+    expect(finished[0]).not.toHaveProperty('answer')
+    expect(streamItemIdOf(finished[0]!)).toBe('msg_1:thinking')
+
+    // Nothing is left open: a reconnect does not draw the thought again.
+    const before = events.length
+    handle.resendInProgress?.()
+    await settle()
+    expect(events.slice(before).filter((event) => event.t === 'item')).toEqual([])
     w.runtime.dispose()
   })
 })
