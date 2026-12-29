@@ -44,11 +44,14 @@ export function cloudSettingsFixture(
       },
     }),
   }
+  const failedSave = params.has('save-failed')
+  const unreachable = params.has('unreachable')
   answers['cloud.deletePreview.query'] = {
     tasks: ['Export invoices', 'Review PDF layout'],
     agents: ['Review PDF layout'],
-    work: ['2 commits on invoice-export'],
-    saved: true,
+    work: unreachable ? [] : ['invoice-export: 2 commits not pushed, 1 file not committed'],
+    current: !unreachable,
+    saved: !unreachable && !failedSave,
   }
   answers['credentials.list.query'] = populated
     ? [
@@ -144,12 +147,17 @@ export function cloudSettingsFixture(
               machineId: id,
               purpose: 'sandbox',
               madeForIssueId: issueId,
-              provider,
+              provider: failedSave && index === 0 ? 'boat' : provider,
               size,
               powerDesired: powerObserved === 'asleep' ? 'asleep' : 'awake',
               powerObserved,
               failureReason:
                 powerObserved === 'failed' ? 'The sandbox could not start. Try again.' : null,
+              ...(failedSave && index === 0 && {
+                failureCode: 'save-failed',
+                failureReason:
+                  'Its work could not be saved in Podium, so the sandbox was not deleted. Try again, or delete it without saving.',
+              }),
               observedAt: at,
               createdAt: at,
               sleepAfterMinutes,

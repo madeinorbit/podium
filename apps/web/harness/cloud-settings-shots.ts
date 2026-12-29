@@ -48,8 +48,9 @@ try {
       : undefined,
   })
   try {
-    for (const width of [1280, 390])
-      for (const theme of ['light', 'dark']) {
+    const deletion = process.argv.includes('--delete')
+    for (const width of deletion ? [1366] : [1280, 390])
+      for (const theme of deletion ? ['light'] : ['light', 'dark']) {
         const page = await browser.newPage({
           viewport: { width, height: 900 },
           deviceScaleFactor: 1,
@@ -84,6 +85,33 @@ try {
           })
           if (expand) await page.setViewportSize({ width, height: 900 })
           console.log('Captured', state, theme, width)
+        }
+        if (deletion) {
+          for (const scene of ['unreachable', 'save-failed']) {
+            await page.goto(`${url}&theme=${theme}&populated&as=member&${scene}`)
+            const running = page.getByRole('button', { name: /Cloud · Running/ })
+            await running.waitFor()
+            if (scene === 'save-failed') {
+              await page.getByText(/the sandbox was not deleted/).waitFor()
+              await running.locator('xpath=ancestor::tr').getByText('boat.dev').waitFor()
+              await shot('save-failed')
+            }
+            await running.click()
+            await page.getByRole('menuitem', { name: 'Delete sandbox' }).click()
+            if (scene === 'unreachable') {
+              await page.getByText(/Podium could not look into/).waitFor()
+              await shot('unknown')
+              continue
+            }
+            const review = page.getByRole('button', { name: 'Delete without saving…', exact: true })
+            await review.waitFor()
+            await shot('choose')
+            await review.click()
+            await page.getByText(/permanently lose/).waitFor()
+            await shot('discard')
+          }
+          await page.close()
+          continue
         }
         for (const [state, query] of [
           ['admin', 'populated'],
