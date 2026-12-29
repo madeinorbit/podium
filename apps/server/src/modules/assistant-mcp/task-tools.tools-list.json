@@ -290,7 +290,7 @@
             "description": "Podium's task word (the deck's verdict). working also stands for an agent that waits for an offline machine."
           },
           "minItems": 1,
-          "maxItems": 7,
+          "maxItems": 9,
           "description": "Only tasks with one of these words, e.g. [\"needs-you\", \"error\"]."
         },
         "mine": {
