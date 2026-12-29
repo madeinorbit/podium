@@ -24,7 +24,13 @@ import { inMemoryInstantiation } from '../conformance/in-memory'
 import type { ConformanceStorage } from '../conformance/instantiation'
 import { policyBudgets, TEST_BUDGETS } from '../conformance/test-budgets'
 import { instanceKey } from './cache-state'
-import { CollectionLoader, type LoaderOptions, type LoaderSchedule, oneRecord } from './loader'
+import {
+  CollectionLoader,
+  ISOLATE_MAX_FETCHES,
+  type LoaderOptions,
+  type LoaderSchedule,
+  oneRecord,
+} from './loader'
 import { Replica } from './replica'
 import type { CachePolicy, InstanceRequest, InstanceSpec, ReplicaEvent } from './types'
 
@@ -981,6 +987,97 @@ describe('one fetch at a time, and a wait after a failed one (POD-6951 hotfix)',
     expect(server.fetches.length).toBeGreaterThan(before)
     expect(d.replica.isComplete(oneRecord(ISSUE, 'I1'))).toBeDefined()
     expect(d.replica.isComplete(oneRecord(ISSUE, 'I2'))).toBeDefined()
+  })
+})
+
+/**
+ * POD-9397 — one bad entry never holds back what was asked with it. Before,
+ * the server refused the whole batch, the loader took that for a dropped
+ * connection, and every load of the page waited behind the bad entry for ever.
+ */
+describe('a malformed entry fails alone', () => {
+  const NO_ID: InstanceSpec = {
+    collection: 'issueProjection.one',
+    args: { id: undefined } as unknown as InstanceSpec['args'],
+    part: 'main',
+  }
+
+  async function liveDevice(count: number) {
+    const server = new CollectionServer()
+    server.policy = POLICY
+    for (let i = 1; i <= count; i += 1)
+      server.put(ISSUE, `I${i}`, issue(`I${i}`, { stage: 'done', closedReason: 'completed' }))
+    const d = device(await inMemoryInstantiation.open(), server)
+    d.replica.connect()
+    await settle(d)
+    return { server, d }
+  }
+
+  /** The transport's error for a request the server calls malformed. */
+  const badRequest = () => Object.assign(new Error('http-400'), { reason: 'http-400' })
+
+  /** Refuse every batch `bad` holds for, as the server's 400 does. */
+  function refusingBatches(
+    server: CollectionServer,
+    bad: (batch: readonly InstanceSpec[]) => boolean,
+  ): { sent: number } {
+    const answer = server.collections.bind(server)
+    const count = { sent: 0 }
+    server.collections = (instances) => {
+      count.sent += 1
+      if (!bad(instances)) return answer(instances)
+      return (async function* () {
+        yield* []
+        throw badRequest()
+      })()
+    }
+    return count
+  }
+
+  it('a lookup without an id is never sent, reads as refused, and the rest loads', async () => {
+    const { server, d } = await liveDevice(2)
+    const before = server.fetches.length
+    d.loader.request([oneRecord(ISSUE, 'I1'), NO_ID, oneRecord(ISSUE, 'I2')], 'visible')
+    await settle(d)
+    // What the issues come with is fetched too; of the lookups, only the two with an id.
+    const lookups = server.fetches
+      .slice(before)
+      .flat()
+      .filter((request) => request.collection === 'issueProjection.one')
+    expect(lookups.map((request) => request.args)).toEqual([{ id: 'I1' }, { id: 'I2' }])
+    expect(d.loader.isComplete(oneRecord(ISSUE, 'I1'))).toBeDefined()
+    expect(d.loader.isComplete(oneRecord(ISSUE, 'I2'))).toBeDefined()
+    expect(d.loader.wasRefused(NO_ID)).toBe(true)
+  })
+
+  it('a batch the server calls malformed loads all but the entry at fault, with no wait', async () => {
+    const { server, d } = await liveDevice(8)
+    const key = instanceKey(oneRecord(ISSUE, 'I5'))
+    const count = refusingBatches(server, (batch) => batch.some((r) => instanceKey(r) === key))
+    d.loader.request(Array.from({ length: 8 }, (_, i) => oneRecord(ISSUE, `I${i + 1}`)))
+    // One flush, and no timer runs: nothing waited for a retry.
+    await d.loader.flush()
+    for (const i of [1, 2, 3, 4, 6, 7, 8])
+      expect(d.loader.isComplete(oneRecord(ISSUE, `I${i}`)), `I${i}`).toBeDefined()
+    expect(d.loader.wasRefused(oneRecord(ISSUE, 'I5'))).toBe(true)
+    // Settled: once what the others come with is in, reading it again sends nothing.
+    // The replica reports the refused fetch once.
+    await d.replica.settled().catch(() => undefined)
+    await settle(d)
+    const sent = count.sent
+    d.loader.request([oneRecord(ISSUE, 'I5')], 'visible')
+    await settle(d)
+    expect(count.sent).toBe(sent)
+  })
+
+  it('a server that refuses everything is asked a bounded number of times, then waits', async () => {
+    const { server, d } = await liveDevice(200)
+    const count = refusingBatches(server, () => true)
+    d.loader.request(Array.from({ length: 200 }, (_, i) => oneRecord(ISSUE, `I${i + 1}`)))
+    await d.loader.flush()
+    expect(count.sent).toBe(1 + ISOLATE_MAX_FETCHES)
+    await d.loader.flush()
+    expect(count.sent).toBe(1 + ISOLATE_MAX_FETCHES)
   })
 })
 
