@@ -181,6 +181,7 @@ describe("a session's activity from the feed (POD-8049)", () => {
     activityAt,
     busy: over.busy ?? false,
     live: over.live ?? true,
+    agent: null,
   })
   const apply = (
     live: ReturnType<typeof fixture>['live'],

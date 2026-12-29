@@ -41,6 +41,7 @@ import {
   restingAgentState,
   SAVED_LIVE_PARTS,
   type SavedLiveTopic,
+  SessionAgentStateLive,
   type SessionAgentStateSaved,
   type SessionContextUseSaved,
   type SessionId,
@@ -137,9 +138,8 @@ export interface SessionNow {
 }
 
 /**
- * One running session's activity as the activity feed sends it (POD-8049): its fine activity time
- * and busy flag, `live` as {@link SavedReadings.readSavedReading} judges the state (false: last
- * known, or nothing saved yet), and when the database saved it.
+ * One running session's activity as the activity feed sends it (POD-8049, POD-9449).
+ * A linked machine with either reading of its own makes the entry live.
  */
 export interface RunningActivity {
   readonly sessionId: SessionId
@@ -147,8 +147,9 @@ export interface RunningActivity {
   readonly machineId: MachineId
   readonly activityAt: string | null
   readonly busy: boolean
+  readonly agent: SessionAgentStateLive | null
   readonly live: boolean
-  /** The database's clock at the saved row's write (epoch ms); undefined before the first. */
+  /** Latest database write of either reading (epoch ms), undefined before the first. */
   readonly savedAt: number | undefined
 }
 
@@ -299,27 +300,42 @@ export class SavedReadings {
   }
 
   /**
-   * The running sessions (`starting` or `live`, not deleted) with their saved activity, in one
-   * statement: all of the workspace's, or only these ids (an id that does not run is absent from
-   * the answer). Live as {@link readSavedReading} judges it; a session with nothing saved yet
-   * reads not live, not busy, with no time.
+   * Read the running sessions with both saved readings in one statement. A move can leave
+   * either reading on the previous machine, so judge them independently.
    */
   async readRunningActivity(sessionIds?: readonly string[]): Promise<RunningActivity[]> {
     if (sessionIds !== undefined && sessionIds.length === 0) return []
     const rows = await this.deps.repository.runningSessionActivities(
       sessionIds as readonly SessionId[] | undefined,
     )
-    return rows.map(({ sessionId, machineId, saved }) => ({
-      sessionId,
-      machineId,
-      activityAt: saved?.activityAt ?? null,
-      busy: saved?.busy ?? false,
-      live:
-        saved !== undefined &&
-        saved.machineId === machineId &&
-        this.linked(saved.machineId, saved.linkHolder),
-      savedAt: saved?.savedAt,
-    }))
+    return rows.map(({ sessionId, machineId, linkHolder, activity, agent }) => {
+      const activityHere = activity?.machineId === machineId
+      const agentHere = agent?.machineId === machineId
+      const value =
+        activity &&
+        (readsAs(
+          TABLES['session.activity'],
+          activity.value,
+          true,
+          activityHere,
+        ) as typeof activity.value)
+      return {
+        sessionId,
+        machineId,
+        activityAt: value?.activityAt ?? null,
+        busy: value?.busy ?? false,
+        agent: agent
+          ? SessionAgentStateLive.parse(
+              readsAs(TABLES['session.agentState'], agent.value, true, agentHere),
+            )
+          : null,
+        live: (activityHere || agentHere) && this.linked(machineId, linkHolder),
+        savedAt:
+          activity && agent
+            ? Math.max(activity.savedAt, agent.savedAt)
+            : (activity?.savedAt ?? agent?.savedAt),
+      }
+    })
   }
 
   /**

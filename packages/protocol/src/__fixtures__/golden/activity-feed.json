@@ -70,12 +70,13 @@
         "id": "id",
         "activityAt": null,
         "busy": true,
-        "live": true
+        "live": true,
+        "agent": null
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"activityAt\":null,\"busy\":true,\"live\":true}"
+      "encoded": "{\"id\":\"id\",\"activityAt\":null,\"busy\":true,\"live\":true,\"agent\":null}"
     },
     {
       "schema": "ActivityFeedEntry",
@@ -84,12 +85,25 @@
         "id": "id",
         "activityAt": "activityAt",
         "busy": true,
-        "live": true
+        "live": true,
+        "agent": {
+          "state": "working",
+          "since": "agent.since",
+          "needKind": "permission",
+          "outcome": "done",
+          "errorClass": "agent.errorClass",
+          "waitingAgents": 1,
+          "waitingCommands": 1,
+          "waitingTimers": 1,
+          "turnStartedAt": "agent.turnStartedAt",
+          "turnFinishedAt": "agent.turnFinishedAt",
+          "workingMsTotal": 1
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"id\":\"id\",\"activityAt\":\"activityAt\",\"busy\":true,\"live\":true}"
+      "encoded": "{\"id\":\"id\",\"activityAt\":\"activityAt\",\"busy\":true,\"live\":true,\"agent\":{\"state\":\"working\",\"since\":\"agent.since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"agent.errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"agent.turnStartedAt\",\"turnFinishedAt\":\"agent.turnFinishedAt\",\"workingMsTotal\":1}}"
     },
     {
       "schema": "ActivityFeedPosition",
@@ -145,7 +159,20 @@
             "id": "entries[0].id",
             "activityAt": "entries[0].activityAt",
             "busy": true,
-            "live": true
+            "live": true,
+            "agent": {
+              "state": "working",
+              "since": "entries[0].agent.since",
+              "needKind": "permission",
+              "outcome": "done",
+              "errorClass": "entries[0].agent.errorClass",
+              "waitingAgents": 1,
+              "waitingCommands": 1,
+              "waitingTimers": 1,
+              "turnStartedAt": "entries[0].agent.turnStartedAt",
+              "turnFinishedAt": "entries[0].agent.turnFinishedAt",
+              "workingMsTotal": 1
+            }
           }
         ],
         "cut": true
@@ -153,7 +180,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[{\"id\":\"entries[0].id\",\"activityAt\":\"entries[0].activityAt\",\"busy\":true,\"live\":true}],\"cut\":true}"
+      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[{\"id\":\"entries[0].id\",\"activityAt\":\"entries[0].activityAt\",\"busy\":true,\"live\":true,\"agent\":{\"state\":\"working\",\"since\":\"entries[0].agent.since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"entries[0].agent.errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"entries[0].agent.turnStartedAt\",\"turnFinishedAt\":\"entries[0].agent.turnFinishedAt\",\"workingMsTotal\":1}}],\"cut\":true}"
     },
     {
       "schema": "ActivityFeedServerMessage",
@@ -169,7 +196,20 @@
             "id": "changed[0].id",
             "activityAt": "changed[0].activityAt",
             "busy": false,
-            "live": false
+            "live": false,
+            "agent": {
+              "state": "blocked",
+              "since": "changed[0].agent.since",
+              "needKind": "question",
+              "outcome": "interrupted",
+              "errorClass": "changed[0].agent.errorClass",
+              "waitingAgents": 2,
+              "waitingCommands": 2,
+              "waitingTimers": 2,
+              "turnStartedAt": "changed[0].agent.turnStartedAt",
+              "turnFinishedAt": "changed[0].agent.turnFinishedAt",
+              "workingMsTotal": 2
+            }
           }
         ],
         "removed": ["removed[0]"]
@@ -177,7 +217,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":2},\"changed\":[{\"id\":\"changed[0].id\",\"activityAt\":\"changed[0].activityAt\",\"busy\":false,\"live\":false}],\"removed\":[\"removed[0]\"]}"
+      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":2},\"changed\":[{\"id\":\"changed[0].id\",\"activityAt\":\"changed[0].activityAt\",\"busy\":false,\"live\":false,\"agent\":{\"state\":\"blocked\",\"since\":\"changed[0].agent.since\",\"needKind\":\"question\",\"outcome\":\"interrupted\",\"errorClass\":\"changed[0].agent.errorClass\",\"waitingAgents\":2,\"waitingCommands\":2,\"waitingTimers\":2,\"turnStartedAt\":\"changed[0].agent.turnStartedAt\",\"turnFinishedAt\":\"changed[0].agent.turnFinishedAt\",\"workingMsTotal\":2}}],\"removed\":[\"removed[0]\"]}"
     },
     {
       "schema": "ActivityFeedServerMessage",
@@ -221,7 +261,20 @@
             "id": "entries[0].id",
             "activityAt": "entries[0].activityAt",
             "busy": true,
-            "live": true
+            "live": true,
+            "agent": {
+              "state": "working",
+              "since": "entries[0].agent.since",
+              "needKind": "permission",
+              "outcome": "done",
+              "errorClass": "entries[0].agent.errorClass",
+              "waitingAgents": 1,
+              "waitingCommands": 1,
+              "waitingTimers": 1,
+              "turnStartedAt": "entries[0].agent.turnStartedAt",
+              "turnFinishedAt": "entries[0].agent.turnFinishedAt",
+              "workingMsTotal": 1
+            }
           }
         ],
         "cut": true
@@ -229,7 +282,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[{\"id\":\"entries[0].id\",\"activityAt\":\"entries[0].activityAt\",\"busy\":true,\"live\":true}],\"cut\":true}"
+      "encoded": "{\"type\":\"activityFeedSnapshot\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"entries\":[{\"id\":\"entries[0].id\",\"activityAt\":\"entries[0].activityAt\",\"busy\":true,\"live\":true,\"agent\":{\"state\":\"working\",\"since\":\"entries[0].agent.since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"entries[0].agent.errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"entries[0].agent.turnStartedAt\",\"turnFinishedAt\":\"entries[0].agent.turnFinishedAt\",\"workingMsTotal\":1}}],\"cut\":true}"
     },
     {
       "schema": "ActivityFeedSubscribeMessage",
@@ -310,7 +363,20 @@
             "id": "changed[0].id",
             "activityAt": "changed[0].activityAt",
             "busy": true,
-            "live": true
+            "live": true,
+            "agent": {
+              "state": "working",
+              "since": "changed[0].agent.since",
+              "needKind": "permission",
+              "outcome": "done",
+              "errorClass": "changed[0].agent.errorClass",
+              "waitingAgents": 1,
+              "waitingCommands": 1,
+              "waitingTimers": 1,
+              "turnStartedAt": "changed[0].agent.turnStartedAt",
+              "turnFinishedAt": "changed[0].agent.turnFinishedAt",
+              "workingMsTotal": 1
+            }
           }
         ],
         "removed": ["removed[0]"]
@@ -318,7 +384,7 @@
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"changed\":[{\"id\":\"changed[0].id\",\"activityAt\":\"changed[0].activityAt\",\"busy\":true,\"live\":true}],\"removed\":[\"removed[0]\"]}"
+      "encoded": "{\"type\":\"activityFeedUpdate\",\"position\":{\"epoch\":\"position.epoch\",\"seq\":1},\"changed\":[{\"id\":\"changed[0].id\",\"activityAt\":\"changed[0].activityAt\",\"busy\":true,\"live\":true,\"agent\":{\"state\":\"working\",\"since\":\"changed[0].agent.since\",\"needKind\":\"permission\",\"outcome\":\"done\",\"errorClass\":\"changed[0].agent.errorClass\",\"waitingAgents\":1,\"waitingCommands\":1,\"waitingTimers\":1,\"turnStartedAt\":\"changed[0].agent.turnStartedAt\",\"turnFinishedAt\":\"changed[0].agent.turnFinishedAt\",\"workingMsTotal\":1}}],\"removed\":[\"removed[0]\"]}"
     }
   ]
 }

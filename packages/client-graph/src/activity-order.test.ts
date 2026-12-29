@@ -60,12 +60,12 @@ const session = (id: keyof typeof RECORD) => ({
   agentState: { phase: 'working', since: RECORD[id] },
 })
 
-type Entry = { id: string; activityAt: string; busy: boolean; live: boolean }
-const entry = (id: string, ms: number, live = true): Entry => ({
+const entry = (id: string, ms: number, live = true) => ({
   id,
   activityAt: iso(ms),
   busy: true,
   live,
+  agent: null,
 })
 
 function world(options: { loader?: boolean } = {}) {

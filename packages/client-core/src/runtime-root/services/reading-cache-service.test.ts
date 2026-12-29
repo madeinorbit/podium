@@ -80,7 +80,7 @@ function frame(live: LiveStore, ms: number): void {
     live.applyActivityFeed([
       {
         kind: 'update',
-        changed: [{ id: 'S1', activityAt: iso(ms), busy: true, live: true }],
+        changed: [{ id: 'S1', activityAt: iso(ms), busy: true, live: true, agent: null }],
         removed: [],
       },
     ])

@@ -180,22 +180,37 @@ const byIds = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/** The feed reads only these fields. A server read also selects the request or error content. */
+const agentLiveColumns = (t: StoreTables) => ({
+  state: agentState(t).state,
+  since: agentState(t).since,
+  needKind: agentState(t).needKind,
+  outcome: agentState(t).outcome,
+  errorClass: agentState(t).errorClass,
+  waitingAgents: agentState(t).waitingAgents,
+  waitingCommands: agentState(t).waitingCommands,
+  waitingTimers: agentState(t).waitingTimers,
+  turnStartedAt: agentState(t).turnStartedAt,
+  turnFinishedAt: agentState(t).turnFinishedAt,
+  workingMsTotal: agentState(t).workingMsTotal,
+})
+
 /**
- * THE RUNNING SET WITH ITS ACTIVITY (POD-8049, the activity feed): every session of the workspace
- * that runs (`starting` or `live`, not deleted), with its saved activity when it has one and the
- * link holder of the machine that reported it, in one statement. Driven by the session's status
- * index; the saved row and the link row are joined by their keys. With ids, only those sessions,
- * so an id that does not run reads no row.
+ * THE RUNNING SET WITH ITS ACTIVITY (POD-8049, POD-9449): every running session, the two
+ * independently saved readings and the link of the machine it belongs to now. One statement,
+ * driven by the session status index, with all three joins by primary key.
  */
 const runningColumns = (t: StoreTables) => ({
   sessionId: t.sessions.id,
   sessionMachineId: t.sessions.machineId,
   busy: activity(t).busy,
   activityAt: activity(t).activityAt,
-  observedAt: activity(t).observedAt,
-  // Aliased like the read above: `machine_id` is a column of both tables.
+  ...agentLiveColumns(t),
+  // Aliased like the read above: both saved readings have machine_id and saved_at.
   savedMachineId: sql<MachineId | null>`${activity(t).machineId}`.as('saved_machine_id'),
   savedAt: activity(t).savedAt,
+  agentMachineId: sql<MachineId | null>`${agentState(t).machineId}`.as('agent_machine_id'),
+  agentSavedAt: sql<number | null>`${agentState(t).savedAt}`.as('agent_saved_at'),
   linkHolder: sql<string | null>`${t.machineLinks.holder}`.as('link_holder'),
 })
 
@@ -208,10 +223,14 @@ const runningFrom = (db: StoreDrizzle, t: StoreTables) =>
       and(sameWorkspace(activity(t), t.sessions), eq(activity(t).sessionId, t.sessions.id)),
     )
     .leftJoin(
+      agentState(t),
+      and(sameWorkspace(agentState(t), t.sessions), eq(agentState(t).sessionId, t.sessions.id)),
+    )
+    .leftJoin(
       t.machineLinks,
       and(
         sameWorkspace(t.machineLinks, t.sessions),
-        eq(t.machineLinks.machineId, activity(t).machineId),
+        eq(t.machineLinks.machineId, t.sessions.machineId),
       ),
     )
 
@@ -422,17 +441,7 @@ export async function startAgentState(
 }
 
 const agentStateColumns = (t: StoreTables) => ({
-  state: agentState(t).state,
-  since: agentState(t).since,
-  needKind: agentState(t).needKind,
-  outcome: agentState(t).outcome,
-  errorClass: agentState(t).errorClass,
-  waitingAgents: agentState(t).waitingAgents,
-  waitingCommands: agentState(t).waitingCommands,
-  waitingTimers: agentState(t).waitingTimers,
-  turnStartedAt: agentState(t).turnStartedAt,
-  turnFinishedAt: agentState(t).turnFinishedAt,
-  workingMsTotal: agentState(t).workingMsTotal,
+  ...agentLiveColumns(t),
   contentJson: agentState(t).contentJson,
 })
 
@@ -612,53 +621,55 @@ export interface SessionPresentRow {
     | undefined
 }
 
-/** One running session with its saved activity, as the activity feed reads it. */
+interface RunningReading<Value> {
+  readonly value: Value
+  readonly machineId: MachineId
+  /** The database's clock at the write, epoch milliseconds. */
+  readonly savedAt: number
+}
+
+/** One running session with the two readings that supply the activity feed. */
 export interface RunningSessionActivityRow {
   readonly sessionId: SessionId
   /** The machine the session runs on. */
   readonly machineId: MachineId
-  /** Its saved activity; undefined before its first report. */
-  readonly saved:
-    | {
-        readonly busy: boolean
-        readonly activityAt: string | null
-        readonly observedAt: string
-        /** The machine that reported it. */
-        readonly machineId: MachineId
-        /** The database's clock at the write, epoch milliseconds. */
-        readonly savedAt: number
-        /** The holder of the reporting machine's `machine_links` row; undefined without one. */
-        readonly linkHolder: string | undefined
-      }
-    | undefined
+  readonly linkHolder: string | undefined
+  readonly activity: RunningReading<Pick<SavedSessionActivity, 'busy' | 'activityAt'>> | undefined
+  readonly agent: RunningReading<SessionAgentStateSaved> | undefined
 }
 
-interface RunningRow {
+interface RunningRow extends Omit<AgentStateColumns, 'contentJson'> {
   readonly sessionId: SessionId
   readonly sessionMachineId: MachineId
   readonly busy: boolean | number | null
   readonly activityAt: string | null
-  readonly observedAt: string | null
   readonly savedMachineId: MachineId | null
   readonly savedAt: number | string | null
+  readonly agentMachineId: MachineId | null
+  readonly agentSavedAt: number | string | null
   readonly linkHolder: string | null
 }
 
-const runningRowOf = (r: RunningRow): RunningSessionActivityRow => ({
-  sessionId: r.sessionId,
-  machineId: r.sessionMachineId,
-  saved:
-    r.observedAt === null || r.savedMachineId === null || r.savedAt === null
-      ? undefined
-      : {
-          busy: Boolean(r.busy),
-          activityAt: r.activityAt,
-          observedAt: r.observedAt,
-          machineId: r.savedMachineId,
-          savedAt: Number(r.savedAt),
-          linkHolder: r.linkHolder ?? undefined,
-        },
-})
+const runningRowOf = (r: RunningRow): RunningSessionActivityRow => {
+  const value = agentStateOf({ ...r, contentJson: null })
+  return {
+    sessionId: r.sessionId,
+    machineId: r.sessionMachineId,
+    linkHolder: r.linkHolder ?? undefined,
+    activity:
+      r.savedMachineId === null || r.savedAt === null
+        ? undefined
+        : {
+            value: { busy: Boolean(r.busy), activityAt: r.activityAt },
+            machineId: r.savedMachineId,
+            savedAt: Number(r.savedAt),
+          },
+    agent:
+      !value || r.agentMachineId === null || r.agentSavedAt === null
+        ? undefined
+        : { value, machineId: r.agentMachineId, savedAt: Number(r.agentSavedAt) },
+  }
+}
 
 /** The saved-readings tables of one workspace. Reached only from `modules/live-readings/`. */
 export class SavedReadingsRepository {

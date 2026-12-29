@@ -12,7 +12,15 @@
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { asMachineId, asSessionId, asUserId, type MachineId, type SessionId } from '@podium/model'
+import {
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type MachineId,
+  SessionAgentStateLive,
+  type SessionId,
+  savedOfAgentState,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SavedReadings } from '../modules/live-readings'
@@ -49,11 +57,16 @@ const value = (busy: boolean, second = 1): SavedSessionActivity => ({
   personSubmittedAt: null,
 })
 
-async function sessionRow(store: SessionStore, id: string, machineId: MachineId = M1) {
+async function sessionRow(
+  store: SessionStore,
+  id: string,
+  machineId: MachineId = M1,
+  agentKind: 'shell' | 'claude-code' = 'shell',
+) {
   await seedSessionRow(store, fixtureWriteScope(), {
     id: asSessionId(id),
     ownerUserId: asUserId('user-test-owner'),
-    agentKind: 'shell',
+    agentKind,
     cwd: '/w',
     title: id,
     name: null,
@@ -173,6 +186,84 @@ describe('reading saved activity', () => {
 })
 
 describe('reading the running set for the activity feed (POD-8049)', () => {
+  it('reads both saved values in one statement, keeping request content off the feed', async () => {
+    const store = await open()
+    const id = await sessionRow(store, 's-agent', M1, 'claude-code')
+    const shell = await sessionRow(store, 's-shell')
+    const starting = await sessionRow(store, 's-starting', M1, 'claude-code')
+    await store.sessions.updateColumns(fixtureWriteScope(), starting, { status: 'starting' })
+    const blocked = savedOfAgentState(
+      {
+        state: 'blocked',
+        since: at(1),
+        need: { kind: 'permission', summary: 'Private request' },
+        turnStartedAt: at(0),
+        workingMsTotal: 42,
+      },
+      at(1),
+    )
+    const repo = store.savedReadings
+    await repo.saveSessionActivity(id, { ...value(true), activityAt: at(5) }, at(5), M1)
+    await repo.saveSessionActivity(shell, value(true), at(4), M1)
+    await repo.saveSessionAgentState(id, blocked, at(1), M1)
+    await store.machineLinks.hold(M1, 'another-process', 'unix:/other.sock', Date.parse(at(0)))
+    const readings = new SavedReadings({
+      repository: repo,
+      links: { linkedHere: () => false, holder: 'this-process' },
+      publish: () => {},
+    })
+    const states = await repo.sessionAgentStates([id, starting])
+    expect(states.get(id)?.value.contentJson).toContain('Private request')
+    const { statements, result } = await countStatements(store, () =>
+      readings.readRunningActivity(),
+    )
+    expect(statements).toBe(1)
+    const byId = new Map(result.map((entry) => [entry.sessionId, entry]))
+    expect(byId.get(id)).toEqual({
+      sessionId: id,
+      machineId: M1,
+      activityAt: at(5),
+      busy: true,
+      live: true,
+      agent: SessionAgentStateLive.parse(blocked),
+      savedAt: states.get(id)?.savedAt,
+    })
+    expect(byId.get(shell)).toMatchObject({ busy: true, live: true, agent: null })
+    expect(byId.get(starting)).toMatchObject({
+      activityAt: null,
+      busy: false,
+      live: true,
+      agent: { state: 'unknown' },
+      savedAt: states.get(starting)?.savedAt,
+    })
+
+    // Both readings belong to M1. M2 is linked but has not reported anything yet.
+    await store.sessions.updateColumns(fixtureWriteScope(), id, { machineId: M2 })
+    await store.machineLinks.release(M1, 'another-process')
+    await store.machineLinks.hold(M2, 'another-process', 'unix:/other.sock', Date.parse(at(0)))
+    expect((await readings.readRunningActivity([id]))[0]).toMatchObject({
+      live: false,
+      agent: { state: 'unknown' },
+    })
+    // Fresh activity makes the entry live, without reviving the old agent's request.
+    await repo.saveSessionActivity(id, { ...value(false), activityAt: at(2) }, at(2), M2)
+    const named = await countStatements(store, () => readings.readRunningActivity([id, starting]))
+    expect(named.statements).toBe(1)
+    const moved = named.result.find((entry) => entry.sessionId === id)
+    expect(moved).toMatchObject({
+      live: true,
+      busy: false,
+      activityAt: at(2),
+      agent: { state: 'unknown', needKind: null, turnStartedAt: at(0), workingMsTotal: 42 },
+      savedAt: (await repo.sessionActivities([id])).get(id)?.savedAt,
+    })
+    expect(moved?.agent).toEqual(SessionAgentStateLive.parse(moved?.agent))
+    expect(named.result.find((entry) => entry.sessionId === starting)).toMatchObject({
+      live: false,
+      agent: { state: 'unknown' },
+    })
+  })
+
   it('reads every running session in one statement, with its saved value and its machine link', async () => {
     const store = await open()
     const saved = await sessionRow(store, 's-run-saved')

@@ -180,7 +180,9 @@ describe('live always wins', () => {
         live.live.applyActivityFeed([
           {
             kind: 'snapshot',
-            entries: [{ id: 'A', activityAt: iso(T0 + 10 * 60_000), busy: true, live: true }],
+            entries: [
+              { id: 'A', activityAt: iso(T0 + 10 * 60_000), busy: true, live: true, agent: null },
+            ],
           },
         ]),
       )

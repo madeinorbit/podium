@@ -4,6 +4,7 @@
  * visibility of the real composition are the store's (`store/saved-readings.test.ts`) and the
  * relay's (`activity-feed.socket.test.ts`).
  */
+import { SessionAgentStateLive, savedOfAgentState } from '@podium/model'
 import {
   type ActivityFeedEntry,
   type ActivityFeedServerMessage,
@@ -27,6 +28,19 @@ import { TOPIC_RESEND_LIMIT, type TopicTimers } from './topic-routing'
 const at = (minute: number, second = 0) =>
   `2026-12-10T12:${String(minute).padStart(2, '0')}:${String(second).padStart(2, '0')}.000Z`
 
+const working = SessionAgentStateLive.parse(
+  savedOfAgentState(
+    {
+      state: 'working',
+      since: at(3),
+      turnStartedAt: at(3),
+      turnFinishedAt: at(2),
+      workingMsTotal: 12_000,
+    },
+    at(3),
+  ),
+)
+
 /** The running set as the database holds it, and who may see what. */
 class World {
   readonly rows = new Map<string, RunningActivity>()
@@ -47,6 +61,7 @@ class World {
       activityAt: null,
       busy: false,
       live: true,
+      agent: null,
       savedAt: undefined,
       ...input,
     })
@@ -54,7 +69,10 @@ class World {
   }
 
   /** A report saved a new value: the database's clock moves. */
-  report(id: string, value: { busy?: boolean; activityAt?: string; live?: boolean }): void {
+  report(
+    id: string,
+    value: Partial<Pick<RunningActivity, 'busy' | 'activityAt' | 'live' | 'agent'>>,
+  ): void {
     const row = this.rows.get(id)
     if (!row) throw new Error(`no running ${id}`)
     this.savedClock += 1
@@ -212,7 +230,9 @@ describe('the snapshot (1)', () => {
   it('sends each subscriber exactly the running sessions it may see, with the saved values', async () => {
     const t = setup()
     t.world.run('shared', { activityAt: at(1), busy: true, savedAt: 5 }, ['alice', 'bob'])
-    t.world.run('alice-only', { activityAt: at(2), live: false, savedAt: 6 }, ['alice'])
+    t.world.run('alice-only', { activityAt: at(2), live: false, savedAt: 6, agent: working }, [
+      'alice',
+    ])
     t.world.run('nobodys', {}, [])
     const alice = t.connect('alice')
     const bob = t.connect('bob')
@@ -223,8 +243,8 @@ describe('the snapshot (1)', () => {
         type: 'activityFeedSnapshot',
         position: { epoch: 'boot.1', seq: 0 },
         entries: [
-          { id: 'shared', activityAt: at(1), busy: true, live: true },
-          { id: 'alice-only', activityAt: at(2), busy: false, live: false },
+          { id: 'shared', activityAt: at(1), busy: true, live: true, agent: null },
+          { id: 'alice-only', activityAt: at(2), busy: false, live: false, agent: working },
         ],
       },
     ])
@@ -232,7 +252,7 @@ describe('the snapshot (1)', () => {
       {
         type: 'activityFeedSnapshot',
         position: { epoch: 'boot.1', seq: 0 },
-        entries: [{ id: 'shared', activityAt: at(1), busy: true, live: true }],
+        entries: [{ id: 'shared', activityAt: at(1), busy: true, live: true, agent: null }],
       },
     ])
     // One read of the whole running set per subscribe, on the gateway's one registry.
@@ -258,14 +278,17 @@ describe('the snapshot (1)', () => {
       t.world.run(`0a1b2c3d-4e5f-4a6b-8c7d-${String(n).padStart(12, '0')}`, {
         activityAt: '2026-12-10T12:34:56.789Z',
         busy: n % 3 === 0,
+        agent: working,
       })
     }
     const alice = t.connect('alice')
     await t.subscribe(alice)
     const snapshot = last(alice)
     if (snapshot?.type !== 'activityFeedSnapshot') throw new Error('no snapshot')
-    const entryBytes = JSON.stringify(snapshot.entries[0]).length
-    const snapshotBytes = JSON.stringify(snapshot).length
+    const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value))
+    const before = snapshot.entries.map(({ agent: _agent, ...entry }) => entry)
+    const entryBytes = bytes(snapshot.entries[0])
+    const snapshotBytes = bytes(snapshot)
     const update = {
       type: 'activityFeedUpdate',
       position: { epoch: `${'f'.repeat(36)}.1`, seq: 1234 },
@@ -273,15 +296,45 @@ describe('the snapshot (1)', () => {
       removed: [],
     }
     console.log(
-      `activity feed bytes: entry ${entryBytes}, update of one entry ${JSON.stringify(update).length}, snapshot of 222 ${snapshotBytes}`,
+      `activity feed bytes: entry before ${bytes(before[0])}, with agent ${entryBytes}, with null ${bytes({ ...before[0], agent: null })}, update of one entry ${bytes(update)}, snapshot of 222 ${snapshotBytes}`,
     )
-    // A UUID and an ISO time are most of an entry; the snapshot is the entries and a comma each.
-    expect(entryBytes).toBeLessThanOrEqual(110)
-    expect(snapshotBytes).toBeLessThanOrEqual(222 * (110 + 1) + 100)
+    // Keep the original bounds on the activity fields and budget the agent separately.
+    const beforeBytes = bytes({ ...snapshot, entries: before })
+    expect(bytes(before[0])).toBeLessThanOrEqual(110)
+    expect(beforeBytes).toBeLessThanOrEqual(222 * (110 + 1) + 100)
+    expect(entryBytes - bytes(before[0])).toBeLessThanOrEqual(300)
+    expect(snapshotBytes - beforeBytes).toBe(222 * (entryBytes - bytes(before[0])))
   })
 })
 
 describe('changes (2)', () => {
+  it('sends an agent-only change in one batch and ten more as one frame with the last value', async () => {
+    const t = setup()
+    t.world.run('s1')
+    const alice = t.connect('alice')
+    const bob = t.connect('bob')
+    await t.subscribe(alice)
+    await t.subscribe(bob)
+    const report = (agent: SessionAgentStateLive) => {
+      t.world.report('s1', { agent })
+      t.input().activityChanged(['s1'])
+    }
+    report(working)
+    expect([...t.timers.pending.values()].map(({ ms }) => ms)).toEqual([1_000])
+    await t.tick()
+    const entry = { id: 's1', activityAt: null, busy: false, live: true, agent: working }
+    expect(updates(alice).map((frame) => frame.changed)).toEqual([[entry]])
+    for (let n = 1; n <= 10; n++) report({ ...working, workingMsTotal: 12_000 + n })
+    expect(t.timers.pending.size).toBe(1)
+    expect(updates(alice)).toHaveLength(1)
+    await t.tick()
+    expect(updates(alice).map((frame) => frame.changed)).toEqual([
+      [entry],
+      [{ ...entry, agent: { ...working, workingMsTotal: 12_010 } }],
+    ])
+    expect(named(bob)).toEqual(new Set())
+  })
+
   it('50 sessions reporting inside one second are one update with 50 entries per subscriber', async () => {
     const t = setup()
     for (let n = 0; n < 50; n++) t.world.run(`s${n}`, {}, ['alice', 'bob'])
@@ -321,7 +374,7 @@ describe('changes (2)', () => {
       {
         type: 'activityFeedUpdate',
         position: { epoch: 'boot.1', seq: 1 },
-        changed: [{ id: 's1', activityAt: at(4, 10), busy: true, live: true }],
+        changed: [{ id: 's1', activityAt: at(4, 10), busy: true, live: true, agent: null }],
         removed: [],
       },
     ])
@@ -389,7 +442,7 @@ describe('explicit removal (3)', () => {
       {
         type: 'activityFeedUpdate',
         position: { epoch: 'boot.1', seq: 1 },
-        changed: [{ id: 'fresh', activityAt: at(5), busy: false, live: true }],
+        changed: [{ id: 'fresh', activityAt: at(5), busy: false, live: true, agent: null }],
         removed: [],
       },
     ])
@@ -409,7 +462,7 @@ describe('explicit removal (3)', () => {
       {
         type: 'activityFeedUpdate',
         position: { epoch: 'boot.1', seq: 1 },
-        changed: [{ id: 'comes', activityAt: null, busy: false, live: true }],
+        changed: [{ id: 'comes', activityAt: null, busy: false, live: true, agent: null }],
         removed: ['goes'],
       },
     ])
@@ -493,7 +546,7 @@ describe('positions (5)', () => {
       {
         type: 'activityFeedUpdate',
         position: { epoch: 'boot.1', seq: 3 },
-        changed: [{ id: 's2', activityAt: null, busy: true, live: true }],
+        changed: [{ id: 's2', activityAt: null, busy: true, live: true, agent: null }],
         removed: ['s3'],
       },
     ])
@@ -543,7 +596,7 @@ describe('positions (5)', () => {
       {
         type: 'activityFeedSnapshot',
         position: { epoch: 'boot.2', seq: 0 },
-        entries: [{ id: 's1', activityAt: null, busy: false, live: true }],
+        entries: [{ id: 's1', activityAt: null, busy: false, live: true, agent: null }],
       },
     ])
   })
@@ -622,7 +675,7 @@ describe('signals between processes (6)', () => {
 describe('machine links (8)', () => {
   it('sends each subscriber one frame with the machine’s sessions last known, and live again later', async () => {
     const t = setup()
-    t.world.run('on-m1', { busy: true }, ['alice', 'bob'])
+    t.world.run('on-m1', { busy: true, agent: working }, ['alice', 'bob'])
     t.world.run('also-m1', {}, ['alice'])
     t.world.run('on-m2', { machineId: 'm2' as RunningActivity['machineId'] }, ['alice'])
     const alice = t.connect('alice')
@@ -635,12 +688,12 @@ describe('machine links (8)', () => {
     await t.tick()
     expect(updates(alice)).toHaveLength(1)
     expect(updates(alice)[0]?.changed).toEqual([
-      { id: 'on-m1', activityAt: null, busy: true, live: false },
-      { id: 'also-m1', activityAt: null, busy: false, live: false },
+      { id: 'on-m1', activityAt: null, busy: true, live: false, agent: working },
+      { id: 'also-m1', activityAt: null, busy: false, live: false, agent: null },
     ])
     // Bob may see the session (not necessarily its machine): the same frame for it.
     expect(updates(bob)[0]?.changed).toEqual([
-      { id: 'on-m1', activityAt: null, busy: true, live: false },
+      { id: 'on-m1', activityAt: null, busy: true, live: false, agent: working },
     ])
     t.world.report('on-m1', { live: true })
     t.world.report('also-m1', { live: true })

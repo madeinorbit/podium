@@ -4,9 +4,8 @@
  * feed's `listen`; the two-process test runs the same wiring. The feed listens only while it has
  * a subscriber.
  *
- * - `saved-reading`: a saved `session.activity` value, committed in any process (the writer's own
- *   too). After a transport reconnect (a signal may have been lost) the listener gets undefined,
- *   and the feed heals by `saved_at`.
+ * - `saved-reading`: a `session.activity` or `session.agentState` value committed in any process.
+ *   After a transport reconnect the listener gets undefined and the feed catches up by `saved_at`.
  * - local refresh `session`: a session started, stopped, was deleted, or got a new owner or issue.
  * - `machine-link`: another process's link to a machine went down or came back.
  * - `visibility` and `member-access`: a person's access moved; no resume may span that batch.
@@ -34,7 +33,9 @@ export function activityFeedSources(
         }
         const ids = names.flatMap((name) => {
           const parsed = parseSavedReadingName(name)
-          return parsed?.topic === 'session.activity' ? [parsed.recordId] : []
+          return parsed?.topic === 'session.activity' || parsed?.topic === 'session.agentState'
+            ? [parsed.recordId]
+            : []
         })
         if (ids.length > 0) inputs.activityChanged(ids)
       }),

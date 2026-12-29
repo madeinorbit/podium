@@ -11,6 +11,7 @@ const entry = (id: string, busy = false): ActivityFeedEntry => ({
   activityAt: '2026-12-10T12:00:00.000Z',
   busy,
   live: true,
+  agent: null,
 })
 
 function holder() {

@@ -473,6 +473,7 @@ describe('the activity feed (POD-8049)', () => {
     activityAt: '2026-12-10T12:00:00.000Z',
     busy: false,
     live: true,
+    agent: null,
     ...over,
   })
 

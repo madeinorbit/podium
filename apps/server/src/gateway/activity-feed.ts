@@ -1,7 +1,7 @@
 /**
  * THE ACTIVITY FEED (POD-8049; design "Records and realtime", POD-7368, part B, task 2).
  *
- * Every open client app learns the fine activity time and the busy flag of EVERY running session
+ * Every open client app learns the activity time, busy flag and agent state of EVERY running session
  * it may see (`starting` or `live`, not deleted), not only of sessions on screen. One feed per
  * workspace per process, on the gateway's one subscription registry (`ACTIVITY_FEED_KEY`), so a
  * socket close, an overflow close and a disconnect release it like any other subscription. The
@@ -21,13 +21,12 @@
  *   values of every id changed since, and the removals, against a fresh visibility check.
  *
  * WHAT PUTS AN ID IN A BATCH, on every process that holds a subscriber:
- * - a saved activity value: the `saved-reading` wake-up signal (POD-8050) names the session after
- *   the commit of every `reportActivity` that changed the row, to every process, the writer's own
- *   included. When its transport reconnects (a signal may have been lost), the batch reads the
- *   whole running set and sends the rows saved at or after the newest `saved_at` this process has
- *   seen minus {@link ACTIVITY_FEED_SAVED_OVERLAP_MS}. `saved_at` is the DATABASE's clock;
- *   `observed_at` is each machine's own, and a row from a machine whose clock is behind would
- *   never be read by it. The overlap covers a transaction that committed after a later one began.
+ * - saved activity or agent state: the `saved-reading` wake-up signal (POD-8050) names the session
+ *   after either row changes. When its transport reconnects (a signal may have been lost), the
+ *   batch reads the whole running set and sends entries with either reading saved at or after
+ *   the newest `saved_at` seen minus {@link ACTIVITY_FEED_SAVED_OVERLAP_MS}. The database
+ *   clock avoids missing updates from machines whose `observed_at` is behind. The overlap
+ *   covers a transaction that committed after a later one began.
  * - a session record that changed (start, stop, delete, a new owner or issue): local refresh
  *   (`modules/local-refresh`) names the session ids from the change log; `all` reads the whole
  *   running set and recomputes every subscriber's membership. A changed record only changes
@@ -93,7 +92,7 @@ export type ActivityFeedVisibility = (principal: Principal, sessionId: string) =
 
 /** What the feed is told; the composition calls these while {@link ActivityFeedDeps.listen} runs. */
 export interface ActivityFeedInputs {
-  /** Saved activity of these sessions changed; undefined: the signal reconnected, heal. */
+  /** Saved activity or agent state changed. Undefined means the signal reconnected. */
   activityChanged(sessionIds: readonly string[] | undefined): void
   /** These session records changed; `all`: any may have. */
   sessionsChanged(sessionIds: readonly string[] | 'all'): void
@@ -169,6 +168,7 @@ const entryOf = (row: RunningActivity): ActivityFeedEntry => ({
   activityAt: row.activityAt,
   busy: row.busy,
   live: row.live,
+  agent: row.agent,
 })
 
 /** Newest activity first; a session with no time yet last. */

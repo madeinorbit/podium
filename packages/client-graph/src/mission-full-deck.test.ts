@@ -828,7 +828,7 @@ describe('execution buckets', () => {
       liveFixture(pool).live.applyActivityFeed([
         {
           kind: 'snapshot',
-          entries: [{ id: 'shell', activityAt: stamp, busy: true, live: true }],
+          entries: [{ id: 'shell', activityAt: stamp, busy: true, live: true, agent: null }],
         },
       ]),
     )

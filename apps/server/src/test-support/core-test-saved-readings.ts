@@ -12,12 +12,14 @@
  */
 import { randomUUID } from 'node:crypto'
 import {
+  type AgentState,
   actorUser,
   asMachineId,
   asSessionId,
   asUserId,
   type MachineId,
   type SessionId,
+  savedOfAgentState,
 } from '@podium/model'
 import { type ActivityFeedServerMessage, SubscriptionRegistry } from '@podium/protocol'
 import { fixtureWriteScope } from '@podium/sync/testing'
@@ -31,12 +33,12 @@ import { SessionFactsReader } from '../modules/sessions/facts'
 import { SessionReadToolkit, type SessionReadToolkitDeps } from '../modules/sessions/read-toolkit'
 import { SessionRecords, subjectMeta } from '../modules/sessions/records'
 import type { SessionStore } from '../store'
-
+import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
 import { seedSessionRow } from './session-row-seed'
 
 export type CoreSavedReadingsOp =
   /** A running session of `machineId`, as a row. */
-  | { op: 'session'; sessionId: string; machineId: string }
+  | { op: 'session'; sessionId: string; machineId: string; agentKind?: 'shell' | 'claude-code' }
   /**
    * Save a value as `machineId` observed it, then name it to every process (`announce: false`:
    * the signal is lost, as when the transport drops it).
@@ -50,6 +52,16 @@ export type CoreSavedReadingsOp =
       activityAt?: string
       announce?: boolean
     }
+  | {
+      op: 'saveAgent'
+      sessionId: string
+      machineId: string
+      state: AgentState
+      observedAt: string
+      announce?: boolean
+    }
+  /** The actual running-set SQL for a plan check against this cluster's database. */
+  | { op: 'feedQueries' }
   /** Subscribe one connection of this process to the activity feed (POD-8049); its snapshot. */
   | { op: 'feed' }
   /** The activity feed frames this process's connection was sent, with the time of each. */
@@ -192,7 +204,7 @@ export function coreTestSavedReadings(
         await seedSessionRow(store, fixtureWriteScope(), {
           id: asSessionId(op.sessionId),
           ownerUserId: owner,
-          agentKind: 'shell',
+          agentKind: op.agentKind ?? 'shell',
           cwd: '/w',
           title: op.sessionId,
           name: null,
@@ -233,6 +245,31 @@ export function coreTestSavedReadings(
         const announcedAt = Date.now()
         if (saved && op.announce !== false) await readings.changed('session.activity', op.sessionId)
         return { saved, announcedAt }
+      }
+      case 'saveAgent': {
+        const saved = await readings.saveReading(
+          'session.agentState',
+          op.sessionId,
+          savedOfAgentState(op.state, op.observedAt),
+          op.observedAt,
+          asMachineId(op.machineId),
+        )
+        const announcedAt = Date.now()
+        if (saved && op.announce !== false)
+          await readings.changed('session.agentState', op.sessionId)
+        return { saved, announcedAt }
+      }
+      case 'feedQueries': {
+        const queries: string[] = []
+        const detach = probeStatements(store as unknown as StatementProbeHolder, ({ sql }) =>
+          queries.push(sql),
+        )
+        try {
+          await readings.readRunningActivity()
+          return queries
+        } finally {
+          detach()
+        }
       }
       case 'watch': {
         producer.start(op.sessionId)
