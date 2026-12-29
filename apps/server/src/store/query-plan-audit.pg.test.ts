@@ -1165,6 +1165,14 @@ const PLANNER_CHOICES: ReadonlyMap<string, PlannerChoice> = new Map<string, Plan
       ] as const,
   ),
   [
+    'apps/server/src/store/saved-readings.ts:presentByIds [4]',
+    {
+      off: NESTED_LOOP_ONLY,
+      reason:
+        "The present of the sessions asked for (POD-9448), by their keys: each with its saved agent state, its saved activity and its machine's link by primary key. On the seed the planner merges the workspace range of a saved table with the few sessions sorted by id; joined row by row it reads only their rows.",
+    },
+  ],
+  [
     'apps/server/src/store/messages.ts:settleNotifiable',
     {
       off: NESTED_LOOP_ONLY,

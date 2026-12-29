@@ -660,6 +660,11 @@ describe('acceptance 2: a session in a turn', () => {
     f.restarts.inTurn = async (id) => {
       if (id !== sessionId || !turn) return false
       turn = false
+      // A daemon reports the run started before it looks at its own state, and restates that
+      // state when the old process goes on (POD-9448). What it reported before that is dropped.
+      const { epoch, id: run } = restartsSent(f, sessionId).at(-1)!
+      const machine = f.store.hostMachine!.id
+      await reportToServer(f.reg, machine, 'machineCommandStarted', { epoch, id: run })
       await f.state(sessionId, 'working')
       return true
     }
