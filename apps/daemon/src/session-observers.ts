@@ -151,7 +151,7 @@ export interface SessionObserversDeps {
   onState?: (observation: TerminalStateObservation) => void
   /** The owner of each session's agent state, for what an agent reports itself (POD-9458). Absent
    *  (tests): only the old detection runs. */
-  agentState?: Pick<AgentStateOwner, 'report' | 'currentAgent'>
+  agentState?: Pick<AgentStateOwner, 'report' | 'readAgent'>
   /** Each causal observation that passes its lease, handed to the terminal driver in process
    *  (POD-7682). It used to reach the driver as the `agentObservation` frame on its way to the
    *  server; nothing about it is sent now. */
@@ -1700,7 +1700,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     const owner = deps.agentState
     if (!adapter?.statusReducer || !attachment.onStatus || !owner) return
     // After a restart, or on a renewed connection, it goes on from the last known state.
-    let state = owner.currentAgent(sessionId)
+    let state = owner.readAgent(sessionId)
     const reducer = adapter.statusReducer(state)
     let live = true
     let caughtUp = false

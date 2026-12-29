@@ -1128,16 +1128,22 @@ describe('an agent that reports its own state (POD-9458)', () => {
     const id = asSessionId(randomUUID())
     hold(d.reports, id)
     d.owner.onSpawn(id, 700)
-    expect(d.owner.currentAgent(id)).toMatchObject({ state: 'unknown', workingMsTotal: 700 })
+    expect(d.owner.readAgent(id)).toMatchObject({ state: 'unknown', workingMsTotal: 700 })
     d.sink(frame(id, turnStarted(1, at(0))))
     d.sink(seen(id, { kind: 'prompt_submitted' }))
+    // Parking and the sandbox's sleep read the agent's word when they hear of a change (POD-9455).
+    const heard: (AgentState | undefined)[] = []
+    d.owner.onChange((changed) => heard.push(d.owner.readAgent(changed)))
+    const old = d.owner.current(id)
     d.owner.report(id, waiting)
     d.owner.report(id, waiting)
+    expect(heard).toEqual([waiting])
+    expect(d.owner.current(id)).toEqual(old)
     const reported = d.set.length
     d.sink(seen(id, { kind: 'state_snapshot', state: idle }))
     // The daemon's own readers have the old form, the server the agent's word.
     expect(d.owner.current(id)?.phase).toBe('idle')
-    expect(d.owner.currentAgent(id)).toEqual(waiting)
+    expect(d.owner.readAgent(id)).toEqual(waiting)
     expect(d.set).toHaveLength(reported)
     d.close()
 
@@ -1145,13 +1151,13 @@ describe('an agent that reports its own state (POD-9458)', () => {
     expect(next.set).toEqual([])
     next.owner.onReattach(id, undefined)
     next.sink(seen(id, { kind: 'state_snapshot', state: { ...idle, phase: 'working' } }, 1, 2))
-    expect(next.owner.currentAgent(id)).toEqual(waiting)
+    expect(next.owner.readAgent(id)).toEqual(waiting)
     expect(next.set).toEqual([])
     // Another process has not said anything yet.
     next.owner.onSpawn(id, undefined)
     next.sink(seen(id, { kind: 'state_snapshot', state: idle }, 1, 3))
-    expect(next.owner.currentAgent(id)).toMatchObject({ state: 'idle' })
-    expect(next.owner.currentAgent(id)?.waitingOn).toBeUndefined()
+    expect(next.owner.readAgent(id)).toMatchObject({ state: 'idle' })
+    expect(next.owner.readAgent(id)?.waitingOn).toBeUndefined()
     next.close()
   })
 

@@ -266,7 +266,7 @@ describe('a Claude terminal that reports itself', () => {
     await play(daemon, host, entries.slice(0, stop + 1))
     // Delivery may type now, although the agent waits for its command.
     expect(daemon.owner.current(SESSION)?.phase).toBe('idle')
-    expect(daemon.owner.currentAgent(SESSION)?.waitingOn?.commands).toBe(1)
+    expect(daemon.owner.readAgent(SESSION)?.waitingOn?.commands).toBe(1)
     await daemon.stop()
   })
 })
@@ -307,7 +307,7 @@ describe('a daemon restart', () => {
       const entries = recording(name)
       const before = upTo(entries, last)
       await play(daemon, host, before)
-      const state = daemon.owner.currentAgent(SESSION)!
+      const state = daemon.owner.readAgent(SESSION)!
       expect(word(state)).toBe(now)
       await daemon.stop()
 
@@ -316,14 +316,14 @@ describe('a daemon restart', () => {
       next.start(link.attachment, 'reattach')
       await next.settle()
       // The old observer has started over from its transcript. It sets nothing.
-      expect(next.owner.currentAgent(SESSION)).toEqual(state)
+      expect(next.owner.readAgent(SESSION)).toEqual(state)
       link.picture()
       await next.settle()
-      expect(next.owner.currentAgent(SESSION)).toEqual(state)
+      expect(next.owner.readAgent(SESSION)).toEqual(state)
       expect(next.reports).toEqual([])
 
       await play(next, host, entries.slice(before.length))
-      expect(word(next.owner.currentAgent(SESSION)!)).toBe('idle done')
+      expect(word(next.owner.readAgent(SESSION)!)).toBe('idle done')
       await next.stop()
     })
   }
@@ -347,7 +347,7 @@ describe('a daemon restart', () => {
     const { daemon, host } = await started()
     await play(daemon, host, recording('plain-turn'))
     daemon.owner.onSpawn(SESSION, undefined)
-    expect(daemon.owner.currentAgent(SESSION)?.state).toBe('unknown')
+    expect(daemon.owner.readAgent(SESSION)?.state).toBe('unknown')
     await daemon.stop()
   })
 })

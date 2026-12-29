@@ -114,14 +114,13 @@ export interface AgentStateOwner {
    * gate when it changed. The old detection sets no state of this session after it.
    */
   report(sessionId: SessionId, state: AgentState): void
-  /**
-   * The stored `AgentState`, whichever source set it. For a session with none, the working time
-   * total its spawn or reattach message brought, as `unknown`; `undefined` without that.
-   */
-  currentAgent(sessionId: SessionId): AgentState | undefined
   /** The stored state in its old form, as the observers see it, or `undefined`. */
   current(sessionId: SessionId): ObservedAgentState | undefined
-  /** The local agent state, including work left after the turn, before the report gate. */
+  /**
+   * The local agent state, including work left after the turn, before the report gate: whichever
+   * source set it. For a session with none, `unknown` with the working time total its spawn or
+   * reattach message brought, or `undefined` without that.
+   */
   readAgent(sessionId: SessionId): AgentState | undefined
   /**
    * The session's process ends: report the state the gate still holds, now. Call it before the
@@ -134,7 +133,7 @@ export interface AgentStateOwner {
    */
   restate(sessionId: SessionId): void
   /**
-   * Hear every change of a stored state, after it is stored (a stop waiting for its turn to end
+   * Hear every change of a stored state, in either form, after it is stored (a stop waiting for its turn to end
    * listens here, POD-7675). Returns the unsubscribe.
    */
   onChange(listener: AgentStateListener): () => void
@@ -292,6 +291,17 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
     held.gate.close()
   }
 
+  const tell: AgentStateListener = (sessionId, value, replayed) => {
+    deps.onChanged?.(sessionId, value, replayed)
+    for (const listener of listeners) {
+      try {
+        listener(sessionId, value, replayed)
+      } catch (error) {
+        log.error('an agent state listener threw', { sessionId, err: error })
+      }
+    }
+  }
+
   const store = (
     sessionId: SessionId,
     next: ObservedAgentState,
@@ -318,14 +328,7 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       return undefined
     }
     if (!selfReported) offer(sessionId, agent, value, replayed)
-    deps.onChanged?.(sessionId, value, replayed)
-    for (const listener of listeners) {
-      try {
-        listener(sessionId, value, replayed)
-      } catch (error) {
-        log.error('an agent state listener threw', { sessionId, err: error })
-      }
-    }
+    tell(sessionId, value, replayed)
     return value
   }
 
@@ -443,19 +446,17 @@ export function createAgentStateOwner(deps: AgentStateOwnerDeps): AgentStateOwne
       // Never history: a restarted daemon is told the present state again, and only one that
       // differs from the stored state gets here.
       offer(sessionId, agent, oldFormOf(agent, seen), false)
-    },
-    currentAgent(sessionId) {
-      const stored = deps.store.readAgent(sessionId)
-      if (stored) return stored
-      const workingMsTotal = seeds.get(sessionId)
-      if (workingMsTotal === undefined) return undefined
-      return { state: 'unknown', since: new Date(now()).toISOString(), workingMsTotal }
+      // The old form did not change. Who reads the agent's own word asks `readAgent`.
+      tell(sessionId, seen, false)
     },
     current(sessionId) {
       return deps.store.read(sessionId)
     },
     readAgent(sessionId) {
-      return deps.store.readAgent(sessionId)
+      const stored = deps.store.readAgent(sessionId)
+      const workingMsTotal = seeds.get(sessionId)
+      if (stored || workingMsTotal === undefined) return stored
+      return { state: 'unknown', since: new Date(now()).toISOString(), workingMsTotal }
     },
     end,
     restate(sessionId) {
