@@ -6,6 +6,7 @@ import {
   type CloudPlace,
   cloudSleepState,
   isFinished,
+  type MachineId,
   type SandboxChoice,
   sandboxStartProgress,
   sandboxStepLabel,
@@ -24,7 +25,7 @@ export function sandboxes(pool: MobxPool) {
  * madeForIssueId. It describes the origin even after a session moves. */
 class Sandboxes {
   constructor(readonly pool: MobxPool) {}
-  readonly sandbox = companion((machine: MachineModel) => new Sandbox(machine))
+  readonly sandbox = companion((machine: MachineModel) => new Sandbox(machine, this))
   readonly task = companion((issue: IssueModel) => new TaskPlacement(issue, this))
   @lazy({ equals: compareShallow }) get machines() {
     return Array.from(this.pool.tables.machine.keys()).flatMap((id) => {
@@ -47,6 +48,7 @@ class Sandboxes {
 
 export function powerLabel(cloud: CloudMachineWire, online: boolean) {
   if (online) return 'Running'
+  if (cloud.capacityWait) return 'Waiting'
   if (cloud.powerObserved === 'failed') return 'Failed'
   const sleep = cloudSleepState(cloud, online)
   if (sleep === 'sleeping' || sleep === 'asleep') return 'Asleep'
@@ -56,7 +58,27 @@ export function powerLabel(cloud: CloudMachineWire, online: boolean) {
 const quantity = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '')
 
 export class Sandbox {
-  constructor(readonly machine: MachineModel) {}
+  constructor(
+    readonly machine: MachineModel,
+    private readonly view: Sandboxes,
+  ) {}
+  @lazy({ equals: compareShallow }) get sleepChoices(): Sandbox[] {
+    return this.view.named
+      .filter(
+        (machine) =>
+          machine !== this.machine &&
+          machine.cloud?.powerDesired === 'awake' &&
+          machine.cloud.powerObserved === 'awake' &&
+          machine.online &&
+          machine.availability?.daemon !== false,
+      )
+      .map((machine) => this.view.sandbox(machine))
+      .sort(
+        (a, b) =>
+          Number(!!a.interruptedBySleep.length) - Number(!!b.interruptedBySleep.length) ||
+          a.machine.name.localeCompare(b.machine.name),
+      )
+  }
   @lazy get online() {
     return this.machine.online && this.machine.availability?.daemon !== false
   }
@@ -135,9 +157,10 @@ export class Sandbox {
    * itself needs a retry through the cloud service. */
   async power(
     api: Parameters<typeof submitNow>[0],
-    action: 'sleep' | 'wake' | 'retry' | 'delete',
+    action: 'sleep' | 'wake' | 'retry' | 'delete' | 'cancelStart',
     session: SessionModel | undefined,
     resume: (id: SessionModel['sessionId']) => Promise<{ ok: boolean; reason?: string }>,
+    sleepTarget?: MachineId,
   ) {
     if (action === 'retry' && this.state !== 'Failed' && session) {
       const result = await resume(session.sessionId)
@@ -147,7 +170,10 @@ export class Sandbox {
     await submitNow(
       api,
       `cloud.${action}`,
-      { machineId: this.machine.id },
+      {
+        machineId: action === 'sleep' ? (sleepTarget ?? this.machine.id) : this.machine.id,
+        ...(action === 'cancelStart' && session ? { sessionId: session.sessionId } : {}),
+      },
       {
         confirmed: action === 'sleep' || action === 'delete',
       },
@@ -207,6 +233,11 @@ export type StartSession = Pick<
 >
 
 export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
+  if (cloud.capacityWait && !online) {
+    const { awake, limit } = cloud.capacityWait
+    const count = awake !== undefined && limit !== undefined ? ` (${awake} of ${limit} awake)` : ''
+    return { label: `Waiting for a free sandbox${count}`, waiting: true }
+  }
   const state = powerLabel(cloud, online)
   const waking =
     cloudSleepState(cloud, online) === 'waking' ||

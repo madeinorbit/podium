@@ -208,22 +208,35 @@ async function workspaceShots(url) {
         })
         console.log('Captured', width, theme, file)
       }
-      for (const scene of [
-        'starting',
-        'failed',
-        'sleeping',
-        'composer',
-        'list',
-        'dialog',
-        'sign-in',
-      ]) {
+      for (const scene of process.argv.includes('--queue')
+        ? ['queued']
+        : ['starting', 'failed', 'sleeping', 'composer', 'list', 'dialog', 'sign-in']) {
         try {
           await page.goto(url + '?demo=1&scene=' + scene + '&theme=' + theme)
           await page
             .locator('[data-scene]')
             .first()
             .waitFor({ timeout: scene === 'starting' ? 45000 : 10000 })
-          if (scene === 'dialog') {
+          if (scene === 'queued') {
+            const task = page.getByTestId('issue-page')
+            await expect(
+              task.getByText('Waiting for a free sandbox (2 of 2 awake)').first(),
+            ).toBeVisible()
+            await expect(
+              task.getByRole('button', { name: 'Run on a machine instead' }).first(),
+            ).toBeVisible()
+            await expect(
+              task.getByRole('button', { name: 'Cancel', exact: true }).first(),
+            ).toBeVisible()
+            await capture(scene)
+            await task.getByRole('button', { name: 'Put one to sleep' }).first().click()
+            const choices = page.getByRole('dialog').getByRole('button', { name: /Idle|Working/ })
+            await expect(choices.nth(0)).toHaveText(/Idle/)
+            await expect(choices.nth(1)).toHaveText(/Working/)
+            await capture('free-place')
+            await choices.nth(1).click()
+            await expect(page.getByRole('dialog').getByText(/Sleep pauses/)).toBeVisible()
+          } else if (scene === 'dialog') {
             const dialog = page.getByRole('dialog')
             await dialog.getByLabel('Title', { exact: true }).fill('Check the PDF layout')
             await dialog

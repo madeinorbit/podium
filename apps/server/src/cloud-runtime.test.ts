@@ -235,6 +235,13 @@ describe('the cloud machine calls (POD-8516)', () => {
     })
   })
 
+  it('retains the no-capacity code when the host refuses immediately', async () => {
+    const provider = providerResponse({ status: 409, body: { error: 'no-capacity' } })
+    await expect(provider.createMachine(machineRequest, 'k')).rejects.toMatchObject({
+      code: 'no-capacity',
+    })
+  })
+
   it('keeps the status, the code and a quota reason a person may read', async () => {
     const provider = providerResponse({
       status: 422,

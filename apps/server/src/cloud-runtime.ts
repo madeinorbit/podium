@@ -305,7 +305,8 @@ export function createHostedCloudRuntimeProvider({
         throw new CloudRuntimeCredentialError()
       }
       const code =
-        typeof envelope.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(envelope.error)
+        typeof envelope.error === 'string' &&
+        (envelope.error === 'no-capacity' || /^[a-z][a-z0-9_]{0,63}$/.test(envelope.error))
           ? envelope.error
           : undefined
       const reason =

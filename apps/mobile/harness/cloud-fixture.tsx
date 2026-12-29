@@ -14,7 +14,12 @@ import { color } from '../src/theme/theme'
 export function sandboxFixture(scene: string) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
   const live = liveFixture(pool)
-  const observed = ['asleep', 'waking', 'failed', 'provisioning'].includes(scene) ? scene : 'awake'
+  const observed =
+    scene === 'queued'
+      ? 'provisioning'
+      : ['asleep', 'waking', 'failed', 'provisioning'].includes(scene)
+        ? scene
+        : 'awake'
   const online = observed === 'awake' && scene !== 'connecting'
   const createdAt = new Date(Date.now() - 12000).toISOString()
   const session = {
@@ -47,6 +52,10 @@ export function sandboxFixture(scene: string) {
             size: 'medium',
             powerDesired: scene === 'asleep' ? 'asleep' : 'awake',
             powerObserved: observed,
+            capacityWait:
+              scene === 'queued'
+                ? { kind: 'create', reason: 'limit', awake: 2, limit: 2 }
+                : undefined,
             failureCode: scene === 'failed' ? 'limit' : null,
             createdAt,
             observedAt: createdAt,
@@ -79,6 +88,51 @@ export function sandboxFixture(scene: string) {
         },
       ],
     })
+  if (scene === 'queued') {
+    for (const id of ['work', 'idle']) {
+      pool.apply({
+        type: 'update',
+        rows: [
+          {
+            kind: 'machine',
+            id,
+            value: {
+              id,
+              name: id === 'idle' ? 'PDF layout' : 'Login page',
+              owned: true,
+              use: 'granted',
+              sandbox: true,
+              cloud: {
+                machineId: id,
+                purpose: 'sandbox',
+                powerDesired: 'awake',
+                powerObserved: 'awake',
+                createdAt,
+              },
+            } as never,
+          },
+          {
+            kind: 'session',
+            id,
+            value: {
+              ...session,
+              sessionId: id,
+              machineId: id,
+              issueId: null,
+              status: 'live',
+              agentState: id === 'work' ? { phase: 'working', since: createdAt } : undefined,
+            } as never,
+          },
+        ],
+      })
+      live.condition(id, {
+        online: true,
+        since: null,
+        lastSeenAt: createdAt,
+        availability: { epoch: 'fixture', daemon: true, supervisor: true, server: false },
+      })
+    }
+  }
   live.condition('box', {
     online,
     since: null,

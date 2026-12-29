@@ -656,6 +656,10 @@ export const cloudMachines = pgTable(
       .default(sql`'machine'`)
       .$type<SqliteRow<'cloudMachines'>['purpose']>(),
     provider: textC('provider').$type<SqliteRow<'cloudMachines'>['provider']>(),
+    requestedProvider:
+      textC('requested_provider').$type<SqliteRow<'cloudMachines'>['requestedProvider']>(),
+    startOrder: int8('start_order').$type<SqliteRow<'cloudMachines'>['startOrder']>(),
+    capacityWait: jsonValue('capacity_wait').$type<SqliteRow<'cloudMachines'>['capacityWait']>(),
     runtimeRef: textC('runtime_ref').$type<SqliteRow<'cloudMachines'>['runtimeRef']>(),
     size: textC('size').notNull().$type<SqliteRow<'cloudMachines'>['size']>(),
     powerDesired: textC('power_desired')
@@ -699,6 +703,7 @@ export const cloudMachines = pgTable(
   (table) => [
     primaryKey({ name: 'cloud_machines_pk', columns: [table.workspaceId, table.machineId] }),
     uniqueIndex('idx_cloud_machines_runtime_ref').on(table.workspaceId, table.runtimeRef),
+    index('idx_cloud_machines_start').on(table.workspaceId, table.startOrder),
     foreignKey({
       name: 'fk_cloud_machines_machine_id_machines_id_fk',
       columns: [table.workspaceId, table.machineId],

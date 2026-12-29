@@ -1,25 +1,27 @@
 /**
  * THE CLOUD MACHINE JOBS: THE HANDLERS (POD-8516; design record docs/design/cloud-machines.md
  * 5.5). Scheduled by the cloud commands (`machines.ts`, `jobs-refs.ts`), run by the background
- * worker. No polling: the control plane reports each operation's end on
+ * worker. The control plane reports each operation's end on
  * `POST /internal/cloud-machines/operation-ended` (`operation-ended-route.ts`), and the reconcile
  * job corrects what a lost report left behind.
  *
  * A LIFECYCLE JOB (`cloud-machine-create`, `-wake`, `-sleep`, `-delete`):
  *  1. reads its row, and returns done if `power_desired` or the generation moved on, or if this
  *     generation's operation is already stored (a run again after a crash);
- *  2. otherwise calls the control plane ONCE, outside any transaction (10 s timeout,
+ *  2. admits a queued create or wake under the workspace lock before calling the provider.
+ *     While waiting, the job is due again in 30 seconds or when another machine frees a place.
+ *  3. requests the operation outside any transaction (10 s timeout,
  *     `Idempotency-Key <machineId>:<kind>:<generation>`, the workspace as tenant). A machine with
  *     no runtime yet is created (by `create`, or by a `wake` after a failed create); a `create`
- *     asked for again (`cloud.retry`) deletes the runtime that never enrolled first; a `sleep` or
+ *     asked for again after a failure discards the runtime that never enrolled first. A `sleep` or
  *     `delete` of a machine with no runtime needs no call;
- *  3. stores what the call answered in one short transaction with the job's finish: the runtime
+ *  4. stores what the call answered in one short transaction with the job's finish: the runtime
  *     id, the operation, and the state it runs in (an operation that already ended is applied at
  *     once). A create whose machine is no longer wanted awake schedules the job of the current
  *     wish in that transaction, so the runtime it made is slept or deleted.
  *
  * Refusals: a runtime the control plane does not know fails the machine ("machine lost"; for a
- * delete it is deleted), a full cloud fails it with the control plane's reason, and a request the
+ * delete it is deleted), a full cloud keeps the start queued, and a request the
  * control plane will never accept fails it; a busy runtime (409), a network error or a timeout is
  * thrown, and the job retries with back-off, then parks.
  *
@@ -27,7 +29,7 @@
  * cloud machine): lists the workspace's runtimes once and corrects `power_observed` both ways; a
  * runtime the control plane does not know fails its machine ("machine lost"); an operation past
  * its deadline (create 10 minutes, the others 5) fails its machine. A control plane that cannot be
- * reached marks nothing failed.
+ * reached marks nothing failed. A sandbox still failed after one day is scheduled for deletion.
  */
 import { createLogger } from '@podium/logger'
 import {
@@ -45,9 +47,12 @@ import {
   CloudRuntimeUnavailableError,
   createCloudRuntimeProviderFromEnv,
 } from '../../cloud-runtime'
+import { LimitsUnavailable } from '../../plan-limits'
+import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
 import type { CloudMachineRow } from '../../store/cloud-machines'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
+import { admitStart, CAPACITY_CHECK_MS, providerFull, waitForProvider } from './capacity'
 import { judgeSandbox } from './end'
 import {
   CLOUD_MACHINE_JOBS,
@@ -71,6 +76,7 @@ import {
 import { type IdleSleepDue, stopping, wakeRefusal } from './power'
 import { orderLastSave, orderSleep, prepareId } from './prepare-sleep'
 import { beginReturn } from './return'
+import { returnStateOf } from './return-refs'
 
 const log = createLogger('server:cloud')
 
@@ -103,6 +109,7 @@ type CallOutcome =
       readonly operation: CloudOperation
     }
   | { readonly kind: 'no-runtime' }
+  | { readonly kind: 'full' }
   | { readonly kind: 'lost' }
   | { readonly kind: 'refused'; readonly code: string; readonly reason: string }
 
@@ -131,12 +138,6 @@ async function issueLabel(store: SessionStore, issueId: IssueId): Promise<{ issu
   if (issue === null || issue === undefined) return {}
   const prefix = await store.repos.prefixForPath(issue.repoPath)
   return { issue: prefix === null ? `#${issue.seq}` : formatIssueRef(prefix, issue.seq) }
-}
-
-/** The provider the member asked for: a runtime that was made wrote its own over it. */
-async function askedProvider(store: SessionStore, row: CloudMachineRow): Promise<string | null> {
-  if (row.madeForIssueId === null) return null
-  return (await store.issues.getIssue(row.madeForIssueId))?.cloudPlace?.provider ?? null
 }
 
 /** Ask for a runtime that never became a machine to be deleted; one that is gone is success. */
@@ -178,7 +179,7 @@ async function callControlPlane(
     if (row.runtimeRef === null || replaces !== undefined) {
       if (kind === 'sleep' || kind === 'delete') return { kind: 'no-runtime' }
       const machine = await store.machines.getMachine(row.machineId)
-      const asked = replaces === undefined ? row.provider : await askedProvider(store, row)
+      const asked = replaces === undefined ? row.provider : row.requestedProvider
       const created = await provider.createMachine(
         {
           tenantId,
@@ -212,6 +213,8 @@ async function callControlPlane(
     }
     if (!(error instanceof CloudControlPlaneError)) throw error
     if (error.status === 404) return { kind: 'lost' }
+    if ((kind === 'create' || kind === 'wake') && error.code === 'no-capacity')
+      return { kind: 'full' }
     if (error.code === 'quota_exceeded') {
       return { kind: 'refused', code: 'limit', reason: error.reason ?? CLOUD_AT_CAPACITY }
     }
@@ -250,7 +253,11 @@ async function storeOutcome(
     if (newRuntime) {
       await store.cloudMachines.setRuntimeRef(machineId, outcome.runtimeId, outcome.provider)
       // It takes over from a deleted one: the code and the saved work go into it (POD-9333).
-      if (row.returnJson !== null) await beginReturn(store, machineId)
+      // A replacement for a full host inherits the commands already waiting
+      // for this machine. Do not send the same restores a second time.
+      const state = returnStateOf(row)
+      if (state && !state.failed && !Object.keys(state.open).length)
+        await beginReturn(store, machineId)
     }
     if (!current(row, kind, generation)) {
       // A runtime made for a wish that moved on: the current wish's job takes it from here.
@@ -289,6 +296,9 @@ async function storeOutcome(
   }
   if (!current(row, kind, generation)) return
   switch (outcome.kind) {
+    case 'full':
+      if (kind === 'create' || kind === 'wake') await waitForProvider(store, row, kind, at)
+      return
     case 'no-runtime':
       await observeCloudMachine(store, row, {
         powerObserved: kind === 'delete' ? 'deleted' : 'asleep',
@@ -372,7 +382,7 @@ export async function runLifecycleJob(
   const row = await store.cloudMachines.get(machineId)
   if (row === undefined || !current(row, kind, generation)) return 'skipped'
   const prepared = kind === 'sleep' && row.operationKind === 'prepared-sleep'
-  if (row.operationRef !== null && !prepared) return 'skipped'
+  if (row.capacityWait || (row.operationRef !== null && !prepared)) return 'skipped'
   // Only an enrolled machine can have a daemon to stop. A sleep ordered while
   // creating a machine with no daemon keeps the original provider-only path.
   if (
@@ -415,7 +425,14 @@ export async function reconcileCloudMachines(
   for (const listed of rows) {
     // The row as it is now: a command or a report may have written it since the list was read.
     const row = await store.cloudMachines.get(listed.machineId)
-    if (row === undefined || row.powerObserved === 'deleted') continue
+    if (
+      row === undefined ||
+      row.powerObserved === 'deleted' ||
+      row.capacityWait ||
+      row.generation !== listed.generation ||
+      row.runtimeRef !== listed.runtimeRef
+    )
+      continue
     if (
       stopping(row) &&
       row.operationKind !== 'sleep' &&
@@ -426,7 +443,13 @@ export async function reconcileCloudMachines(
     const runtime = row.runtimeRef === null ? undefined : byId.get(row.runtimeRef)
     let observation = row.runtimeRef === null ? undefined : lostOrDeleted(row, runtime, at)
     if (runtime !== undefined && listedAfter(row, runtime)) {
-      observation = observationOf(runtime.state, runtime.failure, at)
+      // A refused wake leaves the runtime asleep with no failure on it.
+      // Its operation still carries the reason if the callback was lost.
+      const op = runtime.operation
+      observation =
+        op?.id === row.operationRef && op?.status === 'failed' && op.error?.code === 'no-capacity'
+          ? endedObservation(op, at)
+          : observationOf(runtime.state, runtime.failure, at)
     }
     const next = observation ?? row
     // An operation past its deadline: the state it runs in has lasted too long.
@@ -451,7 +474,8 @@ export async function reconcileCloudMachines(
  * it again, five minutes later, for ever.
  */
 function listedAfter(row: CloudMachineRow, runtime: CloudRuntime): boolean {
-  if (IN_FLIGHT.has(row.powerObserved) && row.operationRef !== null) {
+  if (IN_FLIGHT.has(row.powerObserved)) {
+    if (row.operationRef === null) return false
     if (runtime.operation?.id !== row.operationRef) return false
   }
   return !(row.powerObserved === 'failed' && IN_FLIGHT.has(observedOf(runtime.state)))
@@ -484,31 +508,41 @@ export function defineCloudMachineJobs(
       run: async (ctx) => {
         const store = ctx.store
         if (store === undefined) throw new Error(`${ctx.kind} is a workspace's job`)
-        // A command may be created by any writer, including a report transaction
-        // without an API principal. It reserves a wake there. Admit that reservation
-        // here, before any provider call, with the current plan outside the write.
-        if (kind === 'wake' && ctx.services) {
-          const limits = await (await ctx.services()).cloudMachines.wakeLimits()
-          if (limits !== undefined) {
-            const id = asMachineId(ctx.key)
-            const refused = await store.transact(async () => {
+        const provider = providerOf()
+        if (kind === 'create' || kind === 'wake') {
+          const id = asMachineId(ctx.key)
+          const generation = ctx.payload.generation
+          const before = await store.cloudMachines.get(id)
+          if (!before || !current(before, kind, generation) || before.operationRef) return 'done'
+          if (before.capacityWait) {
+            // Both the plan and capabilities may be network calls.
+            let limits: WorkspaceLimits['cloudMachines'] | null
+            try {
+              limits = await (await ctx.services?.())?.cloudMachines.wakeLimits()
+            } catch (error) {
+              if (error instanceof LimitsUnavailable)
+                return { again: { delayMs: CAPACITY_CHECK_MS } }
+              throw error
+            }
+            if (ctx.signal.aborted) return { again: { delayMs: 0 } }
+            const full = await providerFull(provider, before)
+            const admitted = await ctx.checkpoint(async () => {
               const row = await store.cloudMachines.get(id)
-              if (!row || !current(row, kind, ctx.payload.generation) || row.operationRef)
-                return false
-              const reason = await wakeRefusal(store, row, limits)
-              if (!reason) return false
-              await store.cloudMachines.setDesired(id, 'asleep', row.generation)
-              await store.cloudMachines.observe(
-                id,
-                failureObservation('limit', reason, new Date(now()).toISOString()),
-              )
-              return true
+              if (!row || !current(row, kind, generation) || row.operationRef) return 'stale'
+              const at = new Date(now()).toISOString()
+              const reason = wakeRefusal(row, limits)
+              if (reason) {
+                await observeCloudMachine(store, row, failureObservation('limit', reason, at))
+                return 'stale'
+              }
+              return await admitStart(store, row, kind, limits ?? undefined, full, at)
             })
-            if (refused) return 'done'
+            if (admitted === 'stale') return 'done'
+            if (!admitted) return { again: { delayMs: CAPACITY_CHECK_MS } }
           }
         }
         const ran = await runLifecycleJob(
-          providerOf(),
+          provider,
           store,
           kind,
           asMachineId(ctx.key),

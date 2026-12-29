@@ -1,5 +1,6 @@
 /** Stored cloud-machine values and their synced record, without repository or capture wiring. */
 import type {
+  CloudCapacityWait,
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
   CloudMachinePurpose,
@@ -16,6 +17,9 @@ export interface CloudMachineRow {
   readonly madeForIssueId: IssueId | null
   readonly purpose: CloudMachinePurpose
   readonly provider: string | null
+  readonly requestedProvider: string | null
+  readonly startOrder: number | null
+  readonly capacityWait: CloudCapacityWait | null
   readonly runtimeRef: string | null
   readonly size: CloudMachineSize
   readonly powerDesired: CloudMachinePowerDesired
@@ -48,6 +52,9 @@ export function cloudMachineWireOf(row: CloudMachineRow): CloudMachineWire {
     size: row.size,
     powerDesired: row.powerDesired,
     powerObserved: row.powerObserved,
+    ...(row.capacityWait && row.capacityWait.reason !== 'pending'
+      ? { capacityWait: row.capacityWait }
+      : {}),
     observedAt: row.observedAt,
     failureCode: row.failureCode,
     failureReason: row.failureReason,

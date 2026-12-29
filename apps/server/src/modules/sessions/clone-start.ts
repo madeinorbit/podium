@@ -532,6 +532,7 @@ export async function endStartWait(
   scope: WriteScope,
   sessionId: SessionId,
   now: string = new Date().toISOString(),
+  keepPlan = false,
 ): Promise<boolean> {
   const row = await store.sessions.getSession(sessionId)
   const waitsOn = row?.startWaitsOn
@@ -544,7 +545,7 @@ export async function endStartWait(
       stoppedAt: now,
       stopReason: 'self',
       startWaitsOn: null,
-      startRunJson: null,
+      startRunJson: keepPlan ? (row.startRunJson ?? null) : null,
     },
     { startWaitsOn: waitsOn },
   )

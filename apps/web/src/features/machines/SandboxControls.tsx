@@ -2,7 +2,7 @@ import { sandboxMoveChoices, sandboxSleepWarning } from '@podium/client-core/clo
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
 import type { Sandbox } from '@podium/client-graph/sandbox-view'
-import { type MachineFacts, sandboxNotices } from '@podium/model/browser'
+import { type MachineFacts, type MachineId, sandboxNotices } from '@podium/model/browser'
 import {
   ChevronDown,
   Cloud,
@@ -66,9 +66,9 @@ export interface DeletePreview {
   work: string[]
   saved: boolean
 }
-type Power = 'sleep' | 'wake' | 'retry' | 'delete'
+type Power = 'sleep' | 'wake' | 'retry' | 'delete' | 'cancelStart'
 export interface SandboxActions {
-  power: (action: Power) => Promise<void>
+  power: (action: Power, sleepTarget?: MachineId) => Promise<void>
   terminal: () => void
   move: (machine: MachineFacts) => void
   preview: () => Promise<DeletePreview | null>
@@ -90,16 +90,18 @@ export const SandboxControls = observer(function SandboxControls({
   signIn?: (label: string) => ReactNode
   actions: SandboxActions
 }) {
-  const [dialog, setDialog] = useState<'sleep' | 'delete' | 'move'>()
+  const [dialog, setDialog] = useState<'sleep' | 'delete' | 'move' | 'choose'>()
+  const [sleepId, setSleepId] = useState<MachineId>()
+  const sleeper = sleepId ? box.sleepChoices.find((choice) => choice.machine.id === sleepId) : box
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const cloud = box.machine.cloud
-  const power = async (action: Power) => {
+  const power = async (action: Power, sleepTarget?: MachineId) => {
     if (busy) return
     setBusy(true)
     setError('')
     try {
-      await actions.power(action)
+      await actions.power(action, sleepTarget)
       setDialog(undefined)
     } catch (cause) {
       const reason = cause instanceof Error ? cause.message : String(cause)
@@ -144,7 +146,8 @@ export const SandboxControls = observer(function SandboxControls({
                   ))}
                   {box.agents.map((agent) => (
                     <li key={agent.id} className="break-words">
-                      {agent.agentKind === 'shell' ? 'Terminal' : 'Agent'} · {sessionDisplayName(agent)}
+                      {agent.agentKind === 'shell' ? 'Terminal' : 'Agent'} ·{' '}
+                      {sessionDisplayName(agent)}
                     </li>
                   ))}
                 </ul>
@@ -169,6 +172,7 @@ export const SandboxControls = observer(function SandboxControls({
               <DropdownMenuItem
                 disabled={box.state !== 'Running'}
                 onClick={() => {
+                  setSleepId(undefined)
                   if (box.interruptedBySleep.length) setDialog('sleep')
                   else void power('sleep')
                 }}
@@ -195,11 +199,14 @@ export const SandboxControls = observer(function SandboxControls({
           signIn={signIn}
           busy={busy}
           retry={() => power('retry')}
+          cancel={() => power('cancelStart')}
+          putToSleep={() => setDialog('choose')}
           instead={
             session && (
               <button
                 type="button"
                 className="font-medium text-text-strong hover:underline"
+                disabled={busy}
                 onClick={() => setDialog('move')}
               >
                 Run on a machine instead
@@ -222,10 +229,49 @@ export const SandboxControls = observer(function SandboxControls({
             <DialogTitle>
               {dialog === 'delete'
                 ? 'Delete sandbox?'
-                : dialog === 'sleep'
-                  ? 'Put sandbox to sleep?'
-                  : 'Move to a machine'}
+                : dialog === 'choose'
+                  ? 'Put one to sleep'
+                  : dialog === 'sleep'
+                    ? sleeper
+                      ? `Put ${sleeper.machine.name} to sleep?`
+                      : 'Sandbox no longer available'
+                    : 'Move to a machine'}
             </DialogTitle>
+            {dialog === 'choose' && (
+              <>
+                <DialogDescription>
+                  {box.sleepChoices.length
+                    ? 'Choose a sandbox to free a place. Its work stays on disk.'
+                    : 'You have no awake sandboxes to put to sleep. Your start will continue when a place opens.'}
+                </DialogDescription>
+                <div className="flex max-h-64 flex-col gap-1 overflow-y-auto">
+                  {box.sleepChoices.map((choice) => {
+                    const working = choice.interruptedBySleep.length > 0
+                    return (
+                      <Button
+                        key={choice.machine.id}
+                        variant="ghost"
+                        disabled={busy || !cloud.capacityWait}
+                        className="justify-between gap-3"
+                        onClick={() => {
+                          if (working) {
+                            setSleepId(choice.machine.id)
+                            setDialog('sleep')
+                          } else void power('sleep', choice.machine.id)
+                        }}
+                      >
+                        <span className="truncate">
+                          {choice.tasks[0]?.title || choice.machine.name}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {working ? 'Working' : 'Idle'}
+                        </span>
+                      </Button>
+                    )
+                  })}
+                </div>
+              </>
+            )}
             {dialog === 'move' && session && (
               <>
                 <DialogDescription>
@@ -238,11 +284,11 @@ export const SandboxControls = observer(function SandboxControls({
                 />
               </>
             )}
-            {dialog === 'sleep' && (
+            {dialog === 'sleep' && sleeper && (
               <>
                 <DialogDescription>{sandboxSleepWarning}</DialogDescription>
                 <ul className="max-h-44 space-y-1 overflow-y-auto break-words text-xs text-foreground/80">
-                  {box.interruptedBySleep.map((agent) => (
+                  {sleeper.interruptedBySleep.map((agent) => (
                     <li key={agent.id}>
                       {agent.agentKind === 'shell' ? 'Open terminal' : 'Working'} ·{' '}
                       {sessionDisplayName(agent)}
@@ -253,7 +299,10 @@ export const SandboxControls = observer(function SandboxControls({
                   <Button variant="ghost" onClick={() => setDialog(undefined)}>
                     Cancel
                   </Button>
-                  <Button disabled={busy} onClick={() => power('sleep')}>
+                  <Button
+                    disabled={busy || (!!sleepId && !cloud.capacityWait)}
+                    onClick={() => power('sleep', sleepId)}
+                  >
                     Put to sleep
                   </Button>
                 </DialogFooter>

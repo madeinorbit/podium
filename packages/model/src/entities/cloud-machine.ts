@@ -108,6 +108,16 @@ export const CloudMachinePowerObserved = z.enum([
 ])
 export type CloudMachinePowerObserved = z.infer<typeof CloudMachinePowerObserved>
 
+// A queued start has no provider operation in flight. Its job checks again
+// against the current plan. A provider can be full below the plan limit.
+export const CloudCapacityWait = z.object({
+  kind: z.enum(['create', 'wake']),
+  reason: z.enum(['pending', 'turn', 'limit', 'provider']),
+  awake: z.number().int().nonnegative().optional(),
+  limit: z.number().int().nonnegative().optional(),
+})
+export type CloudCapacityWait = z.infer<typeof CloudCapacityWait>
+
 export const CloudMachineWire = z.object({
   machineId: MachineIdField,
   /** The task whose start made it, for display only; null for a member's own cloud machine. Who
@@ -119,6 +129,7 @@ export const CloudMachineWire = z.object({
   size: CloudMachineSize,
   powerDesired: CloudMachinePowerDesired,
   powerObserved: CloudMachinePowerObserved,
+  capacityWait: CloudCapacityWait.optional(),
   /** When `powerObserved` was last written (ISO). */
   observedAt: z.string(),
   /** A stable code (`no-enrollment`, `platform-lost`, `limit`, `control-plane`, …). */

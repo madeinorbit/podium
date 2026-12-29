@@ -126,7 +126,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
         box={box}
         session={session}
         trigger={trigger}
-        power={(action) => box.power(api, action, session, sessions.resume)}
+        power={(action, target) => box.power(api, action, session, sessions.resume, target)}
         machines={() => (pool ? launchOptionViews(pool).machines() : [])}
         move={
           session

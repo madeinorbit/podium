@@ -35,6 +35,7 @@ import {
   type MachineId,
   SANDBOX_IMAGE_HARNESSES,
   type SandboxChoiceOffer,
+  type SessionId,
   type UserId,
 } from '@podium/model'
 import type { WorkspaceLimitsOf } from '../../plan-limits'
@@ -44,13 +45,14 @@ import { nudgeMachine } from '../machine-nudges'
 import { defineMachineSetting, MACHINE_SETTINGS_NUDGE } from '../machine-settings'
 import { type MachineLimit, requireMachineRoom } from '../machines/machine-limit'
 import { setupSandboxCreated } from '../machines/sandbox-setup'
+import { advanceQueue, queueStart } from './capacity'
 import {
   type CloudLifecycleKind,
   scheduleCloudMachineJob,
   scheduleCloudReconcile,
 } from './jobs-refs'
 import { stopping, wakeRefusal, wantAwake } from './power'
-import { restartSandboxStarts, type StartsWriter } from './sandbox-starts'
+import { restartSandboxStarts, type StartsWriter, withdrawStart } from './sandbox-starts'
 
 /** One answer for a machine that is not a cloud machine of this workspace, whatever the cause. */
 export const CLOUD_MACHINE_UNKNOWN = 'unknown cloud machine'
@@ -247,7 +249,7 @@ export class CloudMachineService {
       createdByUserId: owner,
       createdAt: new Date(this.deps.now()).toISOString(),
     })
-    await scheduleCloudMachineJob(store, 'create', machineId, 1)
+    await queueStart(store, 'create', machineId, 1)
     await scheduleCloudReconcile(store)
   }
 
@@ -266,6 +268,22 @@ export class CloudMachineService {
       await nudgeMachine(store, machineId, MACHINE_SETTINGS_NUDGE)
     }
     return { machineId, sleepAfterMinutes }
+  }
+
+  /** Admission and cancellation take the same workspace lock. A stale
+   * button must never delete a machine that has started in the meantime. */
+  async cancelStart(machineId: MachineId, sessionId: SessionId | undefined, writer: StartsWriter) {
+    const { store } = this.deps
+    const row = await store.cloudMachines.get(machineId)
+    if (!row?.capacityWait || row.purpose !== 'sandbox')
+      throw new CloudMachineRefusal('conflict', 'This sandbox is no longer waiting.')
+    await writer.commit({
+      write: async (scope) => {
+        const refused = await withdrawStart(store, scope, row, sessionId, this.deps.now())
+        if (refused) throw new CloudMachineRefusal('conflict', refused)
+      },
+    })
+    return { machineId }
   }
 
   /**
@@ -298,7 +316,7 @@ export class CloudMachineService {
       failureCode: null,
       failureReason: null,
     })
-    await scheduleCloudMachineJob(store, 'create', machineId, generation)
+    await queueStart(store, 'create', machineId, generation)
     await restartSandboxStarts(store, machineId, writer, now)
     return { machineId, generation }
   }
@@ -333,9 +351,19 @@ export class CloudMachineService {
       throw new CloudMachineRefusal('unauthorized', CLOUD_MACHINES_UNAVAILABLE)
     }
     if (desired === 'awake') {
-      const refusal = await wakeRefusal(store, row, plan.cloudLimits)
+      const refusal = wakeRefusal(row, plan.cloudLimits)
       if (refusal) throw new CloudMachineRefusal('conflict', refusal)
       return { machineId, generation: await wantAwake(store, row) }
+    }
+    if (
+      desired === 'asleep' &&
+      row.capacityWait?.kind === 'wake' &&
+      row.powerObserved === 'asleep'
+    ) {
+      const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
+      if (!generation) throw new Error('Cloud machine generation moved during sleep')
+      await advanceQueue(store)
+      return { machineId, generation }
     }
     if (desired === 'asleep' && (stopping(row) || row.powerObserved === 'asleep'))
       return { machineId, generation: row.generation }

@@ -43,6 +43,7 @@ import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
 import { CLOUD_MACHINE_UNKNOWN } from './machines'
 import { MACHINE_LOST } from './observe'
+import { applyOperationEnded } from './operation-ended-route'
 import { idleSleepDue } from './power'
 
 const AT = '2026-12-14T10:00:00.000Z'
@@ -53,14 +54,14 @@ const VERSION: Record<string, number> = Object.fromEntries(
   Object.values(CLOUD_MACHINE_CONTRACTS).map((contract) => [contract.name, contract.version]),
 )
 
-const PLAN: WorkspaceLimits = {
+const PLAN = {
   cloudMachines: {
     perMember: 2,
     awakePerMember: 1,
     awakePerWorkspace: 4,
     sizes: ['small', 'medium'],
   },
-}
+} satisfies WorkspaceLimits
 
 const open: SessionStore[] = []
 afterEach(async () => {
@@ -173,20 +174,21 @@ const aliceOf = (store: SessionStore) => asUserId(`usr_alice_${store.workspaceId
 const bobOf = (store: SessionStore) => asUserId(`usr_bob_${store.workspaceId}`)
 
 /** A workspace with a cloud plan, its admin and a member, and the job kinds over `cloud`. */
-async function workspace(store: SessionStore, cloud: ControlPlane) {
+async function workspace(
+  store: SessionStore,
+  cloud: ControlPlane,
+  plan: WorkspaceLimits = PLAN,
+  now = () => NOW,
+) {
   const admin = asUserId((await store.users.earliestAdmin())?.id ?? adminOf(store))
   const alice = aliceOf(store)
   const registry = await SessionRegistry.create(store, undefined, {
     instanceId: 'default',
     cloud: { configured: true },
-    workspaceLimits: async () => PLAN,
+    workspaceLimits: async () => plan,
   })
   const kinds = createJobKinds()
-  defineCloudMachineJobs(
-    kinds,
-    () => cloud.provider,
-    () => NOW,
-  )
+  defineCloudMachineJobs(kinds, () => cloud.provider, now)
   const submitAs = async (
     user: UserId,
     role: 'admin' | 'member',
@@ -418,12 +420,56 @@ describe('sleep and wake on use', () => {
     const { w, machineId, cloud, use, idle, row, observe, store } = await guest()
     await idle()
     await observe('asleep')
-    await createdBy(w, 'In use')
+    const busy = await createdBy(w, 'In use')
+    await w.runJob('create', busy)
+    cloud.calls.length = 0
     await use('ses_wait')
     await w.runJob('wake', machineId)
-    expect(await row()).toMatchObject({ powerDesired: 'asleep', failureCode: 'limit' })
+    expect(await row()).toMatchObject({
+      powerDesired: 'awake',
+      failureCode: null,
+      capacityWait: { kind: 'wake', reason: 'limit', awake: 1, limit: 1 },
+    })
     expect(cloud.calls).toEqual([])
     expect(await store.machineCommands.hasOpen(machineId)).toBe(true)
+    const later = await createdBy(w, 'After the wake')
+    applied(await w.submitAs(w.alice, 'member', 'cloud.delete', { machineId: busy }))
+    await w.runJob('delete', busy)
+    await w.runJob('create', later)
+    await w.runJob('wake', machineId)
+    expect(cloud.calls).toEqual([
+      `delete ${store.workspaceId} ${busy}:delete:2`,
+      `wake ${store.workspaceId} ${machineId}:wake:3`,
+    ])
+  })
+
+  it('finds a refused wake in the operation after a lost callback and reuses the disk', async () => {
+    const { w, machineId, cloud, use, idle, row, observe } = await guest()
+    await idle()
+    await observe('asleep')
+    await use('ses_command')
+    await w.runJob('wake', machineId)
+    const runtime = cloud.runtimes.get('rt-1')
+    if (!runtime?.operation) throw new Error('Missing wake')
+    runtime.state = 'asleep'
+    runtime.operation.status = 'failed'
+    runtime.operation.error = { code: 'no-capacity', message: 'No room.' }
+    await w.runJob('reconcile')
+    expect(await row()).toMatchObject({
+      powerDesired: 'awake',
+      powerObserved: 'asleep',
+      capacityWait: { kind: 'wake', reason: 'provider' },
+      generation: 4,
+      operationRef: null,
+      failureCode: null,
+    })
+    await w.runJob('wake', machineId)
+    expect(await row()).toMatchObject({
+      runtimeRef: 'rt-1',
+      capacityWait: null,
+      powerObserved: 'waking',
+    })
+    expect(cloud.calls.at(-1)).toBe(`wake ${w.store.workspaceId} ${machineId}:wake:4`)
   })
 
   it.each([
@@ -457,38 +503,194 @@ describe('sleep and wake on use', () => {
   })
 })
 
+describe('waiting for an awake place', () => {
+  it('admits three requests in order despite reversed jobs, sleep and deletion', async () => {
+    const [store] = await stores(['ws_cloud_fifo'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const first = await createdBy(w)
+    const second = await createdBy(w)
+    const third = await createdBy(w)
+    for (const id of [third, second, first, third, second]) await w.runJob('create', id)
+    expect(cloud.calls).toEqual([`create ${store.workspaceId} ${first}:create:1`])
+    expect((await store.cloudMachines.get(second))?.capacityWait).toMatchObject({
+      awake: 1,
+      limit: 1,
+    })
+    expect(await w.jobOf('create', third)).toBeDefined()
+    applied(await w.submitAs(w.alice, 'member', 'cloud.sleep', { machineId: first }))
+    await w.runJob('sleep', first)
+    await w.runJob('create', second)
+    expect(cloud.calls).toHaveLength(2)
+    await store.transact(
+      async () =>
+        await applyOperationEnded(store, {
+          workspaceId: store.workspaceId,
+          runtimeRef: 'rt-1',
+          operationId: 'op-2',
+          kind: 'sleep',
+          status: 'succeeded',
+          state: 'asleep',
+          failure: null,
+        }),
+    )
+    await w.runJob('create', third)
+    await w.runJob('create', second)
+    expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${second}:create:1`)
+    applied(await w.submitAs(w.alice, 'member', 'cloud.delete', { machineId: second }))
+    await w.runJob('delete', second)
+    await w.runJob('create', third)
+    expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${third}:create:1`)
+  })
+
+  it('lets a second member go ahead of a backlog when the one workspace place opens', async () => {
+    const [store] = await stores(['ws_cloud_fair'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud, {
+      cloudMachines: { ...PLAN.cloudMachines, awakePerWorkspace: 1 },
+    })
+    const first = await createdBy(w)
+    await w.runJob('create', first)
+    const second = await createdBy(w)
+    const bob = applied<{ machineId: MachineId }>(
+      await w.submitAs(bobOf(store), 'member', 'cloud.createMachine', {
+        name: 'Other member',
+        size: 'small',
+      }),
+    ).machineId
+    await w.runJob('create', bob)
+    expect((await store.cloudMachines.get(bob))?.capacityWait).toMatchObject({ awake: 1, limit: 1 })
+    applied(await w.submitAs(w.alice, 'member', 'cloud.sleep', { machineId: first }))
+    await w.runJob('sleep', first)
+    await store.transact(
+      async () =>
+        await applyOperationEnded(store, {
+          workspaceId: store.workspaceId,
+          runtimeRef: 'rt-1',
+          operationId: 'op-2',
+          kind: 'sleep',
+          status: 'succeeded',
+          state: 'asleep',
+          failure: null,
+        }),
+    )
+    await w.runJob('create', second)
+    await w.runJob('create', bob)
+    expect(cloud.calls.at(-1)).toBe(`create ${store.workspaceId} ${bob}:create:1`)
+  })
+
+  it('reads a raised limit and does not time out the queue', async () => {
+    const [store] = await stores(['ws_cloud_raise'])
+    const cloud = fakeControlPlane()
+    const limits = { ...PLAN.cloudMachines, awakePerWorkspace: 1 }
+    let now = NOW
+    const w = await workspace(store, cloud, { cloudMachines: limits }, () => now)
+    await w.runJob('create', await createdBy(w))
+    const second = await createdBy(w)
+    await w.runJob('create', second)
+    now += 20 * 60_000
+    const first = cloud.runtimes.get('rt-1')
+    if (first) first.state = 'awake'
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(second)).toMatchObject({
+      capacityWait: { reason: 'limit' },
+      failureCode: null,
+    })
+    limits.awakePerMember = limits.awakePerWorkspace = 2
+    await w.runJob('create', second)
+    expect(await store.cloudMachines.get(second)).toMatchObject({
+      capacityWait: null,
+      operationKind: 'create',
+      observedAt: new Date(now).toISOString(),
+    })
+  })
+
+  it('keeps the ticket on no-capacity, ignores repeats and waits until a host has room', async () => {
+    const [store] = await stores(['ws_cloud_host'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const id = await createdBy(w)
+    const later = await createdBy(w)
+    await w.runJob('create', id)
+    const report = async () =>
+      store.transact(
+        async () =>
+          await applyOperationEnded(store, {
+            workspaceId: store.workspaceId,
+            runtimeRef: 'rt-1',
+            operationId: 'op-1',
+            kind: 'create',
+            status: 'failed',
+            state: 'failed',
+            failure: { code: 'no-capacity', message: 'No room.' },
+          }),
+      )
+    expect(await report()).toBe('applied')
+    expect(await report()).toBe('stale')
+    cloud.provider.capabilities = async () => {
+      throw new Error('offline')
+    }
+    await w.runJob('create', id)
+    expect((await w.jobOf('create', id))?.attempt).toBe(0)
+    let available = false
+    cloud.provider.capabilities = async () => ({
+      enabled: true,
+      sizes: ['small'],
+      image: { harnesses: [] },
+      providers: [{ id: 'cloudkin', name: 'Example', sizes: ['small'], available }],
+    })
+    await w.runJob('create', later)
+    await w.runJob('create', id)
+    expect(cloud.calls).toHaveLength(1)
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      capacityWait: { reason: 'provider' },
+      failureCode: null,
+    })
+    available = true
+    await w.runJob('create', id)
+    expect(cloud.calls.slice(1)).toEqual([
+      `delete ${store.workspaceId} ${id}:discard:2`,
+      `create ${store.workspaceId} ${id}:create:2`,
+    ])
+  })
+})
+
 describe('the power commands', () => {
-  it('a sleep after a wake makes the pending wake a no-op: only the sleep calls the cloud', async () => {
+  it('joins a create already admitted and lets sleep cancel a still queued wake', async () => {
     const [store] = await stores(['ws_cloud_power'])
     const cloud = fakeControlPlane()
     const w = await workspace(store, cloud)
     const machineId = await createdBy(w)
+    const power = async (command: string) =>
+      applied<{ generation: number }>(await w.submitAs(w.alice, 'member', command, { machineId }))
+        .generation
     await w.runJob('create', machineId)
-    cloud.calls.length = 0
-
-    expect(
-      applied<{ generation: number }>(
-        await w.submitAs(w.alice, 'member', 'cloud.wake', { machineId }),
-      ).generation,
-    ).toBe(2)
-    expect(
-      applied<{ generation: number }>(
-        await w.submitAs(w.alice, 'member', 'cloud.sleep', { machineId }),
-      ).generation,
-    ).toBe(3)
-    expect(await w.jobOf('wake', machineId)).toBeDefined()
-
-    await w.runJob('wake', machineId)
-    expect(cloud.calls).toEqual([])
-    expect(await w.jobOf('wake', machineId)).toBeUndefined()
-
+    expect(await power('cloud.wake')).toBe(1)
+    expect(await power('cloud.sleep')).toBe(2)
     await w.runJob('sleep', machineId)
-    expect(cloud.calls).toEqual([`sleep ${store.workspaceId} ${machineId}:sleep:3`])
+    await store.transact(
+      async () =>
+        await applyOperationEnded(store, {
+          workspaceId: store.workspaceId,
+          runtimeRef: 'rt-1',
+          operationId: 'op-2',
+          kind: 'sleep',
+          status: 'succeeded',
+          state: 'asleep',
+          failure: null,
+        }),
+    )
+    cloud.calls.length = 0
+    expect(await power('cloud.wake')).toBe(3)
+    expect(await power('cloud.sleep')).toBe(4)
+    expect(await w.jobOf('wake', machineId)).toBeDefined()
+    await w.runJob('wake', machineId)
+    expect(await w.jobOf('wake', machineId)).toBeUndefined()
+    expect(cloud.calls).toEqual([])
     expect(await store.cloudMachines.get(machineId)).toMatchObject({
       powerDesired: 'asleep',
-      generation: 3,
-      operationKind: 'sleep',
-      powerObserved: 'sleeping',
+      powerObserved: 'asleep',
+      capacityWait: null,
     })
   })
 

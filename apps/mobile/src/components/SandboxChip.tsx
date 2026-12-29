@@ -7,7 +7,12 @@ import {
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
 import type { Sandbox } from '@podium/client-graph/sandbox-view'
-import { type MachineFacts, machineOptionLabel, sandboxNotices } from '@podium/model'
+import {
+  type MachineFacts,
+  type MachineId,
+  machineOptionLabel,
+  sandboxNotices,
+} from '@podium/model'
 import { observer } from 'mobx-react-lite'
 import { type Ref, useImperativeHandle, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
@@ -15,7 +20,7 @@ import { useClock } from '../lib/clock-hooks'
 import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
 import { Icon } from './Icon'
-import { ChevronDown, Cloud, Moon, Play, RefreshCw } from './icons'
+import { ChevronDown, Cloud, Moon, Play, RefreshCw, X } from './icons'
 import { PressableScale } from './PressableScale'
 
 export function sandboxComposerPlaceholder(
@@ -26,10 +31,11 @@ export function sandboxComposerPlaceholder(
   return state ? 'Message to wake it' : fallback
 }
 
-type Power = 'wake' | 'sleep' | 'retry'
+type Power = 'wake' | 'sleep' | 'retry' | 'cancelStart'
 export type PowerHandle = (machine: string, action: Power) => void
 
 const powerLabels = {
+  cancelStart: { label: 'Cancel start', icon: X },
   sleep: { label: 'Put to sleep', icon: Moon },
   wake: { label: 'Wake', icon: Play },
   retry: { label: 'Retry', icon: RefreshCw },
@@ -37,8 +43,9 @@ const powerLabels = {
 
 export function powerChoice(box: Sandbox, session?: SessionModel) {
   const progress = box.progress(session)
-  const action: Power =
-    progress?.failure || box.state === 'Failed'
+  const action: Power = progress?.waiting
+    ? 'cancelStart'
+    : progress?.failure || box.state === 'Failed'
       ? 'retry'
       : box.state === 'Asleep'
         ? 'wake'
@@ -94,12 +101,14 @@ export const SandboxChip = observer(function SandboxChip({
   box: Sandbox
   session?: SessionModel
   trigger?: Ref<PowerHandle>
-  power: (action: Power) => Promise<void>
+  power: (action: Power, sleepTarget?: MachineId) => Promise<void>
   signIn?: () => Promise<void>
   move?: (machine: MachineFacts) => Promise<void>
   machines: () => readonly MachineFacts[]
 }) {
-  const [sheet, setSheet] = useState<'details' | 'sleep' | 'move'>()
+  const [sheet, setSheet] = useState<'details' | 'sleep' | 'move' | 'choose'>()
+  const [sleepId, setSleepId] = useState<MachineId>()
+  const sleeper = sleepId ? box.sleepChoices.find((item) => item.machine.id === sleepId) : box
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const choice = powerChoice(box, session)
@@ -118,8 +127,10 @@ export const SandboxChip = observer(function SandboxChip({
   }
   const act = () => {
     if (busy || choice.disabled) return
-    if (choice.action === 'sleep' && box.interruptedBySleep.length) setSheet('sleep')
-    else void run(() => power(choice.action))
+    if (choice.action === 'sleep' && box.interruptedBySleep.length) {
+      setSleepId(undefined)
+      setSheet('sleep')
+    } else void run(() => power(choice.action))
   }
   useImperativeHandle(trigger, () => (machine, action) => {
     // Menus snapshot their entries when opened. A seat can move meanwhile.
@@ -130,11 +141,15 @@ export const SandboxChip = observer(function SandboxChip({
   const label = ['Cloud', box.state, box.sharingLabel].filter(Boolean).join(' · ')
   const line = choice.progress
   const title =
-    sheet === 'sleep'
-      ? 'Put sandbox to sleep?'
-      : sheet === 'move'
-        ? 'Move to a machine'
-        : box.machine.name
+    sheet === 'choose'
+      ? 'Put one to sleep'
+      : sheet === 'sleep'
+        ? sleepId && sleeper
+          ? `Put ${sleeper.machine.name} to sleep?`
+          : 'Put sandbox to sleep?'
+        : sheet === 'move'
+          ? 'Move to a machine'
+          : box.machine.name
   return (
     <View style={styles.wrap}>
       <PressableScale
@@ -174,9 +189,13 @@ export const SandboxChip = observer(function SandboxChip({
             {line.since !== undefined && !line.failure && <Elapsed since={line.since} />}
           </View>
         ))}
-      {line?.failure ? (
+      {line?.failure || line?.waiting ? (
         <View style={styles.actions}>
-          <Link label="Retry" disabled={busy} onPress={act} />
+          {line.waiting ? (
+            <Link label="Put one to sleep" disabled={busy} onPress={() => setSheet('choose')} />
+          ) : (
+            <Link label="Retry" disabled={busy} onPress={act} />
+          )}
           {move && (
             <Link
               label="Run on a machine instead"
@@ -184,6 +203,7 @@ export const SandboxChip = observer(function SandboxChip({
               onPress={() => setSheet('move')}
             />
           )}
+          {line.waiting && <Link label="Cancel" disabled={busy} onPress={act} />}
         </View>
       ) : null}
       {error ? (
@@ -214,10 +234,36 @@ export const SandboxChip = observer(function SandboxChip({
                 machines={machines()}
                 move={(m) => void run(() => move(m))}
               />
+            ) : sheet === 'choose' ? (
+              <>
+                <Text style={styles.detail}>
+                  {box.sleepChoices.length
+                    ? 'Choose a sandbox to free a place. Its work stays on disk.'
+                    : 'You have no awake sandboxes to put to sleep. Your start will continue when a place opens.'}
+                </Text>
+                {box.sleepChoices.map((item) => {
+                  const working = item.interruptedBySleep.length > 0
+                  return (
+                    <Link
+                      key={item.machine.id}
+                      label={`${item.tasks[0]?.title || item.machine.name} · ${working ? 'Working' : 'Idle'}`}
+                      disabled={busy || !line?.waiting}
+                      onPress={() => {
+                        if (working) {
+                          setSleepId(item.machine.id)
+                          setSheet('sleep')
+                        } else void run(() => power('sleep', item.machine.id))
+                      }}
+                    />
+                  )
+                })}
+              </>
             ) : sheet === 'sleep' ? (
               <>
-                <Text style={styles.detail}>{sandboxSleepWarning}</Text>
-                {box.interruptedBySleep.map((agent) => (
+                <Text style={styles.detail}>
+                  {sleeper ? sandboxSleepWarning : 'Sandbox no longer available'}
+                </Text>
+                {sleeper?.interruptedBySleep.map((agent) => (
                   <Text key={agent.id} style={styles.detail}>
                     {agent.agentKind === 'shell' ? 'Open terminal' : 'Working'} ·{' '}
                     {sessionDisplayName(agent)}
@@ -225,8 +271,8 @@ export const SandboxChip = observer(function SandboxChip({
                 ))}
                 <Link
                   label="Put to sleep"
-                  disabled={busy || box.state !== 'Running'}
-                  onPress={() => void run(() => power('sleep'))}
+                  disabled={busy || sleeper?.state !== 'Running' || (!!sleepId && !line?.waiting)}
+                  onPress={() => void run(() => power('sleep', sleepId))}
                 />
               </>
             ) : (
@@ -312,7 +358,7 @@ const styles = StyleSheet.create({
   },
   label: { ...sans(500), fontSize: font.tiny, color: color.body, flexShrink: 1 },
   time: { ...mono(400), fontSize: font.tiny, color: color.textDim },
-  progress: { flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 },
+  progress: { maxWidth: '100%', flexDirection: 'row', alignItems: 'center', gap: 6, minHeight: 32 },
   detail: {
     ...sans(400),
     fontSize: font.tiny,
@@ -321,8 +367,8 @@ const styles = StyleSheet.create({
     flexShrink: 1,
   },
   error: { color: color.danger },
-  actions: { flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
-  link: { minHeight: 44, justifyContent: 'center' },
+  actions: { maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },
+  link: { maxWidth: '100%', minHeight: 44, justifyContent: 'center' },
   action: { ...sans(600), fontSize: font.small, color: color.accentTint },
   disabled: { color: color.textFaint },
   head: {

@@ -81,6 +81,8 @@ const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
     'creates agent_branches, which no record reads, and adds nullable issues.subtask_sandbox without ' +
     'a backfill (POD-9345): the issue projection shows subtaskSandbox only when it is set ' +
     '(issue-storage.ts), so no existing record changes',
+  '20261228233359_sandbox-capacity':
+    'adds nullable request and queue fields without a backfill (POD-9353). The cloudMachine record omits capacityWait while unset.',
   '20261228180747_cloud-sandboxes':
     'adds nullable cloud_machines.made_for_issue_id and provider, purpose with its default, and nullable ' +
     'issues.cloud_place_json, all without a backfill (POD-9344): the issue projection shows ' +

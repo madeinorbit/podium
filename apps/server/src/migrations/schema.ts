@@ -115,6 +115,7 @@ import type {
   AssistantConnectionId,
   AutomationId,
   AutomationRunId,
+  CloudCapacityWait,
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
   CloudMachinePurpose,
@@ -1220,6 +1221,12 @@ export const cloudMachines = sqliteTable(
     /** The sandbox provider: the one the member asked for (null: automatic) until the control
      *  plane answered the create, then the one that runs it. */
     provider: text(),
+    /** Keep automatic placement automatic when a failed create is tried again. */
+    requestedProvider: text('requested_provider'),
+    /** Order of the last create or wake request, retained through capacity retries. */
+    startOrder: integer('start_order'),
+    /** Non-null until the worker reserves an awake place. */
+    capacityWait: text('capacity_wait', { mode: 'json' }).$type<CloudCapacityWait>(),
     /** The control plane's runtime id; null until the create job stores it. */
     runtimeRef: text('runtime_ref'),
     size: text().$type<CloudMachineSize>().notNull(),
@@ -1264,6 +1271,7 @@ export const cloudMachines = sqliteTable(
     }),
     // The enrollment ask and the control plane's end report name a runtime (design 9.2).
     uniqueIndex('idx_cloud_machines_runtime_ref').on(table.workspaceId, table.runtimeRef),
+    index('idx_cloud_machines_start').on(table.workspaceId, table.startOrder),
   ],
 )
 
