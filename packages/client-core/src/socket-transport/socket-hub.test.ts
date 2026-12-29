@@ -13,6 +13,7 @@ import {
   HelloMessage,
   MIN_CLIENT_WIRE_VERSION,
   type ServerMessage,
+  TerminalInputReceipts,
   versionSupport,
 } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -1170,6 +1171,57 @@ describe('reattach + offline input queue', () => {
     vi.useRealTimers()
   })
 
+  it('echoes 85 keys within 1.5 s over a 250 ms terminal round trip', () => {
+    vi.useFakeTimers()
+    const sock = new BinaryInputSocket()
+    const hub = new SocketHub({ url: 'ws://x', makeSocket: () => sock })
+    const id = asSessionId('s1')
+    const decoder = new TextDecoder()
+    let visible = ''
+    const conn = hub.attach(id, {
+      onFrame: (bytes) => {
+        visible += decoder.decode(bytes)
+      },
+    })
+    hub.connect()
+    sock.open()
+    sock.recv({
+      type: 'welcome',
+      kindTokens: {},
+      clientId: 'c0',
+      caps: [CAP_TERMINAL_INPUT_BINARY_V1],
+    })
+    inputAttached(sock)
+
+    // The server forwards to a distant daemon. Only a native write echoes bytes,
+    // and both the output and the receipt travel the return leg.
+    const daemon = new TerminalInputReceipts()
+    let seq = 0
+    sock.sendBinary = (frame) => {
+      const { metadata, payload } = decodeBinaryEnvelope(frame, ClientPtyInputMetadata)
+      const { sessionId, input } = metadata
+      setTimeout(() => {
+        const outcome = daemon.receive(input, () => {
+          const data = b64Bytes(...payload)
+          setTimeout(() => {
+            sock.recv({ type: 'outputFrame', sessionId, epoch: 1, seq: ++seq, data })
+          }, 125)
+          return true
+        })
+        setTimeout(() => sock.recv({ type: 'terminalInputResult', sessionId, input, outcome }), 125)
+      }, 125)
+    }
+
+    const typed = '0123456789abcdef '.repeat(5)
+    for (const key of typed) {
+      conn.sendInput(key)
+      vi.advanceTimersByTime(8)
+    }
+    vi.advanceTimersByTime(1500 - typed.length * 8)
+    hub.dispose()
+    expect(visible).toBe(typed)
+  })
+
   it('re-attaches without a stream cursor after rendering frames', () => {
     vi.useFakeTimers()
     const { sockets, hub } = multiSetup()
@@ -1960,7 +2012,10 @@ describe('input typed behind a control claim (POD-9256)', () => {
     hub.dispose()
   })
 
-  it('drops input without a claim, and input another device overtook, as a spectator only', () => {
+  it.each([
+    'accepted',
+    'rejected',
+  ] as const)('drops waiting input when another device takes control before a late %s receipt', (outcome) => {
     const { sock, hub, conn } = spectating()
     conn.sendInput('x')
     expect(inputs(sock)).toHaveLength(0)
@@ -1969,9 +2024,13 @@ describe('input typed behind a control claim (POD-9256)', () => {
     conn.requestControl()
     control(sock, 'c0')
     conn.sendInput('y')
+    conn.sendInput('a')
+    conn.sendInput('b')
     control(sock, 'other')
-    answer(sock, 'rejected')
+    answer(sock, outcome)
     expect(conn.state()).toMatchObject({ role: 'spectator', outcome: null })
+    control(sock, 'c0')
+    expect(inputs(sock)).toHaveLength(1)
     hub.dispose()
   })
 
