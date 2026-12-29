@@ -115,8 +115,10 @@ import type {
   AssistantConnectionId,
   AutomationId,
   AutomationRunId,
+  CloudCapacityWait,
   CloudMachinePowerDesired,
   CloudMachinePowerObserved,
+  CloudMachinePurpose,
   CloudMachineSize,
   ConversationId,
   CredentialId,
@@ -128,6 +130,7 @@ import type {
   MutationId,
   RepoId,
   SessionId,
+  SubtaskSandbox,
   ThreadId,
   UserId,
   WorkspaceId,
@@ -1209,6 +1212,21 @@ export const cloudMachines = sqliteTable(
   {
     ...workspaceColumn(),
     machineId: text('machine_id').$type<MachineId>().notNull(),
+    /** The task whose start made this sandbox (docs/design/cloud-sandboxes.md 3.1), for display
+     *  only; null for a machine a member made by name. Who USES a sandbox is read from the tasks
+     *  and sessions with its `machine_id`, never from here. */
+    madeForIssueId: text('made_for_issue_id').$type<IssueId>(),
+    /** `sandbox`: made by a start, never offered as a machine. `machine`: a member's own. */
+    purpose: text().$type<CloudMachinePurpose>().notNull().default('machine'),
+    /** The sandbox provider: the one the member asked for (null: automatic) until the control
+     *  plane answered the create, then the one that runs it. */
+    provider: text(),
+    /** Keep automatic placement automatic when a failed create is tried again. */
+    requestedProvider: text('requested_provider'),
+    /** Order of the last create or wake request, retained through capacity retries. */
+    startOrder: integer('start_order'),
+    /** Non-null until the worker reserves an awake place. */
+    capacityWait: text('capacity_wait', { mode: 'json' }).$type<CloudCapacityWait>(),
     /** The control plane's runtime id; null until the create job stores it. */
     runtimeRef: text('runtime_ref'),
     size: text().$type<CloudMachineSize>().notNull(),
@@ -1227,6 +1245,19 @@ export const cloudMachines = sqliteTable(
     failureReason: text('failure_reason'),
     /** 0: never. */
     sleepAfterMinutes: integer('sleep_after_minutes').notNull().default(30),
+    /** The work in it was saved, and it has not run since (POD-9333). */
+    workSaved: integer('work_saved', { mode: 'boolean' }).notNull().default(false),
+    /** When its work was last saved whole, and what a person must know about that save. */
+    savedAt: text('saved_at'),
+    saveProblem: text('save_problem'),
+    /** Since when no open task and no session uses it; null: somebody does. */
+    unusedSince: text('unused_since'),
+    /** When it is deleted by itself, unless it is used before. */
+    deleteAt: text('delete_at'),
+    /** Its delete waits for no other save: a person said so, or it cannot be reached. */
+    deleteUnsaved: integer('delete_unsaved', { mode: 'boolean' }).notNull().default(false),
+    /** Its return after a delete while that is not finished (`modules/cloud/return.ts`); null: none. */
+    returnJson: text('return_json'),
     createdByUserId: text('created_by_user_id').$type<UserId>().notNull(),
     createdAt: text('created_at').notNull(),
   },
@@ -1240,6 +1271,98 @@ export const cloudMachines = sqliteTable(
     }),
     // The enrollment ask and the control plane's end report name a runtime (design 9.2).
     uniqueIndex('idx_cloud_machines_runtime_ref').on(table.workspaceId, table.runtimeRef),
+    index('idx_cloud_machines_start').on(table.workspaceId, table.startOrder),
+  ],
+)
+
+/**
+ * AN AGENT WITH A CHECKOUT OF ITS OWN (POD-9345; docs/design/cloud-sandboxes.md 3.1): one row per
+ * session that works on its own branch beside its task's worktree. `modules/cloud/agent-branches.ts`
+ * writes it: with the session's start, at the end of the run that made the checkout, and as the
+ * branch is saved in Podium and put into the task's repository. Server-only: no client reads it.
+ */
+export const agentBranches = sqliteTable(
+  'agent_branches',
+  {
+    ...workspaceColumn(),
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    issueId: text('issue_id').$type<IssueId>().notNull(),
+    /** The machine the checkout is on; the session's. */
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    branch: text().notNull(),
+    /** The repository and the checkout there; null until the run made it. */
+    repoPath: text('repo_path'),
+    worktreePath: text('worktree_path'),
+    /** The commit the branch was cut from. */
+    baseCommit: text('base_commit'),
+    /** How often the branch was asked for: part of the commands' ids. */
+    asks: integer().notNull().default(0),
+    /** The open `branch.export`, and whether it must be asked again when it ends. */
+    exportCommand: text('export_command'),
+    askAgain: integer('ask_again', { mode: 'boolean' }).notNull().default(false),
+    /** The save's tip and its commits since the base; its file is held (`heldFileId`). */
+    savedTip: text('saved_tip'),
+    savedCommits: integer('saved_commits'),
+    /** The commit the save's pack leans on; null: it holds the whole history. */
+    savedBasis: text('saved_basis'),
+    /** Files not committed when the branch was last read. */
+    uncommitted: integer(),
+    /** The open `branch.import` into the task's repository. */
+    importCommand: text('import_command'),
+    /** What the task's repository has: the tip, the branch's name there, the machine. */
+    broughtTip: text('brought_tip'),
+    broughtBranch: text('brought_branch'),
+    broughtMachineId: text('brought_machine_id').$type<MachineId>(),
+    /** Why the last step failed, in a person's words; null once one went well. */
+    problem: text(),
+    /** What the person and the spawning agent were told last. */
+    toldKey: text('told_key'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'agent_branches_pk' }),
+    index('idx_agent_branches_issue').on(table.workspaceId, table.issueId, table.sessionId),
+    index('idx_agent_branches_machine').on(table.workspaceId, table.machineId, table.sessionId),
+  ],
+)
+
+/**
+ * WHAT IS SAVED OF A SANDBOX (POD-9333; docs/design/cloud-sandboxes.md 3.10): one row per branch,
+ * worktree or stash with something in it, and one per conversation. `modules/cloud/saves.ts`
+ * writes them at the end of each clean stop; the bytes are held under `saveFileId`. When another
+ * sandbox takes over, the rows become its rows. Server-only: a client reads the machine's record.
+ */
+export const sandboxSaves = sqliteTable(
+  'sandbox_saves',
+  {
+    ...workspaceColumn(),
+    id: text().notNull(),
+    /** The sandbox the work is in, or comes back to. */
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    kind: text().$type<'work' | 'conversation'>().notNull(),
+    /** Of a conversation. */
+    sessionId: text('session_id').$type<SessionId>(),
+    /** Of work: the repository and the worktree in the sandbox, and the branch. */
+    repoPath: text('repo_path'),
+    worktreePath: text('worktree_path'),
+    branch: text(),
+    /** What it holds, by content: the daemon sends nothing it finds here. */
+    mark: text().notNull(),
+    /** The commits, the counts and the names of files left out (`SaveFacts`). */
+    factsJson: text('facts_json').notNull(),
+    /** The bytes held; null: nothing was to save, the origin has it. */
+    sizeBytes: integer('size_bytes'),
+    savedAt: integer('saved_at').notNull(),
+    /** It is in the sandbox: saved from it, or put back into it. */
+    present: integer({ mode: 'boolean' }).notNull().default(true),
+    /** Why the newest state is not in it: then this is the save before. */
+    problem: text(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.id], name: 'sandbox_saves_pk' }),
+    index('idx_sandbox_saves_machine').on(table.workspaceId, table.machineId, table.id),
+    index('idx_sandbox_saves_session').on(table.workspaceId, table.sessionId),
   ],
 )
 
@@ -2431,6 +2554,14 @@ export const issues = sqliteTable(
     defaultModel: text('default_model').default('auto').notNull(),
     defaultEffort: text('default_effort').default('auto').notNull(),
     machineId: text('machine_id').$type<MachineId>(),
+    /** The task's place is the cloud (`CloudPlace` JSON: which sandbox, its size and provider;
+     *  POD-9344). Set by the member's choice; its start finds or makes the sandbox and writes
+     *  `machine_id`. Null: a machine
+     *  of the workspace, named by `machine_id` or chosen at the start. */
+    cloudPlaceJson: text('cloud_place_json'),
+    /** Where this task's sub-tasks run in the cloud: `task` (their own sandboxes) or `parent`
+     *  (this task's; POD-9345). Null: not said here. */
+    subtaskSandbox: text('subtask_sandbox').$type<SubtaskSandbox>(),
     /** Optional agent profile (POD-6107). The effective launch setup is the
      *  profile with `default_agent`/`default_model`/`default_effort`/`machine_id`
      *  applied on top, where `auto` means "not set here" — see the model's
@@ -2601,6 +2732,11 @@ export const issues = sqliteTable(
     index('idx_issues_worktree_folded')
       .on(table.workspaceId, sql`lower(replace(${table.worktreePath}, '/', '\\'))`)
       .where(sql`${table.worktreePath} IS NOT NULL AND ${table.deletedAt} IS NULL`),
+    // WHO USES A SANDBOX (POD-9333): the live tasks placed on one machine. A reader must say
+    // `machine_id = ? AND deleted_at IS NULL`; most tasks are placed on none.
+    index('idx_issues_machine')
+      .on(table.workspaceId, table.machineId, table.seq)
+      .where(sql`${table.machineId} IS NOT NULL AND ${table.deletedAt} IS NULL`),
     // The ON DELETE SET NULL of `superseded_by` and `duplicate_of`: without
     // these, deleting one issue scanned every issue twice (POD-6148).
     index('idx_issues_superseded_by')

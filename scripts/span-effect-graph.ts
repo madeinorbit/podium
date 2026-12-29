@@ -774,6 +774,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
     kind: 'contained',
     why: 'Reads time for the reconcile deadlines and the observed time of a cloud machine row; no external publication.',
   },
+  'apps/server/src/modules/cloud/placement.ts#PreparedSandbox.create': {
+    kind: 'contained',
+    why: "Writes a new sandbox's machine, custody and cloud rows and its create job with the start that asked for it (POD-9344): database rows only, which a rollback takes back. The background worker calls the cloud after the commit.",
+  },
   'apps/server/src/modules/cloud/operation-ended-route.ts#<module>.now': {
     kind: 'contained',
     why: 'Reads time for the observed time of a cloud machine row the control plane reported on; no external publication.',
@@ -2472,6 +2476,10 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.authorizeAtApply': {
     kind: 'contained',
     why: 'The principal-mail ceiling adapter re-resolves the sender and reads issue visibility, returning a verdict without a hand-on, wake or external publication.',
+  },
+  'apps/server/src/store/server-secrets.ts#ServerSecretsRepository.authorize': {
+    kind: 'contained',
+    why: "The saved project value's last check: it reads the caller's role and the workspace's repositories from rows and throws a refusal; the value was sealed before the span opened.",
   },
   'apps/server/src/modules/messages/service.ts#MessageDeliveryDeps.queuedMessagePosition': {
     kind: 'contained',

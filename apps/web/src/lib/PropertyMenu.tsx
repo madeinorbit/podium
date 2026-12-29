@@ -36,6 +36,7 @@ export function PropertyMenu({
   ...props
 }: {
   trigger: ReactNode
+  leading?: ReactNode
   options: PropertyOption[]
   selectedValue?: string
   onSelect: (value: string) => void
@@ -75,6 +76,7 @@ export function PropertyMenu({
 }
 
 function PropertyMenuChoices({
+  leading,
   options,
   selectedValue,
   onSelect,
@@ -109,6 +111,7 @@ function PropertyMenuChoices({
           }}
         />
       </div>
+      {!query.trim() && leading}
       {groupPropertyOptions(filtered).map((g, i) => (
         <DropdownMenuGroup key={g.group ?? `ungrouped-${String(i)}`}>
           {i > 0 ? <DropdownMenuSeparator /> : null}

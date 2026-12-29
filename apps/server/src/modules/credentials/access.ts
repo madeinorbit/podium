@@ -47,7 +47,10 @@ export type InferenceAccess =
 
 /** What the resolver reads and writes. A SessionStore satisfies it. */
 export type AccessDeps = MayUseDeps &
-  Pick<SessionStore, 'credentials' | 'machines' | 'settingsAudit'>
+  Pick<
+    SessionStore,
+    'credentials' | 'machines' | 'settingsAudit' | 'cloudMachines' | 'nativeLogins'
+  >
 
 export interface SessionAccessInput {
   harness: AgentKind
@@ -60,6 +63,8 @@ export interface SessionAccessInput {
   machineId: MachineId
   /** Named on the refusal event when the session already has an id. */
   sessionId?: SessionId
+  /** A new start: a login a cloud sandbox does not hold yet is no refusal (POD-9336). */
+  loginMayArrive?: true
 }
 
 /** The harness's own directory: the home Podium did not create. */
@@ -168,6 +173,27 @@ async function homeOnMachine(
 }
 
 /**
+ * The home of a login Podium brought to a cloud sandbox (POD-9336): its copy is recorded by the
+ * job that installed it, so a start does not wait for the sandbox's next report to name it.
+ */
+async function homeInSandbox(
+  deps: Pick<SessionStore, 'cloudMachines' | 'nativeLogins'>,
+  i: Pick<SessionAccessInput, 'machineId' | 'harness' | 'loginMayArrive'>,
+  credential: CredentialRecord,
+): Promise<string | undefined> {
+  if (!(await deps.cloudMachines.get(i.machineId))) return undefined
+  if (i.loginMayArrive) return DEFAULT_HOME_ID
+  const copied = (await deps.nativeLogins.transfersFor(credential.ownerUserId)).some(
+    (copy) =>
+      copy.outcome === 'installed' &&
+      copy.machineId === i.machineId &&
+      copy.harness === i.harness &&
+      copy.fingerprint === credential.identity.fingerprint,
+  )
+  return copied ? DEFAULT_HOME_ID : undefined
+}
+
+/**
  * A LOGIN ON THE MACHINE IN `attention` STILL LAUNCHES (POD-8420). Podium holds no secret for
  * it and has nothing to check it with: the person fixes it outside Podium (a payment made, a
  * `/login` in a terminal), and only a launch can tell. Refusing it kept a working login refused
@@ -225,7 +251,8 @@ export async function resolveSessionAccess(
   if (!line) return await refuse(deps, 'wrong-type', context)
   const homeId =
     storedIn(credential.type) === 'home'
-      ? await homeOnMachine(deps, i.machineId, i.harness, credential)
+      ? ((await homeOnMachine(deps, i.machineId, i.harness, credential)) ??
+        (await homeInSandbox(deps, i, credential)))
       : undefined
   if (storedIn(credential.type) === 'home' && !homeId) {
     return await refuse(deps, 'not-on-this-machine', context)

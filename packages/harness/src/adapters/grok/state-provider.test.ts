@@ -22,6 +22,7 @@ function declaredObserver(manifest: AgentManifest): HarnessObserver {
 
 import type { AgentStateEvent } from '../../agent-state/types.js'
 import { testAccount } from '../../driver/testing/harness-context.js'
+import { withHomeScope } from '../../harness-context.js'
 import {
   acceptAgentObservation,
   initialAgentState,
@@ -270,11 +271,17 @@ Request URL: https://cli-chat-proxy.grok.com/v1/responses`
     ])
   })
 
-  it('bootEvents classifies from another cwd bucket (git-root vs worktree)', async () => {
+  it('bootEvents finds another cwd bucket in the selected Grok home', async () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-grok-boot-moved-'))
     const storedCwd = '/repo'
     const sessionCwd = '/repo/.worktrees/issue-912'
-    const paths = grokSessionPaths({ homeDir: home, cwd: storedCwd, sessionId: 'g-moved' })
+    const account = withHomeScope('grok', testAccount('grok', home), join(home, 'managed'))
+    const paths = grokSessionPaths({
+      homeDir: home,
+      env: account.env,
+      cwd: storedCwd,
+      sessionId: 'g-moved',
+    })
     await mkdir(paths.sessionDir, { recursive: true })
     await writeFile(
       paths.chatHistoryPath,
@@ -286,7 +293,7 @@ Request URL: https://cli-chat-proxy.grok.com/v1/responses`
       grokStateProvider.bootEvents?.({
         cwd: sessionCwd,
         resumeValue: 'g-moved',
-        account: testAccount('grok', home),
+        account,
       }),
     ).resolves.toEqual([
       {
@@ -721,7 +728,8 @@ describe('observeGrokState', () => {
     let bootstrapped = false
     const livePolls: unknown[] = []
     const observer = observeGrokState({
-      homeDir: home,
+      homeDir: join(home, 'personal'),
+      env: { GROK_HOME: join(home, '.grok') },
       cwd,
       pollMs: 10,
       onBootstrap: () => {
@@ -2252,7 +2260,8 @@ describe('Grok durable causal observations', () => {
     const home = await mkdtemp(join(tmpdir(), 'podium-grok-rebind-accepted-'))
     const cwd = '/repo/grok'
     const candidate = 'g-new-b'
-    const paths = grokSessionPaths({ homeDir: home, cwd, sessionId: candidate })
+    const account = withHomeScope('grok', testAccount('grok', home), join(home, 'managed'))
+    const paths = grokSessionPaths({ homeDir: home, env: account.env, cwd, sessionId: candidate })
     await mkdir(paths.sessionDir, { recursive: true })
     await writeFile(paths.summaryPath, JSON.stringify({ info: { id: candidate, cwd } }))
     await writeFile(paths.updatesPath, '')
@@ -2273,7 +2282,7 @@ describe('Grok durable causal observations', () => {
     const observer = declaredObserver(grokManifest)(
       {
         cwd,
-        account: testAccount('grok', home),
+        account,
         resumeValue: candidate,
         podiumSessionId: asSessionId('podium-rebind'),
         observationLease: {

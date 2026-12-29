@@ -38,9 +38,9 @@ export const MACHINE_SETTING_UNKNOWN_KEY = 'unknown-key' as const
 export const MachineSettingScope = z.enum(['machine', 'session'])
 export type MachineSettingScope = z.infer<typeof MachineSettingScope>
 
-/** The form of a key the server registry accepts: lower-case letters, digits and `-`. The wire
+/** The form of a key the server registry accepts: a lower-case name or a namespaced setting. The wire
  *  itself takes any short key, so a daemon can refuse one it does not know as `unknown-key`. */
-export const MACHINE_SETTING_KEY_FORM = /^[a-z][a-z0-9-]*$/
+export const MACHINE_SETTING_KEY_FORM = /^[a-z][a-z0-9-]*(?:\.[a-z][a-zA-Z0-9]*)*$/
 
 /** The feature a setting belongs to, for example `hibernation`. */
 export const MachineSettingKey = z.string().min(1).max(64)

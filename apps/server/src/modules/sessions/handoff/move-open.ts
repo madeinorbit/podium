@@ -32,6 +32,8 @@ import { harnessSupportsHandoff } from '../../../harness-manifest'
 import { asSystemWrite } from '../../../plain-command-scope'
 import type { SessionStore } from '../../../store'
 import type { MachineMoveRow } from '../../../store/machine-moves'
+import { returnWaitOf } from '../../cloud/return-refs'
+import { withdrawStart } from '../../cloud/sandbox-starts'
 import { cancelWorktreeFrees } from '../../issues/worktree-free-command'
 import {
   cancelMachineCommand,
@@ -41,7 +43,9 @@ import {
 import { memberMachineUseFailure } from '../../machine-queries/stored-access'
 import { ensureRepoOnMachine, type SourceRepo } from '../../repos/ensure-on-machine'
 import { SESSION_DELIVER_KIND } from '../deliver-command'
+import { bringLoginForMove } from '../login-start'
 import { sessionPartition } from '../park-command'
+import { restartablePlan, restartPlannedStart } from '../planned-restart'
 import { advanceMove, newMoveId, showMove } from './move'
 import { decideEnd } from './move-table'
 import { HANDOFF_UNKNOWN_SESSION } from './ports'
@@ -54,6 +58,9 @@ export interface MoveAsker {
   /** The asker, or the member an agent acts for; `null`: an agent with none, refused. */
   readonly accountableMember: UserId | null
 }
+
+export const MOVE_FROM_DELETED_SANDBOX =
+  'The sandbox of this session was deleted. Send it a message first: a new sandbox gets the saved work, and then it can move'
 
 /** What an opening did. */
 export type MoveOpening =
@@ -140,6 +147,8 @@ export async function openMove(
       const failure = await memberMachineUseFailure(store, member, machineId)
       if (failure !== undefined) throw machineUseRefusal(failure, machineId)
     }
+    // Its work is in Podium, not in the folder a move packs (POD-9333).
+    if (await returnWaitOf(store, row.machineId)) return refuse(MOVE_FROM_DELETED_SANDBOX)
     // A target that runs no daemon never will; an offline one is waited for (the legs' start-by).
     const target = await store.machines.getMachine(input.targetMachineId)
     if (
@@ -206,6 +215,8 @@ export async function openMove(
                 followUp: { kind: 'handoff', moveId: move.id },
               })
               if ('refused' in ensured) return refuse(ensured.message)
+              const login = await bringLoginForMove(store, row, input.targetMachineId)
+              if (login) return refuse(login)
               if ('cloning' in ensured) {
                 await showMove(ctx, scope, move, now)
                 return { kind: 'opened', move }
@@ -235,5 +246,66 @@ export async function openMove(
           })
         ).result,
     )
+  })
+}
+
+/**
+ * A SESSION WHOSE FIRST START NEVER RAN (POD-9344) has no conversation and no worktree to carry: it
+ * is asked for again on the target, as the same session with its first prompt, and there is no
+ * move. False when the session is any other, which {@link openMove} moves. The harness is the
+ * target's to have, not a package's to hold.
+ */
+export async function startOnTargetInstead(
+  store: SessionStore,
+  input: {
+    readonly sessionId: SessionId
+    readonly targetMachineId: MachineId
+    readonly asker: MoveAsker
+    readonly now?: number
+  },
+): Promise<boolean> {
+  const member = input.asker.accountableMember
+  if (member === null) return refuse('no-accountable-member')
+  return await store.transact(async () => {
+    const row = await store.sessions.getSession(input.sessionId)
+    if (!row || row.deletedAt) return false
+    const queued =
+      row.status === 'starting' ? await store.cloudMachines.get(row.machineId) : undefined
+    if (queued?.capacityWait) {
+      if (queued.createdByUserId !== member || input.targetMachineId === row.machineId)
+        return refuse('Choose another machine for your own sandbox start.')
+    } else if (restartablePlan(row) === undefined) return false
+    const failure = await memberMachineUseFailure(store, member, input.targetMachineId)
+    if (failure !== undefined) throw machineUseRefusal(failure, input.targetMachineId)
+    await asSystemWrite(
+      async () =>
+        await commandEndedContext(store)
+          .ledger.writes.system('sessions.lifecycle')
+          .commit({
+            write: async (scope: WriteScope) => {
+              if (queued?.capacityWait) {
+                const why = await withdrawStart(
+                  store,
+                  scope,
+                  queued,
+                  row.id,
+                  input.now ?? Date.now(),
+                  input.targetMachineId,
+                )
+                if (why) refuse(why)
+                return
+              }
+              const refused = await restartPlannedStart(
+                store,
+                scope,
+                row,
+                input.targetMachineId,
+                new Date(input.now ?? Date.now()).toISOString(),
+              )
+              if (refused !== undefined) refuse(refused.refused)
+            },
+          }),
+    )
+    return true
   })
 }

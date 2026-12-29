@@ -34,7 +34,8 @@ export type CredentialEventKind = (typeof CREDENTIAL_EVENT_KINDS)[number]
  * (POD-7594). Recorded as a system actor with no one on whose behalf.
  */
 export interface SystemCredentialActor {
-  system: 'membership'
+  /** `sandbox-git`: a machine that is nobody's sandbox asked for a git login (POD-9341). */
+  system: 'membership' | 'sandbox-git'
 }
 
 export const MEMBERSHIP_ACTOR: SystemCredentialActor = { system: 'membership' }

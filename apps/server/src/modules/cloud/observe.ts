@@ -17,7 +17,18 @@ import type { CloudFailure, CloudOperationKind, CloudRuntimeWireState } from '..
 import type { SessionStore } from '../../store'
 import type { CloudMachineObservation, CloudMachineRow } from '../../store/cloud-machines'
 import { endCommandsOfDeletedMachine } from '../machine-commands'
+import { MACHINE_COMMANDS_NUDGE } from '../machine-commands/commands'
+import { nudgeMachine } from '../machine-nudges'
 import { revokeMachineRows } from '../machines/revoke'
+import { forgetSandboxLogins } from '../machines/sandbox-login'
+import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
+import { advanceQueue, queueStart, waitForProvider } from './capacity'
+import { SAVE_WAKE, wakeOnUse } from './power'
+import { orderLastSave } from './prepare-sleep'
+import { orderProjectResumes } from './project-hooks'
+import { newSandboxFailed, sandboxGone } from './return'
+import { failSandboxStarts } from './sandbox-starts'
+import { UNREACHABLE_TEXT } from './saves'
 
 const log = createLogger('server:cloud')
 
@@ -106,16 +117,153 @@ export function changes(row: CloudMachineRow, observation: CloudMachineObservati
 export async function observeCloudMachine(
   store: SessionStore,
   row: CloudMachineRow,
-  observation: CloudMachineObservation,
+  seen: CloudMachineObservation,
 ): Promise<boolean> {
+  let observation = seen
+  if (
+    seen.failureCode === 'platform-lost' &&
+    row.purpose === 'sandbox' &&
+    !(await store.machines.awaitsEnrollment(row.machineId))
+  ) {
+    // Its disk is gone, whoever deleted it: what is saved of it is what comes back (POD-9333).
+    await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+    observation = {
+      powerObserved: 'deleted',
+      observedAt: seen.observedAt,
+      failureCode: null,
+      failureReason: null,
+    }
+  }
+  // Deleted by its provider, not by Podium: nothing waits for it to wake.
+  if (
+    observation.powerObserved === 'deleted' &&
+    row.powerDesired !== 'deleted' &&
+    observation === seen
+  )
+    await store.cloudMachines.setDesired(row.machineId, 'deleted', row.generation)
+  if (row.operationKind === SAVE_WAKE.auto || row.operationKind === SAVE_WAKE.asked) {
+    const byItself = row.operationKind === SAVE_WAKE.auto ? true : undefined
+    const now = Date.parse(observation.observedAt)
+    if (observation.failureCode === 'no-capacity') {
+      await waitForProvider(store, row, 'wake', observation.observedAt, byItself)
+      return true
+    }
+    if (observation.powerObserved === 'awake') {
+      await store.cloudMachines.observe(row.machineId, observation)
+      await store.cloudMachines.setOperation(row.machineId, row.generation, null)
+      await orderLastSave(store, row.machineId, row.generation, now, byItself)
+      return true
+    }
+    if (observation.powerObserved === 'failed' || observation.powerObserved === 'asleep') {
+      // The wake itself failed. Keep the disk and let a later delete try again.
+      await store.cloudMachines.setDesired(row.machineId, 'asleep', row.generation)
+      await store.cloudMachines.setEnd(row.machineId, {
+        saveProblem: UNREACHABLE_TEXT,
+        deleteAt: byItself ? new Date(now + 86_400_000).toISOString() : null,
+      })
+      observation = { ...observation, powerObserved: 'asleep' }
+    }
+  }
+  if (
+    row.powerDesired === 'awake' &&
+    observation.failureCode === 'no-capacity' &&
+    (row.operationKind === 'create' || row.operationKind === 'wake')
+  ) {
+    await waitForProvider(store, row, row.operationKind, observation.observedAt)
+    return true
+  }
+  if (row.capacityWait && observation.powerObserved === 'failed')
+    await store.cloudMachines.setCapacity(row.machineId, row.generation, null, row.startOrder)
+  // A routine "still awake" report says nothing about the daemon's failed save.
+  // A successful save clears its own warning in prepare-sleep.
+  if (
+    row.failureCode === 'save-failed' &&
+    observation.powerObserved === row.powerObserved &&
+    observation.failureCode === null
+  )
+    observation = { ...observation, failureCode: row.failureCode, failureReason: row.failureReason }
   const changed = changes(row, observation)
-  if (changed) await store.cloudMachines.observe(row.machineId, observation)
-  if (observation.powerObserved === 'deleted') await revokeDeleted(store, row.machineId)
-  return changed
+  const placed = observation.provider !== undefined && observation.provider !== row.provider
+  // Correcting just the provider must not restart a deadline or repeat power side effects.
+  if (changed || placed)
+    await store.cloudMachines.observe(
+      row.machineId,
+      changed ? observation : { ...observation, observedAt: row.observedAt },
+    )
+  if (
+    row.operationKind === 'sleep' &&
+    row.powerDesired === 'awake' &&
+    observation.powerObserved === 'asleep'
+  ) {
+    // A write arrived past the point of no return. Release its wake now,
+    // including when reconcile found the end after a lost callback.
+    await store.cloudMachines.setOperation(row.machineId, row.generation, null)
+    await queueStart(store, 'wake', row.machineId, row.generation)
+  }
+  if (
+    // Also when the reconcile met it on its way down.
+    (row.powerObserved === 'awake' || row.powerObserved === 'sleeping') &&
+    row.powerDesired === 'awake' &&
+    row.operationKind !== 'sleep' &&
+    observation.powerObserved === 'asleep'
+  )
+    await stoppedByItself(store, row)
+  if (observation.powerObserved === 'failed' && row.operationKind === 'prepared-sleep')
+    await store.cloudMachines.setOperation(row.machineId, row.generation, null)
+  if (changed && observation.powerObserved === 'awake')
+    await nudgeMachine(store, row.machineId, MACHINE_COMMANDS_NUDGE)
+  if (
+    changed &&
+    observation.powerObserved === 'failed' &&
+    (await store.machines.awaitsEnrollment(row.machineId))
+  ) {
+    // It never ran, so nothing that waits for it will: the starts say why, with a way out.
+    await newSandboxFailed(
+      store,
+      row.machineId,
+      observation.failureReason ?? 'the sandbox could not be started',
+    )
+    await failSandboxStarts(
+      store,
+      row.machineId,
+      observation.failureReason ?? 'The sandbox could not be started.',
+      Date.parse(observation.observedAt),
+    )
+  }
+  if (observation.powerObserved === 'deleted') {
+    if (changed) {
+      await revokeDeleted(store, row.machineId)
+      await sandboxGone(store, row.machineId, Date.parse(observation.observedAt))
+    }
+  }
+  if (changed && ['asleep', 'failed', 'deleted'].includes(observation.powerObserved))
+    await advanceQueue(store)
+  return changed || placed
+}
+
+/**
+ * Its provider stopped it, or its host restarted (POD-9323): nobody wished it asleep, so the row
+ * still wishes it awake and no use would wake it. It sleeps like any other from here on. What it
+ * was in the middle of wakes it at once: a command that waits, or an agent at work.
+ */
+async function stoppedByItself(store: SessionStore, row: CloudMachineRow): Promise<void> {
+  const { machineId } = row
+  const generation = await store.cloudMachines.setDesired(machineId, 'asleep', row.generation)
+  if (generation === undefined) return
+  const busy =
+    (await store.machineCommands.hasOpen(machineId)) ||
+    (await store.sessions.sessionsOnMachine(machineId)).some(
+      (session) => session.agentState?.phase === 'working',
+    )
+  // Calculate busy before ordering resume. The hook itself is never a reason to wake.
+  if (row.purpose === 'sandbox')
+    await orderProjectResumes(store, machineId, row.createdByUserId, generation)
+  log.info('a cloud machine stopped by itself', { machineId, busy })
+  if (busy) await wakeOnUse(store, machineId)
 }
 
 /** Revoke a deleted cloud machine; a machine already revoked or gone is success. */
-async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
+export async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise<void> {
   const outcome = await store.grants.machineRecordWrites.compare(
     async () =>
       await revokeMachineRows(store, machineId, {
@@ -123,5 +271,9 @@ async function revokeDeleted(store: SessionStore, machineId: MachineId): Promise
         onRevoked: async (id) => await endCommandsOfDeletedMachine(store, id, Date.now()),
       }),
   )
+  // Nothing more is brought to it, and a start that waited for a login there fails (POD-9336).
+  await forgetSandboxLogins(store, machineId)
+  await store.settings.forgetProjects(machineId)
+  await failLoginWaits(store, await loginWaitsOn(store, machineId), 'the sandbox is gone')
   if (outcome === 'revoked') log.info('cloud machine deleted and revoked', { machineId })
 }

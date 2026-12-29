@@ -2,10 +2,11 @@ import { describe, expect, it, vi } from 'vitest'
 import { runAgentCli } from './agent-cli'
 import { authCliMain } from './auth-cli'
 import { resolvePlan, unknownLaunchToken } from './cli'
+import { parseExportCrashArgs, parseLogsArgs } from './cli-lifecycle'
 import { runCommandCli } from './command-cli'
 import { runConcertmasterCli } from './concertmaster-cli'
 import { runDesktopCli } from './desktop-cli'
-import { parseExportCrashArgs, parseLogsArgs } from './cli-lifecycle'
+import { gitCredentialMain } from './git-credential-cli'
 import { parseInstallFinishArgs } from './install-finish'
 import { instanceCliMain } from './instance-cli'
 import { runInteractionsCommand } from './interactions-cli'
@@ -181,6 +182,7 @@ const EVERY_SUBCOMMAND: ReadonlyArray<readonly [string, () => Promise<string>]> 
   ['set-server', async () => JSON.stringify(plan(['set-server', 'wss://h', BOGUS]))],
   ['move-recover', async () => JSON.stringify(plan(['move-recover', BOGUS]))],
   ['join-config', async () => JSON.stringify(plan(['join-config', 'TOKEN', BOGUS]))],
+  ['machine-key', async () => JSON.stringify(plan(['machine-key', BOGUS]))],
   [
     'server-transfer-promote',
     async () => JSON.stringify(plan(['server-transfer-promote', 't1', BOGUS])),
@@ -245,6 +247,25 @@ const EVERY_SUBCOMMAND: ReadonlyArray<readonly [string, () => Promise<string>]> 
           sleep: async () => {},
         }),
       ),
+  ],
+  [
+    'git-credential',
+    async () => {
+      const out: string[] = []
+      const err: string[] = []
+      const ask = vi.fn(async () => ({ ok: false as const, reason: 'never asked' }))
+      const code = await gitCredentialMain(['--socket', '/run/git.sock', 'get', BOGUS], {
+        stdin: (async function* () {})(),
+        stdout: (text) => out.push(text),
+        stderr: (text) => err.push(text),
+        env: {},
+        ask,
+        origin: async () => undefined,
+      })
+      // Git reads stdout as the answer: a refusal leaves it empty.
+      expect([code, out, ask.mock.calls]).toEqual([2, [], []])
+      return err.join('')
+    },
   ],
   ['memory', () => failureOf(() => runMemoryCli(['recall', 'query', BOGUS], noopClient))],
   [

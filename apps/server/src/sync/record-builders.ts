@@ -141,13 +141,16 @@ const machine: Builder = {
   shape: 'row-and-reads',
   async build({ store }, ids) {
     return (
-      await storedMachineRecordFacts(store, parsed(ids, asMachineId), { models: new Map() })
+      await storedMachineRecordFacts(store, parsed(ids, asMachineId), { loginModelsOnly: true })
     ).map(({ machine: value }) => ({ id: value.id, value }))
   },
   async *streamAll(reads) {
     for await (const page of reads.store.machines.recordPages(RECORD_PAGE_SIZE))
       yield (
-        await storedMachineRecordFacts(reads.store, undefined, { records: page, models: new Map() })
+        await storedMachineRecordFacts(reads.store, undefined, {
+          records: page,
+          loginModelsOnly: true,
+        })
       ).map(({ machine: value }) => ({ id: value.id, value }))
   },
 }

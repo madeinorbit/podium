@@ -27,7 +27,8 @@
  * | 4 | attach TUI unwatched past its warm TTL                 | park    |
  * | 5 | untouched + this evaluation answers a tab-close release| kill    |
  * | 6 | untouched + unheld past the idle grace                 | kill    |
- * | 7 | touched + owning issue closed or worktree freed        | park    |
+ * | 7 | touched + worktree freed, or owning issue closed and   |         |
+ * |   | the shell out of use (unheld and quiet past the grace) | park    |
  * | 8 | untouched + unheld + owning issue closed/freed         | kill    |
  * | 9 | otherwise (durable by default)                         | keep    |
  *
@@ -223,8 +224,13 @@ export function decideShellLifetime(input: ShellLifetimeInputs): ShellLifetimeDe
     return { verdict: 'kill', reason: 'untouched-shell-unheld-past-grace' }
   }
   // Row 7: durable by default — a shell that received input is parked, not
-  // killed, when its owner goes away.
-  if (input.hasInput && (input.issueClosed || input.worktreeFreed)) {
+  // killed, when its owner goes away. A finished issue is no reason to take a
+  // shell from the person using it (POD-9355): it waits until no tab holds it
+  // and it is quiet, both past the grace, so a reload or a shell whose tab is
+  // not known yet never parks under the typing. A freed worktree does not wait.
+  const grace = input.idleGraceMs ?? 0
+  const outOfUse = !input.heldByTab && (input.unheldMs ?? grace) >= grace && input.quietMs >= grace
+  if (input.hasInput && (input.worktreeFreed || (input.issueClosed && outOfUse))) {
     return { verdict: 'park', reason: 'touched-shell-owner-gone' }
   }
   // Row 8: nothing was ever typed and the owner is gone — no row worth keeping.

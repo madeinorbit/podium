@@ -274,10 +274,18 @@ it("a move is the session's latest session.handoff record, naming its machine wh
     ...effect(id, status, { kind: 'session.handoff', createdAt }),
     input: { machineId: 'laptop' },
   })
-  const f = fixture([move('eff_before', 'failed')])
+  const previous = move('eff_before', 'failed')
+  const message = 'Podium could not find the saved conversation.'
+  const f = fixture([
+    {
+      ...previous,
+      effect: { ...previous.effect, error: { code: 'export-missing-transcript', message } },
+    },
+  ])
   try {
     const seat = requireHere(f.pool.model('session', 'seat')) as SessionModel
     expect(seat.handoff?.id).toBe('eff_before')
+    expect(seat.handoffFailure).toEqual({ id: 'eff_before', message })
     // An ended move names nothing: the session stays where it is.
     expect(seat.handingOffTo).toBeUndefined()
 
@@ -286,6 +294,7 @@ it("a move is the session's latest session.handoff record, naming its machine wh
     f.publish('eff_move', move('eff_move', 'pending', later))
     expect(seat.handoff?.id).toBe('eff_move')
     expect(seat.handingOffTo).toBe('laptop')
+    expect(seat.handoffFailure).toBeUndefined()
     f.publish('eff_move', move('eff_move', 'running', later))
     f.publish('eff_move', move('eff_move', 'succeeded', later))
     expect(seat.handingOffTo).toBeUndefined()

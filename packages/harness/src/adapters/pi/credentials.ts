@@ -14,6 +14,7 @@
  */
 import { createHash } from 'node:crypto'
 import { type CredentialFileReader, type HarnessCredentials, unsupported } from '../../manifest.js'
+import { keysOnlyCopy } from '../shared/sandbox-keys.js'
 
 /** Pi's agent folder relative to the account home. */
 export const PI_AGENT_DIR = '.pi/agent'
@@ -64,7 +65,23 @@ export function piIdentityOf(read: CredentialFileReader) {
   return { fingerprint: digest.digest('hex'), providerAccountId: providers.join(',') }
 }
 
+/** The API keys of Pi's `auth.json` (POD-9336). A key that is a command (`!…`) runs a program of
+ *  its own machine, so it stays there. */
+export const piSandboxCopy = keysOnlyCopy('pi', (entry) =>
+  entry.type === 'api_key' &&
+  typeof entry.key === 'string' &&
+  entry.key &&
+  !entry.key.startsWith('!')
+    ? {
+        type: 'api_key',
+        key: entry.key,
+        ...(entry.env && typeof entry.env === 'object' ? { env: entry.env } : {}),
+      }
+    : undefined,
+)
+
 export const piCredentials: HarnessCredentials = {
+  sandboxCopy: piSandboxCopy,
   kinds: ['pi'],
   files: [
     {

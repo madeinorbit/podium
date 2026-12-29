@@ -184,6 +184,12 @@ const DISPATCH: Dispatcher = {
     ports.chatHistory.onListRequest(principal.machine, msg),
   chatHistoryResult: (ports, principal, msg) => ports.chatHistory.onResult(principal.machine, msg),
 
+  // ---- git in a cloud sandbox (POD-9341): answered for the AUTHENTICATED machine ----
+  gitCredentialRequest: (ports, principal, msg) =>
+    ports.sandboxGit.onCredentialRequest(principal.machine, msg),
+  gitIdentityRequest: (ports, principal, msg) =>
+    ports.sandboxGit.onIdentityRequest(principal.machine, msg),
+
   // ---- machine reports (POD-7725): filed under the AUTHENTICATED machine ----
   machineReportsState: (ports, principal, msg) =>
     ports.machineReports.onState(principal.machine, msg),

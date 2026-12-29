@@ -1,5 +1,5 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import type { MachineFacts } from '@podium/model/browser'
+import { CLOUD_PLACE, type MachineFacts } from '@podium/model/browser'
 import { headerView } from './header-views'
 import { here, omitGone } from './lookup'
 import type { MobxPool } from './pool'
@@ -24,6 +24,7 @@ export function paneMachines(pool: MobxPool): MachineFacts[] {
 export function paneHandingOffTo(pool: MobxPool, id: string): string | undefined {
   const machineId = pool.sessionObject(id).handingOffTo
   if (machineId === undefined) return undefined
+  if (machineId === CLOUD_PLACE) return 'Cloud'
   const machine = here(pool.model('machine', machineId))
   return machine?.name || machineId
 }

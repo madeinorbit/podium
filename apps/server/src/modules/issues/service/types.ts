@@ -218,6 +218,11 @@ export interface IssueDeps {
   /** The machines some process holds a daemon link to (`machine_links`, POD-8162), for the
    *  shown session status (`shownSessionStatus`, ADR 12 D1); omitted by fixtures (not known). */
   connectedMachines?(): Promise<ReadonlySet<MachineId>>
+  /** The sandboxes of starts in the cloud (POD-9344); omitted by fixtures: no cloud. */
+  sandboxes?: Pick<
+    import('../../cloud/placement').SandboxPlacement,
+    'available' | 'isSandbox' | 'place'
+  >
   /** Settings as `forUser` sees them: their personal preferences on the
    *  instance's. Omitted means workspace defaults, with no member's personal
    *  overlay. Launches resolve their member through IssueStore.settingsFor. */
@@ -256,6 +261,10 @@ export interface IssueDeps {
     issueWorktree?: import('@podium/protocol/daemon').IssueWorktreeWrite
     /** The issue's branch comes from another machine first (POD-8071). */
     transfer?: import('../branch-transfer').StartTransfer
+    /** The repository is cloned onto the machine first, from its origin (POD-9344). */
+    clone?: import('../../sessions/clone-start').StartClone
+    /** The session works on this branch of its own, beside the issue's (POD-9345). */
+    ownBranch?: string
   }): Promise<SpawnedSessionResult>
   /**
    * Read-only git questions in issue workflows, including parent-branch detection. This port
@@ -511,6 +520,7 @@ export interface CreateIssueInput
       | 'defaultModel'
       | 'defaultEffort'
       | 'machineId'
+      | 'cloudPlace'
       | 'priority'
       | 'type'
       | 'parentId'
@@ -553,6 +563,8 @@ export type IssuePatch = Partial<
     | 'defaultEffort'
     | 'agentProfileId'
     | 'machineId'
+    | 'cloudPlace'
+    | 'subtaskSandbox'
     | 'archived'
     | 'priority'
     | 'type'

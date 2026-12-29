@@ -14,7 +14,7 @@ import type { MobxPool } from '@podium/client-graph/pool'
  * including transcript search.
  */
 
-import { asIssueId, asSessionId, asUserId } from '@podium/model'
+import { asIssueId, asMachineId, asSessionId, asUserId } from '@podium/model'
 import { act, cleanup, configure, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { Platform } from 'react-native'
@@ -555,4 +555,102 @@ it('names the task and the agent in the web header, never the model', async () =
   })
   expect(await screen.findByText('#7 · Claude Code')).toBeTruthy()
   expect(screen.queryByText(/haiku/i)).toBeNull()
+})
+
+it('offers a running sandbox move and shows a conversation failure on the phone', async () => {
+  const machineId = asMachineId('helper')
+  const submit = vi.fn(async () => ({
+    outcome: 'applied',
+    result: { dismissed: true },
+    receipt: { feedId: 'f', epoch: 'e', seq: 0 },
+    replayed: false,
+  }))
+  const app = await renderWithMobileStore(<SessionScreen />, {
+    api: { sync: { submit: { mutate: submit } } },
+    sessions: [session({ machineId, harnessHandoff: true })],
+    issues: [vessel()],
+    machines: [{ id: machineId, name: 'Invoices', online: true } as never],
+  })
+  const message =
+    "Podium couldn't find the saved conversation on Invoices, so the session stayed there."
+  act(() => {
+    app.replica.applySnapshot('cloudMachines', [
+      {
+        machineId,
+        purpose: 'sandbox',
+        size: 'medium',
+        powerDesired: 'awake',
+        powerObserved: 'awake',
+      } as never,
+    ])
+    const now = new Date().toISOString()
+    app.replica.applySnapshot('effects', [
+      {
+        id: 'eff_move',
+        kind: 'session.handoff',
+        target: { kind: 'session', id: 'sess_menu' },
+        input: { machineId: 'laptop' },
+        cancelRequested: false,
+        effect: {
+          status: 'failed',
+          attempts: 1,
+          error: { code: 'export-missing-transcript', message },
+        },
+        createdBy: 'user:test',
+        createdAt: now,
+        updatedAt: now,
+        revision: 1,
+      } as never,
+    ])
+  })
+  expect((await screen.findByRole('alert')).textContent).toBe(message)
+  fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'effects.dismiss', input: { id: 'eff_move' } }),
+    ),
+  )
+  await act(async () => app.replica.applySnapshot('effects', []))
+  await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
+  fireEvent.click(await screen.findByLabelText(/Cloud ·/))
+  fireEvent.click(await screen.findByLabelText('Move to a machine'))
+  expect(await screen.findByText(/Where should .* run/)).toBeTruthy()
+})
+
+it('inspecting a sleeping helper leaves it asleep, and Wake targets its own sandbox', async () => {
+  const machineId = asMachineId('helper')
+  const submit = vi.fn(async () => ({
+    outcome: 'applied',
+    result: {},
+    receipt: { feedId: 'f', epoch: 'e', seq: 0 },
+    replayed: false,
+  }))
+  const app = await renderWithMobileStore(<SessionScreen />, {
+    sessions: [session({ machineId })],
+    issues: [vessel({ machineId: asMachineId('primary') })],
+    machines: [{ id: machineId, name: 'Invoices', online: false } as never],
+    api: { sync: { submit: { mutate: submit } } },
+  })
+  act(() =>
+    app.replica.applySnapshot('cloudMachines', [
+      {
+        machineId,
+        purpose: 'sandbox',
+        size: 'medium',
+        powerDesired: 'asleep',
+        powerObserved: 'asleep',
+      } as never,
+    ]),
+  )
+  await screen.findByLabelText('Cloud · Asleep')
+  fireEvent.click(await screen.findByLabelText('Session actions'))
+  const wake = await screen.findByText('Wake')
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.click(wake)
+  await waitFor(() =>
+    expect(submit).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'cloud.wake', input: { machineId } }),
+    ),
+  )
 })

@@ -29,7 +29,7 @@ import { codexContext } from './context.js'
 import { codexInvocationPublisher } from './context-invocation.js'
 import { codexConversationFile } from './conversation-file.js'
 import { CodexCredentialAbsenceGrace } from './credential-absence-grace.js'
-import { codexCredentials } from './credentials.js'
+import { codexCredentials, codexSandboxCopyEnd } from './credentials.js'
 import { codexDescriptor } from './descriptor.js'
 import { createCodexConversationProvider } from './discovery.js'
 import { codexInstall, codexManagedInstall } from './install.js'
@@ -42,7 +42,7 @@ import {
   OPENAI_API_KEY_VARIABLE,
 } from './plan-provider.js'
 import { codexMcpServerKey, codexPosture } from './posture.js'
-import { codexRoots } from './roots.js'
+import { codexRoots, codexRootsFor } from './roots.js'
 import {
   codexStateProvider,
   observeCodexState,
@@ -328,6 +328,34 @@ export const codexManifest: AgentManifest = {
       compareFreshness: (a, b) =>
         codexCredentials.files.find((file) => file.propagatable)?.compareFreshness(a, b) ?? null,
     }),
+    sandboxSetup: {
+      root: '.codex',
+      shared: ['AGENTS.md', '.agents/skills'],
+      instructions: ['AGENTS.md', 'AGENTS.override.md'],
+      markdown: ['skills', 'prompts'],
+      plugins: ['plugins'],
+      agentToml: {
+        directory: 'agents',
+        keys: ['name', 'description', 'developer_instructions', 'model', 'model_reasoning_effort'],
+      },
+      settings: {
+        'config.toml': {
+          keys: [
+            'model',
+            'model_reasoning_effort',
+            'model_reasoning_summary',
+            'model_verbosity',
+            'personality',
+            'plan_mode_reasoning_effort',
+          ],
+          mcp: 'mcp_servers',
+        },
+      },
+    },
+    sandboxLogin: {
+      way: 'access-token',
+      why: 'OpenAI refresh tokens work once: a second use answers refresh_token_reused and needs a new sign-in (codex-rs/login/src/auth/manager.rs). An access token carries its own end and is used without being spent.',
+    },
     // Codex's own precedence, in order: OPENAI_API_KEY, CODEX_API_KEY,
     // CODEX_ACCESS_TOKEN — each ahead of the ChatGPT login in `auth.json`.
     // The app-server host strips a WIDER set (`STRIPPED_CODEX_CREDENTIALS`,
@@ -394,7 +422,11 @@ export const codexManifest: AgentManifest = {
         return codexCredentialAbsenceGrace.present(path, { state: 'out' })
       }
       const tokens = file.tokens
-      if (!tokens?.access_token || !tokens.refresh_token) {
+      // A sandbox's copy has no refresh token on purpose (POD-9336): it is a login until its
+      // access token ends, and only in the shape Codex sends (POD-9360).
+      const copyEnd = codexSandboxCopyEnd(contents)
+      const liveCopy = copyEnd !== undefined && copyEnd > Date.now()
+      if (!tokens?.access_token || (!tokens.refresh_token && !liveCopy)) {
         return codexCredentialAbsenceGrace.present(path, { state: 'out' })
       }
       const account =
@@ -887,10 +919,13 @@ export const codexManifest: AgentManifest = {
   handoffTranscript: supported({
     transcriptPlacement: ({ homeDir, filename, relativeDir }) =>
       codexTranscriptPlacement(homeDir, relativeDir, filename),
-    async transcriptForExport({ homeDir, resumeValue }) {
-      const found = await resolvePinnedCodexRollout(resumeValue, homeDir)
+    async transcriptForExport({ homeDir, resumeValue, located }) {
+      const found = located ?? (await resolvePinnedCodexRollout(resumeValue, homeDir))
       if (!found) throw new Error('Codex transcript not found')
-      const rel = relative(codexRoots(homeDir, {}).transcripts, dirname(found.path))
+      const rel = relative(
+        codexRootsFor(homeDir, located?.stateDir).transcripts,
+        dirname(found.path),
+      )
       if (rel.startsWith('..')) throw new Error('Codex transcript is outside the sessions root')
       return { path: found.path, ...(rel ? { relativeDir: rel } : {}) }
     },

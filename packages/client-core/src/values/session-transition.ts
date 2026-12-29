@@ -21,6 +21,7 @@
 
 import { machinePresence, type SelectableMachine, type SessionMeta } from '@podium/model'
 import { commandStatusText, sessionRunStatus } from '@podium/protocol/command-status'
+import { agentLabel } from './quota'
 
 export type SessionTransition =
   | { readonly kind: 'starting' | 'stopping' | 'hibernating' }
@@ -38,6 +39,13 @@ export type SessionTransition =
       readonly machine?: string
       readonly waiting?: true
     }
+  /** Its sandbox was deleted: a new one is made with the saved work (POD-9333). */
+  | { readonly kind: 'restoring-sandbox' }
+  /** A cloud sandbox gets the owner's login before the agent starts (POD-9336). */
+  | { readonly kind: 'signing-in' }
+  /** Nobody is signed in to the agent in its sandbox (POD-9336): the owner's sign-in on the
+   *  session's machine starts it. */
+  | { readonly kind: 'needs-sign-in'; readonly harness?: string }
   /** A stop or hibernate is saved, and its machine is not reachable now (POD-8158). */
   | { readonly kind: 'machine-unreachable'; readonly desired: 'stopped' | 'hibernated' }
   | { readonly kind: 'resume-timeout'; readonly retryable: boolean }
@@ -51,7 +59,7 @@ type TransitionFields = Pick<
   SessionMeta,
   'desired' | 'revision' | 'observedRevision' | 'lifecycleFailure'
 > &
-  Partial<Pick<SessionMeta, 'status' | 'startWait'>> & {
+  Partial<Pick<SessionMeta, 'status' | 'startWait' | 'agentKind'>> & {
     /** The machine the session waits for, by name, when the caller knows it. */
     readonly machineName?: string
   }
@@ -76,7 +84,11 @@ export function sessionTransition(
   machineOnline?: boolean,
   machineReachable?: boolean,
 ): SessionTransition | undefined {
-  if (session?.status === 'starting' && session.startWait === 'cloning') {
+  // `worktree`: it joined a task whose first start still waits for the code (POD-9344).
+  if (
+    session?.status === 'starting' &&
+    (session.startWait === 'cloning' || session.startWait === 'worktree')
+  ) {
     return session.machineName
       ? { kind: 'cloning', machine: session.machineName }
       : { kind: 'cloning' }
@@ -90,6 +102,14 @@ export function sessionTransition(
       ...(machineOnline === false && step !== 'export' ? { waiting: true as const } : {}),
     }
   }
+  // A wake waits like a first start does, so the row's status does not matter here.
+  if (session?.startWait === 'sign-in') {
+    return session.agentKind
+      ? { kind: 'needs-sign-in', harness: agentLabel(session.agentKind) }
+      : { kind: 'needs-sign-in' }
+  }
+  if (session?.startWait === 'sandbox') return { kind: 'restoring-sandbox' }
+  if (session?.startWait === 'signing-in' && machineOnline !== false) return { kind: 'signing-in' }
   if (
     session?.status === 'starting' &&
     machineOnline === false &&
@@ -152,6 +172,12 @@ export function sessionTransitionLabel(t: SessionTransition): string {
             : `Sending the branch to ${target}`
       return `${text}…${t.waiting ? ` waiting for ${target}.` : ''} Stop or delete the session to cancel.`
     }
+    case 'restoring-sandbox':
+      return 'Bringing back its sandbox and the saved work…'
+    case 'signing-in':
+      return 'Signing in…'
+    case 'needs-sign-in':
+      return `Not signed in to ${t.harness ?? 'this agent'} in the sandbox. Sign in to start.`
     case 'machine-unreachable':
       return t.desired === 'stopped'
         ? 'Machine not reachable. The session stops when it reconnects.'

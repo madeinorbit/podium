@@ -42,6 +42,7 @@ import { MissionBar } from '../components/MissionBar'
 import { MissionDeck, useRevealSeat } from '../components/MissionDeck'
 import { MissionNotFound } from '../components/MissionNotFound'
 import { ProblemPage } from '../components/ProblemPage'
+import { useSandboxMenu } from '../components/SandboxControls'
 import { Screen, type ScreenAction, type ScreenMenuEntry } from '../components/Screen'
 import { SessionConversation } from '../components/SessionConversation'
 import { TaskSheet } from '../components/TaskSheet'
@@ -348,6 +349,7 @@ export const MissionScreen = observer(function MissionScreen() {
         : []),
     ]
   }, [current, headerIssue, onDeck, openDeck, root, router, shellHref, store])
+  const { item, panel } = useSandboxMenu({ sessionId: currentId })
   const menuTitle = root ? `${issueDisplayRef(root)} ${root.title}` : ''
   const menuBarActions = useMemo<readonly ScreenAction[] | undefined>(
     () =>
@@ -356,13 +358,16 @@ export const MissionScreen = observer(function MissionScreen() {
             {
               label: 'Mission actions',
               icon: MoreVertical,
-              items: WEB ? sentenceCaseEntries(menuEntries) : menuEntries,
+              items: [
+                ...(item && !onDeck ? [item] : []),
+                ...(WEB ? sentenceCaseEntries(menuEntries) : menuEntries),
+              ],
               menuTitle,
               testID: 'mission-actions-sheet',
             },
           ]
         : undefined,
-    [menuEntries, menuTitle],
+    [menuEntries, menuTitle, item, onDeck],
   )
 
   // The nav bar names the task and, beneath it, whose conversation this is:
@@ -386,10 +391,15 @@ export const MissionScreen = observer(function MissionScreen() {
           currentIssue={currentIssue}
           findRequest={findRequest}
           onStart={() => router.push(launchAgentHref(root.id))}
-          bar={<MissionBar full={screen.full} onOpen={openDeck} />}
+          bar={
+            <>
+              <MissionBar full={screen.full} onOpen={openDeck} />
+              {panel && <View style={styles.sandbox}>{panel}</View>}
+            </>
+          }
         />
       ) : null,
-    [current, currentIssue, findRequest, openDeck, root, router, screen],
+    [current, currentIssue, findRequest, openDeck, root, router, screen, panel],
   )
   const deckPage = useMemo(
     () =>
@@ -550,6 +560,7 @@ const styles = StyleSheet.create({
     borderRadius: 0,
     borderWidth: 0,
   },
+  sandbox: { paddingHorizontal: 16, backgroundColor: color.bg },
   stage: {
     flex: 1,
     minHeight: 0,

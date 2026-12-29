@@ -23,7 +23,7 @@ import { createLogger } from '@podium/logger'
 import type { HarnessAgent, SessionId } from '@podium/model'
 import { asSessionId } from '@podium/model'
 import type { RuntimeHistoryPage, RuntimeHistoryRange } from '@podium/protocol/daemon'
-import { grokSessionPaths } from '../../../adapters/grok/instrumentation.js'
+import { grokSessionPaths } from '../../../adapters/grok/state-locate.js'
 import { grokTranscript } from '../../../adapters/grok/transcript.js'
 import { harnessCommand } from '../../../bound-command.js'
 import type { HarnessContext, HarnessInstallation } from '../../../harness-context-types.js'
@@ -249,6 +249,20 @@ export function createGrokEngineHost(
   const engines = new Map<SessionId, HeldEngine>()
   const records = bindingRecordsOf(deps.engines)
 
+  async function sessionPaths(input: {
+    sessionId: SessionId
+    grokSessionId: string
+    workdir: string
+  }) {
+    const account = await deps.harnessContextFor(input.sessionId)
+    return grokSessionPaths({
+      cwd: input.workdir,
+      sessionId: input.grokSessionId,
+      homeDir: account.home,
+      env: account.env,
+    })
+  }
+
   const adapterFor = (sessionId: SessionId): EngineProcessOwner =>
     engineOwner(deps.engines, sessionId)
 
@@ -290,7 +304,7 @@ export function createGrokEngineHost(
     label: string,
     session: EngineAttachment,
   ): Promise<HeldEngine | undefined> {
-    let welcome
+    let welcome: Awaited<EngineAttachment['ready']>
     try {
       welcome = await session.ready
     } catch (err) {
@@ -492,12 +506,7 @@ export function createGrokEngineHost(
     },
 
     async readNativeUpdates(input) {
-      const path = grokSessionPaths({
-        cwd: input.workdir,
-        sessionId: input.grokSessionId,
-        // The session's account (POD-6536), the folders its engine writes.
-        homeDir: (await deps.harnessContextFor(input.sessionId)).home,
-      }).updatesPath
+      const { updatesPath: path } = await sessionPaths(input)
       let descriptor: number | undefined
       try {
         descriptor = openSync(path, 'r')
@@ -518,12 +527,7 @@ export function createGrokEngineHost(
       }
     },
     async readArchive(input) {
-      const paths = grokSessionPaths({
-        cwd: input.workdir,
-        sessionId: input.grokSessionId,
-        // The session's account (POD-6536), the folders its engine writes.
-        homeDir: (await deps.harnessContextFor(input.sessionId)).home,
-      })
+      const paths = await sessionPaths(input)
       const candidates = [
         ['updates.jsonl', paths.updatesPath],
         ['chat_history.jsonl', paths.chatHistoryPath],

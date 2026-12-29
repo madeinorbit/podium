@@ -10,7 +10,7 @@
  * these declarations without naming the harness.
  */
 
-import { type HarnessCredentials, supported } from '../../manifest.js'
+import { type HarnessCredentials, type SandboxCopyDeclaration, supported } from '../../manifest.js'
 import { fingerprintForLoginIdentity } from '../shared/login-identity.js'
 import {
   compareClaudeCredentialFreshness,
@@ -60,7 +60,65 @@ export function sanitizedClaudeState(value: unknown): Record<string, boolean | s
   return result
 }
 
+const object = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined
+
+function parsed(contents: string): Record<string, unknown> | undefined {
+  try {
+    return object(JSON.parse(contents))
+  } catch {
+    return undefined
+  }
+}
+
+/** What Claude Code reads of a login besides its tokens. Everything not named here stays behind,
+ *  the refresh tokens of the person's MCP servers (`mcpOAuth`) included. */
+const CLAUDE_COPY_FIELDS = ['scopes', 'subscriptionType', 'rateLimitTier'] as const
+
+/** The account of `.claude.json` a sandbox may hold: which account it is, and nothing else. */
+const CLAUDE_ACCOUNT_FIELDS = ['emailAddress', 'accountUuid', 'organizationUuid'] as const
+
+/**
+ * A CLAUDE LOGIN FOR A SANDBOX (POD-9336): the access token and its end, without the refresh
+ * token. Anthropic's refresh token works once ("the exchange replaces it"), so a second copy
+ * would sign one of the two machines out.
+ */
+export const claudeSandboxCopy: SandboxCopyDeclaration = {
+  kind: 'claude-code',
+  project: (contents) => {
+    const oauth = object(parsed(contents)?.claudeAiOauth)
+    const accessToken = oauth?.accessToken
+    const expiresAt = Number(oauth?.expiresAt)
+    if (!oauth || typeof accessToken !== 'string' || !accessToken) return undefined
+    if (!Number.isFinite(expiresAt) || expiresAt <= 0) return undefined
+    const copy: Record<string, unknown> = { accessToken, expiresAt }
+    for (const field of CLAUDE_COPY_FIELDS) {
+      if (oauth[field] !== undefined) copy[field] = oauth[field]
+    }
+    return { contents: JSON.stringify({ claudeAiOauth: copy }), expiresAt }
+  },
+  isCopy: (contents) => {
+    const oauth = object(parsed(contents)?.claudeAiOauth)
+    return typeof oauth?.accessToken === 'string' && !oauth.refreshToken
+  },
+  account: {
+    kind: 'claude-code-state',
+    project: (contents) => {
+      const account = object(parsed(contents)?.oauthAccount)
+      if (!account) return undefined
+      const copy: Record<string, unknown> = {}
+      for (const field of CLAUDE_ACCOUNT_FIELDS) {
+        if (typeof account[field] === 'string') copy[field] = account[field]
+      }
+      return { hasCompletedOnboarding: true, oauthAccount: copy }
+    },
+  },
+}
+
 export const claudeCredentials: HarnessCredentials = {
+  sandboxCopy: claudeSandboxCopy,
   kinds: ['claude-code', 'claude-code-state'],
   files: [
     {

@@ -1,8 +1,8 @@
 import { gateHarnessVersion, HARNESS_VERSION_POLICIES } from '@podium/harness/browser'
 import {
   AgentKind,
+  LOGIN_OPTIONAL_HARNESS_KINDS,
   type MachineId,
-  type MachineModelCatalog,
   type MachineProjection,
   type MachineServiceReport,
   resolveMachineChannel,
@@ -23,7 +23,7 @@ export async function storedMachineRecordFacts(
     readonly quota?: boolean
     readonly grants?: ReadonlyMap<string, readonly GrantRow[]>
     readonly records?: readonly MachineRecord[]
-    readonly models?: ReadonlyMap<MachineId, MachineModelCatalog>
+    readonly loginModelsOnly?: boolean
   },
 ): Promise<MachineRecordFacts[]> {
   const records =
@@ -41,8 +41,22 @@ export async function storedMachineRecordFacts(
     records.map((machine) => [machine.id, custodianFromEdges(grants.get(machine.id))]),
   )
   const { fleetChannel, targets, serverMoveAvailable } = await store.machines.recordContext.read()
-  const modelCatalogs =
-    loaded?.models ?? (await store.settings.getModelCatalogs(records.map((machine) => machine.id)))
+  // A machine summary needs the catalog only when the login warning depends on it.
+  // Read just those machines in one batch. Only the USE projection includes the models.
+  const modelCatalogs = await store.settings.getModelCatalogs(
+    records
+      .filter(
+        (machine) =>
+          !loaded?.loginModelsOnly ||
+          machine.inventory?.agents.some(
+            (agent) =>
+              agent.installed &&
+              agent.login.state === 'out' &&
+              LOGIN_OPTIONAL_HARNESS_KINDS.includes(agent.kind),
+          ),
+      )
+      .map((machine) => machine.id),
+  )
   const quota = new Map(
     loaded?.quota
       ? (await store.quotaHistory.readings(records.map((machine) => machine.id))).map((reading) => [
@@ -63,11 +77,21 @@ export async function storedMachineRecordFacts(
     const machine: MachineProjection = {
       id: m.id,
       name: m.name,
-      loggedOutHarnesses: AgentKind.options.filter((kind) =>
-        m.inventory?.agents.some(
-          (agent) => agent.kind === kind && agent.installed === true && agent.login.state === 'out',
-        ),
-      ),
+      loggedOutHarnesses: AgentKind.options.filter((kind) => {
+        if (
+          !m.inventory?.agents.some(
+            (agent) =>
+              agent.kind === kind && agent.installed === true && agent.login.state === 'out',
+          )
+        )
+          return false
+        // A missing login does not block free models. Wait for a successful,
+        // empty listing before telling the person that signing in is required.
+        return (
+          !LOGIN_OPTIONAL_HARNESS_KINDS.includes(kind) ||
+          modelCatalogs.get(m.id)?.byAgent[kind]?.length === 0
+        )
+      }),
       custodian: custodians.get(m.id) ?? null,
       appVersion: m.appVersion,
       updateChannel,
@@ -86,6 +110,7 @@ export async function storedMachineRecordFacts(
         revokedAt: m.revokedAt,
         supersededBy: m.supersededBy ?? null,
         ...(m.podiumManaged === false ? { podiumManaged: false } : {}),
+        ...(m.sandbox ? { sandbox: true as const } : {}),
         hostsServer: serverMoveAvailable && m.serviceAssignment.server,
         serverMoveSupported:
           serverMoveAvailable &&

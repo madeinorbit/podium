@@ -19,6 +19,7 @@ import { sampleHostDisk, sampleHostMemory } from '../host-metrics'
 import { QueryFailure, registerQueryKind } from '../machine-queries/kinds'
 import { mapLimit } from '../map-limit'
 import type { MemoryAttribution } from '../memory-breakdown'
+import { lookAtWork } from '../sandbox-work/save'
 import type { DaemonContext } from './context'
 
 const log = createLogger('daemon:discovery')
@@ -295,6 +296,24 @@ export async function readMemoryBreakdown(
 registerQueryKind(MACHINE_QUERY_KINDS.hostMemoryBreakdown, (request, ctx) =>
   readMemoryBreakdown(ctx, request.roots),
 )
+
+registerQueryKind(MACHINE_QUERY_KINDS.cloudSleepCheck, async (_, ctx) => {
+  if (!ctx.cloudSleepCheck) throw new QueryFailure('This machine does not support sleep.')
+  return await ctx.cloudSleepCheck()
+})
+
+registerQueryKind(MACHINE_QUERY_KINDS.cloudUnsavedWork, async ({ repos }) => ({
+  work: (await lookAtWork(repos)).map(
+    ({ repoPath, worktreePath, branch, commits, files, stash }) => ({
+      repoPath,
+      ...(worktreePath ? { worktreePath } : {}),
+      ...(branch ? { branch } : {}),
+      commits,
+      files,
+      stashes: stash?.length ?? 0,
+    }),
+  ),
+}))
 
 registerQueryKind(MACHINE_QUERY_KINDS.hostDiskReclaimEstimate, async (request, ctx) => {
   try {

@@ -34,6 +34,7 @@ import {
   AutomationRunWire,
   AutomationWire,
   CheckoutWire,
+  CloudMachineWire,
   ConcertmasterEntryWire,
   EffectGroup,
   EffectRecordWire,
@@ -99,6 +100,10 @@ export const MODEL_SCHEMAS: Readonly<Record<ModelSchemaName, ShapeCarrier>> = {
   MessageLedgerWire,
   MachineProjection,
   MachineAccessWire,
+  // machineRow nests the power record to avoid collisions with machine identity fields.
+  CloudMachineComponent: {
+    shape: { machineId: CloudMachineWire.shape.machineId, cloud: CloudMachineWire },
+  },
   CheckoutWire,
   AutomationWire,
   AutomationRunWire,

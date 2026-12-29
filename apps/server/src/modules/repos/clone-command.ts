@@ -147,6 +147,9 @@ export interface RepoCloneAsk {
   readonly prefix?: string
   /** A managed folder's repository row: its id names the partition; absent, the origin does. */
   readonly repoId?: string | null
+  /** The machine is a cloud sandbox: read from its row by the callers here, never asked for. */
+  readonly sandbox?: boolean
+  readonly checkoutBranch?: string
 }
 
 /**
@@ -164,6 +167,8 @@ export function repoCloneCommand(
     repository: ask.repository,
     destination: ask.destination,
     ...(ask.prefix === undefined ? {} : { prefix: ask.prefix }),
+    ...(ask.sandbox ? { sandbox: true } : {}),
+    ...(ask.sandbox && ask.checkoutBranch ? { checkoutBranch: ask.checkoutBranch } : {}),
   }
   const { destination, repository } = ask
   const partition =
@@ -183,6 +188,10 @@ export function repoCloneCommand(
   return { machineId: ask.machineId, partition, body }
 }
 
+/** Whether the machine clones as a cloud sandbox does (POD-9341): over https, with Podium's logins. */
+const isSandbox = async (store: SessionStore, machineId: MachineId): Promise<boolean> =>
+  (await store.cloudMachines.get(machineId)) !== undefined
+
 /** The managed destination of the repository whose row holds this origin and id. */
 export function managedDestination(repo: {
   readonly originUrl: string
@@ -201,7 +210,7 @@ export async function createRepoCloneCommand(
   ask: RepoCloneAsk & { readonly onBehalfOf?: UserId; readonly effectId?: string },
   opts: Parameters<typeof createMachineCommand>[2] = {},
 ): Promise<CreatedMachineCommand> {
-  const built = repoCloneCommand(ask)
+  const built = repoCloneCommand({ ...ask, sandbox: await isSandbox(store, ask.machineId) })
   if ('refused' in built) throw new RepoCloneRefusedError(built.refused)
   return await createMachineCommand(
     store,
@@ -252,6 +261,7 @@ async function buildPersonsClone(
     machineId,
     repository: { github: input.repository },
     destination: { parentPath, name },
+    sandbox: await isSandbox(store, machineId),
   })
   if ('refused' in built) return refusedWith(SECRET_IN_URL_TEXT)
   return built
@@ -295,7 +305,12 @@ async function settleClone(
   ctx: CommandEndedContext,
 ): Promise<{ readonly amend: RecordEndAmend | undefined; readonly outcome: CloneOutcome }> {
   if (command.state !== 'succeeded') {
-    return { amend: undefined, outcome: { failed: command.reason ?? command.state } }
+    // A sandbox with no way to the code names the missing connection (POD-9341): the flow that
+    // waits says that sentence, not the reason's code.
+    const { error } = RepoCloneCommandResult.safeParse(command.result ?? {}).data ?? {}
+    const failed =
+      command.reason === 'no-git-access' && error ? error : (command.reason ?? command.state)
+    return { amend: undefined, outcome: { failed } }
   }
   const parsedBody = RepoCloneCommandBody.safeParse(command.body)
   const body = parsedBody.success ? parsedBody.data : undefined

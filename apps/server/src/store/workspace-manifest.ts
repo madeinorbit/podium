@@ -96,6 +96,14 @@ export const TABLE_MANIFEST = {
     'random',
     'ChatGPT sign-in attempts with their secrets sealed, completed once in any process; private server state (POD-7999)',
   ),
+  agent_branches: workspace(
+    'derived',
+    'the own branch of an agent in its own sandbox (POD-9345), keyed by its session: where its checkout is, the save of its commits and what the repository of its task has; private server state',
+  ),
+  sandbox_saves: workspace(
+    'derived',
+    'what is saved of a sandbox (POD-9333), per branch, worktree, stash and conversation: names, commit ids and counts, the bytes held as a command file; private server state',
+  ),
   machine_moves: workspace(
     'random',
     'moves of a session to another machine (POD-8072), one open per session, moved by the end of each leg in any process; no free-form field; private server state',

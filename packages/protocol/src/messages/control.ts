@@ -6,6 +6,7 @@ import {
   ChatHistoryResultSavedMessage,
   MachineUploadTokenMessage,
 } from './chat-history'
+import { GitCredentialMessage, GitIdentityMessage } from './git-credential'
 import { AgentRelayResultMessage } from './issues'
 import {
   MachineCommandFileDataMessage,
@@ -134,6 +135,11 @@ export const ControlMessage = z.discriminatedUnion('type', [
   MachineUploadTokenMessage,
   ChatHistoryListMessage,
   ChatHistoryResultSavedMessage,
+  /** The answers to a cloud sandbox's git calls (POD-9341). Appended at the END for index
+   *  stability; each answers a call the daemon made, never queued. The login is a secret (listed
+   *  below). */
+  GitCredentialMessage,
+  GitIdentityMessage,
 ])
 export type ControlMessage = z.infer<typeof ControlMessage>
 
@@ -170,6 +176,8 @@ export const SECRET_CARRYING_CONTROL_TYPES: ReadonlySet<ControlMessage['type']> 
   'machineQuery',
   // The upload route's bearer token (POD-9060).
   'machineUploadToken',
+  // A git login for a cloud sandbox (POD-9341).
+  'gitCredential',
 ] as const satisfies readonly ControlMessage['type'][])
 
 /** Can a control frame of this type carry a secret? Log it by type only. */

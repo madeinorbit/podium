@@ -87,6 +87,7 @@
     "@podium/model": "workspace:*",
     "@podium/protocol": "workspace:*",
     "@podium/runtime": "workspace:*",
+    "smol-toml": "^1.9.1",
     "zod": "^3.24.1"
   },
   "scripts": {

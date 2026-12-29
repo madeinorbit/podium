@@ -3,7 +3,24 @@ import { testHarnessContext } from '../../driver/testing/harness-context.js'
 import { probeAgentModels } from '../../model-probe.js'
 import { parseOpencode2Models } from './model-probe-v2.js'
 
-describe('OpenCode preview model catalog', () => {
+describe('OpenCode 2 model catalog', () => {
+  it('lists the signed-out 2.6.7 models in a private server without the removed verbose flag', async () => {
+    const context = testHarnessContext({ kind: 'opencode', version: 'opencode v2.6.7' })
+    const exec = vi.fn(async () => 'opencode/big-pickle\nopencode/deepseek-v4.1-flash-free\n')
+    const models = await probeAgentModels('opencode', { contexts: { opencode: context }, exec })
+    expect(exec).toHaveBeenCalledWith(
+      [context.installation.executable, 'models', '--standalone'],
+      8000,
+      expect.anything(),
+      expect.any(String),
+      undefined,
+    )
+    expect(models.map((model) => model.value)).toEqual([
+      'opencode/big-pickle',
+      'opencode/deepseek-v4.1-flash-free',
+    ])
+  })
+
   it('reads named effort variants from enabled models in the v2 API response', () => {
     expect(
       parseOpencode2Models(

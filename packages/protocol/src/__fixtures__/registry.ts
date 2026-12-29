@@ -44,6 +44,7 @@ import * as dispatch from '../messages/dispatch'
 import * as feed from '../messages/feed'
 import * as files from '../messages/files'
 import * as fleetLogs from '../messages/fleet-logs'
+import * as gitCredential from '../messages/git-credential'
 import * as gitWatch from '../messages/git-watch'
 import * as github from '../messages/github'
 import * as handoff from '../messages/handoff'
@@ -113,6 +114,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['feed', feed],
   ['files', files],
   ['fleet-logs', fleetLogs],
+  // Git in a cloud sandbox (POD-9341): the two server calls, their answers and the setting.
+  ['git-credential', gitCredential],
   ['github', github],
   // Git watching on the daemon (POD-7677): the setting value, the tip report and the probe query.
   ['git-watch', gitWatch],

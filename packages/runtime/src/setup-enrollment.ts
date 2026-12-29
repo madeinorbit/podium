@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
+import { asMachineId } from '@podium/model'
 import { type MachineChallenge, machineHelloTranscript } from '@podium/protocol'
 import { stateDir } from './config'
 import { fsyncPath } from './fsync'
-import { readMachineState } from './local-machine'
+import { readMachineState, replaceUnusedMachineId } from './local-machine'
 import {
   createMachineCredential,
   machinePublicKeyWire,
@@ -20,6 +21,23 @@ export function hasMachineCredential(dir = stateDir()): boolean {
   const supervisor = loadSupervisorState(dir)
   if (supervisor.enrolledPublicKey || supervisor.token || supervisor.setupEnrollment) return true
   return typeof readMachineState(dir)?.daemon?.token === 'string'
+}
+
+/**
+ * Take `machineId` as this machine's id, as a join payload that enrolls a cloud machine asks
+ * (docs/design/cloud-machines.md 5.1). Refused once this machine holds a credential for another
+ * id: that identity is in use, and a payload must not replace it.
+ */
+export function adoptJoinedMachineId(machineId: string, dir = stateDir()): void {
+  if (readMachineState(dir)?.machineId === machineId) return
+  if (readMachineState(dir) !== undefined && hasMachineCredential(dir))
+    throw new Error('this machine is already paired under another id')
+  replaceUnusedMachineId(dir, asMachineId(machineId))
+}
+
+/** This machine's public key, made on the first call: what a cloud machine enrolls with. */
+export function ensureMachinePublicKey(dir = stateDir()): string {
+  return machinePublicKeyWire(createMachineCredential(dir))
 }
 
 export interface SetupEnrollmentRequest {

@@ -58,3 +58,42 @@ export const LoginInstallAnswer = z.object({
   preserved: boundedArray(PortableCredentialKind, PortableCredentialKind.options.length).optional(),
 })
 export type LoginInstallAnswer = z.infer<typeof LoginInstallAnswer>
+
+/**
+ * A PERSON'S LOGIN FOR THEIR CLOUD SANDBOX (POD-9336): the two secret machine query kinds
+ * `login.sandbox-export` and `login.sandbox-install`. The copy never holds a refresh token, so a
+ * sandbox cannot sign the person's machine out. They are kinds of their own, not a flag on
+ * `login.export`: a daemon that does not know the rule does not know the kind, and exports
+ * nothing.
+ */
+export const SandboxLoginBundle = z.object({
+  kind: PortableCredentialKind,
+  contentBase64: z.string().max(1_500_000),
+  /** Which account it is, for a harness that keeps that in a second file. */
+  accountBase64: z.string().max(10_000).optional(),
+  /** When the access token ends (epoch ms); absent: it does not. */
+  expiresAt: z.number().int().positive().optional(),
+})
+export type SandboxLoginBundle = z.infer<typeof SandboxLoginBundle>
+
+export const SandboxLoginExportRequest = z.object({
+  kind: PortableCredentialKind,
+  /** The account meant, for a harness whose login names one. */
+  expectedFingerprint: z.string().min(1).max(256).optional(),
+  /** A home Podium made on that machine; absent: the machine's own login. */
+  homeId: z.string().min(1).max(256).optional(),
+})
+export const SandboxLoginExportAnswer = z.object({
+  bundle: SandboxLoginBundle.optional(),
+  /** Why there is no bundle. */
+  unavailable: z.enum(['no-login', 'expired', 'nothing-to-copy']).optional(),
+})
+export type SandboxLoginExportAnswer = z.infer<typeof SandboxLoginExportAnswer>
+
+export const SandboxLoginInstallRequest = z.object({ bundle: SandboxLoginBundle })
+export const SandboxLoginInstallAnswer = z.object({
+  installed: z.literal(true).optional(),
+  /** Not installed: somebody signed in inside the sandbox, and that login stays. */
+  preserved: z.literal(true).optional(),
+})
+export type SandboxLoginInstallAnswer = z.infer<typeof SandboxLoginInstallAnswer>

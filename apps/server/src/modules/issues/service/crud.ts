@@ -33,6 +33,7 @@ import { TRPCError } from '@trpc/server'
 import type { IssueRow } from '../../../store'
 import { afterCommit, followUpAfterCommit, spanOpen } from '../../../store/executor/executor'
 import type { IssueTextField, IssueTextRevisionRow } from '../../../store/types'
+import { askSandboxEnd } from '../../cloud/end-refs'
 import {
   chatUploadsAtRest,
   claimChatUploads,
@@ -1323,6 +1324,17 @@ export class IssueCrudModule {
     if (patch.machineId != null && patch.machineId !== row.machineId) {
       await this.store.d.requireIssueHomeMachine?.(patch.machineId)
     }
+    // The cloud is a wish for the next start (POD-9344): work that is on a machine moves with its
+    // session, never by a change of this field.
+    if (patch.cloudPlace && row.worktreePath && row.machineId !== null) {
+      if (!(await this.store.d.sandboxes?.isSandbox(row.machineId))) {
+        throw new IssueRefusal(
+          "this task's work is on a machine already; move its session instead of changing its place",
+        )
+      }
+      // Already in a sandbox: the place is what it was, and the sandbox stays its home.
+      delete patch.machineId
+    }
     if (
       patch.worktreePath &&
       (
@@ -1415,6 +1427,8 @@ export class IssueCrudModule {
           const closedBy = opts?.caller ?? committed.ownerUserId
           if (!wasClosed && this.store.isClosed(committed) && closedBy)
             await this.onIssueClosed?.({ writer, issueId: committed.id, closedBy })
+          if (wasClosed !== this.store.isClosed(committed))
+            await askSandboxEnd(this.store.deps.store, committed.machineId)
           if (wasClosed && !this.store.isClosed(committed))
             await cancelIssueWorktreeFrees(this.store.deps.store, committed.id)
           if (reassigned && previousOwner && committed.ownerUserId) {

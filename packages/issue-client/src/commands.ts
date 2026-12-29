@@ -2,6 +2,8 @@ import { mkdir, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
 import { ISSUE_LISTING_LIMIT_DEFAULT, ISSUE_LISTING_LIMIT_MAX } from '@podium/commands'
 import {
+  CLOUD_PLACE,
+  cloudPlaceFromFlags,
   HOST_REPOS,
   ISSUE_TYPES,
   type IssueDeck,
@@ -128,6 +130,19 @@ const idArg = z.union([z.string(), z.number()]).transform((v) => String(v))
 /** Boolean flag that also accepts an explicit value: `--claim`, `--claim true`,
  *  `--claim=false` (a bare flag parses to `true`; values arrive as strings). */
 const cliBool = z.union([z.boolean(), z.enum(['true', 'false']).transform((v) => v === 'true')])
+
+/**
+ * `--machine <name | id | cloud>` with the cloud's own options, as the issue commands take it
+ * (docs/design/cloud-sandboxes.md 3.2). Nothing said: no fields.
+ */
+async function placeFromFlags(
+  c: IssueTrpc,
+  flags: Parameters<typeof cloudPlaceFromFlags>[0],
+): Promise<Record<string, unknown>> {
+  const cloud = cloudPlaceFromFlags(flags)
+  if (cloud) return { machineId: CLOUD_PLACE, cloud }
+  return flags.machine ? { machineId: await machineIdForRef(c, flags.machine as string) } : {}
+}
 
 /**
  * `--machine <name|id>` → the machine id the issue contracts take (POD-1386 / POD-1424).
@@ -885,6 +900,9 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       effort: z.string().min(1).optional(),
       profile: z.string().min(1).optional(),
       machine: z.string().min(1).optional(),
+      sandbox: z.string().min(1).optional(),
+      size: z.string().min(1).optional(),
+      provider: z.string().min(1).optional(),
       assignee: z.string().optional(),
       labels: z.string().optional(),
       // POD-6106: an agent applies only existing labels; this adds missing ones.
@@ -896,7 +914,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       // `--machine` takes a NAME as well as an id (POD-1386). It used to pass the
       // raw string through as `machineId`, which meant a caller had to know a uuid
       // that nothing printed; `podium machine list` prints the names.
-      const machineId = a.machine ? await machineIdForRef(c, a.machine as string) : undefined
+      const place = await placeFromFlags(c, a)
       const type = issueTypeArg(a.type)
       const created = (await c.issues.create.mutate({
         repoPath: a.repoPath as string,
@@ -912,7 +930,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
         ...(a.model ? { defaultModel: a.model as string } : {}),
         ...(a.effort ? { defaultEffort: a.effort as string } : {}),
         ...(a.profile ? { agentProfile: a.profile as string } : {}),
-        ...(machineId ? { machineId } : {}),
+        ...place,
         ...(a.assignee ? { assignee: a.assignee as string } : {}),
         // --labels is comma-separated on the CLI; the proc takes an array.
         ...(a.labels
@@ -954,7 +972,7 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
   {
     name: 'start',
     summary:
-      "Start an issue: create its worktree+branch, claim it, spawn its agent. start <id> [--agent claude-code] [--model <slug>] [--effort low|medium|high] [--profile <name>] [--machine <name|id>] [--credential <label | id | none>] [--force-unknown-model]. --credential picks the login or key the session runs on: a credential label (any case) or id you can use, or `none` for the harness's own login; without it your default for the harness applies, and it is not stored on the issue. --profile/--model/--effort take the same values as create/update and PERSIST onto the issue, so later sessions on it run the same; without them the issue's stored model/effort is used (`auto` = the CLI default). An unknown model or effort is refused before anything is created. --machine HOMES the issue on that machine (see `podium machine list`) — its worktree, branch and agent all live there from now on. It answers once the start ran; when the issue's machine is away it answers at once with what the start waits for and how to follow it (`podium command show <id> --wait`).",
+      "Start an issue: create its worktree+branch, claim it, spawn its agent. start <id> [--agent claude-code] [--model <slug>] [--effort low|medium|high] [--profile <name>] [--machine <name|id|cloud>] [--sandbox task|own|parent|<id>] [--size small|medium|large] [--provider <id>] [--credential <label | id | none>] [--force-unknown-model]. --credential picks the login or key the session runs on: a credential label (any case) or id you can use, or `none` for the harness's own login; without it your default for the harness applies, and it is not stored on the issue. --profile/--model/--effort take the same values as create/update and PERSIST onto the issue, so later sessions on it run the same; without them the issue's stored model/effort is used (`auto` = the CLI default). An unknown model or effort is refused before anything is created. --machine HOMES the issue on that machine (see `podium machine list`) — its worktree, branch and agent all live there from now on. `--machine cloud` runs it in a cloud sandbox instead; --sandbox, --size and --provider choose which. It answers once the start ran; when the issue's machine is away it answers at once with what the start waits for and how to follow it (`podium command show <id> --wait`).",
     args: z.strictObject({
       id: idArg,
       agent: z.string().min(1).optional(),
@@ -962,6 +980,9 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       effort: z.string().min(1).optional(),
       profile: z.string().min(1).optional(),
       machine: z.string().min(1).optional(),
+      sandbox: z.string().min(1).optional(),
+      size: z.string().min(1).optional(),
+      provider: z.string().min(1).optional(),
       credential: z.string().min(1).optional(),
       forceUnknownModel: z.boolean().optional(),
     }),
@@ -973,9 +994,9 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       // worktree. A per-start override would let the pin and the worktree disagree
       // — one issue with two homes — which is the divergence this whole issue is
       // about. So resolve the name, write the pin, then start.
-      if (a.machine) {
-        const machineId = await machineIdForRef(c, a.machine as string)
-        await c.issues.update.mutate({ id: a.id as string, patch: { machineId } })
+      const place = await placeFromFlags(c, a)
+      if (Object.keys(place).length > 0) {
+        await c.issues.update.mutate({ id: a.id as string, patch: place })
       }
       const answer = (await c.issues.start.mutate({
         id: a.id as string,
@@ -1026,6 +1047,11 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       // Agent profile by name (POD-6107); 'none' clears it.
       profile: z.string().min(1).optional(),
       machine: z.string().min(1).optional(),
+      sandbox: z.string().min(1).optional(),
+      size: z.string().min(1).optional(),
+      provider: z.string().min(1).optional(),
+      // Where its sub-tasks run in the cloud (POD-9345); 'none' leaves it to the tasks above.
+      subtaskSandbox: z.enum(['task', 'parent', 'none']).optional(),
       parentId: z.string().optional(),
       parentBranch: z.string().optional(),
       acceptance: z.string().optional(),
@@ -1074,7 +1100,11 @@ export const ISSUE_COMMANDS: IssueCommand[] = [
       if (a.effort != null) patch.defaultEffort = a.effort
       if (a.profile != null) patch.agentProfile = a.profile === 'none' ? null : a.profile
       // 'none' clears the pin (back to repo-affinity routing).
-      if (a.machine != null) patch.machineId = a.machine === 'none' ? null : a.machine
+      const cloud = cloudPlaceFromFlags(a)
+      if (cloud) Object.assign(patch, { machineId: CLOUD_PLACE, cloud })
+      else if (a.machine != null) patch.machineId = a.machine === 'none' ? null : a.machine
+      if (a.subtaskSandbox != null)
+        patch.subtaskSandbox = a.subtaskSandbox === 'none' ? null : a.subtaskSandbox
       const pinned = a.pinned as boolean | undefined
       // An empty patch is a caller mistake (typo'd/absent flags), not a success (#345).
       if (Object.keys(patch).length === 0 && pinned === undefined) {

@@ -228,26 +228,26 @@
       "variant": "full/arm3",
       "wire": {
         "kind": "parked",
-        "because": "backstop",
+        "because": "count",
         "detail": "detail"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"parked\",\"because\":\"backstop\",\"detail\":\"detail\"}"
+      "encoded": "{\"kind\":\"parked\",\"because\":\"count\",\"detail\":\"detail\"}"
     },
     {
       "schema": "SessionEnd",
       "variant": "full/arm4",
       "wire": {
         "kind": "retired",
-        "because": "shell-idle",
+        "because": "backstop",
         "detail": "detail"
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"kind\":\"retired\",\"because\":\"shell-idle\",\"detail\":\"detail\"}"
+      "encoded": "{\"kind\":\"retired\",\"because\":\"backstop\",\"detail\":\"detail\"}"
     },
     {
       "schema": "SessionEndedReport",
@@ -321,14 +321,14 @@
         "observerGeneration": 4,
         "end": {
           "kind": "parked",
-          "because": "backstop",
+          "because": "count",
           "detail": "end.detail"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":4,\"end\":{\"kind\":\"parked\",\"because\":\"backstop\",\"detail\":\"end.detail\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":4,\"end\":{\"kind\":\"parked\",\"because\":\"count\",\"detail\":\"end.detail\"}}"
     },
     {
       "schema": "SessionEndedReport",
@@ -338,14 +338,14 @@
         "observerGeneration": 5,
         "end": {
           "kind": "retired",
-          "because": "shell-idle",
+          "because": "backstop",
           "detail": "end.detail"
         }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":5,\"end\":{\"kind\":\"retired\",\"because\":\"shell-idle\",\"detail\":\"end.detail\"}}"
+      "encoded": "{\"sessionId\":\"sessionId\",\"observerGeneration\":5,\"end\":{\"kind\":\"retired\",\"because\":\"backstop\",\"detail\":\"end.detail\"}}"
     }
   ]
 }

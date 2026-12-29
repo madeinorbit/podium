@@ -1,6 +1,6 @@
 /**
  * THE CLOUD CONTRACTS — the cloud machine commands `cloud.createMachine · cloud.sleep ·
- * cloud.wake · cloud.delete` (POD-8516, on `sync.submit`).
+ * cloud.wake · cloud.delete · cloud.retry` (POD-8516, POD-9344, on `sync.submit`).
  *
  * A cloud machine is a machine of the workspace that the cloud racks: its rows are Podium's, and
  * a background job asks the control plane to create, sleep, wake or delete it
@@ -17,7 +17,7 @@
  * on.
  *
  * ---------------------------------------------------------------------------
- * ONLINE-ONLY, ALL FOUR — D18.3 IS UNARGUABLE HERE
+ * ONLINE-ONLY, ALL OF THEM — D18.3 IS UNARGUABLE HERE
  * ---------------------------------------------------------------------------
  *
  * ADR 3 Amendment 1 D18.3: a command that executes on owned compute may not be
@@ -39,7 +39,7 @@
  * are written (`CloudMachineService`).
  */
 
-import { MachineIdField } from '@podium/model'
+import { CloudSleepAfterMinutes, MachineIdField, SessionIdField } from '@podium/model'
 import { z } from 'zod'
 import type {
   AttributionPolicy,
@@ -107,7 +107,7 @@ export const cloudRuntimeSizeInput = z.enum(['small', 'medium', 'large'])
 // ---------------------------------------------------------------------------
 
 /**
- * THE FOUR CLOUD MACHINE COMMANDS ARE ROW WRITES (POD-8516; design record
+ * THE CLOUD MACHINE COMMANDS ARE ROW WRITES (POD-8516; design record
  * docs/design/cloud-machines.md 5.4). Each writes the workspace's rows and schedules a background
  * job in one unit of work on `sync.submit`; none calls the control plane while the caller waits.
  */
@@ -215,6 +215,15 @@ const powerContract = <N extends string>(
     conflictRule,
   }) as const satisfies CommandContract<typeof cloudMachineIdInput>
 
+export const cloudSetSleepAfterContract = {
+  ...powerContract(
+    'cloud.setSleepAfter',
+    powerPolicy('Changing the idle timeout needs manage on this machine.', 'none'),
+    'The last setting wins. The daemon discards an older revision.',
+  ),
+  input: cloudMachineIdInput.extend({ sleepAfterMinutes: CloudSleepAfterMinutes }),
+}
+
 export const cloudSleepContract = powerContract(
   'cloud.sleep',
   powerPolicy(
@@ -235,14 +244,41 @@ export const cloudWakeContract = powerContract(
   'The latest wish wins: a new generation, and the pending sleep of an older one does nothing',
 )
 
-export const cloudDeleteContract = powerContract(
-  'cloud.delete',
-  powerPolicy(
-    'Deletes a cloud machine and its disk, then removes the machine from the workspace as ' +
-      'Remove machine does. `manage` on the machine; confirmed, since nothing on it survives.',
-    'confirm',
+export const cloudDeleteContract = {
+  ...powerContract(
+    'cloud.delete',
+    powerPolicy(
+      'Deletes a cloud machine and its disk, then removes the machine from the workspace as ' +
+        'Remove machine does. A sandbox first saves what no origin has (docs/design/' +
+        'cloud-sandboxes.md 3.10); `withoutSaving` skips that. `manage` on the machine; confirmed.',
+      'confirm',
+    ),
+    'Final: once asked, sleep and wake are refused, and a second delete answers the first',
   ),
-  'Final: once asked, sleep and wake are refused, and a second delete answers the first',
+  input: cloudMachineIdInput.extend({ withoutSaving: z.boolean().optional() }),
+}
+
+export const cloudCancelStartContract = {
+  ...powerContract(
+    'cloud.cancelStart',
+    powerPolicy(
+      'Withdraw a queued start with manage on this sandbox. A wake keeps the sleeping disk.',
+      'none',
+    ),
+    'Only while still queued. Admission or another power request makes this cancellation stale.',
+  ),
+  input: cloudMachineIdInput.extend({ sessionId: SessionIdField.optional() }),
+}
+
+export const cloudRetryContract = powerContract(
+  'cloud.retry',
+  powerPolicy(
+    'Asks for a failed cloud machine again, under the same machine id: a sandbox that never ran is ' +
+      'made again and the starts that waited for it start again; one that ran before is woken ' +
+      '(docs/design/cloud-sandboxes.md 4). `manage` on the machine; no confirmation, as for wake.',
+    'none',
+  ),
+  'One retry per failure: a machine that has not failed refuses, so a second one finds nothing to do',
 )
 
 /** The cloud machine commands on the sync write entry point, by wire name. */
@@ -251,6 +287,9 @@ export const CLOUD_MACHINE_SYNC_COMMANDS = [
   'cloud.sleep',
   'cloud.wake',
   'cloud.delete',
+  'cloud.retry',
+  'cloud.cancelStart',
+  'cloud.setSleepAfter',
 ] as const
 
 /** The cloud machine commands (POD-8516), on `sync.submit`. */
@@ -259,4 +298,7 @@ export const CLOUD_MACHINE_CONTRACTS = {
   sleep: cloudSleepContract,
   wake: cloudWakeContract,
   delete: cloudDeleteContract,
+  retry: cloudRetryContract,
+  cancelStart: cloudCancelStartContract,
+  setSleepAfter: cloudSetSleepAfterContract,
 } as const

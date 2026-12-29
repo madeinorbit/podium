@@ -17,15 +17,34 @@ export const SessionCommandStatusStrip = observer(function SessionCommandStatusS
 }) {
   const pool = useWorklistPool()
   const commands = useCommands<Trpc>().sessions
-  const records = pool?.sessionObject(sessionId).commandStatuses ?? []
+  const session = pool?.sessionObject(sessionId)
+  const records = session?.commandStatuses ?? []
+  const failure = session?.handoffFailure
   return (
-    <CommandStatusStripView
-      view={commandStripView(undefined, records)}
-      worktreePath={null}
-      asking={false}
-      onCancel={(id) => void commands.cancelEffect(id).catch(failed)}
-      onDismiss={(id) => void commands.dismissEffect(id).catch(failed)}
-      onRemove={() => {}}
-    />
+    <>
+      {failure && (
+        <div className="flex items-center gap-2 px-4 py-1 text-xs">
+          <span role="alert" className="min-w-0 flex-1 break-words text-destructive">
+            {failure.message}
+          </span>
+          <button
+            type="button"
+            data-pressable
+            className="shrink-0 rounded-[4px] px-1.5 py-1 text-muted-foreground hover:bg-chip hover:text-text-strong"
+            onClick={() => void commands.dismissEffect(failure.id).catch(failed)}
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      <CommandStatusStripView
+        view={commandStripView(undefined, records)}
+        worktreePath={null}
+        asking={false}
+        onCancel={(id) => void commands.cancelEffect(id).catch(failed)}
+        onDismiss={(id) => void commands.dismissEffect(id).catch(failed)}
+        onRemove={() => {}}
+      />
+    </>
   )
 })

@@ -11,14 +11,17 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { promisify } from 'node:util'
 import { AgentInventory } from '@podium/model'
+import { createCommandEnvironment } from '@podium/runtime/command-environment'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { buildResolvedInventory, type ProbeExec } from './build-inventory.js'
 import { InstallLedger, LEDGER_FILE } from './install-ledger.js'
@@ -148,6 +151,35 @@ describe('the inventory reads the install ledger (managed installs §6.1)', () =
     })
     expect(AgentInventory.parse(agent)).toEqual(agent)
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'keeps shell links to the sandbox launcher out of personal installs',
+    async () => {
+      const managed = publish(openLedger(), 'codex', '0.171.0')
+      const launcher = join(root, 'managed-agent')
+      const link = join(home, 'codex')
+      const personal = join(home, 'claude')
+      writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o755 })
+      symlinkSync(launcher, link)
+      writeFileSync(personal, '#!/bin/sh\n', { mode: 0o755 })
+      const commandEnvironment = await createCommandEnvironment({
+        env: { HOME: home, PATH: home, PODIUM_MANAGED_AGENT_LAUNCHER: realpathSync(launcher) },
+      })
+      const exec = execBy({ [link]: '0.171.0', [managed]: '0.171.0', [personal]: '2.1.311' })
+      const snapshot = await buildResolvedInventory({
+        homeDir: home,
+        commandEnvironment,
+        exec,
+        managedInstalls: managedInstallsReader(harnessesDir),
+      })
+
+      expect(commandEnvironment.resolve('codex')).toBe(link)
+      expect(exec.calls.map(([path]) => path)).not.toContain(link)
+      expect(snapshot.executables.has('codex')).toBe(false)
+      expect(snapshot.managed?.get('codex')?.path).toBe(managed)
+      expect(snapshot.executables.get('claude-code')?.path).toBe(personal)
+    },
+  )
 
   it('falls back to the previous release when the current one fails its probe', async () => {
     const ledger = openLedger()

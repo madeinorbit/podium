@@ -17,7 +17,11 @@ import {
   isLocatorInstallationId,
   isLocatorInstallationPublicKey,
 } from './server-follow'
-import { hasMachineCredential, prepareSetupEnrollment } from './setup-enrollment'
+import {
+  adoptJoinedMachineId,
+  hasMachineCredential,
+  prepareSetupEnrollment,
+} from './setup-enrollment'
 
 export type NetworkOption = 'tailscale-funnel' | 'tailscale-serve' | 'cloudflare-tunnel' | 'manual'
 
@@ -745,6 +749,8 @@ export function applyJoin(
   assertConfigWritable()
   assertModeWritable()
   const p = decodeJoin(token)
+  // Before the config names the server: a refused id leaves this machine as it was.
+  if (p.machineId !== undefined) adoptJoinedMachineId(p.machineId)
   const {
     publicUrl: _hostOnly,
     bindHost: _hostBind,

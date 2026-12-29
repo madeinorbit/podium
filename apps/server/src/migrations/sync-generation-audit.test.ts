@@ -73,6 +73,21 @@ const kindsByTable: Record<string, readonly string[]> = {
  * here with its own reason. A listed migration that does not exist fails the test.
  */
 const NO_RECORD_CHANGE: Readonly<Record<string, string>> = {
+  '20261228222819_sandbox-saves':
+    'creates sandbox_saves, which no record reads, and adds cloud_machines columns without a backfill ' +
+    '(POD-9333): the record shows savedAt, saveProblem, deleteAt and returning only when they are set ' +
+    '(cloud-machine-row.ts), so no existing record changes',
+  '20261228213140_agent-branches':
+    'creates agent_branches, which no record reads, and adds nullable issues.subtask_sandbox without ' +
+    'a backfill (POD-9345): the issue projection shows subtaskSandbox only when it is set ' +
+    '(issue-storage.ts), so no existing record changes',
+  '20261228233359_sandbox-capacity':
+    'adds nullable request and queue fields without a backfill (POD-9353). The cloudMachine record omits capacityWait while unset.',
+  '20261228180747_cloud-sandboxes':
+    'adds nullable cloud_machines.made_for_issue_id and provider, purpose with its default, and nullable ' +
+    'issues.cloud_place_json, all without a backfill (POD-9344): the issue projection shows ' +
+    'cloudPlace only when it is set (issue-storage.ts), and no cloud machine was ever made ' +
+    'before this migration (the hosted service has no control plane), so no record changes',
   '20261223080320_segment-history-read':
     'adds nullable conversation_segments.history_read_bytes with no backfill (POD-9204); of a ' +
     'segment the conversation record reads only podium_id (record-sources.ts), so no existing ' +

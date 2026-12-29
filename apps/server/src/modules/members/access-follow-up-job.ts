@@ -5,6 +5,7 @@ import { DurableStops } from '../credentials/durable-stops'
 import { CredentialHealth } from '../credentials/health'
 import { Placements } from '../credentials/placements'
 import { type JobKind, type JobKinds, jobKinds } from '../jobs/kinds'
+import { forgetSandboxSetup } from '../machines/sandbox-setup'
 import { MEMBER_ACCESS_FOLLOW_UP } from './access-follow-up'
 
 /**
@@ -36,6 +37,7 @@ export function defineMemberAccessFollowUp(registry: JobKinds): JobKind<undefine
         // credentials' removal then stops every other session on them (it adds nothing where a
         // stop now is open), and runs even when the stops above failed.
         try {
+          await store.transact(async () => await forgetSandboxSetup(store, memberId))
           await stops.memberLeft(memberId, 'removed')
           // The assistants they connected are refused already, since they are no member. The
           // connections end for good here, so the platform deletes the tokens (POD-9275).

@@ -187,6 +187,8 @@ export const MachineAccessWire = z.object({
   supersededBy: MachineIdField.nullable().optional(),
   /** Whether it was paired as a Podium-managed host. Absent means yes. */
   podiumManaged: z.boolean().optional(),
+  /** A sandbox a start made, never offered as a machine (POD-9344). */
+  sandbox: z.literal(true).optional(),
   /** Whether this machine is the one the server runs on. */
   hostsServer: z.boolean().optional(),
   /**

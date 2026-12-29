@@ -146,6 +146,20 @@ export async function memberMayUseMachine(
   )
 }
 
+/** Whether `member` may manage `machineId` now, from stored rows only. */
+export async function memberMayManageMachine(
+  store: SessionStore,
+  member: UserId,
+  machineId: MachineId,
+): Promise<boolean> {
+  return await memberMay(
+    store,
+    member,
+    (principal, ownership) =>
+      checkMachineVerb(principal, machineId, ownership, 'manage') === undefined,
+  )
+}
+
 /**
  * The machine query service of a member's ask, in every process (POD-8102, POD-8190): no link
  * here, member access from stored facts, every ask relayed. In a process with the `machine` role
@@ -184,11 +198,6 @@ export function memberMachineQueriesFromStore(
         await memberMayUseMachine(store, member, machineId),
     },
     mayManageMachine: async (member, machineId) =>
-      await memberMay(
-        store,
-        member,
-        (principal, ownership) =>
-          checkMachineVerb(principal, machineId, ownership, 'manage') === undefined,
-      ),
+      await memberMayManageMachine(store, member, machineId),
   })
 }

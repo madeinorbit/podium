@@ -1,3 +1,4 @@
+import { type SubtaskPlace, subtaskOptions } from '@podium/client-core/cloud-place'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { confirmedWorkingAgentCountsByIssue, taskStateWord } from '@podium/client-core/values'
@@ -11,9 +12,11 @@ import { StyleSheet, TextInput, View } from 'react-native'
 import { issueObserver as observer } from '../../client/issue-observer'
 import { useIssueOpening } from '../../client/issue-opening'
 import { useMobilePool } from '../../client/mobile-pool'
+import { useCloudPicker } from '../../client/use-cloud-picker'
 import type { IssueCommands } from '../../lib/issue-detail'
 import { color, font, leading, radius, sans, space } from '../../theme/theme'
 import { BodyPending } from '../BodyPending'
+import { ComposeFieldRow } from '../compose/ComposeBody'
 import { Icon } from '../Icon'
 import { ChevronRight, Plus } from '../icons'
 import { PressableScale } from '../PressableScale'
@@ -21,6 +24,33 @@ import { StageGlyph } from '../StageGlyph'
 import { SectionHeading } from './chrome'
 import { DetailText as Text } from './DetailText'
 import { useDetailLayout } from './detail-type'
+
+const SubtaskSandbox = observer(function SubtaskSandbox({
+  issue,
+  busy,
+  commands,
+}: {
+  issue: IssueViewModel & { subtaskSandbox?: SubtaskPlace }
+  busy: boolean
+  commands: IssueCommands
+}) {
+  const picker = useCloudPicker()
+  if (!picker.offers('parent')) return null
+  const selected = issue.subtaskSandbox ?? 'auto'
+  return (
+    <ComposeFieldRow
+      label="Sub-tasks run in"
+      value={subtaskOptions.find((option) => option.value === selected)?.label ?? 'Inherit'}
+      disabled={busy}
+      items={subtaskOptions.map(({ value, label }) => ({
+        id: value,
+        label,
+        selected: value === selected,
+        onPress: () => commands.update({ subtaskSandbox: value === 'auto' ? null : value }),
+      }))}
+    />
+  )
+})
 
 /** FullDeck.buckets reads this same shared execution progress. */
 function useSubTaskCount(issue?: IssueViewModel) {
@@ -51,6 +81,7 @@ export const IssueSubIssuesSection = observer(function IssueSubIssuesSection(
   return (
     <View testID="issue-subtasks-section">
       <SectionHeading label="Sub-tasks" count={count} />
+      <SubtaskSandbox issue={props.issue} busy={props.busy} commands={props.commands} />
       <IssueSubIssues {...props} headless />
     </View>
   )

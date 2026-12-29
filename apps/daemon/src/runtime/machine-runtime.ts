@@ -133,6 +133,7 @@ export interface DaemonMachineRuntime extends MachineAgentRuntime {
    * gating happens inside: a coarse-only family takes no path at all.
    */
   setWatchLevel(sessionId: SessionId, level: RuntimeWatchLevel): void
+  hasPreviewViewer?(): boolean
   /** Drop any watch held for a session whose handle is gone or replaced. */
   forgetWatch(sessionId: SessionId): void
   /** Every fine-watched session sends its text still being written again
@@ -403,6 +404,7 @@ export function createDaemonMachineRuntime(input: {
     setTerminal(sessionId, terminal) {
       input.terminal.setTerminal(sessionId, terminal)
     },
+    hasPreviewViewer: () => watches.held().length > 0,
     setWatchLevel(sessionId, level) {
       watches.want(sessionId, level)
     },

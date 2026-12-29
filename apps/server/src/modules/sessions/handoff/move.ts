@@ -80,6 +80,8 @@ import { asSystemWrite } from '../../../plain-command-scope'
 import type { SessionStore } from '../../../store'
 import type { MachineMoveRow, MoveChange } from '../../../store/machine-moves'
 import type { SessionRow } from '../../../store/types'
+import { agentCheckoutMade, bringAgentBranches } from '../../cloud/agent-branches'
+import { askSandboxEnd } from '../../cloud/end-refs'
 import { machineNameOf } from '../../issues/issue-worktree-end'
 import { freeWorktreeIfUnused } from '../../issues/worktree-free-command'
 import {
@@ -97,6 +99,7 @@ import {
 import { memberMayUseMachine } from '../../machine-queries/stored-access'
 import type { CloneOutcome } from '../../repos/clone-follow-ups'
 import { ensureDeliverCommands } from '../deliver-command'
+import { holdRunForLogin } from '../login-start'
 import { runCommandId, sessionPartition } from '../run-command'
 import { createRunCommand } from '../run-request'
 import { orderSessionRemoval } from '../session-remove-command'
@@ -248,6 +251,12 @@ export function moveEndSentence(
   if (reason === 'export-package-too-large') {
     return `The session is too large to move (at most ${MACHINE_COMMAND_FILE_MAX_BYTES / 1024 / 1024} MiB).`
   }
+  if (reason === 'export-missing-transcript')
+    return `Podium couldn't find the saved conversation on ${names.source}, so the session stayed there.`
+  if (reason === 'export-failed')
+    return `Podium couldn't pack the conversation and worktree on ${names.source}, so the session stayed there.`
+  if (reason === 'import-failed')
+    return `Podium couldn't restore the conversation and worktree on ${names.target}, so the session stayed on ${names.source}.`
   if (reason.endsWith('-expired')) {
     const machine = reason.startsWith('export') ? names.source : names.target
     return `${machine} did not connect in time; the session was not moved.`
@@ -281,6 +290,14 @@ async function legEndOf(
   let resultReads = false
   let emptyHave = false
   let accessHeld = false
+  let reason = command.reason
+  // The daemon's text can include paths, git diagnostics or credentials. Translate
+  // known failures to stable reasons before the rollback, never relay arbitrary text.
+  if (leg === 'export' && state === 'failed' && reason === 'export-failed') {
+    const failure = HandoffExportFailure.safeParse(command.result)
+    if (failure.success && /^(Claude|Codex) transcript not found$/.test(failure.data.error ?? ''))
+      reason = 'missing-transcript'
+  }
   if (state === 'succeeded') {
     switch (leg) {
       case 'prepare': {
@@ -311,7 +328,7 @@ async function legEndOf(
     round,
     state,
     handedOver: command.handedOver,
-    reason: command.reason,
+    reason,
     resultReads,
     emptyHave,
     accessHeld,
@@ -356,13 +373,19 @@ async function subjectOf(
     isMachinePathWithinRoot(move.sourceRepoPath, issue.worktreePath)
       ? issue.worktreePath
       : undefined
-  const branch = issue?.branch ?? machinePathBasename(row.cwd)
+  // An agent with a branch of its own (POD-9345) takes that along, not its task's.
+  const own = await store.agentBranches.get(row.id)
+  const branch = own?.branch ?? issue?.branch ?? machinePathBasename(row.cwd)
   return {
     row,
     repoId: repo?.repoId ?? '',
     branch,
     candidates: moveCandidates(branch, issue?.parentBranch),
-    ...(issueWorktree ? { fallbackCwd: issueWorktree } : {}),
+    ...(own?.worktreePath
+      ? { fallbackCwd: own.worktreePath }
+      : issueWorktree
+        ? { fallbackCwd: issueWorktree }
+        : {}),
   }
 }
 
@@ -696,8 +719,10 @@ async function carryOutEnd(
       { handoffTargetMachineId: null },
       { handoffTargetMachineId: move.targetMachineId },
     )
+    // A move to Cloud may have made an otherwise empty sandbox.
+    await askSandboxEnd(store, move.targetMachineId)
     if (final.after === 'rollback-run') {
-      const refusal = await createLaunch(store, move, 'source')
+      const refusal = await createLaunch(store, scope, move, 'source')
       if (refusal !== undefined) final = afterRunRefused(final, refusal)
     }
   }
@@ -712,6 +737,7 @@ async function carryOutEnd(
 /** A launch of the session with the move's adopted binding; the refusal, or `undefined`. */
 async function createLaunch(
   store: SessionStore,
+  scope: WriteScope,
   move: MachineMoveRow,
   role: 'source' | 'target',
   cwd?: string,
@@ -719,9 +745,18 @@ async function createLaunch(
   const row = await store.sessions.getSession(move.sessionId)
   if (!row || row.deletedAt) return 'session-deleted'
   const binding = moveLaunchBinding(move, role)
+  const id = runCommandId.forTransition(move.sessionId, binding.transitionId)
+  // In a cloud sandbox the harness must be signed in first (POD-9336): the launch is then created
+  // by the end of its login, as every other start's run.
+  const hold = await holdRunForLogin(store, scope, row, {
+    id,
+    wish: { origin: 'request', adoptedBinding: binding },
+  })
+  if (hold === 'held') return undefined
+  if (hold) return hold.refused
   try {
     const run = await createRunCommand(store, {
-      id: runCommandId.forTransition(move.sessionId, binding.transitionId),
+      id,
       sessionId: move.sessionId,
       machineId: role === 'source' ? move.sourceMachineId : move.targetMachineId,
       cwd: cwd ?? row.cwd,
@@ -784,7 +819,23 @@ async function rehome(
   }
   const issueId = before?.issueId as IssueId | undefined
   const issue = issueId ? await store.issues.getIssue(issueId) : undefined
-  if (issueId && issue && !issue.deletedAt && issue.machineId === move.sourceMachineId) {
+  const own = await store.agentBranches.get(move.sessionId)
+  if (own !== undefined) {
+    // Its task stays where it is (POD-9345).
+    if (imported.success && move.targetRepoPath) {
+      await agentCheckoutMade(
+        store,
+        move.sessionId,
+        {
+          machineId: move.targetMachineId,
+          repoPath: move.targetRepoPath,
+          path: imported.data.worktreeRoot,
+          branch: own.branch,
+        },
+        now,
+      )
+    }
+  } else if (issueId && issue && !issue.deletedAt && issue.machineId === move.sourceMachineId) {
     if (!kept) {
       // Asked while the issue still names the source worktree: no session is left in it there.
       await freeWorktreeIfUnused(store, issueId, {
@@ -802,6 +853,8 @@ async function rehome(
         },
         new Date(now).toISOString(),
       )
+      // The branches of the task's own agents follow it there (POD-9345).
+      await bringAgentBranches(store, issueId, now)
     }
   }
   const identity = exportIdentityOf(move).exportedBy
@@ -820,8 +873,10 @@ async function rehome(
       ...(issueId ? { issueId } : {}),
     },
   })
+  // The last agent that leaves a sandbox takes it along (POD-9333).
+  await askSandboxEnd(store, move.sourceMachineId)
   if (kept) return transition
-  const refusal = await createLaunch(store, move, 'target', cwd ?? undefined)
+  const refusal = await createLaunch(store, scope, move, 'target', cwd ?? undefined)
   if (refusal === undefined) return transition
   // The session stays on the target, kept for a resume there with the move's binding.
   await store.sessions.updateColumns(

@@ -500,7 +500,11 @@ describe('headless adopt (POD-4433)', () => {
 
 it('admits recorded and newer versions', async () => {
   expect(evaluateOpencodeVersionProbe('1.18.16', true)).toEqual({ drivable: true })
-  const verdict = evaluateOpencodeVersionProbe('2.0.0', true)
+  expect(evaluateOpencodeVersionProbe('opencode v2.6.7', true)).toMatchObject({
+    drivable: false,
+    reason: 'incompatible-api',
+  })
+  const verdict = evaluateOpencodeVersionProbe('1.25.0', true)
   expect(verdict.drivable).toBe(true)
   expect(verdict.diagnostic?.body).toContain('session runs normally')
 })

@@ -9,6 +9,7 @@ import {
   MachineUploadTokenRequestMessage,
 } from './chat-history'
 import { DaemonLogBatchMessage } from './fleet-logs'
+import { GitCredentialRequestMessage, GitIdentityRequestMessage } from './git-credential'
 import { HostMetricsMessage } from './host'
 import { AgentRelayRequestMessage } from './issues'
 import {
@@ -130,6 +131,11 @@ export const DaemonMessage = z.discriminatedUnion('type', [
   MachineUploadTokenRequestMessage,
   ChatHistoryListRequestMessage,
   ChatHistoryResultMessage,
+  /** Git in a cloud sandbox (POD-9341): a login for one address, and the commit identity.
+   *  Appended at the END for index stability; sent only to a server that accepted
+   *  `CAP_GIT_CREDENTIAL_V1`. */
+  GitCredentialRequestMessage,
+  GitIdentityRequestMessage,
 ])
 export type DaemonMessage = z.infer<typeof DaemonMessage>
 

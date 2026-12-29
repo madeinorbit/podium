@@ -857,7 +857,7 @@ export class SessionInbox {
     const blockedReason = archivedSessionSendReason(session)
     if (blockedReason) return { ok: false, reason: blockedReason }
     const parked = session.status === 'hibernated' || session.status === 'exited'
-    if (parked && session.agentKind !== 'shell' && !session.resume) {
+    if (parked && session.agentKind !== 'shell' && !session.resume && !session.neverBound) {
       return { ok: false, reason: 'no resume ref' }
     }
     const principal = input.principal ?? SYSTEM_INBOX_PRINCIPAL
@@ -948,7 +948,7 @@ export class SessionInbox {
       !session ||
       session.archived ||
       (session.status !== 'hibernated' && session.status !== 'exited') ||
-      (session.agentKind !== 'shell' && !session.resume)
+      (session.agentKind !== 'shell' && !session.resume && !session.neverBound)
     )
       return
     const queuedRows: Promise<QueuedInboxMessage[]> = this.deps.queue.list(sessionId)

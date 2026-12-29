@@ -130,7 +130,12 @@ describe('session.deliver on the daemon', () => {
     const kind = sessionDeliverCommand(f.deps)
     const ctx = context({ text: text('hello agent') })
     const outcome = await kind.run(
-      body({ recovery: true, deliveryJournal: 'journal-a', initialPrompt: true }),
+      body({
+        recovery: true,
+        deliveryJournal: 'journal-a',
+        initialPrompt: true,
+        setupNotice: 'Setup failed. See setup.log.',
+      }),
       ctx,
     )
     expect(outcome).toEqual({ state: 'succeeded', result: { receipt: QUEUED } })
@@ -140,7 +145,7 @@ describe('session.deliver on the daemon', () => {
         sessionId: SESSION,
         turnId: 'row-1',
         rowId: 'row-1',
-        text: 'hello agent',
+        text: 'Setup failed. See setup.log.\nhello agent',
         origin: 'human',
         delivery: 'when-ready',
         deliveryRecovery: true,

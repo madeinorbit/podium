@@ -45,6 +45,7 @@ import {
   CAP_CONTEXT_OBSERVATION_V1,
   CAP_DELIVERY_ACCEPTED,
   CAP_DELIVERY_NOT_IN_CONVERSATION,
+  CAP_GIT_CREDENTIAL_V1,
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
   CAP_MACHINE_SESSIONS_HELD_V1,
@@ -314,6 +315,8 @@ export interface DaemonConnection {
   acceptsTopics(): boolean
   /** The live link accepted `chat-history.problem.v1` (POD-9195). False while disconnected. */
   acceptsChatHistoryProblems(): boolean
+  /** The live link's server answers a sandbox's git calls (POD-9341). */
+  acceptsGitCalls(): boolean
   /** The live link accepted `machine.settings.v1` (POD-7689). False while disconnected. */
   acceptsMachineSettings(): boolean
   /** The live link accepted machine.commands.v1 (POD-7688). False while disconnected. */
@@ -1432,6 +1435,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
         // POD-9195: this daemon says why a session's history keeps failing to come up; sent only
         // once the server accepts it.
         CAP_CHAT_HISTORY_PROBLEM_V1,
+        // POD-9341: in a cloud sandbox this daemon asks the server for git logins; on a member's
+        // own machine it answers for the member's sandboxes.
+        CAP_GIT_CREDENTIAL_V1,
       ],
       ...(reportUpdateIdentity ? { build: deps.build } : {}),
       claims: {
@@ -1902,6 +1908,9 @@ export function createDaemonConnection(deps: DaemonConnectionDeps): DaemonConnec
     },
     acceptsChatHistoryProblems() {
       return state === 'connected' && acceptedCaps.has(CAP_CHAT_HISTORY_PROBLEM_V1)
+    },
+    acceptsGitCalls() {
+      return state === 'connected' && acceptedCaps.has(CAP_GIT_CREDENTIAL_V1)
     },
     acceptsMachineSettings() {
       return state === 'connected' && acceptedCaps.has(MACHINE_SETTINGS_CAPABILITY)

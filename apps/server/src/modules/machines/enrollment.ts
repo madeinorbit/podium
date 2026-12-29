@@ -95,6 +95,21 @@ export async function machineTransition(
   await outside()
 }
 
+/**
+ * Whether a grant that enrolls a cloud machine (docs/design/cloud-machines.md 5.1) names this
+ * daemon: the pre-created id and the key the control plane read from the machine. A grant without
+ * the two fields enrolls no cloud machine, and neither does one with only one of them.
+ */
+function enrollsPending(
+  grant: PairingGrant | undefined,
+  frame: { readonly machineId: MachineId; readonly publicKey?: string },
+): 'no' | 'match' | 'mismatch' {
+  if (grant?.enrollMachineId === undefined && grant?.enrollPublicKey === undefined) return 'no'
+  return grant.enrollMachineId === frame.machineId && grant.enrollPublicKey === frame.publicKey
+    ? 'match'
+    : 'mismatch'
+}
+
 /** How the enrolment transaction of a pair ended. */
 type Enrolment = 'enrolled' | 'replaced' | 'taken' | 'minter' | 'limit'
 
@@ -147,7 +162,15 @@ export async function authenticateDaemon(
     ) {
       return { ok: false, reason: HELLO_DENIED_REASON }
     }
-    if (existing && (!existing.revokedAt || proposedGrant?.replaceMachineId !== frame.machineId)) {
+    const enrolling = enrollsPending(proposedGrant, frame)
+    if (enrolling === 'mismatch') return { ok: false, reason: HELLO_DENIED_REASON }
+    if (enrolling === 'match') {
+      if (!(await deps.store.machines.awaitsEnrollment(frame.machineId)))
+        return { ok: false, reason: 'machine id already registered' }
+    } else if (
+      existing &&
+      (!existing.revokedAt || proposedGrant?.replaceMachineId !== frame.machineId)
+    ) {
       return { ok: false, reason: 'machine id already registered' }
     }
     if (
@@ -158,6 +181,7 @@ export async function authenticateDaemon(
     }
     if (
       existing &&
+      enrolling === 'no' &&
       proposedGrant?.replaceIncarnation !==
         (await deps.store.machines.credentialIncarnation(frame.machineId))
     ) {
@@ -189,9 +213,12 @@ export async function authenticateDaemon(
     ) {
       return { ok: false, reason: HELLO_DENIED_REASON }
     }
+    const enrollment = enrollsPending(pairingGrant, frame)
+    if (enrollment === 'mismatch') return { ok: false, reason: HELLO_DENIED_REASON }
     const updatePubkey = deps.updatePubkey?.()
     const updateKeyRotations = deps.updateKeyRotations?.()
-    const name = frame.name ?? frame.hostname
+    // A cloud machine was named when its row was made.
+    const name = enrollment === 'match' && existing ? existing.name : (frame.name ?? frame.hostname)
     const ownerUserId = pairingGrant.ownerUserId
     if (
       !ownerUserId ||
@@ -220,6 +247,28 @@ export async function authenticateDaemon(
       // retained revoked row this grant does not name, is never enrolled over; a grant
       // that names a row which is gone enrols nothing either.
       const current = await deps.store.machines.getMachine(frame.machineId)
+      if (enrollment === 'match') {
+        // The pending row was made for this member and counted against the plan then, so the
+        // machine limit is not compared again. The conditional update lets one pair win.
+        if ((await deps.store.machines.custodian(frame.machineId)) !== ownerUserId) return 'taken'
+        const enrolledHere = await deps.store.machines.enrollPendingMachine({
+          id: frame.machineId,
+          publicKey,
+          hostname: frame.hostname,
+        })
+        if (!enrolledHere) return 'taken'
+        await deps.store.settingsAudit.append({
+          command: 'machines.enroll',
+          outcome: 'applied',
+          actorKind: 'user',
+          actorId: ownerUserId,
+          onBehalfOf: ownerUserId,
+          detail: { machineId: frame.machineId },
+          redactedPaths: [],
+          createdAt: now,
+        })
+        return 'enrolled'
+      }
       const replacing = pairingGrant.replaceMachineId === frame.machineId
       if (current ? !current.revokedAt || !replacing : pairingGrant.replaceMachineId !== undefined)
         return 'taken'

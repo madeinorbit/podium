@@ -40,7 +40,7 @@
  * being snapshotted at accept.
  */
 
-import { IssueIdField, MessageId, SessionIdField } from '@podium/model'
+import { CloudPlace, IssueIdField, MessageId, SessionIdField } from '@podium/model'
 import { MAX_AGENT_TITLE_LENGTH } from '@podium/protocol'
 import { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import { z } from 'zod'
@@ -174,6 +174,11 @@ export const spawnAgentInput = z.object({
    *  the teammate's optional first task (the handler refuses a spawn without). */
   prompt: z.string().min(1).max(32_768).optional(),
   worktree: z.boolean().optional(),
+  /**
+   * The child runs in the cloud (docs/design/cloud-sandboxes.md 3.2), in this sandbox. Absent: on
+   * the machine its task is on. A task whose work is on a machine takes no agent in the cloud.
+   */
+  cloud: CloudPlace.optional(),
   model: z.string().max(4096).optional(),
   effort: z.string().max(4096).optional(),
   force: z.boolean().optional(),

@@ -11,6 +11,7 @@ import {
 import { effectivePanelMode, type PanelMode } from '@podium/client-core/ui-state'
 import type { MobxPool } from '@podium/client-graph'
 import { observer } from '@podium/client-graph/react'
+import { startLine } from '@podium/client-graph/sandbox-view'
 import { paneHandingOffTo } from '@podium/client-graph/session-pane'
 import { observe, reaction } from 'mobx'
 import { readSessions } from '@/app/command-launch-readers'
@@ -24,12 +25,12 @@ import {
 } from '@/features/credentials/session/RefusedLaunchBanner'
 import { SessionCredentialChip } from '@/features/credentials/session/SessionCredentialChip'
 import { SessionCredentialNotice } from '@/features/credentials/session/SessionCredentialNotice'
+import { SandboxChip, useSandbox } from '@/features/machines/SandboxChip'
 import { InstallCurrentHarness } from './InstallCurrentHarness'
 import { SessionLoginBar } from './SessionLoginBar'
 
 export { effectivePanelMode, effectivePanelMode as initialPanelMode, type PanelMode }
 
-import { issueAgentKind } from '@podium/client-core/agent-models'
 import { attentionGroup } from '@podium/client-core/focus'
 import {
   formatClock,
@@ -109,6 +110,7 @@ import {
 } from './SessionLifecyclePanes'
 import { SessionWatchers } from './SessionWatchers'
 import { sessionAgeMs, startupOverlay } from './startup-overlay'
+import { useLoginTerminal } from './use-login-terminal'
 import { usePanelSurface } from './use-panel-surface'
 import {
   usePaneGeometry,
@@ -146,7 +148,6 @@ export const AgentPanel = observer(function AgentPanel({
     sendChat,
     openFile,
     uiState,
-    navigateToSession,
   } = {
     hub: useSocketHub(),
     trpc: useRequestClient<Trpc>(),
@@ -155,9 +156,12 @@ export const AgentPanel = observer(function AgentPanel({
     sendChat: useChatSends().sendChat,
     openFile: useUi().openFile,
     uiState: useDeviceState(),
-    navigateToSession: useUi().navigateToSession,
   }
   const session = usePaneSession(sessionId)
+  const sandbox = useSandbox({ sessionId })
+  const sandboxProgress =
+    sandbox?.machine.cloud &&
+    startLine(sandbox.machine.cloud, sandbox.machine.online, session ?? undefined)
   const machines = usePaneMachines()
   // A start or a resume for a machine that is not connected waits for it (POD-7680, POD-7758);
   // unknown reads online.
@@ -176,32 +180,7 @@ export const AgentPanel = observer(function AgentPanel({
   // A session its issue's closing stopped ends with that outcome (POD-2151).
   const outcome = usePaneIssueOutcome(sessionId)
   const selectedIssueId = usePaneSelectedIssueId()
-  const [loginTerminalBusy, setLoginTerminalBusy] = useState(false)
-  const [loginTerminalError, setLoginTerminalError] = useState<string | null>(null)
-  const [pendingLoginSessionId, setPendingLoginSessionId] = useState<SessionId | null>(null)
-  const pendingLoginSession = usePaneSession(pendingLoginSessionId ?? undefined)
-  useEffect(() => {
-    if (!pendingLoginSession) return
-    navigateToSession(pendingLoginSession.sessionId)
-    setPendingLoginSessionId(null)
-  }, [navigateToSession, pendingLoginSession])
-  const openLoginTerminal = useCallback(async (): Promise<void> => {
-    const harness = issueAgentKind(session?.agentKind)
-    if (!session || !harness || loginTerminalBusy) return
-    setLoginTerminalBusy(true)
-    setLoginTerminalError(null)
-    try {
-      const result = await trpc.credentials.login.mutate({
-        harness,
-        ...(session.machineId ? { machineId: session.machineId } : {}),
-      })
-      setPendingLoginSessionId(result.sessionId)
-    } catch (cause) {
-      setLoginTerminalError(cause instanceof Error ? cause.message : String(cause))
-    } finally {
-      setLoginTerminalBusy(false)
-    }
-  }, [loginTerminalBusy, session, trpc])
+  const { loginTerminalBusy, loginTerminalError, openLoginTerminal } = useLoginTerminal(session)
   const spawnConfirmed = usePaneSpawnConfirmed(sessionId)
   const observedOptimisticFirstPrompt = usePendingSpawnPrompt(sessionId)
   // Replica confirmation retires the engine's prompt seed at the same time it
@@ -759,7 +738,7 @@ export const AgentPanel = observer(function AgentPanel({
           <PaneGitStamp sessionId={sessionId} cwd={session?.cwd} />
           {/* Machine badge: only when > 1 machine is connected, so single-machine
             users see no change. Shows which daemon host this session runs on. */}
-          {machines.length > 1 && session?.machineName && (
+          {!sandbox && machines.length > 1 && session?.machineName && (
             <Badge
               variant="secondary"
               className="shrink-0 font-normal text-muted-foreground"
@@ -983,16 +962,37 @@ export const AgentPanel = observer(function AgentPanel({
         </div>
       )}
       {/* A start refused for its credential never ran: no login to ask for. */}
-      {session?.condition === 'logged-out' && !launchRefusal && (
+      {session?.condition === 'logged-out' && !launchRefusal && !sandboxProgress && (
         <SessionLoginBar agentKind={session.agentKind} terminalOutlook={terminalOutlook} />
       )}
       {session && <SessionCredentialNotice session={session} />}
-      <SessionCommandStatusStrip sessionId={sessionId} />
-      {session && transition && (
+      {/* Keep place and progress together below the fixed-height toolbar.
+          A narrow split or phone has no room beside login and mode controls. */}
+      {sandbox && (showHeader || sandboxProgress) && (
+        <div className="px-4 py-1">
+          <SandboxChip sessionId={sessionId} line lineOnly={!showHeader} />
+        </div>
+      )}
+      {!sandboxProgress && <SessionCommandStatusStrip sessionId={sessionId} />}
+      {!sandboxProgress && session && transition && (
         <LifecycleTransitionBar session={session} transition={transition} />
       )}
       {handover && <HandoverPane view={handover} background={termBg} />}
-      {surface.kind === 'pending' ? (
+      {sandbox &&
+      session &&
+      session.agentKind !== 'shell' &&
+      (surface.kind === 'pending' ||
+        (surface.kind === 'ended' && (sandbox.state === 'Failed' || session.spawnFailure))) ? (
+        <ChatView
+          sessionId={sessionId}
+          resumeTimedOut={resumeTimedOut}
+          active={active}
+          initialPendingText={optimisticFirstPrompt}
+          onInitialPendingSettled={settleOptimisticFirstPrompt}
+          deferInitialTranscript={!spawnConfirmed}
+          outcome={outcome}
+        />
+      ) : surface.kind === 'pending' ? (
         // WAITING TO BE TOLD WHICH VIEW THIS SESSION HAS [POD-2290]. One
         // placeholder, no controls: the panel does not know yet whether there
         // is a terminal behind this agent, and the honest thing during a wait
@@ -1034,7 +1034,7 @@ export const AgentPanel = observer(function AgentPanel({
                 waking={waking}
                 queuedCount={session?.queuedMessageCount ?? 0}
               />
-            ) : !resumeFailed ? (
+            ) : !sandbox && !resumeFailed ? (
               <HibernatedBanner
                 sessionId={sessionId}
                 waking={waking}
@@ -1222,7 +1222,7 @@ export const AgentPanel = observer(function AgentPanel({
               {/* WHY THERE IS NO LIVE SCREEN [POD-4629]: the machine is gone, the
               attach was answered without it, and the terminal below is either
               its last frame or nothing at all. */}
-              {gates.machineOfflineBarShown && offlineMachine !== null && (
+              {!sandbox && gates.machineOfflineBarShown && offlineMachine !== null && (
                 <MachineOfflineBanner
                   machineName={offlineMachine}
                   {...(gates.modeSwitchOffered

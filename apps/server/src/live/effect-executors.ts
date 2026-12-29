@@ -81,7 +81,7 @@ export function registerEffectExecutors(deps: EffectExecutorDeps): {
       await awaitAnswerSettled(store, rowId, timeoutMs, signal),
   })
   // Moving a session to another machine (POD-6422).
-  registerSessionHandoffEffect({ live, users: store.users, store })
+  registerSessionHandoffEffect({ services, live, users: store.users, store })
   // Software update and server move start from effect records; the Operations engine is their
   // executor (ADR 12 D5 E3, POD-6358).
   const updateEffects = registerUpdateEffect({

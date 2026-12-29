@@ -1,5 +1,6 @@
 /**
- * PODIUM'S CLIENT OF THE CLOUD CONTROL PLANE (design record docs/design/cloud-machines.md, 9.1).
+ * PODIUM'S CLIENT OF THE CLOUD CONTROL PLANE (design records docs/design/cloud-machines.md 9.1
+ * and docs/design/cloud-sandboxes.md section 5).
  *
  * The control plane is the private podium-cloud service that creates, sleeps, wakes and deletes
  * the virtual machines behind cloud machines. Podium keeps what a member sees and decides in its
@@ -81,6 +82,10 @@ export interface CloudRuntime {
   ownerId: string
   podiumMachineId: string
   size: CloudRuntimeSize
+  /** The provider (`cloudkin`, `boat`, …). Provisional until placement finishes. */
+  provider: string
+  /** The version of the image it was made from; null until it was made. */
+  imageVersion: string | null
   state: CloudRuntimeWireState
   failure: CloudFailure | null
   /** The queued or running operation, else the latest one; null when none ever ran. */
@@ -88,11 +93,27 @@ export interface CloudRuntime {
   createdAt: string
 }
 
+/** One sandbox provider as the control plane offers it, in the operator's order. */
+export interface CloudProviderOffer {
+  id: string
+  name: string
+  sizes: CloudRuntimeSize[]
+  available: boolean
+  /** Why it is not available now. */
+  reason?: string
+}
+
 /** `GET /v1/capabilities`. */
 export interface CloudCapabilities {
   enabled: boolean
   sizes: CloudRuntimeSize[]
+  providers: CloudProviderOffer[]
+  /** The current sandbox image: the harnesses it holds, by Podium's harness ids. */
+  image: { harnesses: string[] }
 }
+
+/** A sandbox a start made, or a long-lived machine of a member (cloud-sandboxes.md 3.1). */
+export type CloudRuntimePurpose = 'sandbox' | 'machine'
 
 /** `POST /v1/cloud-machines`'s body. The tenant is always the workspace (design 9.1). */
 export interface CloudMachineCreateRequest {
@@ -101,6 +122,11 @@ export interface CloudMachineCreateRequest {
   podiumMachineId: string
   size: CloudRuntimeSize
   displayName: string
+  purpose: CloudRuntimePurpose
+  /** The provider the member asked for; absent: the control plane places it. */
+  provider?: string
+  /** For the operator's view: the task's ref, `POD-12`. */
+  labels: { issue?: string }
 }
 
 /**
@@ -200,7 +226,7 @@ export class CloudRuntimeUnavailableError extends CloudRuntimeUserError {
 export const disabledCloudRuntimeProvider: CloudRuntimeProvider = {
   configured: false,
   async capabilities() {
-    return { enabled: false, sizes: [] }
+    return { enabled: false, sizes: [], providers: [], image: { harnesses: [] } }
   },
   async createMachine() {
     throw new CloudRuntimeUnavailableError()
@@ -279,7 +305,8 @@ export function createHostedCloudRuntimeProvider({
         throw new CloudRuntimeCredentialError()
       }
       const code =
-        typeof envelope.error === 'string' && /^[a-z][a-z0-9_]{0,63}$/.test(envelope.error)
+        typeof envelope.error === 'string' &&
+        (envelope.error === 'no-capacity' || /^[a-z][a-z0-9_]{0,63}$/.test(envelope.error))
           ? envelope.error
           : undefined
       const reason =

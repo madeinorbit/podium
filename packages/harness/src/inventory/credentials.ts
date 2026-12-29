@@ -55,7 +55,7 @@ export class PreservedLoginError extends Error {
 }
 
 /** The fingerprint of the login the section's files describe under `home`. */
-function localFingerprint(
+export function localFingerprint(
   section: HarnessCredentials,
   home: string,
   options: PortableCredentialOptions,
@@ -73,7 +73,7 @@ function credentialSections(): { harness: string; section: HarnessCredentials }[
   return sections
 }
 
-function layoutFor(
+export function layoutFor(
   kind: PortableCredentialKind,
 ): { harness: string; section: HarnessCredentials; file: CredentialFileLayout } | undefined {
   for (const { harness, section } of credentialSections()) {
@@ -84,7 +84,7 @@ function layoutFor(
   return undefined
 }
 
-function strictBase64(value: string): Buffer {
+export function strictBase64(value: string): Buffer {
   if (!/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(value)) {
     throw new Error('credential payload is not canonical base64')
   }
@@ -99,7 +99,7 @@ function defaultUsername(): string | undefined {
   }
 }
 
-function credentialStore(
+export function credentialStore(
   section: HarnessCredentials,
   file: CredentialFileLayout,
   home: string,
@@ -232,6 +232,14 @@ export interface CredentialHandlerPorts {
    * credential runs on, so it reads and writes it there (POD-7815).
    */
   ownLoginDir?(harness: string): Promise<string | undefined>
+  /** The folder of a home Podium made (a login the person added), for a sandbox's copy. */
+  homeLoginDir?(homeId: string): string | undefined
+  /**
+   * Let the installed harness renew its own login, where one of its read-only commands does that:
+   * the machine's own login, or the one in the home `homeId`. Settles when the command ended; a
+   * harness without such a command does nothing (POD-9360).
+   */
+  renewLogin?(harness: string, homeId?: string): Promise<void>
 }
 
 /**
@@ -240,7 +248,7 @@ export interface CredentialHandlerPorts {
  * (`realHome`, no directory variable followed); where the own login is a
  * Podium home, the file in that home.
  */
-async function propagationPlacement(
+export async function propagationPlacement(
   ports: CredentialHandlerPorts,
   kind: PortableCredentialKind,
   env: Readonly<Record<string, string | undefined>> | undefined,
@@ -341,7 +349,9 @@ export async function handleCredentialInstall(
 }
 
 /** The platform and the runtime snapshot's environment, else the daemon's own. */
-async function guardedOptions(ports: CredentialHandlerPorts): Promise<PortableCredentialOptions> {
+export async function guardedOptions(
+  ports: CredentialHandlerPorts,
+): Promise<PortableCredentialOptions> {
   const runtime = await ports.snapshotRuntime().catch(() => undefined)
   return {
     platform: currentPlatform(),

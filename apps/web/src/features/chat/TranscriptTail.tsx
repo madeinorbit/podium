@@ -73,6 +73,7 @@ export function trailingRunIsLive(
   lastRow: ChatRow | undefined,
 ): boolean {
   if (activity?.tone !== 'working' || lastRow?.kind !== 'tools') return false
+  if (activity.transient === 'waking') return false
   const last = lastRow.blocks[lastRow.blocks.length - 1]
   if (last?.item.role !== 'tool') return false
   return last.result === undefined && last.item.toolResult === undefined
@@ -126,6 +127,10 @@ export function transcriptTailState(
   // no figure counts, which is exactly the truth of the moment.
   if (activity?.transient === 'just-sent') {
     return { mode: 'sending', label: activity.label, timerless: true }
+  }
+  // Both the agent phase and any unfinished tool belong to the turn before sleep.
+  if (activity?.transient === 'waking') {
+    return { mode: 'working', label: activity.label.replace(/…$/, ''), since }
   }
   if (activity?.tone === 'working' && lastRow?.kind === 'tools') {
     const last = lastRow.blocks[lastRow.blocks.length - 1]
@@ -219,7 +224,7 @@ export const TranscriptTail = observer(function TranscriptTail({
 }: {
   /** The session's live activity, or null when nothing is running. */
   activity: ChatActivity | null
-  /** When the agent last changed phase — the origin for every figure here. */
+  /** The wake request time while waking, otherwise the agent's last phase change. */
   since?: string | undefined
   /** Runtime detail used to name subagent dependencies without parser work. */
   session?: TailSession | undefined

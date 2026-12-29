@@ -14,7 +14,7 @@ import {
   type AgentStateProvider,
   withStateChannel,
 } from '../../agent-state/types.js'
-import type { HarnessAccountScope } from '../../manifest.js'
+import type { HarnessAccountScope, HarnessEnvironment } from '../../manifest.js'
 import { withEventTime } from '../../observer.js'
 import type { OpencodeMessagePartRow } from '../../transcript-types.js'
 import { type StatTick, scheduleStatPoll } from '../../transcript-types.js'
@@ -69,7 +69,29 @@ export interface OpencodeStateObserver {
   stop(): void
 }
 
+// 2.6.7 paints a composer before it has loaded the agent and model. Enter
+// then does nothing, or opens "Connect an integration". The metadata row
+// immediately above the bottom border goes from empty to "No provider
+// selected" to the actual model. Hold delivery on those first two screens.
+// Unknown layouts (including older releases) keep the normal quiet gate.
+function inputBlocked(lines: readonly string[]): boolean {
+  if (lines.every((line) => !line.trim())) return true
+  const bottom = lines.findLastIndex((line) => /^\s*╹▀+/u.test(line))
+  if (bottom > 0) {
+    const metadata = lines[bottom - 1]?.trim()
+    if (
+      metadata === '┃' ||
+      (metadata?.startsWith('┃') && /No provider selected|Connect a provider/u.test(metadata))
+    )
+      return true
+  }
+  return lines.some((line) => /^\s*Connect an integration(?:\s+esc)?\s*$/u.test(line))
+}
+
 export const opencodeStateProvider: AgentStateProvider = {
+  // The screen gates typing only. Native SQLite rows remain the sole source
+  // of lifecycle events and delivery proof.
+  screen: (lines) => ({ events: [], dialogOpen: inputBlocked(lines) }),
   instrumentation() {
     return { args: [] }
   },
@@ -87,6 +109,7 @@ export function observeOpencodeState(opts: {
    * supply this proof. Missing proof keeps Store context publication closed. */
   contextOwnedSessionId?: string
   homeDir: string
+  env?: HarnessEnvironment
   /** Explicit store path for tests/embedders that already selected one. */
   databasePath?: string
   startedAtMs?: number
@@ -177,13 +200,16 @@ export function observeOpencodeState(opts: {
       return undefined
     }
   }
-  const databasePathFor = (rt: OpencodeCoreRuntime): string | undefined =>
+  // Only an explicitly selected or session-owned database permits discovery by cwd.
+  const sessionDatabasePathFor = (rt: OpencodeCoreRuntime): string | undefined =>
     opts.databasePath ??
     rt.opencodeDbPathForSession({
       homeDir: opts.homeDir,
       podiumSessionId: opts.podiumSessionId,
       resumeValue: opts.resumeValue,
     })
+  const databasePathFor = (rt: OpencodeCoreRuntime): string =>
+    sessionDatabasePathFor(rt) ?? rt.opencodeDbPath(opts.homeDir, opts.env)
   const getDb = (rt: OpencodeCoreRuntime): OpencodeDb => {
     db ??= rt.openOpencodeDb(opts.homeDir, databasePathFor(rt))
     return db
@@ -246,8 +272,7 @@ export function observeOpencodeState(opts: {
     try {
       const candidates = rt.findOpencodeSessions(handle, opts.cwd, discoverSinceMs)
       if (candidates.length === 0) return
-      const databasePath = databasePathFor(rt)
-      if (!databasePath) {
+      if (!sessionDatabasePathFor(rt)) {
         if (!identityFailureReported) {
           identityFailureReported = true
           opts.onEvents([
@@ -337,14 +362,19 @@ export function observeOpencodeState(opts: {
             rowEvents.push({ kind: 'prompt_submitted' })
           } else if (partType === 'text' || partType === 'tool')
             rowEvents.push({ kind: 'activity' })
-          else if (partType === 'step-finish') {
+          else if (partType === 'idle' || partType === 'step-finish') {
             turnAwaitingTerminal = false
-            rowEvents.push({
-              kind: 'turn_completed',
-              verdict: rt.classifyOpencodeIdleText(
-                lastAssistantText(rt, handle, attached.id)?.text,
-              ),
-            })
+            if (messageInfo?.outcome === 'failed') {
+              rowEvents.push({ kind: 'turn_failed', errorClass: 'opencode', retryable: false })
+            } else if (messageInfo?.outcome === 'interrupted') {
+              rowEvents.push({ kind: 'turn_completed', verdict: { kind: 'interrupted' } })
+            } else
+              rowEvents.push({
+                kind: 'turn_completed',
+                verdict: rt.classifyOpencodeIdleText(
+                  lastAssistantText(rt, handle, attached.id)?.text,
+                ),
+              })
           }
           events.push(...withEventTime(rowEvents, at))
         }
@@ -501,7 +531,8 @@ async function opencodeBootEvents(opts: {
       homeDir: opts.account.home,
       podiumSessionId: opts.podiumSessionId,
       resumeValue: opts.resumeValue,
-    })
+    }) ??
+    rt.opencodeDbPath(opts.account.home, opts.account.env)
   const db = rt.openOpencodeDb(opts.account.home, databasePath)
   if (!db) return [{ kind: 'session_started' }]
   try {

@@ -69,9 +69,30 @@ describe('decideShellLifetime', () => {
     expect(decision.reason).toBe('touched-shell-owner-gone')
   })
 
-  it('touched + issue closed parks', () => {
-    const decision = decideShellLifetime(inputs({ hasInput: true, issueClosed: true }))
+  it('touched + issue closed parks once the shell is out of use', () => {
+    const decision = decideShellLifetime(inputs({ issueClosed: true, heldByTab: false }))
     expect(decision.verdict).toBe('park')
+  })
+
+  it('touched + issue closed stays while someone uses it (POD-9355)', () => {
+    const closed = { issueClosed: true, idleGraceMs: HOUR, quietMs: 2 * HOUR }
+    const verdict = (overrides: Partial<ShellLifetimeInputs>) =>
+      decideShellLifetime(inputs({ ...closed, ...overrides })).verdict
+    // A tab holds it, however quiet it is.
+    expect(verdict({ heldByTab: true })).toBe('keep')
+    // The tab went a moment ago: a reload.
+    expect(verdict({ heldByTab: false, unheldMs: HOUR / 2 })).toBe('keep')
+    // Typed into a moment ago, its tab not known yet.
+    expect(verdict({ heldByTab: false, unheldMs: undefined, quietMs: HOUR / 2 })).toBe('keep')
+    // Left alone past the grace, with the tab's end seen or not.
+    expect(verdict({ heldByTab: false, unheldMs: HOUR })).toBe('park')
+    expect(verdict({ heldByTab: false, unheldMs: undefined })).toBe('park')
+  })
+
+  it('a freed worktree parks a touched shell even while a tab holds it', () => {
+    expect(decideShellLifetime(inputs({ worktreeFreed: true, heldByTab: true })).verdict).toBe(
+      'park',
+    )
   })
 
   it('login pane is kept until it exits, even past every threshold', () => {

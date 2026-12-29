@@ -168,6 +168,7 @@ export function ModelPicker({
   variant = 'pill',
   className,
   machineId,
+  cloud,
   disabled = false,
   allowFreeText = false,
   help,
@@ -180,6 +181,7 @@ export function ModelPicker({
   className?: string
   /** Machine whose installed harness answers the catalog. */
   machineId?: MachineId
+  cloud?: boolean
   disabled?: boolean
   /** Offer "Use “…”" for a typed model name. Off where the menu must hold only
    *  what the machine reported — the new-task box (POD-3911). Settings keeps it
@@ -190,7 +192,7 @@ export function ModelPicker({
   // Live models as the machine's own harness reports them, fetched and cached by
   // the server. Nothing else is offered (POD-3911): until the list arrives, or if
   // it never does, the menu is Auto plus a line saying why — Auto always launches.
-  const { catalog, status } = useModelCatalogState(machineId)
+  const { catalog, status } = useModelCatalogState(machineId, cloud ? agentKind : undefined)
   const live = catalog[agentKind]
   // Served harness descriptors (POD-4475): names and effort support from the
   // machine's report, bundled fallback offline.
@@ -277,6 +279,7 @@ export function EffortPicker({
   variant = 'pill',
   className,
   machineId,
+  cloud,
   disabled = false,
   help,
   inSession = false,
@@ -290,11 +293,12 @@ export function EffortPicker({
   /** Trigger classes — how a caller sizes the segment inside its own row. */
   className?: string
   machineId?: MachineId
+  cloud?: boolean
   disabled?: boolean
   help?: string
   inSession?: boolean
 }): JSX.Element | null {
-  const live = useModelCatalog(machineId)[agentKind]
+  const live = useModelCatalog(machineId, cloud ? agentKind : undefined)[agentKind]
   const { served } = useHarnessDescriptors(machineId)
   // Effort is offered only for a concrete model whose levels the live catalog
   // lists (POD-3911). Otherwise the pill stays and reads the stored value: the row keeps its

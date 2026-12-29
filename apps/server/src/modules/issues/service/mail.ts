@@ -103,6 +103,46 @@ export class IssueCommentsMailModule {
   }
 
   /**
+   * A comment the server keeps up to date under its own id (POD-9345): written once, then its text
+   * replaced. A person's reading of the task shows the newest state, not a line per change.
+   */
+  async keepComment(
+    writer: IssueWriter,
+    id: string,
+    commentId: string,
+    author: string,
+    body: string,
+    principal: CommandPrincipal,
+  ): Promise<void> {
+    const issues = this.store.deps.store.issues
+    const issueId = await this.store.resolveRef(id)
+    const row = await this.store.draftOrThrow(issueId)
+    const { actor, onBehalfOf } = attributionOf(principal)
+    const at = this.store.now()
+    await this.store.persistWith(writer, row, async () => {
+      if (await issues.getIssueComment(commentId)) {
+        await issues.editIssueComment({
+          id: commentId,
+          body,
+          editedAt: at,
+          editedBy: actor,
+          editedOnBehalfOf: onBehalfOf,
+        })
+        return
+      }
+      await issues.addIssueComment({
+        id: commentId,
+        issueId,
+        author,
+        body,
+        createdAt: at,
+        actor,
+        onBehalfOf,
+      })
+    })
+  }
+
+  /**
    * A comment from a TRANSPORT caller (POD-4751): the displayed author is
    * derived from the principal, never taken from the request. `addComment`
    * above stays the server-side path for in-process writers (steward,

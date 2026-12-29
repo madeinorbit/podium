@@ -75,6 +75,10 @@ const WORKSPACE_MINTERS = new Map<string, string>([
     'hosted routing (POD-6960): the workspace a hosted server is started for, named at the edge',
   ],
   [
+    'apps/server/src/modules/assistant-mcp/token.ts',
+    "an outside assistant's request (POD-9275): the workspace a verified token's own claim names, checked against its connection's row there",
+  ],
+  [
     'apps/server/src/background-worker.ts',
     'worker child startup (POD-7291): restore the boot workspace passed as text through the process environment',
   ],
@@ -93,6 +97,10 @@ const WORKSPACE_MINTERS = new Map<string, string>([
   [
     'apps/server/src/operator-routes.ts',
     'authenticated installation operator edge: the workspace named by a lifecycle or support route',
+  ],
+  [
+    'apps/server/src/modules/cloud/enroll-route.ts',
+    'authenticated control-plane enrollment edge: the parsed workspace id is admitted before its store is opened',
   ],
   [
     'apps/server/src/modules/cloud/operation-ended-route.ts',

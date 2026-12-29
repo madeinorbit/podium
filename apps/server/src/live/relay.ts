@@ -103,6 +103,7 @@ import { EventBus, type EventMap } from '../modules/bus'
 import { chatHistoryLinkHandlers } from '../modules/chat-history/link-handlers'
 import { ChatHistoryService } from '../modules/chat-history/service'
 import { CheckoutsService } from '../modules/checkouts/service'
+import { continuedChat } from '../modules/cloud/continued-chat'
 import { ConcertmasterAttention } from '../modules/concertmaster/attention'
 import { MurmurLabelTopic } from '../modules/concertmaster/labels/murmur-labels'
 import { ConcertmasterService } from '../modules/concertmaster/service'
@@ -177,7 +178,12 @@ import '../modules/files/machine-queries'
 import '../modules/machines/refresh-query'
 import '../modules/machines/small-queries'
 import '../modules/machines/login-queries'
+import '../modules/sandbox-git/setting'
+import type { GithubInstallationIssue } from '../modules/sandbox-git/github-app'
+import { sandboxGitLinkHandlers } from '../modules/sandbox-git/link-handlers'
+import { SandboxGitService } from '../modules/sandbox-git/service'
 import '../modules/hibernation/settings'
+import { idleSleepDue } from '../modules/cloud/power'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
 import type { LiveAnswers } from '../modules/interactions/live-answers'
 import { GitRefWatch } from '../modules/issues/git-ref-watch'
@@ -218,6 +224,8 @@ import { MACHINE_SETTINGS_NUDGE, MachineSettingsService } from '../modules/machi
 import { MachineConditionTopic } from '../modules/machines/condition-topic'
 import { LoginPropagationService } from '../modules/machines/login-propagation'
 import { type MachineRecordsDeps, storeCheckoutReach } from '../modules/machines/records'
+import { sandboxConnected } from '../modules/machines/sandbox-login'
+import { setupMachineConnected } from '../modules/machines/sandbox-setup'
 import { MachinesService, type PairingCodes } from '../modules/machines/service'
 import { MACHINE_ASSIGNMENT_NUDGE } from '../modules/machines/writes'
 import type { TranscriptLake, TranscriptLakeStorage } from '../modules/memory/lake'
@@ -260,6 +268,7 @@ import {
   snapshotOf,
 } from '../modules/sessions/lifecycle-wish'
 import type { SessionLiveKind, SessionLiveTopics } from '../modules/sessions/live-topics'
+import { sandboxSignInReported } from '../modules/sessions/login-start'
 import { registerParkHandOver } from '../modules/sessions/park-command'
 import { runtimeEventSetAsideNotice } from '../modules/sessions/projection-failure'
 import { scheduleQueuedInputRetry } from '../modules/sessions/queued-input-retry'
@@ -484,6 +493,8 @@ interface SessionRegistryOptions {
   pairing?: PairingCodes
   /** What the workspace's plan allows (POD-8439), asked at each check; absent: no limit. */
   workspaceLimits?: WorkspaceLimitsOf
+  /** The hosted edition's GitHub App, bound to this workspace (POD-9341). */
+  githubInstallation?: GithubInstallationIssue
   /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
   cloud?: Pick<CloudRuntimeProvider, 'configured'>
   /**
@@ -2180,7 +2191,7 @@ export class SessionRegistry {
         await resolveSampledShellOwners(
           {
             worktreesForSessions: (ids) => this.store.dockShells.worktreesForSessions(ids),
-            issuesForCwds: (cwds) => issueAccess.issuesForCwds(cwds),
+            issuesForCwds: (cwds) => issueAccess.shellIssuesForCwds(cwds),
           },
           shells,
         ),
@@ -2447,6 +2458,8 @@ export class SessionRegistry {
           if (folder.repoRoot !== undefined && !machinePathsEqual(folder.repoRoot, issue.repoPath))
             break
           if (await issueAccess.isIssueWorktree(folder.cwd)) break
+          // An agent's own checkout is never its task's worktree (POD-9345).
+          if (await this.store.agentBranches.get(folder.sessionId)) break
           // A daemon's worktree report: the server's own issue write.
           try {
             await issues.crud.update(writes.system('issues.server'), issue.id, {
@@ -2859,6 +2872,17 @@ export class SessionRegistry {
       ended: async (ended) => await sessionsSvc.sessionRun.followUp(ended),
     })
     this.bus.on('machine.connected', ({ machineId }) =>
+      setupMachineConnected(this.store, machineId).catch(() => {
+        log.warn('could not schedule sandbox setup', { machineId })
+      }),
+    )
+    // A sandbox's logins are looked at when it connects: first time, or after a wake (POD-9336).
+    this.bus.on('machine.connected', ({ machineId }) =>
+      sandboxConnected(this.store, machineId).catch((err: unknown) => {
+        log.warn('the logins of a connected sandbox were not looked at', { machineId, err })
+      }),
+    )
+    this.bus.on('machine.connected', ({ machineId }) =>
       sessionLifecycleController.reconcileMachine(machineId).catch((err) => {
         log.warn('session lifecycle reconcile on reconnect failed', { machineId, err })
       }),
@@ -3116,6 +3140,14 @@ export class SessionRegistry {
       prepare: async ({ sessionId }) => {
         const rules = await concertmaster.rulesFor(sessionId)
         return rules === null ? null : { content: rules }
+      },
+    })
+    // A session whose conversation went with its sandbox (POD-9333).
+    sessionInstructions.register({
+      source: 'podium:continued',
+      prepare: async ({ sessionId }) => {
+        const content = await continuedChat(this.store, sessionId)
+        return content ? { content } : null
       },
     })
     // The memory section (POD-7747, design §7.1): what the session knows about its
@@ -3872,6 +3904,7 @@ export class SessionRegistry {
       ports: {
         sessions: sessionsSvc.machineReports,
         machineCommands: this.machineCommands,
+        idleSleepDue: (machineId, body) => idleSleepDue(this.store, machineId, body),
         gitRefs: this.gitRefWatch,
         memory: {
           removeFoundConversation: async (machineId, id) =>
@@ -3902,6 +3935,8 @@ export class SessionRegistry {
               now,
             )
             await nativeLoginInventoryReported(this.store, machineId, inventory, now)
+            // A start in a cloud sandbox that waited for this sign-in goes on (POD-9336).
+            await sandboxSignInReported(this.store, machineId, inventory)
           },
         },
       },
@@ -4029,6 +4064,18 @@ export class SessionRegistry {
             store: this.store,
             files: workspaceFiles,
             writer: this.writes.system('sessions.daemon'),
+          }),
+          toMachine: (machineId, message) => machines.toMachine(machineId, message),
+        }),
+        // Git in a cloud sandbox (POD-9341): a login for the sandbox's member, and who their
+        // commits are by. Nothing of a login is kept here.
+        sandboxGit: sandboxGitLinkHandlers({
+          git: new SandboxGitService({
+            store: this.store,
+            queries: machineQueries,
+            ...(options.githubInstallation
+              ? { githubInstallation: options.githubInstallation }
+              : {}),
           }),
           toMachine: (machineId, message) => machines.toMachine(machineId, message),
         }),

@@ -89,7 +89,13 @@ describe('the classification, from the declarations alone', () => {
       .filter((row) => row.read.kind === 'policy')
       .map((row) => row.relation)
       .sort()
-    expect(policy).toEqual(['repo.issues', 'worktree.issues', 'worktree.sessions'])
+    expect(policy).toEqual([
+      'machine.issues',
+      'machine.sessions',
+      'repo.issues',
+      'worktree.issues',
+      'worktree.sessions',
+    ])
   })
 
   it('calls a single relation to a kind looked up by id a lookup', () => {

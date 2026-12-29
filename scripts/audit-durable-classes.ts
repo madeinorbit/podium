@@ -278,6 +278,20 @@ export const DURABLE_STORES: readonly DurableStore[] = [
   { store: 'automation_runs', kind: 'drizzle-table', row: 'automations-and-runs' },
   { store: 'effects', kind: 'drizzle-table', row: 'effect-records' },
   {
+    store: 'agent_branches',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A SERVER-OWNED PROCESS RECORD of the branch of one agent that works in its own checkout (POD-9345): where the checkout is, which command holds the save of its commits, and what the repository of its task has. Written only by the start of its session and the end handlers of its machine commands. No client reads it: the person reads the comment on the task, the spawning agent its mail.',
+  },
+  {
+    store: 'sandbox_saves',
+    kind: 'drizzle-table',
+    row: null,
+    notEntityState:
+      'A SERVER-OWNED PROCESS RECORD of what is saved of a sandbox (POD-9333): the branch, worktree or conversation, its commit ids and counts, and whether it is in the sandbox. Written only by the end of a clean stop and of a restore. No client reads it: a person reads savedAt, saveProblem and deleteAt on the synced cloudMachine record, and cloud.deletePreview.',
+  },
+  {
     store: 'machine_moves',
     kind: 'drizzle-table',
     row: null,
@@ -1036,6 +1050,26 @@ export const DURABLE_STORES: readonly DurableStore[] = [
 export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly reason: string }[] =
   [
     {
+      file: 'apps/daemon/src/sandbox-git/sandbox-git.ts',
+      reason:
+        "Writes the git and gh wrappers and the git configuration of a cloud sandbox (POD-9341) at every daemon start, from the program itself. No login and no person's data is in them.",
+    },
+    {
+      file: 'packages/harness/src/inventory/sandbox-setup.ts',
+      reason:
+        "Puts a person's own agent setup (POD-9347) into their sandbox: copies of files that stay on that person's machine, and written again from there.",
+    },
+    {
+      file: 'apps/web/harness/cloud-settings-shots.ts',
+      reason:
+        'Screenshot tooling for the Cloud settings page (POD-9339). Writes pictures of seeded records to an output folder the caller names.',
+    },
+    {
+      file: 'apps/mobile/harness/cloud-shots.ts',
+      reason:
+        'Screenshot tooling for the phone app\'s cloud controls (POD-9334). Writes pictures of seeded records to an output folder the caller names.',
+    },
+    {
       file: 'apps/daemon/src/workspace-link-state.ts',
       reason:
         'Persists the daemon link admission and missing/deleted workspace evidence under its run directory so reconnects retain the same safety decision. It contains no workspace documents or independent user record.',
@@ -1194,6 +1228,21 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
       file: 'apps/daemon/src/machine-commands/branch-transfer.ts',
       reason:
         'Stages a git bundle in a private temporary folder and uploads it as a command file; the staging is removed after, and the bytes are stored by the server as machine_command_files.',
+    },
+    {
+      file: 'apps/daemon/src/sandbox-work/save.ts',
+      reason:
+        'Stages packs and conversation archives of a sandbox save in a private folder and uploads them as command files (POD-9333); the folder is removed after, and the server holds the bytes as machine_command_files named by sandbox_saves.',
+    },
+    {
+      file: 'apps/daemon/src/sandbox-work/conversations.ts',
+      reason:
+        'Writes the archive of a save into the folder of save.ts, and unpacks one into the harness state folder it came from (POD-9333): the harness owns those files.',
+    },
+    {
+      file: 'apps/daemon/src/sandbox-work/restore.ts',
+      reason:
+        'Reads a saved pack into a temporary folder it removes, and has git write the person’s repository and worktrees (POD-9333).',
     },
     {
       file: 'apps/daemon/src/machine-commands/peek.ts',

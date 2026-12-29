@@ -152,6 +152,7 @@ export const CLIENT_DEVICE_LOCAL_UI_KEYS = [
   'podium.newWork.model',
   'podium.newWork.effort',
   'podium.newWork.machine',
+  'podium.launch.place',
   'podium.newWork.repo',
   /** Flight Deck view (`full` | `active` | `needs-you`) and the set of folded
    *  branches. The artifact's ledger classes both as DISPLAY PREFERENCE for this
@@ -593,6 +594,7 @@ export type MainView = 'workspace' | 'settings' | 'usage' | 'issues' | 'automati
 export const SETTINGS_PAGE_IDS = [
   'agents',
   'credentials',
+  'cloud',
   'connections',
   'memory',
   'notifications',

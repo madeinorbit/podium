@@ -13,8 +13,11 @@ import { harnessCapabilitiesFor } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import type { OpenAsks } from '../../store/concertmaster'
 import type { IssueRow } from '../../store/types'
+import { isReturnWait } from '../cloud/return-refs'
 import { branchStepOf } from '../issues/branch-transfer-ids'
 import { readIssue, readIssues } from '../issues/issue-reader'
+import { effectIdOfCommand } from '../machine-commands'
+import { loginWaitOf } from '../machines/sandbox-login-refs'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import { isCloneOfStart } from '../repos/clone-follow-ups'
 import { isResident, type SessionRecordReads, type SessionSubject } from './records'
@@ -375,6 +378,12 @@ export async function sessionProjectionPass(
 /** What a start waits on, by the kind of the command its row names. */
 function startWaitOf(commandId: string): SessionMeta['startWait'] {
   if (isCloneOfStart(commandId)) return 'cloning'
+  if (commandId.startsWith('project-setup:')) return 'setup'
+  // The run of the task's first start, which makes the worktree this session joins (POD-9344).
+  if (commandId.startsWith('session-run:')) return 'worktree'
+  const login = loginWaitOf(commandId)
+  if (login) return login === 'copy' ? 'signing-in' : 'sign-in'
+  if (isReturnWait(commandId)) return 'sandbox'
   const leg = branchStepOf(commandId)
   return leg ? (`branch-${leg}` as const) : undefined
 }
@@ -394,7 +403,13 @@ export function wireRecord(record: SessionRecord, pass: ProjectionPass): Session
   // A start that waits for its repository's clone (POD-8115) or a leg of its branch's transfer
   // (POD-8071): what it waits on, by its kind.
   const startWait = record.startWaitsOn ? startWaitOf(record.startWaitsOn) : undefined
-  const meta = startWait ? { ...projected, startWait } : projected
+  const startCloneId =
+    startWait === 'cloning' && record.startWaitsOn
+      ? effectIdOfCommand(record.startWaitsOn)
+      : undefined
+  const meta = startWait
+    ? { ...projected, startWait, ...(startCloneId ? { startCloneId } : {}) }
+    : projected
   if (!record.stopping) return meta
   // Being stopped for access (POD-7880): what a client app shows, not which command or for whom.
   const { when, by } = record.stopping

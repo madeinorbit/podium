@@ -34,8 +34,8 @@ function armsOf(options: readonly { shape: unknown }[]): { type: string; keys: s
   })
 }
 
-/** A key that holds a secret: an access, a vault data key or an upload token. */
-const SECRET_KEYS = ['access', 'vaultDataKey', 'token']
+/** A key that holds a secret: an access, a vault data key, an upload token or a git login. */
+const SECRET_KEYS = ['access', 'vaultDataKey', 'token', 'password']
 /**
  * The generic machine query frames: their body is a secret when the kind is (`login.export`,
  * `login.install`, POD-8027), which no key of the frame's shape shows.

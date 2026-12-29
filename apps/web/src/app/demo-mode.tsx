@@ -103,6 +103,9 @@ export function demoTrpc(): Trpc {
       interrupt: { mutate: async () => ({ ok: true }) },
     },
     issues: {
+      comments: { query: async () => [] },
+      events: { query: async () => [] },
+      mailInbox: { mutate: async () => [] },
       promote: { mutate: async () => ({}) },
       start: { mutate: async () => ({}) },
       close: { mutate: async () => ({}) },
@@ -176,10 +179,17 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
  * dialog lives here (as in the product shell) because work-list rows reach
  * for it on render.
  */
-export function WebDemoProvider({ children }: { children: ReactNode }): JSX.Element {
+export function WebDemoProvider({
+  children,
+  records,
+}: {
+  children: ReactNode
+  /** Browser fixtures can supply the whole snapshot before the first read. */
+  records?: Parameters<typeof createDemoReplica>[0]
+}): JSX.Element {
   const [api] = useState(demoTrpc)
   const [principal] = useState(() => asClientPrincipal(DEMO_PRINCIPAL))
-  const [demoReplica] = useState(createDemoReplica)
+  const [demoReplica] = useState(() => createDemoReplica(records))
   const createReplicaFn = useMemo(() => () => demoReplica, [demoReplica])
   return (
     // The default attachRuntime already attaches the worklist pool (plus

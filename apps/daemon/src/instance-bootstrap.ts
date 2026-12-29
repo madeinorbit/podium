@@ -3,11 +3,10 @@ import { join } from 'node:path'
 import { stateDir } from '@podium/runtime/config'
 import {
   applyInstanceRuntimeEnv,
-  assertLinuxUnixSocketPath,
+  assertUnixSocketPath,
   instanceRuntimeDir,
   instanceSocketRuntimeDir,
   instanceStateDir,
-  linuxUnixSocketPathFits,
   prepareInstanceStateIdentity,
   resolveInstanceId,
 } from '@podium/runtime/instance'
@@ -17,6 +16,7 @@ import {
   type InstanceGuardHandle,
   type InstanceGuardIo,
 } from '@podium/runtime/instance-guard'
+import { unixSocketPathFits } from '@podium/runtime/unix-socket'
 
 export interface DaemonInstanceBootstrap {
   readonly instanceId: string
@@ -107,12 +107,12 @@ export function bootstrapDaemonInstance(opts?: {
   if (platform !== 'win32') {
     const legacyPath = opts?.socketPath ?? join(runtimeDir, 'codex-hooks.sock')
     hookSocketPath = legacyPath
-    if (!opts?.socketPath && platform === 'linux' && !linuxUnixSocketPathFits(legacyPath)) {
+    if (!opts?.socketPath && !unixSocketPathFits(legacyPath, platform)) {
       const socketDir = instanceSocketRuntimeDir(instanceId, opts?.settingsDir ?? instanceDir)
       mkdirSync(socketDir, { recursive: true, mode: 0o700 })
       hookSocketPath = join(socketDir, 'codex-hooks.sock')
     }
-    assertLinuxUnixSocketPath(hookSocketPath, instanceId, 'the Codex hook socket', platform)
+    assertUnixSocketPath(hookSocketPath, instanceId, 'the Codex hook socket', platform)
   }
   return {
     instanceId,

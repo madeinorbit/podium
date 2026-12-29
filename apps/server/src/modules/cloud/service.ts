@@ -10,10 +10,25 @@
  * is configured AND the plan names cloud machines (design 5.10), with the plan's sizes.
  */
 
+import type { MachineId } from '@podium/model'
+import type { sandboxSetupReport } from '../machines/sandbox-setup-storage'
+import type { DeletePreview } from './delete-preview'
 import type { CloudMachineService } from './machines'
+import type { projectNames, projectLog as readProjectLog } from './project-environment'
+import type { CloudSettings } from './settings'
 
 export class CloudService {
-  constructor(private readonly cloudMachines: Pick<CloudMachineService, 'capabilities'>) {}
+  constructor(
+    private readonly cloudMachines: Pick<CloudMachineService, 'capabilities'>,
+    readonly agentSetup: () => ReturnType<typeof sandboxSetupReport>,
+    readonly settings: () => Promise<CloudSettings>,
+    /** Null for a machine this caller may not manage, or that is no sandbox any more. */
+    readonly deletePreview: (machineId: MachineId) => Promise<DeletePreview | null>,
+    readonly projectEnvironment: (
+      repoId: string,
+    ) => Promise<Awaited<ReturnType<typeof projectNames>> | null>,
+    readonly projectLog: (sessionId: string) => ReturnType<typeof readProjectLog>,
+  ) {}
 
   /** Whether this workspace may have cloud machines, and their sizes (POD-8516). */
   async capabilities() {

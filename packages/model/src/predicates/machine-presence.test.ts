@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest'
+import { cloudSleepState } from '../entities/cloud-machine'
 import {
   HOST_REPOS,
   machineChoiceSummary,
@@ -43,4 +44,23 @@ it.each([
     }),
   ).toMatchObject({ title: 'Reconnecting to machines.' })
   expect(agentCapabilityRejection({ ...machine, use: 'denied' }, 'shell')).toBe('unauthorized')
+})
+
+it('a stopped guest and a pending wake are never an offline alert', () => {
+  const asleep = { powerDesired: 'asleep', powerObserved: 'asleep' } as const
+  const waking = { ...asleep, powerDesired: 'awake' } as const
+  expect(cloudSleepState(asleep, false)).toBe('asleep')
+  expect(cloudSleepState(waking, false)).toBe('waking')
+  expect(cloudSleepState(waking, true)).toBeUndefined()
+  // A deleted one comes back with the next use; one on its way out does not wait for anybody.
+  const gone = { powerDesired: 'deleted', powerObserved: 'deleted' } as const
+  expect(cloudSleepState(gone, false)).toBe('asleep')
+  expect(cloudSleepState({ ...gone, powerObserved: 'deleting' }, false)).toBeUndefined()
+  for (const cloud of [asleep, waking]) {
+    expect(isMachineOfflineForLiveTerminal({ online: false, cloud })).toBe(false)
+    expect(
+      isMachineOfflineForLiveTerminal({ online: true, availability: { daemon: false }, cloud }),
+    ).toBe(false)
+  }
+  expect(isMachineOfflineForLiveTerminal({ online: false })).toBe(true)
 })

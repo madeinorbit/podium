@@ -122,6 +122,7 @@ import {
   type GrokAcpSessionUpdate,
   grokAcpEventOrdinal,
   grokAcpPromptId,
+  parseGrokAcpLoadResult,
   parseGrokAcpSessionUpdate,
 } from './protocol.js'
 
@@ -2855,13 +2856,14 @@ export function createGrokAcpRuntime(
     if (!session) throw new Error('Grok ACP session disappeared during load')
     session.loading = true
     try {
-      const loaded = GrokAcpSessionResult.parse(
+      const loaded = parseGrokAcpLoadResult(
         await connection.client.call(GROK_ACP_METHODS.sessionLoad, {
           sessionId: input.grokSessionId,
           cwd: input.spec.workdir,
           mcpServers: [],
           ...sessionMeta(input.spec, endpoint),
         }),
+        input.grokSessionId,
       )
       session.models = loaded.models ?? session.models
       await session.ingestChain

@@ -8,9 +8,10 @@ import {
   readMissionHandoffTargets,
 } from '@podium/client-graph/mission-view'
 import {
+  CLOUD_PLACE,
   handoffAvailability,
   isSnoozed,
-  type MachineId,
+  type Placement,
   snoozeUntil1h,
   snoozeUntilTomorrow5am,
 } from '@podium/model/browser'
@@ -33,6 +34,7 @@ import { type JSX, useCallback, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
+import { CloudHandoffItem, useCloudHandoff } from '@/features/machines/cloud-place'
 import { useSessionGuard } from '@/lib/hooks/use-session-guard'
 import { useFeature } from '@/lib/use-feature'
 import { useDeadlineNow } from './clock-hooks'
@@ -98,6 +100,8 @@ export function SessionContextMenu({
     markUnread: markSessionUnread,
   } = commandModules.sessions
   const handoffSession = useSessionHandoff()
+  const cloudHandoff = useCloudHandoff()
+  const cloud = cloudHandoff(session)
   const { repos, machines, issue } = poolInputs
   const { guardedDelete, guardedEnd, guardedArchive } = useSessionGuard(undefined, undefined, [
     session,
@@ -143,7 +147,7 @@ export function SessionContextMenu({
   // WHERE, and a failure names the target it never reached (the server rolls the
   // session back to where it was).
   // A `session.handoff` effect record (POD-6422); the hook tells how it ended.
-  const handoff = (machineId: MachineId, machineName: string): void => {
+  const handoff = (machineId: Placement, machineName: string): void => {
     onClose()
     handoffSession(id, machineId, { session: sessionDisplayName(session), machine: machineName })
   }
@@ -357,7 +361,13 @@ export function SessionContextMenu({
             top: handoffTop - 4,
           }}
         >
-          {candidates.length === 0 && (
+          {cloud && (
+            <CloudHandoffItem
+              hint={cloud.hint}
+              onSelect={() => handoff(CLOUD_PLACE, cloud.label)}
+            />
+          )}
+          {!cloud && candidates.length === 0 && (
             <div className={MENU_EMPTY}>No other machine has this repo</div>
           )}
           {candidates.map(({ machine, rejection }) =>

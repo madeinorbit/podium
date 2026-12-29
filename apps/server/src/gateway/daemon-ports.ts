@@ -205,6 +205,18 @@ export interface ChatHistoryDaemonPort {
   onResult(machineId: MachineId, msg: DaemonFrame<'chatHistoryResult'>): void | Promise<void>
 }
 
+/** Git in a cloud sandbox (POD-9341): a login for one address, and the commit identity. */
+export interface SandboxGitDaemonPort {
+  onCredentialRequest(
+    machineId: MachineId,
+    msg: DaemonFrame<'gitCredentialRequest'>,
+  ): void | Promise<void>
+  onIdentityRequest(
+    machineId: MachineId,
+    msg: DaemonFrame<'gitIdentityRequest'>,
+  ): void | Promise<void>
+}
+
 export interface DaemonFeaturePorts {
   sessions: SessionsDaemonPort
   machines: MachinesDaemonPort
@@ -219,4 +231,5 @@ export interface DaemonFeaturePorts {
   machineQueries: MachineQueriesDaemonPort
   serverMove: ServerMoveDaemonPort
   chatHistory: ChatHistoryDaemonPort
+  sandboxGit: SandboxGitDaemonPort
 }

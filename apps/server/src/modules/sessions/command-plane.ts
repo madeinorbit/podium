@@ -56,6 +56,7 @@ import {
   asAgentIdentityId,
   asMutationId,
   asUserId,
+  CLOUD_PLACE,
   type SpawnedByRef,
   STOPPED_SEND_REASON,
   spawnedByTag,
@@ -75,6 +76,7 @@ import {
   machineAccessMessage,
   machineUseDecision,
 } from '../../machine-access'
+import type { OwnCheckout } from '../cloud/own-checkout'
 import { UPLOAD_MOVE_UNAVAILABLE } from '../files/upload-move-refs'
 import type { IssueSessionLifecycle } from '../issue-session-lifecycle'
 import type { MachineUseResolver } from '../machines/service'
@@ -882,14 +884,31 @@ type Handler = (ctx: SessionCommandCtx, input: any) => unknown
  * so adding a contract without a handler — or a handler for a command no
  * contract declares — is a compile error rather than a 404 at runtime.
  */
+/** A create whose place is a machine: the launch has found or made the sandbox (POD-9344). */
+export type PlacedCreateInput = Omit<CreateInput, 'machineId'> & {
+  readonly machineId?: MachineId | undefined
+}
+
 /**
  * START A SESSION NOW, in the request (the body `sessions.create` always had).
  * Since POD-6398 the route submits `records.session.create` and the lifecycle
  * launcher runs this after the commit, under the writer's principal; the route
  * runs it directly only when nothing could be submitted.
  */
-export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInput) {
-  const { draftIssue, draftArtifacts, attachments, mutationId: _mutationId, ...rest } = input
+export async function createSessionNow(
+  ctx: SessionCommandCtx,
+  input: PlacedCreateInput,
+  /** The agent's own checkout beside its task's worktree (POD-9345). */
+  own?: OwnCheckout,
+) {
+  const {
+    draftIssue,
+    draftArtifacts,
+    attachments,
+    mutationId: _mutationId,
+    cloud: _cloud,
+    ...rest
+  } = input
   // A shell has no driver to hand files to, so it refuses them before any
   // claim or spawn, as a send to one does (POD-2148).
   if (attachments?.length && rest.agentKind === 'shell') {
@@ -953,7 +972,7 @@ export async function createSessionNow(ctx: SessionCommandCtx, input: CreateInpu
       ...rest,
       // Where it runs on its machine is the start's, from rows only (POD-8115): a machine that
       // lacks the repository gets its clone in the start's own transaction, and nothing waits.
-      ...(rest.machineId ? { planTarget: true as const } : {}),
+      ...(own ?? (rest.machineId ? { planTarget: true as const } : {})),
       ...(issueId ? { issueId } : {}),
       ...(attachments?.length ? { initialAttachments: attachments } : {}),
       use: ctx.machineUse,
@@ -1018,7 +1037,9 @@ export const SESSION_COMMAND_HANDLERS = {
     // contexts, which compose no effects.
     const edits = ctx.deps.lifecycleEdits
     if (edits) return await edits.create(input)
-    return await createSessionNow(ctx, input)
+    const { machineId, ...create } = input
+    if (machineId === CLOUD_PLACE) throw new Error('a start in the cloud is a launch record')
+    return await createSessionNow(ctx, { ...create, machineId })
   },
 
   resume: async (ctx: SessionCommandCtx, input: ResumeInput) => {

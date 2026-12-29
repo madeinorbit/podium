@@ -17,6 +17,8 @@ import { type ContractInput, type spawnAgentContract, UNADDRESSABLE } from '@pod
 import {
   asIssueId,
   asMutationId,
+  CLOUD_PLACE,
+  type CloudPlace,
   type CredentialId,
   isPersonCapability,
   type MachineId,
@@ -92,6 +94,8 @@ interface SpawnPlan {
   readonly model: string | undefined
   readonly effort: string | undefined
   readonly machineId: MachineId | undefined
+  /** The child runs in the cloud, in this sandbox (POD-9344). */
+  readonly cloud: CloudPlace | undefined
   readonly agentProfileId: string | undefined
   readonly sessionOwner: UserId
   /** The credential `--credential` named (`null`: none); absent: the default. */
@@ -114,6 +118,7 @@ async function spawnOnce(
   const { deps } = ctx
   if (!deps.spawnSession) throw new Error('agent spawn is not wired on this server')
   const plan = await planSpawn(ctx, input)
+  if (plan.cloud) throw new Error('a start in the cloud is a launch record')
   const { issue, issueId, cwd, spawnedBy, harness, model, effort, machineId, agentProfileId } = plan
   const spawned = await deps.spawnSession({
     ownerUserId: plan.sessionOwner,
@@ -211,6 +216,7 @@ async function spawnThroughRecord(
       ...(input.force ? { forceUnknownModel: true } : {}),
       issueId: issue.id,
       ...(machineId ? { machineId } : {}),
+      ...(plan.cloud ? { machineId: CLOUD_PLACE, cloud: plan.cloud } : {}),
       spawnAgent: {
         ownerUserId: plan.sessionOwner,
         spawnedBy,
@@ -237,7 +243,7 @@ async function spawnThroughRecord(
     harness,
     model: model ?? null,
     effort: effort ?? null,
-    machine: machineId ?? null,
+    machine: plan.cloud ? CLOUD_PLACE : (machineId ?? null),
     ...(plan.budget
       ? { spawnBudget: { used: plan.budget.count, limit: SPAWN_BUDGET_PER_DAY } }
       : {}),
@@ -462,7 +468,19 @@ async function planSpawn(
     step?.model ?? input.model ?? (inheritsIssuePick ? stored(issue.defaultModel) : undefined)
   const effort =
     step?.effort ?? input.effort ?? (inheritsIssuePick ? stored(issue.defaultEffort) : undefined)
-  const machineId = step?.machineId ?? issue.machineId
+  // THE CLOUD (POD-9344): asked for here, or the place of a task that has not started. The start
+  // finds or makes the sandbox, which is the session owner's own, so there is no machine to name
+  // or to check. So does one on a task that is in a sandbox already: the child joins it, or gets
+  // one of its own when the task says so or the sandbox is another member's (POD-9345).
+  const inSandbox = issue.machineId != null && (await deps.isSandbox?.(issue.machineId)) === true
+  const cloud =
+    input.cloud ??
+    (inSandbox && step?.machineId === undefined
+      ? {}
+      : issue.machineId
+        ? undefined
+        : (issue.cloudPlace ?? undefined))
+  const machineId = cloud ? undefined : (step?.machineId ?? issue.machineId)
   /**
    * A DELEGATE CANNOT CROSS MACHINES AWAY FROM ITS ISSUE'S WORKTREE (POD-1386).
    *
@@ -549,6 +567,7 @@ async function planSpawn(
     model,
     effort,
     machineId: machineId ?? undefined,
+    cloud,
     agentProfileId,
     sessionOwner,
     credentialId,

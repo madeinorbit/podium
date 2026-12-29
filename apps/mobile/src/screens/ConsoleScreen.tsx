@@ -5,8 +5,10 @@ import { useFocusEffect } from 'expo-router'
 import { type ReactNode, useCallback, useState } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
+import { issueObserver } from '../client/issue-observer'
 import { Icon } from '../components/Icon'
 import { ExternalLink, MoreVertical } from '../components/icons'
+import { useSandboxMenu } from '../components/SandboxControls'
 import { HeaderButton, Screen, type ScreenMenuItem } from '../components/Screen'
 import { useRootScreenRouter } from '../navigation/use-root-screen-router'
 import { TerminalControlAction, terminalControlMenuItem } from '../terminal/TerminalControlAction'
@@ -16,7 +18,7 @@ import { appearancePalette, color } from '../theme/theme'
 
 /** One full-screen terminal under a navigation bar: an agent's native CLI, or
  *  the shell in its folder. */
-export function ConsoleScreen({
+export const ConsoleScreen = issueObserver(function ConsoleScreen({
   title,
   detail,
   issue,
@@ -51,7 +53,9 @@ export function ConsoleScreen({
   const openIssue = () => {
     if (issue) router.push(`/issue/${encodeURIComponent(issue.id)}`)
   }
+  const sandbox = useSandboxMenu({ sessionId })
   const menuItems: ScreenMenuItem[] = [
+    ...(sandbox.item ? [sandbox.item] : []),
     ...(issue
       ? [{ label: `Open task ${issueDisplayRef(issue)}`, icon: ExternalLink, onPress: openIssue }]
       : []),
@@ -87,6 +91,11 @@ export function ConsoleScreen({
     >
       {sessionId ? (
         <View testID="console-ground" style={[styles.pane, { paddingBottom: insets.bottom }]}>
+          {sandbox.panel && (
+            <View style={{ paddingHorizontal: 20, backgroundColor: color.bg }}>
+              {sandbox.panel}
+            </View>
+          )}
           <TerminalPane
             key={sessionId}
             sessionId={sessionId}
@@ -100,7 +109,7 @@ export function ConsoleScreen({
       )}
     </Screen>
   )
-}
+})
 
 const styles = StyleSheet.create({
   pane: {

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 /** The session's park warning arrives through its real effect relation (POD-8018). */
-import { fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
 import { mountOnEmptyDevice } from '@/test-support/empty-device'
 import { SessionCommandStatusStrip } from './SessionCommandStatusStrip'
@@ -55,6 +55,48 @@ describe('the session command strip', () => {
     expect(screen.queryByRole('button', { name: 'Remove worktree' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
     expect(mounted.commands.dismissEffect).toHaveBeenCalledWith('eff_park')
+  })
+
+  it('shows a conversation failure when a move was started on another device', async () => {
+    const message =
+      "Podium couldn't find the saved conversation on Cloud, so the session stayed there."
+    const mounted = await mountOnEmptyDevice(<SessionCommandStatusStrip sessionId={SESSION} />, {
+      world: (server) => {
+        const now = new Date().toISOString()
+        server.put('session', SESSION, {
+          sessionId: SESSION,
+          title: 'Moving session',
+          status: 'live',
+          cwd: '/r',
+          agentKind: 'claude-code',
+          createdAt: now,
+          lastActiveAt: now,
+        })
+        server.put('effect', 'eff_move', {
+          id: 'eff_move',
+          kind: 'session.handoff',
+          target: { kind: 'session', id: SESSION },
+          input: { machineId: 'laptop' },
+          cancelRequested: false,
+          effect: { status: 'failed', error: { code: 'export-missing-transcript', message } },
+          createdBy: null,
+          createdAt: now,
+          updatedAt: now,
+          revision: 1,
+        })
+      },
+    })
+    expect((await screen.findByRole('alert')).textContent).toBe(message)
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(mounted.commands.dismissEffect).toHaveBeenCalledWith('eff_move')
+    act(() =>
+      mounted.pool.apply({
+        type: 'update',
+        rows: [{ kind: 'effect', id: 'eff_move', value: undefined }],
+      }),
+    )
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Dismiss' })).toBeNull()
   })
 
   it('shows nothing for a parked session without a trouble record', async () => {

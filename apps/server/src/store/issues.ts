@@ -15,6 +15,7 @@ import { createLogger } from '@podium/logger'
 import {
   Attribution,
   asIssueId,
+  CloudPlace,
   type IssueId,
   IssueStage,
   IssueUserState,
@@ -480,6 +481,31 @@ const liveWorktreesOnMachines = preparedFamily((db, t, size: number) =>
         inListOf(t.issues.machineId, size, 'machineIds'),
       ),
     )
+    .prepare(),
+)
+
+/** The tasks placed on one machine that are not deleted (POD-9333): who uses a sandbox. */
+const placedOnMachine = prepared((db, t) =>
+  db
+    .select({
+      id: t.issues.id,
+      seq: t.issues.seq,
+      title: t.issues.title,
+      stage: t.issues.stage,
+      closedReason: t.issues.closedReason,
+      archived: t.issues.archived,
+      repoPath: t.issues.repoPath,
+      worktreePath: t.issues.worktreePath,
+    })
+    .from(t.issues)
+    .where(
+      inWorkspace(
+        t.issues,
+        eq(t.issues.machineId, param(t.issues.machineId, 'machineId')),
+        isNull(t.issues.deletedAt),
+      ),
+    )
+    .orderBy(asc(t.issues.seq))
     .prepare(),
 )
 
@@ -1473,6 +1499,8 @@ const UPSERT_ISSUE_SET_COLUMNS = [
   'defaultEffort',
   'agentProfileId',
   'machineId',
+  'cloudPlaceJson',
+  'subtaskSandbox',
   'linearId',
   'linearIdentifier',
   'linearUrl',
@@ -2007,6 +2035,8 @@ export class IssuesRepository {
       defaultEffort: row.defaultEffort,
       agentProfileId: row.agentProfileId ?? null,
       machineId: row.machineId ?? null,
+      cloudPlaceJson: row.cloudPlace ? JSON.stringify(row.cloudPlace) : null,
+      subtaskSandbox: row.subtaskSandbox ?? null,
       linearId: row.linearId,
       linearIdentifier: row.linearIdentifier,
       linearUrl: row.linearUrl,
@@ -2112,6 +2142,13 @@ export class IssuesRepository {
     // On a skipped upsert, the draft returned to the caller carries the same
     // revision as the stored row.
     if (current && written.changes === 0) row.revision = current.revision ?? undefined
+  }
+
+  /**
+   * The tasks placed on `machineId` that are not deleted, open or closed.
+   */
+  async placedOn(machineId: MachineId) {
+    return await placedOnMachine(this.db).all({ machineId })
   }
 
   /**
@@ -3585,6 +3622,8 @@ export function issueFromRow(r: typeof issues.$inferSelect): IssueRow {
     defaultEffort: r.defaultEffort,
     agentProfileId: r.agentProfileId,
     machineId: r.machineId,
+    cloudPlace: r.cloudPlaceJson ? CloudPlace.parse(JSON.parse(r.cloudPlaceJson)) : null,
+    subtaskSandbox: r.subtaskSandbox,
     linearId: r.linearId,
     linearIdentifier: r.linearIdentifier,
     linearUrl: r.linearUrl,

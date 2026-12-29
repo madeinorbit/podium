@@ -8,6 +8,7 @@ import type {
   AccountId,
   AgentRuntimeState,
   Attribution,
+  CloudPlace,
   CredentialId,
   Geometry,
   HarnessRefEntry,
@@ -24,6 +25,7 @@ import type {
   RepoId,
   SessionId,
   SessionMeta,
+  SubtaskSandbox,
   ThreadId,
   TranscriptItemRef,
   UpdateChannel,
@@ -301,6 +303,8 @@ export interface MachineRecord {
   createdAt: string
   lastSeenAt: string
   /** Whether onboarding marked this host as Podium-managed. */ podiumManaged: boolean
+  /** A sandbox a start made (`cloud_machines.purpose`): never offered or picked as a machine. */
+  sandbox?: true
   /** Parsed machines.inventory_json (#222); absent until the daemon reports
    *  (or when the stored blob fails to parse — defensive). */
   inventory?: import('@podium/model').Inventory
@@ -417,6 +421,10 @@ export interface IssueRow {
   agentProfileId?: string | null
   /** Machine (daemon) this issue's agents run on; null = pick by repo affinity. */
   machineId?: MachineId | null
+  /** The task's place is the cloud (POD-9344); see `IssueWorkspace.cloudPlace`. */
+  cloudPlace?: CloudPlace | null
+  /** Where its sub-tasks run in the cloud (POD-9345); see `IssueWorkspace.subtaskSandbox`. */
+  subtaskSandbox?: SubtaskSandbox | null
   linearId: string | null
   linearIdentifier: string | null
   linearUrl: string | null

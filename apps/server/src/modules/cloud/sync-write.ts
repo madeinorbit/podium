@@ -88,6 +88,7 @@ export function registerCloudMachineCommands(
   const powerTarget = async (
     input: { machineId: string },
     principal: CommandPrincipal,
+    readPlan = true,
   ): Promise<SyncWriteTarget> => {
     const machineId = asMachineId(input.machineId)
     const store = deps.store()
@@ -101,7 +102,7 @@ export function registerCloudMachineCommands(
     const authz = await fleetAuthzDepsFromRows(store, principal, role)
     const refusal = await machineRefusal(machineId, 'manage', authz)
     if (refusal === undefined) {
-      await planOf(input)
+      if (readPlan) await planOf(input)
       return NO_TARGET
     }
     return refusal.code === 'NOT_FOUND'
@@ -129,10 +130,7 @@ export function registerCloudMachineCommands(
   })
 
   const power = (
-    contract:
-      | typeof CLOUD_MACHINE_CONTRACTS.sleep
-      | typeof CLOUD_MACHINE_CONTRACTS.wake
-      | typeof CLOUD_MACHINE_CONTRACTS.delete,
+    contract: typeof CLOUD_MACHINE_CONTRACTS.sleep | typeof CLOUD_MACHINE_CONTRACTS.wake,
     desired: CloudMachinePowerDesired,
   ) =>
     registry.register({
@@ -146,7 +144,54 @@ export function registerCloudMachineCommands(
               .setPower(asMachineId(input.machineId), desired, await planOf(input)),
         ),
     })
+  registry.register({
+    contract: CLOUD_MACHINE_CONTRACTS.setSleepAfter,
+    target: async (input, { principal }) => await powerTarget(input, principal),
+    handle: async (_ctx, input) =>
+      await refusing(
+        async () =>
+          await deps.cloudMachines().setSleepAfter(input.machineId, input.sleepAfterMinutes),
+      ),
+  })
   power(CLOUD_MACHINE_CONTRACTS.sleep, 'asleep')
   power(CLOUD_MACHINE_CONTRACTS.wake, 'awake')
-  power(CLOUD_MACHINE_CONTRACTS.delete, 'deleted')
+  registry.register({
+    contract: CLOUD_MACHINE_CONTRACTS.delete,
+    target: async (input, { principal }) => await powerTarget(input, principal),
+    handle: async (_ctx, input) =>
+      await refusing(
+        async () =>
+          await deps
+            .cloudMachines()
+            .setPower(
+              asMachineId(input.machineId),
+              'deleted',
+              await planOf(input),
+              input.withoutSaving,
+            ),
+      ),
+  })
+
+  registry.register({
+    contract: CLOUD_MACHINE_CONTRACTS.cancelStart,
+    // A plan outage must not strand someone in the queue.
+    target: async (input, { principal }) => await powerTarget(input, principal, false),
+    handle: async (ctx, input) =>
+      await refusing(
+        async () =>
+          await deps.cloudMachines().cancelStart(input.machineId, input.sessionId, ctx.ledger),
+      ),
+  })
+
+  registry.register({
+    contract: CLOUD_MACHINE_CONTRACTS.retry,
+    target: async (input, { principal }) => await powerTarget(input, principal),
+    handle: async (ctx, input) =>
+      await refusing(
+        async () =>
+          await deps
+            .cloudMachines()
+            .retry(asMachineId(input.machineId), await planOf(input), ctx.ledger),
+      ),
+  })
 }

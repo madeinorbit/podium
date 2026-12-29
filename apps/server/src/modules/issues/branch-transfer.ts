@@ -58,14 +58,7 @@
  * throws for an expected case (rule 3b).
  */
 import { createLogger } from '@podium/logger'
-import {
-  asIssueId,
-  joinMachinePath,
-  type MachineId,
-  machinePathsEqual,
-  type SessionId,
-  type UserId,
-} from '@podium/model'
+import type { MachineId, SessionId, UserId } from '@podium/model'
 import {
   BRANCH_BUNDLE_FILE,
   BRANCH_BUNDLE_MAX_BYTES,
@@ -99,14 +92,14 @@ import {
 import type { CloneOfStart, CloneOutcome } from '../repos/clone-follow-ups'
 import { ensureRepoOnMachine, type SourceRepo } from '../repos/ensure-on-machine'
 import {
-  createPlannedRun,
+  failWaitingStart,
   type PlannedStart,
   plannedStartOf,
-  writeFailure,
+  rehomePlan,
+  startPlanned,
 } from '../sessions/clone-start'
-import { ensureDeliverCommands } from '../sessions/deliver-command'
 import { branchLegId, branchLegOf, resumeTransferId } from './branch-transfer-ids'
-import { applyIssueWorktreeEnd, machineNameOf } from './issue-worktree-end'
+import { machineNameOf } from './issue-worktree-end'
 
 const log = createLogger('server:branch-transfer')
 
@@ -131,12 +124,20 @@ const fileLegs = (transferId: string): string[] => [
 export const branchPartition = (machineId: MachineId | string, repoPath: string): string =>
   `branchxfer:${machineId}:${repoPath}`
 
-/** Round 1's candidates: the commit itself when it is an id, then the transfer's ref names. */
+/**
+ * Round 1's candidates: the commit itself when it is an id, the transfer's ref names, and the same
+ * names on the origin with its default branch. A fresh clone has only the origin's: without them
+ * it answers "nothing in common", and the whole history would be packed for a few new commits.
+ */
 export const tipsCandidates = (facts: BranchTransferFacts): string[] =>
   [
     ...new Set([
       ...(/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(facts.commit) ? [facts.commit] : []),
       ...facts.candidates,
+      ...facts.candidates
+        .filter((ref) => ref.startsWith('refs/heads/'))
+        .map((ref) => ref.replace('refs/heads/', 'refs/remotes/origin/')),
+      'refs/remotes/origin/HEAD',
     ]),
   ].slice(0, 8)
 
@@ -171,7 +172,11 @@ async function waitingRow(
 
 /** Why a leg ended other than as the next step needs, as a person reads it. */
 async function reasonOf(store: SessionStore, command: MachineCommandView): Promise<string> {
-  const machine = await machineNameOf(store, command.machineId)
+  const facts = factsOf(command)
+  const machine =
+    facts?.sourceMember !== undefined && command.machineId === facts.sourceMachineId
+      ? "the task's machine"
+      : await machineNameOf(store, command.machineId)
   switch (command.state) {
     case 'expired':
       return `${machine} did not connect in time`
@@ -207,6 +212,12 @@ async function createLeg(
   onBehalfOf: UserId | null,
   leg: LegInput,
 ): Promise<{ readonly id: string } | { readonly refused: string }> {
+  // Another member's machine sends for that member; every other leg is the starter's (POD-9345).
+  if (facts.sourceMember !== undefined) {
+    onBehalfOf = (
+      leg.machineId === facts.sourceMachineId ? facts.sourceMember : facts.member
+    ) as UserId
+  }
   try {
     const created = await createMachineCommand(store, {
       id: leg.id,
@@ -295,25 +306,14 @@ export async function finish(
   if (!row) return
   const target = facts.targetMachineId as MachineId
   const waiting = { startWaitsOn: endedId, machineId: target }
-  const failWith = async (reason: string, plan?: PlannedStart): Promise<void> => {
+  const failWith = async (reason: string): Promise<void> => {
     const machine = await machineNameOf(store, target)
-    await writeFailure(store, scope, row, branchFailureSentence(machine, reason), now, waiting)
-    const issueWorktree = plan?.run.wish.issueWorktree
-    if (issueWorktree) {
-      // The issue's start is put back as a start whose work folder was never reached.
-      await applyIssueWorktreeEnd(store, {
-        command: { id: endedId, machineId: target },
-        write: issueWorktree,
-        end: { kind: 'not-reached' },
-        otherOpenSessions: false,
-        now,
-      })
-    }
+    await failWaitingStart(store, scope, row, branchFailureSentence(machine, reason), now, waiting)
   }
   switch (facts.for) {
     case 'start': {
       const plan = plannedStartOf(row)
-      if ('failed' in outcome) return await failWith(outcome.failed, plan)
+      if ('failed' in outcome) return await failWith(outcome.failed)
       if (!plan) return await failWith('the planned start does not read')
       const folder = plan.run.wish.firstStart?.workFolder
       const run: SessionRunCommandBody = {
@@ -377,24 +377,7 @@ async function startRun(
 ): Promise<void> {
   const { store } = ctx
   const cwd = plan.run.wish.firstStart?.workFolder?.path
-  const placed = await store.sessions.updateColumns(
-    scope,
-    row.id,
-    { startWaitsOn: null, startRunJson: null, ...(cwd && cwd !== row.cwd ? { cwd } : {}) },
-    waiting,
-  )
-  if (placed.kind !== 'updated') return
-  const refusal = await createPlannedRun(store, waiting.machineId, row.id, plan)
-  if (refusal === undefined) {
-    // A prompt queued while the start waited goes now, behind the run.
-    await ensureDeliverCommands(store, row.id)
-    return
-  }
-  const machine = await machineNameOf(store, waiting.machineId)
-  await writeFailure(store, scope, placed.row, `Couldn't start on ${machine}: ${refusal}`, now, {
-    machineId: waiting.machineId,
-    status: 'starting',
-  })
+  await startPlanned(store, scope, row, { plan, machineId: waiting.machineId, cwd, waiting }, now)
 }
 
 // ---- the end handlers --------------------------------------------------------------------------
@@ -581,59 +564,6 @@ export async function continueTransferAfterClone(
   })
 }
 
-/**
- * The planned run moved to the repository's real path on the target, and the issue's columns the
- * start wrote with it (`repoPath`, `worktreePath`), each only while it still holds the start's
- * value. Unchanged when the start already planned that path.
- */
-async function rehomePlan(
-  store: SessionStore,
-  plan: PlannedStart,
-  repoPath: string,
-  now: string,
-): Promise<PlannedStart> {
-  const folder = plan.run.wish.firstStart?.workFolder
-  const written = plan.run.wish.issueWorktree
-  if (!folder || machinePathsEqual(folder.repoPath, repoPath)) return plan
-  const path = worktreePathFor(repoPath, folder.branch)
-  if (written) {
-    await store.issues.applyWorktreeEnd(
-      asIssueId(written.issueId),
-      {
-        repoPath: { wrote: written.wrote.repoPath, to: repoPath },
-        worktreePath: { wrote: written.wrote.worktreePath, to: path },
-      },
-      now,
-    )
-  }
-  const firstStart = plan.run.wish.firstStart
-  return {
-    ...plan,
-    run: {
-      ...plan.run,
-      wish: {
-        ...plan.run.wish,
-        ...(firstStart
-          ? { firstStart: { ...firstStart, workFolder: { ...folder, repoPath, path } } }
-          : {}),
-        ...(written
-          ? {
-              issueWorktree: {
-                ...written,
-                wrote: { ...written.wrote, repoPath, worktreePath: path },
-              },
-            }
-          : {}),
-      },
-    },
-  }
-}
-
-/** An issue's worktree under a repository: `<repo>/.worktrees/<branch with / as ->`. */
-export function worktreePathFor(repoPath: string, branch: string): string {
-  return joinMachinePath(repoPath, '.worktrees', branch.replace(/\//g, '-'))
-}
-
 // ---- the openers -------------------------------------------------------------------------------
 
 /**
@@ -648,6 +578,8 @@ export interface StartTransfer {
   readonly candidates: readonly string[]
   readonly targetRepoPath?: string
   readonly startByMs?: number
+  /** The source is another member's machine: whose (POD-9345, `cloud/own-checkout.ts`). */
+  readonly sourceMember?: string
 }
 
 /** What opening a transfer did: the command the row waits on, or why it could not. */
@@ -672,7 +604,10 @@ export async function openBranchTransfer(
     readonly run: number
   },
 ): Promise<OpenedTransfer> {
-  let facts = input.facts
+  let facts: BranchTransferFacts =
+    input.facts.sourceMember !== undefined && input.onBehalfOf !== null
+      ? { ...input.facts, member: input.onBehalfOf }
+      : input.facts
   if (facts.targetRepoPath === undefined) {
     if (!input.sourceRepo || input.onBehalfOf === null) {
       return { refused: 'missing-repository', message: 'The repository is not on that machine' }

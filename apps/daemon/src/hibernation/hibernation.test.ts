@@ -493,8 +493,11 @@ describe("the daemon's hibernation", () => {
     await after.policy({ ...POLICY, maxIdleSessions: null })
     await after.facts(typed, { ...FACTS, issue: 'closed' })
     await after.facts(untouched, { ...FACTS, issue: 'closed' })
-    // One shell action per pass.
+    // One shell action per pass. The typed one was just used: it waits out the grace (POD-9355).
     await after.hibernation.pass()
+    await after.hibernation.pass()
+    expect(after.endReports().map((report) => report.sessionId)).toEqual([untouched])
+    await vi.advanceTimersByTimeAsync(POLICY.idleShellMinutes * 60_000)
     await after.hibernation.pass()
     expect(
       Object.fromEntries(

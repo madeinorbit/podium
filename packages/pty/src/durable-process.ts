@@ -1,4 +1,3 @@
-import { existsSync } from 'node:fs'
 import type { Geometry } from '@podium/model'
 import {
   abducoHasSession,
@@ -14,7 +13,7 @@ import {
   type HostDurableAttachment,
   type HostRetention,
   hostHasSession,
-  hostSocketPath,
+  hostSocketExists,
   killHostSession,
   listLiveHostLabels,
   liveHostSocket,
@@ -278,7 +277,7 @@ export function hostDurableAdapter(): DurableAdapter {
     waitForSocket: (label, env, opts) => waitForHostSocket(label, env, opts),
     // A file check, not a STATUS: this runs where nothing can await. A stale file
     // only costs a harmless reclaim of a host that is already gone.
-    hasMasterSync: (label, env) => existsSync(hostSocketPath(label, env)),
+    hasMasterSync: (label, env) => hostSocketExists(label, env),
     attachCommand: (target) => `podium-host attach ${target}`,
   }
 }

@@ -158,6 +158,30 @@ export const SessionCommandStatus = observer(function SessionCommandStatus({
   )
 })
 
+export function MoveFailureNotice({
+  failure,
+}: {
+  failure: NonNullable<SessionModel['handoffFailure']>
+}) {
+  const commands = useCommands<MobileTrpc>().sessions
+  const [error, setError] = useState<string>()
+  const dismiss = async () => {
+    try {
+      await commands.dismissEffect(failure.id)
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : String(cause))
+    }
+  }
+  return (
+    <View style={styles.heading}>
+      <Text accessibilityRole="alert" style={[styles.error, { flex: 1 }]}>
+        {error ?? failure.message}
+      </Text>
+      <CommandButton label="Dismiss" onPress={() => void dismiss()} />
+    </View>
+  )
+}
+
 function CommandButton({
   label,
   onPress,

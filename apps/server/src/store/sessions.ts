@@ -1086,6 +1086,19 @@ const deleteCheckpointsOfSession = prepared((db, t) =>
   ).prepare(),
 )
 
+/** The row of the session's own branch (POD-9345): server-only, not a synced source. */
+const deleteAgentBranchOf = prepared((db, t) =>
+  db
+    .delete(t.agentBranches)
+    .where(
+      inWorkspace(
+        t.agentBranches,
+        eq(t.agentBranches.sessionId, param(t.agentBranches.sessionId, 'id')),
+      ),
+    )
+    .prepare(),
+)
+
 /** The session's tool token (POD-7776): server-only, not a synced source, so no capture. */
 const deleteToolTokenOf = prepared((db, t) =>
   db
@@ -2685,6 +2698,7 @@ export class SessionsRepository {
       await deleteChatItemsOfSession(this.db, id)
       await this.purgeChatPacks(id)
       await deleteToolTokenOf(this.db).run({ id })
+      await deleteAgentBranchOf(this.db).run({ id })
       await this.scrubTabOrders(id)
     })
   }

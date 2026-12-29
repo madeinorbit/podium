@@ -18,13 +18,14 @@ import { opencodeContext } from './context.js'
 import { opencodeCredentials } from './credentials.js'
 import { opencodeDescriptor } from './descriptor.js'
 import { createOpencodeConversationProvider } from './discovery.js'
-import { opencodeHomeFolders } from './home.js'
+import { opencodeHomeFolders, parseJsonc } from './home.js'
 import { opencodeInstall, opencodeManagedInstall } from './install.js'
 import { opencodeDataRoot, opencodeDbPathForSession } from './paths.js'
 import { opencodePosture } from './posture.js'
 import { observeOpencodeState, opencodeStateProvider } from './state.js'
 import { opencodePromptTextMatches, opencodeTranscript } from './transcript.js'
 import { opencodeUsage } from './usage.js'
+import { opencodeV2 } from './version.js'
 
 export const opencodeManifest: AgentManifest = {
   kind: 'opencode',
@@ -46,8 +47,10 @@ export const opencodeManifest: AgentManifest = {
     hookInstall: 'none',
     observationProvider: 'none',
     observationProtocol: 'generic',
-    submitVerification: false,
-    composerReadiness: 'on-bind',
+    // 2.6.7 accepts paste before it has a model and ignores Enter in that
+    // window. Retry only Enter until the native user message proves submission.
+    submitVerification: true,
+    composerReadiness: 'confirmed-turn',
     rawFirstTurn: false,
     exclusiveInteractiveResume: false,
     promptTitleFallback: false,
@@ -96,6 +99,26 @@ export const opencodeManifest: AgentManifest = {
     ),
     loginIdentity: unsupported('OpenCode does not expose a stable local account identity yet'),
     portableCredential: unsupported('OpenCode credential portability is not supported yet'),
+    sandboxSetup: {
+      root: '.config/opencode',
+      managedRoot: 'config/opencode',
+      instructions: ['AGENTS.md'],
+      markdown: ['agent', 'agents', 'command', 'commands', 'mode', 'modes', 'skill', 'skills'],
+      settings: {
+        'opencode.json': { keys: ['model', 'small_model', 'default_agent', 'theme'], mcp: 'mcp' },
+        'opencode.jsonc': {
+          keys: ['model', 'small_model', 'default_agent', 'theme'],
+          mcp: 'mcp',
+          parse: parseJsonc,
+        },
+        'tui.json': { keys: ['theme'] },
+      },
+    },
+    sandboxLogin: {
+      way: 'keys',
+      why: 'auth.json holds API keys, which never change by use, beside OAuth logins of vendors whose refresh tokens work once (OpenAI, xAI). Only the keys are copied.',
+      runsWithoutLogin: true,
+    },
     // The longest list of the five because opencode is the multi-provider CLI:
     // its config's `{env:VAR}` substitution and per-provider defaults prefer any
     // inherited key over the credential `opencode auth login` stored. Hoisted
@@ -122,13 +145,14 @@ export const opencodeManifest: AgentManifest = {
     detectLogin: detectOpencodeLogin,
   },
 
-  credentials: opencodeCredentials,
+  credentials: supported(opencodeCredentials),
   usage: opencodeUsage,
   install: opencodeInstall,
   managedInstall: supported(opencodeManagedInstall),
 
   posture: opencodePosture,
   launch(opts) {
+    const v2 = opencodeV2(opts.harnessContext.installation.version)
     const databasePath = opencodeDbPathForSession({
       homeDir: opts.harnessContext.home,
       podiumSessionId: opts.podiumSessionId,
@@ -153,8 +177,11 @@ export const opencodeManifest: AgentManifest = {
       // The permission mode (`--auto` or ask rules) is the posture section's
       // (./posture.ts), chosen by the session's mode.
       args: [
+        // 2.x otherwise connects to the account-wide service, outside the
+        // session's OPENCODE_DB and possibly outside its selected home.
+        ...(v2 ? ['--standalone'] : []),
         ...(opts.resume ? ['--session', opts.resume.value] : []),
-        ...(isSet(opts.model) ? ['-m', opts.model] : []),
+        ...(!v2 && isSet(opts.model) ? ['-m', opts.model] : []),
         // The TUI submits this only after its model and composer are ready.
         // A named, equals-form argument also preserves option-looking text.
         ...(opts.initialPrompt?.trim() ? [`--prompt=${opts.initialPrompt}`] : []),
@@ -171,10 +198,7 @@ export const opencodeManifest: AgentManifest = {
       ...(variantFiles.length ? { files: variantFiles } : {}),
     }
     const instructions = composeAgentInstructions(opts.instructions)
-    if (!instructions) return base
-    if (!opts.runtimeDir)
-      throw new Error('opencode launch requires an instruction runtime directory')
-    const instructionPath = join(opts.runtimeDir, 'podium-instructions.md')
+    if (!instructions && !(v2 && isSet(opts.model))) return base
     let config: Record<string, unknown>
     try {
       config = JSON.parse(
@@ -185,19 +209,26 @@ export const opencodeManifest: AgentManifest = {
     } catch {
       throw new Error('malformed OPENCODE_CONFIG_CONTENT — refusing to discard existing config')
     }
-    const configuredInstructions = Array.isArray(config.instructions)
-      ? config.instructions.filter((item): item is string => typeof item === 'string')
-      : []
+    // 2.x only accepts -m on `run`. Its TUI reads the model from config.
+    if (v2 && isSet(opts.model)) config.model = opts.model
+    const files = [...variantFiles]
+    if (instructions) {
+      if (!opts.runtimeDir)
+        throw new Error('opencode launch requires an instruction runtime directory')
+      const instructionPath = join(opts.runtimeDir, 'podium-instructions.md')
+      const configuredInstructions = Array.isArray(config.instructions)
+        ? config.instructions.filter((item): item is string => typeof item === 'string')
+        : []
+      config.instructions = [...configuredInstructions, instructionPath]
+      files.push({ path: instructionPath, contents: instructions })
+    }
     return {
       ...base,
       env: {
         ...(base.env ?? {}),
-        OPENCODE_CONFIG_CONTENT: JSON.stringify({
-          ...config,
-          instructions: [...configuredInstructions, instructionPath],
-        }),
+        OPENCODE_CONFIG_CONTENT: JSON.stringify(config),
       },
-      files: [...variantFiles, { path: instructionPath, contents: instructions }],
+      ...(files.length ? { files } : {}),
     }
   },
 
@@ -238,7 +269,8 @@ export const opencodeManifest: AgentManifest = {
       transport: 'loopback-tcp',
       requiresPerSessionSecret: true,
       openapiPath: '/doc',
-      // Only the floor controls admission; fixture verification is informational.
+      // Stable 2.x replaced this server API and its authentication variables.
+      supportsServerApi: (version) => !opencodeV2(version),
       versionRange: supported(harnessVersionFloor(OPENCODE_VERSION_POLICY)),
       verifiedThrough: OPENCODE_VERSION_POLICY.verifiedThrough,
       /**
@@ -415,6 +447,7 @@ export const opencodeManifest: AgentManifest = {
         ? { contextOwnedSessionId: input.resumeValue }
         : {}),
       homeDir: input.account.home,
+      env: input.account.env,
       ...(input.startedAtMs !== undefined ? { startedAtMs: input.startedAtMs } : {}),
       onSession: (opencodeSessionId) => host.onResumeValue(opencodeSessionId),
       onModel: (model, effort) => host.onModel?.(model, effort),
@@ -434,9 +467,7 @@ export const opencodeManifest: AgentManifest = {
 
   transcript: opencodeTranscript,
 
-  composer: unsupported(
-    'opencode needs no composer readiness heuristic; sessions drive through its server protocol',
-  ),
+  composer: unsupported('OpenCode confirms terminal submission through the native user message'),
 
   handoffTranscript: unsupported('cross-machine handoff is not supported for opencode sessions'),
   // A Podium session's conversation is its own store outside both homes

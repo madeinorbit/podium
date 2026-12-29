@@ -119,6 +119,8 @@ describe('derived harness subsets (4.2)', () => {
       'grok',
       'pi',
       'antigravity',
+      // Its API keys, for a cloud sandbox of the same member (POD-9336).
+      'opencode',
     ])
     expect(COST_FULL_ATTRIBUTION_HARNESS).toBe('claude-code')
   })

@@ -34,6 +34,14 @@ export async function liveSessionRow(
   return row === undefined || row.deletedAt ? undefined : row
 }
 
+// A fresh start can lose no conversation only with positive proof. Missing
+// references on a legacy row or after an identity collision are insufficient.
+export const canStartFresh = (row: SessionRow): boolean =>
+  row.conversationBinding === 'never' &&
+  !row.resumeValue &&
+  !row.hasTranscript &&
+  row.originKind === 'spawn'
+
 /** The fields the target gate reads, from the row. */
 export const targetRowOf = (row: SessionRow): SessionTargetRow =>
   ({
@@ -44,8 +52,7 @@ export const targetRowOf = (row: SessionRow): SessionTargetRow =>
     status: row.status,
     archived: row.archived,
     agentKind: row.agentKind,
-    // As the session's record says it (`session-record.ts`): a resume reference is held.
-    ...(row.resumeKind && row.resumeValue ? { resumable: true } : {}),
+    ...((row.resumeKind && row.resumeValue) || canStartFresh(row) ? { resumable: true } : {}),
   }) as SessionTargetRow
 
 /** The session gate's reads, on rows: the owner, the session, a prefix, the issue index. */

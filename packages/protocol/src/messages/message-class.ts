@@ -273,6 +273,10 @@ export const CONTROL_PLANE_CLASS = {
   machineUploadToken: 'control.command',
   chatHistoryList: 'control.command',
   chatHistoryResultSaved: 'control.command',
+  // GIT IN A CLOUD SANDBOX (POD-9341). Answers to server calls the daemon made, settled by request
+  // id; never saved, asked again after a reconnect: control · command.
+  gitCredential: 'control.command',
+  gitIdentity: 'control.command',
 } as const satisfies Record<ControlMessage['type'], PlaneClass>
 
 /**
@@ -374,6 +378,9 @@ export const DAEMON_PLANE_CLASS = {
   machineUploadTokenRequest: 'control.command',
   chatHistoryListRequest: 'control.command',
   chatHistoryResult: 'control.command',
+  // GIT IN A CLOUD SANDBOX (POD-9341): server calls neither side saves.
+  gitCredentialRequest: 'control.command',
+  gitIdentityRequest: 'control.command',
 } as const satisfies Record<DaemonMessage['type'], PlaneClass>
 
 // ---- Derived legacy vocabulary (ADR 7 D1 bridge; one migration window) ------

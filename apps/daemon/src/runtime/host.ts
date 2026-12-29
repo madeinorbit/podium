@@ -42,6 +42,7 @@ import { sourceForRead } from '../control/transcripts'
 import { transcriptForExport } from '../handoff-package'
 import { reportHarnessProbe } from '../harness-version-reporting'
 import { recordInstrumentationHookFile } from '../home-edit-service'
+import { conversationHomes } from '../homes/conversation'
 import { sessionRuntimeDir } from '../session-posture'
 import { stageRuntimeAttachment } from './attachment-staging'
 import { driverTiming } from './driver-timing'
@@ -61,6 +62,19 @@ export function daemonRuntimeHost(
   send: TerminalHostPorts['send'],
   stageAttachment: AttachmentStager = stageRuntimeAttachment,
 ): TerminalHostPorts {
+  const archivePath = async (path: string) => {
+    const real = await resolveWithinRoots(path, [
+      ...discoveryRoots(ctx.homeDir ?? homedir()),
+      ...(ctx.homes?.list().map((home) => home.dir) ?? []),
+    ])
+    if (!real) {
+      throw new DriverRefusalError(
+        { reason: 'invalid_value', detail: 'archive path outside transcript roots' },
+        'transcript.export',
+      )
+    }
+    return real
+  }
   return {
     send,
     reportDiagnostic: (diagnostic) => ctx.machineDiagnosticReport?.set(diagnostic),
@@ -157,29 +171,27 @@ export function daemonRuntimeHost(
         hasMore: slice.hasMore,
       }
     },
-    archiveTranscript: (input) =>
-      transcriptForExport({
-        agentKind: input.agentKind,
-        cwd: input.cwd,
-        resumeValue: input.resumeValue,
-        home: ctx.homeDir ?? process.env.HOME ?? '',
-      }),
+    archiveTranscript: async (input) => {
+      // The newest copy may belong to a copied sandbox login or a previous credential.
+      // Ask the same locator as sleep, while the adapter still owns the archive layout.
+      const found = await conversationHomes(ctx).locate(input)
+      const path = found?.paths[0]
+      const located = await transcriptForExport({
+        ...input,
+        home: ctx.homeDir ?? homedir(),
+        ...(found && path ? { located: { stateDir: found.stateDir, path } } : {}),
+      })
+      // A parked export copies the file directly, without calling readArchiveBytes.
+      const real = await archivePath(located.path)
+      return { ...located, path: real }
+    },
     readArchiveBytes: async (path) => {
       // CONFINED, for real (POD-4414 review): resolve against the same
       // discovery roots the transcript-mirror guard uses
       // (control/transcripts.ts), and refuse anything outside with a typed
       // error. The driver passes only the path the locator just returned, but
       // the guard is what makes that a fact rather than a promise.
-      const real = await resolveWithinRoots(path, [
-        ...discoveryRoots(ctx.homeDir ?? homedir()),
-        ...(ctx.homes?.list().map((home) => home.dir) ?? []),
-      ])
-      if (!real) {
-        throw new DriverRefusalError(
-          { reason: 'invalid_value', detail: 'archive path outside transcript roots' },
-          'transcript.export',
-        )
-      }
+      const real = await archivePath(path)
       return new Uint8Array(await readFile(real))
     },
     resources: (sessionId) => {

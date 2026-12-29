@@ -448,14 +448,17 @@ export class TranscriptLog {
         ((this.initialLoaded && this.options.retainHistory?.() === true) || retainsBoundary)
       if (!retainHistory) this.windowEpoch += 1
       if (!retainHistory) this.pagedBack = false
-      // Saved messages opened without the server never asked it for what lies above them.
-      const savedOnly = retainHistory && !this.pageRead
+      // A cached chat can already be on screen when the first server page arrives.
+      // If they start at the same item, that page also tells us whether anything
+      // precedes it. Keep the old paging position only for a different prefix.
+      const retainPaging = retainHistory && this.orderedItems[0]?.id !== page.items[0]?.id
+      const savedOnly = retainPaging && !this.pageRead
       const status: Partial<TranscriptState> = {
-        head: retainHistory
+        head: retainPaging
           ? (this.head ?? (savedOnly ? firstAnchor(this.orderedItems) : undefined) ?? page.head)
           : page.head,
         tail: page.tail,
-        hasMoreOlder: savedOnly || (retainHistory ? this.hasMoreOlder : this.moreThan(page)),
+        hasMoreOlder: savedOnly || (retainPaging ? this.hasMoreOlder : this.moreThan(page)),
         loadingOlder: retainHistory ? this.loadingOlder : false,
         initialLoaded: true,
         pageRead: true,

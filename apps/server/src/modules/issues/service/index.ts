@@ -66,6 +66,7 @@ export type IssueCommentsMailCapability = Pick<
   IssueCommentsMailModule,
   | 'comments'
   | 'addComment'
+  | 'keepComment'
   | 'addCallerComment'
   | 'editComment'
   | 'deleteComment'
@@ -121,6 +122,7 @@ export type IssueGitWorkflowCapability = Pick<
   | 'resumeWorktreePlan'
   | 'cleanup'
   | 'addSession'
+  | 'noteCrowded'
   | 'addShell'
   | 'workMachine'
   | 'plannedLaunch'

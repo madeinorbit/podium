@@ -15,6 +15,8 @@ describe('PortableCredentialKind derivation (4.2)', () => {
       // takes only propagatable files, so it is never sent (POD-7372).
       'pi',
       'antigravity',
+      // Its API keys, for a cloud sandbox of the same member (POD-9336).
+      'opencode',
     ])
     for (const kind of [
       'claude-code',
@@ -23,10 +25,11 @@ describe('PortableCredentialKind derivation (4.2)', () => {
       'grok',
       'pi',
       'antigravity',
+      'opencode',
     ] as const) {
       expect(PortableCredentialKind.safeParse(kind).success).toBe(true)
     }
-    for (const kind of ['opencode', 'cursor', 'shell', '']) {
+    for (const kind of ['cursor', 'shell', '']) {
       expect(PortableCredentialKind.safeParse(kind).success).toBe(false)
     }
   })
@@ -38,7 +41,7 @@ describe('PortableCredentialKind derivation (4.2)', () => {
     })
     expect(bundle.kind).toBe('codex')
     expect(
-      PortableCredentialBundle.safeParse({ kind: 'opencode', contentBase64: 'e30=' }).success,
+      PortableCredentialBundle.safeParse({ kind: 'cursor', contentBase64: 'e30=' }).success,
     ).toBe(false)
   })
 })

@@ -38,6 +38,8 @@ export interface SourceRepo {
   readonly originUrl: string | null
   readonly repoId: RepoId | null
   readonly prefix: string | null
+  /** The task's base branch, when cloning for a sandbox. */
+  readonly checkoutBranch?: string
 }
 
 export type EnsureRepoRefusal = 'no-origin' | 'secret-in-url' | MachineCommandRefusal
@@ -88,6 +90,7 @@ export async function ensureRepoOnMachine(
       machineId,
       repository: { originUrl },
       destination: managedDestination({ originUrl, repoId }),
+      checkoutBranch: sourceRepo.checkoutBranch,
       ...(sourceRepo.prefix ? { prefix: sourceRepo.prefix } : {}),
       repoId,
       onBehalfOf: input.onBehalfOf,

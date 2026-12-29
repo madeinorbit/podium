@@ -14,6 +14,7 @@
 
 import { draftIssueArtifactInput, sessionCommandPlaneInputs } from '@podium/commands'
 import {
+  CLOUD_PLACE,
   CredentialIdField,
   MachineIdField,
   NewSessionId,
@@ -28,6 +29,18 @@ import { NO_TARGET } from '../sync-write/registry'
 import { rowSessionTarget, storedMachineOwnership } from './session-gate-rows'
 
 export const SESSION_LAUNCH_KIND = 'session.launch'
+
+/** The repository row a start's code comes from. */
+const LaunchSourceRepo = z
+  .object({
+    machineId: MachineIdField,
+    path: z.string().min(1).max(4096),
+    originUrl: z.string().max(4096).nullable(),
+    repoId: RepoIdField.nullable(),
+    prefix: z.string().max(4096).nullable(),
+    checkoutBranch: z.string().min(1).max(4096).optional(),
+  })
+  .strict()
 
 /**
  * THE ISSUE'S PART OF A LAUNCH (POD-8400): the issue workflow already placed the session and
@@ -48,25 +61,25 @@ const IssueSessionLaunch = z
     workFolder: IssueWorkFolderPlan.optional(),
     /** What the issue's start wrote, for the run's end (POD-8068). */
     issueWorktree: IssueWorktreeWrite.optional(),
+    /** The repository is cloned onto the machine first, from its origin (POD-9344). */
+    clone: z
+      .object({ sourceRepo: LaunchSourceRepo, cwdSuffix: z.array(z.string().max(4096)).max(256) })
+      .strict()
+      .optional(),
     /** The issue's branch comes from another machine first (POD-8071). */
     transfer: z
       .object({
-        sourceRepo: z
-          .object({
-            machineId: MachineIdField,
-            path: z.string().min(1).max(4096),
-            originUrl: z.string().max(4096).nullable(),
-            repoId: RepoIdField.nullable(),
-            prefix: z.string().max(4096).nullable(),
-          })
-          .strict(),
+        sourceRepo: LaunchSourceRepo,
         commit: z.string().min(1).max(4096),
         candidates: z.array(z.string().max(4096)).max(4096),
         targetRepoPath: z.string().min(1).max(4096).optional(),
         startByMs: z.number().optional(),
+        sourceMember: z.string().min(1).max(256).optional(),
       })
       .strict()
       .optional(),
+    /** The session works on this branch of its own (POD-9345). */
+    ownBranch: z.string().min(1).max(1024).optional(),
   })
   .strict()
 
@@ -184,7 +197,7 @@ export const sessionLaunchKind = defineEffectKind<SessionLaunchInput>({
   input: SessionLaunchInput as unknown as z.ZodType<SessionLaunchInput>,
   deadlineMs: null,
   // A start waits for the machine it names; one that names none, for any (POD-8365).
-  machine: (input) => input.machineId,
+  machine: (input) => (input.machineId === CLOUD_PLACE ? undefined : input.machineId),
   // A pending wake never reaches the executor. Its cancellation and the message's end
   // therefore belong to the request's transaction, including on an API-only process.
   cancel: async (sync, record, ctx) => {
@@ -229,7 +242,8 @@ export const sessionLaunchKind = defineEffectKind<SessionLaunchInput>({
     if (resumeInputOf(input)?.success === false) {
       return { kind: 'invalid', message: 'a resume names its agent and its conversation' }
     }
-    if (input.machineId === undefined) return undefined
+    // The cloud: the sandbox is the writer's own, found or made by the run (POD-9344).
+    if (input.machineId === undefined || input.machineId === CLOUD_PLACE) return undefined
     const ownership = await storedMachineOwnership(ctx.store)
     const failure = checkMachineUse(principal, input.machineId, ownership)
     if (failure === undefined) return undefined

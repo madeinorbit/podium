@@ -22,10 +22,12 @@ import { sessionHandoffInput } from '@podium/commands'
 import {
   asMutationId,
   asUserId,
+  CLOUD_PLACE,
   type EffectTarget,
   type HandoffRefusalReason,
-  type MachineId,
+  type IssueId,
   mintDeviceId,
+  type Placement,
   type SessionId,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
@@ -47,7 +49,7 @@ import { commandEndedContext } from '../machine-commands'
 import { SyncWriteRefused } from '../sync-write/entry'
 import { NO_TARGET } from '../sync-write/registry'
 import { cancelMove } from './handoff/move'
-import { openMove } from './handoff/move-open'
+import { openMove, startOnTargetInstead } from './handoff/move-open'
 import { HANDOFF_UNKNOWN_SESSION, type HandoffCaller, type HandoffResult } from './handoff/ports'
 import { HandoffRefusalError, handoffRefusalOf } from './handoff/refusal'
 import { NO_LONGER_ALLOWED } from './lifecycle-wish'
@@ -96,7 +98,7 @@ export function errorOfRecord(row: Pick<EffectRow, 'error'>): Error {
   return new TRPCError({ code: 'PRECONDITION_FAILED', message })
 }
 
-export interface SessionHandoffEffectDeps extends Pick<EffectRun, 'live'> {
+export interface SessionHandoffEffectDeps extends Pick<EffectRun, 'live' | 'services'> {
   /** The writer's account as it is now. */
   users: Pick<UsersRepository, 'get'>
   /** The workspace's store: the move's rows. */
@@ -187,15 +189,61 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
       }
       const agent = agentOf(ctx.record)
       try {
-        await openMove(deps.store, {
-          sessionId: ctx.record.target.id as SessionId,
-          targetMachineId: ctx.input.machineId,
-          effectId: ctx.record.id,
-          asker: {
-            requestedBy: agent ? `session:${agent}` : `user:${ctx.record.createdBy}`,
-            accountableMember: onBehalfOfUser(caller.principal),
-          },
-        })
+        const sessionId = ctx.record.target.id as SessionId
+        const owner = onBehalfOfUser(caller.principal)
+        const asker = {
+          requestedBy: agent ? `session:${agent}` : `user:${ctx.record.createdBy}`,
+          accountableMember: owner,
+        }
+        if (ctx.input.machineId === CLOUD_PLACE) {
+          const { services, store } = deps
+          const row = await store.sessions.getSession(sessionId)
+          if (!row || row.deletedAt)
+            throw new TRPCError({ code: 'NOT_FOUND', message: HANDOFF_UNKNOWN_SESSION })
+          if (!owner || row.ownerUserId !== owner)
+            throw new TRPCError({
+              code: 'FORBIDDEN',
+              message: 'Only the session owner can move it to a new sandbox.',
+            })
+          const task = row.issueId
+            ? await services.issues.reports.getMeta(row.issueId as IssueId)
+            : undefined
+          // This is the existing branch and worktree changing machines. A fresh
+          // sandbox gets them through the move, without starting a second agent.
+          const sandbox = await services.sandboxes.place({
+            by: 'start',
+            owner,
+            place: { sandbox: 'own' },
+            agent: row.agentKind,
+            ...(task
+              ? {
+                  task: {
+                    id: task.id as IssueId,
+                    ref: await services.issues.reports.niceRef(task),
+                    machineId: task.machineId ?? null,
+                    place: task.cloudPlace ?? null,
+                  },
+                }
+              : {}),
+          })
+          // A refused move must leave no sandbox, clone or login job behind.
+          await store.transact(async () => {
+            await sandbox.create()
+            await openMove(store, {
+              sessionId,
+              targetMachineId: sandbox.machineId,
+              asker,
+              effectId: ctx.record.id,
+            })
+          })
+          return { status: 'running' }
+        }
+        const move = { sessionId, targetMachineId: ctx.input.machineId, asker }
+        if (await startOnTargetInstead(deps.store, move)) {
+          const row = await deps.store.sessions.getSession(move.sessionId)
+          return { status: 'succeeded', result: { ok: true, newCwd: row?.cwd ?? '' } }
+        }
+        await openMove(deps.store, { ...move, effectId: ctx.record.id })
         // The move's legs settle the record from here.
         return { status: 'running' }
       } catch (error) {
@@ -239,7 +287,7 @@ export function registerSessionHandoffEffect(deps: SessionHandoffEffectDeps): vo
 export async function handoffThroughEffect(
   services: Pick<ApiServices, 'syncWrite' | 'effects'>,
   principal: CommandPrincipal,
-  input: { sessionId: SessionId; machineId: MachineId },
+  input: { sessionId: SessionId; machineId: Placement },
 ): Promise<HandoffResult> {
   // The coordinator's own first refusal: no ambient operator.
   if (principal.kind === 'system') throw new Error('handoff requires an authenticated caller')

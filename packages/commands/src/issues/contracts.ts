@@ -58,15 +58,17 @@
 
 import {
   ArtifactUploadPacket,
+  CloudPlace,
   IssueIdField,
   IssueStage,
   IssueType,
   isSortKey,
-  MachineIdField,
   MessageId,
   MutationIdField,
   NewIssueId,
   NewSessionId,
+  PlacementField,
+  SubtaskSandbox,
   Revision,
   SessionIdField,
   SORT_KEY_MAX_LEN,
@@ -356,7 +358,10 @@ export const createInput = z.object({
   defaultEffort: z.string().max(4096).optional(),
   /** Agent profile by name or id (POD-6107); the default* fields go on top. */
   agentProfile: z.string().trim().min(1).max(100).optional(),
-  machineId: MachineIdField.optional(),
+  /** Where it runs: a machine's id, or `cloud` (docs/design/cloud-sandboxes.md 3.2). */
+  machineId: PlacementField.optional(),
+  /** With `cloud`: which sandbox, its size, its provider. */
+  cloud: CloudPlace.optional(),
   startNow: z.boolean(),
   linear: z
     .object({
@@ -421,7 +426,13 @@ export const updateInput = z.object({
     defaultEffort: z.string().max(4096).optional(),
     /** Agent profile by name or id (POD-6107); null clears it. */
     agentProfile: z.string().trim().min(1).max(100).nullable().optional(),
-    machineId: MachineIdField.nullable().optional(),
+    /** A machine's id, `cloud`, or null for no pin. */
+    machineId: PlacementField.nullable().optional(),
+    /** With `cloud`: which sandbox, its size, its provider. */
+    cloud: CloudPlace.optional(),
+    /** Where this task's sub-tasks run in the cloud: their own sandboxes (`task`) or this task's
+     *  (`parent`); null: not said here (docs/design/cloud-sandboxes.md 3.1). */
+    subtaskSandbox: SubtaskSandbox.nullable().optional(),
     archived: z.boolean().optional(),
     priority: z.number().int().min(0).max(4).optional(),
     type: IssueType.optional(),

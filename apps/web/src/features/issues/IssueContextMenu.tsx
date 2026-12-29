@@ -10,26 +10,35 @@ import { missionView, readMissionHandoffTargets } from '@podium/client-graph/mis
 import { issueWrites } from '@podium/commands/issues-synced'
 import {
   asIssueId,
+  CLOUD_PLACE,
   DEFER_NEXT_MESSAGE,
   type IssueId,
   type IssueStage,
   isIssueStatus,
   issueStatusIntent,
   issueStatusOf,
-  type MachineId,
+  type Placement,
   snoozeUntil1h,
 } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
-import { Check, ChevronRight } from 'lucide-react'
+import { Check, ChevronRight, Cloud } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { Fragment, type JSX, type ReactNode, useCallback, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { toast } from 'sonner'
 import { useWorklistPoolProjection } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { CloudChoices } from '@/features/machines/CloudChoices'
+import { CloudHandoffItem, useCloudHandoff, useCloudPicker } from '@/features/machines/cloud-place'
 import { SetupAgentsMenuItem } from '@/features/setup-agents/setup-agents-menu-item'
+import { CapabilityAgentItem } from '@/lib/agent-capability'
 import { useConfirm } from '@/lib/hooks/use-confirm'
-import { issueAgentIcon, issueDefaultAgentKind } from '@/lib/issue-agents'
+import { issueAgentIcon, issueAgentOptions, issueDefaultAgentKind } from '@/lib/issue-agents'
 import {
   MENU_EMPTY,
   MENU_HEADER,
@@ -181,6 +190,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
     poolInputs.handoff && 'session' in poolInputs.handoff
       ? poolInputs.handoff.session.sessionId
       : undefined
+  const cloudHandoff = useCloudHandoff()
   const targetsOpen = handoffEnabled && sub?.kind === 'handoff'
   const readTargets = useCallback(
     (pool: MobxPool) =>
@@ -211,7 +221,8 @@ export const IssueContextMenu = observer(function IssueContextMenu({
   // while the close dialog stands in for this panel: a press inside the dialog
   // lands outside the ref and Escape is the dialog's own, so unmounting the menu
   // here would take the dialog with it.
-  const { ref, pos } = useCursorMenu(anchor, onClose, { dismiss: !pendingClose })
+  const [cloudOpen, setCloudOpen] = useState(false)
+  const { ref, pos } = useCursorMenu(anchor, onClose, { dismiss: !pendingClose && !cloudOpen })
 
   const first = issues[0]
   if (!first) return null
@@ -261,6 +272,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
         )
       : null
   const handoffSession = handoff && 'session' in handoff ? handoff.session : null
+  const cloudTarget = cloudHandoff(handoffSession)
   const handoffCandidates =
     handoff && 'availability' in handoff && !handoff.availability.blocker
       ? handoff.availability.candidates
@@ -278,7 +290,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
   }
 
   // A `session.handoff` effect record (POD-6422); the hook tells how it ended.
-  const handoffTo = (machineId: MachineId, machineName: string): void => {
+  const handoffTo = (machineId: Placement, machineName: string): void => {
     if (!handoffSession) return
     onClose()
     handOff(handoffSession.sessionId, machineId, {
@@ -425,7 +437,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
           sessionId: handoffSession?.sessionId,
           blocker: handoffBlocker,
           options:
-            handoffCandidates.length === 0
+            !cloudTarget && handoffCandidates.length === 0
               ? [
                   {
                     id: 'none',
@@ -581,6 +593,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
           data={menuData}
           onSelect={assignAgent}
           onOpenSetup={onClose}
+          onCloudOpenChange={setCloudOpen}
         />,
       ])
       continue
@@ -669,6 +682,9 @@ export const IssueContextMenu = observer(function IssueContextMenu({
     return (
       <Fragment key={entry.kind === 'action' ? entry.id : entry.id}>
         {divider}
+        {entry.kind === 'action' && entry.id === 'start' && (
+          <CloudStartMenu data={menuData} close={onClose} onCloudOpenChange={setCloudOpen} start />
+        )}
         {entry.kind === 'submenu' ? (
           subTrigger(entry)
         ) : (
@@ -704,7 +720,7 @@ export const IssueContextMenu = observer(function IssueContextMenu({
       role="menu"
       aria-label="Task actions"
       className={`fixed z-[60] min-w-[196px] ${MENU_PANEL}`}
-      style={{ left: pos.x, top: pos.y }}
+      style={{ left: pos.x, top: pos.y, zIndex: cloudOpen ? 49 : undefined }}
       onContextMenu={(e) => e.preventDefault()}
     >
       {/* What this panel acts on, named in
@@ -735,6 +751,12 @@ export const IssueContextMenu = observer(function IssueContextMenu({
               }}
             />
           )}
+          {sub.kind === 'handoff' && cloudTarget && (
+            <CloudHandoffItem
+              hint={cloudTarget.hint}
+              onSelect={() => handoffTo(CLOUD_PLACE, cloudTarget.label)}
+            />
+          )}
           {submenuItems.get(sub.kind)}
         </div>
       )}
@@ -749,16 +771,19 @@ function IssueAgentSubmenu({
   data,
   onSelect,
   onOpenSetup,
+  onCloudOpenChange,
 }: {
   entry: Extract<IssueMenuConfig, { kind: 'submenu' }>
   data: IssueMenuData
   onSelect: (value: string) => void
   onOpenSetup: () => void
+  onCloudOpenChange: (open: boolean) => void
 }): JSX.Element {
   const fleet = useAgentFleet(data.first)
   const options = entry.options({ ...data, agentMachines: fleet.machines })
   return (
     <>
+      <CloudStartMenu data={data} close={onOpenSetup} onCloudOpenChange={onCloudOpenChange} />
       {options.map((option) => (
         <button
           data-pressable
@@ -783,6 +808,71 @@ function IssueAgentSubmenu({
         onOpen={onOpenSetup}
         onStart={(harness) => onSelect(harness)}
       />
+    </>
+  )
+}
+
+function CloudStartMenu({
+  data,
+  close,
+  onCloudOpenChange,
+  start,
+}: {
+  data: IssueMenuData
+  close: () => void
+  onCloudOpenChange: (open: boolean) => void
+  start?: boolean
+}) {
+  const cloud = useCloudPicker()
+  return (
+    <>
+      {' '}
+      {cloud.visible && (
+        <DropdownMenu modal={false} onOpenChange={onCloudOpenChange}>
+          <DropdownMenuTrigger
+            role="menuitem"
+            disabled={!cloud.enabled}
+            className={cloud.enabled ? MENU_ITEM : MENU_ITEM_DISABLED}
+          >
+            <Cloud size={14} aria-hidden="true" />
+            {start ? 'Start in Cloud' : 'Cloud'}
+            {cloud.reason ? (
+              <span className={MENU_HINT}>{cloud.reason}</span>
+            ) : (
+              <ChevronRight className="ml-auto" size={12} aria-hidden="true" />
+            )}
+          </DropdownMenuTrigger>
+          <DropdownMenuContent side="right" className="w-60">
+            <CloudChoices
+              picker={cloud}
+              adding={!isIssueStartable(data.first)}
+              parentId={data.first.parentId}
+              expanded
+              agents={issueAgentOptions(data.first.defaultAgent).map((option) => {
+                const kind = issueDefaultAgentKind(
+                  option.value || data.first.defaultAgent,
+                  data.codingHarness,
+                )
+                return (
+                  <CapabilityAgentItem
+                    key={option.value || 'default'}
+                    icon={option.icon}
+                    status={cloud.status(kind)}
+                    label={option.label}
+                    onSelect={() => {
+                      cloud.select(cloud.place)
+                      close()
+                      void cloud
+                        .start?.(data.first.id, kind, cloud.place)
+                        .catch((error) => toast.error(String(error)))
+                    }}
+                  />
+                )
+              })}
+            />
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
     </>
   )
 }

@@ -52,6 +52,11 @@ const CredentialsSection = lazy(() =>
     default: module.CredentialsSection,
   })),
 )
+const CloudSection = lazy(() =>
+  throughRestarts(() => import('./sections/cloud')).then((module) => ({
+    default: module.CloudSection,
+  })),
+)
 // Connected assistants (POD-9279): only needed on Connections.
 const ConnectionsSection = lazy(() =>
   throughRestarts(() => import('./sections/connections')).then((module) => ({
@@ -135,6 +140,9 @@ const SECTION_VIEWS: Record<SettingsPage, (ctx: SectionContext) => JSX.Element> 
     <SettingsPageSection id="credentials">
       <CredentialsSection settings={settings} patch={patch} />
     </SettingsPageSection>
+  ),
+  cloud: ({ settings, patch, openIssue }) => (
+    <CloudSection settings={settings} patch={patch} openIssue={openIssue} />
   ),
   connections: ({ trpc }) => (
     <SettingsPageSection id="connections">

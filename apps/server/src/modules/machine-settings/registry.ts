@@ -125,7 +125,7 @@ export class MachineSettingsRegistry {
       !MACHINE_SETTING_KEY_FORM.test(definition.key)
     ) {
       throw new Error(
-        `a setting key is lower-case letters, digits and '-', up to 64; '${definition.key}' is not`,
+        `a setting key needs a lower-case name and optional dotted fields, up to 64 characters; '${definition.key}' is not`,
       )
     }
     if (this.definitions.has(definition.key)) {

@@ -159,7 +159,7 @@ export function handoffAvailability<M extends HandoffMachine>(
     (source.repo.machines ?? []).map((entry) => entry.machineId),
   )
   const candidates = machines
-    .filter((machine) => machine.id !== session.machineId)
+    .filter((machine) => machine.id !== session.machineId && machine.sandbox !== true)
     .map((machine) => {
       const capability = agentCapabilityRejection(machine, session.agentKind)
       const rejection: HandoffRejection | undefined =

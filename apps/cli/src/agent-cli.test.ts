@@ -69,6 +69,22 @@ function client(over?: Partial<Record<'spawnAgent' | 'awaitAgent', unknown>>) {
 }
 
 describe('podium agent spawn', () => {
+  it('sends a child to the cloud, and to no other machine by name (POD-9344)', async () => {
+    const c = client()
+    const spawn = ['spawn', '--prompt', 'go', '--new', 'Try it']
+    await runAgentCli([...spawn, '--machine', 'cloud', '--size', 'large'], c)
+    expect(c.messages.spawnAgent.mutate).toHaveBeenCalledWith(
+      expect.objectContaining({ cloud: { size: 'large' } }),
+    )
+    await expect(runAgentCli([...spawn, '--machine', 'buildbox'], c)).rejects.toThrow(
+      '--machine cloud only',
+    )
+    await expect(runAgentCli([...spawn, '--size', 'large'], c)).rejects.toThrow(
+      '--size goes with --machine cloud',
+    )
+    expect(c.messages.spawnAgent.mutate).toHaveBeenCalledTimes(1)
+  })
+
   it('answers before the child starts: the start line says it waits for its offline machine (POD-8365)', async () => {
     const c = {
       ...client({

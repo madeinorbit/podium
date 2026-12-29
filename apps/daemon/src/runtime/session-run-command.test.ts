@@ -189,9 +189,13 @@ function fake(): Fake {
 describe('the session.run kind, on the daemon', () => {
   it('runs the steps in order and starts one process with the material, reporting the folder', async () => {
     const f = fake()
+    f.deps.waitForSandboxSetup = async (version) => {
+      f.calls.push(`setup:${version}`)
+    }
     const outcome = await runSessionRun(
       f.deps,
       body({
+        sandboxSetupVersion: 4,
         workFolder: PLAN,
         conversation: {
           sessionId: SID,
@@ -206,6 +210,7 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.calls).toEqual([
       `folder:${PLAN.path}:${PLAN.branch}!branch`,
       `conversation:default:${PLAN.path}`,
+      'setup:4',
       `material:${PLAN.path}`,
       'start',
     ])
@@ -231,6 +236,8 @@ describe('the session.run kind, on the daemon', () => {
       ok: true,
       access: SECRET as never,
       instructions: [{ source: 'podium:workflow', content: 'rules' }],
+      projectEnv: { PREVIEW: 'fixture-only' },
+      setupNotice: 'Setup failed. See setup.log.',
     }
     const first = body({ priorStatus: undefined })
     const firstStart: SessionRunCommandBody = {
@@ -256,7 +263,8 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.starts[0]).toMatchObject({
       type: 'spawn',
       cwd: '/p',
-      initialPrompt: 'do the task',
+      env: { PREVIEW: 'fixture-only' },
+      initialPrompt: 'Setup failed. See setup.log.\ndo the task',
       loginHarness: 'codex',
       access: SECRET,
       instructions: [{ source: 'podium:workflow', content: 'rules' }],
@@ -305,6 +313,19 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.starts).toEqual([])
   })
 
+  it('starts fresh when a wake raced recovery of a missing terminal before the first turn', async () => {
+    const f = fake()
+    f.held.set(SID, { state: 'recovering', cwd: '/p' })
+    const wake = body()
+    delete wake.setup!.spawn.resume
+    const running = runSessionRun(f.deps, wake, context())
+    f.held.delete(SID)
+    f.emit({ kind: 'ended', end: { kind: 'recovery-failed', reason: 'session not found' } })
+    expect((await running).state).toBe('succeeded')
+    expect(f.starts).toHaveLength(1)
+    expect(f.starts[0]?.resume).toBeUndefined()
+  })
+
   it('waits for a held start it did not make, and reports its outcome', async () => {
     const f = fake()
     f.held.set(SID, { state: 'starting', cwd: '/p' })
@@ -323,6 +344,20 @@ describe('the session.run kind, on the daemon', () => {
       reason: 'codex: not found',
       result: { step: 'bound', held: true },
     })
+  })
+
+  it('does not spawn until the repository resume on the other partition finishes', async () => {
+    const f = fake()
+    let requests = 0
+    f.deps.startMaterial = async () => {
+      expect(f.starts).toHaveLength(0)
+      return ++requests === 1
+        ? { type: 'sessionStartMaterial', requestId: 'wait', ok: false, projectResumePending: true }
+        : f.material
+    }
+    expect(await runSessionRun(f.deps, body(), context())).toMatchObject({ state: 'succeeded' })
+    expect(requests).toBe(2)
+    expect(f.starts).toHaveLength(1)
   })
 
   it('ends a start material refusal at its step, with the server’s reason, starting nothing', async () => {

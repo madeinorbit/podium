@@ -105,10 +105,18 @@ import type { MachineUseResolver } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
 import { ensureRepoOnMachine } from '../repos/ensure-on-machine'
 import { authorSpawnBinding } from './binding-mint'
-import type { PlannedStart, StartClone } from './clone-start'
+import {
+  failWaitingStart,
+  type PlannedStart,
+  plannedStartOf,
+  rehomePlan,
+  repeatablePlan,
+  type StartClone,
+} from './clone-start'
 import { createdByForBinding } from './command-plane'
 import { CredentialRefusal, type SessionLaunchConfig } from './launch-config'
 import { NO_LONGER_ALLOWED } from './lifecycle-wish'
+import { loginHoldOf, wantHeld } from './login-start'
 import { normalizeAgentName } from './naming'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import type { SessionWriter } from './session-lifecycle-types'
@@ -320,6 +328,9 @@ export interface SessionStartInput {
    * the transfer's end creates the planned run. Its first prompt is queued. Only with `issueId`.
    */
   transfer?: StartTransfer
+  /** The session works on this branch of its own, beside its issue's (POD-9345). Only with
+   *  `issueId` and `workFolder`. */
+  ownBranch?: string
   /**
    * The folder names a place on any machine (a person's new session pinned to a machine): once
    * the machine is resolved, the start finds the repository there, or saves its clone
@@ -340,8 +351,11 @@ export async function requestedTerminalDriver(
   store: Pick<SessionStore, 'machines'>,
   machineId: MachineId,
   agentKind: AgentKind,
-): Promise<string> {
+): Promise<string | undefined> {
   const machine = await store.machines.getMachine(machineId)
+  // A sandbox being made has reported no drivers. The image runs the headed default of every agent
+  // it holds, which is what an unnamed driver means (POD-9344).
+  if (machine?.sandbox === true && machine.inventory === undefined) return undefined
   const driver = terminalRuntimeDriver(machine, agentKind)
   if (!driver) {
     throw new TRPCError({
@@ -547,6 +561,11 @@ export class SessionStart {
           agentKind,
           ownerUserId: input.ownerUserId,
           machineId,
+          // A sandbox has no checkout to place the task's repository by: the one it was asked for
+          // does, and the launch then moves the task to its sandbox (POD-9344).
+          ...(input.clone && (await this.ports.store.machines.getMachine(machineId))?.sandbox
+            ? { cwd: asked.cwd, machineId: input.clone.sourceRepo.machineId }
+            : {}),
         })
     if (task?.draft) onDraft(task.issueId)
     const issueId = input.issueId ?? task?.issueId
@@ -563,13 +582,20 @@ export class SessionStart {
     // (POD-7758).
     // A start that waits for its repository's clone queues it too: the run it plans is kept on
     // the row until the clone ends, and a person's text is never kept there (POD-8115).
+    // So does one that joins a task whose first start still waits for the code (POD-9344).
+    const joinsWaitingTask =
+      issueId !== undefined &&
+      (await this.spawner.waitingIssueStart({ issueId }, machineId)) !== undefined
     const useArgv =
       taskPrompt !== undefined &&
       !initialAttachments &&
       input.clone === undefined &&
       input.transfer === undefined &&
+      !joinsWaitingTask &&
       harnessSupportsInitialPrompt(agentKind) &&
-      jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES
+      jsonByteLength(taskPrompt) <= FIRST_START_PROMPT_MAX_BYTES &&
+      // A start in a cloud sandbox may wait for its login, with its run kept on the row (POD-9336).
+      !(await this.ports.store.cloudMachines.get(machineId))
     // THE BINDING PRINCIPAL, RESOLVED ONCE (POD-1516). It was previously built
     // inline at the `binding:` key below; hoisting it is what lets the durable
     // attribution pair and the daemon binding come from THE SAME identity rather
@@ -653,6 +679,7 @@ export class SessionStart {
       ...(input.issueWorktree ? { issueWorktree: input.issueWorktree } : {}),
       ...(input.clone ? { clone: input.clone } : {}),
       ...(input.transfer ? { transfer: input.transfer } : {}),
+      ...(input.ownBranch ? { ownBranch: input.ownBranch } : {}),
       withStart: async (scope) => {
         await input.withStart?.(scope)
         await queueFirstPrompt()
@@ -745,6 +772,20 @@ export class SessionSpawn {
     }
   }
 
+  /** The run that makes the issue's worktree, while its start waits for the repository. */
+  async waitingIssueStart(
+    row: Pick<SessionRow, 'issueId'>,
+    machineId: MachineId,
+  ): Promise<string | undefined> {
+    if (!row.issueId) return undefined
+    for (const other of await this.ports.store.sessions.findSessionsByIssueIds([row.issueId])) {
+      if (other.deletedAt || other.machineId !== machineId || !other.startWaitsOn) continue
+      const plan = plannedStartOf(other)
+      if (plan?.run.wish.issueWorktree?.issueStart === true) return plan.runId
+    }
+    return undefined
+  }
+
   private async refBirth(row: SessionRow, cloning?: RepoId): Promise<RefBirth | undefined> {
     if (row.issueId && (await readIssue(this.ports.store.issues, row.issueId))) {
       return { issueId: row.issueId }
@@ -801,6 +842,8 @@ export class SessionSpawn {
     clone?: StartClone
     /** The branch transfer the start waits for (POD-8071): see `create()`'s field. */
     transfer?: StartTransfer
+    /** A branch of its own (POD-9345): see `create()`'s field. */
+    ownBranch?: string
     /** More writes of the caller in the start's commit, after the row is inserted. */
     withStart?: (scope: WriteScope) => Promise<void>
   }): Promise<SessionSpawnResult> {
@@ -860,6 +903,7 @@ export class SessionSpawn {
       ...(input.credentialId !== undefined ? { named: input.credentialId } : {}),
       owner: ownerUserId,
       machineId,
+      ...(input.requestedDriverId !== undefined ? { driverId: input.requestedDriverId } : {}),
     })
     if (!choice.ok) throw new CredentialRefusal(choice.refusal, choice.message)
     // A credential only one driver accepts (the ChatGPT plan: Codex's server
@@ -983,7 +1027,7 @@ export class SessionSpawn {
       ...(input.workflowRevisionId ? { workflowRevisionId: input.workflowRevisionId } : {}),
       ...(workFolder ? { workFolder } : {}),
     }
-    const run: SessionRunCommandBody = {
+    let run: SessionRunCommandBody = {
       sessionId,
       wish: {
         origin: 'first-start',
@@ -1018,11 +1062,21 @@ export class SessionSpawn {
           }
           if ('present' in ensured) {
             const { cwdSuffix } = input.clone
+            // An issue's planned worktree is under the checkout, wherever it is (POD-9344).
+            const moved = await rehomePlan(
+              this.ports.store,
+              { runId, run, onBehalfOf: ownerUserId, cwdSuffix: [...cwdSuffix] },
+              ensured.present.repoPath,
+              row.createdAt,
+            )
+            run = moved.run
             placed = {
               ...row,
-              cwd: cwdSuffix.length
-                ? joinMachinePath(ensured.present.repoPath, ...cwdSuffix)
-                : ensured.present.repoPath,
+              cwd:
+                moved.run.wish.firstStart?.workFolder?.path ??
+                (cwdSuffix.length
+                  ? joinMachinePath(ensured.present.repoPath, ...cwdSuffix)
+                  : ensured.present.repoPath),
             }
           } else {
             waitsOn = ensured.cloning.commandId
@@ -1031,6 +1085,7 @@ export class SessionSpawn {
               run,
               onBehalfOf: ownerUserId,
               cwdSuffix: [...input.clone.cwdSuffix],
+              sourceRepo: input.clone.sourceRepo,
             }
             placed = { ...row, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
           }
@@ -1054,6 +1109,7 @@ export class SessionSpawn {
               commit: transfer.commit,
               candidates: [...transfer.candidates],
               ...(transfer.startByMs ? { startByMs: transfer.startByMs } : {}),
+              ...(transfer.sourceMember ? { sourceMember: transfer.sourceMember } : {}),
             },
             sourceRepo: transfer.sourceRepo,
             onBehalfOf: ownerUserId,
@@ -1069,13 +1125,65 @@ export class SessionSpawn {
             onBehalfOf: ownerUserId,
             cwdSuffix: [],
             transfer: opened.facts,
+            sourceRepo: transfer.sourceRepo,
           }
           placed = { ...placed, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
+        }
+        // THE TASK'S FIRST START STILL WAITS FOR THE CODE (POD-9344): this session joined the
+        // task meanwhile. The worktree is made by that start's run, so it waits for that run.
+        if (waitsOn === undefined && workFolder !== undefined && !workFolder.create) {
+          const first = await this.waitingIssueStart(row, machineId)
+          if (first !== undefined) {
+            waitsOn = first
+            const plan: PlannedStart = {
+              runId,
+              run,
+              onBehalfOf: ownerUserId,
+              cwdSuffix: [],
+              afterRun: first,
+            }
+            placed = { ...placed, startWaitsOn: waitsOn, startRunJson: JSON.stringify(plan) }
+          }
+        }
+        // THE LOGIN IN A CLOUD SANDBOX (POD-9336), asked last: whatever else a start waits for asks
+        // it itself (`placePlanned`). The run is created when the harness can start signed in.
+        const hold =
+          waitsOn === undefined
+            ? await loginHoldOf(
+                this.ports.store,
+                placed,
+                machineId,
+                workFolder?.repoPath ?? placed.cwd,
+              )
+            : undefined
+        if (hold) {
+          const plan = await repeatablePlan(this.ports.store, machineId, {
+            plan: {
+              runId,
+              run,
+              onBehalfOf: ownerUserId,
+              cwdSuffix: [],
+              ...(input.clone ? { sourceRepo: input.clone.sourceRepo } : {}),
+            },
+            cwd: placed.cwd,
+          })
+          if (!('refused' in hold)) waitsOn = hold.waitsOn
+          placed = {
+            ...placed,
+            ...(waitsOn ? { startWaitsOn: waitsOn } : {}),
+            startRunJson: JSON.stringify(plan),
+          }
         }
         // A START CANCELS THE FREE of a closed issue's worktree it runs in (POD-7674), with the
         // row's own write: one still waiting on the server is never sent after the start.
         await cancelWorktreeFrees(this.ports.store, machineId, placed.cwd)
         await this.ports.store.sessions.insertSession(scope, placed)
+        if (input.ownBranch && input.issueId) {
+          await this.ports.store.agentBranches.insert(
+            { sessionId, issueId: input.issueId, machineId, branch: input.ownBranch },
+            this.ports.now(),
+          )
+        }
         // THE CREDENTIAL'S USE ON THE TRAIL (POD-8457): one row per session start, with the
         // row it starts, never per turn; who started it, which session, which machine.
         if (named.credentialId) {
@@ -1092,6 +1200,22 @@ export class SessionSpawn {
         }
         if (birth) await this.rows.allocateRef(scope, sessionId, birth)
         await input.withStart?.(scope)
+        if (hold && 'refused' in hold) {
+          // The session is written with its reason: the person reads it on the task and can sign
+          // in or choose there, where a refused request would leave nothing to act on.
+          const now = new Date(this.ports.now()).toISOString()
+          await failWaitingStart(
+            this.ports.store,
+            scope,
+            placed,
+            hold.refused,
+            now,
+            { machineId },
+            true,
+          )
+          return
+        }
+        if (hold) await wantHeld(this.ports.store, hold)
         if (waitsOn !== undefined) return
         await createMachineCommand(this.ports.store, {
           id: runId,

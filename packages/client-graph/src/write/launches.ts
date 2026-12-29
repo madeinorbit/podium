@@ -194,7 +194,8 @@ interface Launch {
 interface LaunchInput {
   readonly agentKind?: AgentKind
   readonly cwd?: string
-  readonly machineId?: MachineId
+  readonly machineId?: MachineId | 'cloud'
+  readonly cloud?: import('@podium/model').CloudPlace
   readonly draftIssue?: { readonly repoPath: string; readonly issueId: IssueId }
   /** A plain start's existing task (POD-6523): joined, never painted. */
   readonly issueId?: IssueId
@@ -358,6 +359,8 @@ export class PoolLaunches {
       effectId: `eff_${randomUUID()}`,
       sessionId,
       target: args.target,
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.effort ? { effort: args.effort } : {}),
       agentKind: args.agentKind,
       ...(args.issueId !== undefined ? { issueId: args.issueId } : {}),
       ...(args.requestedDriverId !== undefined
@@ -779,7 +782,9 @@ export class PoolLaunches {
       home?.repoPath ??
       ''
     const machineId =
-      input.machineId ?? local?.target.machineId ?? (home?.machineId as MachineId | undefined)
+      input.machineId === 'cloud'
+        ? undefined
+        : (input.machineId ?? local?.target.machineId ?? (home?.machineId as MachineId | undefined))
     const agentKind =
       input.shell === true
         ? ('shell' as AgentKind)
@@ -848,6 +853,7 @@ export class PoolLaunches {
             ...(input.priority !== undefined ? { priority: input.priority } : {}),
             ...(input.stage !== undefined ? { stage: input.stage } : {}),
           })
+    if (input.machineId === 'cloud') Object.assign(issue, { cloudPlace: input.cloud ?? {} })
     const shown: LaunchIssueRow = proposed ? { ...issue, stage: 'proposed' } : issue
     const row: Record<string, unknown> = {}
     const source = shown as unknown as Record<string, unknown>

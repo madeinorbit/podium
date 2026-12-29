@@ -253,3 +253,29 @@ describe('folder owner: the indexed query answers like the old algorithm', () =>
     )
   })
 })
+
+it('a shell in the project folder belongs to no issue, one in an issue worktree to its issue (POD-9355)', async () => {
+  const store = await openTestStore(':memory:', TEST_MACHINE_ID)
+  stores.push(store)
+  const row = (id: string, seq: number, worktreePath: string): CorpusIssue => ({
+    id,
+    seq,
+    repoPath: '/r',
+    worktreePath,
+    archived: false,
+    deletedAt: null,
+  })
+  // The first once worked in the repository's main checkout itself.
+  await seed(store, ['/r'], [row('iss_main', 1, '/r'), row('iss_own', 2, '/r/.worktrees/own')])
+  const access = new DurableIssueAccessIndex(store.issues, store.grants, store.repos)
+  const folders = ['/r', '/r/', '/r/src', '/r/.worktrees/own', '/r/.worktrees/own/x']
+  expect([...(await access.shellIssuesForCwds(folders)).values()]).toEqual([
+    null,
+    null,
+    null,
+    'iss_own',
+    'iss_own',
+  ])
+  // Everything else still answers the issue that names the folder.
+  expect(await access.issueForCwd('/r')).toBe('iss_main')
+})

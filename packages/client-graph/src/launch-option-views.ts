@@ -34,7 +34,7 @@ export function launchOptionViews(pool: MobxPool) {
         const facts = (ids: Iterable<string>) =>
           [...ids].flatMap((id) => {
             const model = here(pool.model('machine', id))
-            return model ? [machineFacts(model as MachineModel)] : []
+            return model && !model.isSandbox ? [machineFacts(model as MachineModel)] : []
           })
         const ordered = headerEntities(pool).orders.get('machine')
         return ordered

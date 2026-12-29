@@ -17,6 +17,7 @@ import {
   openPeopleStoreSlices,
   type PeopleStoreSlice,
 } from '../test-support/people-store-slice'
+import { cloudMachineWireOf } from './cloud-machine-row'
 
 const ALICE = asUserId('mem_1AAAAAAAAAAAAAAAAAAAAAAAAAA')
 const BOB = asUserId('mem_1BBBBBBBBBBBBBBBBBBBBBBBBBB')
@@ -51,6 +52,9 @@ async function createCloudMachine(store: PeopleStoreSlice, id: string, owner: Us
   ).toBe(true)
   await store.cloudMachines.insert({
     machineId,
+    madeForIssueId: null,
+    purpose: 'machine',
+    provider: null,
     size: 'small',
     createdByUserId: owner,
     createdAt: AT,
@@ -90,11 +94,45 @@ async function share(store: PeopleStoreSlice, machineId: MachineId, grantee: Use
 }
 
 describe('a cloud machine row', () => {
+  it('distinguishes a saved deletion, an older save, and a completed restore from a wake', async () => {
+    const store = await slice()
+    const id = await createCloudMachine(store, 'sandbox')
+    const row = (await store.cloudMachines.get(id))!
+    const deleted = {
+      ...row,
+      purpose: 'sandbox',
+      powerDesired: 'deleted',
+      powerObserved: 'deleted',
+      workSaved: true,
+      savedAt: AT,
+    } as const
+    expect(cloudMachineWireOf(deleted).savedWork).toBe('held')
+    expect(cloudMachineWireOf({ ...deleted, deleteUnsaved: true }).savedWork).toBe('previous')
+    expect(cloudMachineWireOf({ ...deleted, workSaved: false }).savedWork).toBe('previous')
+    expect(cloudMachineWireOf({ ...deleted, savedAt: null }).savedWork).toBeUndefined()
+    const awake = {
+      ...deleted,
+      powerDesired: 'awake',
+      powerObserved: 'awake',
+      operationKind: 'create',
+      workSaved: false,
+    } as const
+    expect(cloudMachineWireOf({ ...awake, returnJson: '{}' }).savedWork).toBeUndefined()
+    expect(cloudMachineWireOf(awake).savedWork).toBe('restored')
+    expect(cloudMachineWireOf({ ...awake, operationKind: 'wake' }).savedWork).toBeUndefined()
+  })
+
   it('starts awake-wanted, provisioning, at generation 1, with no runtime and no operation', async () => {
     const store = await slice()
     const id = await createCloudMachine(store, 'cloud-1')
     expect(await store.cloudMachines.get(id)).toEqual({
       machineId: id,
+      madeForIssueId: null,
+      purpose: 'machine',
+      provider: null,
+      requestedProvider: null,
+      startOrder: null,
+      capacityWait: null,
       runtimeRef: null,
       size: 'small',
       powerDesired: 'awake',
@@ -105,7 +143,14 @@ describe('a cloud machine row', () => {
       observedAt: AT,
       failureCode: null,
       failureReason: null,
-      sleepAfterMinutes: 30,
+      sleepAfterMinutes: 10,
+      workSaved: false,
+      savedAt: null,
+      saveProblem: null,
+      unusedSince: null,
+      deleteAt: null,
+      deleteUnsaved: false,
+      returnJson: null,
       createdByUserId: ALICE,
       createdAt: AT,
     })
@@ -121,6 +166,9 @@ describe('a cloud machine row', () => {
     await expect(
       store.cloudMachines.insert({
         machineId: asMachineId('no-such-machine'),
+        madeForIssueId: null,
+        purpose: 'machine',
+        provider: null,
         size: 'small',
         createdByUserId: ALICE,
         createdAt: AT,
@@ -136,9 +184,16 @@ describe('a cloud machine row', () => {
       true,
     )
 
+    const wait = { kind: 'create', reason: 'limit', awake: 2, limit: 2 } as const
+    await store.cloudMachines.setCapacity(id, 1, wait)
+    expect(await store.cloudMachines.places()).toMatchObject([
+      { startOrder: 1, capacityWait: wait },
+    ])
     expect(await store.cloudMachines.setDesired(id, 'asleep', 1)).toBe(2)
+    await store.cloudMachines.setCapacity(id, 1, wait)
     expect(await store.cloudMachines.get(id)).toMatchObject({
       powerDesired: 'asleep',
+      capacityWait: null,
       generation: 2,
       operationRef: null,
       operationKind: null,
@@ -215,6 +270,9 @@ describe('a cloud machine row', () => {
     const id = await createCloudMachine(a, 'cloud-a')
     expect(await b.cloudMachines.get(id)).toBeUndefined()
     expect(await b.cloudMachines.all()).toEqual([])
+    expect(await b.cloudMachines.places()).toEqual([])
+    await b.cloudMachines.setCapacity(id, 1, { kind: 'create', reason: 'turn' })
+    expect((await a.cloudMachines.get(id))?.capacityWait).toBeNull()
     expect(await b.cloudMachines.ofMachines([id])).toEqual([])
     // B has no machine of that id: the key to `machines` is the workspace's (enforced where
     // foreign keys are: Postgres here, and every store).
@@ -222,6 +280,9 @@ describe('a cloud machine row', () => {
       await expect(
         b.cloudMachines.insert({
           machineId: id,
+          madeForIssueId: null,
+          purpose: 'machine',
+          provider: null,
           size: 'small',
           createdByUserId: ALICE,
           createdAt: AT,

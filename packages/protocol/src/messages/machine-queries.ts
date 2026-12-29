@@ -55,6 +55,10 @@ import {
   LoginExportRequest,
   LoginInstallAnswer,
   LoginInstallRequest,
+  SandboxLoginExportAnswer,
+  SandboxLoginExportRequest,
+  SandboxLoginInstallAnswer,
+  SandboxLoginInstallRequest,
 } from './credentials'
 import {
   DesktopActionResult,
@@ -64,6 +68,7 @@ import {
 } from './desktop'
 import { GitReadOp } from './discovery'
 import { canonicalAssetType, DirListAnswer, FileReadAnswer } from './files'
+import { GitCredentialAsk, GitCredentialExportAnswer, GitIdentityAnswer } from './git-credential'
 import { GitProbeTargetWire } from './git-probe'
 import { GitHubCliStatusWire, GitHubRepositoryWire } from './github'
 import { HostMemoryBreakdown, ReclaimDiskEstimate } from './host'
@@ -289,6 +294,29 @@ const TranscriptAddress = {
   pathHint: z.string().max(4096).optional(),
 }
 
+/** Setup travels only over the same private links as a login. A file is UTF-8 text. */
+const SetupPath = z.string().min(1).max(384)
+const SetupBundle = z.object({
+  files: boundedArray(z.object({ path: SetupPath, text: z.string().max(128 * 1024) }), 512),
+  omitted: boundedArray(
+    z.object({
+      path: SetupPath,
+      reason: z.enum([
+        'secret detected',
+        'needs its secret',
+        'local command',
+        'unsafe content',
+        'too large',
+        'unreadable',
+        'bundle limit',
+      ]),
+    }),
+    256,
+  ),
+  servers: boundedArray(SetupPath, 256),
+})
+export type SandboxSetupBundle = z.infer<typeof SetupBundle>
+
 /**
  * THE KINDS, a fixed list; new kinds are added here and nowhere else in the transport.
  *
@@ -303,8 +331,42 @@ const TranscriptAddress = {
  *   command, because a command is saved and the login file must never be. Its daemon side is
  *   guarded by the login's identity, so a repeat installs the same account or keeps a different
  *   one, never a third.
+ * - `login.sandbox-export` and `login.sandbox-install` (POD-9336): the same two steps for the
+ *   person's own cloud sandbox, under the same rules, with a copy that holds no refresh token.
  */
 export const MACHINE_QUERY_KINDS = {
+  cloudSleepCheck: machineQueryKind({
+    kind: 'cloud.sleepCheck',
+    request: z.object({}),
+    answer: z.object({
+      working: z.boolean(),
+      terminalOpen: z.boolean(),
+      workingSessionIds: boundedArray(z.string().max(512), WIRE_ANSWER_LIST_MAX),
+      terminalSessionIds: boundedArray(z.string().max(512), WIRE_ANSWER_LIST_MAX),
+    }),
+    timeoutMs: 10_000,
+    askedBy: ['member', 'server'],
+  }),
+  /** What a sandbox holds that no origin has (POD-9333), for the person about to delete it. */
+  cloudUnsavedWork: machineQueryKind({
+    kind: 'cloud.unsavedWork',
+    request: z.object({ repos: z.array(z.string().min(1).max(4096)).max(60) }),
+    answer: z.object({
+      work: boundedArray(
+        z.object({
+          repoPath: z.string().max(4096),
+          worktreePath: z.string().max(4096).optional(),
+          branch: z.string().max(512).optional(),
+          commits: z.number().int().nonnegative(),
+          files: z.number().int().nonnegative(),
+          stashes: z.number().int().nonnegative(),
+        }),
+        WIRE_ANSWER_LIST_MAX,
+      ),
+    }),
+    timeoutMs: 20_000,
+    askedBy: ['server'],
+  }),
   loginExport: machineQueryKind({
     kind: 'login.export',
     request: LoginExportRequest,
@@ -322,6 +384,60 @@ export const MACHINE_QUERY_KINDS = {
     timeoutMs: 15_000,
     askedBy: ['server'],
     secret: true,
+  }),
+  sandboxSetupExport: machineQueryKind({
+    kind: 'setup.sandbox-export',
+    request: z.object({ known: z.string().max(64).optional() }),
+    answer: z.object({ bundle: SetupBundle.optional() }),
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxSetupInstall: machineQueryKind({
+    kind: 'setup.sandbox-install',
+    request: z.object({ version: z.number().int().positive(), bundle: SetupBundle.optional() }),
+    answer: z.object({ version: z.number().int().nonnegative() }),
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxLoginExport: machineQueryKind({
+    kind: 'login.sandbox-export',
+    request: SandboxLoginExportRequest,
+    answer: SandboxLoginExportAnswer,
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  sandboxLoginInstall: machineQueryKind({
+    kind: 'login.sandbox-install',
+    request: SandboxLoginInstallRequest,
+    answer: SandboxLoginInstallAnswer,
+    maxAnswerBytes: 4 * 1024,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  /** A member's own git login on this machine, for their cloud sandbox (POD-9341). Asked only by
+   *  the server, only of a machine in the member's custody, only when they allowed it. */
+  gitCredentialExport: machineQueryKind({
+    kind: 'git.credential.export',
+    request: GitCredentialAsk,
+    answer: GitCredentialExportAnswer,
+    timeoutMs: 15_000,
+    askedBy: ['server'],
+    secret: true,
+  }),
+  /** This machine's global git identity, for the commits of its member's cloud sandboxes. */
+  gitIdentity: machineQueryKind({
+    kind: 'git.identity',
+    request: z.object({}),
+    answer: GitIdentityAnswer,
+    maxAnswerBytes: 4 * 1024,
+    timeoutMs: 5_000,
+    askedBy: ['server'],
   }),
   codexComplete: machineQueryKind({
     kind: 'codex.complete',

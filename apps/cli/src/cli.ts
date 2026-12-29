@@ -111,6 +111,7 @@ const SELF_PARSED_FLAGS: Readonly<Record<string, FlagDeclaration>> = {
   restart: declareFlags({ known: [] }),
   doctor: declareFlags({ known: [], booleans: ['fix', 'report'] }),
   'join-config': declareFlags({ known: [] }),
+  'machine-key': declareFlags({ known: [] }),
   'move-recover': declareFlags({ known: [], booleans: ['stay-here'] }),
   'set-server': declareFlags({ known: [] }),
   'server-transfer-promote': declareFlags({ known: [] }),
@@ -247,6 +248,8 @@ export type LaunchPlan =
   /** `podium vault status|reset --confirm`: the credential vault's key (POD-6889). */
   | { kind: 'vault'; args: string[] }
   | { kind: 'join-config'; token: string }
+  /** `podium machine-key`: this machine's public key, made if there is none (POD-9344). */
+  | { kind: 'machine-key' }
   | { kind: 'move-recover'; stayHere?: true }
   | { kind: 'set-server'; target: string }
   | { kind: 'server-transfer-promote'; transferId: string }
@@ -793,11 +796,17 @@ export function resolvePlan(
   if (argv[0] === 'instance') return { kind: 'instance', args: argv.slice(1) }
   if (argv[0] === 'vault') return { kind: 'vault', args: argv.slice(1) }
   // `podium join-config <TOKEN>`: non-interactive daemon configuration from a join token
-  // (used by `install.sh --join`). Writes config; the daemon is started separately.
+  // (used by `install.sh --join`). Writes config; the daemon is started separately. `-` reads
+  // the token from stdin, so that it shows in no process list (a cloud machine's enrollment).
   if (argv[0] === 'join-config') {
     return argv[1]
       ? { kind: 'join-config', token: argv[1] }
       : { kind: 'usage-error', message: 'usage: podium join-config <TOKEN>' }
+  }
+  if (argv[0] === 'machine-key') {
+    return argv.length === 1
+      ? { kind: 'machine-key' }
+      : { kind: 'usage-error', message: 'usage: podium machine-key' }
   }
   // `podium set-server <url-or-join-code>`: rotate ONLY the server URL a joined daemon /
   // client dials (issue #19). Preserves machine identity + token, so no re-pair.
@@ -1064,7 +1073,8 @@ export function helpText(enabledFeatures: ReadonlySet<FeatureId> = new Set()): s
     '  setup --repair        Back up an invalid config.json',
     '  setup --join <TOKEN> [--persist systemd|detached]',
     '                        Non-interactive join to a server',
-    '  join-config <TOKEN>   Write daemon join config from a token (no start)',
+    '  join-config <TOKEN|-> Write daemon join config from a token, or from stdin (no start)',
+    "  machine-key           Print this machine's public key; makes the key if there is none",
     '  move-recover          Check the new server after an interrupted move on this host',
     '  set-server <url|join-code>',
     '                        Rotate the server URL without re-pairing',
@@ -1697,6 +1707,14 @@ export async function main(
     return
   }
 
+  // GIT'S CREDENTIAL HELPER IN A CLOUD SANDBOX (POD-9341): git runs it for every login and reads its
+  // stdout, so it answers before anything here claims state, migrates a config or logs.
+  if (argv[0] === 'git-credential') {
+    const { gitCredentialMain } = await import('./git-credential-cli')
+    process.exitCode = await gitCredentialMain(argv.slice(1))
+    return
+  }
+
   // The immutable shell calls its bundled CLI once, before launching an installed
   // supervisor. This must precede state claiming, config migrations and all identity
   // initialization: payload delivery has no authority to change those records.
@@ -1965,15 +1983,20 @@ export async function main(
       return
     }
     case 'join-config': {
-      const { applyJoinToken } = await import('./cli-join')
+      const { applyJoinToken, readJoinToken } = await import('./cli-join')
       try {
-        const { name, warning } = await applyJoinToken(plan.token)
+        const { name, warning } = await applyJoinToken(await readJoinToken(plan.token))
         console.log(`podium configured to join as "${name}"`)
         if (warning) console.warn(`\nWarning: ${warning}`)
       } catch (e) {
         console.error(`invalid join token: ${(e as Error).message}`)
         process.exit(2)
       }
+      return
+    }
+    case 'machine-key': {
+      const { ensureMachinePublicKey } = await import('@podium/runtime/setup-enrollment')
+      console.log(ensureMachinePublicKey())
       return
     }
     case 'vault': {

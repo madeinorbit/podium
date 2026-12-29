@@ -32,6 +32,7 @@ import '../files/machine-queries'
 import '../git/queries'
 import '../inference/codex-query'
 import '../machines/login-queries'
+import '../sandbox-git/setting'
 import '../machines/refresh-query'
 import '../machines/small-queries'
 import '../memory/lake'
@@ -554,7 +555,7 @@ describe('dir.browse access', () => {
     const capabilityRejection = vi.fn(async () => rejection)
     const link = {}
     const service = new MachineQueryService({
-      store: {} as never,
+      store: { cloudMachines: { get: async () => undefined } } as never,
       link: () => link,
       linkSupports: () => true,
       send: (_machineId, message) => {

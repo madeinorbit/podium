@@ -98,6 +98,10 @@ export function peekPathFor(input: {
   return join(input.repoPath, PEEK_DIR, name)
 }
 
+/** A presence check must never ask the origin for the other machine's unpushed commits.
+ * The empty transport list also works on Git versions predating GIT_NO_LAZY_FETCH. */
+export const LOCAL_OBJECTS_ONLY = { GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' }
+
 /** Of `shas`, the ones that name a commit in the repository at `cwd`, in their order. */
 export async function knownCommits(cwd: string, shas: readonly string[]): Promise<string[]> {
   if (shas.length === 0) return []
@@ -107,7 +111,7 @@ export async function knownCommits(cwd: string, shas: readonly string[]): Promis
       ['-C', cwd, 'cat-file', '--batch-check=%(objectname) %(objecttype)'],
       {
         stdio: ['pipe', 'pipe', 'pipe'],
-        env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+        env: { ...process.env, ...LOCAL_OBJECTS_ONLY, LC_ALL: 'C', LANG: 'C' },
       },
     )
     let stdout = ''

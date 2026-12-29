@@ -73,6 +73,7 @@ export function CapabilityAgentItem({
       <DropdownMenuItem
         data-testid="capability-agent-item"
         data-agent-label={label}
+        aria-description={status.description}
         data-refused={reason ? 'true' : undefined}
         disabled={reason !== undefined}
         onClick={onSelect}
@@ -80,6 +81,14 @@ export function CapabilityAgentItem({
         {icon}
         <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap">
           {label}
+          {status.description && (
+            <span
+              aria-hidden="true"
+              className="block whitespace-normal text-xs font-normal text-foreground/80"
+            >
+              {status.description}
+            </span>
+          )}
         </span>
         {hint && <span className={MENU_HINT}>{hint}</span>}
         {selected && <Check className="size-3 flex-none text-text-faint" aria-hidden="true" />}

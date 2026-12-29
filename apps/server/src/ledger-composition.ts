@@ -40,6 +40,8 @@ import './modules/sessions/workspace-peek'
 // removal is created by an api process or the background worker, and ended by whichever role
 // ended its command; the sign-ins summary is a machine query any api process passes on.
 import './modules/credentials/removal-commands'
+import './modules/cloud/prepare-sleep'
+import './modules/cloud/project-hooks'
 import './modules/desktop/sign-ins'
 // A desktop action (POD-8123): the live control kind `desktop.act`, acted from any role's process
 // and sent by the one that holds the machine's link.
@@ -79,6 +81,12 @@ import './modules/sessions/session-remove-command'
 // process that starts the issue or ends the failed run; each leg's end, in whichever role ended
 // it (the worker's expiry included), creates the next one or finishes the start.
 import './modules/issues/branch-transfer'
+// An agent's own branch, saved in Podium and brought to its task (POD-9345): created by the turn's
+// end or the session's, ended wherever the command ends.
+import './modules/cloud/agent-branches'
+import { endSandboxesOf } from './modules/cloud/end'
+// A deleted sandbox's return (POD-9333): each step's end, wherever it ends, makes the next one.
+import './modules/cloud/return'
 // Moving a session to another machine (POD-8072): the opening is a request; each leg's end, in
 // whichever role ended it (the worker's expiry included), moves the record and creates the next.
 import './modules/sessions/handoff/move'
@@ -351,7 +359,10 @@ function installStoreWriteHooks(
   // the feed inside its own transaction, from a command, a job or the control plane's report.
   store.cloudMachines.setLogCommit(changeLogCommit(writes.system('feed.cloudMachines')))
   store.users.setMemberRemoved(async (userId, deleted) => {
-    await asSystemWrite(async () => await store.removeMemberData(userId, deleted))
+    await asSystemWrite(async () => {
+      await store.removeMemberData(userId, deleted)
+      await endSandboxesOf(store, userId)
+    })
   })
   // ONE HOOK ON THE SETTINGS BLOB WRITE (POD-6677): every write of `meta['settings']`
   // publishes the instance settings record to every member inside its own transaction.

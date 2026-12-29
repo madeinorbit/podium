@@ -39,7 +39,7 @@ function readCatalog(pool: MobxPool): SettingsCatalog {
     // The machines I may see: those with my own access row.
     machines: catalog.machines.flatMap((id) => {
       const machine = here(pool.model('machine', id))
-      return machine && machine.use !== undefined ? [machine] : []
+      return machine && !machine.isSandbox && machine.use !== undefined ? [machine] : []
     }),
     repos: catalog.repositories.flatMap((id) => {
       const row = omitGone(pool.row('settingsRepository', id))

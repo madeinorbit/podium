@@ -53,6 +53,7 @@ import type { SessionStore } from '../../store'
 import type { MachineCommandRow } from '../../store/machine-commands'
 import { moved } from '../../store/messages'
 import type { MessageRow, SessionRow } from '../../store/types'
+import { setupNotice } from '../cloud/project-environment'
 import { blobDeletionsFor } from '../files/delete-blobs-later'
 import { fileJobStorage } from '../files/job-storage'
 import { IssueArtifactStore } from '../issues/artifact-store'
@@ -367,6 +368,11 @@ defineCommandKind<SessionDeliverCommandBody>({
         await store.sync.holdQueuedDelivery(row.id)
       }
     }
+    const initialPrompt = isInitialPromptRow(sessionId, row)
+    const notice =
+      initialPrompt && session.agentKind !== 'shell'
+        ? await setupNotice(store, command.machineId, session.cwd)
+        : undefined
     const prepared: SessionDeliverCommandBody = {
       sessionId,
       rowId: row.id,
@@ -374,7 +380,8 @@ defineCommandKind<SessionDeliverCommandBody>({
       delivery: row.delivery,
       recovery,
       ...(heldDurably ? { held: 'durable' as const } : {}),
-      initialPrompt: isInitialPromptRow(sessionId, row),
+      initialPrompt,
+      ...(notice ? { setupNotice: notice } : {}),
       ...(recovery && row.deliveryJournal ? { deliveryJournal: row.deliveryJournal } : {}),
       attempts: row.attempts,
       ...(row.attachments?.length

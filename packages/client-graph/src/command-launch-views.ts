@@ -123,7 +123,7 @@ function createCommandLaunchViews(pool: MobxPool) {
     // new value when a machine's online or harnesses move.
     return catalog.machines.flatMap((id) => {
       const model = here(pool.model('machine', id))
-      return model ? [machineFacts(model as MachineModel)] : []
+      return model && !model.isSandbox ? [machineFacts(model as MachineModel)] : []
     })
   })
   const sessionMembership = computed(() => {
@@ -149,7 +149,10 @@ function createCommandLaunchViews(pool: MobxPool) {
           return row ? [row] : []
         })
       const repos = catalog.repositories.flatMap((id) => here(pool.model('repository', id)) ?? []),
-        machines = catalog.machines.flatMap((id) => here(pool.model('machine', id)) ?? [])
+        machines = catalog.machines.flatMap((id) => {
+          const machine = here(pool.model('machine', id))
+          return machine && !machine.isSandbox ? [machine] : []
+        })
       const repoViews: RepoView[] = []
       for (const id of catalog.repos) {
         if (!read('commandRepo', id)) continue

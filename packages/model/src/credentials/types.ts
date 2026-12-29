@@ -23,6 +23,7 @@ export const CREDENTIAL_TYPE_IDS = [
   'xai.grok-login',
   'google.api-key',
   'google.antigravity-login',
+  'git.token',
 ] as const
 
 export type CredentialTypeId = (typeof CREDENTIAL_TYPE_IDS)[number]
@@ -50,6 +51,18 @@ export interface CredentialTypeSpec {
 }
 
 export const CREDENTIAL_TYPES: Readonly<Record<CredentialTypeId, CredentialTypeSpec>> = {
+  // A token for a git host (POD-9341). Its host and user name are on its identity; only its
+  // owner's own cloud sandboxes use it, through `podium git-credential`.
+  'git.token': {
+    id: 'git.token',
+    provider: 'git',
+    title: 'Git token',
+    store: 'vault',
+    renewal: 'none',
+    obtain: ['paste'],
+    sharing: 'free',
+    revocation: 'none',
+  },
   'google.api-key': {
     id: 'google.api-key',
     provider: 'google',

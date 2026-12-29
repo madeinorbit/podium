@@ -28,6 +28,7 @@ import {
   isIssueClosed,
   isPersonCapability,
   issueAllowedActions,
+  placeFields,
   SHARED_MACHINE_ACCOUNT_WARNING,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
@@ -46,6 +47,15 @@ import { IssueNotFound } from './service/not-found'
 import type { IssueCommandResult } from './service/reads'
 import { IssueRefusal } from './service/refusal'
 import { becameCoordinatorText, seatRefusal, seatText } from './service/seat'
+
+/** Where the command's input places the task (POD-9344), as its row says it. */
+function placeOf(input: Parameters<typeof placeFields>[0]): ReturnType<typeof placeFields> {
+  try {
+    return placeFields(input)
+  } catch (error) {
+    throw new IssueRefusal(error instanceof Error ? error.message : String(error))
+  }
+}
 
 /**
  * THE ISSUE COMMAND TABLE: every issue command's handler, joined to its L1
@@ -318,6 +328,7 @@ async function workMachineGate(
   const row = await ctx.reports.getMeta(id)
   if (!row) return {}
   const machineId = await ctx.gitWorkflow.workMachine(row.id, human)
+  if (machineId === undefined) return {}
   const standing = await ctx.deps.machineStanding(principal, machineId)
   const theirs = row.ownerUserId !== human
   const elsewhere = standing.custodian !== null && standing.custodian !== human
@@ -1075,7 +1086,13 @@ const defs = {
         // THE ASSIGNEE OF A NEW TASK (POD-6287): the creating human, or for an
         // agent its delegating human. A person may name another member; an
         // agent naming anyone but its own human is refused like a reassignment.
-        const { assignee, ...fields } = input
+        const { assignee, machineId, cloud, ...said } = input
+        const place = placeOf({ machineId, cloud })
+        const fields = {
+          ...said,
+          ...(place.machineId ? { machineId: place.machineId } : {}),
+          ...(place.cloudPlace ? { cloudPlace: place.cloudPlace } : {}),
+        }
         const named =
           assignee === undefined ||
           (personHuman(ctx) === undefined &&
@@ -1181,7 +1198,8 @@ const defs = {
           }
           // `assignee` is a REASSIGNMENT, not a free-text field (POD-6287): it
           // moves the owner, with the reassignment's rules.
-          const { assignee, ...patch } = p
+          const { assignee, machineId, cloud, ...said } = p
+          const patch = { ...said, ...placeOf({ machineId, cloud }) }
           const owner = assignee === undefined ? undefined : await assigneeNamed(ctx, assignee)
           const viewer = ctx.markerUser()
           return await ctx.crud.update(input.id, patch, {

@@ -31,7 +31,7 @@ import type {
   TabOrderWire,
   UserPreferencesWire,
 } from '@podium/model'
-import { IssueProjection, type IssueUserStateWire } from '@podium/model'
+import { IssueProjection, type IssueUserStateWire, placeFields } from '@podium/model'
 import { commandStatusOf } from '@podium/protocol/command-status'
 import type { OutboxEntry } from './outbox'
 import {
@@ -247,6 +247,9 @@ export function issueUpdateRoute(patch: OverlayPatch): OverlayPatch {
     if (ISSUE_DOCUMENT_KEYS.has(key)) issue[key] = { value }
     else if (ISSUE_PROJECTION_KEYS.has(key)) issue[key] = value
   }
+  // The wire takes a place. A record only carries an assigned machine id.
+  if ('machineId' in patch || 'cloud' in patch)
+    Object.assign(issue, placeFields(patch as Parameters<typeof placeFields>[0]))
   return issue
 }
 

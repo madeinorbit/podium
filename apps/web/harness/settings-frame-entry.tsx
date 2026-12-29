@@ -9,6 +9,7 @@ import { ThemeProvider } from '@/app/theme'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Toaster } from '@/components/ui/sonner'
+import { CloudPlaces } from '@/features/machines/cloud-place'
 import { SettingsView } from '@/features/settings/SettingsView'
 import { Row } from '@/features/settings/sections/shared'
 import {
@@ -92,6 +93,13 @@ function Harness() {
 }
 createRoot(document.getElementById('root')!).render(
   <ServerCapabilitiesContext.Provider value={hosted ? cloudServer : legacyServerCapabilities}>
-    <Harness />
+    {params.get('page') === 'cloud' ||
+    (params.get('page') === 'projects' && params.has('sandbox')) ? (
+      <CloudPlaces>
+        <Harness />
+      </CloudPlaces>
+    ) : (
+      <Harness />
+    )}
   </ServerCapabilitiesContext.Provider>,
 )

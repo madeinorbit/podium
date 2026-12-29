@@ -249,8 +249,14 @@ export const OPTIMISTIC_SEND_CEILING_MS = 30_000
 export interface ChatActivity {
   label: string
   tone: AgentBadge['tone']
-  /** Optimistic transport state before the runtime reports real computation. */
-  transient?: 'just-sent'
+  /** A hand-off before the runtime reports real computation. */
+  transient?: 'just-sent' | 'waking'
+}
+
+const wakingActivity: ChatActivity = {
+  label: 'Waking the agent…',
+  tone: 'working',
+  transient: 'waking',
 }
 
 /**
@@ -365,7 +371,7 @@ export function chatActivity(
   offer = meta?.offer,
 ): ChatActivity | null {
   if (!meta) return null
-  if (sessionWaking(meta, justSent)) return { label: 'Waking the agent…', tone: 'working' }
+  if (sessionWaking(meta, justSent)) return wakingActivity
   const parked = meta.status === 'hibernated' || meta.status === 'exited'
   const badge = agentBadge(meta, undefined, offer)
   if (badge?.tone === 'working' && !parked) {
@@ -405,8 +411,7 @@ export function phoneChatActivity(
   wakeRequestedAt?: number | null,
 ): ChatActivity | null {
   if (!meta) return null
-  if (phoneSessionWaking(meta, justSent, wakeRequestedAt))
-    return { label: 'Waking the agent…', tone: 'working' }
+  if (phoneSessionWaking(meta, justSent, wakeRequestedAt)) return wakingActivity
   const parked = meta.status === 'hibernated' || meta.status === 'exited'
   const badge = agentBadge(meta, undefined, offer)
   if (badge?.tone === 'working' && !parked) {
@@ -647,7 +652,9 @@ export function formatCompactDuration(ms: number): string {
  *  Code", "codex"), or the cwd basename (codex seeds the title with the
  *  directory). Nothing has been asked of it yet, so surfaces label it as a new
  *  session instead of parroting the harness name. */
-export function isUnstartedSession(s: SessionView): boolean {
+export function isUnstartedSession(
+  s: Pick<SessionView, 'name' | 'title' | 'agentKind' | 'cwd'>,
+): boolean {
   if (s.name?.trim()) return false
   const title = s.title
     .replace(/^[\p{So}\p{Sk}·•\s]+/u, '')

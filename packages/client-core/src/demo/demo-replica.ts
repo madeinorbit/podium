@@ -210,9 +210,11 @@ export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityR
  * `mentionIssues`, …) build from replica EVENTS. Publish the install with
  * {@link publishDemoSlice} once the pool has attached (see below).
  */
-export function createDemoReplica(): KernelBackedReplica {
+export function createDemoReplica(
+  seed: readonly EntityRecord[] = buildDemoEntityRecords(),
+): KernelBackedReplica {
   const records = new Map<string, EntityRecord>()
-  for (const record of buildDemoEntityRecords()) {
+  for (const record of seed) {
     records.set(recordKey(record.entity, record.entityId), record)
   }
   return createKernelReplica({

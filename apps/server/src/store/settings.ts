@@ -249,6 +249,22 @@ export type InstancePreferencesFeedCapture = (
   next?: PodiumSettings,
 ) => Promise<void>
 
+const projectPrefix = (machineId: MachineId) => 'project_setup:' + JSON.stringify(machineId)
+
+export type ProjectReceipt = {
+  repoId: string
+  path: string
+  sessionId: string
+  setup: import('@podium/protocol/daemon').ProjectHookReport
+  resume?: import('@podium/protocol/daemon').ProjectHookReport
+}
+
+/** A pointer only. File names, omissions and contents stay in the sealed object. */
+export type SandboxSetupRef = {
+  version: number
+  saved?: { id: string; digest: string; source: MachineId; keyId: string; hasFiles: boolean }
+}
+
 export class SettingsRepository {
   readonly committedRows: CommittedRows<typeof workspaceMeta.$inferSelect>
   private instanceFeedCapture: InstancePreferencesFeedCapture | undefined
@@ -422,6 +438,45 @@ export class SettingsRepository {
       await this.writeMeta(key, String(now))
       return now
     })
+  }
+
+  /** Receipt outlives command retention, so a later agent never runs setup twice. */
+  async projectReceipt(machineId: MachineId, repoId: string): Promise<ProjectReceipt | undefined> {
+    const row = await workspaceValue(this.db).get({
+      key: projectPrefix(machineId) + ':' + repoId,
+    })
+    return row && JSON.parse(row.value)
+  }
+
+  async saveProjectReceipt(machineId: MachineId, receipt: ProjectReceipt) {
+    await this.writeMeta(projectPrefix(machineId) + ':' + receipt.repoId, JSON.stringify(receipt))
+  }
+
+  private projectRows(machineId: MachineId) {
+    const prefix = projectPrefix(machineId)
+    return workspaceValuesBetween(this.db).all({ first: prefix + ':', end: prefix + ';' })
+  }
+
+  async projectReceipts(machineId: MachineId): Promise<ProjectReceipt[]> {
+    return (await this.projectRows(machineId)).map(({ value }) => JSON.parse(value))
+  }
+
+  async forgetProjects(machineId: MachineId) {
+    for (const { key } of await this.projectRows(machineId)) {
+      await this.committedRows.write(
+        async () => await deleteWorkspaceValue(this.db).all({ key }),
+        'delete',
+      )
+    }
+  }
+
+  async sandboxSetup(user: UserId): Promise<SandboxSetupRef> {
+    const row = await workspaceValue(this.db).get({ key: `sandbox_setup:${user}` })
+    return row ? JSON.parse(row.value) : { version: 0 }
+  }
+
+  async saveSandboxSetup(user: UserId, ref: SandboxSetupRef) {
+    await this.writeMeta(`sandbox_setup:${user}`, JSON.stringify(ref))
   }
 
   async noticeMailState(
@@ -606,6 +661,18 @@ export class SettingsRepository {
     const row = await workspaceValue(this.db).get({ key: HIBERNATION_REVISION_KEY })
     const stored = row ? Number(row.value) : Number.NaN
     return Number.isInteger(stored) && stored >= 1 ? stored : 1
+  }
+
+  /** Like hibernationRevision, per machine. Independent of a provider operation's generation. */
+  async cloudSleepRevision(machineId: MachineId): Promise<number> {
+    const row = await workspaceValue(this.db).get({ key: `cloud_sleep_revision:${machineId}` })
+    return Number(row?.value ?? 1)
+  }
+
+  async advanceCloudSleepRevision(machineId: MachineId): Promise<number> {
+    const revision = (await this.cloudSleepRevision(machineId)) + 1
+    await this.writeMeta(`cloud_sleep_revision:${machineId}`, String(revision))
+    return revision
   }
 
   /**

@@ -17,3 +17,25 @@ export async function applyJoinToken(token: string): Promise<{ name: string; war
   ])
   return applyJoin(token, uiUrl, identity)
 }
+
+/** The largest token read from stdin: a join payload is a few hundred characters. */
+const MAX_STDIN_TOKEN_BYTES = 64 * 1024
+
+/** The token as given, or from stdin for `-`, which keeps it out of the process list. */
+export async function readJoinToken(
+  token: string,
+  input: AsyncIterable<Uint8Array | string> = process.stdin,
+): Promise<string> {
+  if (token !== '-') return token
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of input) {
+    const bytes = Buffer.from(chunk as Uint8Array)
+    size += bytes.length
+    if (size > MAX_STDIN_TOKEN_BYTES) throw new Error('the token on stdin is too long')
+    chunks.push(bytes)
+  }
+  const read = Buffer.concat(chunks).toString('utf8').trim()
+  if (read === '') throw new Error('no token on stdin')
+  return read
+}

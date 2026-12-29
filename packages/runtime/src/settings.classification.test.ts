@@ -103,6 +103,7 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     ['concertmaster', model.ConcertmasterPreferences],
     ['timeZone', model.PersonTimeZone],
     ['memory', model.MemoryPreferences],
+    ['sandboxes', model.SandboxPreferences],
   ]
 
   it('pins EVERY composable member, not a sample', () => {
@@ -126,13 +127,7 @@ describe('the blob COMPOSES the model schemas — no restatement', () => {
     const notif = unwrapDefault(shape.notifications) as z.AnyZodObject
     // Key ORDER, not just membership: reordering a persisted blob's JSON is an
     // invisible change with a real diff surface.
-    expect(Object.keys(notif.shape)).toEqual([
-      'web',
-      'email',
-      'emailMuted',
-      'ntfyTopic',
-      'notices',
-    ])
+    expect(Object.keys(notif.shape)).toEqual(['web', 'email', 'emailMuted', 'ntfyTopic', 'notices'])
     expect(notif.shape.web).toBe(model.NotificationRouting.shape.web)
     expect(notif.shape.email).toBe(model.NotificationRouting.shape.email)
     expect(notif.shape.emailMuted).toBe(model.NotificationRouting.shape.emailMuted)
@@ -208,6 +203,7 @@ describe('the composed blob still parses exactly as before', () => {
       concertmaster: { activityLabels: true },
       timeZone: '',
       memory: { enabled: true, budgetTokens: 800 },
+      sandboxes: { useMachineGitLogins: false, bringAgentSetup: false, sandbox: 'task' },
     })
   })
 
@@ -234,6 +230,7 @@ describe('the composed blob still parses exactly as before', () => {
       'concertmaster',
       'timeZone',
       'memory',
+      'sandboxes',
     ])
     expect(Object.keys(parsed.notifications)).toEqual(['web', 'ntfyTopic', 'notices'])
   })

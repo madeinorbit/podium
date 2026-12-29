@@ -7,11 +7,18 @@ import { permissiveFixturePrincipal } from './test-support/capabilities'
 import { requestPartsOf } from './test-support/request-parts'
 
 describe('cloud router', () => {
-  it('serves only the cloud machine availability query', () => {
+  it('serves cloud reads only', () => {
     const procedures = Object.entries(appRouter._def.procedures).filter(([name]) =>
       name.startsWith('cloud.'),
     )
-    expect(procedures.map(([name]) => name)).toEqual(['cloud.capabilities'])
+    expect(procedures.map(([name]) => name)).toEqual([
+      'cloud.projectEnvironment',
+      'cloud.projectLog',
+      'cloud.capabilities',
+      'cloud.deletePreview',
+      'cloud.agentSetup',
+      'cloud.settings',
+    ])
     const procedure = procedures[0]?.[1] as unknown as { _def?: { type?: string } } | undefined
     expect(procedure?._def?.type).toBe('query')
   })
@@ -30,7 +37,17 @@ describe('cloud router', () => {
         principal: permissiveFixturePrincipal(registry.workspaceId, operator),
       })
 
-      await expect(call.cloud.capabilities()).resolves.toEqual({ enabled: false, sizes: [] })
+      await expect(call.cloud.agentSetup()).resolves.toBeNull()
+      await expect(call.cloud.settings()).resolves.toEqual({
+        githubApp: false,
+        canSetSleepAfter: true,
+        admin: { providers: [], limits: null },
+      })
+      await expect(call.cloud.capabilities()).resolves.toMatchObject({
+        enabled: false,
+        sizes: [],
+        sandboxChoices: [],
+      })
     } finally {
       await registry.dispose()
     }

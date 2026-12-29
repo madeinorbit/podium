@@ -76,6 +76,7 @@ export interface DaemonReportKinds {
     MachineReportBody<'conversationScanDiagnostics'>
   >
   readonly machineQuota: ReportValue<MachineReportBody<'machineQuota'>>
+  readonly idleSleepDue: ReportEvent<MachineReportBody<'idleSleepDue'>>
   readonly machineQuotaHistory: ReportEvent<MachineReportBody<'machineQuotaHistory'>>
   readonly sessionAgentState: ReportValue<MachineReportBody<'sessionAgentState'>>
   readonly sessionObserverIdentity: ReportValue<MachineReportBody<'sessionObserverIdentity'>>
@@ -178,6 +179,7 @@ function declareDaemonReportKinds(
       equals: equalMachineQuota,
       minGapMs: MACHINE_QUOTA_MIN_GAP_MS,
     }),
+    idleSleepDue: store.event(kinds.idleSleepDue),
     machineQuotaHistory: store.event(kinds.machineQuotaHistory),
     sessionAgentState: store.value(kinds.sessionAgentState, {
       key: (body) => body.sessionId,

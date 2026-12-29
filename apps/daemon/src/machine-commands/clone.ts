@@ -22,6 +22,11 @@
  *      ends `failed` `clone` with git's last 32 KB. On success the origin and the head are read
  *      from the clone's own config. The marker goes last.
  *
+ * IN A CLOUD SANDBOX (`sandbox: true`, POD-9341) the clone always goes over https with git's logins
+ * from Podium: a `git@` or `ssh://` address is turned into its https form, a GitHub repository is
+ * cloned by its address, and nothing needs to be signed in. A clone that failed because no source
+ * had a login ends `failed` `no-git-access`, its `error` the sentence that names what to connect.
+ *
  * AFTER A DAEMON RESTART (`onRestart: { check }`), one of three answers, and a folder this command
  * did not make is never removed:
  *  - a complete clone of the repository at the folder → `succeeded` with its result;
@@ -35,9 +40,10 @@ import { type ChildProcess, spawn } from 'node:child_process'
 import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, isAbsolute, join } from 'node:path'
-import { normalizeOriginUrl } from '@podium/model'
+import { httpsOriginUrl, normalizeOriginUrl } from '@podium/model'
 import type { GitHubCliStatusWire } from '@podium/protocol'
 import {
+  MACHINE_COMMAND_PROGRESS_MIN_GAP_MS,
   MANAGED_CLONES_FOLDER,
   RepoCloneCommandBody,
   type RepoCloneCommandResult,
@@ -47,6 +53,7 @@ import { cutGitOutput } from '../git/output'
 import { RepoBusyError, type RepoLockOptions, withWorktreePathLock } from '../git/repo-lock'
 import { type GitRunner, runGit } from '../git/run-git'
 import { githubCliStatus } from '../github-cli'
+import { currentSandboxGit, type SandboxGit } from '../sandbox-git/sandbox-git'
 import {
   type CommandCheckOutcome,
   type CommandKindDefinition,
@@ -77,7 +84,11 @@ export interface CloneChildResult {
 export type CloneSpawn = (
   file: string,
   argv: readonly string[],
-  options: { readonly cwd: string; readonly signal: AbortSignal },
+  options: {
+    readonly cwd: string
+    readonly signal: AbortSignal
+    readonly onStderr?: (chunk: string) => void
+  },
 ) => Promise<CloneChildResult>
 
 export interface RepoCloneCommandDeps {
@@ -97,9 +108,18 @@ export interface RepoCloneCommandDeps {
   readonly spawnClone?: CloneSpawn
   /** The git that reads the folder (origin, head, status). */
   readonly git?: GitRunner
+  /** This machine's git as a cloud sandbox's (POD-9341). */
+  readonly sandboxGit?: () => SandboxClone | undefined
   /** The folder lock's wait (60 s). */
   readonly lock?: RepoLockOptions
 }
+
+/** What a clone in a cloud sandbox needs of its git set-up (`sandbox-git/sandbox-git.ts`). */
+export type SandboxClone = Pick<SandboxGit, 'cloneAddress' | 'configPath' | 'refusalFor'>
+
+/** The address a sandbox clones: a GitHub repository by its https address. */
+const sandboxOrigin = (repository: RepoCloneCommandBody['repository']): string =>
+  'github' in repository ? `https://github.com/${repository.github}.git` : repository.originUrl
 
 /** A marker: this command made (or was about to make) `destination`. */
 interface CloneMarker {
@@ -129,6 +149,13 @@ const githubKey = (repository: string): string => `github.com/${repository}`.toL
 
 /** Whether `origin` (a clone's `remote.origin.url`) is the body's repository. */
 export function sameRepository(body: RepoCloneCommandBody, origin: string): boolean {
+  if (body.sandbox && 'originUrl' in body.repository) {
+    // A sandbox's clone holds the https form of the address it was asked for.
+    const asked = httpsOriginUrl(body.repository.originUrl)
+    if (asked !== undefined) {
+      return normalizeOriginUrl(httpsOriginUrl(origin)) === normalizeOriginUrl(asked)
+    }
+  }
   const found = normalizeOriginUrl(origin)
   if (found === '') return false
   if ('github' in body.repository) return found.toLowerCase() === githubKey(body.repository.github)
@@ -171,7 +198,7 @@ export const spawnCloneChild: CloneSpawn = (file, argv, options) =>
         stdio: ['ignore', 'pipe', 'pipe'],
         detached: process.platform !== 'win32',
         windowsHide: true,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
+        env: { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' },
       })
     } catch (error) {
       resolve({ code: null, output: error instanceof Error ? error.message : String(error) })
@@ -183,7 +210,10 @@ export const spawnCloneChild: CloneSpawn = (file, argv, options) =>
       if (output.length > OUTPUT_KEEP_BYTES) output = output.slice(-OUTPUT_KEEP_BYTES)
     }
     child.stdout?.on('data', keep)
-    child.stderr?.on('data', keep)
+    child.stderr?.on('data', (chunk: Buffer) => {
+      keep(chunk)
+      options.onStderr?.(chunk.toString('utf8'))
+    })
     const onAbort = () => killGroup(child)
     options.signal.addEventListener('abort', onAbort, { once: true })
     let settled = false
@@ -197,6 +227,35 @@ export const spawnCloneChild: CloneSpawn = (file, argv, options) =>
     child.on('close', (code) => finish(code))
   })
 
+/** Git redraws progress with CR, sometimes across pipe reads. Only a fixed step and its
+ * percentage leave this process. Sample after five seconds, then at the link's own cadence. */
+function cloneProgress(context: CommandRunContext) {
+  let partial = ''
+  let stage = 'waiting'
+  let percent: number | undefined
+  const report = () => {
+    context.progress(stage, percent)
+    timer = setTimeout(report, MACHINE_COMMAND_PROGRESS_MIN_GAP_MS)
+  }
+  let timer = setTimeout(report, 5000)
+  return {
+    onStderr(chunk: string) {
+      const lines = (partial + chunk).split(/[\r\n]/)
+      partial = lines.pop()?.slice(-256) ?? ''
+      for (const line of lines) {
+        const match =
+          /^(?:remote: )?(Counting objects|Compressing objects|Receiving objects|Resolving deltas|Updating files):\s*(\d{1,2}|100)%/.exec(
+            line,
+          )
+        if (!match?.[1]) continue
+        stage = match[1].slice(0, match[1].indexOf(' ')).toLowerCase()
+        percent = Number(match[2])
+      }
+    },
+    close: () => clearTimeout(timer),
+  }
+}
+
 export function repoCloneCommand(
   deps: RepoCloneCommandDeps = {},
 ): CommandKindDefinition<RepoCloneCommandBody> {
@@ -209,6 +268,7 @@ export function repoCloneCommand(
   const signedIn = deps.githubStatus ?? (() => githubCliStatus())
   const spawnClone = deps.spawnClone ?? spawnCloneChild
   const git = deps.git ?? runGit
+  const sandboxGit = deps.sandboxGit ?? currentSandboxGit
 
   const markerPath = (commandId: string) => join(markersDir(), markerName(commandId))
 
@@ -300,7 +360,10 @@ export function repoCloneCommand(
   ): Promise<CommandRunOutcome> => {
     const existing = await judgeExisting(body, path)
     if (existing !== undefined) return existing
-    if ('github' in body.repository) {
+    // In a cloud sandbox git asks Podium for each login (POD-9341): over https, never `gh`'s own.
+    const sandbox = body.sandbox ? sandboxGit() : undefined
+    const address = await sandbox?.cloneAddress(sandboxOrigin(body.repository))
+    if ('github' in body.repository && sandbox === undefined) {
       const status = await signedIn()
       if (status.state !== 'ready') {
         return failed('not-signed-in', {
@@ -325,11 +388,55 @@ export function repoCloneCommand(
     }
     const limit = limitSignal(limitMs)
     const stop = AbortSignal.any([context.signal, limit])
-    const [file, argv] =
-      'github' in body.repository
-        ? [ghBin, ['repo', 'clone', body.repository.github, path]]
-        : [gitBin, ['clone', '--', body.repository.originUrl, path]]
-    const ran = await spawnClone(file, argv, { cwd: parent, signal: stop })
+    const startedAt = Date.now()
+    const options = { cwd: parent, signal: stop }
+    let ran: CloneChildResult
+    if (sandbox && address) {
+      // Keep every remote ref and the commit graph for branch transfer. Git fetches the
+      // checkout's blobs in one batch, then uses the sandbox's global helper on demand.
+      let filter = true
+      let branch = body.checkoutBranch
+      const progress = cloneProgress(context)
+      try {
+        for (;;) {
+          ran = await spawnClone(
+            gitBin,
+            [
+              '-c',
+              `include.path=${sandbox.configPath}`,
+              'clone',
+              '--progress',
+              ...(filter ? ['--filter=blob:none'] : []),
+              ...(branch ? ['--branch', branch] : []),
+              '--',
+              address,
+              path,
+            ],
+            { ...options, onStderr: progress.onStderr },
+          )
+          if (ran.code === 0 || stop.aborted || sandbox.refusalFor(address, startedAt)) break
+          // A server without filter support ordinarily warns and sends a full pack. Retry
+          // only an explicit refusal, or a parent that exists solely on the sending machine.
+          if (branch && /Remote branch .* not found in upstream origin/i.test(ran.output)) {
+            branch = undefined
+          } else if (
+            filter &&
+            /filter.*(?:not supported|not allowed|denied|disabled)|(?:invalid|unsupported|unknown) filter|unknown option .filter/i.test(
+              ran.output,
+            )
+          ) {
+            filter = false
+          } else break
+        }
+      } finally {
+        progress.close()
+      }
+    } else {
+      ran =
+        'github' in body.repository
+          ? await spawnClone(ghBin, ['repo', 'clone', body.repository.github, path], options)
+          : await spawnClone(gitBin, ['clone', '--', body.repository.originUrl, path], options)
+    }
     const removeMade = async () => {
       await rm(path, { recursive: true, force: true })
       await removeMarker(context.commandId)
@@ -344,6 +451,14 @@ export function repoCloneCommand(
     }
     if (ran.code !== 0) {
       await removeMade()
+      const refusal = address && sandbox?.refusalFor(address, startedAt)
+      if (refusal) {
+        return failed('no-git-access', {
+          path,
+          error: refusal.slice(0, ERROR_MAX),
+          ...cutGitOutput(ran.output),
+        })
+      }
       return failed('clone', { path, ...cutGitOutput(ran.output) })
     }
     const clone = await completeClone(path)

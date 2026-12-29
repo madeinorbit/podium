@@ -51,6 +51,37 @@ const command = (name: string) => {
   return entry
 }
 
+describe('--machine cloud (POD-9344)', () => {
+  it('is a place, not a name: start and create send it with its options and look nothing up', async () => {
+    const c = client()
+    await command('start').run(c.trpc, { id: '7', machine: 'cloud', sandbox: 'task' })
+    expect(c.updateMutate).toHaveBeenCalledWith({
+      id: '7',
+      patch: { machineId: 'cloud', cloud: { sandbox: 'task' } },
+    })
+    await command('create').run(c.trpc, {
+      repoPath: '/r',
+      title: 'T',
+      machine: 'cloud',
+      size: 'small',
+      start: true,
+    })
+    expect(c.createMutate).toHaveBeenCalledWith(
+      expect.objectContaining({ machineId: 'cloud', cloud: { size: 'small' }, startNow: true }),
+    )
+    expect(c.listQuery).not.toHaveBeenCalled()
+  })
+
+  it('refuses the cloud options with a machine, before anything is written', async () => {
+    const c = client()
+    await expect(
+      command('start').run(c.trpc, { id: '7', machine: 'quiet-box', size: 'small' }),
+    ).rejects.toThrow('--size goes with --machine cloud')
+    expect(c.updateMutate).not.toHaveBeenCalled()
+    expect(c.startMutate).not.toHaveBeenCalled()
+  })
+})
+
 describe('issue start --machine', () => {
   it('homes the issue on the named machine before starting it', async () => {
     const c = client()

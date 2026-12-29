@@ -2403,7 +2403,7 @@ export function readMissionActionInputs(
             // The machine's facts as a value (POD-6644): the menu is plain React, and
             // a target going offline must give it a new one.
             const machine = here(view.pool.model('machine', id))
-            return machine ? [machineFacts(machine as MachineModel)] : []
+            return machine && !machine.isSandbox ? [machineFacts(machine as MachineModel)] : []
           })
       : []
   return {

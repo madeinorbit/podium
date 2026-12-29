@@ -34,9 +34,11 @@ import { createLogger } from '@podium/logger'
 import type { AgentKind, Attribution, IssueId, SessionId, UserId } from '@podium/model'
 import type { TurnReceipt } from '@podium/protocol/daemon'
 import { driverFamilyForId } from '../../harness-manifest'
+import { asSystemWrite } from '../../plain-command-scope'
 import type { SessionRow, SessionStore } from '../../store'
 import { spanOpen } from '../../store/executor/executor'
 import { resolveSessionAccess } from '../credentials/access'
+import { commandEndedContext } from '../machine-commands'
 import type { MessageWriter } from '../messages/writer'
 import { ensureDeliverCommands, withdrawQueuedRow } from './deliver-command'
 import {
@@ -49,6 +51,7 @@ import {
   SYSTEM_INBOX_PRINCIPAL,
 } from './inbox'
 import { storedCredentialOf } from './launch-config'
+import { holdRunForLogin } from './login-start'
 import { authorizeQueuedInput, type QueuedInputAuthzPorts } from './queued-input-authz'
 import { enqueueWithRetry } from './queued-input-retry'
 import { inboxRowOf } from './queued-row'
@@ -56,7 +59,7 @@ import { attachmentsBelonging, type ReceiptSendInput, type ReceiptSendResult } f
 import { runCommandId } from './run-command'
 import { createRunCommand } from './run-request'
 import type { ColumnWriter, SessionColumnWrites } from './session-column-writes'
-import { liveSessionRow } from './session-gate-rows'
+import { canStartFresh, liveSessionRow } from './session-gate-rows'
 import { SESSION_LAUNCH_KIND, SessionLaunchInput } from './session-launch-kind'
 
 const log = createLogger('server:turn-rows')
@@ -174,7 +177,7 @@ export async function sendTurnOnRows(
   if (shell && input.attachments?.length) return await noFiles()
   // A parked agent's conversation is lost without its resume reference: the caller spawns in its
   // place (`MessageDeliveryService`, spawn-on-wake). A shell has none to lose.
-  if (parked && !shell && (!row.resumeKind || !row.resumeValue)) {
+  if (parked && !shell && (!row.resumeKind || !row.resumeValue) && !canStartFresh(row)) {
     return await refused('no_resume_ref', 'no resume ref')
   }
 
@@ -388,13 +391,25 @@ async function wakeForQueuedRow(
     // The status again, in the transaction: a session that started meanwhile takes the row.
     const now = await store.sessions.getSession(sessionId)
     if (now && isParked(now.status)) {
-      await createRunCommand(store, {
+      const run = {
         id: runCommandId.fresh(sessionId, randomUUID()),
-        sessionId,
-        machineId: now.machineId,
-        cwd: now.cwd,
-        wish: { origin: 'queued-message' },
-      })
+        wish: { origin: 'queued-message' as const },
+      }
+      // In a sandbox it may wait for the sandbox itself, or for its login.
+      const { result: hold } = await asSystemWrite(
+        async () =>
+          await commandEndedContext(store)
+            .ledger.writes.system('sessions.lifecycle')
+            .commit({ write: async (scope) => await holdRunForLogin(store, scope, now, run) }),
+      )
+      if (hold === undefined)
+        await createRunCommand(store, {
+          ...run,
+          sessionId,
+          machineId: now.machineId,
+          cwd: now.cwd,
+        })
+      else if (hold !== 'held') await parts.onWakeUnavailable(sessionId, hold.refused)
     }
     await ensureDeliverCommands(store, sessionId)
   })

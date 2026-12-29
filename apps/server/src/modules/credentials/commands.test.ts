@@ -21,11 +21,12 @@ import {
   CREDENTIAL_TYPES,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
 import { appRouter } from '../../router'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { openSpanFrame } from '../../store/executor/executor'
 import { memberFacts } from '../../store/fixtures/test-support'
 import { OPERATOR, permissiveFixturePrincipal } from '../../test-support/capabilities'
 import { acceptingProviderFetch } from '../../test-support/fake-provider'
@@ -153,6 +154,13 @@ function invoke(
   credentialId: CredentialId,
 ): Promise<unknown> {
   switch (name) {
+    case 'projectEnvironment':
+      return caller.credentials.projectEnvironment({
+        repoId: 'unknown',
+        scope: 'personal',
+        name: 'DEMO',
+        secret: 'fixture',
+      })
     case 'login':
       return caller.credentials.login({ harness: 'codex', machineId: MACHINE })
     case 'useOnMyMachines':
@@ -255,19 +263,21 @@ describe('acceptance 1: who may run which command', () => {
       // cancelling a sign-in nobody started is not found for all. A login or a copy with no machine of the caller's to
       // run it on is refused as a precondition (POD-7617), not a server fault.
       expected:
-        name === 'login' || name === 'useOnMyMachines'
-          ? 'PRECONDITION_FAILED'
-          : name === 'add' || name === 'chatgptSignInStart'
-            ? 'applied'
-            : name === 'chatgptSignInComplete'
-              ? 'BAD_REQUEST'
-              : name === 'signInStart'
-                ? who === 'no grant'
-                  ? 'applied'
-                  : 'FORBIDDEN'
-                : name === 'signInCancel'
-                  ? 'NOT_FOUND'
-                  : WRITES_ON_TARGET[who],
+        name === 'projectEnvironment'
+          ? 'NOT_FOUND'
+          : name === 'login' || name === 'useOnMyMachines'
+            ? 'PRECONDITION_FAILED'
+            : name === 'add' || name === 'chatgptSignInStart'
+              ? 'applied'
+              : name === 'chatgptSignInComplete'
+                ? 'BAD_REQUEST'
+                : name === 'signInStart'
+                  ? who === 'no grant'
+                    ? 'applied'
+                    : 'FORBIDDEN'
+                  : name === 'signInCancel'
+                    ? 'NOT_FOUND'
+                    : WRITES_ON_TARGET[who],
     })),
   )
 
@@ -286,6 +296,70 @@ describe('acceptance 1: who may run which command', () => {
     expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(ORIGINAL)
     expect((await store.grants.listForResource('credential', credentialId)).length).toBe(2)
     expect(await store.credentials.isMachineAllowed(credentialId, MACHINE)).toBe(false)
+  })
+
+  it('keeps project values private and reserves shared writes for admins', async () => {
+    const { store, as } = await harness()
+    const path = '/workspace/demo'
+    await store.repos.addRepo(path, MACHINE, 'https://git.example.com/team/demo')
+    const repoId = await store.repos.resolveRepoIdForPath(path, MACHINE)
+    const input = { repoId, name: 'PREVIEW', secret: 'fixture' }
+    const owner = as(member(OWNER))
+    await expect(
+      owner.credentials.projectEnvironment({ ...input, scope: 'workspace' }),
+    ).rejects.toMatchObject({ code: 'FORBIDDEN' })
+    await owner.credentials.projectEnvironment({ ...input, scope: 'personal' })
+    await expect(owner.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: ['PREVIEW'],
+    })
+    await expect(as(member(USER)).cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: [],
+    })
+    await expect(
+      owner.credentials.projectEnvironment({ ...input, scope: 'personal', secret: null }),
+    ).resolves.toEqual({ ok: true })
+    await expect(owner.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: [],
+    })
+  })
+
+  it('seals outside the writer and merges another project edit made during sealing', async () => {
+    const { store, as } = await harness()
+    const path = '/workspace/demo'
+    await store.repos.addRepo(path, MACHINE, 'https://git.example.com/team/demo')
+    const repoId = await store.repos.resolveRepoIdForPath(path, MACHINE)
+    const owner = as(member(OWNER))
+    const set = (name: string) =>
+      owner.credentials.projectEnvironment({ repoId, scope: 'personal', name, secret: 'fixture' })
+    const seal = store.vault.seal.bind(store.vault)
+    const spy = vi.spyOn(store.vault, 'seal').mockImplementationOnce(async (...args) => {
+      expect(Boolean(openSpanFrame())).toBe(false)
+      await set('SECOND')
+      return seal(...args)
+    })
+    await set('FIRST')
+    await expect(owner.cloud.projectEnvironment({ repoId })).resolves.toEqual({
+      workspace: [],
+      personal: ['FIRST', 'SECOND'],
+    })
+    // Somebody else removes the project meanwhile: outside this request, which may write only once.
+    let meanwhile = () => {}
+    const removed = new Promise<void>((resolve) => {
+      meanwhile = resolve
+    }).then(() => store.repos.removeRepo(path, MACHINE))
+    spy.mockImplementationOnce(async (...args) => {
+      meanwhile()
+      await removed
+      return seal(...args)
+    })
+    await expect(set('THIRD')).rejects.toMatchObject({ code: 'NOT_FOUND' })
+    expect(Object.keys(await store.secrets.projectEnvironment(repoId, OWNER)).sort()).toEqual([
+      'FIRST',
+      'SECOND',
+    ])
   })
 
   it('credentials.list shows each person what they may see, with their access', async () => {
@@ -336,6 +410,7 @@ describe('acceptance 1: who may run which command', () => {
     const onTarget = CREDENTIAL_CONTRACT_NAMES.filter(
       (n) =>
         n !== 'login' &&
+        n !== 'projectEnvironment' &&
         n !== 'useOnMyMachines' &&
         n !== 'remove' &&
         n !== 'chatgptSignInStart' &&
@@ -600,6 +675,32 @@ describe('review focus', () => {
     expect(added.code).toBe('BAD_REQUEST')
     expect((await refusal(invoke(owner, 'renew', credentialId))).code).toBe('BAD_REQUEST')
     expect(await withSecret(store, credentialId, async (s) => s.toString('utf8'))).toBe(ORIGINAL)
+  })
+
+  it('a git token is stored with its host and user name; one without a host is refused', async () => {
+    const { store, as } = await harness()
+    const caller = as(member(OWNER))
+    const token = { type: 'git.token' as const, label: 'Forge', secret: 'FAKE-git-token-9341' }
+    expect((await refusal(caller.credentials.add(token))).message).toContain('which git host')
+    expect(
+      (
+        await refusal(
+          caller.credentials.add({
+            ...token,
+            secret: 'a\nhost=x',
+            git: { host: 'git.example.com' },
+          }),
+        )
+      ).message,
+    ).toContain('more than one line')
+    const { credentialId } = (await caller.credentials.add({
+      ...token,
+      git: { host: 'Git.Example.com', username: 'alice' },
+    })) as { credentialId: CredentialId }
+    expect((await store.credentials.get(credentialId))?.identity).toMatchObject({
+      host: 'git.example.com',
+      username: 'alice',
+    })
   })
 
   it('adding the same key twice is refused and names the first', async () => {

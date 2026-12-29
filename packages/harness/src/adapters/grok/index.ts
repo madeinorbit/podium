@@ -14,7 +14,6 @@ import {
   type HarnessEnvironment,
   isSet,
   promptArgv,
-  selectedRoot,
   selectRuntimeDriver,
   supported,
   unsupported,
@@ -27,9 +26,9 @@ import { grokCredentials, hasValidGrokCredential } from './credentials.js'
 import { grokDescriptor } from './descriptor.js'
 import { createGrokConversationProvider } from './discovery.js'
 import { grokInstall, grokManagedInstall } from './install.js'
-import { grokInstrumentation, grokSessionPaths } from './instrumentation.js'
+import { grokInstrumentation } from './instrumentation.js'
 import { grokPosture } from './posture.js'
-import { locateGrokTranscript } from './state-locate.js'
+import { grokRoot, grokSessionPaths, locateGrokTranscript } from './state-locate.js'
 import { grokStateProvider, observeGrokState } from './state-provider.js'
 import { grokTranscript } from './transcript.js'
 import { grokUsage } from './usage.js'
@@ -42,10 +41,6 @@ interface GrokAuthRecord {
   first_name?: unknown
   last_name?: unknown
   account_id?: unknown
-}
-
-function grokHome(homeDir: string, env: HarnessEnvironment): string {
-  return env.GROK_HOME?.trim() || join(homeDir, '.grok')
 }
 
 function grokProfile(path: string): string | undefined {
@@ -114,7 +109,7 @@ export const grokManifest: AgentManifest = {
   resumeKind: 'grok-session',
   // GROK_HOME relocates auth, personal hooks and the sessions store.
   roots: (home, env) => {
-    const state = selectedRoot(env, 'GROK_HOME', home, '.grok')
+    const state = grokRoot(home, env)
     return {
       state,
       credentials: state,
@@ -143,6 +138,19 @@ export const grokManifest: AgentManifest = {
       files: grokCredentials.files.map((file) => join(file.dirName, file.fileName)),
       compareFreshness: () => null,
     }),
+    sandboxSetup: {
+      root: '.grok',
+      instructions: ['AGENTS.md', 'GROK.md'],
+      markdown: ['skills', 'agents', 'commands'],
+      plugins: ['plugins'],
+      settings: {
+        'config.toml': { keys: ['model', 'reasoning_effort', 'theme'], mcp: 'mcp_servers' },
+      },
+    },
+    sandboxLogin: {
+      way: 'access-token',
+      why: 'Grok renews its key with an OIDC refresh token and rewrites auth.json; xAI does not document whether the old refresh token survives, so a second copy counts as unsafe. The key lasts about 6 hours and is used without being spent.',
+    },
     // Its presence flips grok from the OIDC session in `auth.json` to
     // API-key/custom-endpoint auth.
     foreignCredentialEnv: ['XAI_API_KEY'],
@@ -151,7 +159,7 @@ export const grokManifest: AgentManifest = {
     // an `XAI_API_KEY` start in a home was not measured.
     accepts: [{ type: 'xai.grok-login', deliver: { kind: 'home' } }],
     detectLogin(homeDir, env: HarnessEnvironment) {
-      const path = grokHome(homeDir, env)
+      const path = grokRoot(homeDir, env)
       try {
         // ONE readiness rule (POD-4803): the same expiry-aware check as the
         // portable-credential `validate` above. An expired key with no refresh
@@ -366,6 +374,7 @@ export const grokManifest: AgentManifest = {
   // latest-by-activity session is found even if it predates this daemon process
   // start.
   observer: supported((input, host) => {
+    const location = { cwd: input.cwd, homeDir: input.account.home, env: input.account.env }
     let lease = input.observationLease
     let active: ReturnType<typeof observeGrokState> | undefined
     let stopAuthorityPoll: (() => void) | undefined
@@ -401,11 +410,10 @@ export const grokManifest: AgentManifest = {
             }
           : undefined
       active = observeGrokState({
-        cwd: input.cwd,
+        ...location,
         ...(input.statTick ? { statTick: input.statTick } : {}),
         ...(resumeValue ? { resumeValue } : {}),
         ...(input.pathHint ? { pathHint: input.pathHint } : {}),
-        homeDir: input.account.home,
         ...(input.startedAtMs !== undefined ? { startedAtMs: input.startedAtMs } : {}),
         onLivePollComplete: (cursor) => host.onLiveObservationCycle?.(cursor),
         onSessionCandidate: (grokSessionId) => {
@@ -449,11 +457,7 @@ export const grokManifest: AgentManifest = {
         },
         onSession: (grokSessionId) => {
           host.onResumeValue(grokSessionId)
-          const derived = grokSessionPaths({
-            cwd: input.cwd,
-            sessionId: grokSessionId,
-            homeDir: input.account.home,
-          })
+          const derived = grokSessionPaths({ ...location, sessionId: grokSessionId })
           host.tailFile(derived.updatesPath)
           const generation = ++authorityGeneration
           let lookupInFlight = false
@@ -472,10 +476,9 @@ export const grokManifest: AgentManifest = {
             if (!searchIsDue(looks++)) return
             lookupInFlight = true
             void locateGrokTranscript({
-              cwd: input.cwd,
+              ...location,
               sessionId: grokSessionId,
               ...(input.pathHint ? { pathHint: input.pathHint } : {}),
-              homeDir: input.account.home,
               ...(input.transcriptRoot ? { transcriptRoot: input.transcriptRoot } : {}),
             })
               .then((path) => {

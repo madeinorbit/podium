@@ -82,6 +82,8 @@ import { automationPromptSender, recordAutomationLaunchPrompt } from './modules/
 import { AutomationsService } from './modules/automations/service'
 import { scanCheckouts } from './modules/checkouts/query'
 import { CloudMachineService } from './modules/cloud/machines'
+import { SandboxPlacement } from './modules/cloud/placement'
+import { type CloudSettingsRead, cloudSettings } from './modules/cloud/settings'
 import { ConcertmasterRefusal, ConcertmasterService } from './modules/concertmaster/service'
 import { CostService } from './modules/cost/service'
 import {
@@ -414,6 +416,9 @@ export interface ApiServiceMembers {
   readonly personMemory: PersonMemoryService
   /** The workspace's cloud machines: the commands' rows and jobs, and capabilities (POD-8516). */
   readonly cloudMachines: CloudMachineService
+  readonly cloudSettings: CloudSettingsRead
+  /** Which sandbox a start in the cloud uses (POD-9344). */
+  readonly sandboxes: SandboxPlacement
   readonly memoryPrompt: MemoryPrompt
   readonly memory: MemoryService
   /**
@@ -572,7 +577,9 @@ export interface ApiServiceParts {
   /** Until when connected assistants stay signed in (POD-9279); absent: nobody can say. */
   readonly assistantSignIns?: SignInStatesOf
   /** The cloud control plane (POD-8516); absent or not `configured`: no cloud machines. */
-  readonly cloud?: Pick<CloudRuntimeProvider, 'configured'>
+  readonly cloud?: Pick<CloudRuntimeProvider, 'configured'> &
+    Partial<Pick<CloudRuntimeProvider, 'capabilities'>>
+  readonly githubApp?: boolean
   /** OpenAI's endpoints for the ChatGPT sign-in (tests pass a fake); absent: the global `fetch`. */
   readonly credentialProviderFetch?: FetchLike
   /** Bounded-wait seams of `podium mail` (tests). */
@@ -857,9 +864,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
   const cloudMachines = new CloudMachineService({
     store,
     cloudConfigured: parts.cloud?.configured === true,
+    hosted: parts.capabilities.mode === 'hosted',
     workspaceLimits: parts.workspaceLimits,
     now,
   })
+  const sandboxes = new SandboxPlacement({ store, cloudMachines })
   const memoryPrompt = new MemoryPrompt({
     memory: personMemory,
     isConcertmaster,
@@ -1082,6 +1091,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     machineName: async (machineId) =>
       (await store.machines.getMachine(machineId))?.name ?? machineId,
     connectedMachines: async () => await machines.connectedSet(),
+    sandboxes,
     getSettings: async (forUser) =>
       forUser ? await store.settings.getSettingsFor(forUser) : await store.settings.getSettings(),
     // AN ISSUE'S SESSION IS A LAUNCH RECORD (POD-8400), written in the start's or add-session's
@@ -1116,9 +1126,11 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
           },
           ...(o.workFolder ? { workFolder: o.workFolder } : {}),
           ...(o.issueWorktree ? { issueWorktree: o.issueWorktree } : {}),
+          ...(o.clone ? { clone: { ...o.clone, cwdSuffix: [...o.clone.cwdSuffix] } } : {}),
           ...(o.transfer
             ? { transfer: { ...o.transfer, candidates: [...o.transfer.candidates] } }
             : {}),
+          ...(o.ownBranch ? { ownBranch: o.ownBranch } : {}),
         },
       })
       return {
@@ -1768,6 +1780,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
       principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
       connectedMachines: async () => await machines.connectedSet(),
+      isSandbox: async (machineId) => await sandboxes.isSandbox(machineId),
       // A session's mail is its own owner's (POD-6284): the row, not its task.
       sessionOwnerUserId: async (sessionId) =>
         (await store.sessions.getSession(sessionId))?.ownerUserId,
@@ -2260,6 +2273,17 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     assistantConnections,
     personMemory,
     cloudMachines,
+    cloudSettings: (user) =>
+      cloudSettings(
+        {
+          cloud: parts.cloud,
+          githubApp: parts.githubApp ?? false,
+          workspaceLimits: parts.workspaceLimits,
+          isAdmin: async (id) => (await store.users.roleOf(id)) === 'admin',
+        },
+        user,
+      ),
+    sandboxes,
     memoryPrompt,
     memory,
     costs,

@@ -50,7 +50,7 @@ import {
   durableProcessFor,
   WriterLeaseRefusedError,
 } from '@podium/process/durable'
-import type { AgentPicture } from '@podium/process/screen'
+import type { AgentPicture, TerminalScreen } from '@podium/process/screen'
 import { type ControlMessage, handoffTransitionId } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
 import { measureTask } from '@podium/runtime/task-attribution'
@@ -82,6 +82,7 @@ import {
   opencode2VersionProbe,
   opencodeVersionProbe,
 } from '../runtime/version-probe'
+import { currentSandboxGit } from '../sandbox-git/sandbox-git'
 import type { DaemonSession } from '../session/daemon-session.js'
 import { spawnSessionProcess } from '../session/harness-spawn.js'
 import {
@@ -91,6 +92,7 @@ import {
   sessionHarnessContextFor,
 } from '../session-harness-context.js'
 import type { ReattachControl, SpawnControl } from '../session-observers'
+import { lastWords } from '../held-sessions/start-failure'
 import {
   launchFoldersFor,
   launchPosturePart,
@@ -412,8 +414,9 @@ export function sessionProcessEnv(
     // PATH here is the shim folder ALONE: a prefix the child-env recipe puts
     // ahead of the composed PATH (POD-6535). Spelling the daemon's own PATH
     // after it would replace the recovered command env's PATH with a
-    // GUI-launched daemon's bare one.
-    ...browserOpenEnv(ctx.settingsDir, ''),
+    // GUI-launched daemon's bare one. In a cloud sandbox the folder of its `gh` follows
+    // (POD-9341).
+    ...browserOpenEnv(ctx.settingsDir, currentSandboxGit()?.binFolder ?? ''),
   }
 }
 
@@ -570,6 +573,22 @@ export function onSessionSize(
 }
 
 /**
+ * What the program left on its screen, and the end of that screen. Nothing when it ended inside
+ * its full-screen view: what is drawn there is its interface, not a reason.
+ */
+async function finalWords(screen: TerminalScreen): Promise<string | undefined> {
+  try {
+    await screen.flush()
+    if (screen.mode === 'alternate') return undefined
+    return lastWords(screen.lines(), screen.modelSize?.cols ?? Number.POSITIVE_INFINITY)
+  } catch {
+    return undefined
+  } finally {
+    screen.dispose()
+  }
+}
+
+/**
  * Attach a freshly spawned or reattached PTY to the daemon's plumbing. It
  * applies nothing and records nothing: the Terminal it builds states the
  * host's size through {@link onSessionSize} (once now, then on every RESIZED),
@@ -587,6 +606,7 @@ export function wireBridge(
   // Terminal is the surface over the attachment just opened.
   const owned = ctx.sessions.ensure(sessionId)
   owned.label = durableLabel
+  const openedAt = Date.now()
   // The screen is held (not fed) here — see the Terminal contract. Feeding
   // stays in the fan-out below, unchanged.
   const terminal = Terminal.attach(
@@ -627,6 +647,9 @@ export function wireBridge(
         // slot only if it is still this one: a Terminal that lost the slot
         // must not clear its successor (the epoch on the session says the same).
         owned.dropTerminal(terminal)
+        // A start that failed within seconds: its reason is on the last screen (POD-9360).
+        const failedStart = ctx.heldSessions?.failsItsStart(sessionId, code, openedAt) === true
+        const lastScreen = failedStart ? owned.takeScreen() : undefined
         forgetSessionScreen(ctx, sessionId)
         // The end of the terminal ends a running command, and busy with it (POD-7679).
         ctx.activity?.terminalEnded(sessionId)
@@ -644,6 +667,7 @@ export function wireBridge(
         // Only a vanished master is a real exit.
         const label = durableLabel
         void (async () => {
+          const words = lastScreen && (await finalWords(lastScreen))
           if (await durableProcessFor(ctx)?.has(label)) return
           // The agent has truly exited (master is gone). Uploads are one-shot prompt
           // inputs that were already consumed before the agent finished processing
@@ -653,6 +677,10 @@ export function wireBridge(
           // on a missing dir). The hourly TTL sweep remains a backstop for edge cases.
           removeSessionUploads(sessionId, ctx.portableStateFence)
           removeSessionInstructions(ctx, sessionId)
+          // Asked again: a new start may have been held while this one's end was looked at.
+          if (failedStart && ctx.heldSessions?.failsItsStart(sessionId, code, openedAt)) {
+            ctx.heldSessions.startFailed(sessionId, code, words)
+          }
           ctx.send({ type: 'agentExit', sessionId, code })
         })()
       },
@@ -2123,7 +2151,7 @@ type ServerDriverProbeVerdict =
   | { drivable: true; diagnostic?: HarnessVersionDiagnostic }
   | {
       drivable: false
-      reason: 'unsupported' | 'unprobeable'
+      reason: 'unsupported' | 'unprobeable' | 'incompatible-api'
       diagnostic: { title: string; body: string }
     }
 
@@ -2276,7 +2304,7 @@ export async function launchServerDriverSession(
    * `namedHere` is this driver's own id, so `namedProbe` is this driver's own
    * probe.
    */
-  if (namedProbe !== undefined && !namedProbe.drivable && namedProbe.reason === 'unprobeable') {
+  if (namedProbe !== undefined && !namedProbe.drivable) {
     ctx.send({
       type: 'spawnError',
       sessionId: msg.sessionId,

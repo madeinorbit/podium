@@ -149,6 +149,7 @@ const SMALL_TABLES: ReadonlyMap<string, string> = new Map([
   ],
   ['automations', 'Schedules people define by hand; a handful per person.'],
   ['machines', 'The fleet: one row per enrolled machine.'],
+  ['cloud_machines', 'The cloud part of the fleet: one row per cloud machine.'],
   [
     'machine_links',
     "One row per machine with a live daemon link, deleted when the link ends (POD-8030): the fleet's size.",
@@ -317,6 +318,12 @@ const ALLOWLIST: ReadonlyMap<string, string> = new Map([
     "The ChatGPT sign-in attempt expiry job's next due time (POD-7999): ORDER BY delete_at LIMIT 1 " +
       'along idx_chatgpt_sign_in_attempts_delete (workspace_id, delete_at) reads the first entry ' +
       'of the workspace, in index order, and stops; no sort.',
+  ],
+  [
+    'apps/server/src/store/machine-pairing-codes.ts:savedCodes',
+    "The unused codes of one cloud machine's enrollment (POD-9344): the workspace's saved pairing " +
+      'codes, at most ten minutes of them at five mints a minute and member, read along the ' +
+      'expiry index when the control plane enrolls a machine it made.',
   ],
   [
     'apps/server/src/store/machine-pairing-codes.ts:earliestExpiry',

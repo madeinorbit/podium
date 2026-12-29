@@ -72,6 +72,27 @@ export const GrokAcpSessionResult = z
   .passthrough()
 export type GrokAcpSessionResult = z.infer<typeof GrokAcpSessionResult>
 
+// On session/load Grok 1.0.44 and 1.0.122 echo the native id in metadata.
+// session/new still has to mint its id at the top level.
+const loadIdentity = z.object({ sessionId: z.string().min(1).optional() })
+const GrokAcpLoadResult = loadIdentity.extend({
+  models: GrokModelState.optional(),
+  _meta: loadIdentity.extend({ 'x.ai/sessionDetail': loadIdentity.optional() }).optional(),
+})
+
+export function parseGrokAcpLoadResult(result: unknown, requestedId: string) {
+  const loaded = GrokAcpLoadResult.parse(result)
+  const ids = [
+    loaded.sessionId,
+    loaded._meta?.sessionId,
+    loaded._meta?.['x.ai/sessionDetail']?.sessionId,
+  ].filter((id) => id !== undefined)
+  if (!ids.length || ids.some((id) => id !== requestedId)) {
+    throw new Error('Grok ACP session/load did not confirm the requested session id')
+  }
+  return loaded
+}
+
 export const GrokAcpInitializeResult = z
   .object({
     protocolVersion: z.number().optional(),

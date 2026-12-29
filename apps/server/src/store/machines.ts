@@ -163,7 +163,10 @@ type MachineSelect = Pick<
   | 'podiumManaged'
   | 'updateChannelOverride'
   | 'componentsJson'
->
+> & {
+  /** `cloud_machines.purpose` of a cloud machine; null for any other. */
+  readonly cloudPurpose: string | null
+}
 
 /** The columns every machine read projects — the same list, spelled once. */
 const MACHINE_COLUMNS = (t: StoreTables) => ({
@@ -189,6 +192,13 @@ const MACHINE_COLUMNS = (t: StoreTables) => ({
   podiumManaged: t.machines.podiumManaged,
   updateChannelOverride: t.machines.updateChannelOverride,
   componentsJson: t.machines.componentsJson,
+  // Written once with the cloud row, never changed. The names are spelled out: in a select from
+  // one table a column chunk loses its table, and the condition would compare a column to itself.
+  cloudPurpose: sql<
+    string | null
+  >`(SELECT "cloud"."purpose" FROM "cloud_machines" "cloud" WHERE "cloud"."workspace_id" = "machines"."workspace_id" AND "cloud"."machine_id" = "machines"."id")`.as(
+    'cloud_purpose',
+  ),
 })
 
 export function machineRecordFromRow(r: MachineSelect): MachineRecord {
@@ -207,6 +217,7 @@ export function machineRecordFromRow(r: MachineSelect): MachineRecord {
     createdAt: r.createdAt,
     lastSeenAt: r.lastSeenAt,
     podiumManaged: r.podiumManaged,
+    ...(r.cloudPurpose === 'sandbox' ? { sandbox: true as const } : {}),
     // POD-1882: null is MEANINGFUL — no per-machine pin, so this machine follows
     // the fleet default. `catch(null)` keeps an unreadable value reading as "not
     // pinned" rather than inventing a channel for it.
@@ -327,7 +338,16 @@ const liveMachineCount = prepared((db, t) =>
   db
     .select({ count: sql<number>`count(*)`.mapWith(Number) })
     .from(t.machines)
-    .where(inWorkspace(t.machines, isNull(t.machines.revokedAt), isNull(t.machines.supersededBy)))
+    .where(
+      inWorkspace(
+        t.machines,
+        isNull(t.machines.revokedAt),
+        isNull(t.machines.supersededBy),
+        // A deleted sandbox is only the place its work comes back to (POD-9333).
+        // The names are spelled out, as in `cloudPurpose` below.
+        sql`NOT EXISTS (SELECT 1 FROM "cloud_machines" "gone" WHERE "gone"."workspace_id" = "machines"."workspace_id" AND "gone"."machine_id" = "machines"."id" AND "gone"."power_observed" = 'deleted')`,
+      ),
+    )
     .prepare(),
 )
 
@@ -987,6 +1007,30 @@ const replaceRevokedEnrollment = prepared((db, t) =>
   ).prepare(),
 )
 
+/** A cloud machine's `pending` row takes its key, once (docs/design/cloud-machines.md 5.1). */
+const enrollPendingOf = prepared((db, t) =>
+  captureWrite(
+    db
+      .update(t.machines)
+      .set({
+        credentialKind: 'ed25519',
+        publicKey: sql.placeholder('publicKey'),
+        hostname: sql.placeholder('hostname'),
+        lastSeenAt: sql.placeholder('now'),
+      })
+      .where(
+        inWorkspace(
+          t.machines,
+          eq(t.machines.id, param(t.machines.id, 'id')),
+          sql`${t.machines.credentialKind} = 'pending'`,
+          isNull(t.machines.revokedAt),
+          isNull(t.machines.supersededBy),
+        ),
+      )
+      .returning(),
+  ).prepare(),
+)
+
 const supersedeMachineOf = prepared((db, t) =>
   captureWrite(
     db
@@ -1189,6 +1233,13 @@ export class MachinesRepository {
       if (rows.length < pageSize) return
       after = rows[rows.length - 1]!.id
     }
+  }
+
+  /** A command needs the target and its cloud membership in the same read.
+   * Neither the inventory nor a second read of a local machine is needed. */
+  async commandTarget(id: MachineId) {
+    const row = await machineById(this.db).get({ id })
+    return row && { revokedAt: row.revokedAt, cloud: row.cloudPurpose !== null }
   }
 
   async getMachine(id: string): Promise<MachineRecord | undefined> {
@@ -1760,6 +1811,60 @@ export class MachinesRepository {
         }
         return result.changes === 1
       })
+    })
+  }
+
+  /**
+   * A deleted sandbox work can come back to (POD-9333): the machine just revoked is `owner`'s
+   * again, with no key, waiting for the daemon of a new sandbox. False when it is not revoked.
+   */
+  async reviveSandboxMachine(id: MachineId, owner: UserId): Promise<boolean> {
+    const [facts, machine] = [await helloFactsOf(this.db).get({ id }), await this.getMachine(id)]
+    if (!facts?.revokedAt || facts.supersededBy !== null || !machine) return false
+    return await this.enrollMachine(
+      {
+        id,
+        name: machine.name,
+        hostname: '',
+        tokenHash: '',
+        credentialKind: 'pending',
+        ownerUserId: owner,
+        podiumManaged: true,
+        assignment: { server: false, agentExecution: true },
+        assignmentEvidence: { version: 1, source: 'cloud-create', requestId: id },
+      },
+      facts.revokedAt,
+      (facts.credentialKind === 'ed25519' ? facts.publicKey : facts.tokenHash) ?? '',
+    )
+  }
+
+  /** Whether this is a live cloud machine row that no daemon enrolled into yet. */
+  async awaitsEnrollment(id: MachineId): Promise<boolean> {
+    const row = await helloFactsOf(this.db).get({ id })
+    return (
+      row !== undefined &&
+      row.credentialKind === 'pending' &&
+      row.revokedAt === null &&
+      row.supersededBy === null
+    )
+  }
+
+  /**
+   * Turn a `pending` row into an enrolled machine with `publicKey`. Its name, custody and
+   * assignment were decided when the row was made and stay. False when the row is no longer
+   * pending: another pair won, or the machine was deleted.
+   */
+  async enrollPendingMachine(m: {
+    id: MachineId
+    publicKey: string
+    hostname: string
+  }): Promise<boolean> {
+    return await this.machineRecordWrites.compare(async () => {
+      const result = await this.committed.write(
+        async () => await enrollPendingOf(this.db).all({ ...m, now: new Date().toISOString() }),
+        'upsert',
+      )
+      return result.changes === 1
     })
   }
 

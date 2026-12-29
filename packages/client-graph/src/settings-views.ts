@@ -114,7 +114,9 @@ export function readSettingsCatalog(
     machines: catalog.machines.flatMap((id) => {
       const machine = memo(`catalog:machine:${id}`, () => {
         const model = here(pool.model('machine', id))
-        return model && model.use !== undefined ? machineFacts(model) : undefined
+        return model && !model.isSandbox && model.use !== undefined
+          ? machineFacts(model)
+          : undefined
       })
       return machine ? [machine] : []
     }),

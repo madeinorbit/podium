@@ -234,6 +234,8 @@ export interface DaemonContext {
   chatgptCallbacks?: import('../machine-commands/chatgpt-listen').ChatgptCallbackRelay
   /** The history backfill's server calls (POD-9060): an upload token, a list, a result. */
   chatHistoryCalls?: import('../chat-history/calls').ChatHistoryCalls
+  /** A cloud sandbox's git calls to the server (POD-9341). */
+  sandboxGitCalls?: import('../sandbox-git/calls').SandboxGitCalls
 
   /**
    * Imports a server move's workspace package into a candidate state folder inside the move's

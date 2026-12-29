@@ -1,5 +1,19 @@
 import type { SessionView, SessionViewInput } from '@podium/client-core/session-values'
-import { agentBadge, chatActivity, defaultChatCapable, exitedRecovery, formatMemBytes, hostMemoryView, orderTabs, orphanSessionFor, panelLabel, reposToViews, sessionDotTone, sessionsForWorktree, sortSessionsForSidebar } from '@podium/client-core/values'
+import {
+  agentBadge,
+  chatActivity,
+  defaultChatCapable,
+  exitedRecovery,
+  formatMemBytes,
+  hostMemoryView,
+  orderTabs,
+  orphanSessionFor,
+  panelLabel,
+  reposToViews,
+  sessionDotTone,
+  sessionsForWorktree,
+  sortSessionsForSidebar,
+} from '@podium/client-core/values'
 import {
   asSessionId,
   type GitRepositoryWire,
@@ -644,6 +658,7 @@ describe('chatActivity', () => {
       expect(sent({ status: 'hibernated', agentState: undefined })).toEqual({
         label: 'Waking the agent…',
         tone: 'working',
+        transient: 'waking',
       })
     })
   })

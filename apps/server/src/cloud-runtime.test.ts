@@ -21,6 +21,9 @@ const machineRequest = {
   podiumMachineId: 'machine_1',
   size: 'small',
   displayName: 'Demo',
+  purpose: 'sandbox',
+  provider: 'cloudkin',
+  labels: { issue: 'POD-12' },
 } as const
 
 const operation = {
@@ -171,7 +174,12 @@ describe('cloud runtime provider env wiring', () => {
     const provider = createCloudRuntimeProviderFromEnv({})
 
     expect(provider.configured).toBe(false)
-    await expect(provider.capabilities()).resolves.toEqual({ enabled: false, sizes: [] })
+    await expect(provider.capabilities()).resolves.toEqual({
+      enabled: false,
+      sizes: [],
+      providers: [],
+      image: { harnesses: [] },
+    })
   })
 
   it('builds a hosted provider from PODIUM_CLOUD_PROVIDER=hosted', async () => {
@@ -224,6 +232,13 @@ describe('the cloud machine calls (POD-8516)', () => {
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
       tenantId: 'tenant_1',
       kind: 'sleep',
+    })
+  })
+
+  it('retains the no-capacity code when the host refuses immediately', async () => {
+    const provider = providerResponse({ status: 409, body: { error: 'no-capacity' } })
+    await expect(provider.createMachine(machineRequest, 'k')).rejects.toMatchObject({
+      code: 'no-capacity',
     })
   })
 

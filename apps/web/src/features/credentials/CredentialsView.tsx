@@ -30,7 +30,9 @@ export function pasteEntries(): AddEntry[] {
     hint:
       type === 'anthropic.claude-token'
         ? 'Paste a token from claude setup-token'
-        : 'Paste a key from the provider',
+        : type === 'git.token'
+          ? 'For git and gh in your cloud sandboxes'
+          : 'Paste a key from the provider',
     render: ({ deps, done }) => (
       <PasteForm mode={{ kind: 'add', type }} deps={deps} onDone={done} />
     ),

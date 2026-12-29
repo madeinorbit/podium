@@ -2918,6 +2918,7 @@ describe('IssueService.start', () => {
     await svc.gitWorkflow.start(a.id)
     await svc.gitWorkflow.addSession(a.id, 'codex')
     expect(deps.spawnSession).toHaveBeenLastCalledWith({
+      sessionId: expect.any(String),
       cwd: '/r/.worktrees/issue-1-a',
       issueId: a.id,
       agentKind: 'codex',

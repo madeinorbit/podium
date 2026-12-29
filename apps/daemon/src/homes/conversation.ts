@@ -356,3 +356,46 @@ export async function conversationGone(
   if (whenGone === undefined) return undefined
   return (await conversationOnDisk(ctx, session)) ? undefined : whenGone
 }
+
+/**
+ * Where a sandbox's save finds a conversation, and puts it back (POD-9333): the newest copy in any
+ * home of its harness with its side files, and the default home. A run places it from there for
+ * the session's credential.
+ */
+export function conversationHomes(ctx: TranscriptAccountContext) {
+  const rootsOf = async (agentKind: string): Promise<HomeRoot[]> => {
+    const account = await resolveManagementAccount(ctx, { wait: false })
+    if (!account) throw new Error('this machine has no account home')
+    return rootsFor(agentKind, {
+      account: { home: account.home, env: account.machineEnv },
+      ...(ctx.homes ? { homes: ctx.homes } : {}),
+    })
+  }
+  const fileOf = (agentKind: string): HarnessConversationFile | undefined => {
+    const manifest = manifestFor(agentKind)
+    const file = manifest ? declaredValue(manifest.conversationFile) : undefined
+    return file?.outsideHomes ? undefined : file
+  }
+  return {
+    async locate(conversation: { agentKind: string; cwd: string; resumeValue: string }) {
+      const file = fileOf(conversation.agentKind)
+      if (!file) return undefined
+      let newest: { stateDir: string; path: string; mtimeMs: number } | undefined
+      for (const { stateDir } of await rootsOf(conversation.agentKind)) {
+        const { cwd, resumeValue } = conversation
+        const path = await file.locateInHome({ stateDir, cwd, resumeValue })
+        const mtimeMs = path ? (await stat(path).catch(() => undefined))?.mtimeMs : undefined
+        if (path && mtimeMs !== undefined && (!newest || mtimeMs > newest.mtimeMs))
+          newest = { stateDir, path, mtimeMs }
+      }
+      if (!newest) return undefined
+      const beside: string[] = []
+      for (const path of file.companions?.(newest.path) ?? [])
+        if (await stat(path).catch(() => undefined)) beside.push(path)
+      return { stateDir: newest.stateDir, paths: [newest.path, ...beside] }
+    },
+    async stateDir(agentKind: string): Promise<string | undefined> {
+      return fileOf(agentKind) ? (await rootsOf(agentKind))[0]?.stateDir : undefined
+    },
+  }
+}

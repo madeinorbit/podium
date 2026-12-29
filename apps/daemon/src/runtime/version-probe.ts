@@ -4,12 +4,12 @@ import {
   type CodexProbeVerdict,
   evaluateCodexVersionProbe,
   evaluateGrokAcpVersionProbe,
-  type GrokAcpProbeVerdict,
   evaluateOpencode2VersionProbe,
   evaluateOpencodeVersionProbe,
+  type GrokAcpProbeVerdict,
+  OPENCODE_VERSION_PROBE_TIMEOUT_MS,
   type OpencodeProbeVerdict,
   type OpencodeVersionDiagnostic,
-  OPENCODE_VERSION_PROBE_TIMEOUT_MS,
 } from '@podium/harness/driver/host'
 import { reportHarnessProbe } from '../harness-version-reporting'
 
@@ -25,7 +25,7 @@ export const UNPROBEABLE_VERSION_CACHE_MS = 60_000
 
 export interface ProbeVerdictShape {
   drivable: boolean
-  reason?: 'unsupported' | 'unprobeable'
+  reason?: 'unsupported' | 'unprobeable' | 'incompatible-api'
 }
 
 export interface VersionProbePolicy {

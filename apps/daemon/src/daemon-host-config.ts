@@ -108,6 +108,7 @@ export function createDaemonHostConfig(input: {
     picturesAccepted: () => connection()?.acceptsPictures() ?? false,
     topicsAccepted: () => connection()?.acceptsTopics() ?? false,
     historyProblemsAccepted: () => connection()?.acceptsChatHistoryProblems() ?? false,
+    gitCallsAccepted: () => connection()?.acceptsGitCalls() ?? false,
     retryHandshake: () => connection()?.retryHandshake(),
     machineSettings,
     refreshCheckouts,

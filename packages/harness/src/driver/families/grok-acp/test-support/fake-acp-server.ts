@@ -329,7 +329,10 @@ export function startFakeGrokAcpServer(
                   },
                 })
               }
-              response(frame.id, { sessionId, models })
+              response(frame.id, {
+                models,
+                _meta: { sessionId, 'x.ai/sessionDetail': { sessionId } },
+              })
               return
             }
             case 'session/set_mode':

@@ -16,6 +16,8 @@
  * uses to supply its own label; that label is cleaned and capped here.
  */
 
+import type { ChatActivity } from './session-status'
+
 /** What the agent is doing, as the murmur distinguishes it. */
 export type MurmurState =
   /** Nothing to report: the murmur is absent. */
@@ -293,7 +295,7 @@ function cleanLabel(raw: string): string {
 /** The facts a client has about the agent, already read off its session. */
 export interface MurmurFacts {
   /** The chat's activity (`chatActivityState`), or null when nothing runs. */
-  activity: { label: string; tone: string; transient?: 'just-sent' } | null
+  activity: ChatActivity | null
   /** The session's lifecycle status (`live`, `hibernated`, `exited`…). */
   status?: string | undefined
   /** The agent's phase, when the harness reports one. */
@@ -327,8 +329,8 @@ export function murmurStateOf(facts: MurmurFacts): MurmurState {
   // stale; the one true thing is that it is out of reach.
   if (facts.offline) return 'offline'
   if (activity?.transient === 'just-sent') return 'sending'
+  if (activity?.transient === 'waking') return 'waking'
   if (activity?.tone === 'working') {
-    if (/^waking/i.test(activity.label)) return 'waking'
     if (/^compacting/i.test(activity.label) || facts.phase === 'compacting') return 'compacting'
     if (facts.toolInFlight) return 'working'
     if (facts.awaitingHelpers) return 'awaiting-helpers'

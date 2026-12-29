@@ -159,6 +159,7 @@ async function piBootEvents(opts: {
         cwd: opts.cwd,
         sessionId: opts.resumeValue,
         homeDir: opts.account.home,
+        env: opts.account.env,
         ...(opts.pathHint ? { pathHint: opts.pathHint } : {}),
       })
       if (path) {
@@ -178,10 +179,10 @@ async function piBootEvents(opts: {
 /** The newest session file in a cwd's bucket, optionally not older than `sinceMs`. */
 export async function findLatestPiSessionFile(opts: {
   cwd: string
-  homeDir: string
+  account: HarnessAccountScope
   sinceMs?: number
 }): Promise<string | undefined> {
-  const dir = piSessionDir(opts.cwd, opts.homeDir)
+  const dir = piSessionDir(opts.cwd, opts.account.home, opts.account.env)
   let names: string[]
   try {
     names = await readdir(dir)
@@ -215,7 +216,7 @@ export async function findLatestPiSessionFile(opts: {
 export function observePiState(opts: {
   cwd: string
   resumeValue?: string
-  homeDir: string
+  account: HarnessAccountScope
   pathHint?: string
   startedAtMs?: number
   pollMs?: number
@@ -247,7 +248,8 @@ export function observePiState(opts: {
         const path = await locatePiSessionFile({
           cwd: opts.cwd,
           sessionId: opts.resumeValue,
-          homeDir: opts.homeDir,
+          homeDir: opts.account.home,
+          env: opts.account.env,
           ...(opts.pathHint ? { pathHint: opts.pathHint } : {}),
           expectedOnly: !searchIsDue(looks++),
         })
@@ -256,7 +258,7 @@ export function observePiState(opts: {
       }
       const path = await findLatestPiSessionFile({
         cwd: opts.cwd,
-        homeDir: opts.homeDir,
+        account: opts.account,
         sinceMs: startedAtMs,
       })
       const sessionId = path ? piSessionIdFromPath(path) : undefined

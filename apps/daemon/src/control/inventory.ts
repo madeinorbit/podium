@@ -163,7 +163,12 @@ export function runtimeDriverInventory(
       const policy = harnessVersionPolicyFor(harness)
       if (policy !== undefined) {
         const version = versionFor(harness)
-        if (version === undefined || gateHarnessVersion(policy, version) === 'too-old') return []
+        if (
+          version === undefined ||
+          gateHarnessVersion(policy, version) === 'too-old' ||
+          server?.supportsServerApi?.(version) === false
+        )
+          return []
       }
       return servers.map((server) => ({ harness, id: server.driverId, family: 'server' as const }))
     }),

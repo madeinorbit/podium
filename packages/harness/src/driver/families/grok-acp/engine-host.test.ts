@@ -326,14 +326,25 @@ describe('readHistory — the Store read over updates.jsonl', () => {
     resume: { kind: 'grok-session' as const, value: GROK_SESSION },
   })
 
-  it('reads the user turn and assistant reply from disk', async () => {
+  it('reads history, native updates and archive from the selected Grok home', async () => {
     // THE PRODUCTION READER, against a real file: the driver's history
     // delegates here, so this is the half the conformance suite cannot see
     // (that suite supplies its own readHistory over the fake's frames).
     const home = mkdtempSync(join(tmpdir(), 'pod-4782-gk-hist-'))
     try {
       writeUpdates(await updatesPathFor(home))
-      const host = engineHost({ homeDir: home })
+      const host = engineHost({
+        harnessContextFor: async () =>
+          testHarnessContext({
+            kind: 'grok',
+            home: join(home, 'personal'),
+            env: { GROK_HOME: join(home, '.grok') },
+          }),
+      })
+      const input = { sessionId: SESSION, grokSessionId: GROK_SESSION, workdir: CWD }
+      const updates = await host.readNativeUpdates?.({ ...input, offset: 0 })
+      expect(new TextDecoder().decode(updates?.bytes)).toContain('hello from disk')
+      expect(await host.readArchive?.(input)).toHaveLength(1)
       const page = await host.readHistory(sessionFor(), { limit: 50 })
       expect(page.items.map((item) => [item.role, item.text])).toEqual([
         ['user', 'hello from disk'],

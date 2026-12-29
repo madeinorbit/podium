@@ -2,6 +2,7 @@ import {
   boundedArray,
   MachineModelLists,
   ModelChoiceWire,
+  SANDBOX_LOGIN_WAYS,
   WIRE_FRAME_LIST_MAX,
   WIRE_SHORT_LIST_MAX,
 } from '@podium/model'
@@ -159,6 +160,9 @@ export const HarnessDescriptorWire = z.object({
    * is offered no credential, only "no credential".
    */
   accepts: boundedArray(HarnessDescriptorAcceptWire, WIRE_SHORT_LIST_MAX).default([]),
+  /** How it gets signed in in a cloud sandbox (POD-9336); `sandboxLoginSentence` in
+   *  `@podium/model` says it to a person. Absent from a daemon before the field. */
+  sandboxLogin: z.enum(SANDBOX_LOGIN_WAYS).optional(),
 })
 export type HarnessDescriptorWire = z.infer<typeof HarnessDescriptorWire>
 

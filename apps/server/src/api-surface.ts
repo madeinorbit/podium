@@ -165,6 +165,12 @@ export const API_DRIVEN: ReadonlySet<string> = new Set<string>([
   'trpc:setup.provenance',
   'trpc:setup.commandFor',
   'trpc:cloud.capabilities',
+  'trpc:cloud.agentSetup',
+  'trpc:cloud.settings',
+  'trpc:cloud.deletePreview',
+  'trpc:cloud.projectEnvironment',
+  'trpc:cloud.projectLog',
+  'trpc:credentials.projectEnvironment',
   'trpc:lock.status',
   'trpc:workflows.bindings',
   'trpc:workflows.get',
@@ -516,8 +522,12 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['create', 'update', 'remove', 'setEnabled'], A],
   ]),
   ...procedures('cloud', [
-    // Read from the plan and the server's settings, no call to the cloud (POD-8516).
-    [['capabilities'], A],
+    // Capabilities use the plan and settings. The caller's setup report reads the
+    // saved workspace bundle. Neither read needs a live machine (POD-8516, POD-9347).
+    [['capabilities', 'agentSetup', 'projectEnvironment', 'projectLog'], A],
+    [['deletePreview'], A],
+    // Only the admin view requests provider capacity from the control plane (POD-9339).
+    [['settings'], A],
   ]),
   // Checks on rows; the action is the live control kind `desktop.act` and the picture the link
   // holder's `desktop.frame`, both over the relay (POD-8123).
@@ -573,7 +583,7 @@ export const PROCEDURE_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, Spe
     [['signInStart', 'signInCancel', 'login', 'renew'], spec('c', 'POD-8106', 'POD-8027')],
     // The attempt and its `chatgpt.listen` in one transaction; a paste cancels it (POD-8189).
     [['chatgptSignInStart', 'chatgptSignInComplete'], spec('c', 'POD-8189')],
-    [['rename', 'share'], A],
+    [['rename', 'share', 'projectEnvironment'], A],
     // A pasted key is verified by the data composition's credential health (POD-8190).
     [['add'], A],
     // Its stops are judged from rows and saved in its transaction (POD-8188).
@@ -688,6 +698,9 @@ export const REGISTRATION_VERDICTS: ReadonlyMap<string, Spec> = new Map<string, 
   ['cloud.delete', A],
   ['cloud.sleep', A],
   ['cloud.wake', A],
+  ['cloud.retry', A],
+  ['cloud.cancelStart', A],
+  ['cloud.setSleepAfter', A],
   ['conversations.setMeta', A],
   ['effects.create', spec('c', 'POD-8161')],
   ['effects.cancel', spec('c', 'POD-8015')],
@@ -762,6 +775,9 @@ export const SYNC_REGISTRATIONS: readonly string[] = [
   'cloud.delete',
   'cloud.sleep',
   'cloud.wake',
+  'cloud.retry',
+  'cloud.cancelStart',
+  'cloud.setSleepAfter',
   'concertmaster.ack',
   'concertmaster.ask',
   'concertmaster.assign',
@@ -1008,6 +1024,8 @@ export const EDGE_ROWS: readonly EdgeSpec[] = [
   route('http:POST /operator/workspaces/:id/take', '/operator/', A),
   // The cloud control plane's end reports (POD-8516): rows of the workspace the report names.
   route('http:POST /internal/cloud-machines/operation-ended', '/internal/', A),
+  // The enrollment of a cloud machine it made (POD-9344): the workspace the request names.
+  route('http:POST /internal/cloud-machines/enroll', '/internal/', A),
   route('http:GET /desktop-stream/*', '/desktop-stream/', spec('e', 'POD-8091')),
   route('http:GET /desktop-stream/view/*', '/desktop-stream/view/', spec('e', 'POD-8091')),
   route('socket:/client', '/client', spec('e', 'POD-8168')),

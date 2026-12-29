@@ -13,6 +13,7 @@ import {
   CREDENTIAL_TYPES,
   type CredentialTypeId,
   INFERENCE_ROUTES,
+  SANDBOX_GIT_CONSUMER,
 } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { codexApiKeyProviderArgs, codexPlanProviderArgs } from './adapters/codex/plan-provider.js'
@@ -27,11 +28,14 @@ import {
   unmetHideFromCommandsPrerequisites,
 } from './registry.js'
 
-const bundled = (): AcceptsConsumer[] =>
-  Object.values(AGENT_MANIFESTS).map((manifest) => ({
+const bundled = (): AcceptsConsumer[] => [
+  ...Object.values(AGENT_MANIFESTS).map((manifest) => ({
     kind: manifest.kind,
     accepts: manifest.inventory.accepts,
-  }))
+  })),
+  // Git in a cloud sandbox takes the git token (POD-9341).
+  SANDBOX_GIT_CONSUMER,
+]
 
 const problemsOf = (consumers: AcceptsConsumer[]) =>
   acceptsProblems({ types: CREDENTIAL_TYPES, routes: INFERENCE_ROUTES, consumers })

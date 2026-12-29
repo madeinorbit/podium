@@ -183,6 +183,9 @@ function readLedger(path: string): string[] | undefined {
   if (!existsSync(path)) return undefined
   const db = openDatabase(path, { readOnly: true })
   try {
+    // Another process may hold the file for a moment, as after a machine's wake (POD-9323).
+    // Without the wait this read answers "database is locked" and the update is refused.
+    db.exec('PRAGMA busy_timeout = 5000')
     return appliedMigrationNames(db)
   } finally {
     db.close()

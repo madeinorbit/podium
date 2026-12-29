@@ -1,10 +1,12 @@
 import type {
   AgentKind,
+  CloudPlace,
   CredentialId,
   IssueBoardStage,
   IssueId,
   MachineId,
   MutationId,
+  Placement,
   RepoId,
   SessionId,
 } from '@podium/model'
@@ -20,6 +22,8 @@ export interface SpawnTarget {
    * group as their reconciled server row. */
   repoId?: RepoId
   machineId?: MachineId
+  /** A request for Cloud has no machine id until the server assigns its sandbox. */
+  cloud?: CloudPlace
   placement?: 'allowed' | 'unauthorized' | 'unreachable'
 }
 
@@ -120,8 +124,14 @@ export function agentAcceptsArgvPrompt(
  * for direct callers.
  */
 export function assertSpawnPlacement(target: SpawnTarget): void {
+  if (target.cloud && target.machineId) throw new Error('Choose Cloud or a machine.')
   if (target.placement === 'unauthorized') throw new SpawnPlacementError('unauthorized')
   if (target.placement === 'unreachable') throw new SpawnPlacementError('unreachable')
+}
+
+function launchPlacement(target: SpawnTarget) {
+  if (target.cloud) return { machineId: 'cloud', cloud: target.cloud }
+  return target.machineId ? { machineId: target.machineId } : {}
 }
 
 /** The effect kind a session start is (POD-6398): the server's executor. */
@@ -167,7 +177,7 @@ export function draftLaunchEffect(args: {
       cwd: args.target.path,
       draftIssue: { repoPath: args.target.repoPath, issueId: args.issueId },
       ...(args.attachments?.length ? { attachments: args.attachments } : {}),
-      ...(args.target.machineId ? { machineId: args.target.machineId } : {}),
+      ...launchPlacement(args.target),
       ...(text ? { initialPrompt: text } : {}),
       ...(args.model ? { model: args.model } : {}),
       ...(args.effort ? { effort: args.effort } : {}),
@@ -186,6 +196,8 @@ export interface LaunchSessionArgs {
   /** Where it runs: the folder and, when chosen, the machine. */
   target: SpawnTarget
   agentKind: AgentKind
+  model?: string
+  effort?: string
   /** The existing task it joins; absent, it joins none. */
   issueId?: IssueId
   /** The per-spawn driver override, forwarded verbatim (`sessions.create`). */
@@ -206,6 +218,8 @@ export function sessionLaunchEffect(args: {
   sessionId: SessionId
   target: SpawnTarget
   agentKind: AgentKind
+  model?: string
+  effort?: string
   issueId?: IssueId
   requestedDriverId?: string
   credentialId?: CredentialId | null
@@ -217,8 +231,10 @@ export function sessionLaunchEffect(args: {
     target: { kind: 'session', id: args.sessionId },
     input: {
       agentKind: args.agentKind,
+      ...(args.model ? { model: args.model } : {}),
+      ...(args.effort ? { effort: args.effort } : {}),
       cwd: args.target.path,
-      ...(args.target.machineId ? { machineId: args.target.machineId } : {}),
+      ...launchPlacement(args.target),
       ...(args.issueId ? { issueId: args.issueId } : {}),
       ...(args.requestedDriverId !== undefined
         ? { requestedDriverId: args.requestedDriverId }
@@ -287,7 +303,7 @@ export const SESSION_HANDOFF_KIND = 'session.handoff'
 export function sessionHandoffEffect(args: {
   effectId: string
   sessionId: SessionId
-  machineId: MachineId
+  machineId: Placement
 }): EffectCreateInput {
   return {
     id: args.effectId,
@@ -334,7 +350,7 @@ export function issueStartEffect(
     input: {
       sessionId: args.sessionId,
       repoPath: args.target.repoPath,
-      ...(args.target.machineId ? { machineId: args.target.machineId } : {}),
+      ...launchPlacement(args.target),
       title: args.title,
       description: args.description,
       ...(args.brief ? { brief: args.brief } : {}),

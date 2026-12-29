@@ -16,6 +16,7 @@ export {
   parseDaemonMessage,
 } from './messages/daemon-codec'
 export * from './messages/fleet-logs'
+export * from './messages/git-credential'
 export * from './messages/git-watch'
 export * from './messages/hibernation'
 export * from './messages/machine-command-files'

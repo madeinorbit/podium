@@ -102,6 +102,24 @@
       "encoded": "{\"type\":\"chatHistoryListRequest\",\"requestId\":\"requestId\",\"after\":\"after\"}"
     },
     {
+      "schema": "ChatHistoryProblem",
+      "variant": "minimal",
+      "wire": "unreadable",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"unreadable\""
+    },
+    {
+      "schema": "ChatHistoryProblem",
+      "variant": "full",
+      "wire": "unreadable",
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "\"unreadable\""
+    },
+    {
       "schema": "ChatHistoryResultMessage",
       "variant": "minimal",
       "wire": {
@@ -117,7 +135,7 @@
     },
     {
       "schema": "ChatHistoryResultMessage",
-      "variant": "full",
+      "variant": "full/arm0",
       "wire": {
         "type": "chatHistoryResult",
         "requestId": "requestId",
@@ -128,6 +146,20 @@
       "parseChanged": {},
       "parseDropped": {},
       "encoded": "{\"type\":\"chatHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"state\":\"done\"}"
+    },
+    {
+      "schema": "ChatHistoryResultMessage",
+      "variant": "full/arm1",
+      "wire": {
+        "type": "chatHistoryResult",
+        "requestId": "requestId",
+        "sessionId": "sessionId",
+        "state": "not-sent"
+      },
+      "parseAdded": {},
+      "parseChanged": {},
+      "parseDropped": {},
+      "encoded": "{\"type\":\"chatHistoryResult\",\"requestId\":\"requestId\",\"sessionId\":\"sessionId\",\"state\":\"not-sent\"}"
     },
     {
       "schema": "ChatHistoryResultSavedMessage",

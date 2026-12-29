@@ -302,7 +302,13 @@ describe('1: an issue started on a machine without its branch', () => {
     expect(JSON.parse(tips!.bodyJson ?? '{}')).toMatchObject({
       round: 1,
       repoPath: TARGET_REPO,
-      candidates: [`refs/heads/${PARENT}`, 'refs/heads/issue/1-planned'],
+      candidates: [
+        `refs/heads/${PARENT}`,
+        'refs/heads/issue/1-planned',
+        `refs/remotes/origin/${PARENT}`,
+        'refs/remotes/origin/issue/1-planned',
+        'refs/remotes/origin/HEAD',
+      ],
       transfer: {
         for: 'start',
         sessionId,
@@ -526,7 +532,14 @@ describe('5: a resume that fails missing-branch on a machine that is not the iss
     })
     expect((await getMachineCommand(r.store, branchLegId.tips(tid, 1)))?.body).toMatchObject({
       repoPath: TARGET_REPO,
-      candidates: [TIP, `refs/heads/${PARENT}`, 'refs/heads/issue/1-planned'],
+      candidates: [
+        TIP,
+        `refs/heads/${PARENT}`,
+        'refs/heads/issue/1-planned',
+        `refs/remotes/origin/${PARENT}`,
+        'refs/remotes/origin/issue/1-planned',
+        'refs/remotes/origin/HEAD',
+      ],
       transfer: {
         for: 'resume',
         issueId: id,
@@ -910,8 +923,13 @@ describe('A: asked in an api process, applied in the machine process', () => {
   })
 
   it('every role defines the three kinds with their end handlers', () => {
-    for (const kind of [BRANCH_TIPS_KIND, BRANCH_EXPORT_KIND, BRANCH_IMPORT_KIND]) {
-      expect(machineCommandKinds.endedHandlers(kind)).toHaveLength(1)
+    // An agent's own branch hears the export and the import, too (`cloud/agent-branches.ts`).
+    for (const [kind, handlers] of [
+      [BRANCH_TIPS_KIND, 1],
+      [BRANCH_EXPORT_KIND, 2],
+      [BRANCH_IMPORT_KIND, 2],
+    ] as const) {
+      expect(machineCommandKinds.endedHandlers(kind)).toHaveLength(handlers)
     }
   })
 })

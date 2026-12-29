@@ -4,10 +4,16 @@ import { randomUUID } from '../id'
 
 interface Input {
   readonly sessionId: SessionId
-  readonly data: string
+  data: string
   readonly input: TerminalInputReceipt
   sentAt?: number
 }
+
+// Even at three UTF-8 bytes per code unit this fits the 1 MiB base64 field.
+// Larger pastes keep their own frame. Control keys (especially the server's
+// exact-match interrupt) and bracketed pastes keep their boundaries too.
+const MAX_BATCH_UNITS = 64 * 1024
+const plainText = /^[^\p{Cc}\p{Cs}]+$/u
 
 /** Keeps bytes until the daemon confirms them. One outstanding batch per session
  * preserves ordering across retries; other sessions can progress independently. */
@@ -28,14 +34,32 @@ export class TerminalInputQueue {
 
   push(sessionId: SessionId, data: string): void {
     if (!data) return
-    if (
-      this.pending.length >= 1000 ||
-      this.pending.reduce((n, item) => n + item.data.length, 0) + data.length > 1024 * 1024
-    ) {
+    let size = data.length
+    let head: Input | undefined
+    let tail: Input | undefined
+    for (const entry of this.pending) {
+      size += entry.data.length
+      if (entry.sessionId !== sessionId) continue
+      head ??= entry
+      tail = entry
+    }
+    if (this.pending.length >= 1000 || size > 1024 * 1024) {
       this.ports.refused(sessionId)
       return
     }
-    this.pending.push({ sessionId, data, input: { stream: this.stream, seq: ++this.sequence } })
+    // Only the head can have reached the daemon, even when a reconnect has
+    // cleared sentAt. Keep its bytes fixed for retries and batch text behind it.
+    if (
+      tail &&
+      tail !== head &&
+      tail.data.length + data.length <= MAX_BATCH_UNITS &&
+      plainText.test(tail.data) &&
+      plainText.test(data)
+    ) {
+      tail.data += data
+    } else {
+      this.pending.push({ sessionId, data, input: { stream: this.stream, seq: ++this.sequence } })
+    }
     this.flush()
   }
 

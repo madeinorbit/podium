@@ -382,11 +382,12 @@ export async function commandProgressed(
   machineId: MachineId,
   commandId: string,
   stage: string,
+  percent?: number,
 ): Promise<void> {
   const effectId = effectIdOfCommand(commandId)
   if (effectId === undefined) return
   await systemWrite(store, effectId, async (scope, now) =>
-    store.effects.stageCommand(scope, effectId, machineId, stage, now),
+    store.effects.stageCommand(scope, effectId, machineId, stage, now, percent),
   )
 }
 

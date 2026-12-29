@@ -52,6 +52,7 @@
  */
 import { stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
+import { setTimeout as delay } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
 import { asSessionId, type SessionId } from '@podium/model'
 import {
@@ -83,6 +84,7 @@ import { workFolderPlanOf } from './worktree-ensure-command'
 const log = createLogger('daemon:session-run')
 
 export interface SessionRunCommandDeps {
+  waitForSandboxSetup?(version: number, signal: AbortSignal): Promise<void>
   /** The session's held row, when this daemon holds it. */
   holding(
     sessionId: SessionId,
@@ -180,7 +182,12 @@ export async function makeWorkFolder(
   if (asked.ok) {
     return {
       ok: true,
-      folder: { path: asked.workFolder, branch: asked.branch, created: asked.created },
+      folder: {
+        path: asked.workFolder,
+        branch: asked.branch,
+        created: asked.created,
+        ...(asked.commit ? { commit: asked.commit } : {}),
+      },
     }
   }
   if (asked.reason !== 'missing-branch') return asked
@@ -339,7 +346,24 @@ export async function runSessionRun(
   const result: Result = {}
   if (!restart) {
     const held = deps.holding(sessionId)
-    if (held) return await alreadyHeld(deps, sessionId, held)
+    if (
+      held?.state === 'recovering' &&
+      !setup.attachOnly &&
+      !setup.spawn.resume &&
+      !body.wish.firstStart
+    ) {
+      // A wake can meet the daemon still looking for a terminal lost in
+      // sleep. Continue only on a full, fresh launch and proven process loss.
+      const outcome = await nextOutcome(deps, sessionId, true)
+      if (
+        outcome?.kind !== 'ended' ||
+        outcome.end.kind !== 'recovery-failed' ||
+        outcome.end.reason !== 'session not found' ||
+        (await deps.alive(sessionId).catch(() => true))
+      ) {
+        return outcomeOf(outcome ?? { kind: 'released' }, { already: true })
+      }
+    } else if (held) return await alreadyHeld(deps, sessionId, held)
   }
   const { agentKind, resume } = setup.spawn
   if (resume && !setup.attachOnly) {
@@ -397,7 +421,12 @@ export async function runSessionRun(
         detail: made.detail,
       })
     }
-    result.workFolder = { path: made.workFolder, branch: made.branch, created: made.created }
+    result.workFolder = {
+      path: made.workFolder,
+      branch: made.branch,
+      created: made.created,
+      ...(made.commit ? { commit: made.commit } : {}),
+    }
     cwd = made.workFolder
   }
   // A FOLDER THAT IS GONE (POD-8837): a session always runs again, in the first fallback that
@@ -439,7 +468,14 @@ export async function runSessionRun(
   if (aborted()) return cancelled('start-material')
   let material: SessionStartMaterialMessage
   try {
-    material = await deps.startMaterial({ commandId: context.commandId, sessionId, cwd }, signal)
+    if (setup.sandboxSetupVersion)
+      await deps.waitForSandboxSetup?.(setup.sandboxSetupVersion, signal)
+    // Resume runs in a separate partition, including when a provider stopped
+    // the machine in the middle of this run. Re-request only while it is open.
+    do {
+      material = await deps.startMaterial({ commandId: context.commandId, sessionId, cwd }, signal)
+      if (material.projectResumePending) await delay(350, undefined, { signal })
+    } while (material.projectResumePending)
   } catch (error) {
     if (aborted()) return cancelled('start-material')
     return failedAt(
@@ -462,7 +498,10 @@ export async function runSessionRun(
     ...setup.spawn,
     cwd,
     ...(first?.loginHarness ? { loginHarness: first.loginHarness } : {}),
-    ...(first?.initialPrompt ? { initialPrompt: first.initialPrompt } : {}),
+    ...(first?.initialPrompt
+      ? { initialPrompt: [material.setupNotice, first.initialPrompt].filter(Boolean).join('\n') }
+      : {}),
+    ...(material.projectEnv ? { env: material.projectEnv } : {}),
     ...(material.access ? { access: material.access } : {}),
     ...(material.instructions?.length ? { instructions: material.instructions } : {}),
     // Built by the server for this start (POD-7776); never stored here, never replayed.

@@ -194,6 +194,23 @@ const openOfSession = prepared((db, t) =>
     .prepare(),
 )
 
+// The workspace's open moves only (machine_moves_open_session). While the
+// source packs its files, the target can be idle and still have no session.
+const incoming = prepared((db, t) =>
+  db
+    .select({ id: m(t).id })
+    .from(m(t))
+    .where(
+      inWorkspace(
+        m(t),
+        isNull(m(t).outcome),
+        eq(m(t).targetMachineId, param(m(t).targetMachineId, 'machineId')),
+      ),
+    )
+    .limit(1)
+    .prepare(),
+)
+
 const changeSet = () => ({
   step: P('step'),
   round: P('round'),
@@ -345,6 +362,10 @@ export class MachineMovesRepository {
   async get(id: string): Promise<MachineMoveRow | undefined> {
     const row = (await moveById(this.db).get({ id })) as Selected | undefined
     return row ? toRow(row) : undefined
+  }
+
+  async hasIncoming(machineId: MachineId): Promise<boolean> {
+    return (await incoming(this.db).get({ machineId })) !== undefined
   }
 
   /** The session's open move. One read. */

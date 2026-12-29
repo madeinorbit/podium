@@ -731,11 +731,22 @@ export function withDeliveryQueue(
     // HANDED OVER AGAIN AFTER A NEVER-TYPED CEILING FAILURE (POD-9032): the server kept the row
     // for a later try. Nothing of it was typed, so this hand-over is a new try of the same row.
     const earlier = journal?.read(input.rowId)
+    // A sandbox that slept before its first conversation has a new
+    // process and a fresh server reservation for the same creation prompt.
+    // Never retype an ordinary recovery, a live draft or a recorded turn.
+    const freshPrompt =
+      input.initialPrompt === true &&
+      input.deliveryRecovery === false &&
+      !handle.binding?.resume &&
+      !finished.has(input.rowId) &&
+      earlier?.outcome?.outcome === 'failed' &&
+      earlier.outcome.cause === 'unconfirmed'
     const retry =
       !rows.has(input.rowId) &&
       !held.has(input.rowId) &&
-      earlier?.typingStarted !== true &&
-      neverTypedForNoInput(finished.get(input.rowId) ?? earlier?.outcome)
+      (freshPrompt ||
+        (earlier?.typingStarted !== true &&
+          neverTypedForNoInput(finished.get(input.rowId) ?? earlier?.outcome)))
     if (retry) finished.delete(input.rowId)
     // A RECOVERY ROW THIS JOURNAL NEVER SAW (POD-7957). The server reserves a
     // row before it forwards it, so a frame lost with a dying link comes back

@@ -77,7 +77,8 @@ describe('no handler reads a workspace from the request (criterion 4, review F5)
 
   it('lets no request input name a workspace, except the listed ones', () => {
     expect(readers(WORKSPACE_INPUT)).toEqual([
-      // A token-authenticated control-plane callback, outside the public edge.
+      // Token-authenticated control-plane callbacks, outside the public edge.
+      'apps/server/src/modules/cloud/enroll-route.ts',
       'apps/server/src/modules/cloud/operation-ended-route.ts',
       // The hosted import's job payload and package manifest (POD-9039/9040): the grant names
       // the workspace; neither is a request's selector and both are checked against that grant.

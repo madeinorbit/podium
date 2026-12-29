@@ -78,6 +78,7 @@ import { TRPCError } from '@trpc/server'
 import { clientRefusalCode } from '../../client-refusal'
 import type { MachineLinksRepository } from '../../store/machine-links'
 import { workspaceRates } from '../../workspace-rates'
+import { wakeForRead } from '../cloud/power'
 import {
   type MachineQueryKinds,
   type MayAskInput,
@@ -534,6 +535,13 @@ export class MachineQueryService {
     startedAt: number,
   ): Promise<unknown> {
     const prepared = await this.prepare(spec, machineId, request, options)
+    // Only an authorized request for guest files comes here. Cached chat and
+    // diff reads need no machine. Queries never queue behind an offline link.
+    if (
+      (spec.kind.startsWith('file.') || spec.kind === 'dir.browse') &&
+      (await wakeForRead(this.deps.store, machineId))
+    )
+      throw new MachineQueryRefused('busy', 'The sandbox is waking. Try again shortly.')
     return await this.route(
       spec,
       machineId,

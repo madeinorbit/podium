@@ -20,7 +20,16 @@ import { type JobKindRef, NO_PAYLOAD } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
 
 /** The generation of `cloud_machines` the job acts for. */
-export const CloudMachineJobPayload = z.object({ generation: z.number().int().positive() }).strict()
+export const CloudMachineJobPayload = z
+  .object({
+    generation: z.number().int().positive(),
+    idle: z
+      .object({ idleSince: z.string().datetime(), settingRevision: z.number().int().positive() })
+      .optional(),
+    /** A delete nobody asked for (`end.ts`): it never goes without a save (POD-9333). */
+    byItself: z.literal(true).optional(),
+  })
+  .strict()
 export type CloudMachineJobPayload = z.infer<typeof CloudMachineJobPayload>
 
 /** What a lifecycle job asks of the control plane. */
@@ -49,17 +58,23 @@ export const CLOUD_MACHINE_RECONCILE: JobKindRef<undefined> = Object.freeze({
 /** How often the reconcile job runs (design 5.5). */
 export const CLOUD_RECONCILE_EVERY_MS = 5 * 60_000
 
-/** Schedule the job of `kind` for `machineId` at `generation`, due now, in the caller's transaction. */
+/** Schedule the job of `kind` for `machineId` at `generation`, due now by default, in the caller's transaction. */
 export async function scheduleCloudMachineJob(
   store: Pick<SessionStore, 'database' | 'workspaceId'>,
   kind: CloudLifecycleKind,
   machineId: MachineId,
   generation: number,
+  {
+    idle,
+    byItself,
+    delayMs = 0,
+  }: Omit<CloudMachineJobPayload, 'generation'> & { delayMs?: number } = {},
 ): Promise<void> {
   await scheduleJob(store.database, CLOUD_MACHINE_JOBS[kind], {
     workspaceId: store.workspaceId,
     key: machineId,
-    payload: { generation },
+    payload: { generation, idle, byItself },
+    due: { delayMs },
   })
 }
 

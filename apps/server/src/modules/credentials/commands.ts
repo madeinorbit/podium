@@ -63,6 +63,7 @@ export type { CredentialsStore }
 /** Exactly what the credential family reaches, named. */
 export interface CredentialsState {
   readonly store: CredentialsStore
+  readonly projects?: SessionStore['repos']
   readonly callerUserId: UserId
   /**
    * Verification, removal everywhere and share notices (Task 13), as a request makes them: rows,
@@ -132,6 +133,10 @@ function pasted(type: string): type is CredentialTypeId {
   const spec = CREDENTIAL_TYPES[type]
   return spec.store === 'vault' && spec.obtain.includes('paste')
 }
+
+/** The user name a git host takes with a token, when the person named none. */
+const defaultGitUsername = (host: string): string =>
+  host === 'gitlab.com' ? 'oauth2' : host === 'bitbucket.org' ? 'x-token-auth' : 'x-access-token'
 
 /** The ChatGPT module, or a refusal when this server was built without it. */
 function chatgptOf(state: CredentialsState): ChatgptSignInFlow {
@@ -233,6 +238,31 @@ function endedWith(ended: readonly GrantRow[]): string {
 type In<N extends CredentialContractName> = z.infer<(typeof CREDENTIAL_CONTRACTS)[N]['input']>
 
 export const CREDENTIAL_COMMANDS_TRPC = {
+  projectEnvironment: {
+    contract: CREDENTIAL_CONTRACTS.projectEnvironment,
+    targetPermitted: personOnly,
+    handler: (async ({ store, projects, callerUserId }, { repoId, scope, name, secret }) => {
+      const authorize = async () => {
+        // Recheck live authority after sealing, even if the request has already read the caller.
+        const role = (await store.users.accessOf([callerUserId])).get(callerUserId)?.role
+        if (!role || role === 'support' || (scope === 'workspace' && role !== 'admin'))
+          throw new TRPCError({
+            code: 'FORBIDDEN',
+            message: 'Only admins can change workspace values.',
+          })
+        if (!(await projects?.listRepos())?.some((repo) => repo.repoId === repoId))
+          throw new TRPCError({ code: 'NOT_FOUND', message: 'Project not found.' })
+      }
+      await store.secrets.setProjectValue(
+        repoId,
+        scope === 'personal' ? callerUserId : null,
+        name,
+        secret,
+        authorize,
+      )
+      return { ok: true }
+    }) satisfies CredentialHandler<In<'projectEnvironment'>, unknown>,
+  },
   login: {
     contract: CREDENTIAL_CONTRACTS.login,
     targetPermitted: personOnly,
@@ -254,12 +284,25 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     targetPermitted: personOnly,
     handler: (async (state, input) => {
       if (!pasted(input.type)) throw notPasted(input.type)
+      if ((input.type === 'git.token') !== (input.git !== undefined)) {
+        throw badRequest(
+          input.git ? 'Only a git token has a host.' : 'Say which git host this token is for.',
+        )
+      }
+      // Git reads a login as lines: a token with a line break could add an attribute of its own.
+      if (input.git && /[\r\n\0]/.test(input.secret)) {
+        throw badRequest('This does not look like a git token: it has more than one line.')
+      }
       const owner = state.callerUserId
-      const identity = pastedIdentity(
-        input.type,
-        input.secret,
-        await state.store.secrets.fingerprintKey(),
-      )
+      const identity = {
+        ...pastedIdentity(input.type, input.secret, await state.store.secrets.fingerprintKey()),
+        ...(input.git
+          ? {
+              host: input.git.host,
+              username: input.git.username ?? defaultGitUsername(input.git.host),
+            }
+          : {}),
+      }
       const same = await state.store.credentials.findByIdentity({
         ownerUserId: owner,
         type: input.type,
@@ -271,7 +314,7 @@ export const CREDENTIAL_COMMANDS_TRPC = {
           message: `You already added this key as "${same.label}".`,
         })
       }
-      const verified = await state.health.verify(input.type, input.secret)
+      const verified = await state.health.verify(input.type, input.secret, input.git?.host)
       if (!verified.ok) throw badRequest(verified.reason)
       const id = newCredentialId()
       await insertCredentialWithSecret(
@@ -307,7 +350,7 @@ export const CREDENTIAL_COMMANDS_TRPC = {
     handler: (async (state, input) => {
       const { record } = await writable(state, input.credentialId)
       if (!pasted(record.type)) throw notPasted(record.type)
-      const verified = await state.health.verify(record.type, input.secret)
+      const verified = await state.health.verify(record.type, input.secret, record.identity.host)
       if (!verified.ok) throw badRequest(verified.reason)
       const identity = pastedIdentity(
         record.type,

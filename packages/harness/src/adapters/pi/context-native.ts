@@ -1,8 +1,9 @@
-/** Pi 1.5.0 extension API, measured by POD-7397. No promise for other builds. */
+/** Extension API measured on Pi 1.5.0 (POD-7397) and standalone 1.12.0 (POD-9371). */
 import { ContextLastRequest, type ContextModelIdentity, type ContextQuantity } from '@podium/model'
 
 export const PI_CONTEXT_SCHEMA = 'podium.pi-context.v1'
-export const piContextVersion = (value: unknown): value is '1.5.0' => value === '1.5.0'
+export const piContextVersion = (value: unknown): value is '1.5.0' | '1.12.0' =>
+  value === '1.5.0' || value === '1.12.0'
 export const object = (value: unknown): Record<string, unknown> | undefined =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)

@@ -480,6 +480,16 @@ const requestCancel = prepared((db, t) =>
     .prepare(),
 )
 
+/** Sleep checks only whether any command is waiting or running. */
+const anyOpen = prepared((db, t) =>
+  db
+    .select({ present: sql<number>`1` })
+    .from(throughIndex(db, mc(t), 'idx_machine_commands_machine_state'))
+    .where(inWorkspace(mc(t), machineIs(t), open(t)))
+    .limit(1)
+    .prepare(),
+)
+
 /** A machine's commands of one kind that have not ended: each one's id, partition and body. */
 const openOfKind = prepared((db, t) =>
   db
@@ -810,6 +820,10 @@ export class MachineCommandsRepository {
   async requestCancel(id: string, now: number): Promise<MachineCommandRow | undefined> {
     const [row] = await requestCancel(this.db).all({ id, now })
     return row ? toRow(row) : undefined
+  }
+
+  async hasOpen(machineId: MachineId): Promise<boolean> {
+    return (await anyOpen(this.db).get({ machineId })) !== undefined
   }
 
   /**

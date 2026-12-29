@@ -132,6 +132,7 @@ const fencedSessionOf = (delivery: PendingDaemonDelivery): SessionId | undefined
 
 /** A control frame whose `access` holds a secret (an `env` delivery). */
 function carriesAccessSecret(message: ControlMessage): boolean {
+  if (message.type === 'sessionStartMaterial' && message.projectEnv) return true
   if (!carriesAccess(message.type)) return false
   const access = (message as { access?: { delivery: { kind: string } } }).access
   return access?.delivery.kind === 'env'
@@ -147,6 +148,11 @@ function carriesVaultKey(message: ControlMessage): boolean {
     ((message.vaultDataKey !== undefined && message.vaultDataKey !== null) ||
       (message.installVaultDataKey !== undefined && message.installVaultDataKey !== null))
   )
+}
+
+/** A git login for a cloud sandbox (POD-9341). */
+function carriesGitLogin(message: ControlMessage): boolean {
+  return message.type === 'gitCredential' && message.password !== undefined
 }
 
 /** How often a send judges again a link whose socket was replaced while it was judged. */
@@ -169,7 +175,7 @@ function carriesRepoRoot(message: ControlMessage): boolean {
  * machine query, which the query service judges (POD-8027).
  */
 function judgedAtSend(message: ControlMessage): boolean {
-  return carriesAccessSecret(message) || carriesVaultKey(message)
+  return carriesAccessSecret(message) || carriesVaultKey(message) || carriesGitLogin(message)
 }
 
 const sendControl = (transport: DaemonControlPeer, message: ControlMessage): void => {
@@ -290,6 +296,13 @@ export interface PairingGrant {
   replaceIncarnation?: string
   clientRegistration?: { machineId: MachineId; publicKey?: string }
   /**
+   * THE ENROLLMENT OF A CLOUD MACHINE (docs/design/cloud-machines.md 5.1): the code turns this
+   * `pending` row, and no other, into a machine with the credential `enrollPublicKey`. Set by the
+   * control plane's enroll route alone (`modules/cloud/enroll.ts`), always both.
+   */
+  enrollMachineId?: MachineId
+  enrollPublicKey?: string
+  /**
    * WHO THE MACHINE WILL BELONG TO (POD-1079, ADR 9 D6 M3: "a newly paired
    * machine is private to its pairer").
    *
@@ -345,6 +358,7 @@ export type MachineCapabilityFacts = Pick<
   | 'revokedAt'
   | 'supersededBy'
   | 'daemonReadiness'
+  | 'sandbox'
 >
 
 export interface MachineFactsSnapshot {
@@ -1432,6 +1446,14 @@ export class MachinesService extends MachineReads {
       const unsafe = this.linkUnsafe(machineId, kind)
       if (unsafe) {
         throw new RefusedSendError(`refusing to send the vault keys to ${machineId}: ${unsafe}`)
+      }
+    }
+    // A GIT LOGIN GOES ONLY WHERE A LOGIN FILE MAY (POD-9341): never queued, never on a plain or
+    // unclassified link.
+    if (carriesGitLogin(msg)) {
+      const unsafe = this.loginKindUnsafe(machineId, kind)
+      if (unsafe) {
+        throw new RefusedSendError(`refusing to send a git login to ${machineId}: ${unsafe}`)
       }
     }
     // Keep target and origin together: aggregate task timings cannot distinguish

@@ -28,6 +28,10 @@ import {
 
 /** The features of one workspace the kinds apply through. */
 export interface MachineReportPorts extends SavedReadingPorts {
+  readonly idleSleepDue?: (
+    machineId: MachineId,
+    body: import('../cloud/power').IdleSleepDue,
+  ) => Promise<void>
   readonly memory: Pick<
     MemoryService,
     | 'indexConversations'
@@ -74,6 +78,12 @@ const K = MACHINE_REPORT_KINDS
 const define = <Spec extends MachineReportKindSpec, Result>(
   definition: ReportKindDefinition<Spec, MachineReportPorts, Result>,
 ): ReportKindDefinition<Spec, MachineReportPorts, Result> => defineReportKind(definition)
+
+export const idleSleepDueReport = define({
+  kind: K.idleSleepDue,
+  subject: 'machine',
+  apply: async (body, ctx) => await ctx.ports.idleSleepDue?.(ctx.machineId, body),
+})
 
 export const machineQuotaReport = define({
   kind: K.machineQuota,
@@ -323,6 +333,7 @@ export const repositoryCheckoutsReport = define({
 /** The kinds a production server knows. */
 export function machineReportKinds(): ReportKindRegistry<MachineReportPorts> {
   return createReportKindRegistry<MachineReportPorts>([
+    idleSleepDueReport,
     machineQuotaReport,
     machineQuotaHistoryReport,
     sessionAgentStateReport,

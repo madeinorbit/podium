@@ -6,7 +6,7 @@ declare module './source-registry' {
   }
 }
 
-import { isMachineOfflineForLiveTerminal } from '@podium/model/browser'
+import { type CloudMachineWire, isMachineOfflineForLiveTerminal } from '@podium/model/browser'
 import { compareStructural, computed, observable, observe, reaction, runInAction } from 'mobx'
 import { debugName } from './debug-name'
 import { createHeaderRepositoryRelations } from './header-repositories'
@@ -83,7 +83,9 @@ export function createHeaderEntities(
     if (
       value !== null &&
       typeof value === 'object' &&
-      (value as { use?: unknown }).use !== undefined
+      (value as { use?: unknown }).use !== undefined &&
+      !(value as { sandbox?: boolean }).sandbox &&
+      (value as { cloud?: { purpose: string } }).cloud?.purpose !== 'sandbox'
     )
       fleet.add(id)
     else fleet.delete(id)
@@ -112,7 +114,10 @@ export function createHeaderEntities(
       fleet.has(id) &&
       machine &&
       condition &&
-      isMachineOfflineForLiveTerminal(condition) &&
+      isMachineOfflineForLiveTerminal({
+        ...condition,
+        cloud: machine.cloud as CloudMachineWire | undefined,
+      }) &&
       !machine.revokedAt &&
       !machine.supersededBy &&
       machine.serviceAssignment?.agentExecution !== false &&

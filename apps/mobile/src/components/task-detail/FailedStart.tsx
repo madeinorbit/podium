@@ -25,16 +25,22 @@ export function failedStart(sessions: readonly SessionView[]): SessionView | und
 export function FailedStart({
   session,
   onOpenSession,
+  reasonShown,
 }: {
   session: SessionView
+  reasonShown?: boolean
   onOpenSession: (id: SessionId) => void
 }) {
   return (
-    <View accessibilityRole="alert" style={styles.band} testID="issue-failed-start">
-      <Text style={styles.title}>
-        {session.agentKind === 'shell' ? 'The shell did not open' : 'The agent did not start'}
-      </Text>
-      <Text style={styles.why}>{failureText(session.spawnFailure)}</Text>
+    <View accessibilityRole="alert" style={!reasonShown && styles.band} testID="issue-failed-start">
+      {!reasonShown && (
+        <>
+          <Text style={styles.title}>
+            {session.agentKind === 'shell' ? 'The shell did not open' : 'The agent did not start'}
+          </Text>
+          <Text style={styles.why}>{failureText(session.spawnFailure)}</Text>
+        </>
+      )}
       <PressableScale
         accessibilityRole="button"
         accessibilityLabel="Open the failed session"

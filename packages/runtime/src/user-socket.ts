@@ -17,7 +17,8 @@ import { createServer, type RequestListener, type Server } from 'node:http'
 import { createConnection } from 'node:net'
 import { dirname, join } from 'node:path'
 import { stateDir } from './config'
-import { instanceSocketRuntimeDir, linuxUnixSocketPathFits, resolveInstanceId } from './instance'
+import { instanceSocketRuntimeDir, resolveInstanceId } from './instance'
+import { unixSocketPathFits } from './unix-socket'
 
 /**
  * Get `path` ready to listen on: its directory exists and is 0700, and a
@@ -49,7 +50,7 @@ export async function prepareUserSocketPath(path: string, purpose: string): Prom
 
 /**
  * Where the server's control socket lives: `<stateDir>/run/control.sock`, next
- * to the run registry. On Linux a unix socket path is limited to 107 bytes, so
+ * to the run registry. A unix socket path is limited to 107 bytes (103 on macOS), so
  * a state root too deep for that moves the socket to the same short per-instance
  * directory the daemon's hook socket falls back to (`instanceSocketRuntimeDir`).
  * Server and callers derive it the same way, so neither needs to be told.
@@ -57,13 +58,28 @@ export async function prepareUserSocketPath(path: string, purpose: string): Prom
 export function serverControlSocketPath(
   opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform; recovery?: boolean } = {},
 ): string {
-  const root = opts.root ?? stateDir()
   // A machine child can reboot into recovery while its API parent still holds control.sock.
-  const name = opts.recovery ? 'recover.sock' : 'control.sock'
+  return runSocketPath(opts.recovery ? 'recover.sock' : 'control.sock', opts)
+}
+
+/**
+ * Where a cloud sandbox's daemon answers `podium git-credential` (POD-9341). The sandbox's git
+ * config names the path, so only the daemon works it out.
+ */
+export function gitCredentialSocketPath(
+  opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform } = {},
+): string {
+  return runSocketPath('git.sock', opts)
+}
+
+function runSocketPath(
+  name: string,
+  opts: { root?: string; instanceId?: string; platform?: NodeJS.Platform },
+): string {
+  const root = opts.root ?? stateDir()
   const preferred = join(root, 'run', name)
-  if ((opts.platform ?? process.platform) !== 'linux' || linuxUnixSocketPathFits(preferred)) {
-    return preferred
-  }
+  const platform = opts.platform ?? process.platform
+  if (platform === 'win32' || unixSocketPathFits(preferred, platform)) return preferred
   return join(instanceSocketRuntimeDir(opts.instanceId ?? resolveInstanceId(), root), name)
 }
 

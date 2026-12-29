@@ -16,7 +16,7 @@
  * not proof of ownership, and a skipped process is safer than a wrongful kill.
  */
 
-import { readFileSync, readdirSync, readlinkSync } from 'node:fs'
+import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import { setTimeout as sleepFor } from 'node:timers/promises'
 import { createLogger } from '@podium/logger'
 import type { SessionId } from '@podium/model'
@@ -122,6 +122,16 @@ const defaultIo: InstanceProcessReapIo = {
   sleep: (ms) => sleepFor(ms),
 }
 
+/** Ownership for the idle census, including jobs detached from their terminal. */
+export function* instanceSessionProcesses(instanceUuid: string) {
+  if (process.platform !== 'linux') return
+  for (const pid of defaultIo.listPids()) {
+    const owner = defaultIo.readEnvironment(pid)
+    if (!owner?.sessionId || owner.instanceUuid !== instanceUuid) continue
+    yield { pid, sessionId: owner.sessionId }
+  }
+}
+
 export interface InstanceProcessReapResult {
   /** Processes whose environment/cwd was inspected in the first census. */
   examined: number
@@ -133,10 +143,7 @@ export interface InstanceProcessReapResult {
   remaining: number
 }
 
-function identityAt(
-  io: InstanceProcessReapIo,
-  pid: number,
-): ProcessIdentity | undefined {
+function identityAt(io: InstanceProcessReapIo, pid: number): ProcessIdentity | undefined {
   const bootId = io.bootId()
   const environment = io.readEnvironment(pid)
   const cwd = io.readCwd(pid)
@@ -234,7 +241,8 @@ export async function reapInstanceSessionProcesses(input: {
       termSignalled += 1
     } catch (error) {
       log.warn('instance process TERM failed', { err: error, pid: candidate.pid })
-      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid))) remaining += 1
+      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid)))
+        remaining += 1
       continue
     }
 
@@ -253,7 +261,8 @@ export async function reapInstanceSessionProcesses(input: {
       killSignalled += 1
     } catch (error) {
       log.warn('instance process KILL failed', { err: error, pid: candidate.pid })
-      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid))) remaining += 1
+      if (io.pidAlive(candidate.pid) && sameIdentity(candidate, identityAt(io, candidate.pid)))
+        remaining += 1
       continue
     }
 
@@ -269,7 +278,11 @@ export async function reapInstanceSessionProcesses(input: {
   for (const pid of io.listPids()) {
     if (pid === process.pid || initialPids.has(pid)) continue
     const identity = identityAt(io, pid)
-    if (identity?.instanceUuid === input.instanceUuid && identity.sessionId === String(input.sessionId) && io.pidAlive(pid))
+    if (
+      identity?.instanceUuid === input.instanceUuid &&
+      identity.sessionId === String(input.sessionId) &&
+      io.pidAlive(pid)
+    )
       remaining += 1
   }
   return {

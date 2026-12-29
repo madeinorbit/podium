@@ -346,6 +346,7 @@
         "$TURBO_ROOT$/apps/web/test/header-fixture.ts",
         "$TURBO_ROOT$/apps/web/test/sidebar-actions-fixture.ts",
         "$TURBO_ROOT$/apps/web/test/sidebar-fixture.ts",
+        "$TURBO_ROOT$/scripts/chromium-library-env.ts",
         "$TURBO_ROOT$/tests/worklist/diagnostics/mission-session-fixture.ts",
         "$TURBO_ROOT$/tests/worklist/diagnostics/mobile-screens-reference.ts",
         "$TURBO_ROOT$/tests/worklist/diagnostics/mobile-screens-snapshot.ts",

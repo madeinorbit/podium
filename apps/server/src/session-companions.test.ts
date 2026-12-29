@@ -228,17 +228,16 @@ describe('S1 session companion records', () => {
     const f = await fixture()
     const order: string[] = []
     const read = SessionRepository.prototype.sessionFromStoredRow
-    vi.spyOn(SessionRepository.prototype, 'sessionFromStoredRow').mockImplementation(async function (
-      this: SessionRepository,
-      ...args
-    ) {
-      order.push('read')
-      setTimeout(() => order.push('timer'), 0)
-      // A cold disk: the read holds the event loop.
-      const until = performance.now() + 60
-      while (performance.now() < until) {}
-      return await read.apply(this, args)
-    })
+    vi.spyOn(SessionRepository.prototype, 'sessionFromStoredRow').mockImplementation(
+      async function (this: SessionRepository, ...args) {
+        order.push('read')
+        setTimeout(() => order.push('timer'), 0)
+        // A cold disk: the read holds the event loop.
+        const until = performance.now() + 60
+        while (performance.now() < until) {}
+        return await read.apply(this, args)
+      },
+    )
     await f.sessions.loadFromStore()
     // The process's sign of life is a timer: starved for 30 s, its supervisor kills it.
     expect(order.slice(0, 3)).toEqual(['read', 'timer', 'read'])
@@ -414,6 +413,31 @@ describe('S1 session companion records', () => {
         custodian: f.A,
       }),
     )
+  })
+
+  it('requires login for signed-out OpenCode only after an empty model listing', async () => {
+    const f = await fixture()
+    const machineId = f.store.hostMachine!.id
+    await reportInventoryToServer(f.reg, machineId, {
+      os: 'linux',
+      arch: 'x64',
+      agents: [{ kind: 'opencode', installed: true, login: { state: 'out' } }],
+      tools: [],
+    })
+    for (const models of [undefined, [{ value: 'opencode/big-pickle', label: 'Big Pickle' }], []]) {
+      if (models)
+        await f.store.settings.setModelCatalog({
+          machineId,
+          fetchedAt: Date.now(),
+          byAgent: { opencode: models },
+        })
+      expect(await f.reg.changeLedger.authority.snapshot('machine')).toContainEqual(
+        expect.objectContaining({
+          id: machineId,
+          loggedOutHarnesses: models?.length === 0 ? ['opencode'] : [],
+        }),
+      )
+    }
   })
 
   it('reference inputs describe drafts and birth issues even after a reattachment', async () => {

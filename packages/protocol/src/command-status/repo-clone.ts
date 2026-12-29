@@ -28,6 +28,7 @@ export const repoCloneStatus = defineCommandStatus<
   | 'not-started'
   | 'repo-busy'
   | 'not-signed-in'
+  | 'no-git-access'
   | 'not-allowed-here'
   | 'prefix-unavailable'
   | 'path-invalid'
@@ -37,6 +38,14 @@ export const repoCloneStatus = defineCommandStatus<
   kind: 'repo.clone',
   title: 'Clone repository',
   running: 'Cloning…',
+  stages: {
+    waiting: 'Waiting for Git',
+    counting: 'Counting objects',
+    compressing: 'Compressing objects',
+    receiving: 'Receiving objects',
+    resolving: 'Resolving deltas',
+    updating: 'Updating files',
+  },
   done: (result) => (result.path ? `Cloned to ${result.path}` : 'Cloned'),
   cancel: 'any-time',
   detail: (result) => {
@@ -65,6 +74,8 @@ export const repoCloneStatus = defineCommandStatus<
     'repo-busy': 'The repository was busy; try again',
     'not-signed-in':
       'The GitHub CLI on {machine} is not signed in. Run "gh auth login" there, then clone again.',
+    'no-git-access':
+      'The sandbox could not get the code: no git connection of yours reaches this repository.',
     'not-allowed-here':
       '{machine} may not hold this repository, so the clone was not registered. The folder stays on {machine}; remove it if you do not need it.',
     'prefix-unavailable':

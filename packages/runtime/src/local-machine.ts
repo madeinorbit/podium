@@ -268,6 +268,23 @@ export function updateMachineState(
 }
 
 /**
+ * Give this machine the id its server made for it (a cloud machine's enrollment,
+ * docs/design/cloud-machines.md 5.1), before anything authenticated as another. The caller checks
+ * that no credential names the present id; the sections that name it go with it. The one place a
+ * machine id changes: {@link updateMachineState} refuses to.
+ */
+export function replaceUnusedMachineId(dir: string, machineId: MachineId): void {
+  const write = () => {
+    const current = loadMachineState(dir, readMachineState(dir) ? undefined : machineId)
+    if (current.machineId === machineId) return
+    persist(dir, { version: 1, machineId, importedFiles: current.importedFiles }, false)
+  }
+  if (readInstanceStateIdentity(dir)?.version === 1)
+    withConfigWriteLock(join(dir, 'config.json'), write)
+  else write()
+}
+
+/**
  * The setup request for a legacy server host's own row, or nothing. Only a host whose
  * identity is its bare `machine.id` (no supervisor, no daemon token) and that runs the
  * server — all-in-one, or a hub — qualifies; a joined machine keeps its token.

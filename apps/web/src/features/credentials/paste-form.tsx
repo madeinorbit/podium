@@ -23,16 +23,23 @@ export function PasteForm({
   onDone,
 }: {
   mode: PasteMode
-  deps: CredentialDeps
+  deps: Pick<CredentialDeps, 'commands' | 'reload'>
   onDone: () => void
 }) {
   const id = useId()
   const title = typeTitle(mode.type)
   const [label, setLabel] = useState(mode.kind === 'add' ? title : mode.label)
   const [secret, setSecret] = useState('')
+  const forGit = mode.kind === 'add' && mode.type === 'git.token'
+  const [host, setHost] = useState('github.com')
+  const [username, setUsername] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const ready = secret.trim().length > 0 && label.trim().length > 0 && !pending
+  const ready =
+    secret.trim().length > 0 &&
+    label.trim().length > 0 &&
+    (!forGit || host.trim().length > 0) &&
+    !pending
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()
@@ -45,6 +52,14 @@ export function PasteForm({
           type: mode.type,
           label: label.trim(),
           secret: secret.trim(),
+          ...(forGit
+            ? {
+                git: {
+                  host: host.trim(),
+                  ...(username.trim() ? { username: username.trim() } : {}),
+                },
+              }
+            : {}),
         })
       } else {
         await deps.commands.renew.mutate({ credentialId: mode.credentialId, secret: secret.trim() })
@@ -74,6 +89,34 @@ export function PasteForm({
             onChange={(event) => setLabel(event.target.value)}
           />
         </label>
+      )}
+      {forGit && (
+        <>
+          <label className="settings-label flex flex-col gap-1" htmlFor={`${id}-host`}>
+            Git host
+            <Input
+              id={`${id}-host`}
+              value={host}
+              maxLength={255}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={pending}
+              onChange={(event) => setHost(event.target.value)}
+            />
+          </label>
+          <label className="settings-label flex flex-col gap-1" htmlFor={`${id}-username`}>
+            User name, if your host needs one
+            <Input
+              id={`${id}-username`}
+              value={username}
+              maxLength={256}
+              autoComplete="off"
+              spellCheck={false}
+              disabled={pending}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+          </label>
+        </>
       )}
       <label className="settings-label flex flex-col gap-1" htmlFor={`${id}-secret`}>
         {mode.kind === 'add' ? title : `New ${title}`}

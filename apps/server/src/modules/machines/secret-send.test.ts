@@ -88,6 +88,14 @@ describe('toMachine with a frame that carries a secret', () => {
     const plain = makeService({ kind: 'plain' })
     await plain.attach(MACHINE, recorder().send, [CAP_SESSION_ACCESS])
     await expect(plain.toMachine(MACHINE, spawnWith('env'))).rejects.toThrow('not encrypted')
+    await expect(
+      plain.toMachine(MACHINE, {
+        type: 'sessionStartMaterial',
+        requestId: 'project',
+        ok: true,
+        projectEnv: { PREVIEW: PLANTED },
+      }),
+    ).rejects.toThrow('not encrypted')
   })
 
   test('a home delivery holds no secret and is not held back', async () => {

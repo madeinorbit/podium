@@ -1056,6 +1056,13 @@ describe('ChatView composer', () => {
     expect(container.textContent).not.toContain('already delivered')
     const unknown = container.querySelector('[data-delivery="unknown"]')
     expect(unknown?.textContent).toContain('it may or may not have arrived')
+    const controls = unknown?.querySelectorAll<HTMLButtonElement>('.msg-action')
+    expect(Array.from(controls ?? [], (button) => button.title)).toEqual([
+      'Retract message — Try to stop delivery if the message is still queued.',
+      'Review in the composer before sending again — it may already have arrived',
+      'Dismiss — Hide this notice. Delivery is unchanged.',
+    ])
+    expect(new Set(Array.from(controls ?? [], (button) => button.innerHTML)).size).toBe(3)
     // Never offered without saying it may already be there.
     expect(
       unknown?.querySelector('[aria-label="Send again — it may already have arrived"]'),
@@ -1572,6 +1579,31 @@ describe('ChatView sending into a hibernated session', () => {
     // The mode is pinned to chat as part of the send, so the parked→live flip
     // that follows the wake cannot swap the conversation for a booting terminal.
     expect(storeActions.setPanelMode).toHaveBeenCalledWith(asSessionId('s1'), 'chat')
+  })
+
+  it('times a wake from the queued message and leaves the optimistic gap timerless', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-06-03T00:00:07.000Z'))
+    try {
+      storeSessions = [
+        meta({
+          status: 'hibernated',
+          agentState: { phase: 'idle', since: '2026-06-02T23:39:19Z', nativeSubagentCount: 0 },
+        }),
+      ]
+      act(() => root.render(<ChatView sessionId={asSessionId('s1')} />))
+      await flush()
+      await submit()
+      await flush()
+      expect(container.querySelector('.feed-tail-label')?.textContent).toBe('Waking the agent')
+      expect(container.querySelector('.feed-tail-figure')).toBeNull()
+      const id = fakeTrpc.sessions.resumeAndSend.mutate.mock.calls.at(-1)![0].mutationId!
+      setFakeStore({ messageRecords: [sentRecord(id, 'pick this back up')] })
+      await flush()
+      expect(container.querySelector('.feed-tail-figure')?.textContent).toBe('0:06')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('shows the message as queued rather than forever "sending…"', async () => {

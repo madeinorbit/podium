@@ -70,7 +70,7 @@ import { FINGERPRINT_SECRET_KEY } from '../fingerprint-key-import'
 import { type Vault, VaultLockedError, type VaultState } from '../modules/credentials/vault'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from '../server-mode'
 import { captureWrite } from '../sync/capture-pg'
-import type { StoredVaultKey } from './credentials'
+import type { SealedSecret, StoredVaultKey } from './credentials'
 import type {
   GlobalQueries,
   StoreDb,
@@ -115,6 +115,10 @@ export const SEALED_WORKSPACE_SECRET_KEYS = [
   SESSION_TOOL_TOKEN_SECRET_KEY,
   MACHINE_UPLOAD_TOKEN_SECRET_KEY,
 ] as const
+
+const environmentPrefix = 'project-env:'
+const projectKey = (repoId: string, owner: string | null) =>
+  environmentPrefix + JSON.stringify([repoId, owner])
 
 const isVaultSealedKey = (key: string): boolean =>
   (VAULT_SEALED_SECRET_KEYS as readonly string[]).includes(key)
@@ -918,7 +922,7 @@ export class ServerSecretsRepository {
   }
 
   /** Seal outside the writer, then check the key under the same lock as reset. */
-  private async storeSealed(key: ServerSecretKey, value: string, updatedAt: string): Promise<void> {
+  private async storeSealed(key: string, value: string, updatedAt: string): Promise<void> {
     const vault = this.requireVault()
     await vault.sealAndStore(bindingFor(key), value, (sealed) =>
       this.createOrJoinTransaction(async () => {
@@ -926,6 +930,67 @@ export class ServerSecretsRepository {
         await upsertSecret(this.db).run({ key, value: envelopeOf(sealed), updatedAt })
       }),
     )
+  }
+
+  /** One authenticated envelope per project and scope. No plaintext fallback, even on self-hosted installs. */
+  async projectEnvironment(repoId: string, owner: string | null): Promise<Record<string, string>> {
+    const key = projectKey(repoId, owner)
+    return this.openProjectValues(key, (await secretValue(this.db).get({ key }))?.value)
+  }
+
+  private async openProjectValues(key: string, envelope?: string): Promise<Record<string, string>> {
+    if (envelope === undefined) return {}
+    requireSecretEnvelope(key, envelope, this.vault)
+    return JSON.parse(await this.openRequired(key, envelope))
+  }
+
+  /** Open and seal outside the workspace writer. A concurrent edit gets one fresh merge. */
+  async setProjectValue(
+    repoId: string,
+    owner: string | null,
+    name: string,
+    value: string | null,
+    authorize: () => Promise<void>,
+  ) {
+    await authorize()
+    const key = projectKey(repoId, owner)
+    const vault = this.requireVault()
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const before = (await secretValue(this.db).get({ key }))?.value
+      const values = await this.openProjectValues(key, before)
+      if (value === null) delete values[name]
+      else values[name] = value
+      const encoded = JSON.stringify(values)
+      if (Buffer.byteLength(encoded) > 65536 || Object.keys(values).length > 64)
+        throw new TRPCError({
+          code: 'BAD_REQUEST',
+          message: 'A project can have up to 64 values and 64 KiB in each scope.',
+        })
+      const save = (sealed?: SealedSecret) =>
+        this.createOrJoinTransaction(async () => {
+          await authorize()
+          // The workspace write lock protects the compare and the write, including first insert.
+          if ((await secretValue(this.db).get({ key }))?.value !== before) return false
+          if (sealed) {
+            await vault.assertCurrentKey(sealed.keyId)
+            await upsertSecret(this.db).run({
+              key,
+              value: envelopeOf(sealed),
+              updatedAt: new Date().toISOString(),
+            })
+          } else {
+            await deleteSecret(this.db).run({ key })
+          }
+          return true
+        })
+      const saved =
+        encoded === '{}' ? await save() : await vault.sealAndStore(bindingFor(key), encoded, save)
+      if (saved) return
+    }
+    throw new TRPCError({
+      code: 'CONFLICT',
+      message: 'The project environment changed while saving. Try again.',
+    })
   }
 
   /** Whether a row of {@link SEALED_WORKSPACE_SECRET_KEYS} is still stored as plain text. */
@@ -987,6 +1052,9 @@ export class ServerSecretsRepository {
    * open). The internal keys are minted again on their next use.
    */
   async clearSealed(): Promise<void> {
+    for (const { key } of await secretPresence(this.db).all()) {
+      if (key.startsWith(environmentPrefix)) await deleteSecret(this.db).run({ key })
+    }
     for (const key of SEALED_WORKSPACE_SECRET_KEYS) {
       const row = await secretValue(this.db).get({ key })
       if (row?.value.startsWith(ENVELOPE_PREFIX)) {

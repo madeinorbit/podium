@@ -16,7 +16,12 @@ import {
 import type { SessionStore } from '../../store'
 import type { MachineCommandFileRow } from '../../store/machine-command-files'
 import { scheduleFileAudit } from '../files/cleanup-refs'
-import { COMMAND_FILES_ROOT, commandFilePartKey, deleteObjectsAfterCommit } from './command-files'
+import {
+  COMMAND_FILES_ROOT,
+  commandFilePartKey,
+  declarationOf,
+  deleteObjectsAfterCommit,
+} from './command-files'
 import { viewOf } from './commands'
 import { type MachineCommandKinds, machineCommandKinds } from './kinds'
 
@@ -63,9 +68,7 @@ export async function answerCommandFileWrite(
     )
       return 'command-ended'
     if (command.cancelRequested) return 'cancel-requested'
-    const declared = kinds.get(command.kind)?.files?.out
-    if (declared === undefined || !Object.hasOwn(declared, msg.name)) return 'not-declared'
-    return declared[msg.name]!.maxBytes
+    return declarationOf(kinds.get(command.kind)?.files?.out, msg.name)?.maxBytes ?? 'not-declared'
   }
   const limit = await checkCommand()
   if (typeof limit === 'string') return refuse(limit)

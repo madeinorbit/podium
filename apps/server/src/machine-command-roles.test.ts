@@ -245,9 +245,14 @@ describe('the branch transfer kinds in every role', () => {
   it('loading the data composition defines the three kinds, each with its end handler and the pack', async () => {
     await import('./workspace-composition')
     const { machineCommandKinds } = await import('./modules/machine-commands')
-    for (const kind of ['branch.tips', 'branch.export', 'branch.import']) {
+    // An agent's own branch (POD-9345) follows the export and the import with a handler of its own.
+    for (const [kind, handlers] of [
+      ['branch.tips', 1],
+      ['branch.export', 2],
+      ['branch.import', 2],
+    ] as const) {
       expect(machineCommandKinds.get(kind)?.recheck, kind).toBe('use')
-      expect(machineCommandKinds.endedHandlers(kind), kind).toHaveLength(1)
+      expect(machineCommandKinds.endedHandlers(kind), kind).toHaveLength(handlers)
     }
     expect(machineCommandKinds.get('branch.export')?.files?.out?.bundle).toEqual({
       maxBytes: 64 * 1024 * 1024,

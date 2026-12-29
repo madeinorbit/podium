@@ -106,10 +106,51 @@ const NO_NEW_ROWS = (note: string) => ({ creates: [] as const, note })
 const credentialId = CredentialIdField
 const label = z.string().trim().min(1).max(80)
 
+const projectEnvironmentInput = z.object({
+  repoId: z.string().min(1).max(4096),
+  scope: z.enum(['workspace', 'personal']),
+  name: z
+    .string()
+    .max(128)
+    .regex(/^[A-Za-z_][A-Za-z0-9_]*$/)
+    .refine(
+      (name) =>
+        !/^(?:PODIUM_|LD_|DYLD_|BASH_FUNC_|__proto__$|HOME$|PATH$|SHELL$|ENV$|BASH_ENV$|NODE_OPTIONS$)/i.test(
+          name,
+        ),
+      'This name is reserved for the sandbox.',
+    ),
+  /** null removes the entry. */
+  secret: z
+    .string()
+    .min(1)
+    .max(16384)
+    .refine((value) => !value.includes('\0'))
+    .nullable(),
+})
+
 export const credentialsAddInput = z.object({
   type: z.enum(CREDENTIAL_TYPE_IDS),
   label,
   secret: z.string().min(1).max(16_384),
+  /** For a `git.token`, and only for one: the host it is for, and the user name git sends. */
+  git: z
+    .object({
+      host: z
+        .string()
+        .trim()
+        .toLowerCase()
+        .max(255)
+        .regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?(?::[0-9]{1,5})?$/, 'not a host name'),
+      username: z
+        .string()
+        .trim()
+        .min(1)
+        .max(256)
+        .regex(/^[^\s\p{Cc}]+$/u, 'not a user name')
+        .optional(),
+    })
+    .optional(),
 })
 
 export const credentialsRenameInput = z.object({ credentialId, label })
@@ -518,7 +559,26 @@ export const credentialsSignInCancelContract = {
   conflictRule: 'Idempotent: a finished attempt is left as it is',
 } as const satisfies CommandContract<typeof credentialsSignInCancelInput>
 
+const projectEnvironmentContract = {
+  ...common,
+  name: 'credentials.projectEnvironment',
+  input: projectEnvironmentInput,
+  policy: {
+    action: 'write',
+    roleFloor: 'member',
+    resource: 'secret',
+    confirmation: 'none',
+    rationale:
+      'Members set personal values. The server checks workspace administration for shared values.',
+  },
+  redaction: SECRET_IN,
+  ownership: NO_NEW_ROWS('Updates a sealed set of project values for this workspace or caller.'),
+  errorConsistency: NAMED_TARGET,
+  conflictRule: 'The last write of a name in its scope wins.',
+} as const satisfies CommandContract<typeof projectEnvironmentInput>
+
 export const CREDENTIAL_CONTRACTS = {
+  projectEnvironment: projectEnvironmentContract,
   login: credentialsLoginContract,
   useOnMyMachines: credentialsUseOnMyMachinesContract,
   add: credentialsAddContract,

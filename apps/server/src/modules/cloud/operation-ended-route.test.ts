@@ -50,6 +50,9 @@ async function waiting(store: SessionStore, id = 'cloud-1'): Promise<MachineId> 
   })
   await store.cloudMachines.insert({
     machineId,
+    madeForIssueId: null,
+    purpose: 'machine',
+    provider: null,
     size: 'small',
     createdByUserId: ALICE,
     createdAt: AT,

@@ -35,6 +35,11 @@
  */
 import type { WorkspaceId } from '@podium/model'
 import { z } from 'zod'
+import {
+  CloudControlPlaneError,
+  type CloudRuntimeProvider,
+  createCloudRuntimeProviderFromEnv,
+} from '../../cloud-runtime'
 import type { PodiumPlugin } from '../../plugins'
 import type { StoreDatabase } from '../../store'
 import { systemWriteQueries } from '../../store/executor/sync-drizzle'
@@ -85,6 +90,8 @@ function purgeParts(database: StoreDatabase): WorkspacePurgeParts {
 }
 
 export interface WorkspacePurgeOptions {
+  /** The control plane whose runtimes go; the environment's by default. */
+  readonly cloud?: CloudRuntimeProvider
   readonly now?: () => number
   /** Where `PODIUM_BLOB_DELETE_DELAY_DAYS` is read; tests pass their own. */
   readonly env?: NodeJS.ProcessEnv
@@ -108,6 +115,9 @@ export async function runWorkspacePurge(
   // 1. The `deleting` level, `purge_started_at` and `purge started` (POD-8496's step).
   const started = await lifecycle.startPurge(workspace, ctx.key)
   if (started === 'cancelled') return 'done'
+
+  // Its sandboxes first (POD-9333): only its rows know them, and they cost money while they run.
+  await deleteRuntimes(options.cloud ?? createCloudRuntimeProviderFromEnv(), workspace)
 
   const system = systemWriteQueries(ctx.database.queries, workspace, systemWrite)
   const statements = new WorkspacePurgeStatements(system.db)
@@ -195,6 +205,29 @@ export async function runWorkspacePurgeBlobs(
   } catch (error) {
     if (filePassFenced(error)) return { again: { delayMs: 60_000 } }
     throw error
+  }
+}
+
+/**
+ * Ask the control plane to delete every runtime of the workspace. Nothing is saved: the
+ * workspace's data goes. One that is busy or does not answer fails the run, which is tried again.
+ */
+export async function deleteRuntimes(
+  cloud: CloudRuntimeProvider,
+  workspace: WorkspaceId,
+): Promise<void> {
+  if (!cloud.configured) return
+  for (const runtime of await cloud.listRuntimes(workspace)) {
+    if (runtime.state === 'deleted' || runtime.state === 'deleting') continue
+    try {
+      await cloud.requestOperation(
+        runtime.id,
+        { tenantId: workspace, kind: 'delete' },
+        `${runtime.id}:workspace-purge`,
+      )
+    } catch (error) {
+      if (!(error instanceof CloudControlPlaneError && error.status === 404)) throw error
+    }
   }
 }
 

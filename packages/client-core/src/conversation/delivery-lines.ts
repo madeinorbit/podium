@@ -9,6 +9,9 @@
 
 import type { ConversationRetract } from './projection'
 
+export const retractMessageHint = 'Try to stop delivery if the message is still queued.'
+export const dismissNoticeHint = 'Hide this notice. Delivery is unchanged.'
+
 const named = (machine: string | undefined): string => machine?.trim() || 'its machine'
 
 /** A delivery handed the message to the session's machine, which holds it. */

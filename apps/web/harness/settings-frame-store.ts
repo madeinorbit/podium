@@ -1,4 +1,5 @@
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { cloudSettingsFixture } from './cloud-settings-fixture'
 /** Isolated fixtures for the shipping settings view. No requests reach a server. */
 
 import '@podium/client-graph/synced-models'
@@ -29,7 +30,13 @@ pool.apply({
     {
       kind: 'userPreferences',
       id: 'demo',
-      value: { ...resolveUserPreferences(undefined, asUserId('demo')), id: 'demo' } as never,
+      value: {
+        ...resolveUserPreferences(
+          params.has('sandbox') ? { 'sandboxes.bringAgentSetup': true } : undefined,
+          asUserId('demo'),
+        ),
+        id: 'demo',
+      } as never,
     },
     {
       kind: 'instancePreferences',
@@ -108,6 +115,22 @@ const setupInfo = {
   }),
 }
 const answers: Record<string, unknown> = {
+  'cloud.capabilities.query': { enabled: params.has('sandbox'), sizes: ['medium'] },
+  'cloud.projectEnvironment.query': { personal: ['PREVIEW_KEY'], workspace: ['PACKAGE_TOKEN'] },
+  'cloud.agentSetup.query': {
+    version: 3,
+    files: [
+      'AGENTS.md',
+      '.claude/commands/review.md',
+      '.codex/config.toml',
+      '.agents/skills/design/SKILL.md',
+    ],
+    servers: ['.codex/config.toml · docs'],
+    omitted: [
+      { path: '.claude.json · tracker', reason: 'needs its secret' },
+      { path: '.agents/skills/deploy/SKILL.md', reason: 'secret detected' },
+    ],
+  },
   'workspace.limits.query': params.has('limits')
     ? {
         limits: {
@@ -177,6 +200,8 @@ function endpoint(path: string[] = []): unknown {
     },
     apply(_, __, args) {
       const key = path.join('.')
+      if (key === 'credentials.add.mutate' || key === 'credentials.renew.mutate')
+        return Promise.resolve({})
       if (key === 'machineQueries.ask.query') {
         calls.push({ key, input: args[0] })
         return Promise.resolve(
@@ -555,6 +580,7 @@ if (populated) {
   })) as never
   updates.fleet.allMachines = updates.fleet.machines
 }
+if (params.get('page') === 'cloud') cloudSettingsFixture(pool, live, answers, params)
 window.fetch = (async (input: RequestInfo | URL) => {
   const path = new URL(String(input), location.href).pathname
   if (path === '/auth/members/invite' && params.has('limit-refusal'))

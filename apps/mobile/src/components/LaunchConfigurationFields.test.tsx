@@ -378,3 +378,43 @@ it.each([
     }),
   )
 })
+
+it('offers only the allowed sandbox choices and size when the agent gets its own', async () => {
+  const published = vi.fn()
+  const fixture = launchFixture()
+  await renderWithMobileStore(
+    <LaunchConfigurationFields
+      repoPath="/synthetic"
+      value={value}
+      onPlan={published}
+      onChange={() => {}}
+      adding
+    />,
+    {
+      ...fixture,
+      api: {
+        cloud: {
+          capabilities: {
+            query: async () => ({
+              enabled: true,
+              sizes: ['medium', 'large'],
+              sandboxChoices: ['task', 'own'],
+              image: { harnesses: ['codex'] },
+            }),
+          },
+        },
+      },
+    },
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Machine, Auto' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Cloud' }))
+  expect(screen.queryByText('Size')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Sandbox, This task’s sandbox' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Its own' }))
+  fireEvent.click(screen.getByRole('button', { name: /Size, Medium/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Large' }))
+  expect(published).toHaveBeenLastCalledWith({
+    configuration: value,
+    cloud: { sandbox: 'own', size: 'large' },
+  })
+})

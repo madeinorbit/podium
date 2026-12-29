@@ -14,6 +14,12 @@ export interface PrebuiltDaemonReleaseOptions {
   directory: string
   /** Current key, optionally followed by the predecessor during rotation. */
   publicKeys: readonly string[]
+  /**
+   * The origin the daemons download from, when this process's own public address is one that not
+   * every machine reaches (a private network): a cloud sandbox knows only the public name
+   * (POD-9323). Without it: `config.publicUrl`.
+   */
+  origin?: string | undefined
 }
 
 const Publication = z.object({

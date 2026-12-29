@@ -24,6 +24,7 @@ import {
   parseGrokModels,
 } from './adapters/grok/model-probe.js'
 import {
+  opencodeModelArgs,
   opencodeModelProbeArgv,
   opencodeModelProbeContainment,
   parseOpencodeModels,
@@ -43,7 +44,7 @@ const log = createLogger('harness:model-probe')
 
 /**
  * Live model enumeration for every agent:
- *   cursor/opencode      → `<cli> models` (OpenCode includes variant metadata)
+ *   cursor/opencode      → `<cli> models` (OpenCode 1.x includes variant metadata)
  *   grok                 → ACP initialize modelState (no session or prompt)
  *   codex                → `codex debug models` (JSON)
  *   claude               → Anthropic `GET /v1/models`, matching the agent's auth: an
@@ -255,8 +256,11 @@ export async function probeAgentModels(
 ): Promise<ModelChoice[]> {
   const exec = opts.exec ?? defaultExec
   const timeoutMs = opts.timeoutMs ?? 8000
-  const [, ...args] = MODEL_PROBES[kind]
   const context = opts.contexts?.[kind]
+  const args =
+    kind === 'opencode'
+      ? opencodeModelArgs(context?.installation.version)
+      : MODEL_PROBES[kind].slice(1)
   // An injected exec with no context is the unit-test seam: it is handed the
   // adapter's own argv and never reaches a process.
   const command =

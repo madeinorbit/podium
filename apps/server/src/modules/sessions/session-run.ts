@@ -55,6 +55,7 @@ import {
   isMachineCommandEnded,
   jsonByteLength,
   MACHINE_COMMAND_JSON_MAX_BYTES,
+  ProjectHookBody,
   SESSION_RUN_IN_TURN,
   SessionRunCommandBody,
   type SessionRunCommandResult,
@@ -64,24 +65,35 @@ import {
   type SessionStartMaterialMessage,
   type SessionStartMaterialRequestMessage,
 } from '@podium/protocol/daemon'
+import { spawnPromptMessageId } from '../../message-ids'
 import type { ResolvedLaunchSelection } from '../../model-validation'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
+import { chatIsLost } from '../cloud/continued-chat'
+import { isReturnWait } from '../cloud/return-refs'
+import { projectEnvironment, setupNotice } from '../cloud/project-environment'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
 import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
+import { loginWaitOf } from '../machines/sandbox-login-refs'
+import { sandboxSetupForRun } from '../machines/sandbox-setup'
 import type { MachinesService } from '../machines/service'
 import { parseConversationMove } from './conversation-move'
+import { inboxActorColumns, SYSTEM_INBOX_PRINCIPAL } from './inbox'
 import type { PreparedSessionInstructions } from './instructions'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import type { SessionLaunchConfig } from './launch-config'
 import { WishMovedError } from './lifecycle-wish'
+import { holdRunForLogin } from './login-start'
 import type { SessionObserverIdentity } from './observer-identity'
+import { PlannedRestartRefused, restartablePlan, restartPlannedStart } from './planned-restart'
+import { enqueueWithRetry } from './queued-input-retry'
 import type { SessionRepository } from './repository'
 import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { createRunCommand } from './run-request'
 import type { Session } from './session'
+import { canStartFresh } from './session-gate-rows'
 import type { SessionWriter } from './session-lifecycle-types'
 import { homeIdOfDelivery } from './switch-credential'
 import type { SessionWorkspace } from './workspace'
@@ -300,6 +312,27 @@ export class SessionRun {
     if (!row || row.deletedAt) return { ok: false, reason: 'unknown session' }
     if (row.archived) return { ok: false, reason: sessionRunStatus.reasons['session-archived'] }
     const status = row.status as Session['status']
+    // Its first start never ran and can be asked for again (POD-9344): with its sandbox
+    // (`cloud.retry`) or on another machine (a move), never as a resume of what never was.
+    // One that failed in a sandbox that runs (its login did not come, POD-9336) starts there again.
+    if (parked(status) && restartablePlan(row) !== undefined) {
+      if (await this.ports.store.machines.awaitsEnrollment(row.machineId)) {
+        return { ok: false, reason: row.spawnFailure ?? 'its first start never ran' }
+      }
+      try {
+        await this.ports.writer.commit({
+          write: async (scope) => {
+            const refused = await restartPlannedStart(this.ports.store, scope, row, row.machineId)
+            // Thrown, so nothing of a start that cannot be repeated is written.
+            if (refused) throw new PlannedRestartRefused(refused.refused)
+          },
+        })
+      } catch (error) {
+        if (error instanceof PlannedRestartRefused) return { ok: false, reason: error.message }
+        throw error
+      }
+      return { ok: true, requested: true }
+    }
     const explicitWake =
       input.model !== undefined || input.effort !== undefined || input.forceUnknownModel === true
     const restart = input.replace === true
@@ -322,10 +355,14 @@ export class SessionRun {
       // had one (POD-2392).
       return { ok: false, reason: 'no resume ref' }
     }
+    if (parked(status) && (loginWaitOf(row.startWaitsOn) || isReturnWait(row.startWaitsOn)))
+      return { ok: true, requested: true }
     if (parked(status) || restart) {
       const resolved = await this.credentialFor(
         session,
         (row.credentialId ?? null) as CredentialId | null,
+        // A sandbox whose copy did not come yet: the run below waits for it (POD-9336).
+        { loginMayArrive: true },
       )
       if (!resolved.ok) return { ok: false, reason: resolved.reason }
     }
@@ -353,6 +390,15 @@ export class SessionRun {
         : input.adoptedBinding
           ? runCommandId.forTransition(session.sessionId, input.adoptedBinding.transitionId)
           : runCommandId.fresh(session.sessionId, randomUUID())
+    if (parked(status)) {
+      // A SANDBOX THAT IS GONE comes back with its work first (POD-9333).
+      // A SANDBOX'S LOGIN MAY HAVE ENDED WHILE IT SLEPT (POD-9336): the run waits for the next one.
+      const { result: hold } = await this.ports.writer.commit({
+        write: async (scope) => await holdRunForLogin(this.ports.store, scope, row, { id, wish }),
+      })
+      if (hold === 'held') return { ok: true, requested: true }
+      if (hold) return { ok: false, reason: hold.refused }
+    }
     let outcome: Awaited<ReturnType<typeof createRunCommand>>
     try {
       outcome = await createRunCommand(this.ports.store, {
@@ -386,6 +432,7 @@ export class SessionRun {
   private async credentialFor(
     session: Session,
     credentialId: CredentialId | null = session.credentialId ?? null,
+    options: { readonly loginMayArrive?: true } = {},
   ): Promise<
     | {
         ok: true
@@ -413,6 +460,7 @@ export class SessionRun {
         actingUserId: session.ownerUserId,
         machineId: session.machineId,
         sessionId: session.sessionId,
+        ...options,
       })
       if (!named.ok) return { ok: false, reason: named.message }
       credential = {
@@ -488,13 +536,18 @@ export class SessionRun {
       if (parked(status) && !parked(session.status)) {
         this.ports.repository.installStoppedRow(session, row)
       }
+      // A sandbox's wake can outrun the park report. Give the daemon a
+      // complete start in that case. If sleep was vetoed it only restates
+      // the bind of the process it still holds.
+      const freshStart = session.agentKind !== 'shell' && session.neverBound && canStartFresh(row)
+      const freshWake = freshStart && command.id.startsWith(`session-run:${sessionId}:sleep:`)
       if (wish.replace) {
         // A restart is of a running process. A row parked or starting since it was asked for
         // starts on the credential it names at its next start; nothing is stopped here.
         if (status !== 'live') {
           throw new PrepareRefusal('not-running')
         }
-      } else if (!parked(status) && !wish.adoptedBinding) {
+      } else if (!parked(status) && !wish.adoptedBinding && !freshWake) {
         // A handoff can retain the source's live status after stopping its process. Its
         // adopted binding starts a process on this side; there is nothing here to attach to.
         return {
@@ -530,12 +583,17 @@ export class SessionRun {
       // its folder now: it starts there again.
       let cwd = fresh.cwd
       let workFolder: SessionRunSetup['workFolder']
+      let ownBranch = false
       if (!wish.adoptedBinding && !wish.replace) {
         if (!this.issues) throw new Error('the session run has no issue workflow bound')
-        const where = await this.ports.workspace.resumeWorkFolder(fresh, this.issues)
+        const where = await this.ports.workspace.resumeWorkFolder(
+          { sessionId, ...fresh },
+          this.issues,
+        )
         if (!where.ok) throw new PrepareRefusal('work-folder-unavailable')
         cwd = where.cwd
         workFolder = where.plan
+        ownBranch = where.ownBranch === true
       }
       // A FOLDER THAT MAY BE GONE (POD-8837): where the daemon starts the session instead.
       const fallbackFolders = wish.adoptedBinding
@@ -543,8 +601,9 @@ export class SessionRun {
         : (await this.ports.workspace.fallbackFolders(fresh)).filter((folder) => folder !== cwd)
       // The issue as it is now (POD-8068): the run's end writes its worktree columns from this,
       // each only while it still holds what it holds now.
+      // An agent's own checkout is never the issue's (POD-9345).
       let issueWorktree: SessionRunSetup['issueWorktree']
-      if (workFolder) {
+      if (workFolder && !ownBranch) {
         const issue = await readIssue(this.ports.store.issues, workFolder.issueId)
         if (issue) {
           const columns = issueWorktreeColumnsOf(issue)
@@ -570,8 +629,14 @@ export class SessionRun {
               ...(move?.modelProvider ? { modelProvider: move.modelProvider } : {}),
             }
           : undefined
+      // Its own conversation went with a sandbox (POD-9333): it goes on in a new one.
+      const resume = (await chatIsLost(this.ports.store, row)) ? undefined : session.resume
       const observationLease = await this.ports.observerIdentity.fence(session)
+      const model = selection?.model ?? (freshStart ? (row.requestedModel ?? row.model) : undefined)
+      const effort =
+        selection?.effort ?? (freshStart ? (row.requestedEffort ?? row.effort) : undefined)
       const setup: SessionRunSetup = {
+        ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
         spawn: {
           sessionId,
           durableLabel: session.durableLabel,
@@ -607,23 +672,23 @@ export class SessionRun {
           ...(session.workingMsTotal !== undefined
             ? { workingMsTotal: session.workingMsTotal }
             : {}),
-          ...(session.resume ? { resume: session.resume } : {}),
+          ...(resume ? { resume } : {}),
           ...(session.lifecycleDriverRequest()
             ? { requestedDriverId: session.lifecycleDriverRequest() }
             : {}),
           geometry: session.terminal.geometry,
           ...(subagentModel !== undefined ? { subagentModel } : {}),
           ...(seedCliTheme !== undefined ? { seedCliTheme } : {}),
-          // The harness owns resume behaviour: only a selection made for this wake sets model
-          // or effort.
-          ...(selection && selection.model !== 'auto' ? { model: selection.model } : {}),
-          ...(selection && selection.effort !== 'auto' ? { effort: selection.effort } : {}),
+          // Only a fresh start needs its original selection. A native resume
+          // keeps the harness's choice unless the wake requested a change.
+          ...(model && model !== 'auto' ? { model } : {}),
+          ...(effort && effort !== 'auto' ? { effort } : {}),
         },
         credential,
         ...(workFolder ? { workFolder } : {}),
         ...(fallbackFolders.length ? { fallbackFolders } : {}),
         ...(issueWorktree ? { issueWorktree } : {}),
-        ...(conversation ? { conversation } : {}),
+        ...(conversation && resume ? { conversation } : {}),
         priorStatus: status,
         ...(selection?.forced ? { forcedModel: selection.model } : {}),
       }
@@ -644,6 +709,14 @@ export class SessionRun {
         // Waking resets the hibernation idle timer.
         session.markResumed(draft)
       })
+      if (
+        freshStart &&
+        !wish.replace &&
+        !wish.adoptedBinding &&
+        (freshWake || (parked(status) && (await this.ports.store.cloudMachines.get(row.machineId))))
+      ) {
+        await this.restoreFirstPrompt(sessionId)
+      }
       // A wake on a model the catalogue does not know leaves its event, as before.
       if (selection?.forced) await this.recordForcedModel(session, selection.model, command)
       // Publish the row once the hand-over's transaction committed.
@@ -701,6 +774,7 @@ export class SessionRun {
     // The lease the daemon observes under: allocated now, when the command goes out.
     const observationLease = await this.ports.observerIdentity.fence(session)
     const setup: SessionRunSetup = {
+      ...(await sandboxSetupForRun(this.ports.store, fresh.machineId, session.ownerUserId)),
       spawn: {
         sessionId,
         durableLabel: session.durableLabel,
@@ -736,6 +810,40 @@ export class SessionRun {
     return body
   }
 
+  // Only for a new sandbox process that never obtained a conversation.
+  // Keep the original ledger id, sender, attachments and FIFO position.
+  // A queued prompt is already durable and must keep its custody history.
+  private async restoreFirstPrompt(sessionId: SessionId): Promise<void> {
+    const { store } = this.ports
+    const id = spawnPromptMessageId(sessionId)
+    const prompt = await store.messages.getMessage(id)
+    if (
+      prompt?.deliveryStatus !== 'unknown' ||
+      prompt.deliveredTo !== sessionId ||
+      prompt.retractRequestedAt ||
+      prompt.held ||
+      prompt.transcriptItem ||
+      prompt.harnessRef?.length
+    )
+      return
+    const principal = SYSTEM_INBOX_PRINCIPAL
+    await enqueueWithRetry(store, {
+      id,
+      sessionId,
+      sourceMessageId: id,
+      text: prompt.body,
+      queuedAt: Date.parse(prompt.createdAt),
+      inputOrigin: prompt.fromKind === 'agent' ? 'mail' : 'controller',
+      delivery: 'when-ready',
+      principalKind: principal.kind,
+      principalRef: principal.principalRef,
+      delegationRef: principal.delegation,
+      ...inboxActorColumns(principal.attribution.actor),
+      onBehalfOf: principal.attribution.onBehalfOf,
+      attachmentsJson: prompt.attachments?.length ? JSON.stringify(prompt.attachments) : null,
+    })
+  }
+
   /** The setup of a run for a row that is not parked: nothing is written or fenced. */
   private attachOnlySetup(
     session: Session,
@@ -759,7 +867,7 @@ export class SessionRun {
   // ---- the start material ------------------------------------------------------------------------
 
   /**
-   * THE DAEMON'S SERVER CALL at process start. Answered only for an open `session.run` command
+   * THE DAEMON'S SERVER CALL at process start. Answered only for an open hook or `session.run` command
    * of the asking machine that names this session; the secret is resolved and attached as the
    * old wake did (every refusal `attachAccess` has, a link that is not encrypted included), and
    * the instructions are committed once the answer was sent.
@@ -782,14 +890,51 @@ export class SessionRun {
     }
     const row = await this.ports.store.machineCommands.get(msg.commandId)
     const command = row ? viewOfRow(row) : undefined
-    if (!command || command.kind !== SESSION_RUN_KIND) return await refuse('no such run command')
+    if (!command) return await refuse('no such run command')
     if (command.machineId !== machineId)
       return await refuse('the run command is not this machine’s')
     if (isMachineCommandEnded(command.state)) return await refuse('the run command has ended')
+    if (command.kind === 'cloud.projectSetup' || command.kind === 'cloud.projectResume') {
+      const body = ProjectHookBody.parse(command.body)
+      if (
+        !command.handedOver ||
+        !command.onBehalfOf ||
+        body.sessionId !== msg.sessionId ||
+        body.path !== msg.cwd
+      )
+        return await refuse('invalid sandbox command')
+      const projectEnv = await projectEnvironment(
+        this.ports.store,
+        machineId,
+        command.onBehalfOf,
+        body.path,
+        body.repoId,
+      ).catch(() => undefined)
+      if (!projectEnv) return await refuse('sandbox environment unavailable')
+      return await answer({
+        type: 'sessionStartMaterial',
+        requestId: msg.requestId,
+        ok: true,
+        projectEnv,
+      })
+    }
+    if (command.kind !== SESSION_RUN_KIND) return await refuse('no such run command')
     const parsed = SessionRunCommandBody.safeParse(command.body)
     if (!parsed.success || parsed.data.sessionId !== msg.sessionId) {
       return await refuse('the run command does not name this session')
     }
+    // A provider can interrupt a launch even before its run reaches the guest.
+    // Wait here, before issuing credentials, so older runs can never block delivery
+    // of the resume command behind them in the machine's numbered stream.
+    if (
+      (await this.ports.store.machineCommands.openOfKind(machineId, 'cloud.projectResume')).length
+    )
+      return await answer({
+        type: 'sessionStartMaterial',
+        requestId: msg.requestId,
+        ok: false,
+        projectResumePending: true,
+      })
     const sessionId = parsed.data.sessionId
     const first = parsed.data.wish.firstStart
     let committed: PreparedSessionInstructions | undefined
@@ -840,10 +985,26 @@ export class SessionRun {
                 delivery: { kind: 'home' as const, homeId: first.loginHome.homeId },
               }
             : access.access
+          // Bind values to the stored launch folder, never a path chosen by the daemon.
+          const projectEnv =
+            session.machineId === machineId
+              ? await projectEnvironment(
+                  this.ports.store,
+                  machineId,
+                  session.ownerUserId,
+                  session.cwd,
+                ).catch(() => undefined)
+              : undefined
+          const notice =
+            first?.initialPrompt && session.agentKind !== 'shell'
+              ? await setupNotice(this.ports.store, machineId, session.cwd)
+              : undefined
           await answer({
             type: 'sessionStartMaterial',
             requestId: msg.requestId,
             ok: true,
+            ...(projectEnv && Object.keys(projectEnv).length ? { projectEnv } : {}),
+            ...(notice ? { setupNotice: notice } : {}),
             ...(delivered ? { access: delivered } : {}),
             ...(prepared.instructions.length ? { instructions: prepared.instructions } : {}),
             // Built again for this process start (POD-7776): never stored, never replayed.

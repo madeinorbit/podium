@@ -126,6 +126,8 @@ export interface SessionDaemonLifecyclePorts {
   retiredByMachine?(sessionId: SessionId): Promise<void>
   /** A `session.run` of the session is open and its machine has not reported it started. */
   runNotStarted?(sessionId: SessionId): Promise<boolean>
+  /** A sandbox can lose its PTY before reporting that it parked. */
+  recoverUnstartedSandbox?(session: Session): Promise<boolean>
   /** An end the machine reported is applied: a list of held sessions it sent before is older. */
   endReported?(machineId: MachineId, sessionId: SessionId): void
   /**
@@ -630,8 +632,16 @@ export class SessionDaemonLifecycle {
         )
       case 'start-failed':
         return await this.writeSpawnFailed(sessionId, report.end.message)
-      case 'recovery-failed':
+      case 'recovery-failed': {
+        const session = this.sessions.get(sessionId)
+        if (
+          report.end.reason === 'session not found' &&
+          session?.neverBound &&
+          (await this.ports.recoverUnstartedSandbox?.(session))
+        )
+          return undefined
         return await this.writeRecoveryFailed(sessionId, report.end.reason)
+      }
       case 'parked':
         return await this.writeParked(sessionId, report.end)
       case 'retired':

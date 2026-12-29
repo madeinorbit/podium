@@ -31,7 +31,7 @@
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
-import type { SessionArchive } from '@podium/harness/driver/host'
+import type { SessionArchive, TerminalHostPorts } from '@podium/harness/driver/host'
 import { asMachineId, asSessionId, type ResumeRef, type SessionId } from '@podium/model'
 import type { HandoffBindingTransfer } from '@podium/protocol'
 import {
@@ -111,6 +111,7 @@ export interface HandoffCommandDeps {
   ): Promise<SessionArchive | undefined>
   /** The agent's real folder inside `root`, when this daemon tracked one. */
   exportCwd?(sessionId: SessionId, root: string): string
+  archiveTranscript?: TerminalHostPorts['archiveTranscript']
   /** Whether this daemon can carry the harness's conversation. */
   supportsHarness(agentKind: string): boolean
   refreshCheckouts?(): Promise<unknown>
@@ -330,6 +331,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
         owner: body.binding.owner,
         visibility: body.binding.visibility,
         homeDir: home(),
+        ...(deps.archiveTranscript ? { archiveTranscript: deps.archiveTranscript } : {}),
         ...(conversation ? { conversation } : {}),
       })
       try {

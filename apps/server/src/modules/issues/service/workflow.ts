@@ -1,5 +1,7 @@
+import { randomUUID } from 'node:crypto'
 import { createLogger } from '@podium/logger'
 import {
+  asIssueId,
   asMachineId,
   asSessionId,
   type CredentialId,
@@ -23,15 +25,19 @@ import {
 import { formatIssueRef, type WorktreeGcObservation } from '@podium/protocol'
 import type { IssueWorkFolderPlan, IssueWorktreeWrite } from '@podium/protocol/daemon'
 import { resolveSpawnDefaults } from '@podium/runtime'
-import type { CommandPrincipal } from '../../../command-principal'
+import { type CommandPrincipal, systemPrincipal } from '../../../command-principal'
 import { sessionsForIssue } from '../../../issue-util'
 import { type LinearIssue, searchIssues } from '../../../linear'
 import { resolveLaunchSelection } from '../../../model-validation'
 import type { IssueRow } from '../../../store'
 import { afterCommit } from '../../../store/executor/executor'
+import { codeSourceOf, type OwnCheckout, planOwnCheckout } from '../../cloud/own-checkout'
+import { type PreparedSandbox, SandboxPlacementRefused } from '../../cloud/placement'
 import { CredentialRefError, credentialIdForRef } from '../../credentials/credential-ref'
 import type { LocalRefreshChange } from '../../local-refresh'
 import { MachineCommandRefusedError } from '../../machine-commands'
+import { cloneRefusalOf, NO_ORIGIN_TEXT, type SourceRepo } from '../../repos/ensure-on-machine'
+import type { StartClone } from '../../sessions/clone-start'
 import { BRANCH_START_BY_MS, type StartTransfer } from '../branch-transfer'
 import { issueWorktreeColumnsOf } from '../issue-worktree-end'
 import { createWorktreeEnsure } from '../worktree-ensure-command'
@@ -98,6 +104,8 @@ export type IssueStartResult = IssueProjection &
     model: string | null
     effort: string | null
     machine: string
+    /** What the person should know about where it runs (POD-9345). */
+    warning: string
   }>
 
 /** Who owns a session started on this task (design §2.3, POD-6283): the human
@@ -134,7 +142,10 @@ export class IssueGitWorkflowModule {
       IssueCrudModule,
       'update' | 'create' | 'close' | 'defer' | 'agentProfileIdFor' | 'switchesHarness'
     >,
-    private readonly commentsMail: () => Pick<IssueCommentsMailModule, 'addComment'>,
+    private readonly commentsMail: () => Pick<
+      IssueCommentsMailModule,
+      'addComment' | 'keepComment'
+    >,
   ) {
     // The activity digest is a SECOND job that shared this owner only because both
     // are triggered by session activity (POD-1606). Assigned here rather than at the
@@ -397,7 +408,11 @@ export class IssueGitWorkflowModule {
     opts?: IssueStartOptions,
   ): Promise<IssueStartResult | undefined> {
     if (!row.worktreePath) return undefined
-    if (!row.worktreePendingSince && (await this.store.factsFor(row)).length === 0) return undefined
+    if (!row.worktreePendingSince) {
+      const own = await this.ownSessions(row)
+      if ((await this.store.factsFor(row)).every(({ sessionId }) => own.has(sessionId)))
+        return undefined
+    }
     if (opts?.model || opts?.effort || opts?.agentProfile || opts?.credential) {
       throw new IssueRefusal(
         `#${row.seq} is already started — --model/--effort/--profile/--credential apply only to the session start spawns. ` +
@@ -406,6 +421,12 @@ export class IssueGitWorkflowModule {
       )
     }
     return await this.store.projection(row)
+  }
+
+  /** The issue's sessions that work on a branch of their own (POD-9345): not in its worktree. */
+  private async ownSessions(row: Pick<IssueRow, 'id'>): Promise<ReadonlySet<string>> {
+    const own = await this.store.d.store.agentBranches.ofIssue(asIssueId(row.id))
+    return new Set(own.map(({ sessionId }) => sessionId))
   }
 
   /**
@@ -475,11 +496,19 @@ export class IssueGitWorkflowModule {
       row.repoPath,
       starter,
     )
-    // Where the worktree is cut: the issue's pin, else its profile's machine.
-    const homeMachineId = launch.machineId ?? undefined
-    const startMachineId =
-      homeMachineId ??
-      (await this.store.d.resolveMachine(undefined, row.worktreePath ?? row.repoPath))
+    // Where the worktree is cut: the task's sandbox (POD-9344), the issue's pin, else its
+    // profile's machine, else the machine an unpinned start picks.
+    let sandbox = await this.sandboxFor(row, starter, launch.agent)
+    const picked =
+      sandbox !== undefined || launch.machineId
+        ? undefined
+        : await this.store.d.resolveMachine(undefined, row.worktreePath ?? row.repoPath)
+    if (sandbox === undefined && !launch.machineId && picked === undefined) {
+      // No machine of the person's can run it: the cloud, where the workspace has it (design 3.2).
+      sandbox = await this.sandboxFor(row, starter, launch.agent, true)
+    }
+    const homeMachineId = sandbox?.machineId ?? launch.machineId ?? undefined
+    const startMachineId = homeMachineId ?? picked
     // Refuse an unavailable EXPLICIT model/effort BEFORE mutating any start state
     // (worktree, branch, stage, and the issue's own profile). A
     // refused `--model` must not be left on the issue for the next start to inherit.
@@ -521,8 +550,19 @@ export class IssueGitWorkflowModule {
     if (startMachineId === undefined) {
       throw new IssueRefusal(`no machine for this worktree: ${row.worktreePath ?? row.repoPath}`)
     }
-    const planned = await this.planStartWorktree(row, homeMachineId, startMachineId)
-    const transfer = await this.planStartTransfer(row, planned, homeMachineId !== undefined)
+    // A worktree recorded on another machine stays there; the sandbox gets the branch.
+    const from =
+      sandbox !== undefined && row.machineId !== sandbox.machineId
+        ? { ...row, worktreePath: null }
+        : row
+    const planned = await this.planStartWorktree(from, homeMachineId, startMachineId)
+    const { transfer, clone } =
+      sandbox === undefined
+        ? {
+            transfer: await this.planStartTransfer(row, planned, homeMachineId !== undefined),
+            clone: undefined,
+          }
+        : await this.planSandboxCode(from, planned, starter)
     // THE START IN ONE TRANSACTION: the issue's columns, its planned worktree, and the session
     // row with its run (or the `worktree.ensure`). A failure writes none of them.
     return await this.store.d.store.transact(async (): Promise<IssueStartResult> => {
@@ -532,6 +572,7 @@ export class IssueGitWorkflowModule {
       const at = await this.store.draftOrThrow(id)
       const again = await this.startedNoOp(at, opts)
       if (again !== undefined) return again
+      await sandbox?.create()
       await cancelIssueWorktreeFrees(this.store.d.store, at.id)
       const before = issueWorktreeColumnsOf(at)
       Object.assign(at, profile)
@@ -580,8 +621,10 @@ export class IssueGitWorkflowModule {
           worktreePath: at.worktreePath,
         })
       }
+      const own = await this.ownSessions(at)
       const existing = (await this.store.sessionsFor(at)).filter(
-        (session) => !session.archived && session.status !== 'exited',
+        (session) =>
+          !session.archived && session.status !== 'exited' && !own.has(session.sessionId),
       )
       if (existing.length > 0) {
         // THE ISSUE HAS SESSIONS (B8): none is spawned; one `worktree.ensure` makes the folder,
@@ -598,6 +641,7 @@ export class IssueGitWorkflowModule {
       }
       // The human summary leads; the technical brief follows verbatim.
       const initialPrompt = [at.description.trim(), at.brief ?? ''].filter(Boolean).join('\n\n')
+      if (sandbox?.warning !== undefined) await this.noteCrowded(at.id, sandbox)
       const spawned = await this.store.d.spawnSession({
         ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
         cwd: planned.path,
@@ -615,6 +659,7 @@ export class IssueGitWorkflowModule {
         workFolder: planned.plan,
         issueWorktree: { ...issueWorktree, issueStart: true },
         ...(transfer ? { transfer } : {}),
+        ...(clone ? { clone } : {}),
       })
       return {
         ...wire,
@@ -633,8 +678,179 @@ export class IssueGitWorkflowModule {
               : selection.effort
             : spawned.effort,
         machine: spawned.machine,
+        ...(sandbox?.warning === undefined ? {} : { warning: sandbox.warning }),
       }
     })
+  }
+
+  /**
+   * THE SANDBOX A START RUNS IN (POD-9344), when the task's place is the cloud: the one it is in,
+   * the one it names, or a new one whose rows the start writes. Undefined for a task on a machine:
+   * one that was moved there keeps its old wish, and the machine wins. `anyway`: no machine can
+   * run the start, so the cloud does, where the workspace has it.
+   */
+  private async sandboxFor(
+    row: IssueRow,
+    owner: UserId | undefined,
+    agent: string,
+    anyway = false,
+  ): Promise<PreparedSandbox | undefined> {
+    const sandboxes = this.store.d.sandboxes
+    if (sandboxes === undefined || owner === undefined) return undefined
+    if (anyway) {
+      if (!(await sandboxes.available())) return undefined
+    } else {
+      if (!row.cloudPlace) return undefined
+      if (row.machineId && !(await sandboxes.isSandbox(row.machineId))) return undefined
+    }
+    return await this.placed(row, owner, agent, 'start')
+  }
+
+  /** The person reads on the task that its sandbox has more agents than it runs well. */
+  async noteCrowded(
+    issueId: string,
+    sandbox: Pick<PreparedSandbox, 'machineId' | 'warning'>,
+  ): Promise<void> {
+    if (sandbox.warning === undefined) return
+    await this.commentsMail().keepComment(
+      this.store.serverWriter,
+      issueId,
+      `cmt_sandbox-crowded-${issueId}-${sandbox.machineId}`,
+      'system:sandbox',
+      `${sandbox.warning}.`,
+      systemPrincipal(this.store.d.store.workspaceId, 'sandbox'),
+    )
+  }
+
+  /** The checkout of an agent beside the task, in the words of this command when there is none. */
+  private async ownCheckout(
+    issue: IssueRow,
+    sandboxId: MachineId,
+    owner: UserId,
+    sessionId: SessionId,
+    agent: string,
+  ): Promise<OwnCheckout> {
+    const connected = (await this.store.d.connectedMachines?.()) ?? new Set<MachineId>()
+    try {
+      return await planOwnCheckout(this.store.d.store, {
+        issue,
+        sandboxId,
+        owner,
+        sessionId,
+        agent,
+        connected,
+      })
+    } catch (error) {
+      if (error instanceof SandboxPlacementRefused) throw new IssueRefusal(error.message)
+      throw error
+    }
+  }
+
+  /** The one resolver's answer for a session on this task, or its refusal as this command's. */
+  private async placed(
+    row: IssueRow,
+    owner: UserId,
+    agent: string | undefined,
+    by: 'start' | 'agent',
+  ): Promise<PreparedSandbox> {
+    const sandboxes = this.store.d.sandboxes
+    if (sandboxes === undefined) throw new IssueRefusal('there are no sandboxes on this server')
+    const repo = await codeSourceOf(this.store.d.store, row)
+    const prefix = await this.store.d.store.repos.prefixForPath(row.repoPath)
+    try {
+      return await sandboxes.place({
+        by,
+        owner,
+        place: {},
+        task: {
+          id: asIssueId(row.id),
+          ref: prefix ? formatIssueRef(prefix, row.seq) : `#${row.seq}`,
+          machineId: row.machineId ?? null,
+          place: row.cloudPlace ?? null,
+          started: row.worktreePath !== null || row.branch !== null,
+        },
+        ...(agent === undefined ? {} : { agent }),
+        repo: repo ?? { originUrl: null, repoId: null },
+      })
+    } catch (error) {
+      if (error instanceof SandboxPlacementRefused) throw new IssueRefusal(error.message)
+      throw error
+    }
+  }
+
+  /**
+   * HOW A SANDBOX GETS THE START'S COMMITS (POD-9344), from rows only. The person's own machine
+   * that has the checkout sends the branch while it is connected, unpushed commits included, as to
+   * any other machine (POD-8071). Otherwise nobody has to be there: the repository is cloned from
+   * its origin, and the branch starts from the origin's copy. A worktree already in the sandbox
+   * needs neither.
+   */
+  private async planSandboxCode(
+    row: IssueRow,
+    planned: {
+      readonly machineId: MachineId
+      readonly repoPath: string
+      readonly branch: string
+      readonly plan: IssueWorkFolderPlan
+    },
+    owner: UserId | undefined,
+  ): Promise<{ transfer?: StartTransfer; clone?: StartClone }> {
+    if (row.worktreePath && row.branch) return {}
+    const { store } = this.store.d
+    const source = await codeSourceOf(this.store.d.store, row)
+    if (source === undefined) throw new IssueRefusal(NO_ORIGIN_TEXT)
+    const target = (await store.repos.listRepos(planned.machineId)).find(
+      (repo) => source.repoId !== null && repo.repoId === source.repoId,
+    )
+    if (target === undefined) {
+      const refusal = cloneRefusalOf(source)
+      if (refusal !== undefined) throw new IssueRefusal(refusal.message)
+    }
+    const wanted = row.branch ?? row.parentBranch
+    const connected = (await this.store.d.connectedMachines?.()) ?? new Set<MachineId>()
+    const holder = (await store.repos.listRepos()).find(
+      (repo) =>
+        machinePathsEqual(repo.path, row.repoPath) &&
+        repo.machineId !== planned.machineId &&
+        connected.has(repo.machineId),
+    )
+    if (
+      wanted &&
+      holder !== undefined &&
+      owner !== undefined &&
+      (await store.machines.custodian(holder.machineId)) === owner
+    ) {
+      return {
+        transfer: this.transferFrom(
+          { ...source, machineId: holder.machineId, path: holder.path },
+          row,
+          planned.branch,
+          target?.path,
+        ),
+      }
+    }
+    // The sandbox might already have a different branch checked out. Name the origin's copy.
+    if (wanted) planned.plan.create = { startPoint: `refs/remotes/origin/${wanted}` }
+    return target === undefined ? { clone: { sourceRepo: source, cwdSuffix: [] } } : {}
+  }
+
+  /** The transfer of a start's branch out of `sourceRepo`. */
+  private transferFrom(
+    sourceRepo: SourceRepo,
+    row: IssueRow,
+    branch: string,
+    targetRepoPath: string | undefined,
+  ): StartTransfer {
+    return {
+      sourceRepo,
+      commit: `refs/heads/${row.branch ?? row.parentBranch}`,
+      candidates: [
+        ...(row.parentBranch ? [`refs/heads/${row.parentBranch}`] : []),
+        `refs/heads/${branch}`,
+      ],
+      ...(targetRepoPath ? { targetRepoPath } : {}),
+      startByMs: BRANCH_START_BY_MS,
+    }
   }
 
   /**
@@ -740,22 +956,18 @@ export class IssueGitWorkflowModule {
       (repo) =>
         repo.machineId === planned.machineId && machinePathsEqual(repo.path, planned.repoPath),
     )
-    return {
-      sourceRepo: {
+    return this.transferFrom(
+      {
         machineId: source.machineId,
         path: source.path,
         originUrl: source.originUrl,
         repoId: source.repoId,
         prefix: source.prefix,
       },
-      commit: `refs/heads/${wanted}`,
-      candidates: [
-        ...(row.parentBranch ? [`refs/heads/${row.parentBranch}`] : []),
-        `refs/heads/${planned.branch}`,
-      ],
-      ...(target ? { targetRepoPath: target.path } : {}),
-      startByMs: BRANCH_START_BY_MS,
-    }
+      row,
+      planned.branch,
+      target?.path,
+    )
   }
 
   /**
@@ -1013,8 +1225,9 @@ export class IssueGitWorkflowModule {
    */
   async namedWorkMachine(id: string, forUser?: UserId): Promise<MachineId | undefined> {
     const row = await this.store.rowOrThrow(id)
+    if (await this.inAnothersSandbox(row, forUser)) return undefined
     if (row.machineId) return row.machineId
-    if (row.worktreePath || row.branch) return undefined
+    if (row.worktreePath || row.branch || row.cloudPlace) return undefined
     const launch = await this.issueLaunch(
       row,
       { agent: row.defaultAgent, model: row.defaultModel, effort: row.defaultEffort },
@@ -1024,8 +1237,19 @@ export class IssueGitWorkflowModule {
     return launch.machineId ?? undefined
   }
 
-  async workMachine(id: string, forUser?: UserId): Promise<MachineId> {
+  /** The task runs in a sandbox that is not `user`'s: their agent gets one of its own (POD-9345). */
+  private async inAnothersSandbox(row: IssueRow, user: UserId | undefined): Promise<boolean> {
+    if (!user || !row.machineId || !(await this.store.d.sandboxes?.isSandbox(row.machineId)))
+      return false
+    return (await this.store.d.store.machines.custodian(row.machineId)) !== user
+  }
+
+  /** Undefined: the task's place is the cloud and it is in no sandbox yet, or in another
+   *  member's; the one a start makes is the starter's own. */
+  async workMachine(id: string, forUser?: UserId): Promise<MachineId | undefined> {
     const row = await this.store.rowOrThrow(id)
+    if (row.cloudPlace && !row.machineId) return undefined
+    if (await this.inAnothersSandbox(row, forUser)) return undefined
     if (row.machineId || row.worktreePath || row.branch)
       return await this.store.resolveWorktreeMachine(row.machineId, row.repoPath)
     const launch = await this.issueLaunch(
@@ -1060,7 +1284,28 @@ export class IssueGitWorkflowModule {
       opts = { ...opts, credentialId: credentialId ?? null }
     }
     if (!row.worktreePath && !row.branch) throw new IssueRefusal('issue not started')
-    return await this.spawnAddedSession(row, agentKind, opts)
+    const sandbox =
+      agentKind === 'shell' ? undefined : await this.sandboxOfAdded(row, agentKind, opts)
+    const beside = sandbox?.own ? sandbox : undefined
+    const added = await this.spawnAddedSession(row, agentKind, opts, beside)
+    if (sandbox) await this.noteCrowded(row.id, sandbox)
+    return added
+  }
+
+  /**
+   * WHERE AN AGENT ADDED TO A TASK IN A SANDBOX RUNS (POD-9345): there, or in one of its own when
+   * the task says so or its sandbox is another member's. Undefined: the task is in no sandbox.
+   */
+  private async sandboxOfAdded(
+    row: IssueRow,
+    agentKind: string | undefined,
+    opts: AddSessionOptions | undefined,
+  ): Promise<PreparedSandbox | undefined> {
+    const sandboxes = this.store.d.sandboxes
+    const owner = sessionOwnerFor(row, opts).ownerUserId
+    if (!sandboxes || !owner || !(await sandboxes.isSandbox(row.machineId))) return undefined
+    const named = agentKind ?? row.defaultAgent
+    return await this.placed(row, owner, isAgentFieldSet(named) ? named : undefined, 'agent')
   }
 
   /** The added session's launch, read before its transaction; the rows written in one. */
@@ -1068,6 +1313,7 @@ export class IssueGitWorkflowModule {
     row: IssueRow,
     agentKind?: string,
     opts?: AddSessionOptions,
+    beside?: PreparedSandbox,
   ): Promise<IssueProjection> {
     // The person this session runs for, whose preferences fill every default.
     const starter = sessionOwnerFor(row, opts).ownerUserId
@@ -1088,6 +1334,7 @@ export class IssueGitWorkflowModule {
           )
     const kind = agentKind === 'shell' ? 'shell' : (launch?.agent ?? row.defaultAgent)
     const sessionMachineId =
+      beside?.machineId ??
       row.machineId ??
       launch?.machineId ??
       (await this.store.d.resolveMachine(undefined, launchCwd))
@@ -1107,13 +1354,22 @@ export class IssueGitWorkflowModule {
       catalog: await this.store.d.store.settings.getModelCatalog(sessionMachineId),
       force: opts?.forceUnknownModel,
     })
+    const sessionId = opts?.sessionId ?? asSessionId(randomUUID())
+    const checkout =
+      beside === undefined || starter === undefined
+        ? undefined
+        : await this.ownCheckout(row, beside.machineId, starter, sessionId, kind)
     return await this.store.d.store.transact(async (): Promise<IssueProjection> => {
       const at = await this.store.draftOrThrow(row.id)
       if (!at.worktreePath && !at.branch) throw new IssueRefusal('issue not started')
       const pinned = Boolean(at.machineId ?? launch?.machineId)
-      const where = await this.worktreePlan(at, sessionMachineId, pinned)
+      await beside?.create()
+      const where: Awaited<ReturnType<typeof this.worktreePlan>> =
+        checkout === undefined
+          ? await this.worktreePlan(at, sessionMachineId, pinned)
+          : { cwd: checkout.cwd, row: at, plan: checkout.workFolder }
       await this.store.d.spawnSession({
-        ...(opts?.sessionId ? { sessionId: opts.sessionId } : {}),
+        sessionId,
         cwd: where.cwd,
         issueId: at.id,
         agentKind: kind,
@@ -1130,6 +1386,13 @@ export class IssueGitWorkflowModule {
           : {}),
         ...(where.plan ? { workFolder: where.plan } : {}),
         ...(where.issueWorktree ? { issueWorktree: where.issueWorktree } : {}),
+        ...(checkout
+          ? {
+              ownBranch: checkout.ownBranch,
+              ...(checkout.transfer ? { transfer: checkout.transfer } : {}),
+              ...(checkout.clone ? { clone: checkout.clone } : {}),
+            }
+          : {}),
       })
       return await this.store.projection(where.row)
     })
@@ -1253,6 +1516,8 @@ export class IssueGitWorkflowModule {
     sessionId: SessionId,
     activity: { commits?: string[]; touched?: string[] },
   ): Promise<void | undefined> {
+    // An agent with a branch of its own (POD-9345): its commits and files are not the task's.
+    if (await this.store.d.store.agentBranches.get(sessionId)) return undefined
     const commits = this.gitCommitsBySession.get(sessionId) ?? []
     for (const sha of activity.commits ?? []) if (!commits.includes(sha)) commits.push(sha)
     this.gitCommitsBySession.set(sessionId, commits)
@@ -1276,6 +1541,13 @@ export class IssueGitWorkflowModule {
   }
 
   private async sessionTurnEndRefresh(sessionId: SessionId): Promise<void | undefined> {
+    const { store } = this.store.d
+    if (await store.agentBranches.get(sessionId)) {
+      // It settled (POD-9345): what its branch has is saved and brought to the task.
+      const { saveAgentBranch } = await import('../../cloud/agent-branches')
+      await saveAgentBranch(store, sessionId)
+      return undefined
+    }
     const resolved = await this.issueForSession(sessionId)
     if (!resolved) return undefined
     return await this.refreshGitState(resolved.row.id, resolved.sess.cwd)

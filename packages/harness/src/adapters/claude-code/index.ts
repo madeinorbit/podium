@@ -27,7 +27,7 @@ import { createTranscriptClassifier } from '../../observer.js'
 import { claudeCodeCatalog } from './catalog.js'
 import { claudeContext } from './context.js'
 import { claudeConversationFile } from './conversation-file.js'
-import { claudeCredentials } from './credentials.js'
+import { claudeCredentials, claudeSandboxCopy } from './credentials.js'
 import { claudeCodeDescriptor } from './descriptor.js'
 import { createClaudeCodeConversationProvider } from './discovery.js'
 import { claudeCodeInstall, claudeCodeManagedInstall } from './install.js'
@@ -152,6 +152,30 @@ export const claudeCodeManifest: AgentManifest = {
       compareFreshness: (a, b) =>
         claudeCredentials.files.find((file) => file.propagatable)?.compareFreshness(a, b) ?? null,
     }),
+    sandboxSetup: {
+      root: '.claude',
+      shared: ['CLAUDE.md'],
+      instructions: ['CLAUDE.md'],
+      markdown: ['skills', 'agents', 'commands', 'rules'],
+      plugins: ['plugins'],
+      settings: {
+        'settings.json': {
+          keys: [
+            'model',
+            'language',
+            'outputStyle',
+            'effortLevel',
+            'alwaysThinkingEnabled',
+            'includeCoAuthoredBy',
+          ],
+        },
+        '~/.claude.json': { mcp: 'mcpServers' },
+      },
+    },
+    sandboxLogin: {
+      way: 'access-token',
+      why: 'Anthropic: "A refresh token works once, because the exchange replaces it" (Claude Code environment variables, CLAUDE_CODE_OAUTH_REFRESH_TOKEN). An access token lasts 8 hours and is used without being spent.',
+    },
     // Either one flips Claude Code off the home's OAuth login and onto API-usage
     // billing; an interactive session first stops at a "Detected a custom API key
     // in your environment" modal, whose one-time approval is then remembered per
@@ -235,6 +259,11 @@ export const claudeCodeManifest: AgentManifest = {
         return { state: 'unknown' }
       }
       if (Object.keys(credentials).length === 0) return { state: 'out' }
+      // A sandbox's copy cannot renew itself (POD-9336): once its token ended it is no login.
+      if (claudeSandboxCopy.isCopy(contents)) {
+        const end = claudeSandboxCopy.project(contents)?.expiresAt
+        if (end !== undefined && end <= Date.now()) return { state: 'out' }
+      }
       const identity = claudeCredentials.identity(
         credentialFileReader(claudeCredentials, homeDir, env),
       )
@@ -430,7 +459,8 @@ export const claudeCodeManifest: AgentManifest = {
   handoffTranscript: supported({
     transcriptPlacement: ({ cwd, homeDir, resumeValue }) =>
       join(homeDir, '.claude', 'projects', claudeProjectSlug(cwd), `${resumeValue}.jsonl`),
-    async transcriptForExport({ cwd, homeDir, resumeValue }) {
+    async transcriptForExport({ cwd, homeDir, resumeValue, located }) {
+      if (located) return { path: located.path }
       const path = await locateClaudeSessionFile({
         cwd,
         resumeValue,

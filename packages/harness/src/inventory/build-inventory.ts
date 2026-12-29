@@ -4,7 +4,7 @@
  * bounded probe that expires is explicitly unknown (`installed: null`).
  */
 import { execFile } from 'node:child_process'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, realpath, rm } from 'node:fs/promises'
 import { homedir, platform as nodePlatform, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
@@ -477,7 +477,12 @@ async function probeExternalCandidates(
   hostPlatform: NodeJS.Platform,
 ): Promise<{ inventory: AgentInventory; executable?: ResolvedHarnessExecutable }> {
   let timedOut = false
+  // The sandbox image puts links to one launcher on PATH for shell commands.
+  // Counting them as personal installs would move the machine login away from
+  // the managed home. Keep probing any actual personal installations.
+  const launcher = environment.env.PODIUM_MANAGED_AGENT_LAUNCHER
   for (const candidate of candidatePaths(manifest, environment, legacyInjectedExec)) {
+    if (launcher && (await realpath(candidate).catch(() => undefined)) === launcher) continue
     const probed = await probeExecutable(manifest, candidate, probeEnv, exec)
     if (probed.kind === 'timed-out') timedOut = true
     if (probed.kind !== 'verified') continue

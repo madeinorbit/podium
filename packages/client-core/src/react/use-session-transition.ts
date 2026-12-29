@@ -17,7 +17,8 @@ type SessionTransitionInput = Pick<
   | 'lifecycleFailure'
   | 'machineName'
   | 'startWait'
->
+> &
+  Partial<Pick<SessionView, 'agentKind'>>
 
 /**
  * Bound the UI's wait for a reply. The durable request may still run on reconnect. A resume that

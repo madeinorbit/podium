@@ -1,4 +1,4 @@
-import type { CloudMachineSize, WorkspaceId } from '@podium/model'
+import type { CloudMachineSize, UserId, WorkspaceId } from '@podium/model'
 import type { SupervisedChildState } from '@podium/runtime/child-supervisor'
 import type { PodiumConfig } from '@podium/runtime/config'
 import type { Hono } from 'hono'
@@ -292,6 +292,23 @@ export interface PodiumPlugin {
    * it answers.
    */
   readonly workspaceImports?: WorkspaceImportGrants
+  /**
+   * THE WORKSPACE'S GITHUB APP (POD-9341, docs/design/cloud-sandboxes.md 3.8): a token for one
+   * repository on github.com, with the rights `memberId` has there and no more, minted at each
+   * call and never kept. Asked only for a member's own cloud sandbox. A `refusal` is a sentence a
+   * person reads; the server then tries the member's own git logins. Absent (every self-hosted
+   * server, and a hosted one without an App): the source is skipped. The first plugin that has
+   * it answers.
+   */
+  readonly githubInstallation?: {
+    issue(
+      workspaceId: WorkspaceId,
+      memberId: UserId,
+      repository: string,
+    ): Promise<
+      { readonly token: string; readonly expiresAt: number } | { readonly refusal: string }
+    >
+  }
 
   /**
    * WHO MAY HOLD A SUPPORT GRANT (POD-8549): the Podium staff accounts a workspace admin can let
@@ -335,8 +352,8 @@ export interface WorkspaceLimits {
   readonly upgradeUrl?: string
   /**
    * The plan's cloud machines (design record docs/design/cloud-machines.md 5.10). Absent: the
-   * plan has none, and `cloud.capabilities` answers disabled. Only its presence is read so far;
-   * the counts are enforced by the limits task (POD-8523).
+   * plan has none, and `cloud.capabilities` answers disabled. The worker checks sizes
+   * and both awake counts when admitting a create or wake (cloud-sandboxes.md 3.12).
    */
   readonly cloudMachines?: {
     readonly perMember: number
