@@ -41,9 +41,9 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
   const agent = sessionId ? here(pool?.model('session', sessionId)) : undefined
   const task = !sessionId && issueId ? here(pool?.model('issue', issueId)) : undefined
   const placement = pool && task ? sandboxes(pool).task(task) : undefined
-  const box = pool && agent ? sandboxes(pool).at(agent.machineId) : placement?.primary
+  const box = pool && agent ? sandboxes(pool).forDisplay(agent.machineId) : placement?.primary
   const session = agent ?? placement?.lead
-  const choice = box && powerChoice(box, session)
+  const choice = box && box.state !== 'Deleted' ? powerChoice(box, session) : undefined
   const machineId = box?.machine.id
   const hint = box ? ['Cloud', box.state, box.sharingLabel].filter(Boolean).join(' · ') : undefined
   const action = choice?.action

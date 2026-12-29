@@ -58,7 +58,7 @@ export const SandboxMark = observer(function SandboxMark({
         compact && 'ml-1 align-middle',
         box.state === 'Failed' && 'text-destructive',
       )}
-      title={[box.machine.name, shared, box.saveFailure].filter(Boolean).join(' · ')}
+      title={[box.machine.name, shared, box.saveFailure, box.workNotice].filter(Boolean).join(' · ')}
     >
       <Cloud size={13} aria-hidden="true" />
       Cloud · {box.state}
@@ -115,6 +115,16 @@ export const SandboxControls = observer(function SandboxControls({
     }
   }
   if (!cloud) return null
+  if (box.state === 'Deleted')
+    return (
+      <span
+        role="status"
+        className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-dim"
+      >
+        <SandboxMark box={box} />
+        {box.workNotice}
+      </span>
+    )
   if (cloud.powerDesired === 'deleted')
     return (
       <span role="status" className="text-xs text-foreground/80">
@@ -122,7 +132,7 @@ export const SandboxControls = observer(function SandboxControls({
       </span>
     )
   const progress = (line || lineOnly) && box.progress(session)
-  if (lineOnly && !progress && !box.saveFailure) return null
+  if (lineOnly && !progress && !box.saveFailure && !box.workNotice) return null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       {!lineOnly && (
@@ -203,6 +213,11 @@ export const SandboxControls = observer(function SandboxControls({
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+      )}
+      {(line || lineOnly) && box.workNotice && (
+        <span role="status" className="text-xs text-text-dim">
+          {box.workNotice}
+        </span>
       )}
       {box.saveFailure && (
         <span

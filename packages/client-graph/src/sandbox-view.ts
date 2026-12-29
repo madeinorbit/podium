@@ -4,6 +4,7 @@ import {
   type SandboxDeletePreview,
   type SandboxPreviewRequest,
   sandboxWorkKnown,
+  sandboxWorkNotice,
   sandboxWorkSummary,
 } from '@podium/client-core/cloud-place'
 import { panelLabel, sessionDisplayName } from '@podium/client-core/values'
@@ -39,11 +40,14 @@ class Sandboxes {
   constructor(readonly pool: MobxPool) {}
   readonly sandbox = companion((machine: MachineModel) => new Sandbox(machine, this))
   readonly task = companion((issue: IssueModel) => new TaskPlacement(issue, this))
-  @lazy({ equals: compareShallow }) get machines() {
+  @lazy({ equals: compareShallow }) get visible() {
     return Array.from(this.pool.tables.machine.keys()).flatMap((id) => {
-      const box = this.at(id)
+      const box = this.forDisplay(id)
       return box ? [box.machine] : []
     })
+  }
+  @lazy({ equals: compareShallow }) get machines() {
+    return this.visible.filter((machine) => machine.cloud?.powerObserved !== 'deleted')
   }
   @lazy({ equals: compareShallow }) get named() {
     return this.machines.filter(
@@ -52,16 +56,22 @@ class Sandboxes {
     )
   }
   at(machineId: string | undefined | null) {
+    const box = this.forDisplay(machineId)
+    return box?.machine.cloud?.powerObserved === 'deleted' ? undefined : box
+  }
+  /** A deleted disk with a save still belongs on its task, never in the
+   * active sandbox list or as a target for another task. */
+  forDisplay(machineId: string | undefined | null) {
     const machine = machineId && here(this.pool.model('machine', machineId))
-    return machine &&
-      machine.cloud?.purpose === 'sandbox' &&
-      (machine.cloud.powerDesired !== 'deleted' || waitingToDelete(machine.cloud))
-      ? this.sandbox(machine)
-      : undefined
+    if (!machine || machine.revokedAt || machine.cloud?.purpose !== 'sandbox') return
+    const cloud = machine.cloud
+    if (cloud.powerObserved === 'deleted') return cloud.savedAt ? this.sandbox(machine) : undefined
+    if (cloud.powerDesired !== 'deleted' || waitingToDelete(cloud)) return this.sandbox(machine)
   }
 }
 
 export function powerLabel(cloud: CloudMachineWire, online: boolean) {
+  if (cloud.powerObserved === 'deleted') return 'Deleted'
   if (waitingToDelete(cloud)) return 'Waiting'
   if (online) return 'Running'
   if (cloud.capacityWait) return 'Waiting'
@@ -123,6 +133,10 @@ export class Sandbox {
   @lazy get providerName() {
     const id = this.machine.cloud?.provider
     return id === 'boat' ? 'boat.dev' : id === 'cloudkin' ? 'Podium' : id
+  }
+  @lazy get workNotice() {
+    const cloud = this.machine.cloud
+    return cloud && sandboxWorkNotice(cloud)
   }
   @lazy get saveFailure() {
     const cloud = this.machine.cloud
@@ -199,7 +213,7 @@ export class Sandbox {
     return this.users > 1
   }
   @lazy get sharingLabel() {
-    return this.shared ? `Shared by ${this.users}` : undefined
+    return this.state !== 'Deleted' && this.shared ? `Shared by ${this.users}` : undefined
   }
   /** Retry a failed agent on its existing sandbox. Only a failed sandbox
    * itself needs a retry through the cloud service. */
@@ -308,7 +322,7 @@ class TaskPlacement {
   ) {}
 
   @lazy get primary() {
-    return this.view.at(this.task.machineId)
+    return this.view.forDisplay(this.task.machineId)
   }
 
   @lazy get lead() {
@@ -351,6 +365,7 @@ export type StartSession = Pick<
 >
 
 export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
+  if (cloud.powerObserved === 'deleted') return
   if (waitingToDelete(cloud)) {
     return {
       label: cloud.capacityWait

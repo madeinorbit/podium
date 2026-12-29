@@ -27,12 +27,12 @@ interface Address {
  * sessions on other machines (including separate sandboxes). */
 export function useSandbox({ issueId, sessionId, machineId }: Address) {
   const { pool } = useContext(CloudContext)
-  if (!pool || !sandboxes(pool).machines.length) return
+  if (!pool || !sandboxes(pool).visible.length) return
   const session = sessionId ? here(pool.model('session', sessionId)) : undefined
   const id = sessionId
     ? session?.machineId
     : (machineId ?? (issueId ? here(pool.model('issue', issueId))?.machineId : undefined))
-  return sandboxes(pool).at(id)
+  return sandboxes(pool).forDisplay(id)
 }
 
 export const SandboxChip = observer(function SandboxChip(props: Address) {
@@ -53,7 +53,7 @@ export const SandboxChip = observer(function SandboxChip(props: Address) {
  * waiting, or may fail on a different machine from the task. */
 export const TaskSandboxes = observer(function TaskSandboxes({ issueId }: { issueId: string }) {
   const { pool } = useContext(CloudContext)
-  if (!pool || !sandboxes(pool).machines.length) return null
+  if (!pool || !sandboxes(pool).visible.length) return null
   const task = here(pool.model('issue', issueId))
   if (!task) return null
   const { primary, lead, pending } = sandboxes(pool).task(task)
@@ -119,7 +119,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
         lineOnly={lineOnly}
         signIn={session ? (label) => <SignIn session={session} label={label} /> : undefined}
       />
-      {line && session && session.startWait !== 'setup' && (
+      {line && box.state !== 'Deleted' && session && session.startWait !== 'setup' && (
         <TaskProjectLog key={session.sessionId} session={session} box={box} />
       )}
     </>

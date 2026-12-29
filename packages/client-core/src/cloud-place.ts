@@ -3,6 +3,7 @@ import { sandboxLoginSentence } from '@podium/model'
 import {
   CLOUD_PLACE,
   type CloudMachineSize,
+  type CloudMachineWire,
   type CloudPlace,
   DEFAULT_CLOUD_SIZE,
   harnessRejection,
@@ -141,6 +142,19 @@ export async function readSandboxPreview(request: SandboxPreviewRequest) {
 
 export const sandboxDeleteDescription =
   'The sandbox and its disk will be removed. The next message to a task or agent in it makes a new sandbox with the saved work.'
+
+/** Match the UTC date in the task's restore comment. A skipped or incomplete
+ * final save must never promise that everything survived. */
+export function sandboxWorkNotice(cloud: CloudMachineWire) {
+  if (!cloud.savedAt) return
+  const at = `${cloud.savedAt.slice(0, 16).replace('T', ' ')} UTC`
+  if (cloud.powerObserved === 'deleted') {
+    if (cloud.savedWork === 'held') return 'Your work is saved. Writing makes a new sandbox.'
+    return `Only the save from ${at} is available. Writing makes a new sandbox.`
+  }
+  if (cloud.savedWork === 'restored') return `Restored from the save on ${at}.`
+}
+
 export const sandboxPreviewUnknown =
   'Podium could not look into this sandbox. It saves the work first and deletes the sandbox only when that worked.'
 export const sandboxDeleteTimeout =
