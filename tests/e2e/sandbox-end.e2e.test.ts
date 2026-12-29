@@ -875,7 +875,8 @@ it('saves a sandbox its provider stopped before it deletes it, and keeps one it 
   await w.judge(machineId)
   w.clock.now += 3 * DAY
   await w.judge(machineId)
-  await w.job(CLOUD_MACHINE_JOBS.delete.kind, machineId)
+  // It takes its place in the line, then wakes; only then the wait for its daemon begins.
+  for (let run = 0; run < 3; run++) await w.job(CLOUD_MACHINE_JOBS.delete.kind, machineId)
   expect(w.cloud.calls).toEqual(['create', 'wake'])
   // Its daemon never came.
   await w.expire(machineId)
