@@ -81,6 +81,7 @@ import {
   isMachinePathWithinRoot,
   type MachineId,
   type SessionId,
+  stillAtWork,
 } from '@podium/model'
 import {
   createDurableProcess,
@@ -2559,7 +2560,7 @@ export async function createDaemonHostRuntime(args: {
           settings: args.machineSettings,
           commands: machineCommandKinds,
           rows: () => heldSessionStore.list(),
-          state: (id) => args.agentState?.current(id),
+          state: (id) => args.agentState?.readAgent(id),
           terminals: () =>
             [...ctx.sessions.entries()].flatMap(([id, session]) =>
               session.nativeRequested ? [id] : [],
@@ -2596,15 +2597,10 @@ export async function createDaemonHostRuntime(args: {
           stop: () => held.stopForSleep((id, label) => endSessionProcess(ctx, id, label)),
           save: createSandboxSave({ stageDir: () => stageDirFor(homedir()), conversations }).save,
         })
-        forgetSleepListener = args.agentState?.onChange((_id, state, replayed) => {
-          if (
-            !replayed &&
-            (state.phase === 'working' ||
-              state.phase === 'compacting' ||
-              state.nativeSubagentCount ||
-              state.awaitingSubagents)
-          )
-            cloudSleep?.reset()
+        forgetSleepListener = args.agentState?.onChange((id, _runtime, replayed) => {
+          if (replayed) return
+          const state = args.agentState?.readAgent(id)
+          if (state && stillAtWork(state)) cloudSleep?.reset()
         })
       }
     }
