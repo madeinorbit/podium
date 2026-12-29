@@ -7,7 +7,7 @@
  */
 
 import { createLogger } from '@podium/logger'
-import { type SessionId, TranscriptItem } from '@podium/model'
+import { ResumeRef, type SessionId, TranscriptItem } from '@podium/model'
 import { ISSUE_EVENTS_DEFAULT_LIMIT, ProviderCursor } from '@podium/protocol'
 import { RuntimeEvent } from '@podium/protocol/daemon'
 import {
@@ -181,6 +181,31 @@ const checkpointOf = prepared((db, t) =>
     )
     .prepare(),
 )
+
+// Only the server can put this field on a stored cursor. A daemon's ProviderCursor
+// never carries it. Keep the source position and fences until the successor commits.
+const storedCursor = ProviderCursor.extend({ relocation: ResumeRef.optional() })
+
+// A whole sandbox returns together. Set each checkpoint's expected conversation in
+// one statement, leaving sessions without a checkpoint alone.
+const relocateCheckpoints = preparedFamily((db, t, size: number) => {
+  const c = t.runtimeEventCheckpoints
+  const cases = Array.from(
+    { length: size },
+    (_, i) => sql`WHEN ${sql.placeholder(`in${i}`)} THEN ${sql.placeholder(`resume${i}`)}`,
+  )
+  const resume = sql`CASE ${c.sessionId} ${sql.join(cases, sql` `)} END`
+  const cursorJson =
+    dialectOf(db) === 'pg'
+      ? sql`jsonb_set(${c.cursorJson}::jsonb, '{relocation}', (${resume})::jsonb)::json`
+      : sql`json_set(${c.cursorJson}, '$.relocation', json(${resume}))`
+  return captureWrite(
+    db
+      .update(c)
+      .set({ cursorJson })
+      .where(inWorkspace(c, inListOf(c.sessionId, size))),
+  ).prepare()
+})
 
 const upsertCheckpoint = prepared((db, t) =>
   captureWrite(
@@ -1082,6 +1107,8 @@ export interface RuntimeEventCheckpoint {
   sessionId: SessionId
   observerGeneration: number
   cursor: ProviderCursor
+  /** One successor of a committed move or a restored native conversation. */
+  relocation?: ResumeRef
   turnEpoch: number
   closedTurnEpoch: number | null
   updatedAt: string
@@ -1167,15 +1194,35 @@ export class EventsRepository {
 
   // ---- coarse runtime event log + restart head ----
 
+  /** In the transaction that placed these conversations on the destination. */
+  async relocateRuntimeCheckpoints(
+    entries: readonly { sessionId: SessionId; resume: ResumeRef }[],
+  ): Promise<void> {
+    if (!entries.length) return
+    const size = inListSize(entries.length)
+    const values = inListValues(
+      entries.map((e) => e.sessionId),
+      size,
+    )
+    inListValues(
+      entries.map((e) => JSON.stringify(e.resume)),
+      size,
+      'resume',
+      values,
+    )
+    await relocateCheckpoints(this.db, size).run(values)
+  }
+
   async runtimeEventCheckpoint(sessionId: SessionId): Promise<RuntimeEventCheckpoint | null> {
     const row = await checkpointOf(this.db).get({ sessionId })
     if (!row) return null
     try {
-      const cursor = ProviderCursor.parse(JSON.parse(row.cursorJson))
+      const { relocation, ...cursor } = storedCursor.parse(JSON.parse(row.cursorJson))
       return {
         sessionId,
         observerGeneration: row.observerGeneration,
         cursor,
+        ...(relocation ? { relocation } : {}),
         turnEpoch: row.turnEpoch,
         // NOT `Number(row.closedTurnEpoch)`: null means no turn has closed, and
         // `Number(null)` is 0, which reads as "turn 0 closed".
@@ -1193,7 +1240,7 @@ export class EventsRepository {
     await upsertCheckpoint(this.db).run({
       sessionId: checkpoint.sessionId,
       observerGeneration: checkpoint.observerGeneration,
-      cursorJson: JSON.stringify(checkpoint.cursor),
+      cursorJson: JSON.stringify({ ...checkpoint.cursor, relocation: checkpoint.relocation }),
       turnEpoch: checkpoint.turnEpoch,
       closedTurnEpoch: checkpoint.closedTurnEpoch,
       updatedAt: checkpoint.updatedAt,

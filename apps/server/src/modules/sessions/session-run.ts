@@ -71,8 +71,8 @@ import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
 import { chatIsLost } from '../cloud/continued-chat'
 import { wakeForRead } from '../cloud/power'
-import { isReturnWait } from '../cloud/return-refs'
 import { projectEnvironment, setupNotice } from '../cloud/project-environment'
+import { isReturnWait } from '../cloud/return-refs'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
@@ -636,6 +636,12 @@ export class SessionRun {
       // Its own conversation went with a sandbox (POD-9333): it goes on in a new one.
       const resume = (await chatIsLost(this.ports.store, row)) ? undefined : session.resume
       const observationLease = await this.ports.observerIdentity.fence(session)
+      // A file-backed adapter without an observation lease (Pi) also resumes
+      // on a blank machine after a sandbox return. Its runtime head survives.
+      const unleasedHead =
+        resume && !observationLease
+          ? await this.ports.store.events.runtimeEventCheckpoint(sessionId)
+          : null
       const model = selection?.model ?? (freshStart ? (row.requestedModel ?? row.model) : undefined)
       const effort =
         selection?.effort ?? (freshStart ? (row.requestedEffort ?? row.effort) : undefined)
@@ -672,7 +678,9 @@ export class SessionRun {
                 observationBindingVersion: observationLease.bindingVersion,
                 observationProviderSessionId: observationLease.providerSessionId,
               }
-            : {}),
+            : unleasedHead
+              ? { observationGeneration: unleasedHead.observerGeneration + 1 }
+              : {}),
           ...(session.workingMsTotal !== undefined
             ? { workingMsTotal: session.workingMsTotal }
             : {}),

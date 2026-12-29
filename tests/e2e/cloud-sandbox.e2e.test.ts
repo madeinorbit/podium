@@ -35,9 +35,12 @@ import {
 import { afterAll, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
 import { useOf as sandboxUse } from '../../apps/server/src/modules/cloud/end'
+import { commandEndedContext } from '../../apps/server/src/modules/machine-commands'
 import { heldLogin } from '../../apps/server/src/modules/machines/sandbox-login'
 import { loginWaitOf } from '../../apps/server/src/modules/machines/sandbox-login-refs'
 import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
+import { asSystemWrite } from '../../apps/server/src/plain-command-scope'
+import { NO_LIFECYCLE } from '../../apps/server/src/store/types'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { type DaemonProcessHandle, startDaemonProcess } from './daemon-restart-harness'
 import { FAKE_CLAUDE_SOURCE, FAKE_TERMINAL_SOURCE } from './delivery/fake-claude'
@@ -120,6 +123,7 @@ async function submit(text) {
   record({ t: 'submit', prompt })
   await hook('UserPromptSubmit', prompt)
   append('event_msg', { type: 'user_message', message: prompt })
+  append('response_item', { type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: 'ok' }] })
   append('event_msg', { type: 'task_complete', last_agent_message: 'ok' })
   await hook('Stop')
 }
@@ -904,6 +908,7 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
         return row
       }
       const boots = (dir: string) => records(id, dir).filter((r) => r.t === 'boot')
+      const expectedChat: string[] = []
       const turn = async (dir: string, marker: string) => {
         const stops = () => records(id, dir).filter((r) => r.event === 'Stop').length
         const before = stops()
@@ -914,6 +919,22 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
           agentKind + ' saved its turn',
           () => seen,
         )
+        expectedChat.push(marker, 'ok')
+        const chat = async () =>
+          (await store.chatItems.newest(id, 50)).items
+            .filter(({ item }) => item.role === 'user' || item.role === 'assistant')
+            .map(({ item }) => item.text)
+        await waitFor(
+          async () => {
+            const lines = await chat()
+            seen = JSON.stringify({ lines, expectedChat })
+            return lines.length >= expectedChat.length
+          },
+          20_000,
+          agentKind + ' stored the whole conversation',
+          () => seen,
+        )
+        expect(await chat()).toEqual(expectedChat)
       }
       const changes = (cwd: string, marker: string) => {
         writeFileSync(join(cwd, marker), 'committed here\n')
@@ -976,7 +997,24 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
         () => seen,
       )
       await turn(home, 'laptop-marker')
-      const nativeId = (await describeMove())?.resumeValue
+      const before = await describeMove()
+      const nativeId = before?.resumeValue
+      // An earlier failed start may predate any explicit lifecycle request.
+      const revision = (before?.lifecycle ?? NO_LIFECYCLE).revision
+      await asSystemWrite(async () =>
+        commandEndedContext(store)
+          .ledger.writes.system('sessions.lifecycle')
+          .commit({
+            write: async (scope) =>
+              await store.sessions.updateColumns(
+                scope,
+                id,
+                { lifecycleFailure: JSON.stringify({ revision, reason: 'earlier start failed' }) },
+                { revision },
+              ),
+          }),
+      )
+      expect((await store.sessions.getSession(id))?.lifecycle?.failure).toBeTruthy()
       const firstTip = changes(path, 'laptop-marker')
       const principal = userCommandPrincipal(store.workspaceId, admin, 'admin')
       let failure: unknown
@@ -1024,9 +1062,11 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       expect(git(away.cwd, 'config', 'remote.origin.partialclonefilter')).toBe('blob:none')
       expect(git(away.cwd, 'rev-list', '--objects', '--all', '--missing=print')).toMatch(/^\?/m)
       await turn(guest, 'sandbox-marker')
+      expect((await store.sessions.getSession(id))?.lifecycle?.failure ?? null).toBeNull()
       const nextTip = changes(away.cwd, 'sandbox-marker')
       await handoffThroughEffect(services, principal, { sessionId: id, machineId: laptop })
       const back = await landed(home, laptop, 2, nextTip, 'sandbox-marker')
+      await turn(home, 'back-marker')
       expect(back.cwd).toBe(path)
       expect(readFileSync(back.transcript, 'utf8')).toContain('laptop-marker')
       expect(await sandboxUse(store, target)).toEqual({ empty: true, tasks: [], sessions: [] })

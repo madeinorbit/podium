@@ -92,6 +92,29 @@ const started = (epoch: number) => (events: RuntimeEvent[]) =>
   events.some((e) => e.t === 'turn' && e.ev.ev === 'started' && e.turnEpoch === epoch)
 
 describe('a Claude SDK stream across daemon lives', () => {
+  it('resumes on a machine without a journal at its assigned generation', async () => {
+    const target = life(new Map())
+    const handle = await target.resumeWithId(
+      SESSION,
+      { kind: 'claude-session', value: RESUME },
+      {
+        ...spec(),
+        observerGeneration: 9,
+      },
+    )
+    await handle.send(
+      { id: 'moved', text: 'continue' },
+      { origin: 'human', delivery: 'when-ready' },
+    )
+    const events = await eventsUntil(handle, started(1))
+    expect(events[0]).toMatchObject({
+      observerGeneration: 9,
+      turnEpoch: 0,
+      cursor: { providerSessionId: RESUME },
+    })
+    target.dispose()
+  })
+
   it('opens the next life as the next generation, numbered after the last', async () => {
     const journal = new Map<SessionId, ClaudeSdkStreamPosition>()
     const first = life(journal)

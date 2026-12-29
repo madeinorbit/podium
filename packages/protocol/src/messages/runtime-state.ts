@@ -26,6 +26,8 @@ export type ObservationProvider = z.infer<typeof ObservationProvider>
  */
 export const ProviderCursor = z.object({
   segmentId: z.string().min(1),
+  /** Native identity when known exactly. A file segment can be just a device and inode. */
+  providerSessionId: z.string().min(1).optional(),
   predecessorSegmentId: z.string().min(1).optional(),
   pathHint: z.string().optional(),
   device: z.string().optional(),

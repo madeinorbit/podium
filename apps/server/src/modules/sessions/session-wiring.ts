@@ -25,6 +25,7 @@ import { ClientRegistry } from '../../gateway/client-registry'
 import { harnessInterrupt } from '../../harness-manifest'
 import type { SessionStore } from '../../store'
 import { afterCommit, applyAfterCommit, spanOpen } from '../../store/executor/executor'
+import { RUNTIME_EVENT_LOG_KIND } from '../../store/runtime-event-kind'
 import { wakeForRead } from '../cloud/power'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
@@ -1067,6 +1068,38 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       ),
     chatItems: store.chatItems,
     events: store.events,
+    relocationGeneration: async (sessionId) =>
+      (await store.observationCheckpoints.get(sessionId))?.observationGeneration,
+    // LEGACY(remove-after: 2027-04): recover moves made before the server marked the checkpoint.
+    priorHandoff: async (sessionId, updatedAt) => {
+      const [last] = await store.events.listEventsSince(0, {
+        subject: sessionId,
+        kinds: ['session.handoff', RUNTIME_EVENT_LOG_KIND],
+        order: 'desc',
+        limit: 1,
+      })
+      if (last?.kind !== 'session.handoff' || last.ts <= updatedAt) return
+      const move = last.payload as {
+        sessionId?: string
+        fromMachineId?: string
+        toMachineId?: string
+      } | null
+      if (
+        move?.sessionId !== sessionId ||
+        !move.fromMachineId ||
+        move.fromMachineId === move.toMachineId
+      )
+        return
+      const row = await store.sessions.getSession(sessionId)
+      if (
+        !row?.resumeKind ||
+        !row.resumeValue ||
+        row.deletedAt ||
+        move.toMachineId !== row.machineId
+      )
+        return
+      return { kind: row.resumeKind, value: row.resumeValue }
+    },
     session: (sessionId) => bag.sessions.get(sessionId),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
