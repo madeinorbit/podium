@@ -47,8 +47,8 @@ function extension() {
 }
 
 describe('Pi session extension installation', () => {
-  it('produces only a launch-scoped file and explicit extension arg on the admitted version', async () => {
-    const result = await piInstrumentation.install(destination())
+  it.each(['1.5.0', '1.12.0'])('installs a launch-scoped extension on Pi %s', async (version) => {
+    const result = await piInstrumentation.install(destination(version))
     expect(piInstrumentation.scope).toEqual({ kind: 'session' })
     expect(piInstrumentation.driverIds).toEqual(['generic-pty', 'headless'])
     expect(piInstrumentation.hookTransport).toBe('loopback-http')

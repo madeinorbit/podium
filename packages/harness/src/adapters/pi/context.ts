@@ -248,7 +248,7 @@ function bindPiContext(input: ContextStrategyInput): ContextSessionStrategy {
         return clear(
           causal,
           'unverified-native-version',
-          'Pi context API is verified only on Pi 1.5.0',
+          'Pi context API is verified only on Pi 1.5.0 and 1.12.0',
           'unavailable',
           {},
         )
@@ -501,7 +501,7 @@ const strategy: HarnessContextStrategy = {
           : validTimeout(options.timeoutMs)
             ? 'awaiting-native-observation'
             : 'invalid-request',
-        'Pi context requires a bound 1.5.0 session extension; restricted print streams provide request accounting only',
+        'Pi context requires a bound session extension. Restricted print streams provide request accounting only.',
       ),
     }
   },
