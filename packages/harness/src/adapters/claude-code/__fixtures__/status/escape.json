@@ -1,0 +1,90 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "escape",
+  "entries": [
+    {
+      "at": 1338,
+      "from": "key",
+      "text": "Use Bash in the foreground to run sleep 20."
+    },
+    {
+      "at": 1739,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1767,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1820,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Use Bash in the foreground to run sleep 20."
+      }
+    },
+    {
+      "at": 3360,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 20",
+          "description": "Sleep for 20 seconds"
+        },
+        "tool_use_id": "id-3"
+      }
+    },
+    {
+      "at": 3793,
+      "from": "key",
+      "text": "\u001b"
+    },
+    {
+      "at": 3858,
+      "from": "osc",
+      "raw": "state=idle:app=claude-code"
+    },
+    {
+      "at": 3896,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Interrupt",
+        "source": "user",
+        "reason": "stop",
+        "via": "terminal"
+      }
+    }
+  ]
+}

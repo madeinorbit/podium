@@ -1,0 +1,218 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "question",
+  "entries": [
+    {
+      "at": 1296,
+      "from": "key",
+      "text": "Use AskUserQuestion to ask me red or blue with exactly those two options. Then reply only: ok."
+    },
+    {
+      "at": 1697,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1720,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1777,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Use AskUserQuestion to ask me red or blue with exactly those two options. Then reply only: ok."
+      }
+    },
+    {
+      "at": 3787,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "AskUserQuestion",
+        "tool_input": {
+          "questions": [
+            {
+              "question": "Red or blue?",
+              "header": "Choice",
+              "options": [
+                {
+                  "label": "Red",
+                  "description": "Choose red"
+                },
+                {
+                  "label": "Blue",
+                  "description": "Choose blue"
+                }
+              ],
+              "multiSelect": false
+            }
+          ]
+        },
+        "tool_use_id": "id-3"
+      }
+    },
+    {
+      "at": 3803,
+      "from": "osc",
+      "raw": "state=blocked:app=claude-code:kind=question:msg=YW5zd2VyOiBSZWQgb3IgYmx1ZT8gKFJlZCDCtyBCbHVlKQ=="
+    },
+    {
+      "at": 3824,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "AskUserQuestion",
+        "tool_input": {
+          "questions": [
+            {
+              "question": "Red or blue?",
+              "header": "Choice",
+              "options": [
+                {
+                  "label": "Red",
+                  "description": "Choose red"
+                },
+                {
+                  "label": "Blue",
+                  "description": "Choose blue"
+                }
+              ],
+              "multiSelect": false
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": 4339,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 4356,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 4383,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "AskUserQuestion",
+        "tool_input": {
+          "questions": [
+            {
+              "question": "Red or blue?",
+              "header": "Choice",
+              "options": [
+                {
+                  "label": "Red",
+                  "description": "Choose red"
+                },
+                {
+                  "label": "Blue",
+                  "description": "Choose blue"
+                }
+              ],
+              "multiSelect": false
+            }
+          ],
+          "answers": {
+            "Red or blue?": "Red"
+          },
+          "annotations": {}
+        },
+        "tool_response": {
+          "questions": [
+            {
+              "question": "Red or blue?",
+              "header": "Choice",
+              "options": [
+                {
+                  "label": "Red",
+                  "description": "Choose red"
+                },
+                {
+                  "label": "Blue",
+                  "description": "Choose blue"
+                }
+              ],
+              "multiSelect": false
+            }
+          ],
+          "answers": {
+            "Red or blue?": "Red"
+          },
+          "annotations": {}
+        },
+        "tool_use_id": "id-3",
+        "duration_ms": 1
+      }
+    },
+    {
+      "at": 5327,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 5343,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    }
+  ]
+}

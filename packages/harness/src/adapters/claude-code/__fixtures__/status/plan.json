@@ -1,0 +1,196 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "plan",
+  "entries": [
+    {
+      "at": 1335,
+      "from": "key",
+      "text": "Plan how to add a file a.txt with the text hi. Write a one-line plan and use ExitPlanMode to present it for approval now."
+    },
+    {
+      "at": 1769,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1874,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1950,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Plan how to add a file a.txt with the text hi. Write a one-line plan and use ExitPlanMode to present it for approval now."
+      }
+    },
+    {
+      "at": 5909,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "/home/user/.claude/plans/plan-how-to-add-jazzy-fiddle-of-id-1.md",
+          "content": "# Plan: Add a.txt with \"hi\"\n\n**Context:** Create a simple text file for testing or reference purposes.\n\n**Approach:** Write a new file `a.txt` in the project root directory containing the text \"hi\".\n\n**Verification:** Confirm the file exists and contains the correct content by reading it.\n"
+        },
+        "tool_use_id": "id-3"
+      }
+    },
+    {
+      "at": 6000,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Write",
+        "tool_input": {
+          "file_path": "/home/user/.claude/plans/plan-how-to-add-jazzy-fiddle-of-id-1.md",
+          "content": "# Plan: Add a.txt with \"hi\"\n\n**Context:** Create a simple text file for testing or reference purposes.\n\n**Approach:** Write a new file `a.txt` in the project root directory containing the text \"hi\".\n\n**Verification:** Confirm the file exists and contains the correct content by reading it.\n"
+        },
+        "tool_response": {
+          "type": "create",
+          "filePath": "/home/user/.claude/plans/plan-how-to-add-jazzy-fiddle-of-id-1.md",
+          "content": "# Plan: Add a.txt with \"hi\"\n\n**Context:** Create a simple text file for testing or reference purposes.\n\n**Approach:** Write a new file `a.txt` in the project root directory containing the text \"hi\".\n\n**Verification:** Confirm the file exists and contains the correct content by reading it.\n",
+          "structuredPatch": [],
+          "originalFile": null,
+          "userModified": false
+        },
+        "tool_use_id": "id-3",
+        "duration_ms": 38
+      }
+    },
+    {
+      "at": 7736,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "ToolSearch",
+        "tool_input": {
+          "query": "select:ExitPlanMode",
+          "max_results": 5
+        },
+        "tool_use_id": "id-4"
+      }
+    },
+    {
+      "at": 7767,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "ToolSearch",
+        "tool_input": {
+          "query": "select:ExitPlanMode",
+          "max_results": 5
+        },
+        "tool_response": {
+          "matches": [
+            "ExitPlanMode"
+          ],
+          "query": "select:ExitPlanMode",
+          "total_deferred_tools": 410
+        },
+        "tool_use_id": "id-4",
+        "duration_ms": 1
+      }
+    },
+    {
+      "at": 8820,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "ExitPlanMode",
+        "tool_input": {
+          "plan": "# Plan: Add a.txt with \"hi\"\n\n**Context:** Create a simple text file for testing or reference purposes.\n\n**Approach:** Write a new file `a.txt` in the project root directory containing the text \"hi\".\n\n**Verification:** Confirm the file exists and contains the correct content by reading it.\n",
+          "planFilePath": "/home/user/.claude/plans/plan-how-to-add-jazzy-fiddle-of-id-1.md"
+        },
+        "tool_use_id": "id-5"
+      }
+    },
+    {
+      "at": 8838,
+      "from": "osc",
+      "raw": "state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBwbGFu"
+    },
+    {
+      "at": 8859,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "plan",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "ExitPlanMode",
+        "tool_input": {
+          "plan": "# Plan: Add a.txt with \"hi\"\n\n**Context:** Create a simple text file for testing or reference purposes.\n\n**Approach:** Write a new file `a.txt` in the project root directory containing the text \"hi\".\n\n**Verification:** Confirm the file exists and contains the correct content by reading it.\n",
+          "planFilePath": "/home/user/.claude/plans/plan-how-to-add-jazzy-fiddle-of-id-1.md"
+        }
+      }
+    }
+  ]
+}

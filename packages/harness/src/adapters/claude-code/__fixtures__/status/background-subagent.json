@@ -1,0 +1,335 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "background-subagent",
+  "entries": [
+    {
+      "at": 1334,
+      "from": "key",
+      "text": "Use Agent to start one general-purpose haiku subagent with run_in_background true. Have it run sleep 5 with Bash, then sleep 3 with Bash, then say ok. Immediately reply only: started. When it finishes reply only: finished."
+    },
+    {
+      "at": 1735,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1767,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1812,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Use Agent to start one general-purpose haiku subagent with run_in_background true. Have it run sleep 5 with Bash, then sleep 3 with Bash, then say ok. Immediately reply only: started. When it finishes reply only: finished."
+      }
+    },
+    {
+      "at": 4129,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "description": "Sleep test sequence",
+          "prompt": "Run these commands in sequence:\n1. sleep 5 with Bash\n2. sleep 3 with Bash\n3. Say \"ok\"\n\nThat's it.",
+          "subagent_type": "general-purpose"
+        },
+        "tool_use_id": "id-3"
+      }
+    },
+    {
+      "at": 4151,
+      "from": "osc",
+      "raw": "state=working:app=claude-code:id=id-4:title=U2xlZXAgdGVzdCBzZXF1ZW5jZQ=="
+    },
+    {
+      "at": 4168,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "agent_id": "id-4",
+        "agent_type": "general-purpose",
+        "hook_event_name": "SubagentStart"
+      }
+    },
+    {
+      "at": 4168,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Agent",
+        "tool_input": {
+          "description": "Sleep test sequence",
+          "prompt": "Run these commands in sequence:\n1. sleep 5 with Bash\n2. sleep 3 with Bash\n3. Say \"ok\"\n\nThat's it.",
+          "subagent_type": "general-purpose"
+        },
+        "tool_response": {
+          "isAsync": true,
+          "status": "async_launched",
+          "agentId": "id-4",
+          "description": "Sleep test sequence",
+          "resolvedModel": "claude-haiku-4-5",
+          "prompt": "Run these commands in sequence:\n1. sleep 5 with Bash\n2. sleep 3 with Bash\n3. Say \"ok\"\n\nThat's it.",
+          "outputFile": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/tasks/id-4.output",
+          "canReadOutputFile": true,
+          "canContinueAgent": true
+        },
+        "tool_use_id": "id-3",
+        "duration_ms": 8
+      }
+    },
+    {
+      "at": 5357,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [
+          {
+            "id": "id-4",
+            "type": "subagent",
+            "status": "running",
+            "description": "Sleep test sequence",
+            "agent_type": "general-purpose"
+          }
+        ],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 5552,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "agent_id": "id-4",
+        "agent_type": "general-purpose",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 5",
+          "description": "Sleep for 5 seconds"
+        },
+        "tool_use_id": "id-5"
+      }
+    },
+    {
+      "at": 10606,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "agent_id": "id-4",
+        "agent_type": "general-purpose",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 5",
+          "description": "Sleep for 5 seconds"
+        },
+        "tool_response": {
+          "stdout": "",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false
+        },
+        "tool_use_id": "id-5",
+        "duration_ms": 5027
+      }
+    },
+    {
+      "at": 11861,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "agent_id": "id-4",
+        "agent_type": "general-purpose",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 3",
+          "description": "Sleep for 3 seconds"
+        },
+        "tool_use_id": "id-6"
+      }
+    },
+    {
+      "at": 14902,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "agent_id": "id-4",
+        "agent_type": "general-purpose",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 3",
+          "description": "Sleep for 3 seconds"
+        },
+        "tool_response": {
+          "stdout": "",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false
+        },
+        "tool_use_id": "id-6",
+        "duration_ms": 3018
+      }
+    },
+    {
+      "at": 15811,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "agent_id": "id-4",
+        "agent_type": "general-purpose",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "SubagentStop",
+        "stop_hook_active": false,
+        "agent_transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1/subagents/agent-id-4.jsonl",
+        "background_tasks": [
+          {
+            "id": "id-4",
+            "type": "subagent",
+            "status": "running",
+            "description": "Sleep test sequence",
+            "agent_type": "general-purpose"
+          }
+        ],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 15843,
+      "from": "osc",
+      "raw": "state=clear:id=id-4"
+    },
+    {
+      "at": 15906,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-7",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "<task-notification>\n<task-id>id-4</task-id>\n<tool-use-id>id-3</tool-use-id>\n<output-file>/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/tasks/id-4.output</output-file>\n<status>completed</status>\n<summary>Agent \"Sleep test sequence\" finished</summary>\n<note>A task-notification fires each time this agent stops with no live background children of its own. The user can send it another message and resume it, so the same task-id may notify more than once.</note>\n<result>ok</result>\n<usage><subagent_tokens>26492</subagent_tokens><tool_uses>2</tool_uses><duration_ms>11700</duration_ms></usage>\n</task-notification>"
+      }
+    },
+    {
+      "at": 17363,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-7",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 17377,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "sdk",
+  "scenario": "plain-turn",
+  "entries": [
+    {
+      "at": 5,
+      "from": "key",
+      "text": "{\"type\":\"control_request\",\"request_id\":\"id-1\",\"request\":{\"subtype\":\"initialize\"}}"
+    },
+    {
+      "at": 639,
+      "from": "stream",
+      "line": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "id-1"
+        }
+      }
+    },
+    {
+      "at": 650,
+      "from": "key",
+      "text": "{\"type\":\"user\",\"session_id\":\"\",\"parent_tool_use_id\":null,\"message\":{\"role\":\"user\",\"content\":\"Reply only: ok.\"}}"
+    },
+    {
+      "at": 657,
+      "from": "stream",
+      "line": {
+        "type": "system",
+        "subtype": "session_state_changed",
+        "state": "running",
+        "uuid": "id-2",
+        "session_id": "id-3",
+        "written_at": "2026-12-29T20:26:35.268Z"
+      }
+    },
+    {
+      "at": 1851,
+      "from": "stream",
+      "line": {
+        "type": "result",
+        "session_id": "id-3",
+        "uuid": "id-4",
+        "subtype": "success",
+        "is_error": false,
+        "terminal_reason": "completed",
+        "stop_reason": "end_turn",
+        "result": "ok."
+      }
+    },
+    {
+      "at": 1852,
+      "from": "stream",
+      "line": {
+        "type": "system",
+        "subtype": "session_state_changed",
+        "state": "idle",
+        "uuid": "id-5",
+        "session_id": "id-3",
+        "written_at": "2026-12-29T20:26:36.464Z"
+      }
+    }
+  ]
+}

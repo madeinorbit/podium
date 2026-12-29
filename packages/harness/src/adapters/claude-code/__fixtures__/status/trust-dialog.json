@@ -1,0 +1,33 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "trust-dialog",
+  "entries": [
+    {
+      "at": 170,
+      "from": "osc",
+      "raw": "state=blocked:app=claude-code:kind=permission:msg=dHJ1c3QgdGhpcyBmb2xkZXI="
+    },
+    {
+      "at": 560,
+      "from": "key",
+      "text": "\u001b[A"
+    },
+    {
+      "at": 962,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 970,
+      "from": "osc",
+      "raw": "state=clear"
+    },
+    {
+      "at": 1034,
+      "from": "osc",
+      "raw": "state=idle:app=claude-code"
+    }
+  ]
+}
