@@ -511,6 +511,7 @@ export function createClaudeSdkRuntime(
 
   const cursorAt = (core: SessionCore, seq = core.seq): ProviderCursor => ({
     segmentId: core.binding.process.key,
+    ...(core.binding.resume ? { providerSessionId: core.binding.resume.value } : {}),
     components: { seq },
   })
 
@@ -2061,7 +2062,10 @@ export function createClaudeSdkRuntime(
       turnEpoch: previous?.turnEpoch ?? 0,
       turnOpen: false,
       fenced: new Set(),
-      observerGeneration: (previous?.observerGeneration ?? 0) + 1,
+      observerGeneration: Math.max(
+        spec.observerGeneration ?? 1,
+        (previous?.observerGeneration ?? 0) + 1,
+      ),
       log: [],
       wakers: new Set(),
       interactions: new Map(),

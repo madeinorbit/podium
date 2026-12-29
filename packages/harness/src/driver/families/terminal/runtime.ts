@@ -846,7 +846,13 @@ export function createTerminalRuntime(
     provider?: ProviderCursor,
   ): ProviderCursor => {
     const base = provider ?? session.providerCursor
-    if (!base) return driverLocalCursor(session.sessionId, seq)
+    // A resumed terminal knows the exact conversation before its first item, even
+    // when it never repeats the binding. Carry it across a file relocation.
+    const identity =
+      session.resumeConfidence === 'exact' && session.resume?.value
+        ? { providerSessionId: session.resume.value }
+        : {}
+    if (!base) return { ...driverLocalCursor(session.sessionId, seq), ...identity }
     const previous = session.lastEmittedCursor ?? session.publishedCursor
     if (
       previous &&
@@ -865,7 +871,7 @@ export function createTerminalRuntime(
       handover?.segmentId === base.segmentId
         ? { predecessorSegmentId: handover.predecessorSegmentId }
         : {}
-    return { ...base, ...predecessor, components: { ...base.components, seq } }
+    return { ...identity, ...base, ...predecessor, components: { ...base.components, seq } }
   }
 
   const contextRelays = new WeakMap<DriverSession, RuntimeContextRelay>()

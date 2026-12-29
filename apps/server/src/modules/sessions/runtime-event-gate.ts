@@ -1,4 +1,4 @@
-import { compareProviderCursor } from '@podium/harness/metadata'
+import { compareProviderCursor, matchesRelocatedConversation } from '@podium/harness/metadata'
 import { createLogger, describeError } from '@podium/logger'
 import type { SessionId, TranscriptItem } from '@podium/model'
 import type { InteractionEvent } from '@podium/protocol'
@@ -146,6 +146,13 @@ export interface RuntimeEventGatePorts {
     | 'runtimeEventProjectionCursor'
     | 'saveRuntimeEventProjectionCursor'
   >
+  /** A later launch may have superseded the move without emitting an event. */
+  relocationGeneration?(sessionId: SessionId): Promise<number | undefined>
+  /** For moves committed before the checkpoint carried their authorization. */
+  priorHandoff?(
+    sessionId: SessionId,
+    updatedAt: string,
+  ): Promise<RuntimeEventCheckpoint['relocation']>
   session(sessionId: SessionId): RuntimeEventSessionProjection | undefined
   /** Admission reads the row without restoring a parked runtime (POD-6713). */
   readSession?(
@@ -432,8 +439,7 @@ export class RuntimeEventGate {
   ): Promise<RuntimeEventGateResult[]> {
     const session = this.ports.session(sessionId) ?? (await this.ports.readSession?.(sessionId))
     if (!session) return events.map(() => ({ kind: 'rejected', reason: 'unknown-session' }))
-    const current = await this.ports.events.runtimeEventCheckpoint(sessionId)
-    if (current) this.readySessions.add(sessionId)
+    const current = await this.admissionHead(sessionId, events[0]!)
     const results: RuntimeEventGateResult[] = []
     const admitted: { index: number; event: RuntimeEvent }[] = []
     /** Complete items behind the head: stored insert-only, in the same commit. */
@@ -471,7 +477,12 @@ export class RuntimeEventGate {
       admitted.push({ index, event })
       // The head the next event is decided against: what record() would have
       // committed for this one. An item never opens or closes a turn.
-      head = itemCheckpoint(sessionId, head, event, new Date(this.ports.now()).toISOString())
+      head = itemCheckpoint(
+        sessionId,
+        head?.relocation ? null : head,
+        event,
+        new Date(this.ports.now()).toISOString(),
+      )
     }
     if (admitted.length > 0 || older.length > 0) {
       const last = head
@@ -559,6 +570,30 @@ export class RuntimeEventGate {
     })
   }
 
+  private async admissionHead(
+    sessionId: SessionId,
+    event: RuntimeEvent,
+  ): Promise<(RuntimeEventCheckpoint & { minimumGeneration?: number }) | null> {
+    const current = await this.ports.events.runtimeEventCheckpoint(sessionId)
+    if (!current) return null
+    this.readySessions.add(sessionId)
+    let relocation = current.relocation
+    // An old server acknowledged (and dropped) every event after a move. Its
+    // most recent committed handoff still proves a single change of file.
+    if (
+      !relocation &&
+      event.observerGeneration > current.observerGeneration &&
+      (event.turnEpoch < current.turnEpoch ||
+        (compareProviderCursor(current.cursor, event.cursor) === 'incomparable' &&
+          !leavesOwnPlaceholder(sessionId, current.cursor, event.cursor)))
+    ) {
+      relocation = await this.ports.priorHandoff?.(sessionId, current.updatedAt)
+    }
+    if (!relocation) return current
+    const minimumGeneration = await this.ports.relocationGeneration?.(sessionId)
+    return { ...current, relocation, minimumGeneration }
+  }
+
   private async recordUnlogged(
     sessionId: SessionId,
     event: RuntimeEvent,
@@ -578,8 +613,7 @@ export class RuntimeEventGate {
       return { kind: 'rejected', reason: 'turn-epoch-mismatch' }
     }
 
-    const current = await this.ports.events.runtimeEventCheckpoint(sessionId)
-    if (current) this.readySessions.add(sessionId)
+    const current = await this.admissionHead(sessionId, event)
     if (current) {
       const decision = this.decide(sessionId, current, event)
       if (decision.kind === 'rejected') return decision
@@ -606,8 +640,11 @@ export class RuntimeEventGate {
     return await this.withSession<RuntimeEventGateResult>(sessionId, async (session) => {
       if (!session) return { kind: 'rejected', reason: 'unknown-session' }
       const updatedAt = new Date(this.ports.now()).toISOString()
+      // On another machine the turn counter and its closed-turn fence both
+      // belong to the new observer. Its first event also consumes the proof.
+      const prior = current?.relocation ? null : current
       const next: RuntimeEventCheckpoint = isCompleteItem(event)
-        ? itemCheckpoint(sessionId, current, event, updatedAt)
+        ? itemCheckpoint(sessionId, prior, event, updatedAt)
         : {
             sessionId,
             observerGeneration: event.observerGeneration,
@@ -620,11 +657,9 @@ export class RuntimeEventGate {
             // moving the turn lifecycle at all.
             turnEpoch:
               event.t === 'workspace' || event.t === 'open-url'
-                ? Math.max(current?.turnEpoch ?? 0, event.turnEpoch)
+                ? Math.max(prior?.turnEpoch ?? 0, event.turnEpoch)
                 : event.turnEpoch,
-            closedTurnEpoch: closesTurn(event)
-              ? event.turnEpoch
-              : (current?.closedTurnEpoch ?? null),
+            closedTurnEpoch: closesTurn(event) ? event.turnEpoch : (prior?.closedTurnEpoch ?? null),
             updatedAt,
           }
       let eventId = 0
@@ -921,13 +956,32 @@ export class RuntimeEventGate {
 
   private decide(
     sessionId: SessionId,
-    current: RuntimeEventCheckpoint,
+    current: RuntimeEventCheckpoint & { minimumGeneration?: number },
     event: RuntimeEvent,
   ):
     | { kind: 'accept' }
     | { kind: 'store-only'; publish: boolean }
     | { kind: 'duplicate'; rebaseGeneration: boolean }
     | Extract<RuntimeEventGateResult, { kind: 'rejected' }> {
+    // The source is retired. Even a replayed item may not claim the move.
+    // The target may have restarted before it sent anything, so generations
+    // can skip here just as they can on ordinary adoption.
+    if (current.relocation) {
+      if (
+        event.observerGeneration <= current.observerGeneration ||
+        event.observerGeneration < (current.minimumGeneration ?? 0)
+      )
+        return { kind: 'rejected', reason: 'stale-observer-generation' }
+      return matchesRelocatedConversation(
+        sessionId,
+        current.cursor.segmentId,
+        current.relocation,
+        event,
+      )
+        ? { kind: 'accept' }
+        : { kind: 'rejected', reason: 'unproven-segment-rotation' }
+    }
+
     // A complete item passes every turn rule (POD-9053, `isCompleteItem`).
     const item = isCompleteItem(event)
     if (event.observerGeneration < current.observerGeneration) {

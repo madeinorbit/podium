@@ -65,6 +65,8 @@ export type McpServers = Declared<
  */
 export interface SessionSpec {
   harness: string
+  /** Server-issued generation floor for a new process, even on an empty machine. */
+  observerGeneration?: number
   /**
    * THE SESSION-PINNED HARNESS CONTEXT (POD-6533, docs/design/
    * harness-access-contract.md §3.3): which executable runs, with which account
