@@ -38,6 +38,7 @@ import {
   machinePathRelativeToRoot,
   machinePathSegments,
   machinePathsEqual,
+  type SessionId,
 } from '@podium/model'
 import {
   MACHINE_COMMAND_FILE_MAX_BYTES,
@@ -479,13 +480,23 @@ async function finishReturn(store: SessionStore, machineId: MachineId): Promise<
 
 /** A session whose own conversation did not come back goes on in a new one. */
 async function markLostChats(store: SessionStore, machineId: MachineId): Promise<void> {
+  const restored: { sessionId: SessionId; resume: { kind: string; value: string } }[] = []
+  const saves = new Map(
+    (await store.sandboxSaves.ofMachine(machineId))
+      .filter((save) => save.kind === 'conversation')
+      .map((save) => [save.sessionId, save]),
+  )
   for (const session of await store.sessions.sessionsOnMachine(machineId)) {
-    const { id, agentKind, resumeValue } = session
+    const { id, agentKind, resumeKind, resumeValue } = session
     if (agentKind === 'shell' || !resumeValue || session.deletedAt) continue
-    const save = await store.sandboxSaves.conversationOf(id)
+    const save = saves.get(id)
     const back =
       save?.present && save.sizeBytes !== null && factsOf(save).resumeValue === resumeValue
-    if (back) continue
+    if (back) {
+      if (resumeKind)
+        restored.push({ sessionId: id, resume: { kind: resumeKind, value: resumeValue } })
+      continue
+    }
     await store.sandboxSaves.put({
       id: save?.id ?? `lost:${id}`,
       machineId,
@@ -502,6 +513,7 @@ async function markLostChats(store: SessionStore, machineId: MachineId): Promise
       problem: 'lost',
     })
   }
+  await store.events.relocateRuntimeCheckpoints(restored)
 }
 
 /** The new sandbox could not be made: what waits for it says why. Nothing for any other. */

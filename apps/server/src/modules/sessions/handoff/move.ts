@@ -817,6 +817,14 @@ async function rehome(
     }
     return { ...transition, outcome: 'session-deleted', reason: 'session-gone', after: 'none' }
   }
+  if (before?.resumeKind && before.resumeValue) {
+    await store.events.relocateRuntimeCheckpoints([
+      {
+        sessionId: move.sessionId,
+        resume: { kind: before.resumeKind, value: before.resumeValue },
+      },
+    ])
+  }
   const issueId = before?.issueId as IssueId | undefined
   const issue = issueId ? await store.issues.getIssue(issueId) : undefined
   const own = await store.agentBranches.get(move.sessionId)
