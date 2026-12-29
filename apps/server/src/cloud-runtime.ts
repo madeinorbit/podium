@@ -82,7 +82,7 @@ export interface CloudRuntime {
   ownerId: string
   podiumMachineId: string
   size: CloudRuntimeSize
-  /** The sandbox provider that runs it (`cloudkin`, `boat`, …); it never changes. */
+  /** The provider (`cloudkin`, `boat`, …). Provisional until placement finishes. */
   provider: string
   /** The version of the image it was made from; null until it was made. */
   imageVersion: string | null

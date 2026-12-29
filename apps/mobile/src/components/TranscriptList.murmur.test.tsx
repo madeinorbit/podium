@@ -155,6 +155,19 @@ it('draws one live line for a working turn: the call in flight, not the tail too
   expect(screen.queryByLabelText('Working')).toBeNull()
 })
 
+it('keeps a wake visible even when the previous turn ended on a tool', () => {
+  render(
+    <TranscriptList
+      items={running}
+      live
+      transcriptQuestion={null}
+      onAnswer={async () => {}}
+      tail={{ label: 'Waking the agent…', tone: 'working', waking: true }}
+    />,
+  )
+  expect(screen.getByLabelText('Waking the agent…')).toBeTruthy()
+})
+
 it('keeps the tail as the live line while the agent writes after its tools', () => {
   render(
     <TranscriptList

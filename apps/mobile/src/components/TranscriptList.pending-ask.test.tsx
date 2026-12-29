@@ -751,6 +751,8 @@ describe('TranscriptList pending delivery captions', () => {
   })
 
   it('says an unknown message may already have arrived before offering it again', () => {
+    const retract = vi.fn()
+    const dismiss = vi.fn()
     render(
       <TranscriptList
         transcriptQuestion={null}
@@ -758,7 +760,9 @@ describe('TranscriptList pending delivery captions', () => {
         live
         onAnswer={async () => {}}
         onSendAgainPending={() => {}}
-        pendingTurns={[turn({ delivery: 'unknown', notice: 'unknown' })]}
+        onRetractPending={retract}
+        onDiscardPending={dismiss}
+        pendingTurns={[turn({ delivery: 'unknown', notice: 'unknown', retractable: true })]}
       />,
     )
     expect(
@@ -768,6 +772,11 @@ describe('TranscriptList pending delivery captions', () => {
       screen.getByRole('button', { name: 'Not confirmed. Tap to review before sending again' }),
     ).toBeTruthy()
     expect(screen.queryByText('Not delivered. Tap to retry')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retract this message' }))
+    expect(retract).toHaveBeenCalledWith('msg_1')
+    expect(dismiss).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
+    expect(dismiss).toHaveBeenCalledTimes(1)
   })
 })
 

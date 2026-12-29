@@ -16,9 +16,11 @@ export interface DeletePreview {
   /** The open tasks and the agents that would lose it, by name. */
   readonly tasks: string[]
   readonly agents: string[]
-  /** One line per branch, worktree or stash with something no origin has. Empty: clean. */
+  /** One line per branch, worktree or stash with something no origin has. */
   readonly work: string[]
-  /** Podium holds everything in `work` now. False: the delete saves it first, or does not happen. */
+  /** False when the sandbox did not answer and these lines are from an older save. */
+  readonly current: boolean
+  /** Podium already holds this work, or the sandbox reported a clean checkout. */
   readonly saved: boolean
 }
 
@@ -74,7 +76,7 @@ export async function deletePreview(
       tasks,
       agents,
       work: problem ? [...work, problem] : work,
-      // A sandbox that never stopped cleanly has no save to speak of.
+      current: row.workSaved,
       saved: row.workSaved && !unsavedWork(saves),
     }
   }
@@ -83,7 +85,7 @@ export async function deletePreview(
     const { repos } = await saveRequestOf(store, machineId)
     const { work } = await queries.ask(MACHINE_QUERY_KINDS.cloudUnsavedWork, machineId, { repos })
     const lines = work.flatMap((entry) => line(entry) ?? [])
-    return { tasks, agents, work: lines, saved: lines.length === 0 }
+    return { tasks, agents, work: lines, current: true, saved: lines.length === 0 }
   } catch {
     // It does not answer: a delete would go with the last save.
     return fromSaves()

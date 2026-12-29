@@ -1,4 +1,7 @@
 import {
+  type SandboxPreviewRequest,
+  sandboxDeleteDescription,
+  sandboxDeleteTimeout,
   sandboxElapsed,
   sandboxMoveChoices,
   sandboxSleepWarning,
@@ -6,7 +9,7 @@ import {
 } from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
-import type { Sandbox } from '@podium/client-graph/sandbox-view'
+import { type Sandbox, SandboxDeletion, type SandboxPower } from '@podium/client-graph/sandbox-view'
 import {
   type MachineFacts,
   type MachineId,
@@ -14,7 +17,7 @@ import {
   sandboxNotices,
 } from '@podium/model'
 import { observer } from 'mobx-react-lite'
-import { type Ref, useImperativeHandle, useState } from 'react'
+import { type Ref, useEffect, useImperativeHandle, useState } from 'react'
 import { ActivityIndicator, StyleSheet, Text, View } from 'react-native'
 import { useClock } from '../lib/clock-hooks'
 import { color, font, leading, mono, radius, sans, space } from '../theme/theme'
@@ -68,10 +71,12 @@ function Elapsed({ since }: { since: string | null }) {
 function Link({
   label,
   disabled,
+  danger,
   onPress,
 }: {
   label: string
   disabled?: boolean
+  danger?: boolean
   onPress: () => void
 }) {
   return (
@@ -82,7 +87,9 @@ function Link({
       onPress={onPress}
       style={styles.link}
     >
-      <Text style={[styles.action, disabled && styles.disabled]}>{label}</Text>
+      <Text style={[styles.action, danger && styles.danger, disabled && styles.disabled]}>
+        {label}
+      </Text>
     </PressableScale>
   )
 }
@@ -94,6 +101,7 @@ export const SandboxChip = observer(function SandboxChip({
   session,
   trigger,
   power,
+  preview,
   signIn,
   move,
   machines,
@@ -101,12 +109,13 @@ export const SandboxChip = observer(function SandboxChip({
   box: Sandbox
   session?: SessionModel
   trigger?: Ref<PowerHandle>
-  power: (action: Power, sleepTarget?: MachineId) => Promise<void>
+  preview: SandboxPreviewRequest
+  power: (action: SandboxPower, sleepTarget?: MachineId) => Promise<void>
   signIn?: () => Promise<void>
   move?: (machine: MachineFacts) => Promise<void>
   machines: () => readonly MachineFacts[]
 }) {
-  const [sheet, setSheet] = useState<'details' | 'sleep' | 'move' | 'choose'>()
+  const [sheet, setSheet] = useState<'details' | 'sleep' | 'move' | 'choose' | 'delete'>()
   const [sleepId, setSleepId] = useState<MachineId>()
   const sleeper = sleepId ? box.sleepChoices.find((item) => item.machine.id === sleepId) : box
   const [busy, setBusy] = useState(false)
@@ -174,6 +183,11 @@ export const SandboxChip = observer(function SandboxChip({
           )}
         </View>
       </PressableScale>
+      {box.saveFailure && (
+        <Text accessibilityRole="alert" style={[styles.detail, styles.warning]}>
+          {box.saveFailure}
+        </Text>
+      )}
       {line &&
         (line.needsSignIn && signIn ? (
           <Link label={line.label} disabled={busy} onPress={() => void run(signIn)} />
@@ -210,7 +224,16 @@ export const SandboxChip = observer(function SandboxChip({
           {error}
         </Text>
       ) : null}
-      {sheet && (
+      {sheet === 'delete' && (
+        <DeleteSheet
+          key={box.deleteKey}
+          box={box}
+          preview={preview}
+          onClose={() => setSheet(undefined)}
+          confirm={(action) => void run(() => power(action))}
+        />
+      )}
+      {sheet && sheet !== 'delete' && (
         <BottomSheet
           visible
           scrollable
@@ -277,7 +300,7 @@ export const SandboxChip = observer(function SandboxChip({
             ) : (
               <>
                 <Text style={styles.detail}>
-                  {label} · {sizeLabel[cloud.size]}
+                  {[label, sizeLabel[cloud.size], box.providerName].filter(Boolean).join(' · ')}
                 </Text>
                 {sandboxNotices(cloud, Date.now()).map((notice) => (
                   <Text key={notice} style={styles.detail}>
@@ -300,12 +323,95 @@ export const SandboxChip = observer(function SandboxChip({
                     ))}
                   </>
                 )}
+                {cloud.powerDesired !== 'deleted' && (
+                  <Link
+                    label="Delete sandbox"
+                    danger
+                    disabled={busy}
+                    onPress={() => setSheet('delete')}
+                  />
+                )}
               </>
             )}
           </View>
         </BottomSheet>
       )}
     </View>
+  )
+})
+
+const DeleteSheet = observer(function DeleteSheet({
+  box,
+  preview,
+  onClose,
+  confirm,
+}: {
+  box: Sandbox
+  preview: SandboxPreviewRequest
+  onClose: () => void
+  confirm: (action: SandboxPower) => void
+}) {
+  const [view] = useState(() => new SandboxDeletion(box, preview))
+  useEffect(() => view.open(), [view])
+  const action = view.confirmation
+  const work = view.preview?.work
+  return (
+    <BottomSheet
+      visible
+      scrollable
+      onClose={onClose}
+      accessibilityLabel={view.title}
+      head={
+        <View style={styles.head}>
+          <Text style={styles.title}>{view.title}</Text>
+          <Link label="Cancel" onPress={onClose} />
+        </View>
+      }
+    >
+      <View style={styles.body}>
+        <Text style={styles.detail}>{sandboxDeleteDescription}</Text>
+        {!!view.tasks.length && (
+          <Text style={styles.detail}>{view.tasks.map((task) => `Task · ${task}`).join('\n')}</Text>
+        )}
+        {!!view.agents.length && (
+          <Text style={styles.detail}>
+            {view.agents.map((agent) => `Agent · ${agent}`).join('\n')}
+          </Text>
+        )}
+        {view.preview === undefined ? (
+          <Text style={styles.detail}>Checking unpushed work…</Text>
+        ) : (
+          <>
+            {!!work?.length && (
+              <View style={styles.work}>
+                <Text style={styles.label}>{view.workLabel}</Text>
+                <Text style={styles.detail}>{work.join('\n')}</Text>
+              </View>
+            )}
+            <Text
+              accessibilityLiveRegion="polite"
+              style={[styles.summary, view.discarding && styles.danger]}
+            >
+              {view.summary}
+            </Text>
+            {view.showTimeout && (
+              <Text style={[styles.detail, styles.warning]}>{sandboxDeleteTimeout}</Text>
+            )}
+          </>
+        )}
+        {action && <Link label={view.confirmLabel} danger onPress={() => confirm(action)} />}
+        {view.discarding ? (
+          <Link label="Back" onPress={() => view.back()} />
+        ) : (
+          view.canDiscard && (
+            <View style={styles.alternative}>
+              <Text style={styles.detail}>The last save failed.</Text>
+              <Link label="Delete without saving…" danger onPress={() => view.reviewLoss()} />
+            </View>
+          )
+        )}
+      </View>
+    </BottomSheet>
   )
 })
 
@@ -364,6 +470,25 @@ const styles = StyleSheet.create({
     color: color.textDim,
     lineHeight: leading(font.tiny),
     flexShrink: 1,
+  },
+  warning: { color: color.needsYouText, width: '100%', paddingBottom: space.sm },
+  danger: { color: color.dangerText },
+  summary: {
+    ...sans(400),
+    fontSize: font.small,
+    lineHeight: leading(font.small),
+    color: color.body,
+  },
+  work: {
+    backgroundColor: color.surface,
+    gap: space.xs,
+    padding: space.sm,
+    borderRadius: radius.card,
+  },
+  alternative: {
+    paddingTop: space.sm,
+    borderTopColor: color.border,
+    borderTopWidth: StyleSheet.hairlineWidth,
   },
   error: { color: color.danger },
   actions: { maxWidth: '100%', flexDirection: 'row', flexWrap: 'wrap', columnGap: space.lg },

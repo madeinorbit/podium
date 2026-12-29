@@ -10,7 +10,8 @@
  * - a lifecycle job (`modules/cloud/jobs.ts`) stores `runtime_ref` and the operation it asked
  *   for, each only while its generation is current;
  * - the control plane's end report (`modules/cloud/operation-ended-route.ts`) and the reconcile
- *   job write `power_observed` and the failure fields.
+ *   job write `power_observed` and the failure fields. Reconcile also corrects the provider
+ *   once the control plane has placed the sandbox.
  *
  * The decisions (which generation is current, whether a report is stale) are made by the caller
  * on a row it read in the same transaction, under the workspace write lock. The guarded updates
@@ -62,6 +63,8 @@ export interface NewCloudMachine {
 
 /** A state the control plane reported, or the reconcile job read. */
 export interface CloudMachineObservation {
+  /** The placement may differ from the first provider offered at create time. */
+  readonly provider?: string
   readonly powerObserved: CloudMachinePowerObserved
   readonly observedAt: string
   readonly failureCode: string | null
@@ -304,7 +307,8 @@ const clearRuntime = prepared((db, t) =>
   captureWrite(
     db
       .update(t.cloudMachines)
-      .set({ runtimeRef: null })
+      // A fallback chosen for this disk is not a request to use it for the next one.
+      .set({ runtimeRef: null, provider: sql`${t.cloudMachines.requestedProvider}` })
       .where(
         inWorkspace(
           t.cloudMachines,
@@ -378,6 +382,7 @@ const setObserved = prepared((db, t) =>
     db
       .update(t.cloudMachines)
       .set({
+        provider: sql`coalesce(${sql.placeholder('provider')}, ${t.cloudMachines.provider})`,
         powerObserved: sql.placeholder('powerObserved'),
         observedAt: sql.placeholder('observedAt'),
         failureCode: sql.placeholder('failureCode'),
@@ -561,7 +566,12 @@ export class CloudMachinesRepository {
     )
       await this.setEnd(machineId, { workSaved: false })
     const rows = await this.write(
-      async () => await setObserved(this.db).all({ machineId, ...observation }),
+      async () =>
+        await setObserved(this.db).all({
+          machineId,
+          ...observation,
+          provider: observation.provider ?? null,
+        }),
     )
     return rows.length === 1
   }

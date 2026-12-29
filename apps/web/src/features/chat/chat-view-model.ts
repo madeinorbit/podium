@@ -208,6 +208,9 @@ export class ChatViewModel {
       justSent: this.conversation.sends.justSent,
     })
   }
+  @lazy get wakeSince() {
+    return this.conversation.sends.wakeSince
+  }
   @lazy get turnActive(): boolean {
     return (
       (this.session !== undefined && isAgentComputing(this.session)) ||

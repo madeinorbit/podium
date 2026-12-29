@@ -39,6 +39,7 @@ import { createJobKinds } from '../jobs/kinds'
 import { createMachineCommand } from '../machine-commands/commands'
 import { CLOUD_MACHINE_NOT_SHARED } from '../machines/cloud-custody'
 import { envelope } from '../sync-write/outbox-test-support'
+import { deletePreview } from './delete-preview'
 import { judgeSandbox } from './end'
 import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
@@ -873,7 +874,65 @@ describe("a cloud machine is its member's alone (design 5.4)", () => {
   })
 })
 
+it('distinguishes no answer from a clean checkout before deletion', async () => {
+  const [store] = await stores(['ws_cloud_delete_preview'])
+  const w = await workspace(store, fakeControlPlane())
+  const id = await createdBy(w)
+  vi.spyOn(store.machines, 'awaitsEnrollment').mockResolvedValue(false)
+  const ask = vi.fn().mockRejectedValueOnce(new Error('offline')).mockResolvedValue({ work: [] })
+  expect(await deletePreview(store, { ask }, id)).toMatchObject({
+    work: [],
+    current: false,
+    saved: false,
+  })
+  expect(await deletePreview(store, { ask }, id)).toMatchObject({
+    work: [],
+    current: true,
+    saved: true,
+  })
+})
+
 describe('the reconcile job', () => {
+  it('learns the final placement even when power is unchanged, keeping a failed save visible', async () => {
+    const [store] = await stores(['ws_cloud_placement'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud)
+    const id = await createdBy(w)
+    await w.runJob('create', id)
+    expect(await store.cloudMachines.get(id)).toMatchObject({ provider: 'cloudkin' })
+    const runtime = cloud.runtimes.get('rt-1')
+    if (!runtime) throw new Error('Missing runtime')
+    const warning = {
+      powerObserved: 'awake',
+      observedAt: '2026-12-14T09:59:00.000Z',
+      failureCode: 'save-failed',
+      failureReason: 'The sandbox could not be saved.',
+    } as const
+    await store.transact(async () => {
+      await store.cloudMachines.observe(id, warning)
+    })
+    cloud.runtimes.set(runtime.id, { ...runtime, provider: 'boat', state: 'awake' })
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      ...warning,
+      requestedProvider: null,
+      provider: 'boat',
+    })
+    cloud.runtimes.set(runtime.id, { ...runtime, provider: 'boat', state: 'asleep' })
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(id)).toMatchObject({
+      powerObserved: 'asleep',
+      failureCode: null,
+      failureReason: null,
+      provider: 'boat',
+    })
+    // When the disk goes away, a replacement can be placed automatically again.
+    await store.transact(async () => {
+      await store.cloudMachines.clearRuntimeRef(id, runtime.id)
+    })
+    expect(await store.cloudMachines.get(id)).toMatchObject({ provider: null, runtimeRef: null })
+  })
+
   it('fails a machine whose runtime the cloud no longer lists: "machine lost"', async () => {
     const [store] = await stores(['ws_cloud_reconcile'])
     const cloud = fakeControlPlane()

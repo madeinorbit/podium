@@ -393,14 +393,14 @@ describe("murmurLabelOverride: a labeller's label (POD-7528)", () => {
 })
 
 describe('murmurStateOf', () => {
-  const working = { label: 'Working…', tone: 'working' }
+  const working = { label: 'Working…', tone: 'working' } as const
 
   it.each([
     [{ activity: null }, 'idle'],
     [{ activity: null, status: 'live' }, 'idle'],
     [{ activity: null, status: 'hibernated' }, 'hibernated'],
     [{ activity: { label: 'Sending', tone: 'idle', transient: 'just-sent' } }, 'sending'],
-    [{ activity: { label: 'Waking the agent…', tone: 'working' } }, 'waking'],
+    [{ activity: { ...working, transient: 'waking' } }, 'waking'],
     [{ activity: { label: 'Compacting…', tone: 'working' } }, 'compacting'],
     [{ activity: working }, 'working'],
     [{ activity: working, transcriptKnown: true }, 'thinking'],

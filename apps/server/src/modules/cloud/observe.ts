@@ -174,8 +174,22 @@ export async function observeCloudMachine(
   }
   if (row.capacityWait && observation.powerObserved === 'failed')
     await store.cloudMachines.setCapacity(row.machineId, row.generation, null, row.startOrder)
+  // A routine "still awake" report says nothing about the daemon's failed save.
+  // A successful save clears its own warning in prepare-sleep.
+  if (
+    row.failureCode === 'save-failed' &&
+    observation.powerObserved === row.powerObserved &&
+    observation.failureCode === null
+  )
+    observation = { ...observation, failureCode: row.failureCode, failureReason: row.failureReason }
   const changed = changes(row, observation)
-  if (changed) await store.cloudMachines.observe(row.machineId, observation)
+  const placed = observation.provider !== undefined && observation.provider !== row.provider
+  // Correcting just the provider must not restart a deadline or repeat power side effects.
+  if (changed || placed)
+    await store.cloudMachines.observe(
+      row.machineId,
+      changed ? observation : { ...observation, observedAt: row.observedAt },
+    )
   if (
     row.operationKind === 'sleep' &&
     row.powerDesired === 'awake' &&
@@ -224,7 +238,7 @@ export async function observeCloudMachine(
   }
   if (changed && ['asleep', 'failed', 'deleted'].includes(observation.powerObserved))
     await advanceQueue(store)
-  return changed
+  return changed || placed
 }
 
 /**

@@ -91,7 +91,7 @@ const SandboxRow = observer(function SandboxRow({
           <p className="settings-prose text-destructive">{cloud.failureReason}</p>
         )}
       </th>
-      <td className="col-span-2">
+      <td className="col-span-2 @min-[690px]:w-1/3 @min-[690px]:py-3">
         <SandboxChip
           machineId={box.machine.id}
           issueId={task?.machineId === box.machine.id ? task.id : undefined}
@@ -104,7 +104,7 @@ const SandboxRow = observer(function SandboxRow({
       </td>
       <td className="[overflow-wrap:anywhere] @min-[690px]:min-w-20">
         <span className="settings-micro block @min-[690px]:hidden">Provider</span>
-        {provider ?? cloud.provider ?? 'Automatic'}
+        {provider ?? box.providerName ?? 'Automatic'}
       </td>
       <td>
         <span className="settings-micro block @min-[690px]:hidden">Last used</span>

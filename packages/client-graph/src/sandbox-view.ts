@@ -1,5 +1,12 @@
-import type { CloudPickerPlan } from '@podium/client-core/cloud-place'
-import { panelLabel } from '@podium/client-core/values'
+import {
+  type CloudPickerPlan,
+  readSandboxPreview,
+  type SandboxDeletePreview,
+  type SandboxPreviewRequest,
+  sandboxWorkKnown,
+  sandboxWorkSummary,
+} from '@podium/client-core/cloud-place'
+import { panelLabel, sessionDisplayName } from '@podium/client-core/values'
 import { companion, lazy } from '@podium/mobx-helpers'
 import {
   type CloudMachineWire,
@@ -12,7 +19,7 @@ import {
   sandboxStepLabel,
 } from '@podium/model/browser'
 import { submitNow } from '@podium/protocol'
-import { compareShallow } from 'mobx'
+import { action, compareShallow, observable, observableRef, runInAction } from 'mobx'
 import { here } from './lookup'
 import type { IssueModel, MachineModel, SessionModel } from './models'
 import type { MobxPool } from './pool'
@@ -66,6 +73,14 @@ export function powerLabel(cloud: CloudMachineWire, online: boolean) {
 
 const quantity = (n: number, unit: string) => (n ? `${n} ${unit}${n === 1 ? '' : 's'}` : '')
 
+export type SandboxPower =
+  | 'sleep'
+  | 'wake'
+  | 'retry'
+  | 'delete'
+  | 'deleteWithoutSaving'
+  | 'cancelStart'
+
 export class Sandbox {
   constructor(
     readonly machine: MachineModel,
@@ -104,6 +119,30 @@ export class Sandbox {
   @lazy get state() {
     const cloud = this.machine.cloud
     return cloud && powerLabel(cloud, this.online)
+  }
+  @lazy get providerName() {
+    const id = this.machine.cloud?.provider
+    return id === 'boat' ? 'boat.dev' : id === 'cloudkin' ? 'Podium' : id
+  }
+  @lazy get saveFailure() {
+    const cloud = this.machine.cloud
+    return cloud?.failureCode === 'save-failed' &&
+      cloud.powerObserved === 'awake' &&
+      cloud.powerDesired === 'awake'
+      ? cloud.failureReason
+      : undefined
+  }
+  /** A change of occupants or save status invalidates an open confirmation. */
+  @lazy get deleteKey() {
+    const cloud = this.machine.cloud
+    return JSON.stringify([
+      this.machine.id,
+      cloud?.observedAt,
+      cloud?.savedAt,
+      this.saveFailure,
+      this.tasks.map((task) => task.id),
+      this.agents.map((agent) => agent.id),
+    ])
   }
   @lazy({ equals: compareShallow }) get tasks(): IssueModel[] {
     return this.machine.issues.ready.filter(
@@ -166,7 +205,7 @@ export class Sandbox {
    * itself needs a retry through the cloud service. */
   async power(
     api: Parameters<typeof submitNow>[0],
-    action: 'sleep' | 'wake' | 'retry' | 'delete' | 'cancelStart',
+    action: SandboxPower,
     session: SessionModel | undefined,
     resume: (id: SessionModel['sessionId']) => Promise<{ ok: boolean; reason?: string }>,
     sleepTarget?: MachineId,
@@ -176,17 +215,87 @@ export class Sandbox {
       if (!result.ok) throw new Error(result.reason ?? 'The agent could not restart.')
       return
     }
+    if (action === 'deleteWithoutSaving' && !this.saveFailure)
+      throw new Error('The sandbox changed. Check its work again before deleting it.')
+    const withoutSaving = action === 'deleteWithoutSaving'
     await submitNow(
       api,
-      `cloud.${action}`,
+      withoutSaving ? 'cloud.delete' : `cloud.${action}`,
       {
         machineId: action === 'sleep' ? (sleepTarget ?? this.machine.id) : this.machine.id,
+        ...(withoutSaving ? { withoutSaving: true } : {}),
         ...(action === 'cancelStart' && session ? { sessionId: session.sessionId } : {}),
       },
       {
-        confirmed: action === 'sleep' || action === 'delete',
+        confirmed: action === 'sleep' || action === 'delete' || withoutSaving,
       },
     )
+  }
+}
+
+/**
+ * One per open confirmation. An explicit second step lets a person review the loss
+ * after a save fails. A new roster or save replaces this view and starts over.
+ */
+export class SandboxDeletion {
+  constructor(
+    private readonly box: Sandbox,
+    private readonly request: SandboxPreviewRequest,
+  ) {}
+  @observableRef accessor preview: SandboxDeletePreview | null | undefined = undefined
+  @observable accessor discarding = false
+
+  open() {
+    let open = true
+    void readSandboxPreview(this.request).then((value) => {
+      if (open)
+        runInAction(() => {
+          this.preview = value
+        })
+    })
+    return () => {
+      open = false
+    }
+  }
+  @lazy get canDiscard() {
+    return !!this.box.saveFailure && this.preview !== undefined
+  }
+  @action reviewLoss() {
+    if (this.canDiscard) this.discarding = true
+  }
+  @action back() {
+    this.discarding = false
+  }
+  @lazy get confirmation(): 'delete' | 'deleteWithoutSaving' | undefined {
+    if (this.preview === undefined) return undefined
+    if (this.discarding) return this.canDiscard ? 'deleteWithoutSaving' : undefined
+    return 'delete'
+  }
+  @lazy get confirmLabel() {
+    if (this.discarding) return 'Delete without saving'
+    return this.canDiscard ? 'Save and delete' : 'Delete sandbox'
+  }
+  @lazy get title() {
+    return this.discarding ? 'Delete without saving?' : 'Delete sandbox?'
+  }
+  @lazy get summary() {
+    return this.preview === undefined
+      ? undefined
+      : sandboxWorkSummary(this.preview, this.discarding)
+  }
+  @lazy get showTimeout() {
+    return !this.discarding && this.preview !== undefined && !sandboxWorkKnown(this.preview)
+  }
+  @lazy get workLabel() {
+    if (this.preview?.current === false) return 'Last known work'
+    if (this.discarding && !this.preview?.saved) return 'Work at risk'
+    return 'Unpushed work'
+  }
+  @lazy({ equals: compareShallow }) get tasks() {
+    return this.preview?.tasks ?? this.box.tasks.map((task) => task.title)
+  }
+  @lazy({ equals: compareShallow }) get agents() {
+    return this.preview?.agents ?? this.box.agents.map(sessionDisplayName)
   }
 }
 

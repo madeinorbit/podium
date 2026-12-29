@@ -45,7 +45,12 @@ export function turnTail(props: TranscriptFeedProps, model?: PresentedTurn) {
   const lastRow = tool
     ? { kind: 'tools' as const, blocks: [tool], blockIndices: [], title: '' }
     : (view?.presentation.tailRow(props.rows.at(-1)?.row) ?? props.rows.at(-1)?.row)
-  const since = props.chat ? view?.session?.agentSince : session?.agentState?.since
+  const since =
+    tailActivity?.transient === 'waking'
+      ? view?.wakeSince
+      : view
+        ? view.session?.agentSince
+        : session?.agentState?.since
   return {
     state: transcriptTailState(tailActivity, session, lastRow, since),
     activity: tailActivity,
@@ -59,7 +64,8 @@ export function turnTail(props: TranscriptFeedProps, model?: PresentedTurn) {
  * their tail row; the line only hosts the tail's ongoing-work presentation. */
 export function lineOwnsTail(line: FoldLine | undefined, props: TranscriptFeedProps): boolean {
   if (!line || line.fold.state !== 'live' || props.pendingAskBlock) return false
-  const { state } = turnTail(props)
+  const { state, activity } = turnTail(props)
+  if (activity?.transient === 'waking') return false
   return state?.mode === 'working' || state?.mode === 'wait'
 }
 

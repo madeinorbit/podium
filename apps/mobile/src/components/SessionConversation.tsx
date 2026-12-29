@@ -779,13 +779,10 @@ const SessionConversationBody = observer(function SessionConversationBody({
         activity?.tone === 'working' || activity?.tone === 'attention' || activity?.tone === 'error'
           ? activity.tone
           : ('idle' as const),
-      // A fresh send has no turn clock yet. Interrupted turns are settled.
-      since:
-        activity?.transient === 'just-sent' || activity?.label === 'interrupted'
-          ? undefined
-          : conversation.session?.agentSince,
+      since: conversation.tailSince,
+      waking: activity?.transient === 'waking',
     }),
-    [activity, conversation.session?.agentPhase, conversation.session?.agentSince, session.status],
+    [activity, conversation.session?.agentPhase, conversation.tailSince, session.status],
   )
   // Flips when the first streamed text starts or the last ends, not per frame.
   const previewText = model.hasPreviewText

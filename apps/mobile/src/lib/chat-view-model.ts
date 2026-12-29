@@ -148,6 +148,12 @@ export class MobileChatViewModel {
       this.service.sends.wakeRequestedAt,
     )
   }
+  @lazy get tailSince() {
+    const activity = this.activity
+    if (activity?.transient === 'waking') return this.service.sends.wakeSince
+    if (activity?.transient === 'just-sent' || activity?.label === 'interrupted') return undefined
+    return this.session?.agentSince
+  }
   @lazy({ equals: compareStructural }) get composer() {
     return composerState({
       session: this.session,

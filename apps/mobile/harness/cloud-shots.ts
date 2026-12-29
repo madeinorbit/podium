@@ -35,8 +35,36 @@ try {
   }
   const tap = (name: string | RegExp) =>
     page.getByRole('button', { name, exact: typeof name === 'string' }).click({ timeout: 3000 })
+  const deletion = process.argv.includes('--delete')
+  if (deletion) {
+    for (const scene of ['unreachable', 'save-failed']) {
+      await show(scene)
+      if (scene === 'save-failed') {
+        await page.getByText(/the sandbox was not deleted/).waitFor()
+        await capture('save-failed')
+      }
+      await tap(/^Cloud · Running/)
+      await page.getByText(/boat.dev/).waitFor()
+      await tap('Delete sandbox')
+      if (scene === 'unreachable') {
+        await page.getByText(/Podium could not look into/).waitFor()
+        await expect(page.getByText('Delete without saving…')).toHaveCount(0)
+        await capture('unknown')
+        await tap('Cancel')
+        continue
+      }
+      await page.getByText('Save and delete').waitFor()
+      await capture('choose')
+      await tap('Delete without saving…')
+      await page.getByText(/permanently lose/).waitFor()
+      await expect(page.locator('html')).not.toHaveAttribute('data-action')
+      await capture('discard')
+      await tap('Delete without saving')
+      await expect(page.locator('html')).toHaveAttribute('data-action', 'deleteWithoutSaving')
+    }
+  }
   const queue = process.argv.includes('--queue')
-  for (const scene of queue ? [] : ['start', 'helper', 'child']) {
+  for (const scene of queue || deletion ? [] : ['start', 'helper', 'child']) {
     await show(scene)
     if (scene === 'start') {
       await capture('start')
@@ -67,7 +95,7 @@ try {
     'waking',
     'failed',
   ]
-  for (const scene of queue ? ['host-full', 'queued'] : steps) {
+  for (const scene of deletion ? [] : queue ? ['host-full', 'queued'] : steps) {
     await show(scene)
     if (scene === 'host-full') {
       await page.getByText('No room for another sandbox right now').waitFor()
