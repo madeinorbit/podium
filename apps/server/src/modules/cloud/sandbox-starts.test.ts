@@ -166,12 +166,11 @@ describe('a start in the cloud', () => {
     expect(await setupHoldOf(store, row, machineId, path)).toEqual({ waitsOn: setup.id })
     expect(await setupHoldOf(store, row, laptop, REPO)).toBeUndefined()
     const repoId = await store.repos.resolveRepoIdForPath(path, machineId)
-    await store.transact(async () => {
-      await store.secrets.setProjectValue(repoId, null, 'SHARED', 'workspace')
-      await store.secrets.setProjectValue(repoId, null, 'PREFERRED', 'workspace')
-      await store.secrets.setProjectValue(repoId, alice, 'PREFERRED', 'personal')
-      await store.secrets.setProjectValue(repoId, bob, 'OTHER', 'other')
-    })
+    const allow = async () => {}
+    await store.secrets.setProjectValue(repoId, null, 'SHARED', 'workspace', allow)
+    await store.secrets.setProjectValue(repoId, null, 'PREFERRED', 'workspace', allow)
+    await store.secrets.setProjectValue(repoId, alice, 'PREFERRED', 'personal', allow)
+    await store.secrets.setProjectValue(repoId, bob, 'OTHER', 'other', allow)
     expect(await projectEnvironment(store, machineId, alice, row.cwd)).toEqual({
       SHARED: 'workspace',
       PREFERRED: 'personal',

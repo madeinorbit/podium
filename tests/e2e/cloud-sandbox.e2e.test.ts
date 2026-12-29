@@ -224,10 +224,9 @@ it('starts a task in a sandbox, sleeps and wakes both agents on new messages', {
     git(checkout, 'remote', 'set-url', 'origin', ORIGIN)
     await store.repos.addRepo(checkout, laptop, ORIGIN)
     const repoId = await store.repos.resolveRepoIdForPath(checkout, laptop)
-    await store.transact(async () => {
-      await store.secrets.setProjectValue(repoId, null, 'BUILD_CHANNEL', 'shared')
-      await store.secrets.setProjectValue(repoId, admin, 'BUILD_CHANNEL', 'internal')
-    })
+    const allow = async () => {}
+    await store.secrets.setProjectValue(repoId, null, 'BUILD_CHANNEL', 'shared', allow)
+    await store.secrets.setProjectValue(repoId, admin, 'BUILD_CHANNEL', 'internal', allow)
 
     // ---- the laptop: a real daemon, signed in to the agent ----
     installAgent(home)
