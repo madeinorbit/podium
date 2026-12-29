@@ -381,9 +381,12 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
     const hostFull = reason === 'provider' && kind === 'create'
     const count = awake !== undefined && limit !== undefined ? ` (${awake} of ${limit} awake)` : ''
     return {
-      label: hostFull
-        ? 'No room for another sandbox right now'
-        : `Waiting for a free sandbox${count}`,
+      label:
+        reason === 'provider' && cloud.provider === 'cloudkin'
+          ? 'Podium’s sandbox servers are full. We’ll retry automatically unless you cancel.'
+          : hostFull
+            ? 'No room for another sandbox right now'
+            : `Waiting for a free sandbox${count}`,
       waiting: true,
       offerSleep: reason === 'limit' || (reason === 'provider' && kind === 'wake'),
     }
