@@ -46,7 +46,7 @@ import type { CommandPrincipal } from '../../command-principal'
 import { machineUseDecision, ownershipSnapshotFromMachines } from '../../machine-access'
 import { ModelValidationError } from '../../model-validation'
 import type { RememberedChoices } from '../../store/assistant-connections'
-import { type TurnSeat, type TurnState, turnOf } from '../assistant-connections/turn'
+import { seatState, type TurnSeat, type TurnState, turnOf } from '../assistant-connections/turn'
 import type { MachineUseResolver } from '../machines/service'
 import { literal, ToolRefusal } from './tool-refusal'
 import type { AssistantRepo, AssistantToolContext } from './tools'
@@ -1086,12 +1086,12 @@ export function turnSeats(
   return node.sessions.map(({ sessionId, word, status }) => {
     const row = live.get(sessionId)
     // The row's own status: the deck shows both a start and a run as reconnecting.
-    return { sessionId, word, status: row?.status ?? status, agentState: row?.agentState }
+    return { sessionId, word, status: row?.status ?? status, ...seatState(row?.agentState) }
   })
 }
 
-/** The phases in which a turn is open. */
-const IN_TURN: ReadonlySet<string> = new Set(['working', 'compacting', 'needs_user'])
+/** The states in which a turn is open. */
+const IN_TURN: ReadonlySet<string> = new Set(['working', 'blocked'])
 
 /** The agents seated on a task (the deck's seats and order) with what each runs on. */
 export async function sessionRuns(
@@ -1117,7 +1117,7 @@ export async function sessionRuns(
       {
         sessionId: seat.sessionId,
         state: agentStateOf(seat.status, view.machineOnline),
-        turn: agent && IN_TURN.has(agent.phase) ? (agent.turnStartedAt ?? null) : null,
+        turn: agent && IN_TURN.has(agent.state) ? (agent.turnStartedAt ?? null) : null,
         turnState: turnOf(seat)?.state ?? null,
         ...view,
       },

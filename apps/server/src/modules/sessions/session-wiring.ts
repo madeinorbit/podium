@@ -71,6 +71,7 @@ function failMessagesToRemovedSessions(
 const log = createLogger('server:session-wiring')
 
 import { freeAfterSessionGone } from '../issues/worktree-free-command'
+import { tellAgentState } from '../notify/tell-agent-state'
 import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionObserverIdentity } from './observer-identity'
@@ -904,12 +905,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sendContinue: (sessionId) => {
       void bag.continueSession(bag.deps.writers.lifecycle, { sessionId })
     },
-    getSession: (sessionId) => {
-      // The controller re-arms off fresh agentState events, so overnight recovery
-      // after a daemon reattach relies on reattach re-seeding agentState (seedBootState).
+    getSession: async (sessionId) => {
       const s = bag.sessions.get(sessionId)
       if (!s) return undefined
-      return { live: s.status === 'live' || s.status === 'starting', state: s.agentState }
+      const now = (await deps.savedReadings.sessionNow([sessionId])).get(sessionId)
+      return { live: s.status === 'live' || s.status === 'starting', state: now?.state }
     },
   })
   bag.autoContinueSettings = new AutoContinueSettingsRefresh(store, bag.sessions, bag.autoContinue)
@@ -1288,6 +1288,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     },
     transcriptFollows: bag.transcriptFollows,
     savedReadings: deps.savedReadings,
+    tellAgentState: async (session, prev, next) => await tellAgentState(store, session, prev, next),
     markOfferInputSeen: async (sessionId, at) =>
       await store.sessions.markOfferInputSeen(bag.deps.writers.daemon, sessionId, at),
     moveFinalValues: async (sessionId, reported) =>

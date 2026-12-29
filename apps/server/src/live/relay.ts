@@ -2294,14 +2294,19 @@ export class SessionRegistry {
         // The not-exited sessions, running or hibernated (POD-6160): a stopped
         // session's last state is not replayed, as the live path above already
         // suppresses notices for stopped sessions.
-        sessionStates: async () =>
-          (await sessionsSvc.readSessionFactsWithStatuses(['starting', 'live', 'hibernated'])).map(
-            (s) => ({
-              info: noticeInfo(s),
-              state: s.agentState,
-              ownerUserId: s.ownerUserId,
-            }),
-          ),
+        sessionStates: async () => {
+          const facts = await sessionsSvc.readSessionFactsWithStatuses([
+            'starting',
+            'live',
+            'hibernated',
+          ])
+          const now = await savedReadings.sessionNow(facts.map((s) => s.sessionId))
+          return facts.map((s) => ({
+            info: noticeInfo(s),
+            state: now.get(s.sessionId)?.state,
+            ownerUserId: s.ownerUserId,
+          }))
+        },
       },
       notificationPushers,
       this.bus,
@@ -3325,13 +3330,14 @@ export class SessionRegistry {
      * module exists, which is what makes "the aggregate observes; existing UI
      * behavior is unchanged" structural rather than careful.
      */
+    const sessionNow = async (id: SessionId) => (await savedReadings.sessionNow([id])).get(id)
     // AN ANSWER TYPED INTO A RESIDENT SESSION (POD-8167, `LiveAnswers`): passed to the api
     // services' calls that type one, never bound into them.
     const liveAnswers: LiveAnswers = {
       deliver: async (input) =>
         await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
+            getSession: async (id) => await sessionNow(id),
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
@@ -3345,7 +3351,7 @@ export class SessionRegistry {
       // THE SCREEN-READ MENU'S ANSWER ROUTE (POD-2414): a dialog the CLI draws itself has no
       // AskUserQuestion in the transcript; the keystroke path is the same.
       deliverNativeMenu: async (input) => {
-        const state = (await sessionsSvc.sessionById(input.sessionId))?.agentState
+        const state = (await sessionNow(input.sessionId))?.state
         return deliverToNativeMenu(
           {
             getState: () => state,
@@ -3368,7 +3374,7 @@ export class SessionRegistry {
       answerSessionQuestion: async (writer, sessionId, answer, caller) => {
         const r = await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
+            getSession: async (id) => await sessionNow(id),
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer,
@@ -3486,11 +3492,8 @@ export class SessionRegistry {
       )
     }
     // Retain the interaction reaction in the frame's operation, including its async reads and writes.
-    this.bus.on('session.stateChanged', async (e) => {
-      await interactions.onStateChanged(
-        { sessionId: e.sessionId, prev: e.prev, next: e.next },
-        liveAnswers,
-      )
+    this.bus.on('session.agentStateChanged', async ({ sessionId, next }) => {
+      await interactions.onStateChanged({ sessionId, next }, liveAnswers)
     })
     // CREDENTIAL HEALTH ON THE SESSION STREAM (§7, §8). An error that names the
     // credential (a rejection, a limit) is noted; a turn boundary runs a restart
@@ -3632,7 +3635,7 @@ export class SessionRegistry {
       deliverMenuText: async ({ sessionId, answer, principal }) => {
         const r = await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
+            getSession: async (id) => await sessionNow(id),
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),

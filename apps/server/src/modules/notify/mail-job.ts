@@ -5,6 +5,7 @@ import { attentionNotice } from '../../notify'
 import type { SessionStore } from '../../store'
 import { type JobRunContext, jobKinds } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
+import { sessionNowOf } from '../live-readings/session-now'
 import { NotificationDelivery } from './delivery'
 import { type MailKind, mailKind, noticeMessage, unsubscribeUrl } from './mail'
 import { DEFAULT_NOTIFICATION_PUSHERS } from './service'
@@ -54,15 +55,13 @@ async function currentNotice(
     const session = await store.sessions.getSession(asSessionId(source))
     if (
       session?.ownerUserId !== user ||
-      !session.agentStateLive ||
-      !session.agentState ||
-      session.agentState.since !== event ||
-      session.agentState.phase === 'errored' ||
       (session.status !== 'live' && session.status !== 'starting')
     )
       return
+    const state = (await sessionNowOf(store, session.id))?.state
+    if (state?.state !== 'blocked' || state.since !== event) return
     // A session name can be a machine path. Only the existing waiting summary goes in email.
-    return attentionNotice('An agent', undefined, session.agentState)
+    return attentionNotice('An agent', state)
   }
   const [notice] = await store.notices.openByIds([source])
   if (notice?.kind === kind && notice.recipientUserId === user)

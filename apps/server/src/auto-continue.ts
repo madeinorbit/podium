@@ -1,4 +1,4 @@
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { AgentState, SessionId } from '@podium/model'
 import { AUTO_CONTINUE_BASE_DELAY_MS, AUTO_CONTINUE_MAX_DELAY_MS } from '@podium/runtime'
 
 /** Everything the controller needs from the relay, injected so the loop is
@@ -11,19 +11,19 @@ export interface AutoContinueDeps {
   /** Liveness + latest agent state, or undefined if the session is gone. */
   getSession: (
     sessionId: SessionId,
-  ) => { live: boolean; state: AgentRuntimeState | undefined } | undefined
+  ) => Promise<{ live: boolean; state: AgentState | undefined } | undefined>
 }
 
 /** A retryable-errored agent is one stopped on an error a blind retry might clear. */
-function isRetryableErrored(s: AgentRuntimeState | undefined): boolean {
-  return s?.phase === 'errored' && s.error?.retryable === true
+function isRetryableErrored(s: AgentState | undefined): boolean {
+  return s?.state === 'error' && s.error?.retryable === true
 }
 
 /**
  * Backend auto-continue. When the master switch is on, every live session that
  * enters a retryable-errored state gets `continue` typed into it on an escalating
  * backoff (10s → 20s → … → 5 min cap) until it recovers. One loop per session;
- * the loop resets its backoff the moment the agent leaves the errored phase.
+ * the loop resets its backoff the moment the agent leaves the error.
  */
 export class AutoContinueController {
   /** sessionId → live loop. `attempt` drives backoff; `timer` is the pending tick. */
@@ -43,7 +43,7 @@ export class AutoContinueController {
    *  stops (resetting backoff) the instant the agent is no longer in one. The owner's
    *  switch is a database read, so it is read only for a retryable error: every saved
    *  agent-state report comes through here, in its machine's report turn (POD-8659). */
-  async onStateChange(sessionId: SessionId, next: AgentRuntimeState): Promise<void> {
+  async onStateChange(sessionId: SessionId, next: AgentState): Promise<void> {
     if (isRetryableErrored(next) && (await this.deps.isEnabled(sessionId)))
       await this.arm(sessionId)
     else this.stop(sessionId)
@@ -51,7 +51,7 @@ export class AutoContinueController {
 
   /** Restore a durable retryable-error loop without sending into a session that
    *  has not rebound its PTY yet. `onSessionLive` releases the first tick. */
-  onSessionRestored(sessionId: SessionId, next: AgentRuntimeState): void {
+  onSessionRestored(sessionId: SessionId, next: AgentState): void {
     if (!isRetryableErrored(next) || this.loops.has(sessionId)) return
     this.loops.set(sessionId, { attempt: 0, timer: undefined })
   }
@@ -104,7 +104,7 @@ export class AutoContinueController {
   private async tick(sessionId: SessionId): Promise<void> {
     const loop = this.loops.get(sessionId)
     if (!loop) return
-    const snap = this.deps.getSession(sessionId)
+    const snap = await this.deps.getSession(sessionId)
     if (
       !(await this.deps.isEnabled(sessionId)) ||
       !snap ||

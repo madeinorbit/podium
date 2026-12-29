@@ -2,7 +2,7 @@
 import { wordWantsAttention } from '@podium/model'
 import { type ConnectionCommandPrincipal, connectionActor } from '../../command-principal'
 import type { DataComposition } from '../../workspace-composition'
-import { taskTurnOf } from '../assistant-connections/turn'
+import { seatState, taskTurnOf } from '../assistant-connections/turn'
 import { readableRepos } from '../repos/readable'
 import { seatOf } from './seats'
 import { agentStateOf } from './start-options'
@@ -68,7 +68,7 @@ export function assistantReads(
             sessionId,
             word,
             status: seats.get(sessionId)?.status ?? status,
-            agentState: states.get(sessionId),
+            ...seatState(states.get(sessionId)),
           })),
         ),
         machines: machineIdsOf({ row, node, after }).flatMap((id) => {

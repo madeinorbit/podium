@@ -262,6 +262,7 @@ import type { WorkspaceLimitsOf } from './plan-limits'
 import { ownedSessionIds } from './private-resources'
 import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
+import { savedReadingName } from './saved-reading-name'
 import type { ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
@@ -1843,6 +1844,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       // `awaitAgent` re-reads its rows at each change of the workspace's log, from any process
       // (POD-8164).
       changes: (listener) => store.database.wakeUps.subscribe(store.workspaceId, listener),
+      sessionNow: async (sessionId) => (await savedReadings.sessionNow([sessionId])).get(sessionId),
+      agentStateChanged: (sessionId, listener) => {
+        const name = savedReadingName('session.agentState', sessionId)
+        return store.database.wakeUps.subscribeSavedReadings(store.workspaceId, (names) => {
+          // No names: the transport reconnected, and any value may have changed.
+          if (names === undefined || names.includes(name)) listener()
+        })
+      },
       // Parent-await consume-on-ack (POD-917/POD-923).
       retireNotificationFact: async (factKey, target) => {
         await store.notificationFacts.retire(factKey, target, new Date(now()).toISOString())

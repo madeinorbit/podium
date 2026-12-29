@@ -264,12 +264,12 @@ export const REACTIONS = [
     id: 'notify.attention-push',
     description:
       'Send attention pushes after a counted state change, unless the member has a visible window.',
-    trigger: 'session.stateChanged',
+    trigger: 'session.agentStateSaved',
     durability: 'durable',
     replay: {
       mode: 'startup-reconcile',
       sourceOfTruth:
-        'notify.attention-push job saved in the session state transaction; current session and member window leases',
+        "notify.attention-push job saved in the state report's transaction; current session and member window leases",
       reauthorizeAtApply: true,
     },
     idempotency: { key: 'workspace + session', duplicatePolicy: 'best-effort-repeat' },

@@ -1,56 +1,39 @@
 import { createLogger } from '@podium/logger'
-import type { AgentRuntimeState } from '@podium/model'
+import type { AgentState } from '@podium/model'
 
 const log = createLogger('server:notify')
 
 /**
- * Notification triage for agent-state transitions. High-signal by design: only
- * states where the human is genuinely the blocker fire, and only on the
- * *transition* into them — a re-broadcast of the same blocked state stays quiet.
+ * Notification triage for agent states. High-signal by design: only a request of the agent and an
+ * error reach a person. Whether one is new is decided once, where the state is saved
+ * (`modules/notify/agent-news.ts`).
  */
 export interface AttentionNotice {
   title: string
   body: string
 }
 
-function wantsHuman(state: AgentRuntimeState): boolean {
-  if (state.phase === 'needs_user' || state.phase === 'errored') return true
-  if (state.phase === 'idle') {
-    const kind = state.idle?.kind
-    return kind === 'question' || kind === 'approval'
-  }
-  return false
-}
+const ASKS = {
+  permission: { title: ' needs you', body: 'Waiting for permission.' },
+  question: { title: ' needs you', body: 'Asked you a question.' },
+  plan: { title: ': plan ready', body: 'Waiting for your approval.' },
+  auth: { title: ' needs you', body: 'Waiting for you to sign in.' },
+} as const
 
-export function attentionNotice(
-  sessionName: string,
-  prev: AgentRuntimeState | undefined,
-  next: AgentRuntimeState,
-): AttentionNotice | null {
-  if (!wantsHuman(next)) return null
-  // Same blocked condition re-reported (e.g. another hook echo) — no re-ping.
-  if (prev && wantsHuman(prev) && prev.phase === next.phase) return null
-  if (next.phase === 'needs_user') {
-    return {
-      title: `${sessionName} needs you`,
-      body:
-        next.need?.summary ??
-        (next.need?.kind === 'question' ? 'Asked you a question.' : 'Waiting for permission.'),
-    }
+/** What to tell the person about this state; null when it asks for nothing. */
+export function attentionNotice(sessionName: string, state: AgentState): AttentionNotice | null {
+  if (state.state === 'blocked') {
+    const ask = ASKS[state.need?.kind ?? 'permission']
+    return { title: `${sessionName}${ask.title}`, body: state.need?.summary ?? ask.body }
   }
-  if (next.phase === 'errored') {
-    const cls = next.error?.class ?? 'unknown'
+  if (state.state === 'error') {
+    const cls = state.error?.class ?? 'unknown'
     return {
       title: `${sessionName} hit an error`,
-      body: next.error?.retryable ? `${cls} — a retry may work.` : `${cls} — needs a look.`,
+      body: state.error?.retryable ? `${cls} — a retry may work.` : `${cls} — needs a look.`,
     }
   }
-  // idle question/approval
-  return {
-    title:
-      next.idle?.kind === 'approval' ? `${sessionName}: plan ready` : `${sessionName} asked you`,
-    body: next.idle?.summary ?? 'Ended its turn waiting on you.',
-  }
+  return null
 }
 
 /** Best-effort mobile push via ntfy.sh; resolves after the bounded send attempt. */

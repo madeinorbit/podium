@@ -1,6 +1,7 @@
 import { asSessionId, asUserId, machinePathBasename } from '@podium/model'
 import { attentionNotice } from '../../notify'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
+import { sessionNowOf } from '../live-readings/session-now'
 import { ATTENTION_PUSH } from './attention-push'
 import { NotificationDelivery, type NotificationPushers } from './delivery'
 import { queueNoticeMail } from './mail-job'
@@ -27,13 +28,12 @@ export function defineAttentionPushJob(
       if (
         !session ||
         session.ownerUserId !== ownerUserId ||
-        (session.status !== 'starting' && session.status !== 'live') ||
-        !session.agentState ||
-        !session.agentStateLive
+        (session.status !== 'starting' && session.status !== 'live')
       )
         return 'done'
+      const state = (await sessionNowOf(store, sessionId))?.state
       const name = session.name || session.title || machinePathBasename(session.cwd) || 'agent'
-      const notice = attentionNotice(name, undefined, session.agentState)
+      const notice = state && attentionNotice(name, state)
       if (!notice || ctx.signal.aborted) return 'done'
       // A repeated crash cannot produce an unbounded sequence of irreversible sends.
       if (ctx.attempt > 2) return 'done'
@@ -52,14 +52,14 @@ export function defineAttentionPushJob(
           ctx.signal.aborted ||
           (await ctx.database.memberWindowPresence.isVisible(store.workspaceId, ownerUserId)),
       )
-      if (ctx.mail && session.agentState.phase !== 'errored')
+      if (ctx.mail && state.state === 'blocked')
         return await queueNoticeMail(
           ctx,
           store,
           ownerUserId,
           'agent-attention',
           sessionId,
-          session.agentState.since,
+          state.since,
           settings.notifications,
         )
       return 'done'

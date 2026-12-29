@@ -6,9 +6,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 
-type Inventory = Readonly<
-  Record<string, readonly [count: number, owner: 'POD-9450' | 'POD-9453' | 'POD-9454']>
->
+type Inventory = Readonly<Record<string, readonly [count: number, owner: 'POD-9450' | 'POD-9453']>>
 export const remaining: Inventory = {
   'apps/mobile/src/components/AgentOutcomeHaptics.tsx': [1, 'POD-9450'],
   'apps/mobile/src/components/InboxSessionRow.tsx': [3, 'POD-9450'],
@@ -30,13 +28,11 @@ export const remaining: Inventory = {
   'packages/client-graph/src/cost-refresh.ts': [2, 'POD-9450'],
   'packages/client-graph/src/models.ts': [3, 'POD-9450'],
   'packages/client-graph/src/pool.ts': [2, 'POD-9450'],
-  'apps/cli/src/agent-cli.ts': [4, 'POD-9453'],
-  'apps/cli/src/session-cli.ts': [4, 'POD-9453'],
+  'apps/cli/src/session-cli.ts': [2, 'POD-9453'],
   'apps/server/src/issue-util.ts': [1, 'POD-9453'],
   'apps/server/src/live/relay.ts': [6, 'POD-9453'],
   'apps/server/src/modules/assistant-mcp/reply-tool.ts': [1, 'POD-9453'],
   'apps/server/src/modules/assistant-mcp/run-control.ts': [3, 'POD-9453'],
-  'apps/server/src/modules/assistant-mcp/start-options.ts': [1, 'POD-9453'],
   'apps/server/src/modules/cloud/observe.ts': [1, 'POD-9453'],
   'apps/server/src/modules/concertmaster/attention.ts': [2, 'POD-9453'],
   'apps/server/src/modules/credentials/health.ts': [4, 'POD-9453'],
@@ -53,20 +49,6 @@ export const remaining: Inventory = {
   'packages/model/src/entities/agent-state.ts': [6, 'POD-9453'],
   'packages/model/src/entities/session.ts': [6, 'POD-9453'],
   'packages/model/src/projections/session-read.ts': [1, 'POD-9453'],
-  'apps/server/src/auto-continue.ts': [1, 'POD-9454'],
-  'apps/server/src/modules/assistant-connections/notify-event.ts': [1, 'POD-9454'],
-  'apps/server/src/modules/assistant-connections/turn.ts': [5, 'POD-9454'],
-  'apps/server/src/modules/interactions/answer-delivery.ts': [2, 'POD-9454'],
-  'apps/server/src/modules/interactions/native-menu-delivery.ts': [1, 'POD-9454'],
-  'apps/server/src/modules/interactions/service.ts': [9, 'POD-9454'],
-  'apps/server/src/modules/interactions/synthesis.ts': [3, 'POD-9454'],
-  'apps/server/src/modules/messages/handlers/ask.ts': [2, 'POD-9454'],
-  'apps/server/src/modules/messages/handlers/await-agent.ts': [10, 'POD-9454'],
-  'apps/server/src/modules/notify/attention-push-job.ts': [1, 'POD-9454'],
-  'apps/server/src/modules/notify/mail-job.ts': [1, 'POD-9454'],
-  'apps/server/src/modules/notify/service.ts': [3, 'POD-9454'],
-  'apps/server/src/notify.ts': [7, 'POD-9454'],
-  'apps/server/src/steward.ts': [17, 'POD-9454'],
 }
 
 const rawWords = new Set([

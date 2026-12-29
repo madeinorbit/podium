@@ -13,7 +13,7 @@
  * ---------------------------------------------------------------------------
  * IT OBSERVES; IT DOES NOT INTERCEPT
  * ---------------------------------------------------------------------------
- * The aggregate subscribes to `session.stateChanged` on the event bus and to
+ * The aggregate subscribes to `session.agentStateChanged` on the event bus and to
  * `session.exited`. It is downstream of every existing path: the chat card still
  * renders from `agentState`, the inbox still nudges, `issues.answerQuestion`
  * still works unchanged. Nothing in the old flow consults this module, which is
@@ -40,13 +40,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { createLogger, describeError } from '@podium/logger'
-import {
-  AgentRuntimeState,
-  type MachineId,
-  type SessionId,
-  type SessionMeta,
-  type UserId,
-} from '@podium/model'
+import type { AgentState, MachineId, SessionId, SessionMeta, UserId } from '@podium/model'
 import type {
   InteractionAnswer,
   InteractionAnswerability,
@@ -65,7 +59,7 @@ import type { TurnEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { afterCommit } from '../../store/executor/executor'
 import type { InteractionRow, InteractionsRepository } from '../../store/interactions'
-import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
+import { type AnswerDeliveryResult, asksQuestion } from '../interactions/answer-delivery'
 import type { InboxPrincipalReference } from '../sessions/inbox'
 import type { OrderAnswerInput } from './answer-command'
 import { defaultAnswerFor, resolveAnswerText } from './answers'
@@ -99,7 +93,7 @@ const TRANSCRIPT_TAIL = 50
  * observation moved is how a session ends up blocked on a prompt whose row was
  * deleted out from under it (POD-2414).
  *
- * `hook` and `screen-classifier` are exactly the two `sourceFor` can return.
+ * `hook` and `screen-classifier` are exactly the two `synthesizeAsk` can return.
  */
 const STATE_DERIVED_SOURCES: ReadonlySet<InteractionSource> = new Set(['hook', 'screen-classifier'])
 
@@ -165,8 +159,8 @@ const REFUSAL_RETIRES_ASK: ReadonlySet<AnswerRefusalReason> = new Set([
 export interface StoredSession {
   /** The session is gone or exited: nothing it asks is answerable any more. */
   readonly ended: boolean
-  /** The agent state stored on the row (`sessions.agent_state_json`); `undefined` when none. */
-  readonly agentState: AgentRuntimeState | undefined
+  /** What the session does now, from its saved agent state; `undefined` when it is gone. */
+  readonly agentState: AgentState | undefined
 }
 
 /**
@@ -277,7 +271,7 @@ export interface InteractionServiceDeps {
    * ended or has none. Read when a question's item is stored ({@link
    * InteractionService.onQuestionItemStored}).
    */
-  storedAgentState?(sessionId: SessionId): Promise<AgentRuntimeState | undefined>
+  storedAgentState?(sessionId: SessionId): Promise<AgentState | undefined>
   /** The transcript tail, for reading a live menu's options at synthesis time. */
   readTranscript(input: {
     sessionId: SessionId
@@ -312,27 +306,18 @@ export interface InteractionServiceDeps {
 
 /**
  * IS `next` STILL THE SESSION'S STORED AGENT STATE (POD-8108)? Read inside a state handler's write
- * transaction: the same `phase`, the same `since` and an equal `need`. Counters (the working time
- * total, subagents) do not make another state. An ended session, or one with no stored state,
- * has none of its states current. Both sides go through the state's schema, so a value the store
- * parsed and one the report carried compare by what they say.
+ * transaction: the same `state`, the same `since` and an equal `need`. Counters (the working time
+ * total, the work left behind) do not make another state. An ended session, or one with no stored
+ * state, has none of its states current. Both sides are read from the saved form.
  */
-export function stillCurrent(stored: StoredSession, next: AgentRuntimeState): boolean {
+export function stillCurrent(stored: StoredSession, next: AgentState): boolean {
   if (stored.ended || stored.agentState === undefined) return false
-  const was = canonicalState(stored.agentState)
-  const now = canonicalState(next)
+  const was = stored.agentState
   return (
-    was.phase === now.phase &&
-    was.since === now.since &&
-    isDeepStrictEqual(was.need ?? null, now.need ?? null)
+    was.state === next.state &&
+    was.since === next.since &&
+    isDeepStrictEqual(was.need ?? null, next.need ?? null)
   )
-}
-
-/** The state as its schema reads it; as JSON carries it when it does not parse. */
-function canonicalState(state: AgentRuntimeState): AgentRuntimeState {
-  const json = JSON.parse(JSON.stringify(state)) as AgentRuntimeState
-  const parsed = AgentRuntimeState.safeParse(json)
-  return parsed.success ? parsed.data : json
 }
 
 /** An answer only the resident session can type, asked of a process that holds none. */
@@ -572,14 +557,13 @@ export class InteractionService {
    * BOTH HALVES MATTER. Opening without closing would leave a permission ask
    * open forever after the operator answered it in the terminal — the aggregate
    * would then be lying about which sessions are blocked, which is worse than
-   * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
-   * observable proof the ask is gone, whoever resolved it.
+   * not having it. Leaving `blocked` is the observable proof the ask is gone,
+   * whoever resolved it.
    */
   async onStateChanged(
     input: {
       sessionId: SessionId
-      prev: AgentRuntimeState | undefined
-      next: AgentRuntimeState
+      next: AgentState
     },
     /** The machine process's delivery: whether the session's driver owns its asks. */
     delivery?: InteractionDelivery,
@@ -597,13 +581,17 @@ export class InteractionService {
         return
       }
       const driverOwned = await delivery?.contractRouted?.(input.sessionId)
-      if (driverOwned && input.next.phase === 'needs_user') return
+      // The driver raises its session's questions and permission requests itself, also one it
+      // cannot read. A plan and a sign-in come from the state alone.
+      const need = input.next.need?.kind
+      if (driverOwned && input.next.state === 'blocked' && need !== 'plan' && need !== 'auth')
+        return
       const questionOptions =
-        input.next.phase === 'needs_user' && input.next.need?.kind === 'question'
+        input.next.state === 'blocked' && input.next.need?.kind === 'question'
           ? await this.readQuestionOptions(input.sessionId)
           : undefined
       const provider =
-        input.next.phase === 'errored'
+        input.next.state === 'error' || input.next.need?.kind === 'auth'
           ? await this.deps.loginProviderForSession?.(input.sessionId)
           : undefined
       const ask = synthesizeAsk(input.sessionId, input.next, {
@@ -615,7 +603,7 @@ export class InteractionService {
       // already reported with a disposition the legacy arm cannot see.
       if (
         ask?.spec.kind === 'recovery' &&
-        input.next.phase === 'errored' &&
+        input.next.state === 'error' &&
         (await this.causalStreamOwnsFailures(input.sessionId))
       ) {
         return
@@ -653,7 +641,7 @@ export class InteractionService {
           if (!stillCurrent(stored, input.next)) {
             log.debug('a newer agent state was stored; this ask is not opened', {
               sessionId: input.sessionId,
-              phase: input.next.phase,
+              state: input.next.state,
             })
             return false
           }
@@ -682,7 +670,7 @@ export class InteractionService {
    * state that moved meanwhile has its own handler.
    */
   async onQuestionItemStored(sessionId: SessionId, delivery?: InteractionDelivery): Promise<void> {
-    let state: AgentRuntimeState | undefined
+    let state: AgentState | undefined
     try {
       state = await this.deps.storedAgentState?.(sessionId)
     } catch (err) {
@@ -692,8 +680,8 @@ export class InteractionService {
       })
       return
     }
-    if (state?.phase !== 'needs_user' || state.need?.kind !== 'question') return
-    await this.onStateChanged({ sessionId, prev: state, next: state }, delivery)
+    if (!asksQuestion(state)) return
+    await this.onStateChanged({ sessionId, next: state }, delivery)
   }
 
   /**
@@ -708,7 +696,7 @@ export class InteractionService {
    */
   private async closeForState(
     sessionId: SessionId,
-    next: AgentRuntimeState,
+    next: AgentState,
     why: string,
     only: (row: InteractionRow) => boolean,
   ): Promise<void> {
@@ -717,7 +705,7 @@ export class InteractionService {
       if (!stillCurrent(stored, next)) {
         log.debug('a newer agent state was stored; its handler closes the asks', {
           sessionId,
-          phase: next.phase,
+          state: next.state,
         })
         return
       }

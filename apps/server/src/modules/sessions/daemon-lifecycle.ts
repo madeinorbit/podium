@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { createLogger } from '@podium/logger'
 import {
   type AgentRuntimeState,
+  type AgentState,
+  agentStateOfSaved,
   idleVerdictNeedsHuman,
   type MachineId,
   type SessionAgentStateSaved,
@@ -18,6 +20,7 @@ import type { DaemonObservationStore } from '../../hot-path-ports'
 import type { EventBus } from '../bus'
 import type { SavedReadings } from '../live-readings'
 import type { MemoryService } from '../memory/service'
+import type { AgentNews } from '../notify/agent-news'
 import type { SessionDaemonProjection } from './daemon-projection'
 import type { SessionInbox } from './inbox'
 import type { SessionRecordReads } from './records'
@@ -115,6 +118,13 @@ export interface SessionDaemonLifecyclePorts {
   clearOffer(sessionId: SessionId): Promise<void>
   /** The saved reading `session.activity` (POD-8050): its write, read and push to watchers. */
   savedReadings: Pick<SavedReadings, 'saveReading' | 'readSavedReading' | 'changed'>
+  /** A live agent state was saved: what is news about it, and the jobs that tell people, in the
+   *  report's transaction (`notify/tell-agent-state.ts`). */
+  tellAgentState(
+    session: Session,
+    prev: AgentState | undefined,
+    next: AgentState,
+  ): Promise<AgentNews | undefined>
   /**
    * Input at `at` followed the session's offer: hide it on its row (`offers.input_seen_at`). A
    * write of the session record: run it as a session write's additional write, in its
@@ -721,8 +731,10 @@ export class SessionDaemonLifecycle {
    *   change-log entry. One that is not later than the saved one of this machine ends here.
    * - `runtime`, the state in its old form, is still written to the session row for the readers of
    *   the record's `agentState`, with its working time total and the recency, together with the
-   *   phase observations. Equal to the stored one it changes nothing. After the commit the
-   *   external reactions run once ({@link agentStateReactions}).
+   *   phase observations. Equal to the stored one it changes nothing, and only the reactions that
+   *   still read it wait for a change of it ({@link agentStateReactions}).
+   * - Every other reaction runs on the new state, once per saved report (POD-9454): a command that
+   *   ends without a turn moves nothing in the old form. A replayed report starts none.
    */
   async reportAgentState(
     machineId: MachineId,
@@ -764,12 +776,23 @@ export class SessionDaemonLifecycle {
       log.info('agent state report dropped', { sessionId, machineId, reason: 'before-the-start' })
       return undefined
     }
+    const live = report.replayed !== true
+    const before = live
+      ? (await this.ports.savedReadings.readSavedReading('session.agentState', sessionId))?.value
+      : undefined
     if (!(await save())) return undefined
     // A failed enclosing report batch can leave a provisional install on the live object.
     // Freshen it before equality and transition tests, or the retry looks already saved.
     const prev = this.ports.draft(session).agentState
     const next = report.runtime
-    if (next === undefined || sameAgentState(prev, next)) return announce
+    if (next === undefined || sameAgentState(prev, next)) {
+      if (!live) return announce
+      const react = await this.agentStateSaved(session, before, value)
+      return async () => {
+        await announce()
+        await react()
+      }
+    }
     // Bound to the offer and input evidence present at ingress: a later offer must not be
     // consumed by this earlier state when the writes below resume.
     const offer = session.offer
@@ -798,7 +821,7 @@ export class SessionDaemonLifecycle {
         stored = true
       },
       async () => {
-        if (stored && report.replayed !== true && next.phase === 'idle' && prev?.phase !== 'idle')
+        if (stored && live && next.phase === 'idle' && prev?.phase !== 'idle')
           await this.ports.messageTurnEnded(sessionId)
       },
     )
@@ -812,7 +835,9 @@ export class SessionDaemonLifecycle {
     }
     // Only database observers run here, serially awaited. The regular bus event stays in
     // agentStateReactions after commit: notifications and machine work never hold this write.
-    if (report.replayed !== true) {
+    let react: ReportAfterCommit | undefined
+    if (live) {
+      react = await this.agentStateSaved(session, before, value)
       await this.bus.emitDurable('session.stateRecorded', {
         sessionId,
         ownerUserId: session.ownerUserId,
@@ -827,7 +852,8 @@ export class SessionDaemonLifecycle {
       await announce()
       this.broadcastSessions()
       // Replayed history is stored and causes nothing (the observation path's snapshot rule).
-      if (report.replayed === true) return
+      if (react === undefined) return
+      await react()
       await this.agentStateReactions(
         session,
         prev,
@@ -838,7 +864,29 @@ export class SessionDaemonLifecycle {
   }
 
   /**
-   * THE ONE RUN OF THE REACTIONS TO A NEW AGENT STATE (POD-7682), after its commit. The rules are
+   * THE REACTIONS TO A LIVE AGENT STATE THAT WAS SAVED (POD-9454), read from the saved form, so
+   * `since` compares equal to what a later read of the row says. Rows here, in the report's
+   * transaction; the returned step is what follows the commit.
+   */
+  private async agentStateSaved(
+    session: Session,
+    before: SessionAgentStateSaved | undefined,
+    value: SessionAgentStateSaved,
+  ): Promise<ReportAfterCommit> {
+    const { sessionId, ownerUserId, status, agentKind, cwd } = session
+    const prev = before && agentStateOfSaved(before)
+    const next = agentStateOfSaved(value)
+    const news = await this.ports.tellAgentState(session, prev, next)
+    const change = { sessionId, ownerUserId, prev, next, news }
+    await this.bus.emitDurable('session.agentStateSaved', { ...change, status, agentKind, cwd })
+    return async () => {
+      await this.autoContinue.onStateChange(sessionId, next)
+      this.bus.emit('session.agentStateChanged', change)
+    }
+  }
+
+  /**
+   * THE ONE RUN OF THE REACTIONS TO THE OLD FORM OF A STATE (POD-7682), after its commit. The rules are
    * those of the runtime-event path before this change (`stateChanged` in session-wiring and the
    * gate's board "attention"); where the observation path differed, report.md names it.
    */
@@ -849,7 +897,6 @@ export class SessionDaemonLifecycle {
     offerToRetire: string | undefined,
   ): Promise<void> {
     const sessionId = session.sessionId
-    await this.autoContinue.onStateChange(sessionId, next)
     // Issue activity (the assistant digest and the board's recency).
     this.bus.emit('issue.sessionDerived', { kind: 'activity', sessionId })
     // A turn end is when new commits can appear: refresh the owning issue's git state [POD-98].

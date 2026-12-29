@@ -78,6 +78,7 @@ export async function askAnswer(
     ...(sleep ? { sleep } : {}),
   })
   const target = await deps.sessionById(input.sessionId)
+  const now = target && (await deps.sessionNow(input.sessionId))
   const connected = target?.machineId ? await deps.connectedMachines?.() : undefined
   const snapshot = target
     ? {
@@ -87,7 +88,7 @@ export async function askAnswer(
           target.status,
           target.machineId ? connected?.has(target.machineId) : undefined,
         ),
-        ...(target.agentState?.phase ? { phase: target.agentState.phase } : {}),
+        ...(now ? { state: now.state.state } : {}),
         ...(target.issueId ? { issueId: target.issueId } : {}),
       }
     : null

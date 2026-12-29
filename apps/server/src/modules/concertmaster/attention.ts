@@ -81,8 +81,7 @@ export function endsTurn(prev: AgentRuntimeState | undefined, next: AgentRuntime
 }
 
 /** The agent-state path already notified this turn end (`attentionNotice`). */
-const notifiedByState = (next: AgentRuntimeState): boolean =>
-  next.idle?.kind === 'question' || next.idle?.kind === 'approval'
+const notifiedByState = (next: AgentRuntimeState): boolean => next.idle?.kind === 'approval'
 
 export class ConcertmasterAttention {
   constructor(private readonly deps: ConcertmasterAttentionDeps) {}

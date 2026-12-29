@@ -18,7 +18,7 @@ import { bootStage } from '../../boot-timing'
  */
 export type SessionWirePrincipal = SessionStatePrincipal
 
-import { firstAdminMemberId } from '@podium/model'
+import { agentStateFromRuntime, firstAdminMemberId } from '@podium/model'
 import type { DaemonPtyInputBatch, MetadataChange } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
@@ -32,10 +32,10 @@ import {
   type SessionColumnValues,
   sessionColumnValues,
 } from '../../store/sessions'
+import type { AlertFacts } from '../assistant-connections/notify-event'
 import { scheduleAssistantAlert } from '../assistant-connections/notify-refs'
 import type { WriteFunnel } from '../funnel'
 import type { MemoryService } from '../memory/service'
-import { scheduleAttentionPush } from '../notify/attention-push'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import type { SessionLedger, SessionWriter } from './lifecycle'
 
@@ -77,6 +77,15 @@ const STOP_FIELDS = [
 ] as const satisfies readonly (keyof SessionDurableState & SessionsColumn)[]
 
 const log = createLogger('server:sessions')
+
+/** How a session ended, as a bot's alert reads it. */
+const exitFacts = (session: Omit<AlertFacts, 'agentState'>): AlertFacts => ({
+  status: session.status,
+  exitCode: session.exitCode ?? null,
+  spawnFailure: session.spawnFailure ?? null,
+  stopReason: session.stopReason ?? null,
+  stoppedAt: session.stoppedAt ?? null,
+})
 
 /** Whether two offers are the same one: its stamp and its content. */
 function sameOffer(
@@ -1255,26 +1264,17 @@ export class SessionRepository {
             toPersist[index] = written.state
             if (written.terminal) terminals.set(session.sessionId, written.terminal)
           }
-          // This reaction needs the previous value. Save its job in the state write's
-          // transaction; the deferred in-app event must never be the push's source.
+          // The bot that started the task is told of a crash (POD-9406), in the write that ends the
+          // session. What an agent's state tells is saved with its report (`tell-agent-state.ts`).
           for (const [index, { session }] of entries.entries()) {
             const draft = toPersist[index]!
-            if (
-              draft.agentState !== session.agentState &&
-              draft.agentStateLive &&
-              (draft.status === 'starting' || draft.status === 'live')
-            ) {
-              await scheduleAttentionPush(
+            if (draft.status === 'exited')
+              await scheduleAssistantAlert(
                 this.store,
                 session.sessionId,
-                session.ownerUserId,
-                session.agentState,
-                draft.agentState,
+                exitFacts(session),
+                exitFacts(draft),
               )
-            }
-            // The bot that started the task is told too, also of a crash (POD-9406).
-            if (draft.status === 'exited' || draft.agentStateLive)
-              await scheduleAssistantAlert(this.store, session.sessionId, session, draft)
           }
         },
       })
@@ -1619,7 +1619,10 @@ export class SessionRepository {
       // server restarted. The state and its mark are the session row's (POD-7682,
       // POD-7757): the server keeps no copy of the observer checkpoint to judge them.
       if (session.agentState && session.agentStateLive)
-        this.autoContinue.onSessionRestored(session.sessionId, session.agentState)
+        this.autoContinue.onSessionRestored(
+          session.sessionId,
+          agentStateFromRuntime(session.agentState),
+        )
       if (r.status !== session.status) await this.persist(this.ports.writers.boot, session)
     }
     log.info('boot session recovery breakdown', {

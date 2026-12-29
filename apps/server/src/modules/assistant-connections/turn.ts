@@ -1,7 +1,7 @@
 /**
  * WHAT BECAME OF AN AGENT'S TURN, AND WHAT IT SAID (POD-9404), for a bot outside Podium. The
  * task's word is the person's: "Idle" fits an agent that finished and one that was stopped. This
- * says which, from the state the session's row holds, and finds the answer the turn ended with.
+ * says which, from the agent's state, and finds the answer the turn ended with.
  *
  * Pure but for {@link lastAnswer}, which reads one page of the stored conversation as the member.
  * Any process answers alike, with the machine off too.
@@ -9,10 +9,12 @@
 
 import {
   type AgentRuntimeState,
+  type AgentState,
+  agentStateFromRuntime,
   formatAgentError,
-  isTurnOpen,
   type SessionId,
   type SessionWord,
+  stillAtWork,
   type UserId,
 } from '@podium/model'
 import type { SessionTranscripts } from '../sessions/transcript-read'
@@ -22,6 +24,7 @@ export const TURN_STATES = [
   'working',
   'finished',
   'asked-you',
+  // No turn is reported as this any more; the word stays in the published list.
   'waiting-for-open-todos',
   'interrupted',
   'failed',
@@ -34,7 +37,17 @@ export interface TurnSeat {
   readonly word: SessionWord
   /** The row's own status. */
   readonly status: string
-  readonly agentState?: AgentRuntimeState | null | undefined
+  readonly agentState?: AgentState | undefined
+  /** The end of the last answer, as the machine reported it with the state. */
+  readonly quote?: string | undefined
+}
+
+/** A seat's state from the session's row, which still holds it in its old form. */
+export function seatState(
+  stored: AgentRuntimeState | null | undefined,
+): Pick<TurnSeat, 'agentState' | 'quote'> {
+  if (!stored) return {}
+  return { agentState: agentStateFromRuntime(stored), quote: stored.idle?.summary }
 }
 
 export interface Turn {
@@ -45,7 +58,7 @@ export interface Turn {
   readonly finishedAt: string | null
   /** Why it failed, partly in the provider's words: untrusted text. */
   readonly failure: string | null
-  /** It works, or waits inside the turn for an answer. */
+  /** It works, waits inside the turn for an answer, or something it started still runs. */
   readonly open: boolean
   /** The end of the answer or all of it, as the agent's state quotes it. */
   readonly quote?: string
@@ -54,42 +67,36 @@ export interface Turn {
 const RUNS: ReadonlySet<string> = new Set(['live', 'starting', 'reconnecting'])
 
 /** An agent's latest turn; null before its first one, and when its state is not known. */
-export function turnOf({ sessionId, word, status, agentState }: TurnSeat): Turn | null {
+export function turnOf({ sessionId, word, status, agentState, quote }: TurnSeat): Turn | null {
+  const startedAt = agentState?.turnStartedAt ?? null
   const turn = {
     sessionId,
-    startedAt: agentState?.turnStartedAt ?? null,
+    startedAt,
     finishedAt: agentState?.since ?? null,
     failure: null,
     open: false,
   }
-  // An agent that compacts its context between turns still finished the one before.
-  const from = agentState?.phase === 'compacting' ? agentState.compactingFrom : undefined
-  const { phase, idle, error } = from ?? agentState ?? {}
   // The word knows more than the state: a start that failed, a process that crashed.
-  if (phase === 'errored' || word === 'error')
+  if (agentState?.state === 'error' || word === 'error') {
+    const error = agentState?.error
     return { ...turn, state: 'failed', failure: error ? formatAgentError(error) : null }
-  if (!agentState || phase === 'unknown' || turn.startedAt === null) return null
-  if (isTurnOpen(agentState)) {
-    if (!RUNS.has(status)) return { ...turn, state: 'interrupted', finishedAt: null }
-    const state = phase === 'needs_user' ? 'asked-you' : 'working'
-    return { ...turn, state, finishedAt: null, open: true }
   }
-  const quote = idle?.summary?.trim() ? { quote: idle.summary.trim() } : {}
-  switch (idle?.kind) {
-    case 'done':
-      return { ...turn, state: 'finished', ...quote }
-    case 'open_todos':
-      return { ...turn, state: 'waiting-for-open-todos', ...quote }
-    case 'question':
-      return { ...turn, state: 'asked-you', ...quote }
-    // Here the state says what happened in words of its own, not the agent's.
-    case 'approval':
-      return { ...turn, state: 'asked-you' }
-    case 'interrupted':
-      return { ...turn, state: 'interrupted' }
-    // A stop nobody could read is no evidence that the work was finished.
-    case undefined:
-      return null
+  if (!agentState || agentState.state === 'unknown' || startedAt === null) return null
+  const asks = agentState.state === 'blocked'
+  if (asks || stillAtWork(agentState)) {
+    if (!RUNS.has(status)) return { ...turn, state: 'interrupted', finishedAt: null }
+    return { ...turn, state: asks ? 'asked-you' : 'working', finishedAt: null, open: true }
+  }
+  if (agentState.outcome === 'interrupted') return { ...turn, state: 'interrupted' }
+  // What it did between turns, compacting for one, does not undo the turn's end.
+  const ended = agentState.turnFinishedAt
+  if (agentState.outcome === undefined && !(ended !== undefined && ended >= startedAt)) return null
+  const said = quote?.trim()
+  return {
+    ...turn,
+    state: 'finished',
+    finishedAt: ended !== undefined && ended >= startedAt ? ended : turn.finishedAt,
+    ...(said ? { quote: said } : {}),
   }
 }
 

@@ -2,6 +2,7 @@ import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
   AgentRuntimeState,
+  AgentState,
   ConversationSummaryWire,
   HarnessAgent,
   HostMetricsWire,
@@ -23,6 +24,7 @@ import type { SessionCwdReport } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
+import type { AgentNews } from './notify/agent-news'
 
 const log = createLogger('server:bus')
 
@@ -40,6 +42,21 @@ const log = createLogger('server:bus')
  *   down the mutation path that emitted).
  */
 export interface EventMap {
+  /** A live report saved a session's agent state (POD-9454), awaited in the report's transaction:
+   *  rows only. `news` is what it says that was not told before (`notify/agent-news.ts`). */
+  'session.agentStateSaved': EventMap['session.agentStateChanged'] & {
+    status: SessionMeta['status']
+    agentKind: string
+    cwd: string
+  }
+  /** The same, after the commit: what reaches people and machines. A replayed report has neither. */
+  'session.agentStateChanged': {
+    sessionId: SessionId
+    ownerUserId?: UserId
+    prev: AgentState | undefined
+    next: AgentState
+    news: AgentNews | undefined
+  }
   /** Database-only phase observations, awaited in the report's transaction. External
    *  reactions use `session.stateChanged` after the report commits. */
   'session.stateRecorded': EventMap['session.stateChanged'] & {
