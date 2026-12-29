@@ -362,7 +362,8 @@ export type StartSession = Pick<
   | 'queuedMessageCount'
   | 'desired'
   | 'lifecycleFailure'
->
+> &
+  Partial<Pick<SessionModel, 'resumable'>>
 
 export function startLine(cloud: CloudMachineWire, online: boolean, session?: StartSession) {
   if (cloud.powerObserved === 'deleted') return
@@ -430,7 +431,10 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
       ? cloud.powerObserved === 'waking'
         ? cloud.observedAt
         : null
-      : (session?.createdAt ?? cloud.createdAt),
+      : // A conversation that continues was created long before this start.
+        session?.resumable
+        ? null
+        : (session?.createdAt ?? cloud.createdAt),
   }
 }
 

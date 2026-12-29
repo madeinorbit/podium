@@ -60,6 +60,14 @@ it('reports a wake as soon as the composer queues a message, then trusts an onli
   expect(powerLabel(interrupted, false)).toBe('Starting')
   expect(powerLabel(asleep, true)).toBe('Running')
 })
+
+it('counts a first start from its creation, never a start that continues a conversation', () => {
+  const awake = { ...cloud, powerObserved: 'awake' as const }
+  const first = startLine(awake, true, session)
+  expect(first?.since).toBe(session.createdAt)
+  expect(startLine(awake, true, { ...session, resumable: true })).toEqual({ ...first, since: null })
+})
+
 it('replaces automatic sign-in progress with the sandbox login action when needed', () => {
   const open = vi.fn()
   const line = (startWait: 'signing-in' | 'sign-in') =>
