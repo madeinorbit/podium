@@ -40,7 +40,8 @@ const cases = [
     driver: 'opencode-server',
     probe: opencodeVersionProbe,
     reset: resetOpencodeVersionProbe,
-    newer: '2.0.0',
+    // 2.x speaks another server API and runs in the terminal (POD-9362).
+    newer: '1.99.0',
     old: '1.17.99',
     floor: '1.18',
   },
