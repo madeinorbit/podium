@@ -22,7 +22,7 @@ import { nudgeMachine } from '../machine-nudges'
 import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
-import { advanceQueue, queueStart, waitForProvider } from './capacity'
+import { advanceQueue, PREFERRED_CREATE, queueStart, waitForProvider } from './capacity'
 import { SAVE_WAKE, wakeOnUse } from './power'
 import { orderLastSave } from './prepare-sleep'
 import { orderProjectResumes } from './project-hooks'
@@ -145,7 +145,14 @@ export async function observeCloudMachine(
     const byItself = row.operationKind === SAVE_WAKE.auto ? true : undefined
     const now = Date.parse(observation.observedAt)
     if (observation.failureCode === 'no-capacity') {
-      await waitForProvider(store, row, 'wake', observation.observedAt, byItself)
+      await waitForProvider(
+        store,
+        row,
+        'wake',
+        observation.observedAt,
+        byItself,
+        observation.failureReason,
+      )
       return true
     }
     if (observation.powerObserved === 'awake') {
@@ -167,9 +174,18 @@ export async function observeCloudMachine(
   if (
     row.powerDesired === 'awake' &&
     observation.failureCode === 'no-capacity' &&
-    (row.operationKind === 'create' || row.operationKind === 'wake')
+    (row.operationKind === 'create' ||
+      row.operationKind === PREFERRED_CREATE ||
+      row.operationKind === 'wake')
   ) {
-    await waitForProvider(store, row, row.operationKind, observation.observedAt)
+    await waitForProvider(
+      store,
+      row,
+      row.operationKind === 'wake' ? 'wake' : 'create',
+      observation.observedAt,
+      undefined,
+      observation.failureReason,
+    )
     return true
   }
   if (row.capacityWait && observation.powerObserved === 'failed')
@@ -240,7 +256,7 @@ export async function observeCloudMachine(
     }
   }
   if (changed && ['asleep', 'failed', 'deleted'].includes(observation.powerObserved))
-    await advanceQueue(store)
+    await advanceQueue(store, observation.powerObserved === 'deleted' ? row.provider : undefined)
   return changed || placed
 }
 

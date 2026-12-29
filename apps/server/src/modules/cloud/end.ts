@@ -5,7 +5,7 @@
  *
  * | what is so                                    | what happens                                  |
  * |-----------------------------------------------|-----------------------------------------------|
- * | the last user is gone                         | sleep now, delete after 3 days                |
+ * | the last user is gone                         | sleep now, keep up to 3 days if room permits  |
  * | somebody uses it again before that            | nothing is deleted; a use wakes it            |
  * | no task and no session is left in it at all   | delete now (its last agent moved away)        |
  * | it failed and nobody retries for a day        | delete, with the same save protections        |
@@ -26,12 +26,11 @@ import {
   type UserId,
 } from '@podium/model'
 import type { SessionStore } from '../../store'
-import type { CloudMachineRow } from '../../store/cloud-machines'
 import type { SessionRow } from '../../store/types'
 import { type JobKinds, jobKinds } from '../jobs/kinds'
 import { deleteCommandFiles } from '../machine-commands'
 import { heldBranchId } from './agent-branches'
-import { SANDBOX_END } from './end-refs'
+import { deleteByItself, SANDBOX_END } from './end-refs'
 import { scheduleCloudMachineJob } from './jobs-refs'
 import { savingBeforeDelete, stopping } from './power'
 import { letGoOf, UNREACHABLE_TEXT, unsavedWork } from './saves'
@@ -79,14 +78,6 @@ export async function useOf(store: SessionStore, machineId: MachineId): Promise<
 
 const later = (iso: string, days: number): string =>
   new Date(Date.parse(iso) + days * DAY_MS).toISOString()
-
-/** Podium's own delete, which saves first, or does not happen. In the caller's transaction. */
-async function deleteByItself(store: SessionStore, row: CloudMachineRow): Promise<void> {
-  const { machineId } = row
-  const generation = await store.cloudMachines.setDesired(machineId, 'deleted', row.generation)
-  if (generation !== undefined)
-    await scheduleCloudMachineJob(store, 'delete', machineId, generation, { byItself: true })
-}
 
 /** Nobody can come back to a deleted sandbox: its saves go, and the machine with them. */
 async function forget(store: SessionStore, machineId: MachineId): Promise<void> {

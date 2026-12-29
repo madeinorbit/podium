@@ -76,6 +76,7 @@ afterEach(async () => {
 function fakeControlPlane() {
   const calls: string[] = []
   const runtimes = new Map<string, CloudRuntime>()
+  let runtimeNumber = 0
   let operations = 0
   let reachable = true
   const operation = (
@@ -105,7 +106,7 @@ function fakeControlPlane() {
     createMachine: async (request, key) => {
       calls.push(`create ${request.tenantId} ${key}`)
       const runtime: CloudRuntime = {
-        id: `rt-${runtimes.size + 1}`,
+        id: `rt-${++runtimeNumber}`,
         tenantId: request.tenantId,
         ownerId: request.ownerId,
         podiumMachineId: request.podiumMachineId,
@@ -787,6 +788,182 @@ describe('waiting for an awake place', () => {
       `delete ${store.workspaceId} ${id}:discard:2`,
       `create ${store.workspaceId} ${id}:create:2`,
     ])
+  })
+})
+
+describe('saved sandbox disks under pressure', () => {
+  async function host() {
+    const [store] = await stores(['ws_disk_pressure'])
+    const cloud = fakeControlPlane()
+    const w = await workspace(store, cloud, {
+      cloudMachines: { ...PLAN.cloudMachines, awakePerMember: 8, awakePerWorkspace: 8 },
+    })
+    const service = w.registry.services.cloudMachines
+    const plan = await service.plan()
+    const make = async (name: string, provider: string | null = 'cloudkin') => {
+      const machineId = asMachineId(name)
+      await store.transact(
+        async () =>
+          await service.createSandbox(
+            w.alice,
+            {
+              machineId,
+              name,
+              size: 'small',
+              provider,
+              madeForIssueId: null,
+            },
+            plan,
+          ),
+      )
+      return machineId
+    }
+    const saved = async (name: string, age: number, provider = 'cloudkin') => {
+      const id = await make(name, provider)
+      await w.runJob('create', id)
+      await store.transact(async () => {
+        await store.cloudMachines.setDesired(id, 'asleep', 1)
+        await store.cloudMachines.observe(id, {
+          powerObserved: 'asleep',
+          observedAt: AT,
+          failureCode: null,
+          failureReason: null,
+        })
+        await store.cloudMachines.setEnd(id, {
+          workSaved: true,
+          savedAt: AT,
+          unusedSince: new Date(NOW - age * 1000).toISOString(),
+          deleteAt: new Date(NOW + 86_400_000).toISOString(),
+        })
+      })
+      return id
+    }
+    const full = async (id: MachineId, kind: 'create' | 'wake' = 'create') => {
+      const row = await store.cloudMachines.get(id)
+      if (!row?.runtimeRef || !row.operationRef) throw new Error('No start')
+      const { runtimeRef, operationRef } = row
+      return await store.transact(
+        async () =>
+          await applyOperationEnded(
+            store,
+            {
+              workspaceId: store.workspaceId,
+              runtimeRef,
+              operationId: operationRef,
+              kind,
+              state: 'failed',
+              status: 'failed',
+              failure: {
+                code: 'no-capacity',
+                message: 'All our sandbox hosts are full right now.',
+              },
+            },
+            () => NOW,
+          ),
+      )
+    }
+    const deleting = async () =>
+      (await store.cloudMachines.all())
+        .filter((row) => row.powerDesired === 'deleted')
+        .map((row) => row.machineId)
+    return { ...w, cloud, make, saved, full, deleting }
+  }
+
+  it('tries the preferred host before fallback, then frees only the oldest safe disk and resumes the ticket', async () => {
+    const w = await host()
+    const { store, cloud } = w
+    await w.saved('other', 100, 'boat')
+    const unsafe = await w.saved('unsaved', 90)
+    const warning = await w.saved('partial', 80)
+    const returning = await w.saved('returning', 70)
+    const awake = await w.saved('awake', 60)
+    const taken = await w.saved('taken', 50)
+    const oldest = await w.saved('older', 40)
+    await w.saved('newer', 30)
+    await store.transact(async () => {
+      await store.cloudMachines.setEnd(unsafe, { workSaved: false })
+      await store.cloudMachines.setEnd(warning, { saveProblem: 'File left out' })
+      await store.cloudMachines.setEnd(returning, { returnJson: '{"open":{}}' })
+      await store.cloudMachines.observe(awake, {
+        powerObserved: 'awake',
+        observedAt: AT,
+        failureCode: null,
+        failureReason: null,
+      })
+    })
+    cloud.provider.capabilities = async () => ({
+      enabled: true,
+      sizes: ['small'],
+      image: { harnesses: [] },
+      providers: [
+        { id: 'cloudkin', name: 'First', sizes: ['small'], available: false },
+        { id: 'boat', name: 'Second', sizes: ['small'], available: true },
+      ],
+    })
+    const create = vi.spyOn(cloud.provider, 'createMachine')
+    const request = await w.make('next', null)
+    await w.runJob('create', request)
+    expect(create.mock.calls[0]?.[0].provider).toBe('cloudkin')
+    expect(await w.deleting()).toEqual([])
+    // A real use wins between admission and the full host's answer.
+    applied(await w.submitAs(w.alice, 'member', 'cloud.wake', { machineId: taken }))
+    await w.full(request)
+    expect(await w.deleting()).toEqual([oldest])
+    const ticket = await store.cloudMachines.get(request)
+    expect(ticket?.capacityWait?.reason).toBe('provider')
+    await w.runJob('create', request)
+    expect(create).toHaveBeenCalledTimes(1)
+    await w.runJob('delete', oldest)
+    expect((await w.jobOf('create', request))?.dueAt).toBeLessThanOrEqual(Date.now() + 1000)
+    await w.runJob('create', request)
+    expect(await store.cloudMachines.get(request)).toMatchObject({
+      capacityWait: null,
+      startOrder: ticket?.startOrder,
+      requestedProvider: null,
+      powerObserved: 'provisioning',
+      operationKind: 'create',
+    })
+    expect(await w.deleting()).toEqual([oldest])
+  })
+
+  it('coalesces concurrent create and wake refusals, even if a delete finishes between answers', async () => {
+    const w = await host()
+    const sleeper = await w.saved('sleeper', 100)
+    const first = await w.saved('first', 50)
+    await w.saved('second', 10)
+    const create = await w.make('create')
+    await w.runJob('create', create)
+    applied(await w.submitAs(w.alice, 'member', 'cloud.wake', { machineId: sleeper }))
+    await w.runJob('wake', sleeper)
+    await w.full(sleeper, 'wake')
+    await w.runJob('delete', first)
+    await w.full(create)
+    expect(await w.deleting()).toEqual([first])
+    await w.runJob('wake', sleeper)
+    expect(await w.store.cloudMachines.get(sleeper)).toMatchObject({
+      powerObserved: 'waking',
+      capacityWait: null,
+      runtimeRef: 'rt-1',
+    })
+  })
+
+  it('checks a waiting ticket against live capacity before dropping a disk', async () => {
+    const w = await host()
+    const finished = await w.saved('finished', 10)
+    await w.store.cloudMachines.setEnd(finished, { unusedSince: null })
+    const waiting = await w.make('waiting')
+    await w.runJob('create', waiting)
+    await w.full(waiting)
+    await w.store.cloudMachines.setEnd(finished, { unusedSince: AT })
+    w.cloud.provider.capabilities = async () => ({
+      enabled: true,
+      sizes: ['small'],
+      image: { harnesses: [] },
+      providers: [{ id: 'cloudkin', name: 'Host', sizes: ['small'], available: false }],
+    })
+    await w.runJob('create', waiting)
+    expect((await w.store.cloudMachines.get(waiting))?.capacityWait).toBeNull()
+    expect(await w.deleting()).toEqual([])
   })
 })
 
