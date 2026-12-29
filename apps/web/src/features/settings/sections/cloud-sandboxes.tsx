@@ -104,7 +104,7 @@ const SandboxRow = observer(function SandboxRow({
       </td>
       <td className="[overflow-wrap:anywhere] @min-[690px]:min-w-20">
         <span className="settings-micro block @min-[690px]:hidden">Provider</span>
-        {provider ?? cloud.provider ?? 'Automatic'}
+        {provider ?? box.providerName ?? 'Automatic'}
       </td>
       <td>
         <span className="settings-micro block @min-[690px]:hidden">Last used</span>

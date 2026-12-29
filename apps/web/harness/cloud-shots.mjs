@@ -154,7 +154,7 @@ try {
           await menu('Shared sandbox')
           await item('Delete sandbox').click()
           await expect(confirm).toHaveAccessibleDescription(
-            'Work that is not pushed is lost. Push it first if you need it.',
+            /Podium could not look into this sandbox.*10 minutes/,
           )
           await expect(confirm).toBeEnabled()
           await expect(page.getByRole('dialog').getByRole('listitem')).toHaveText([

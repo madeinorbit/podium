@@ -3,7 +3,7 @@ import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
 import { type Sandbox, sandboxes } from '@podium/client-graph/sandbox-view'
-import { asIssueId, type MachineId } from '@podium/model/browser'
+import { asIssueId } from '@podium/model/browser'
 import { observer } from 'mobx-react-lite'
 import { useContext, useEffect, useState } from 'react'
 import { usePoolMachines } from '@/app/header-data'
@@ -13,7 +13,6 @@ import { useSessionHandoff } from '@/lib/session-handoff'
 import { CloudContext } from './cloud-place'
 import { ProjectLog } from './ProjectLog'
 import {
-  type DeletePreview,
   type SandboxActions,
   SandboxControls,
   SandboxMark,
@@ -112,24 +111,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
           machine: machine.name,
         })
     },
-    async preview() {
-      // Only a valid preview can promise that work is saved. Otherwise the
-      // confirmation lists known occupants and warns about losing unpushed work.
-      const cloud = api.cloud as typeof api.cloud & {
-        deletePreview?: { query: (input: { machineId: MachineId }) => Promise<DeletePreview> }
-      }
-      if (!cloud?.deletePreview?.query) return null
-      const result = await cloud.deletePreview.query({ machineId })
-      if (
-        !result ||
-        ![result.tasks, result.agents, result.work].every(
-          (list) => Array.isArray(list) && list.every((item) => typeof item === 'string'),
-        ) ||
-        typeof result.saved !== 'boolean'
-      )
-        return null
-      return result
-    },
+    preview: () => api.cloud.deletePreview.query({ machineId }),
   }
   return (
     <>

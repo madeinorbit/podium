@@ -1,11 +1,14 @@
 import '@podium/client-graph/synced-models'
+import { sandboxPreviewUnknown } from '@podium/client-core/cloud-place'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { liveFixture } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { CloudContext } from './cloud-place'
 import { SandboxChip } from './SandboxChip'
 
+const query = vi.fn()
 const submit = vi.fn(async () => ({
   outcome: 'applied',
   result: {},
@@ -14,17 +17,21 @@ const submit = vi.fn(async () => ({
 }))
 vi.mock('@podium/client-core/react', async (original) => ({
   ...(await original<typeof import('@podium/client-core/react')>()),
-  useRequestClient: () => ({ cloud: {}, sync: { submit: { mutate: submit } } }),
+  useRequestClient: () => ({ cloud: { deletePreview: { query } }, sync: { submit: { mutate: submit } } }),
   useCommands: () => ({ sessions: {} }),
   useUi: () => ({}),
 }))
 vi.mock('@/app/header-data', () => ({ usePoolMachines: () => [] }))
 vi.mock('@/lib/session-handoff', () => ({ useSessionHandoff: () => vi.fn() }))
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  vi.clearAllMocks()
+})
 
-it('warns and deletes the selected sandbox on confirmation without cloud.deletePreview', async () => {
+function renderBox(failureReason?: string) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+  const live = liveFixture(pool)
   pool.apply({
     type: 'update',
     rows: [
@@ -40,8 +47,11 @@ it('warns and deletes the selected sandbox on confirmation without cloud.deleteP
           cloud: {
             purpose: 'sandbox',
             size: 'medium',
-            powerDesired: 'asleep',
-            powerObserved: 'asleep',
+            powerDesired: 'awake',
+            powerObserved: 'awake',
+            failureCode: failureReason ? 'save-failed' : null,
+            failureReason,
+            provider: 'boat',
           },
         } as never,
       },
@@ -69,17 +79,26 @@ it('warns and deletes the selected sandbox on confirmation without cloud.deleteP
       },
     ],
   })
+  live.online('box', true)
   render(
     <CloudContext.Provider value={{ pool, last: {}, remember: vi.fn() }}>
       <SandboxChip sessionId="agent" />
     </CloudContext.Provider>,
   )
-  fireEvent.click(screen.getByRole('button', { name: /Cloud · Asleep/ }))
+}
+
+async function askToDelete() {
+  fireEvent.click(screen.getByRole('button', { name: /Cloud · Running/ }))
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete sandbox' }))
-  const dialog = within(await screen.findByRole('dialog'))
-  expect((await dialog.findByRole('alert')).textContent).toBe(
-    'Work that is not pushed is lost. Push it first if you need it.',
-  )
+  return within(await screen.findByRole('dialog'))
+}
+
+it('keeps the normal delete and local roster when no preview is available', async () => {
+  query.mockRejectedValueOnce(new Error('offline'))
+  renderBox()
+  const dialog = await askToDelete()
+  expect(await dialog.findByText(sandboxPreviewUnknown)).toBeTruthy()
+  expect(dialog.queryByText(/Delete without saving/)).toBeNull()
   expect(dialog.getByText('Task · Export invoices')).toBeTruthy()
   expect(dialog.getByText('Agent · Check layout')).toBeTruthy()
   expect(submit).not.toHaveBeenCalled()
@@ -90,6 +109,34 @@ it('warns and deletes the selected sandbox on confirmation without cloud.deleteP
     expect.objectContaining({
       command: 'cloud.delete',
       input: { machineId: 'box' },
+      confirmed: true,
+    }),
+  )
+})
+
+it.each([
+  { work: [], warning: /could not check what would be lost/ },
+  { work: ['invoices: 2 commits not pushed'], warning: /permanently lose/ },
+])('requires a separate decision to discard after a failed save ($work)', async ({ work, warning }) => {
+  query.mockResolvedValueOnce({ tasks: ['Export invoices'], agents: ['Check layout'], work, saved: false })
+  const reason = 'The sandbox could not be saved.'
+  renderBox(reason)
+  expect(screen.getByRole('alert').textContent).toBe(reason)
+  const dialog = await askToDelete()
+  if (!work.length) expect(await dialog.findByText(sandboxPreviewUnknown)).toBeTruthy()
+  expect(dialog.queryByText(/All changes are pushed/)).toBeNull()
+  expect(await dialog.findByRole('button', { name: 'Save and delete' })).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete without saving…' }))
+  expect(dialog.getByText(warning)).toBeTruthy()
+  for (const line of work) expect(dialog.getByText(line)).toBeTruthy()
+  expect(submit).not.toHaveBeenCalled()
+  fireEvent.click(dialog.getByRole('button', { name: 'Delete without saving' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(submit).toHaveBeenCalledTimes(1)
+  expect(submit).toHaveBeenCalledWith(
+    expect.objectContaining({
+      command: 'cloud.delete',
+      input: { machineId: 'box', withoutSaving: true },
       confirmed: true,
     }),
   )

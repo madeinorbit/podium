@@ -1,9 +1,16 @@
-import { sandboxMoveChoices, sandboxSleepWarning } from '@podium/client-core/cloud-place'
+import {
+  sandboxDeleteDescription,
+  sandboxDeleteTimeout,
+  sandboxMoveChoices,
+  type SandboxPreviewRequest,
+  sandboxSleepWarning,
+} from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph'
-import type { Sandbox } from '@podium/client-graph/sandbox-view'
+import { type Sandbox, SandboxDeletion, type SandboxPower } from '@podium/client-graph/sandbox-view'
 import { type MachineFacts, type MachineId, sandboxNotices } from '@podium/model/browser'
 import {
+  AlertCircle,
   ChevronDown,
   Cloud,
   LoaderCircle,
@@ -51,27 +58,21 @@ export const SandboxMark = observer(function SandboxMark({
         compact && 'ml-1 align-middle',
         box.state === 'Failed' && 'text-destructive',
       )}
-      title={shared ? `${box.machine.name} · ${shared}` : box.machine.name}
+      title={[box.machine.name, shared, box.saveFailure].filter(Boolean).join(' · ')}
     >
       <Cloud size={13} aria-hidden="true" />
       Cloud · {box.state}
+      {compact && box.saveFailure && <AlertCircle size={12} className="text-warning" aria-label={box.saveFailure} />}
       {shared && <span className={compact ? 'sr-only' : undefined}>· {shared}</span>}
     </span>
   )
 })
 
-export interface DeletePreview {
-  tasks: string[]
-  agents: string[]
-  work: string[]
-  saved: boolean
-}
-type Power = 'sleep' | 'wake' | 'retry' | 'delete' | 'cancelStart'
 export interface SandboxActions {
-  power: (action: Power, sleepTarget?: MachineId) => Promise<void>
+  power: (action: SandboxPower, sleepTarget?: MachineId) => Promise<void>
   terminal: () => void
   move: (machine: MachineFacts) => void
-  preview: () => Promise<DeletePreview | null>
+  preview: SandboxPreviewRequest
   machines: readonly MachineFacts[]
 }
 
@@ -96,7 +97,7 @@ export const SandboxControls = observer(function SandboxControls({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const cloud = box.machine.cloud
-  const power = async (action: Power, sleepTarget?: MachineId) => {
+  const power = async (action: SandboxPower, sleepTarget?: MachineId) => {
     if (busy) return
     setBusy(true)
     setError('')
@@ -119,7 +120,7 @@ export const SandboxControls = observer(function SandboxControls({
       </span>
     )
   const progress = (line || lineOnly) && box.progress(session)
-  if (lineOnly && !progress) return null
+  if (lineOnly && !progress && !box.saveFailure) return null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
       {!lineOnly && (
@@ -134,7 +135,7 @@ export const SandboxControls = observer(function SandboxControls({
           <DropdownMenuContent className="w-64">
             <p className="flex items-center justify-between gap-2 px-2 py-1 text-xs text-foreground/80">
               <span className="truncate">{box.machine.name}</span>
-              <span>{sizeLabel[cloud.size]}</span>
+              <span className="shrink-0">{[sizeLabel[cloud.size], box.providerName].filter(Boolean).join(' · ')}</span>
             </p>
             {sandboxNotices(cloud, Date.now()).map((notice) => (
               <p key={notice} className="break-words px-2 pb-1 text-xs text-foreground/80">
@@ -199,6 +200,12 @@ export const SandboxControls = observer(function SandboxControls({
           </DropdownMenuContent>
         </DropdownMenu>
       )}
+      {box.saveFailure && (
+        <span role="alert" className="flex min-w-0 items-start gap-1.5 text-xs text-foreground/80 [overflow-wrap:anywhere]">
+          <AlertCircle size={13} className="mt-0.5 shrink-0 text-warning" aria-hidden="true" />
+          {box.saveFailure}
+        </span>
+      )}
       {progress && (
         <SandboxStartLine
           line={progress}
@@ -232,17 +239,15 @@ export const SandboxControls = observer(function SandboxControls({
           }}
         >
           <DialogContent>
-            <DialogTitle>
-              {dialog === 'delete'
-                ? 'Delete sandbox?'
-                : dialog === 'choose'
+            {dialog !== 'delete' && <DialogTitle>
+              {dialog === 'choose'
                   ? 'Put one to sleep'
                   : dialog === 'sleep'
                     ? sleeper
                       ? `Put ${sleeper.machine.name} to sleep?`
                       : 'Sandbox no longer available'
                     : 'Move to a machine'}
-            </DialogTitle>
+            </DialogTitle>}
             {dialog === 'choose' && (
               <>
                 <DialogDescription>
@@ -316,12 +321,12 @@ export const SandboxControls = observer(function SandboxControls({
             )}
             {dialog === 'delete' && (
               <DeleteDetails
-                key={JSON.stringify([...box.tasks, ...box.agents].map((item) => item.id))}
+                key={box.deleteKey}
                 box={box}
                 actions={actions}
                 busy={busy}
                 cancel={() => setDialog(undefined)}
-                confirm={() => power('delete')}
+                confirm={power}
               />
             )}
             {error && (
@@ -379,78 +384,60 @@ const DeleteDetails = observer(function DeleteDetails({
   actions: SandboxActions
   busy: boolean
   cancel: () => void
-  confirm: () => void
+  confirm: (action: SandboxPower) => void
 }) {
   const warningId = useId()
-  const [preview, setPreview] = useState<DeletePreview | null>()
-  // Recheck when a task or agent arrives while the confirmation is open.
-  const [request] = useState(() => actions.preview)
-  useEffect(() => {
-    let current = true
-    setPreview(undefined)
-    void request().then(
-      (value) => {
-        if (current) setPreview(value)
-      },
-      () => {
-        if (current) setPreview(null)
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [request])
+  const [view] = useState(() => new SandboxDeletion(box, actions.preview))
+  useEffect(() => view.open(), [view])
+  const action = view.confirmation
+  const work = view.preview?.work
   return (
     <>
-      <DialogDescription>
-        The sandbox and its disk will be removed. The next message to a task or agent in it makes a
-        new sandbox with the saved work.
-      </DialogDescription>
+      <DialogTitle>{view.title}</DialogTitle>
+      <DialogDescription>{sandboxDeleteDescription}</DialogDescription>
       <ul className="max-h-44 space-y-1 overflow-y-auto break-words text-xs text-foreground/80">
-        {rosterEntries('Task', preview?.tasks ?? box.tasks.map((task) => task.title))}
-        {rosterEntries('Agent', preview?.agents ?? box.agents.map(sessionDisplayName))}
+        {rosterEntries('Task', view.tasks)}
+        {rosterEntries('Agent', view.agents)}
       </ul>
-      {preview === undefined ? (
+      {view.preview === undefined ? (
         <span role="status" className="flex items-center gap-1 text-xs">
           <LoaderCircle size={13} className="motion-safe:animate-spin" />
           Checking unpushed work…
         </span>
-      ) : !preview ? (
-        <p id={warningId} role="alert" className="text-sm font-medium text-destructive">
-          Work that is not pushed is lost. Push it first if you need it.
-        </p>
       ) : (
-        <div className="text-xs">
-          {preview.work.length ? (
-            <>
-              <p className="font-medium">Unpushed work</p>
-              <ul className="my-1 max-h-36 overflow-y-auto break-words text-foreground/80">
-                {preview.work.map((work) => (
-                  <li key={work}>{work}</li>
-                ))}
+        <div id={warningId} className="space-y-2 text-sm" role={view.discarding || view.showTimeout ? 'alert' : undefined}>
+          {!!work?.length && (
+            <div className="text-xs">
+              <p className="font-medium">{view.workLabel}</p>
+              <ul className="mt-1 max-h-36 space-y-1 overflow-y-auto break-words text-foreground/80">
+                {rosterEntries('', work)}
               </ul>
-              <p>
-                {preview.saved
-                  ? 'Podium has saved this work.'
-                  : 'Podium will save this work before deleting the sandbox.'}
-              </p>
-            </>
-          ) : (
-            <p>All changes are pushed. There’s nothing to save.</p>
+            </div>
           )}
+          <p className={cn(view.discarding && 'font-medium text-destructive')}>{view.summary}</p>
+          {view.showTimeout && <p className="text-xs text-warning">{sandboxDeleteTimeout}</p>}
+        </div>
+      )}
+      {view.canDiscard && !view.discarding && (
+        <div className="space-y-1 border-t pt-3">
+          <p className="text-xs text-muted-foreground">The last save failed.</p>
+          <button type="button" className="text-sm font-medium text-destructive hover:underline"
+            disabled={busy} onClick={() => view.reviewLoss()}>
+            Delete without saving…
+          </button>
         </div>
       )}
       <DialogFooter>
-        <Button variant="ghost" disabled={busy} onClick={cancel}>
-          Cancel
+        <Button variant="ghost" disabled={busy} onClick={() => view.discarding ? view.back() : cancel()}>
+          {view.discarding ? 'Back' : 'Cancel'}
         </Button>
         <Button
           variant="destructive"
-          disabled={preview === undefined || busy}
-          aria-describedby={preview === null ? warningId : undefined}
-          onClick={confirm}
+          disabled={!action || busy}
+          aria-describedby={warningId}
+          onClick={() => action && confirm(action)}
         >
-          Delete sandbox
+          {view.confirmLabel}
         </Button>
       </DialogFooter>
     </>
@@ -465,7 +452,7 @@ function rosterEntries(kind: string, names: string[]) {
     seen.set(name, n)
     return (
       <li key={`${kind}-${name}-${n}`}>
-        {kind} · {name}
+        {kind && `${kind} · `}{name}
       </li>
     )
   })
