@@ -846,6 +846,7 @@ it('is not deleted with a branch in it that is too large to save', async () => {
   expect(await w.box(machineId)).toMatchObject({
     powerObserved: 'asleep',
     workSaved: false,
+    savedAt: null,
     saveProblem: expect.stringContaining('too large to save'),
   })
   // Never by itself, and a person's delete says why not.
