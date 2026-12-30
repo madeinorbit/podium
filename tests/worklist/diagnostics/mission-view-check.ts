@@ -152,8 +152,8 @@ function legacyDeckStates(rows: readonly FlightDeckRow[], byId: ReadonlyMap<stri
   }
   const states = new Map<string, DeckIssueState>()
   for (const row of [...rows].reverse()) {
-    const words = (children.get(row.issue.id) ?? []).map(id => ({ word: states.get(id)!.state, delegated: states.get(id)!.delegated }))
-    states.set(row.issue.id, deckIssueState(row.issue, row.sessions, { byId, children: words, coordinated: coordinated(row.issue) }))
+    const standings = (children.get(row.issue.id) ?? []).map(id => states.get(id)!.standings)
+    states.set(row.issue.id, deckIssueState(row.issue, row.sessions, { byId, children: standings, coordinated: coordinated(row.issue) }))
   }
   return states
 }

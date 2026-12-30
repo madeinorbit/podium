@@ -18,11 +18,21 @@ import { WhereTheWorkWent } from './FlightDeck'
 
 afterEach(cleanup)
 
+const standings = (word: 'working' | 'idle') => ({
+  own: { word, stale: false },
+  delegated: { word, stale: false },
+})
+
 const departure = (over: Partial<MissionDeparture> = {}): MissionDeparture =>
   ({
     issue: makeIssue({ id: 'spin', seq: 44, title: 'Session hover cards leak on unmount' }),
     originId: 'c1',
-    state: { state: 'working', delegated: 'working', label: 'Running', attention: false },
+    state: {
+      state: 'working',
+      standings: standings('working'),
+      label: 'Running',
+      attention: false,
+    },
     ...over,
   }) as MissionDeparture
 
@@ -67,7 +77,12 @@ describe('WhereTheWorkWent', () => {
     region({
       departures: [
         departure({
-          state: { state: 'idle', delegated: 'idle', label: 'Standing by', attention: true },
+          state: {
+            state: 'idle',
+            standings: standings('idle'),
+            label: 'Standing by',
+            attention: true,
+          },
         }),
       ],
     })
