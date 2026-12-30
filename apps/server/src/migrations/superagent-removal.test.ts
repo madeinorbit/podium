@@ -1,4 +1,5 @@
 import {
+  copyFileSync,
   existsSync,
   mkdtempSync,
   readdirSync,
@@ -259,6 +260,44 @@ it('retries an interrupted Superagent export without duplicating long chats', ()
     expect(readFileSync(path, 'utf8')).toBe(first)
   } finally {
     db.close()
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+it('exports newer chats on a second update after restoring the 0.4.0 snapshot', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'podium-second-upgrade-'))
+  const dbPath = join(dir, 'podium.db')
+  const archive = join(dir, 'removed-features', 'superagent')
+  const common = { workspace_id: 'local', owner_user_id: 'owner', role: 'user', created_at: AT }
+  try {
+    const db = releasedDatabase(dbPath)
+    try {
+      insert(db, 'superagent_messages', { ...common, content: 'Before upgrade' })
+      runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
+    } finally {
+      db.close()
+    }
+    const [original] = readdirSync(archive)
+    const [snapshot] = retainedSnapshotPaths(dbPath)
+    if (!snapshot || !original) throw new Error('Missing first export or snapshot')
+    copyFileSync(snapshot, dbPath)
+    const restored = openDatabase(dbPath)
+    try {
+      insert(restored, 'superagent_messages', { ...common, content: 'After rollback' })
+      insert(restored, 'superagent_messages', { ...common, thread_id: 'new', content: 'New chat' })
+      runDrizzleMigrations(restored, DRIZZLE_MIGRATIONS, { dbPath })
+    } finally {
+      restored.close()
+    }
+    const files = readdirSync(archive)
+    expect(files).toHaveLength(2)
+    const updated = readFileSync(join(archive, original), 'utf8')
+    expect(updated).toContain('Before upgrade')
+    expect(updated).toContain('After rollback')
+    const added = files.find((name) => name !== original)
+    if (!added) throw new Error('Missing new chat')
+    expect(readFileSync(join(archive, added), 'utf8')).toContain('New chat')
+  } finally {
     rmSync(dir, { recursive: true, force: true })
   }
 })
