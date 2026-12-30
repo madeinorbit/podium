@@ -24,6 +24,7 @@ interface Choices {
   onSelect?: (place: CloudPlace) => void
   parentId?: string | null
   adding?: boolean
+  taskMachineId?: string | null
   /** In a start menu the Cloud row opens the list of agents. */
   agents?: ReactNode
   expanded?: boolean
@@ -35,6 +36,7 @@ export const CloudChoices = observer(function CloudChoices({
   onSelect,
   parentId,
   adding,
+  taskMachineId,
   agents,
   expanded,
 }: Choices) {
@@ -58,6 +60,7 @@ export const CloudChoices = observer(function CloudChoices({
       onSelect={select}
       parentId={parentId}
       adding={adding}
+      taskMachineId={taskMachineId}
     />
   )
   if (expanded)
@@ -104,9 +107,10 @@ const SandboxOptions = observer(function SandboxOptions({
   onSelect,
   parentId,
   adding,
+  taskMachineId,
 }: Choices & { place: CloudPlace; onSelect: (place: CloudPlace) => void }) {
   const { choices, options, named, selected, joined, selectedLabel, size, existing } =
-    sandboxOptions(picker, picker.pool, place, adding, parentId)
+    sandboxOptions(picker, picker.pool, place, adding, parentId, taskMachineId)
   const providers = providerOptions(picker.providers, size)
   const selectedProvider =
     providers.find((option) => option.value === place.provider && !option.disabled) ?? providers[0]

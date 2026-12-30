@@ -204,7 +204,9 @@ export class SandboxPlacement {
             machineId,
             name: ref === undefined ? 'Cloud sandbox' : `Cloud sandbox ${ref}`,
             size,
-            provider: place.provider ?? null,
+            // On a separate disk an explicit size and its provider form one
+            // choice. Automatic must clear a pin inherited from the task.
+            provider: (own && ask.place.size ? ask.place : place).provider ?? null,
             madeForIssueId: sharedBy?.id ?? ask.task?.id ?? null,
           },
           plan,

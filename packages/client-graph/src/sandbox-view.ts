@@ -453,24 +453,36 @@ export function sandboxOptions(
   place: CloudPlace,
   adding?: boolean,
   parentId?: string | null,
+  taskMachineId?: string | null,
 ) {
   const choices =
     (adding || parentId) && picker.offers('named') && pool ? sandboxes(pool) : undefined
   const parent =
     parentId && picker.offers('parent') && pool ? here(pool.model('issue', parentId)) : undefined
+  // Adding to a task on an ordinary machine creates a new sandbox. Only
+  // offer to share when the current member can actually join the disk.
+  const shareTask =
+    adding &&
+    (taskMachineId === undefined || !!(pool && sandboxes(pool).at(taskMachineId)?.machine.owned))
   const options: { value: SandboxChoice; label: string }[] = [
     ...(picker.offers('task')
-      ? [{ value: 'task' as const, label: adding ? 'This task’s sandbox' : 'Its own' }]
+      ? [{ value: 'task' as const, label: shareTask ? 'This task’s sandbox' : 'Its own' }]
       : []),
-    ...(adding && picker.offers('own') ? [{ value: 'own' as const, label: 'Its own' }] : []),
+    ...(adding && (shareTask || !picker.offers('task')) && picker.offers('own')
+      ? [{ value: 'own' as const, label: 'Its own' }]
+      : []),
     ...(parent ? [{ value: 'parent' as const, label: `Shared with ${parent.title}` }] : []),
   ]
   const named = choices?.named ?? []
-  const selected = options.find((option) => option.value === (place.sandbox ?? 'task'))
+  const selection =
+    !shareTask && adding && place.sandbox === 'own' && picker.offers('task')
+      ? 'task'
+      : (place.sandbox ?? 'task')
+  const selected = options.find((option) => option.value === selection)
   const joined = named.find((machine) => machine.id === place.sandbox)
   const selectedLabel = joined ? `Join ${joined.name}` : (selected?.label ?? 'Choose sandbox')
   const size = place.size ?? picker.place.size
   const existing =
-    (adding && selected?.value === 'task') || selected?.value === 'parent' || !!joined
+    (shareTask && selected?.value === 'task') || selected?.value === 'parent' || !!joined
   return { choices, options, named, selected, joined, selectedLabel, size, existing }
 }

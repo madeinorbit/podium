@@ -176,6 +176,7 @@ function MissionAgentMenuContent({
         <CloudChoices
           picker={cloud}
           adding
+          taskMachineId={machineId ?? null}
           agents={options.map((option) => {
             const kind = issueDefaultAgentKind(option.value || defaultAgent)
             return (

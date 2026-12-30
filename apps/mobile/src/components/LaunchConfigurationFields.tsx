@@ -106,7 +106,14 @@ export const LaunchConfigurationFields = observer(function LaunchConfigurationFi
   const taskBox = picker.pool && sandboxes(picker.pool).at(issue?.machineId)
   const cloud = choice === undefined ? !!(issue?.cloudPlace || taskBox) : choice !== null
   const selectedId = cloud ? CLOUD_PLACE : value.machineId
-  const sharing = sandboxOptions(picker, picker.pool, picker.place, adding, issue?.parentId)
+  const sharing = sandboxOptions(
+    picker,
+    picker.pool,
+    picker.place,
+    adding,
+    issue?.parentId,
+    issue?.machineId,
+  )
   const pickCloud = (place: CloudPlace) => {
     setChoice(place)
     picker.remember(CLOUD_PLACE, place)

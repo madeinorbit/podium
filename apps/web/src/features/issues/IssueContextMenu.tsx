@@ -852,6 +852,7 @@ function CloudStartMenu({
             <CloudChoices
               picker={cloud}
               adding={!isIssueStartable(data.first)}
+              taskMachineId={data.first.machineId ?? null}
               parentId={data.first.parentId}
               expanded
               agents={issueAgentOptions(data.first.defaultAgent).map((option) => {
