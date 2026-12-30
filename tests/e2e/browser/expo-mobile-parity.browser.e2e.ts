@@ -1,6 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { expect, test } from '@playwright/test'
+import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
+import { harnessScratchRepo } from '../harness-env'
 import { RELAY } from './_harness'
 import { newTaskPrompt, newTaskReady } from './_new-task'
 import { openPhoneTerminal, terminalText as screenText, serverCall } from './_phone-terminal'
@@ -75,9 +77,17 @@ test('Expo New Work, task agent creation, and full terminal keyboard work end to
   await expect(page).toHaveURL(/\/mobile\/issue\//, { timeout: 30_000 })
   const issueId = decodeURIComponent(new URL(page.url()).pathname.split('/issue/')[1] ?? '')
   expect(issueId).not.toBe('')
-  // The harness's default parent branch is a commit of the Podium checkout. This
-  // task lives in the scratch repo, whose only branch to start from is `main`.
-  await serverCall(page, 'issues.update', { id: issueId, patch: { parentBranch: 'main' } })
+  // The phone remembers its project. Only the scratch repository always has
+  // main. A detached lane checkout already has its own valid parent configured.
+  const task = await page.request.get('/trpc/issues.get', {
+    headers: TRPC_REQUEST_HEADERS,
+    params: { input: JSON.stringify({ id: issueId }) },
+  })
+  expect(task.ok()).toBe(true)
+  const { repoPath } = (await task.json()).result.data
+  if (repoPath === harnessScratchRepo(Number(process.env.PORT ?? 8799))) {
+    await serverCall(page, 'issues.update', { id: issueId, patch: { parentBranch: 'main' } })
+  }
   await page.getByRole('button', { name: 'Start with agent', exact: true }).click()
   await page.screenshot({ path: resolve(ARTIFACTS, 'add-agent-to-task.png'), fullPage: true })
   await page.getByRole('button', { name: 'Start agent', exact: true }).click({ timeout: 30_000 })
