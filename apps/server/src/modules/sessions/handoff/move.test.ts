@@ -5,7 +5,6 @@
  * list are `move.end-to-end.test.ts`.
  */
 import type { HandoffBaseExport, SessionRunCommandBody } from '@podium/protocol/daemon'
-import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asSystemWrite } from '../../../plain-command-scope'
 import {
@@ -130,25 +129,37 @@ describe('a move between two machines', () => {
   })
 
   describe('a draft, which sits in the project folder', () => {
-    const DRAFT = { machineId: null, worktreePath: null, branch: null } as const
     /** The session in the project folder, on a task that was never started. */
     const drafted = async () => {
       const issue = await h.store.issues.getIssue(ISSUE)
       if (!issue) throw new Error('no issue')
-      await h.store.issues.applyWorktreeEnd(
-        ISSUE,
-        {
-          machineId: { wrote: SRC, to: DRAFT.machineId },
-          worktreePath: { wrote: issue.worktreePath ?? null, to: DRAFT.worktreePath },
-          branch: { wrote: issue.branch ?? null, to: DRAFT.branch },
-        },
-        new Date().toISOString(),
+      const { writes } = commandEndedContext(h.store).ledger
+      await asSystemWrite(
+        async () =>
+          await writes.system('issues.server').commit({
+            write: async () =>
+              await h.store.issues.applyWorktreeEnd(
+                ISSUE,
+                {
+                  machineId: { wrote: SRC, to: null },
+                  worktreePath: { wrote: issue.worktreePath ?? null, to: null },
+                  branch: { wrote: issue.branch ?? null, to: null },
+                },
+                new Date().toISOString(),
+              ),
+          }),
       )
-      await h.store.sessions.updateColumns(
-        fixtureWriteScope(),
-        SESSION,
-        { cwd: SOURCE_REPO },
-        { machineId: SRC },
+      await asSystemWrite(
+        async () =>
+          await writes.system('sessions.lifecycle').commit({
+            write: async (scope) =>
+              await h.store.sessions.updateColumns(
+                scope,
+                SESSION,
+                { cwd: SOURCE_REPO },
+                { machineId: SRC },
+              ),
+          }),
       )
     }
     /** Every leg, with what the two daemons answered about the folder. */
