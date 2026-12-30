@@ -78,8 +78,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
     },
   ]
   function seedQuotaRecords() {
-    const running = new Set<string>()
-  for (const [key, record] of base.records) {
+    for (const [key, record] of base.records) {
       if (record.entity !== 'machineAccess') continue
       const value = record.value as Record<string, unknown>
       const reading = quota.find((machine) => machine.machineId === value.machineId)

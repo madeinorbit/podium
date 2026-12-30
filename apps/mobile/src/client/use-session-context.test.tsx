@@ -7,6 +7,7 @@ import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import type { SessionCardModel } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import {
   MOBILE_SESSION_ENTITIES,
   MOBILE_SESSION_SOURCE_KEY,
@@ -254,6 +255,10 @@ async function mount(
   const data = createHeaderFixture(12),
     errors: (Error | string)[] = [],
     seen: (MobxPool | null)[] = []
+  const finished = '2026-10-02T23:00:00Z'
+  data.patch('session', SID, {
+    agentState: { state: 'idle', outcome: 'done', since: finished, turnFinishedAt: finished },
+  })
   const draftRecent = data.records.get('session:synthetic-session-1')!
   data.records.set('session:synthetic-session-1', {
     ...draftRecent,
@@ -412,6 +417,9 @@ async function mount(
     () => expect(seen.at(-1)?.row('mobileSessionReader', 'reader')).toBeTypeOf('object'),
     { timeout: 10000 },
   )
+  await act(async () => {
+    reportAgents(seen.at(-1)!, undefined, data.replica, data.running)
+  })
   if (screen !== 'probe')
     await waitFor(
       () =>

@@ -29,6 +29,8 @@ const raw: SessionView = {
   createdAt: active,
   origin: { kind: 'spawn' },
   activityAt: active,
+  finalActivityAt: active,
+  agentState: { state: 'idle', outcome: 'done', since: active, turnFinishedAt: active },
   refRepoId: asRepoId('repo-born'),
   refSeq: 42,
   refLetter: 'B',
