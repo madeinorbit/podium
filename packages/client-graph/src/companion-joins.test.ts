@@ -91,6 +91,25 @@ it('preserves display parity against the frozen base synthetic corpus', () => {
   } finally { f.dispose() }
 })
 
+it('leaves machine and repository fields live on an already joined session', () => {
+  const f = fixture(1)
+  const reads = vi.spyOn(f.pool, 'row')
+  try {
+    const row = sessionRow(f.pool, 'session-1')
+    if (!row || typeof row === 'symbol') throw new Error('Missing resident session')
+    expect(reads.mock.calls.every(([kind]) => kind === 'session')).toBe(true)
+    expect(row.machineName).toBe('Workstation')
+    expect(row.displayRef).toBe('POD-2-A')
+    f.change('machines', 'host', { name: 'Updated machine' })
+    f.change('repos', 'project', { prefix: 'NEXT' })
+    expect(row.machineName).toBe('Updated machine')
+    expect(row.displayRef).toBe('NEXT-2-A')
+  } finally {
+    reads.mockRestore()
+    f.dispose()
+  }
+})
+
 it('shares the repo facade across cold joins while path and prefix stay independent', () => {
   const f = fixture(4)
   const reads = vi.spyOn(f.pool, 'row')
