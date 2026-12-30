@@ -9,7 +9,7 @@
  *
  * ONE CORPUS, BOTH ENGINES. A SQLite store is written through the server's own paths (a
  * registry booted on it, machines, issues with a parent and a dependency, sessions on them,
- * a daemon's bind of each, mail to a session and to an issue over tRPC), and every row is copied into a fresh Postgres database. Then
+ * a daemon's bind of each, mail to a session and to an issue over tRPC), and the same rows are put in a fresh Postgres database. Then
  * every record kind's builder (`serverRecordBuilders()`) streams every record from each
  * engine, with the same clock, and each record's `JSON.stringify(record.value)` must be
  * equal byte for byte, with the same ids on both.
@@ -176,7 +176,7 @@ async function sqliteCorpus(): Promise<SessionStore> {
   return store
 }
 
-/** Copy every row of the SQLite store into the Postgres database, below any capture. */
+/** Copy the SQLite store below capture, verifying rows already seeded by the migrations. */
 async function copyInto(
   store: SessionStore,
   executor: RootStoreExecutor<QueryClient>,
@@ -191,6 +191,12 @@ async function copyInto(
     const pgTable = (PG_TABLES as Record<string, unknown>)[key]
     if (!is(pgTable, PgTable)) continue
     const rows = (await from.select().from(sqliteTable as never)) as Record<string, unknown>[]
+    // Both migration chains seed the single schema floor. Verify its contents before
+    // copying the corpus so a second insert cannot collide with the Postgres migration.
+    if (name === 'schema_floor') {
+      expect(await to.select().from(pgSchema.schemaFloor)).toEqual(rows)
+      continue
+    }
     if (rows.length > 0) copies.push({ table: pgTable, rows })
   }
   let copied = 0
