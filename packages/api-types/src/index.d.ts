@@ -8743,6 +8743,7 @@ type AppRouter = TRPC.TRPCBuiltRouter<{
             };
             output: {
                 newCwd: string;
+                notice?: string | undefined;
                 ok: true;
             };
             meta: unknown;
