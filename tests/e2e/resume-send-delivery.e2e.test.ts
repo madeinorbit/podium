@@ -29,6 +29,7 @@ import { asMachineId, firstAdminMemberId } from '@podium/model'
 import { readOrCreateLocalMachineId } from '@podium/runtime/local-machine'
 import { afterAll, describe, expect, it } from 'vitest'
 import { type DaemonOptions, startDaemon } from '../../apps/daemon/src/daemon'
+import { agentStateNow } from '../../apps/server/src/test-support/agent-state-body'
 import { startServer } from '../../apps/server/src/test-support/enrolled-server'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
 
@@ -158,6 +159,7 @@ async function startWorld(prefix: string) {
           ...payload,
         }),
       }),
+    agent: (id: Parameters<typeof agentStateNow>[1]) => agentStateNow(srv.registry.sessionStore, id),
     row: async (sessionId: string) => {
       const current = sessions.sessions.get(sessionId as never)
       if (current?.spawnFailure) throw new Error(`spawn refused: ${current.spawnFailure}`)
@@ -242,7 +244,7 @@ describe('e2e: a send to an ended claude-code session', () => {
       await waitFor(
         async () => {
           const current = await row(sessionId)
-          return current?.resume?.value === world.nativeId && current.agentState?.phase === 'idle'
+          return current?.resume?.value === world.nativeId && (await world.agent(sessionId))?.state === 'idle'
         },
         20_000,
         'idle with a resume ref',
