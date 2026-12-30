@@ -34,7 +34,7 @@ it('refreshes related task and mission costs on turn end or stage change, withou
       cwd: '/repo',
       archived: false,
       agentState: { state, since: '2026-11-08T00:00:00Z' },
-      lastActiveAt: '2026-11-08T00:00:00Z',
+      activityAt: '2026-11-08T00:00:00Z',
     } as RowRecord['value'],
   })
   pool.apply({

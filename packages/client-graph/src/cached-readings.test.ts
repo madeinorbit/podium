@@ -49,7 +49,7 @@ const session = (id: Id) => ({
   status: 'live',
   archived: false,
   createdAt: RECORD[id],
-  lastActiveAt: RECORD[id],
+  activityAt: RECORD[id],
   readAt: iso(T0 + 3_000),
   agentState: { state: 'working', since: RECORD[id] },
 })

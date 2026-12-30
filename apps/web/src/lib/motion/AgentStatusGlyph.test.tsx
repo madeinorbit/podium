@@ -19,7 +19,7 @@ function session(over: Partial<SessionViewInput>): SessionView {
     cwd: '/w',
     status: 'live',
     machineOnline: true,
-    lastActiveAt: '2026-07-14T12:00:00.000Z',
+    activityAt: '2026-07-14T12:00:00.000Z',
     ...over,
   } as SessionView
 }

@@ -41,7 +41,7 @@ function session(id: string, patch: Partial<SessionView> = {}): SessionView {
     cwd: '/synthetic/header',
     machineId: HOSTS[0],
     resumable: true,
-    lastActiveAt: stamp(),
+    activityAt: stamp(),
     agentState: state('idle'),
     ...patch,
   } as SessionView
@@ -539,7 +539,7 @@ describe('incremental header sessions', () => {
     f.change('cold-0', {
       status: 'live',
       agentState: state('working', NOW + 1000),
-      lastActiveAt: stamp(NOW + 1000),
+      activityAt: stamp(NOW + 1000),
     })
     let ids: string[] = []
     const stop = autorun(() => {

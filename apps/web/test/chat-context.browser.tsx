@@ -82,7 +82,7 @@ for (let index = rows - Math.min(rows, 100); index < rows; index++) {
       status: 'exited',
       stoppedAt: '2020-01-01T00:00:00Z',
       archived: true,
-      lastActiveAt: '2020-01-01T00:00:00Z',
+      activityAt: '2020-01-01T00:00:00Z',
     },
   })
 }

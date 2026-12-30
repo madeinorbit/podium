@@ -14,7 +14,7 @@ const session = {
   status: 'live',
   agentKind: 'claude-code',
   createdAt: at,
-  lastActiveAt: at,
+  activityAt: at,
   agentState: { state: 'working', since: at, turnStartedAt: at },
 }
 const stop = {
@@ -38,7 +38,7 @@ export function scene(value: string) {
         id: sessionId,
         value: {
           ...session,
-          ...(value === 'working' ? { lastActiveAt: '2026-12-14T06:01:00.000Z' } : {}),
+          ...(value === 'working' ? { activityAt: '2026-12-14T06:01:00.000Z' } : {}),
           ...(value === 'idle'
             ? { agentState: { ...session.agentState, state: 'idle', outcome: 'done' } }
             : {}),

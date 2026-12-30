@@ -30,7 +30,7 @@ const seat = (sessionId: string, issueId: string | undefined, patch: Row = {}): 
   status: 'live',
   title: sessionId,
   createdAt: stamp(0),
-  lastActiveAt: stamp(1),
+  activityAt: stamp(1),
   ...patch,
 })
 
@@ -47,7 +47,7 @@ function catalog(parents: number, extra: { issues?: Row[]; sessions?: Row[] } = 
           stage: c === 0 ? 'done' : 'planning',
         }),
       )
-    sessions.push(seat(`s${n}-a`, `p${n}`), seat(`s${n}-b`, `p${n}`, { lastActiveAt: stamp(2) }))
+    sessions.push(seat(`s${n}-a`, `p${n}`), seat(`s${n}-b`, `p${n}`, { activityAt: stamp(2) }))
   }
   issues.push(...(extra.issues ?? []))
   sessions.push(...(extra.sessions ?? []))

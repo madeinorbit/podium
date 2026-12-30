@@ -42,7 +42,7 @@ describe('Work voice projections', () => {
         agentKind: 'codex',
         title: 'Agent',
         cwd: '/repo',
-        lastActiveAt: stamp,
+        activityAt: stamp,
         agentState: { since: stamp, ...agentState },
       },
     })

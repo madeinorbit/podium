@@ -89,7 +89,7 @@ replica.applySnapshot('sessions', [
     status: 'live',
     machineId: 'fixture-machine',
     createdAt: new Date().toISOString(),
-    lastActiveAt: new Date().toISOString(),
+    activityAt: new Date().toISOString(),
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,

@@ -107,7 +107,7 @@ const session = (patch: Partial<SessionView> = {}): SessionView =>
     cwd: '/home/dev/podium',
     status: 'live',
     createdAt: '2026-08-27T10:00:00.000Z',
-    lastActiveAt: '2026-08-27T10:00:00.000Z',
+    activityAt: '2026-08-27T10:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     title: 'Draft agent',

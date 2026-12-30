@@ -59,7 +59,7 @@ it('preserves desktop New task summary and picker output with one activity query
         cwd,
         status: 'live',
         createdAt: at,
-        lastActiveAt: at,
+        activityAt: at,
       },
     })
     let rows = [

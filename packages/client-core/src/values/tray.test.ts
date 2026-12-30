@@ -29,7 +29,7 @@ const session = (over: Partial<SessionViewInput>): SessionView =>
     status: 'live',
     machineOnline: true,
     createdAt: 't',
-    lastActiveAt: 't',
+    activityAt: 't',
     cwd: '/r/wt',
     agentState: { state: 'working', since: 't' },
     ...over,

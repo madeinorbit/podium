@@ -50,7 +50,7 @@ const session = (id: string, issueId: string, phase: string, patch: Row = {}): R
   cwd: '/synthetic',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   readAt: stamp,
   agentState: { phase },
   ...patch,

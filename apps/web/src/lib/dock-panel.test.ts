@@ -23,7 +23,7 @@ function sess(id: string, cwd: string, over: Partial<SessionViewInput> = {}): Se
   return {
     sessionId: id,
     cwd,
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     machineId: undefined,
     archived: false,
     ...over,
@@ -56,7 +56,7 @@ describe('readStoredDockTab', () => {
 
 describe('resolveActiveWorktree', () => {
   const s1 = sess('s1', '/wt/a', { machineId: 'm1' })
-  const s2 = sess('s2', '/wt/b', { lastActiveAt: '2026-07-02T00:00:00.000Z' })
+  const s2 = sess('s2', '/wt/b', { activityAt: '2026-07-02T00:00:00.000Z' })
 
   it('uses paneA session cwd', () => {
     expect(resolveActiveWorktree({ paneA: 's1', fileTabs: [], sessions: [s1, s2] })).toEqual({
@@ -106,7 +106,7 @@ describe('resolveActiveWorktree', () => {
   it('skips archived sessions in the fallback and returns null when empty', () => {
     const archived = sess('s3', '/wt/z', {
       archived: true,
-      lastActiveAt: '2026-07-09T00:00:00.000Z',
+      activityAt: '2026-07-09T00:00:00.000Z',
     })
     expect(
       resolveActiveWorktree({ paneA: null, fileTabs: [], sessions: [archived, s1] })?.cwd,

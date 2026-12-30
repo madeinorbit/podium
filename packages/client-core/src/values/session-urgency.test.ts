@@ -24,7 +24,7 @@ function session(id: string, over: Partial<SessionView> = {}): SessionView {
     cwd: '/w',
     status: 'live',
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: new Date(NOW - HOUR).toISOString(),
+    activityAt: new Date(NOW - HOUR).toISOString(),
     origin: { kind: 'spawn' },
     archived: false,
     busy: false,
@@ -52,9 +52,9 @@ describe('sortSessionsForSidebar', () => {
   it('de-emphasises a SNOOZED attention session below an un-snoozed one, even when it is more recent', () => {
     const snoozed = needsYou('snoozed', {
       snoozedUntil: new Date(NOW + HOUR).toISOString(),
-      lastActiveAt: new Date(NOW - 60_000).toISOString(),
+      activityAt: new Date(NOW - 60_000).toISOString(),
     })
-    const awake = needsYou('awake', { lastActiveAt: new Date(NOW - 10 * HOUR).toISOString() })
+    const awake = needsYou('awake', { activityAt: new Date(NOW - 10 * HOUR).toISOString() })
     expect(sortSessionsForSidebar([snoozed, awake], NOW).map((s) => s.sessionId)).toEqual([
       'awake',
       'snoozed',
@@ -64,7 +64,7 @@ describe('sortSessionsForSidebar', () => {
   it('keeps working sessions at the bottom, under both attention ranks', () => {
     const order = sortSessionsForSidebar(
       [
-        working('busy', { lastActiveAt: new Date(NOW - 60_000).toISOString() }),
+        working('busy', { activityAt: new Date(NOW - 60_000).toISOString() }),
         needsYou('snoozed', { snoozedUntil: new Date(NOW + HOUR).toISOString() }),
         needsYou('awake'),
       ],
@@ -84,14 +84,14 @@ describe('mostUrgentSession', () => {
   it('prefers the more URGENT session over the more RECENT one', () => {
     // The working session is 59 minutes fresher; urgency still wins, because the
     // row's dot answers "does this need me", not "what moved last".
-    const stale = needsYou('blocked', { lastActiveAt: new Date(NOW - HOUR).toISOString() })
-    const fresh = working('busy', { lastActiveAt: new Date(NOW - 60_000).toISOString() })
+    const stale = needsYou('blocked', { activityAt: new Date(NOW - HOUR).toISOString() })
+    const fresh = working('busy', { activityAt: new Date(NOW - 60_000).toISOString() })
     expect(mostUrgentSession([fresh, stale], NOW)?.sessionId).toBe('blocked')
   })
 
   it('falls back to recency only WITHIN one rank', () => {
-    const older = needsYou('older', { lastActiveAt: new Date(NOW - 5 * HOUR).toISOString() })
-    const newer = needsYou('newer', { lastActiveAt: new Date(NOW - HOUR).toISOString() })
+    const older = needsYou('older', { activityAt: new Date(NOW - 5 * HOUR).toISOString() })
+    const newer = needsYou('newer', { activityAt: new Date(NOW - HOUR).toISOString() })
     expect(mostUrgentSession([older, newer], NOW)?.sessionId).toBe('newer')
   })
 

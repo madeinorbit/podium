@@ -4,9 +4,9 @@ import { repoUsageAt } from './compose/machines/facts'
 import { createRepositoryUsageSelector, indexedRepoUsageAt } from './repository-usage'
 
 type Session = Parameters<ReturnType<typeof createRepositoryUsageSelector>>[0][number]
-const session = (cwd: string, lastActiveAt = '2026-09-18T12:00:00Z'): Session => ({
+const session = (cwd: string, activityAt = '2026-09-18T12:00:00Z'): Session => ({
   cwd,
-  lastActiveAt,
+  activityAt,
   agentKind: 'claude-code',
 })
 const repo = (path: string, worktrees: string[] = []) => ({

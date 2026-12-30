@@ -153,7 +153,7 @@ export function checkChatContext(
         name,
         archived,
         status,
-        lastActiveAt,
+        activityAt,
         agentKind,
       }) => ({
         sessionId,
@@ -164,7 +164,7 @@ export function checkChatContext(
         name,
         archived,
         status,
-        lastActiveAt,
+        activityAt,
         agentKind,
       }),
     )

@@ -38,8 +38,8 @@ function fixture(scale: 1 | 4) {
     load: () => undefined, schedule: () => () => {},
   })
   pool.sources.register(['settingsCatalog', 'settingsRepository', 'settingsMachine'], new SettingsSource(owner))
-  const session = (id: string, cwd: string, lastActiveAt = old): RowRecord => ({
-    kind: 'session', id, value: { sessionId: id, cwd, lastActiveAt, createdAt: old,
+  const session = (id: string, cwd: string, activityAt = old): RowRecord => ({
+    kind: 'session', id, value: { sessionId: id, cwd, activityAt, createdAt: old,
       agentKind: 'codex', status: 'live', archived: false },
   } as RowRecord)
   pool.apply({ type: 'replace', rows: [
@@ -69,7 +69,7 @@ async function measured(scale: 1 | 4, demand: boolean) {
         f.session('visible', f.repos[0]!.worktrees[0]!.path, '2026-10-04T12:00:00Z'),
       ] }))
     }, { pool: f.pool })
-    expect(omitGone(f.pool.row('session', 'visible'))).toMatchObject({ lastActiveAt: '2026-10-04T12:00:00Z' })
+    expect(omitGone(f.pool.row('session', 'visible'))).toMatchObject({ activityAt: '2026-10-04T12:00:00Z' })
     expect(f.pool.queries.activity(questions[0]!)).toBe(Date.parse('2026-10-04T12:00:00Z'))
     expect(invalidations).toBe(demand ? 1 : 0)
     return heartbeat.work
@@ -87,7 +87,7 @@ it.each([false, true])('keeps one apply heartbeat flat at 1x/4x (retained demand
 
 const session = (id: string, cwd: string, patch: object = {}): RowRecord => ({
   kind: 'session', id,
-  value: { sessionId: id, cwd, createdAt: old, lastActiveAt: stamp,
+  value: { sessionId: id, cwd, createdAt: old, activityAt: stamp,
     agentKind: 'codex', status: 'live', archived: false, ...patch },
 } as RowRecord)
 
@@ -117,7 +117,7 @@ it('tracks only addressed activity paths, exact matches and agent membership', (
     expect(values.agents).toEqual([0])
     update(session('moving', '/target/child', { agentKind: 'shell', title: 'Renamed' }))
     expect(values.within).toHaveLength(1)
-    update(session('moving', '/target/child', { agentKind: 'shell', lastActiveAt: '2027-01-01T00:00:00Z' }))
+    update(session('moving', '/target/child', { agentKind: 'shell', activityAt: '2027-01-01T00:00:00Z' }))
     expect(values.within.at(-1)).toBe(Date.parse('2027-01-01T00:00:00Z'))
     expect(values.exact).toEqual([0])
     expect(values.agents).toEqual([0])

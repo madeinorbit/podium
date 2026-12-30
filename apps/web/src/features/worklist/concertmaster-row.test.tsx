@@ -44,7 +44,7 @@ function poolWith(session: object, feature = true): MobxPool {
           status: 'live',
           archived: false,
           createdAt: stamp,
-          lastActiveAt: stamp,
+          activityAt: stamp,
           agentState: {
             phase: 'idle',
             since: stamp,

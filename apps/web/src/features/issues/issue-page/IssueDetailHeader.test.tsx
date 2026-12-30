@@ -26,7 +26,7 @@ const working = (id: string): SessionView =>
     name: `Agent ${id}`,
     status: 'live',
     archived: false,
-    lastActiveAt: '2026-08-10T12:00:00.000Z',
+    activityAt: '2026-08-10T12:00:00.000Z',
     agentState: { phase: 'working', since: '2026-08-10T12:00:00.000Z', nativeSubagentCount: 0 },
   }) as unknown as SessionView
 

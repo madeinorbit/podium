@@ -43,7 +43,7 @@ const session = (sessionId: string, issueId: string, phase: string) => ({
   agentKind: 'codex',
   cwd: '/mission',
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   agentState: { phase },
 })
 

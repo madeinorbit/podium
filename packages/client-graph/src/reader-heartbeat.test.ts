@@ -25,7 +25,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
     refSeq: 1,
     refLetter: 'a',
     createdAt: '2026-10-01',
-    lastActiveAt: '2026-10-01',
+    activityAt: '2026-10-01',
   }
   const apply = (value: object) => {
     const event: RowSourceEvent = {
@@ -37,7 +37,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
   try {
     apply(row)
     const before = pool.queries.residentUpdates
-    apply({ ...row, lastActiveAt: '2026-10-09' })
+    apply({ ...row, activityAt: '2026-10-09' })
     const delta = Object.fromEntries(
       Object.entries(pool.queries.residentUpdates).map(([key, count]) => [
         key,
@@ -81,9 +81,9 @@ it('matches complete question rebuilds across individual field edits, visibility
     refSeq: 1,
     refLetter: 'a',
     createdAt: '2026-10-01',
-    lastActiveAt: '2026-10-01',
+    activityAt: '2026-10-01',
   }
-  const other = { ...row, sessionId: 'other', lastActiveAt: '2026-10-02' }
+  const other = { ...row, sessionId: 'other', activityAt: '2026-10-02' }
   const read = (index: ReturnType<typeof createSessionQuestions>) => ({
     facts: index.fact('active'),
     recent: index.recent(),
@@ -113,7 +113,7 @@ it('matches complete question rebuilds across individual field edits, visibility
   }
   check(row)
   for (const patch of [
-    { lastActiveAt: '2026-10-09' },
+    { activityAt: '2026-10-09' },
     { draftUpdatedAt: '2026-10-10' },
     { title: 'Renamed' },
     { archived: true },
@@ -191,7 +191,7 @@ it('matches full facet filing through resident field edits and reused addresses'
   check(row)
   expect(index.ids({ kind: 'sessionReference', ref: 'POD-1-A' })).toEqual(['active'])
   for (const patch of [
-    { lastActiveAt: '2026-10-09' },
+    { activityAt: '2026-10-09' },
     { title: 'Renamed' },
     { archived: true },
     { agentKind: 'shell' },
@@ -242,7 +242,7 @@ it.each([
         agentKind: 'codex',
         status: 'live',
         archived: false,
-        lastActiveAt: '2026-10-01',
+        activityAt: '2026-10-01',
         createdAt: '2026-10-01',
         machineId: 'machine',
         ...patch,
@@ -354,7 +354,7 @@ it.each([
       membership = vi.spyOn(source, 'readerContains')
     const checks = pool.queries.counts.revisionChecks
     const probes = pool.queries.counts.membershipChecks
-    apply({ type: 'update', rows: [session('active', { lastActiveAt: '2026-10-09' })] })
+    apply({ type: 'update', rows: [session('active', { activityAt: '2026-10-09' })] })
     console.info(
       '[query heartbeat]',
       JSON.stringify({
@@ -417,7 +417,7 @@ it('routes projected membership once per changed key and retains both projection
     expect(first).toEqual(['a'])
     expect(second).toEqual(['a'])
     let before = pool.queries.counts.membershipChecks
-    pool.apply({ type: 'update', rows: [session({ lastActiveAt: '2026-10-09' })] })
+    pool.apply({ type: 'update', rows: [session({ activityAt: '2026-10-09' })] })
     expect(pool.queries.counts.membershipChecks - before).toBe(0)
     before = pool.queries.counts.membershipChecks
     pool.apply({ type: 'update', rows: [session({ status: 'live' })] })

@@ -43,7 +43,7 @@ async function openDraft(archived: boolean) {
         'parked',
         session('parked', {
           status: 'hibernated',
-          lastActiveAt: OLD,
+          finalActivityAt: OLD,
           issueId: 'd1',
           archived,
         }) as Record<string, unknown>,

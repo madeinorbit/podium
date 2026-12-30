@@ -28,7 +28,7 @@ const raw: SessionView = {
   archived: false,
   createdAt: active,
   origin: { kind: 'spawn' },
-  lastActiveAt: active,
+  activityAt: active,
   refRepoId: asRepoId('repo-born'),
   refSeq: 42,
   refLetter: 'B',

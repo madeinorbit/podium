@@ -31,7 +31,7 @@ it('resolves one sidebar menu with equal first/repeated row work at 1x/4x unrela
       agentKind: 'codex',
       harnessHandoff: true,
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
     } satisfies SliceSession & { harnessHandoff: boolean }
     const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }))
     pool.apply({
@@ -124,7 +124,7 @@ it('keeps an addressed pending member in the sidebar menu until its payload sett
     harnessHandoff: true,
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
   } satisfies SliceSession & { harnessHandoff: boolean }
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }))
   pool.apply({

@@ -118,7 +118,7 @@ const agent = (id: string, issueId: string, title: string, phase = 'idle') =>
     cwd: '/src/podium',
     status: 'live',
     createdAt: '2026-08-04T20:15:44.230Z',
-    lastActiveAt: '2026-08-04T20:15:44.230Z',
+    activityAt: '2026-08-04T20:15:44.230Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -147,7 +147,7 @@ describe('MissionDeck', () => {
     await act(async () => {
       replica.applyChanges(
         'sessions',
-        [{ ...session, lastActiveAt: '2026-08-04T20:16:04.230Z' }],
+        [{ ...session, activityAt: '2026-08-04T20:16:04.230Z' }],
         [],
       )
     })

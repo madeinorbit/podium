@@ -288,7 +288,7 @@ for (const scale of [1, 4])
     // heartbeat after the selected session's first unread transition settles.
     await act(async () =>
       fixture.patch('session', 'synthetic-session-11', {
-        lastActiveAt: new Date(Date.now() + 30000).toISOString(),
+        activityAt: new Date(Date.now() + 30000).toISOString(),
       }),
     )
     await act(async () => {})
@@ -297,7 +297,7 @@ for (const scale of [1, 4])
     const order = screen.getAllByRole('option').map((row) => row.textContent)
     await act(async () =>
       fixture.patch('session', 'synthetic-session-11', {
-        lastActiveAt: new Date(Date.now() + 60000).toISOString(),
+        activityAt: new Date(Date.now() + 60000).toISOString(),
       }),
     )
     expect(commits).toBe(before)

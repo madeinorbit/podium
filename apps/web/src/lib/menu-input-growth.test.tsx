@@ -95,7 +95,7 @@ function fixture(scale: number) {
     origin: { kind: 'spawn' },
     readAt: null,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
   }
   const hidden = Array.from(
     { length: 32 * scale },
@@ -332,7 +332,7 @@ it('measures opened menu and handoff inputs at 1x and 4x hidden data', async () 
             {
               kind: 'session',
               id: sessionId,
-              value: { ...before, lastActiveAt: '2026-10-06T12:01:00Z' },
+              value: { ...before, activityAt: '2026-10-06T12:01:00Z' },
             },
           ],
         }),

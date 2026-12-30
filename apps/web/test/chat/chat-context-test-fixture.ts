@@ -62,7 +62,7 @@ export async function createChatContextFixture(resumeTwins = false) {
     machineId: asMachineId('chat-machine'),
     status: index ? ('exited' as const) : ('live' as const),
     archived: index > 0,
-    lastActiveAt: index ? '2020-01-01T00:00:00Z' : '2026-10-01T12:00:00Z',
+    activityAt: index ? '2020-01-01T00:00:00Z' : '2026-10-01T12:00:00Z',
   })) as Store['sessions']
   if (resumeTwins) {
     const cold = rawSessions[1]!
@@ -74,7 +74,7 @@ export async function createChatContextFixture(resumeTwins = false) {
       sessionId: asSessionId('parked-twin'),
       displayRef: 'SYN-2-B',
       refLetter: 'B',
-      lastActiveAt: '2021-01-01T00:00:00Z',
+      activityAt: '2021-01-01T00:00:00Z',
     })
     rawSessions.push({
       ...rawSessions[0]!,

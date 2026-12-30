@@ -15,7 +15,7 @@ it.each([
   const row = (status: string, conversationId = 'group', patch: object = {}) => ({
     resume: { kind: 'codex', value: conversationId },
     status,
-    lastActiveAt: '2026-10-01',
+    activityAt: '2026-10-01',
     ...patch,
   })
   const change = (id: string, next?: Record<string, unknown>) => {
@@ -45,17 +45,17 @@ it.each([
   for (let i = 0; i < 32 * scale; i++) change(`history-${i}`, row('exited'))
   change('active', row('live'))
   keeps.mockClear()
-  change('active', row('live', 'group', { lastActiveAt: '2026-10-09' }))
+  change('active', row('live', 'group', { activityAt: '2026-10-09' }))
   console.info(
     '[resume heartbeat]',
     JSON.stringify({ scale, activeChecks: keeps.mock.calls.length }),
   )
   expect(keeps.mock.calls.length).toBe(2)
-  change('history-0', row('exited', 'group', { lastActiveAt: '2026-10-10' }))
+  change('history-0', row('exited', 'group', { activityAt: '2026-10-10' }))
   change('second-active', row('live'))
   change('active', row('exited'))
   change('second-active', row('hibernated'))
-  change('history-0', row('hibernated', 'group', { lastActiveAt: '2026-10-11' }))
+  change('history-0', row('hibernated', 'group', { activityAt: '2026-10-11' }))
   change('history-0', row('exited', 'other'))
   change('active', row('live', 'other'))
   change('second-active', row('live', 'other'))
@@ -87,11 +87,11 @@ it('matches rebuilt cwd activity and presence when paths, kind, and visibility c
     index.set(id, next)
     check()
   }
-  change('a', { cwd: '/repo/nested', agentKind: 'codex', lastActiveAt: '2026-10-01' })
+  change('a', { cwd: '/repo/nested', agentKind: 'codex', activityAt: '2026-10-01' })
   const pathsBefore = index.activityPathsBuilt
-  change('a', { lastActiveAt: '2026-10-09' })
+  change('a', { activityAt: '2026-10-09' })
   expect(index.activityPathsBuilt - pathsBefore).toBe(0)
-  change('b', { cwd: '/repo', agentKind: 'codex', lastActiveAt: '2026-10-08' })
+  change('b', { cwd: '/repo', agentKind: 'codex', activityAt: '2026-10-08' })
   change('a', { agentKind: 'shell' })
   change('a', { cwd: '/other' })
   change('a', { cwd: 'C:\\repo\\nested', agentKind: 'codex' })

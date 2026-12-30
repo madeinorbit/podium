@@ -41,7 +41,7 @@ function fixture() {
     cwd: '/synthetic',
     agentKind: 'codex',
     status: 'live',
-    lastActiveAt: activity,
+    activityAt: activity,
     archived: false,
     unread: id === 'seat' ? !sessionReadAt || sessionReadAt < activity : true,
     readAt: id === 'seat' ? sessionReadAt : null,

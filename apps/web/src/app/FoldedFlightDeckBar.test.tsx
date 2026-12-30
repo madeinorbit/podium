@@ -67,7 +67,7 @@ async function mount(
     status: 'live',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { phase },
   })) as unknown as SessionView[]
   const pool = fullDevice(

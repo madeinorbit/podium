@@ -449,7 +449,7 @@ it('keeps long identity, shared state, dependency locks and position hooks at ar
     cwd: '/synthetic',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     readAt: stamp,
     agentState: { phase: id === 'coord' ? 'needs_user' : 'idle' },
   }))
@@ -548,7 +548,7 @@ it('reserves the first phase-content slot for seats, brightens its rail and pres
         cwd: '/synthetic',
         archived: false,
         createdAt: stamp,
-        lastActiveAt: stamp,
+        activityAt: stamp,
         readAt: stamp,
         agentState: { phase: 'idle' },
       },
@@ -600,7 +600,7 @@ it('keeps the coordinator above and helpers atop the groups through filters, sea
       status: 'live',
       cwd: '/synthetic',
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       agentState: { phase: 'idle' },
     })),
   )

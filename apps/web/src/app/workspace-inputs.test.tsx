@@ -45,7 +45,7 @@ function fixture(size = 128) {
       archived: true,
       createdAt: '2020-01-01T00:00:00Z',
       stoppedAt: '2020-01-01T00:00:00Z',
-      lastActiveAt: '2020-01-01T00:00:00Z',
+      activityAt: '2020-01-01T00:00:00Z',
       readAt: '2020-01-02T00:00:00Z',
     }),
   )

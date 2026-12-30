@@ -24,7 +24,7 @@ const session = (id: string, machineId: string) => ({
   status: 'live',
   cwd: `/w/${id}`,
   machineId,
-  lastActiveAt: at,
+  activityAt: at,
   agentState: { state: 'idle', since: at, outcome: 'done' },
 })
 

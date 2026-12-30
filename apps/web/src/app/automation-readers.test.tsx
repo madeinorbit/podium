@@ -227,7 +227,7 @@ it('enabled list, launch and run readers execute zero legacy derivations and mat
   await act(async () => {
     for (let step = 1; step <= 20; step++)
       fixture.patch('session', 'synthetic-session-0', {
-        lastActiveAt: new Date(Date.now() + step).toISOString(),
+        activityAt: new Date(Date.now() + step).toISOString(),
       })
     await Promise.resolve()
   })

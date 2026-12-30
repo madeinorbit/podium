@@ -232,7 +232,7 @@ async function prepareObservedReplay() {
   for(const [kind,count] of Object.entries(rates))for(let index=0;index<count;index++) {
     const at=new Date(corpus.fixedNow+600000+index*1000).toISOString()
     let changes,frame
-    if(kind==='heartbeat')changes=[{...heartbeat,value:{...heartbeat.value,lastActiveAt:at}}]
+    if(kind==='heartbeat')changes=[{...heartbeat,value:{...heartbeat.value,activityAt:at}}]
     if(kind==='issueChange')changes=[projection,...(legacy?[legacy]:[])].map(row=>({...row,value:{...row.value,title:`Observed issue revision ${index}`}}))
     if(kind==='conversation')changes=[{entity:'conversation',entityId:'comparison-observed-conversation',value:{id:'comparison-observed-conversation',agentKind:'claude-code',providerId:'claude-code',title:'Observed conversation fixture',createdAt:at,updatedAt:at,messageCount:index+1,sizeBytes:1024*(index+1)}}]
     if(kind==='machine')frame={type:'machinesChanged',machines:machines.map((machine,i)=>i===0?{...machine,lastSeenAt:at}:machine)}
@@ -908,7 +908,7 @@ async function background(f) {
   for(const [kind,row] of (heartbeatOnly?[['heartbeat',heartbeat]]:[['heartbeat',heartbeat],['issue-change',issue]])) {
     if(!row){result.unavailable.push({action:`background-${kind}`,reason:'No fixture target'});continue}
     for(let i=0;i<samples+diagnosticSamples;i++) {
-      const value={...row.value,...(kind==='heartbeat'?{lastActiveAt:new Date(corpus.fixedNow+10000+i*1000).toISOString()}:{title:`Background issue revision ${i}`})}
+      const value={...row.value,...(kind==='heartbeat'?{activityAt:new Date(corpus.fixedNow+10000+i*1000).toISOString()}:{title:`Background issue revision ${i}`})}
       await metricWindow(kind,async()=>kind==='issue-change'?pushChanges(issueChanges(value)):push(row.entity,row.entityId,value),heartbeatOnly && i>=samples)
     }
   }
@@ -935,7 +935,7 @@ async function background(f) {
   // Activity-window replay: 30 heartbeats/min and 10 issue changes/min;
   // output is an explicitly synthetic assumption of two terminal frames/sec.
   for(let tick=0;tick<120;tick++) {
-    if(heartbeat && tick%4===0){push(heartbeat.entity,heartbeat.entityId,{...heartbeat.value,lastActiveAt:new Date(corpus.fixedNow+720000+tick*500).toISOString()});delivered.heartbeat++;traffic.syntheticHeartbeat++}
+    if(heartbeat && tick%4===0){push(heartbeat.entity,heartbeat.entityId,{...heartbeat.value,activityAt:new Date(corpus.fixedNow+720000+tick*500).toISOString()});delivered.heartbeat++;traffic.syntheticHeartbeat++}
     if(issue && tick%12===0){pushChanges(issueChanges({...issue.value,title:`Live idle revision ${tick}`}));delivered.issueChange++;traffic.syntheticIssue++}
     if(outputAvailable){output(targetSession,`operator output frame ${tick}\r\n`);delivered.sessionOutput++}
     await pause(Math.max(0,began+(tick+1)*500-Date.now()))

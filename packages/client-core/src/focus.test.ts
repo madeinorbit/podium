@@ -28,7 +28,7 @@ function meta(over: Partial<SessionView> & { sessionId: SessionId }): SessionVie
     status: 'live',
     machineOnline: true,
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -116,12 +116,12 @@ describe('shared focus selectors', () => {
   it('orders each focus group by effective recency', () => {
     const old = meta({
       sessionId: asSessionId('old'),
-      lastActiveAt: '2026-07-01T01:00:00.000Z',
+      activityAt: '2026-07-01T01:00:00.000Z',
       agentState: needsUser('2026-07-01T01:00:00.000Z'),
     })
     const draft = meta({
       sessionId: asSessionId('draft'),
-      lastActiveAt: '2026-07-01T00:00:00.000Z',
+      activityAt: '2026-07-01T00:00:00.000Z',
       draftUpdatedAt: '2026-07-01T02:00:00.000Z',
       agentState: needsUser('2026-07-01T00:00:00.000Z'),
     })

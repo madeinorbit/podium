@@ -9,7 +9,7 @@ const iso = (year: number) => `${year}-01-01T00:00:00Z`
 const session = (id: string, cwd: string, at: string, extra: object = {}): RowRecord => ({
   kind: 'session',
   id,
-  value: { sessionId: id, cwd, lastActiveAt: at, stoppedAt: iso(2020), status: 'exited', ...extra },
+  value: { sessionId: id, cwd, activityAt: at, stoppedAt: iso(2020), status: 'exited', ...extra },
 })
 
 function fixture(rows: RowRecord[]) {
@@ -19,7 +19,7 @@ function fixture(rows: RowRecord[]) {
     Math.max(
       0,
       ...rows.flatMap((record) => {
-        const row = record.value as { cwd: string; lastActiveAt: string }
+        const row = record.value as { cwd: string; activityAt: string }
         if ([...(question.excluded ?? [])].includes(record.id)) return []
         if (
           !question.roots.some(
@@ -29,7 +29,7 @@ function fixture(rows: RowRecord[]) {
           )
         )
           return []
-        return [Date.parse(row.lastActiveAt) || 0]
+        return [Date.parse(row.activityAt) || 0]
       }),
     )
   return { index, expected }

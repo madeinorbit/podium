@@ -35,7 +35,7 @@ function fixture() {
       machineId: 'machine',
       issueId: 'issue',
       archived: false,
-      lastActiveAt: '2026-10-01T00:00:00Z',
+      activityAt: '2026-10-01T00:00:00Z',
       ...details,
     } as never,
   })

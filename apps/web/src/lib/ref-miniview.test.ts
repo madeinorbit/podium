@@ -156,7 +156,7 @@ describe('sessionForIssue (POD-786)', () => {
     over: Omit<Partial<RefSessionLike>, 'sessionId'> & { sessionId: string },
   ): RefSessionLike => ({
     cwd: '/repo',
-    lastActiveAt: '2026-08-01T00:00:00.000Z',
+    activityAt: '2026-08-01T00:00:00.000Z',
     ...over,
     sessionId: asSessionId(over.sessionId),
   })
@@ -193,12 +193,12 @@ describe('sessionForIssue (POD-786)', () => {
         live({
           sessionId: 's_coord',
           issueId: asIssueId('iss_epic'),
-          lastActiveAt: '2026-07-01T00:00:00.000Z',
+          activityAt: '2026-07-01T00:00:00.000Z',
         }),
         live({
           sessionId: 's_new',
           issueId: asIssueId('iss_epic'),
-          lastActiveAt: '2026-08-09T00:00:00.000Z',
+          activityAt: '2026-08-09T00:00:00.000Z',
         }),
       ],
     )
@@ -213,12 +213,12 @@ describe('sessionForIssue (POD-786)', () => {
         live({
           sessionId: 's_old',
           issueId: asIssueId('iss_epic'),
-          lastActiveAt: '2026-07-01T00:00:00.000Z',
+          activityAt: '2026-07-01T00:00:00.000Z',
         }),
         live({
           sessionId: 's_new',
           issueId: asIssueId('iss_epic'),
-          lastActiveAt: '2026-08-09T00:00:00.000Z',
+          activityAt: '2026-08-09T00:00:00.000Z',
         }),
       ],
     )

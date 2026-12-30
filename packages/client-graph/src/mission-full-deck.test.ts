@@ -55,7 +55,7 @@ const session = (sessionId: string, issueId: string, phase: string, patch: Row =
   status: 'live',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   readAt: stamp,
   unread: false,
   agentState: agentStateOfRecord({ phase, since: stamp } as AgentRuntimeState),

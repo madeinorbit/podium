@@ -63,7 +63,7 @@ const session = (id: string, issueId: string, patch: Row = {}): Row => ({
   cwd: '/synthetic',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   readAt: stamp,
   agentState: { phase: 'working', since: stamp, workingMsTotal: 600000 },
   ...patch,

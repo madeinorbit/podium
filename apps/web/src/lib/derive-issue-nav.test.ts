@@ -17,7 +17,7 @@ function sess(id: string, cwd: string, over: Partial<SessionViewInput> = {}): Se
   return {
     sessionId: id,
     cwd,
-    lastActiveAt: new Date(NOW - 3_600_000).toISOString(),
+    activityAt: new Date(NOW - 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
     busy: false,
@@ -140,9 +140,9 @@ describe('resolveDefaultAgent', () => {
 
   it("resolves 'auto' to the most recently active non-shell kind", () => {
     const sessions = [
-      sess('old', '/x', { agentKind: 'grok', lastActiveAt: '2026-07-01T00:00:00.000Z' }),
-      sess('new', '/x', { agentKind: 'codex', lastActiveAt: '2026-07-05T00:00:00.000Z' }),
-      sess('sh', '/x', { agentKind: 'shell', lastActiveAt: '2026-07-06T00:00:00.000Z' }),
+      sess('old', '/x', { agentKind: 'grok', activityAt: '2026-07-01T00:00:00.000Z' }),
+      sess('new', '/x', { agentKind: 'codex', activityAt: '2026-07-05T00:00:00.000Z' }),
+      sess('sh', '/x', { agentKind: 'shell', activityAt: '2026-07-06T00:00:00.000Z' }),
     ]
     expect(resolveDefaultAgent('auto', sessions)).toBe('codex')
   })
@@ -199,8 +199,8 @@ describe('filterBoardScope', () => {
 })
 
 describe('pickPaneSession (#108 — sidebar click opens a pane)', () => {
-  const old = sess('old', WT, { lastActiveAt: new Date(NOW - 5 * 3_600_000).toISOString() })
-  const recent = sess('recent', WT, { lastActiveAt: new Date(NOW - 3_600_000).toISOString() })
+  const old = sess('old', WT, { activityAt: new Date(NOW - 5 * 3_600_000).toISOString() })
+  const recent = sess('recent', WT, { activityAt: new Date(NOW - 3_600_000).toISOString() })
 
   it('keeps the current pane when it is already a member', () => {
     expect(pickPaneSession([old, recent], asSessionId('old'))).toBe('old')

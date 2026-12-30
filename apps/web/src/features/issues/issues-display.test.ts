@@ -28,7 +28,7 @@ function session(id: string, issueId: string, over: Partial<SessionView> = {}): 
     status: 'live',
     machineOnline: true,
     agentState: { state: 'working', since: ACTIVE_AT },
-    lastActiveAt: ACTIVE_AT,
+    activityAt: ACTIVE_AT,
     createdAt: ACTIVE_AT,
     updatedAt: ACTIVE_AT,
     unread: false,
@@ -167,7 +167,7 @@ describe('computeEpicProgress (#198)', () => {
       session('parked', 'c', { status: 'hibernated' }),
       session('exited', 'c', { status: 'exited' }),
       session('stale', 'c', {
-        lastActiveAt: staleAt,
+        activityAt: staleAt,
         // What was last heard of it, before its machine went away.
         agentStateLive: false,
         agentState: { state: 'working', since: staleAt },

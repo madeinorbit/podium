@@ -71,7 +71,7 @@ function world(server: CollectionServer): void {
         issueId,
         status: 'exited',
         archived: true,
-        lastActiveAt: OLD,
+        finalActivityAt: OLD,
         title: `Agent ${id}`,
         cwd: '/synthetic',
       }) as Record<string, unknown>,

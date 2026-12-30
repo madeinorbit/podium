@@ -423,7 +423,7 @@ describe('Conversation real-time intake and ownership', () => {
     runInAction(() =>
       f.current.set({
         status: 'live',
-        lastActiveAt: 'moved',
+        activityAt: 'moved',
         agentState: { state: 'working', since: 'turn' },
       }),
     )

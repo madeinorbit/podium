@@ -67,17 +67,17 @@ function world(server: CollectionServer): void {
   dep('B', 'blocked-by')
   const put = (id: string, fields: Record<string, unknown>) =>
     server.put('session', id, session(id, fields) as Record<string, unknown>)
-  put('sE', { issueId: 'E', status: 'live', lastActiveAt: RECENT })
-  put('sEold', { issueId: 'E', status: 'exited', archived: true, lastActiveAt: OLD })
-  put('sBorn', { issueId: 'C1', refIssueId: 'E', status: 'live', lastActiveAt: RECENT })
+  put('sE', { issueId: 'E', status: 'live', finalActivityAt: RECENT })
+  put('sEold', { issueId: 'E', status: 'exited', archived: true, finalActivityAt: OLD })
+  put('sBorn', { issueId: 'C1', refIssueId: 'E', status: 'live', finalActivityAt: RECENT })
   issue('P', issueValue('P', { seq: 8, updatedAt: RECENT, audience: 'human' }))
   issue('A1', closedValue('A1', { seq: 9, parentId: 'P', updatedAt: OLD, audience: 'agent' }))
   issue('H', closedValue('H', { seq: 10, updatedAt: RECENT }))
   issue('O', issueValue('O', { seq: 11, updatedAt: RECENT }))
   issue('K', issueValue('K', { seq: 12, stage: 'backlog', updatedAt: RECENT }))
-  put('sH', { issueId: 'H', status: 'hibernated', lastActiveAt: OLD })
-  put('sO', { issueId: 'O', status: 'hibernated', lastActiveAt: OLD })
-  put('sK', { issueId: 'K', status: 'exited', archived: true, lastActiveAt: OLD })
+  put('sH', { issueId: 'H', status: 'hibernated', finalActivityAt: OLD })
+  put('sO', { issueId: 'O', status: 'hibernated', finalActivityAt: OLD })
+  put('sK', { issueId: 'K', status: 'exited', archived: true, finalActivityAt: OLD })
 }
 
 /** A read that may throw LOADING, as a screen settles it. */

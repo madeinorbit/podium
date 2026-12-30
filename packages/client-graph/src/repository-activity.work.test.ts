@@ -15,7 +15,7 @@ const session = (id: string, patch: object = {}): RowRecord => ({
     agentKind: 'codex',
     status: 'live',
     cwd: '/repo',
-    lastActiveAt: stamp,
+    activityAt: stamp,
     createdAt: stamp,
     ...patch,
   },
@@ -53,7 +53,7 @@ function residentScan(
     counts.residentVisits++
     if (excluded.has(id) || f.pool.queries.collapsed(id)) continue
     const row = omitGone(f.pool.row('session', id)) as
-      | { cwd: string; lastActiveAt?: string; agentKind?: string }
+      | { cwd: string; activityAt?: string; agentKind?: string }
       | undefined
     if (!row || (question.agentsOnly && row.agentKind === 'shell')) continue
     if (
@@ -62,7 +62,7 @@ function residentScan(
           row.cwd === root || (question.match !== 'exact' && row.cwd.startsWith(`${root}/`)),
       )
     )
-      maximum = Math.max(maximum, Date.parse(row.lastActiveAt ?? '') || 0)
+      maximum = Math.max(maximum, Date.parse(row.activityAt ?? '') || 0)
   }
   return maximum
 }
@@ -72,7 +72,7 @@ describe('warmed repository activity work', () => {
     const rows = Array.from({ length: 1536 * scale }, (_, n) =>
       session(`s-${n}`, {
         cwd: `/repos/${n % 500}/worktree`,
-        lastActiveAt: new Date(Date.parse(stamp) + n * 1000).toISOString(),
+        activityAt: new Date(Date.parse(stamp) + n * 1000).toISOString(),
       }),
     )
     const f = fixture(rows)
@@ -180,7 +180,7 @@ describe('warmed repository activity work', () => {
       ])
         update(patch)
       expect(values.map((answer) => answer.length)).toEqual([1, 1, 1, 1])
-      update({ lastActiveAt: '2027-01-01T00:00:00Z' })
+      update({ activityAt: '2027-01-01T00:00:00Z' })
       expect(values.map((answer) => answer.length)).toEqual([2, 1, 1, 2])
       expect(values[0]!.at(-1)).toBe(Date.parse('2027-01-01T00:00:00Z'))
       update({ cwd: '/elsewhere' })
@@ -206,7 +206,7 @@ describe('warmed repository activity work', () => {
       cwd: '/repo/old',
       status: 'exited',
       resume,
-      lastActiveAt: '2030-01-01T00:00:00Z',
+      activityAt: '2030-01-01T00:00:00Z',
     })
     const winner = session('winner', { cwd: '/repo/winner', status: 'hibernated', resume })
     const f = fixture([loser])

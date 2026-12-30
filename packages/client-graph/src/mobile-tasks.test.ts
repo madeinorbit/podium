@@ -48,7 +48,7 @@ const seat = (id: string, patch: object = {}) => ({
   agentKind: 'codex',
   archived: false,
   createdAt: '2026-01-01T00:00:00Z',
-  lastActiveAt: new Date(now).toISOString(),
+  activityAt: new Date(now).toISOString(),
   agentState: { state: 'working', since: new Date(now).toISOString() },
   ...patch,
 })
@@ -253,7 +253,7 @@ async function workAt(scale: number, plant = false) {
           {
             kind: 'session',
             id: 'worker',
-            value: seat('worker', { lastActiveAt: new Date(now + 1000).toISOString() }),
+            value: seat('worker', { activityAt: new Date(now + 1000).toISOString() }),
           },
         ],
       }),
@@ -456,7 +456,7 @@ it('reads glyphs from unarchived seats without reading archived history', async 
   )
   const cold = seat('cold', {
     status: 'exited',
-    lastActiveAt: '2025-01-01T00:00:00Z',
+    activityAt: '2025-01-01T00:00:00Z',
     stoppedAt: '2025-01-01T00:00:00Z',
     agentState: { state: 'idle', outcome: 'done' },
   })

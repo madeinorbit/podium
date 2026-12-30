@@ -20,7 +20,7 @@ const base = (over: Partial<SessionViewInput> = {}): SessionView =>
     status: 'live',
     machineOnline: true,
     createdAt: '2026-06-12T08:00:00.000Z',
-    lastActiveAt: '2026-06-12T08:00:00.000Z',
+    activityAt: '2026-06-12T08:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     ...over,
@@ -37,26 +37,26 @@ const state = (phase: AgentPhase, extra: Partial<AgentRuntimeState> = {}) =>
 describe('compareRecency with drafts', () => {
   const ids = (list: SessionView[]) => list.sort(compareRecency).map((s) => s.sessionId)
 
-  it('a recent draft edit lifts a session above one with a newer lastActiveAt but no draft', () => {
+  it('a recent draft edit lifts a session above one with a newer activityAt but no draft', () => {
     const draft = base({
       sessionId: 'draft',
-      lastActiveAt: '2026-06-10T00:00:00.000Z',
+      activityAt: '2026-06-10T00:00:00.000Z',
       draftUpdatedAt: '2026-06-12T09:00:00.000Z',
     })
-    const plain = base({ sessionId: 'plain', lastActiveAt: '2026-06-12T08:00:00.000Z' })
+    const plain = base({ sessionId: 'plain', activityAt: '2026-06-12T08:00:00.000Z' })
     // draft was edited 09:00 > plain's last activity 08:00 → draft sorts first
     expect(ids([plain, draft])).toEqual(['draft', 'plain'])
   })
 
-  it('lastActiveAt still wins when it is newer than the draft edit', () => {
+  it('activityAt still wins when it is newer than the draft edit', () => {
     const active = base({
       sessionId: 'active',
-      lastActiveAt: '2026-06-12T10:00:00.000Z',
+      activityAt: '2026-06-12T10:00:00.000Z',
       draftUpdatedAt: '2026-06-12T07:00:00.000Z',
     })
     const draft = base({
       sessionId: 'draft',
-      lastActiveAt: '2026-06-10T00:00:00.000Z',
+      activityAt: '2026-06-10T00:00:00.000Z',
       draftUpdatedAt: '2026-06-12T09:00:00.000Z',
     })
     // active's 10:00 activity beats draft's 09:00 effective recency
@@ -72,20 +72,20 @@ describe('compareRecency with a returned (expired) snooze', () => {
   it('a just-expired snooze lifts the session by its snooze-expiry (it just re-entered the queue)', () => {
     const returned = base({
       sessionId: 'returned',
-      lastActiveAt: '2026-06-10T00:00:00.000Z',
+      activityAt: '2026-06-10T00:00:00.000Z',
       snoozedUntil: '2026-06-12T11:59:00.000Z', // expired one minute ago
     })
-    const older = base({ sessionId: 'older', lastActiveAt: '2026-06-11T00:00:00.000Z' })
+    const older = base({ sessionId: 'older', activityAt: '2026-06-11T00:00:00.000Z' })
     expect(sorted([older, returned])).toEqual(['returned', 'older'])
   })
 
   it('a still-active (future) snooze must NOT inflate recency', () => {
     const snoozed = base({
       sessionId: 'snz',
-      lastActiveAt: '2026-06-10T00:00:00.000Z',
+      activityAt: '2026-06-10T00:00:00.000Z',
       snoozedUntil: '2999-01-01T00:00:00.000Z',
     })
-    const older = base({ sessionId: 'older', lastActiveAt: '2026-06-11T00:00:00.000Z' })
+    const older = base({ sessionId: 'older', activityAt: '2026-06-11T00:00:00.000Z' })
     expect(sorted([snoozed, older])).toEqual(['older', 'snz'])
   })
 })
@@ -159,8 +159,8 @@ describe('attentionSummary', () => {
 describe('groupSessions', () => {
   it('drops archived sessions and recency-orders each group', () => {
     const groups = groupSessions([
-      base({ sessionId: 'old-idle', status: 'exited', lastActiveAt: '2026-06-10T00:00:00.000Z' }),
-      base({ sessionId: 'new-idle', status: 'exited', lastActiveAt: '2026-06-12T00:00:00.000Z' }),
+      base({ sessionId: 'old-idle', status: 'exited', activityAt: '2026-06-10T00:00:00.000Z' }),
+      base({ sessionId: 'new-idle', status: 'exited', activityAt: '2026-06-12T00:00:00.000Z' }),
       base({ sessionId: 'gone', archived: true }),
       base({ sessionId: 'asks', agentState: state('needs_user') }),
     ])

@@ -16,7 +16,7 @@ it('publishes archived-state changes without depending on display fields or row 
   const update = (value: Readonly<Record<string, unknown>> | undefined) => pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'seat', value }] })
   try {
     expect(values).toEqual([false])
-    update({ ...row, title: 'Renamed', readAt: '2026-10-01T12:00:00Z', lastActiveAt: '2026-10-01T12:00:01Z' })
+    update({ ...row, title: 'Renamed', readAt: '2026-10-01T12:00:00Z', activityAt: '2026-10-01T12:00:01Z' })
     expect(values).toEqual([false])
     expect(flag).not.toHaveBeenCalled()
     expect(load).not.toHaveBeenCalled()

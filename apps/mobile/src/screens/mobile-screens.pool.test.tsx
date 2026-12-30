@@ -450,7 +450,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     status: 'exited',
     archived: true,
     createdAt: '2026-01-01T00:00:00Z',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
     stoppedAt: '2026-01-01T00:00:00Z',
     agentState: undefined,
     offer: undefined,
@@ -611,7 +611,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
       ? {
           ...session,
           title: 'Phone feed seat',
-          lastActiveAt: new Date(corpus.fixedNow + 1_000).toISOString(),
+          activityAt: new Date(corpus.fixedNow + 1_000).toISOString(),
         }
       : session,
   )

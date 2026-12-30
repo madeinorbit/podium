@@ -267,7 +267,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
     activity(step: number) {
       const index = step % Math.min(12, sessionCount)
       base.patch('session', `synthetic-session-${index}`, {
-        lastActiveAt: new Date().toISOString(),
+        activityAt: new Date().toISOString(),
         agentState: { phase: step % 2 ? 'working' : 'idle', since: new Date().toISOString() },
       })
     },

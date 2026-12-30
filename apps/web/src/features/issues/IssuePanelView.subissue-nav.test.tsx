@@ -44,7 +44,7 @@ const CHILD_SESSION = {
   cwd: '/r',
   archived: false,
   status: 'live',
-  lastActiveAt: '2026-08-06T00:00:00.000Z',
+  activityAt: '2026-08-06T00:00:00.000Z',
 } as never
 
 const setPane = vi.fn()

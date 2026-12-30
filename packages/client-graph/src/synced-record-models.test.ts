@@ -53,7 +53,7 @@ function fixture() {
   rows.set('machineAccess', new Map([[machineAccess.entityId, machineAccess.value]]))
   rows.set('cloudMachines', new Map())
   rows.set('sessions', new Map([['seat', { sessionId: 'seat', cwd: '/synthetic', title: 'Spawned session',
-    status: 'live', archived: false, agentKind: 'codex', lastActiveAt: stamp, createdAt: stamp }]]))
+    status: 'live', archived: false, agentKind: 'codex', activityAt: stamp, createdAt: stamp }]]))
   let addressed: (batch: ReplicaAddressedBatch) => void = () => {}
   const enumerate = vi.fn((kind: ReplicaKind) => [...(rows.get(kind)?.values() ?? [])])
   const feed = createRowSource({ principal: { userId: 'operator' } }, {

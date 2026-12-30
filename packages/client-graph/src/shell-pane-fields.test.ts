@@ -350,7 +350,7 @@ it('routes the dock exactly as the old dock bundle across pane, file, fallback, 
         {
           kind: 'session',
           id: f.sessions[1]!.sessionId,
-          value: { ...f.sessions[1]!, lastActiveAt: '2026-10-01T13:59:00Z' },
+          value: { ...f.sessions[1]!, activityAt: '2026-10-01T13:59:00Z' },
         },
       ] as never,
     })
@@ -484,7 +484,7 @@ it('re-runs no stamp, ownership, chrome or dock routing on a heartbeat of the pa
               id,
               value: {
                 ...f.sessions[0]!,
-                lastActiveAt: '2026-10-01T13:59:00Z',
+                activityAt: '2026-10-01T13:59:00Z',
                 agentState: { state: 'idle', since: '2026-10-01T13:59:00Z', outcome: 'done' },
               },
             },
@@ -581,7 +581,7 @@ it('keeps pane lifecycle and host equal to the row and quiet on activity', () =>
           {
             kind: 'session',
             id,
-            value: { ...row, geometry: { ...grid }, lastActiveAt: '2026-10-01T13:59:00Z' },
+            value: { ...row, geometry: { ...grid }, activityAt: '2026-10-01T13:59:00Z' },
           },
         ] as never,
       })

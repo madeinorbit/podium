@@ -89,7 +89,7 @@ it('keeps a linked pane through warm startup against a stored workspace focus', 
             ...(at === 1 ? {} : { issueId: id }),
             status: 'live',
             cwd: at === 0 ? '/synthetic-old' : '/synthetic-new',
-            lastActiveAt: '2026-10-05T12:00:00Z',
+            finalActivityAt: '2026-10-05T12:00:00Z',
           }) as Record<string, unknown>,
         )
       }

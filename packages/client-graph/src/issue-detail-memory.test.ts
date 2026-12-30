@@ -47,7 +47,7 @@ it('reports detail watched fields and retained heap at 4x and after release', as
         archived: false,
         status: 'running',
         agentKind: 'codex',
-        lastActiveAt: stamp,
+        activityAt: stamp,
       },
     } as RowRecord,
     ...Array.from(
@@ -65,7 +65,7 @@ it('reports detail watched fields and retained heap at 4x and after release', as
             archived: true,
             status: 'exited',
             agentKind: 'codex',
-            lastActiveAt: stamp,
+            activityAt: stamp,
           },
         }) as RowRecord,
     ),

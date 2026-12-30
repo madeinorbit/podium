@@ -78,7 +78,7 @@ function world(server: CollectionServer): void {
         issueId,
         status: 'exited',
         archived: true,
-        lastActiveAt: OLD,
+        finalActivityAt: OLD,
       }) as Record<string, unknown>,
     )
   })

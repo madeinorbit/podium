@@ -261,7 +261,7 @@ async function mount(
       ...(draftRecent.value as object),
       draftUpdatedAt: '2026-10-03T00:01:00Z',
       status: 'exited',
-      lastActiveAt: '2020-01-01T00:00:00Z',
+      activityAt: '2020-01-01T00:00:00Z',
       stoppedAt: '2020-01-01T00:00:00Z',
     },
   })
@@ -295,7 +295,7 @@ async function mount(
       ...(archived.value as object),
       archived: true,
       status: 'exited',
-      lastActiveAt: '2020-01-01T00:00:00Z',
+      activityAt: '2020-01-01T00:00:00Z',
       stoppedAt: '2020-01-01T00:00:00Z',
       geometry: { cols: 132, rows: 37 },
       privateBody: 'Not a summary field',

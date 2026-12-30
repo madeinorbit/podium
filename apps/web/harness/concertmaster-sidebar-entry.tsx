@@ -131,7 +131,7 @@ pool.apply({
         archived: false,
         concertmaster: true,
         createdAt: ago(2 * 24 * 60 * MIN),
-        lastActiveAt: ago(MIN),
+        activityAt: ago(MIN),
         ...session,
       },
     },

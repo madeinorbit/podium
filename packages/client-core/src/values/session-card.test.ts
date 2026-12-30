@@ -13,7 +13,7 @@ function session(overrides: Partial<SessionViewInput> & { sessionId: SessionId }
     cwd: '/repo/podium',
     status: 'live',
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -72,7 +72,7 @@ describe('session card view model', () => {
         sessionId: asSessionId('need'),
         title: 'Needs decision',
         issueId: 'issue-1',
-        lastActiveAt: '2026-07-01T01:00:00.000Z',
+        activityAt: '2026-07-01T01:00:00.000Z',
         queuedMessageCount: 2,
         agentState: {
           state: 'blocked',

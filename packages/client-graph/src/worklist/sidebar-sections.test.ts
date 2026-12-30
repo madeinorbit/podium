@@ -55,7 +55,7 @@ const session = (id: string, issueId: string, patch: object = {}): Row => ({
     agentKind: 'codex',
     status: 'live',
     archived: false,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: 'working', since: stamp },
     ...patch,
   },

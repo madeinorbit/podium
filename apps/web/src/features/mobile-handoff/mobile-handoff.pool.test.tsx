@@ -132,7 +132,7 @@ describe('declared pool first-task value', () => {
             value: {
               sessionId: 'unrelated',
               cwd: '/unrelated',
-              lastActiveAt: new Date(NOW).toISOString(),
+              activityAt: new Date(NOW).toISOString(),
             },
           },
         ],
@@ -190,7 +190,7 @@ describe('first-task startup switch', () => {
     await act(async () => {
       referenceState(runtime!).setSelectedIssueId('synthetic-0' as never)
       fixture.patch('session', 'synthetic-session-0', {
-        lastActiveAt: new Date(NOW + 1000).toISOString(),
+        activityAt: new Date(NOW + 1000).toISOString(),
       })
     })
     for (const name of ['card', 'chip'])

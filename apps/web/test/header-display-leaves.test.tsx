@@ -90,7 +90,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
       fixture.patch('session', id, {
         status: 'live',
         name: id,
-        lastActiveAt: new Date(observedAt).toISOString(),
+        activityAt: new Date(observedAt).toISOString(),
         agentState: { phase: 'working', since: new Date(observedAt).toISOString() },
       })
   })
@@ -109,7 +109,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
   const labelPreparations = vi.spyOn(values, 'panelLabel')
   await act(async () => {
     fixture.patch('session', 'synthetic-session-0', {
-      lastActiveAt: new Date(observedAt + 1000).toISOString(),
+      activityAt: new Date(observedAt + 1000).toISOString(),
       agentState: {
         phase: 'working',
         since: new Date(observedAt).toISOString(),

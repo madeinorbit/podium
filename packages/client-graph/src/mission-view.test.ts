@@ -50,7 +50,7 @@ const session = (sessionId: string, issueId: string, patch: Record<string, unkno
     status: 'exited',
     archived: true,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     readAt: stamp,
     unread: false,
     ...patch,
@@ -330,7 +330,7 @@ it('keeps raw issue member IDs and the collapsed winner in its original roster p
         archived: false,
         status: 'hibernated',
         resume,
-        lastActiveAt: '2026-10-01T12:01:00Z',
+        activityAt: '2026-10-01T12:01:00Z',
       }),
     ],
   )

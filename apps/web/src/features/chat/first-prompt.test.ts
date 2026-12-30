@@ -30,7 +30,7 @@ function fixture({ initialRecords = [] as MessageRecordWire[] } = {}) {
           status: 'starting',
           cwd: '/repo',
           archived: false,
-          lastActiveAt: '2026-10-29T20:13:00Z',
+          activityAt: '2026-10-29T20:13:00Z',
         } as never,
       },
     ],

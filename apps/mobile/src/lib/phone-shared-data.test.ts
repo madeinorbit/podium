@@ -30,7 +30,7 @@ const session = (id: string, patch: object = {}) => ({
   agentKind: 'codex',
   status: 'live',
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   title: id,
   ...patch,
 })

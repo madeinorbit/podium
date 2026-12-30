@@ -20,7 +20,7 @@ describe('task tap targets shared by Work, Tasks and search', () => {
       title: id,
       cwd: '/repo',
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       archived: false,
       ...fields,
     }) as SessionView
@@ -55,14 +55,14 @@ describe('task tap targets shared by Work, Tasks and search', () => {
 
   it('opens the coordinator chat in one route even when another session spoke later', () => {
     const lead = session('lead', { status: 'exited' })
-    const recent = session('recent', { lastActiveAt: '2026-11-13T13:00:00.000Z' })
+    const recent = session('recent', { activityAt: '2026-11-13T13:00:00.000Z' })
     const source = fixture([recent, lead], [{ id: 'task', coordinatorSessionId: 'lead' }])
     expect(workTaskHref(source, 'task')).toBe('/mission/task?sessionId=lead')
   })
 
   it('uses the desktop pick when there is no coordinator, rather than the first session', () => {
     const old = session('old')
-    const recent = session('recent', { lastActiveAt: '2026-11-13T13:00:00.000Z' })
+    const recent = session('recent', { activityAt: '2026-11-13T13:00:00.000Z' })
     const source = fixture([old, recent])
     const desktop = pickPaneSession([old, recent], null)
     expect(desktop).toBe('recent')
@@ -71,7 +71,7 @@ describe('task tap targets shared by Work, Tasks and search', () => {
 
   it('falls back to the desktop pick when the coordinator is not a visible member', () => {
     const old = session('old')
-    const recent = session('recent', { lastActiveAt: '2026-11-13T13:00:00.000Z' })
+    const recent = session('recent', { activityAt: '2026-11-13T13:00:00.000Z' })
     const source = fixture([old, recent], [{ id: 'task', coordinatorSessionId: 'missing' }])
     expect(workTaskHref(source, 'task')).toBe('/mission/task?sessionId=recent')
   })
@@ -103,7 +103,7 @@ describe('task tap targets shared by Work, Tasks and search', () => {
     const source = fixture(
       [
         session('root-lead', { issueId: asIssueId('root') }),
-        session('recent', { lastActiveAt: '2026-11-13T13:00:00.000Z' }),
+        session('recent', { activityAt: '2026-11-13T13:00:00.000Z' }),
       ],
       [
         { id: 'root', coordinatorSessionId: 'root-lead' },

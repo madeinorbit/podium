@@ -205,7 +205,7 @@ it.each([
     agentKind: 'codex',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: index === 0 ? 'working' : 'idle', since: stamp },
     ...(index === 0 ? { requestedModel: 'gpt-6.1-sol' } : {}),
     ...(index === 1
@@ -417,7 +417,7 @@ it('applies row insets outside the native row Button so the List honours them', 
     agentKind: 'claude',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: 'idle', since: stamp },
   } as unknown as SessionView
   attach(record, [session])

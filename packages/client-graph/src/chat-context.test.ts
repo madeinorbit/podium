@@ -40,7 +40,7 @@ function fixture(size = 2, resident = false) {
     agentKind: 'codex',
     status: resident ? 'live' : 'exited',
     archived: !resident,
-    lastActiveAt: '2020-01-01T00:00:00Z',
+    activityAt: '2020-01-01T00:00:00Z',
     stoppedAt: '2020-01-01T00:00:00Z',
     resume: { kind: 'codex', value: `native-${index}` },
   }))
@@ -232,10 +232,10 @@ it('updates reference fields, ordering, resume ranking and membership without st
     publish(0, { resume: { kind: 'codex', value: 'shared-native' } })
     publish(1, {
       resume: { kind: 'codex', value: 'shared-native' },
-      lastActiveAt: '2021-01-01T00:00:00Z',
+      activityAt: '2021-01-01T00:00:00Z',
     })
     expect(seen.sessions.map((row) => row.sessionId)).toEqual(['second-session'])
-    publish(0, { lastActiveAt: '2022-01-01T00:00:00Z' })
+    publish(0, { activityAt: '2022-01-01T00:00:00Z' })
     expect(seen.sessions.map((row) => row.sessionId)).toEqual(['first-session'])
     publish(1, { status: 'live', archived: false })
     expect(seen.sessions.map((row) => row.sessionId)).toEqual(['first-session', 'second-session'])
@@ -329,8 +329,8 @@ it('matches the previous reference answers through field, rank, order and member
       issueId: 'second',
     })
     publish(0, { resume: { kind: 'codex', value: 'shared' } })
-    publish(1, { resume: { kind: 'codex', value: 'shared' }, lastActiveAt: '2021-01-01T00:00:00Z' })
-    publish(0, { lastActiveAt: '2022-01-01T00:00:00Z' })
+    publish(1, { resume: { kind: 'codex', value: 'shared' }, activityAt: '2021-01-01T00:00:00Z' })
+    publish(0, { activityAt: '2022-01-01T00:00:00Z' })
     publish(1, { status: 'live', archived: false, agentKind: 'shell' })
     runInAction(() => order.set(['first-session', 'second-session']))
     parity()

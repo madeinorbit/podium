@@ -113,7 +113,7 @@ function fixture(scale: number) {
     cwd: repos[at % repos.length]!.path,
     machineId: repos[at % repos.length]!.machineId,
     createdAt: '2026-10-01T00:00:00Z',
-    lastActiveAt: '2026-10-01T00:00:00Z',
+    activityAt: '2026-10-01T00:00:00Z',
   })) as SessionMeta[]
   return { machines, repos, sessions }
 }
@@ -249,7 +249,7 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
             {
               ...data.sessions[0]!,
               createdAt: '2026-10-03T00:00:00Z',
-              lastActiveAt: '2026-10-03T00:00:00Z',
+              activityAt: '2026-10-03T00:00:00Z',
             },
           ],
           [],
@@ -264,7 +264,7 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
             {
               ...data.sessions[0]!,
               createdAt: '2026-10-03T00:00:00Z',
-              lastActiveAt: '2026-10-04T00:00:00Z',
+              activityAt: '2026-10-04T00:00:00Z',
             },
           ],
           [],
@@ -279,7 +279,7 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
         await measured('picker-heartbeat', () =>
           app.replica.applyChanges(
             'sessions',
-            [{ ...data.sessions[1]!, lastActiveAt: '2026-10-06T00:00:00Z' }],
+            [{ ...data.sessions[1]!, activityAt: '2026-10-06T00:00:00Z' }],
             [],
           ),
         ),
@@ -298,7 +298,7 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
             {
               ...data.sessions[0]!,
               createdAt: '2026-10-03T00:00:00Z',
-              lastActiveAt: '2026-10-05T00:00:00Z',
+              activityAt: '2026-10-05T00:00:00Z',
             },
           ],
           [],

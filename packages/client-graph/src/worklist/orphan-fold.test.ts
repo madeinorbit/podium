@@ -44,7 +44,7 @@ const session = (id: string, issueId: string): Row => ({
     agentKind: 'codex',
     status: 'hibernated',
     archived: false,
-    lastActiveAt: old,
+    activityAt: old,
     agentState: { state: 'idle', since: old, outcome: 'done' },
   },
 })

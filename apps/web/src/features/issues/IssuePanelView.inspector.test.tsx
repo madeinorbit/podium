@@ -76,7 +76,7 @@ const session = (over: SessionOverride = {}): SessionView =>
     name: 'Workspace coordinator',
     archived: false,
     status: 'live',
-    lastActiveAt: '2026-08-07T00:00:00.000Z',
+    activityAt: '2026-08-07T00:00:00.000Z',
     ...over,
   }) as unknown as SessionView
 

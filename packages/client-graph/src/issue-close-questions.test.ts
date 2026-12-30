@@ -42,7 +42,7 @@ const session = (id: string, patch: object = {}): RowRecord =>
       status: 'live',
       cwd: '/fixture',
       createdAt: old,
-      lastActiveAt: old,
+      activityAt: old,
       archived: false,
       agentState: { state: 'working', since: old },
       ...patch,
@@ -87,7 +87,7 @@ it('maintains canonical web session concerns without counting archives, shells o
     session('a-twin', { status: 'exited', resume: { kind: 'codex-thread', value: 'twins' } }),
     session('z-twin', {
       status: 'hibernated',
-      lastActiveAt: '2020-01-02',
+      activityAt: '2020-01-02',
       resume: { kind: 'codex-thread', value: 'twins' },
     }),
   ])
@@ -273,7 +273,7 @@ it('keeps first/repeated close reads and unrelated updates flat as target histor
                   session('foreign-0', {
                     issueId: 'other',
                     archived: true,
-                    lastActiveAt: '2026-10-05',
+                    activityAt: '2026-10-05',
                   }),
                 ],
               })

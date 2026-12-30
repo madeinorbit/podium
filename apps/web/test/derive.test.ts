@@ -58,7 +58,7 @@ const session = (cwd: string): SessionView =>
     status: 'live',
     machineOnline: true,
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    activityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
   }) as unknown as SessionView
@@ -461,7 +461,7 @@ const base = (over: Partial<SessionViewInput>): SessionView =>
     status: 'live',
     machineOnline: true,
     createdAt: '',
-    lastActiveAt: '',
+    activityAt: '',
     origin: { kind: 'spawn' },
     archived: false,
     ...over,

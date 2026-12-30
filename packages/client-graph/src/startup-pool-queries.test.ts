@@ -19,7 +19,7 @@ const session = (n: number, refSeq = n + 1): RowRecord =>
       refRepoId: 'repo',
       refSeq,
       refLetter: 'A',
-      lastActiveAt: stamp,
+      activityAt: stamp,
       createdAt: stamp,
       archived: false,
     },

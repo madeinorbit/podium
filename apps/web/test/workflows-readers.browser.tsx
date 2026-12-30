@@ -78,7 +78,7 @@ const driver = {
   async activity(count: number) {
     for (let step = 1; step <= count; step++)
       fixture.patch('session', `synthetic-session-${step % 12}`, {
-        lastActiveAt: new Date(Date.now() + step).toISOString(),
+        activityAt: new Date(Date.now() + step).toISOString(),
       })
     await frame()
     storeStats.end(capture)

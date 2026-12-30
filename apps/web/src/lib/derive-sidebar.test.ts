@@ -9,7 +9,7 @@ const NOW = Date.parse('2026-06-21T12:00:00.000Z')
 function sess(id: string, hoursAgo: number, over: Partial<SessionViewInput> = {}): SessionView {
   return {
     sessionId: id,
-    lastActiveAt: new Date(NOW - hoursAgo * 3_600_000).toISOString(),
+    activityAt: new Date(NOW - hoursAgo * 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'hibernated',
     busy: false,

@@ -944,7 +944,7 @@ describe('RefCard escalations (POD-786)', () => {
     over: Omit<Partial<RefSessionLike>, 'sessionId'> & { sessionId: string },
   ): RefSessionLike => ({
     cwd: '/repo',
-    lastActiveAt: '2026-08-01T00:00:00.000Z',
+    activityAt: '2026-08-01T00:00:00.000Z',
     ...over,
     sessionId: asSessionId(over.sessionId),
   })

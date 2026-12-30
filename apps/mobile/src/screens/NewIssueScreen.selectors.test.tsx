@@ -983,7 +983,7 @@ describe('native New Task sheet logic', () => {
         agentKind: 'claude-code',
         status: 'live',
         createdAt: at,
-        lastActiveAt: at,
+        activityAt: at,
       }) as SessionMeta
     const alpha = session('alpha-session', 'alpha', '2026-01-02T00:00:00Z')
     const beta = session('beta-session', 'beta', '2026-01-01T00:00:00Z')
@@ -1003,7 +1003,7 @@ describe('native New Task sheet logic', () => {
     await act(async () => {
       app.replica.applyChanges(
         'sessions',
-        [{ ...beta, createdAt: '2026-01-03T00:00:00Z', lastActiveAt: '2026-01-03T00:00:00Z' }],
+        [{ ...beta, createdAt: '2026-01-03T00:00:00Z', activityAt: '2026-01-03T00:00:00Z' }],
         [],
       )
     })

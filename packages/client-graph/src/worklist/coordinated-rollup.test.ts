@@ -33,7 +33,7 @@ const session = (id: string, owner: string, patch: object = {}) => ({
   agentKind: 'claude-code',
   status: 'live',
   archived: false,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   createdAt: stamp,
   agentState: { state: 'working', since: stamp },
   ...patch,

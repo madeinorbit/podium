@@ -68,7 +68,7 @@ function missionPool() {
       status: archived ? 'exited' : 'running',
       archived,
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       readAt: stamp,
       unread: false,
     },

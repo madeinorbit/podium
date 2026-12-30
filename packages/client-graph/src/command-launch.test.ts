@@ -241,7 +241,7 @@ describe('declared command and launch targets', () => {
           ...template,
           sessionId: asSessionId(id),
           status,
-          lastActiveAt: active,
+          activityAt: active,
           resume,
         })
       await new Promise((resolve) => setTimeout(resolve, f.ctx.settleMs))

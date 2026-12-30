@@ -288,7 +288,7 @@ export function createContextFixture(
     machineId: 'context-machine',
     cwd: '/synthetic/project',
     createdAt: sample.at,
-    lastActiveAt: sample.at,
+    activityAt: sample.at,
     observedModel: 'demo-pro',
     observedEffort: 'high',
     requestedModel: 'demo-pro',

@@ -27,7 +27,7 @@ const issue = (id: string, patch: object = {}): RowRecord => ({ kind: 'issue', i
 } } as RowRecord)
 const session = (id: string, patch: object = {}): RowRecord => ({ kind: 'session', id, value: {
   sessionId: id, issueId: 'target', title: id, agentKind: 'codex', status: 'live', cwd: '/fixture',
-  createdAt: stamp, lastActiveAt: stamp, archived: false, agentState: { phase: 'working', since: stamp }, ...patch,
+  createdAt: stamp, activityAt: stamp, archived: false, agentState: { phase: 'working', since: stamp }, ...patch,
 } } as RowRecord)
 function fixture(scale: 1 | 4) {
   const rows = [issue('target'), session('target-seat'),

@@ -9,7 +9,7 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
   return {
     sessionId: asSessionId('s1'),
     cwd: '/r/acme',
-    lastActiveAt: new Date(NOW - 3_600_000).toISOString(),
+    activityAt: new Date(NOW - 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
     busy: false,

@@ -418,7 +418,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
     expect(order).toBe(band.rowIds)
     await act(async () => {
       fixture.patch('session', value().firstSessionId!, {
-        lastActiveAt: new Date(NOW + 1000).toISOString(),
+        activityAt: new Date(NOW + 1000).toISOString(),
       })
     })
     expect(drag.options!.virtualOrder!(scope)).toBe(order)
@@ -513,7 +513,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
     const fixture = await mount((fixture) => {
       patchIssue(fixture, 'synthetic-7', { parentId: 'synthetic-3' })
       fixture.patch('session', 'synthetic-session-7', {
-        lastActiveAt: new Date(NOW - 20).toISOString(),
+        activityAt: new Date(NOW - 20).toISOString(),
       })
       if (scenario !== 'grandchild') {
         patchIssue(fixture, 'synthetic-7', {
@@ -527,7 +527,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
       if (['filed-chain', 'archived-starter'].includes(scenario)) {
         patchIssue(fixture, 'synthetic-8', { startedBySession: 'synthetic-session-7' })
         fixture.patch('session', 'synthetic-session-8', {
-          lastActiveAt: new Date(NOW - 10).toISOString(),
+          activityAt: new Date(NOW - 10).toISOString(),
         })
         if (scenario === 'archived-starter')
           fixture.patch('session', 'synthetic-session-7', { archived: true })
@@ -536,7 +536,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
         fixture.patch('session', 'synthetic-session-7', { agentKind: 'shell' })
         fixture.patch('session', 'synthetic-guest-1', {
           cwd: ROOT,
-          lastActiveAt: new Date(NOW - 1).toISOString(),
+          activityAt: new Date(NOW - 1).toISOString(),
         })
       }
       if (scenario === 'archived-parent') patchIssue(fixture, 'synthetic-1', { archived: true })
@@ -555,12 +555,12 @@ describe('pool navigation uses the existing gesture semantics', () => {
         fixture.patch('session', `synthetic-session-${loser}`, {
           resume,
           status: 'hibernated',
-          lastActiveAt: new Date(NOW - 20).toISOString(),
+          activityAt: new Date(NOW - 20).toISOString(),
         })
         fixture.patch('session', 'synthetic-session-6', {
           resume,
           status: 'hibernated',
-          lastActiveAt: new Date(NOW - 10).toISOString(),
+          activityAt: new Date(NOW - 10).toISOString(),
         })
       }
     })
@@ -604,7 +604,7 @@ describe('pool navigation uses the existing gesture semantics', () => {
       expect(pool!.row('issue', 'synthetic-8')).not.toBe(LOADING)
       expect(pool!.issueObject('synthetic-8').memberSessionIds).toEqual(['synthetic-session-8'])
       expect(pool!.row('session', 'synthetic-session-8')).toMatchObject({
-        lastActiveAt: new Date(NOW - 10).toISOString(),
+        activityAt: new Date(NOW - 10).toISOString(),
       })
     }
     await act(async () => {

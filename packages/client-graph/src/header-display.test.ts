@@ -18,7 +18,7 @@ const issue = (id: string, seq: number) => ({ id, seq, title: `Task ${id}`, stag
   repoId: 'repo', parentId: null, deps: [], archived: false, createdAt: stamp(), updatedAt: stamp() })
 const session = (id: string, patch: Partial<SessionView> = {}): SessionView => ({
   sessionId: id, title: `Agent ${id}`, name: `Name ${id}`, status: 'live', cwd: '/header',
-  machineId:'machine', agentKind: 'codex', lastActiveAt: stamp(), refRepoId: 'repo', refSeq: 1, refLetter: 'A',
+  machineId:'machine', agentKind: 'codex', activityAt: stamp(), refRepoId: 'repo', refSeq: 1, refLetter: 'A',
   agentState: { state: 'working', since: stamp() }, ...patch,
 } as SessionView)
 
@@ -73,7 +73,7 @@ describe('header display answers', () => {
     try {
       const before = ids
       for (const id of ['a', 'cold']) {
-        f.change(id, { lastActiveAt: stamp(NOW + 1000), agentState: { state: 'working', since: stamp() } })
+        f.change(id, { activityAt: stamp(NOW + 1000), agentState: { state: 'working', since: stamp() } })
         expect(ids).toBe(before)
         expect(count).toBe(3)
         expect(runs).toBe(1)

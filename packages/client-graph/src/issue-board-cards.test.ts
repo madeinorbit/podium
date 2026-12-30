@@ -49,7 +49,7 @@ const seat = (id: string, patch: object = {}) => ({
   agentKind: 'codex',
   archived: false,
   createdAt: '2026-01-01T00:00:00Z',
-  lastActiveAt: at(now),
+  activityAt: at(now),
   agentState: { state: 'working', since: at(now) },
   ...patch,
 })
@@ -129,12 +129,12 @@ const ROWS = [
 const SEATS = [
   seat('fresh'),
   seat('stale', {
-    lastActiveAt: at(now - 20 * 60_000),
+    activityAt: at(now - 20 * 60_000),
     agentState: { state: 'working', since: at(now - 20 * 60_000) },
   }),
   seat('shell', { agentKind: 'shell' }),
-  seat('archived', { archived: true, status: 'exited', lastActiveAt: at(now - 1000) }),
-  seat('old-archive', { archived: true, status: 'exited', lastActiveAt: '2026-02-01T00:00:00Z' }),
+  seat('archived', { archived: true, status: 'exited', activityAt: at(now - 1000) }),
+  seat('old-archive', { archived: true, status: 'exited', activityAt: '2026-02-01T00:00:00Z' }),
   seat('exited', { status: 'exited', agentState: { state: 'idle', since: at(now), outcome: 'done' } }),
   seat('asking', {
     agentKind: 'claude-code',
@@ -143,19 +143,19 @@ const SEATS = [
   seat('twin-a', {
     status: 'hibernated',
     resume: { kind: 'claude', value: 'conversation' },
-    lastActiveAt: at(now - 5000),
+    activityAt: at(now - 5000),
   }),
   seat('twin-b', {
     status: 'exited',
     resume: { kind: 'claude', value: 'conversation' },
-    lastActiveAt: at(now - 9000),
+    activityAt: at(now - 9000),
   }),
-  seat('c1-worker', { issueId: 'c1', lastActiveAt: at(now - 30_000) }),
+  seat('c1-worker', { issueId: 'c1', activityAt: at(now - 30_000) }),
   seat('c1-cold', {
     issueId: 'c1',
     archived: true,
     status: 'exited',
-    lastActiveAt: '2026-03-01T00:00:00Z',
+    activityAt: '2026-03-01T00:00:00Z',
   }),
   seat('g1-worker', { issueId: 'g1', agentKind: 'claude-code' }),
   seat('g1-compacting', { issueId: 'g1', agentState: { state: 'working', since: at(now) } }),
@@ -174,7 +174,7 @@ const SEATS = [
     issueId: 'history',
     archived: true,
     status: 'exited',
-    lastActiveAt: at(now - 1000),
+    activityAt: at(now - 1000),
   }),
 ]
 const IDS = ROWS.map((row) => row.id)
@@ -499,8 +499,8 @@ it('reruns and recomputes nothing on unrelated cards when one session heartbeats
               // A planted whole-roster reader: what the old seat projection did.
               if (plant && id === 'b')
                 [...pool.tables.session.values()].sort((x, y) =>
-                  String((x as { lastActiveAt?: string }).lastActiveAt).localeCompare(
-                    String((y as { lastActiveAt?: string }).lastActiveAt),
+                  String((x as { activityAt?: string }).activityAt).localeCompare(
+                    String((y as { activityAt?: string }).activityAt),
                   ),
                 )
             } catch (error) {
@@ -518,7 +518,7 @@ it('reruns and recomputes nothing on unrelated cards when one session heartbeats
           {
             kind: 'session',
             id: 'wa1',
-            value: seat('wa1', { issueId: 'a1', lastActiveAt: at(now + 1000) }),
+            value: seat('wa1', { issueId: 'a1', activityAt: at(now + 1000) }),
           },
         ],
       })

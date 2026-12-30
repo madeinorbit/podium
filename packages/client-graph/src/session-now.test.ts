@@ -48,7 +48,7 @@ const record = (over: Record<string, unknown> = {}) => ({
   status: 'live',
   archived: false,
   createdAt: iso(0),
-  lastActiveAt: iso(0),
+  activityAt: iso(0),
   // As the row source joins it: the record's own state, in the new form.
   agentState: idle,
   ...over,

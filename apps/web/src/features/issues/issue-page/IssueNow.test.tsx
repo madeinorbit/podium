@@ -14,7 +14,7 @@ const session = (id: string, phase = 'working'): SessionView =>
     name: `Agent ${id}`,
     status: phase === 'working' ? 'live' : 'exited',
     archived: false,
-    lastActiveAt: '2026-08-08T12:00:00.000Z',
+    activityAt: '2026-08-08T12:00:00.000Z',
     agentState: {
       phase,
       since: '2026-08-08T12:00:00.000Z',

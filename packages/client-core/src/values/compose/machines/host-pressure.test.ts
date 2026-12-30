@@ -42,7 +42,7 @@ const session = (
     status: 'live',
     machineOnline: true,
     createdAt: '2026-08-01T00:00:00.000Z',
-    lastActiveAt: '2026-08-01T00:00:00.000Z',
+    activityAt: '2026-08-01T00:00:00.000Z',
     origin: { kind: 'user' },
     archived: false,
     readAt: null,

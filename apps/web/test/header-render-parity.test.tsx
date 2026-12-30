@@ -105,14 +105,14 @@ describe('old and pool header rendering', () => {
           name: 'First agent',
           displayRef: 'S-101',
           status: 'live',
-          lastActiveAt: new Date().toISOString(),
+          activityAt: new Date().toISOString(),
           agentState: { phase: 'working', since: new Date().toISOString() },
         })
         header.fixture.patch('session', 'synthetic-session-2', {
           name: 'Second agent',
           displayRef: 'S-102',
           status: 'live',
-          lastActiveAt: new Date().toISOString(),
+          activityAt: new Date().toISOString(),
           agentState: { phase: 'compacting', since: new Date().toISOString() },
         })
       })

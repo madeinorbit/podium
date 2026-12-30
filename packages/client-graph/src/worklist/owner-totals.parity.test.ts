@@ -18,7 +18,7 @@ const session = (id: string, patch: object = {}) =>
     status: 'live',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: 'idle', since: stamp, workingMsTotal: 42, outcome: 'done' },
     ...patch,
   }) as SliceSession
@@ -35,7 +35,7 @@ const fixtures = [
   session('errored', { agentState: { state: 'error', since: stamp, error: { class: 'auth' } } }),
   session('exited', { status: 'exited', agentState: { state: 'error', since: stamp } }),
   session('unknown', { agentState: undefined }),
-  session('invalid-stamp', { lastActiveAt: 'invalid', agentState: undefined }),
+  session('invalid-stamp', { activityAt: 'invalid', agentState: undefined }),
   session('zero-total', { agentState: { state: 'idle', since: stamp, workingMsTotal: 0 } }),
 ]
 const candidate = <T>(value: T): T | string =>

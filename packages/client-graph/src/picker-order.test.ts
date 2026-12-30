@@ -18,7 +18,7 @@ for (const scale of [1, 4]) {
   it(`stores mention identities on search and does zero catalog work for H at ${scale}x`, () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
     const stamp = '2026-10-07T00:00:00Z'
-    const sessions = Array.from({ length: 64 * scale }, (_, i) => ({ sessionId: `s${i}`, cwd: '/repo', agentKind: 'codex', status: 'live', lastActiveAt: stamp, title: `Session ${i}` }))
+    const sessions = Array.from({ length: 64 * scale }, (_, i) => ({ sessionId: `s${i}`, cwd: '/repo', agentKind: 'codex', status: 'live', activityAt: stamp, title: `Session ${i}` }))
     pool.apply({ type: 'replace', rows: [
       ...sessions.map(value => ({ kind: 'session' as const, id: value.sessionId, value })),
       ...sessions.map((_, i) => ({ kind: 'issue' as const, id: `i${i}`, value: { id: `i${i}`, title: 'Task', repoPath: '/repo', seq: i, stage: 'in_progress', createdAt: stamp, updatedAt: stamp } })),
@@ -34,7 +34,7 @@ for (const scale of [1, 4]) {
     const rows = vi.spyOn(pool, 'row'), ids = vi.spyOn(pool.queries, 'ids'), sort = vi.spyOn(Array.prototype, 'sort')
     try {
       const before = renders
-      pool.apply({ type: 'update', rows: [{ kind: 'session', id: 's1', value: { ...sessions[1]!, lastActiveAt: '2026-10-07T01:00:00Z' } }] })
+      pool.apply({ type: 'update', rows: [{ kind: 'session', id: 's1', value: { ...sessions[1]!, activityAt: '2026-10-07T01:00:00Z' } }] })
       expect(renders).toBe(before)
       // Only the changed session itself, read by the pool's own update; no entry.
       expect(rows.mock.calls.filter(([kind, id]) => kind === 'issue' || (kind === 'session' && id !== 's1'))).toEqual([])
@@ -75,9 +75,9 @@ it('stores new-task catalog order while machine/catalog metadata stays live', ()
 
 for (const scale of [1, 4]) it(`stores palette recent commands on open and keeps the addressed rows live at ${scale}x`, () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
-  const a = { sessionId: 'a', cwd: '/repo', title: 'A', agentKind: 'codex', status: 'live', lastActiveAt: '2026-10-07T02:00:00Z' }
-  const b = { ...a, sessionId: 'b', title: 'B', lastActiveAt: '2026-10-07T01:00:00Z' }
-  const sessions = [a, b, ...Array.from({ length: 64 * scale }, (_, i) => ({ ...b, sessionId: `background-${i}`, lastActiveAt: '2020-01-01T00:00:00Z', archived: true }))]
+  const a = { sessionId: 'a', cwd: '/repo', title: 'A', agentKind: 'codex', status: 'live', activityAt: '2026-10-07T02:00:00Z' }
+  const b = { ...a, sessionId: 'b', title: 'B', activityAt: '2026-10-07T01:00:00Z' }
+  const sessions = [a, b, ...Array.from({ length: 64 * scale }, (_, i) => ({ ...b, sessionId: `background-${i}`, activityAt: '2020-01-01T00:00:00Z', archived: true }))]
   pool.apply({ type: 'replace', rows: sessions.map(value => ({ kind: 'session' as const, id: value.sessionId, value })) })
   pool.sources.register(['commandCatalog', 'commandWindow'], { read: entity => entity === 'commandCatalog'
     ? { sessions: sessions.map(s => s.sessionId), issues: [], repositories: [], repos: [], worktrees: [], machines: [] }
@@ -95,7 +95,7 @@ for (const scale of [1, 4]) it(`stores palette recent commands on open and keeps
   const ids = vi.spyOn(pool.queries, 'ids'), rows = vi.spyOn(pool, 'row')
   try {
     const before = runs
-    pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'b', value: { ...b, lastActiveAt: '2026-10-07T03:00:00Z' } }] })
+    pool.apply({ type: 'update', rows: [{ kind: 'session', id: 'b', value: { ...b, activityAt: '2026-10-07T03:00:00Z' } }] })
     expect(runs).toBe(before)
     expect(ids).not.toHaveBeenCalled()
     expect([...new Set(rows.mock.calls.filter(([kind]) => kind === 'session').map(([, id]) => id))]).toEqual(['b'])

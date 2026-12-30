@@ -304,13 +304,13 @@ describe("an open task menu reads the issue's sessions through their holding rea
         status: 'exited',
         archived: true,
         harnessHandoff: true,
-        lastActiveAt: OLD,
+        finalActivityAt: OLD,
       }) as Record<string, unknown>,
     )
     server.put(
       'session',
       'now',
-      session('now', { issueId: 'old', status: 'live', lastActiveAt: RECENT }) as Record<
+      session('now', { issueId: 'old', status: 'live', finalActivityAt: RECENT }) as Record<
         string,
         unknown
       >,
@@ -372,7 +372,7 @@ describe("an open task menu reads the issue's sessions through their holding rea
             status: 'exited',
             archived: true,
             resume: { kind: 'codex-thread', value: 'shared-resume' },
-            lastActiveAt: OLD,
+            finalActivityAt: OLD,
           }) as Record<string, unknown>,
         )
     })
@@ -439,7 +439,7 @@ describe('the archive holds the history of its tree, one instance, only while it
           issueId,
           status: 'exited',
           archived: true,
-          lastActiveAt: OLD,
+          finalActivityAt: OLD,
         }) as Record<string, unknown>,
       )
   }

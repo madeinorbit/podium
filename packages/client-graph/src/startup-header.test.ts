@@ -19,7 +19,7 @@ it('prepares header session fields in bounded turns and keeps current machine co
     machineId: 'host-a',
     cwd: '/synthetic',
     resumable: true,
-    lastActiveAt: new Date(now).toISOString(),
+    activityAt: new Date(now).toISOString(),
     agentState: { state: 'idle', since: new Date(now).toISOString(), outcome: 'done' },
   }))
   runInAction(() => {

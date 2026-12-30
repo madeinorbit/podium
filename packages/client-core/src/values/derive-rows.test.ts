@@ -19,7 +19,7 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
   return {
     sessionId: `s-${Math.random().toString(36).slice(2, 8)}`,
     cwd: '/r/acme',
-    lastActiveAt: new Date(NOW - 3_600_000).toISOString(),
+    activityAt: new Date(NOW - 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
     machineOnline: true,

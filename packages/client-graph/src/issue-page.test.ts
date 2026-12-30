@@ -48,7 +48,7 @@ const seat = (id: string, patch: object = {}): RowRecord =>
       agentKind: 'codex',
       status: 'exited',
       archived: true,
-      lastActiveAt: old,
+      activityAt: old,
       ...patch,
     },
   }) as RowRecord
@@ -95,7 +95,7 @@ it('rejects hidden neighbour history and planted catalogs on open and heartbeat'
         children: page.children?.map((child) => child.id),
         members: page.activeSessions?.map((member) => ({
           id: member.sessionId,
-          at: member.lastActiveAt,
+          at: member.activityAt,
         })),
       }
     }
@@ -118,7 +118,7 @@ it('rejects hidden neighbour history and planted catalogs on open and heartbeat'
                   refIssueId: 'child',
                   archived: false,
                   status: 'running',
-                  lastActiveAt: '2026-10-08T08:00:00Z',
+                  activityAt: '2026-10-08T08:00:00Z',
                 }),
               ],
             })

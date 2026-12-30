@@ -124,7 +124,7 @@ state.sessions = [
     repoPath: '/r',
     archived: false,
     status: 'live',
-    lastActiveAt: '2026-08-21T10:20:00.000Z',
+    activityAt: '2026-08-21T10:20:00.000Z',
   },
 ]
 

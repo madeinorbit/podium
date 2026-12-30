@@ -104,7 +104,7 @@ const working = {
   cwd: '/repo',
   status: 'live',
   title: 'Agent',
-  lastActiveAt: '2026-09-23T07:47:56.000Z',
+  activityAt: '2026-09-23T07:47:56.000Z',
   agentState: { phase: 'working', since: '2026-09-23T07:47:56.000Z' },
 } as unknown as SessionView
 
@@ -220,7 +220,7 @@ describe('phone transcript over a live stream that went quiet', () => {
       act(() =>
         moveRow({
           ...working,
-          lastActiveAt: '2026-09-23T07:47:58.313Z',
+          activityAt: '2026-09-23T07:47:58.313Z',
           agentState: { phase: 'idle', since: '2026-09-23T07:47:58.313Z' },
         } as unknown as SessionView),
       )

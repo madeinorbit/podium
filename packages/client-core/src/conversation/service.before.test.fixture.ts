@@ -27,7 +27,7 @@ export interface TurnPreview {
 /** The addressed pool row. Reading this function in a reaction tracks its fields. */
 export interface ConversationSession {
   status?: string
-  lastActiveAt?: string | null
+  activityAt?: string | null
   busy?: boolean | null
   agentState?: {
     state?: ConversationContext['agentStateName']

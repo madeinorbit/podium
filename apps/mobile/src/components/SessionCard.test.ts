@@ -21,7 +21,7 @@ function session(over: Record<string, unknown> = {}): SessionView {
     status: 'live',
     archived: false,
     cwd: '/r',
-    lastActiveAt: '2026-08-28T00:00:00.000Z',
+    activityAt: '2026-08-28T00:00:00.000Z',
     ...over,
   } as unknown as SessionView
 }

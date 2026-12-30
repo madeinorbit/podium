@@ -134,7 +134,7 @@ describe('task page keyboard avoidance', () => {
           status: 'live',
           cwd: '/src/podium',
           createdAt: stamp,
-          lastActiveAt: stamp,
+          activityAt: stamp,
           agentState: { phase: 'idle', since: stamp },
         } as never,
       ],

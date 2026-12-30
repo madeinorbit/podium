@@ -31,7 +31,7 @@ function session(over: Partial<SessionViewInput>): SessionView {
     status: 'live',
     machineOnline: true,
     createdAt: '2026-07-12T10:00:00Z',
-    lastActiveAt: '2026-07-12T10:30:00Z',
+    activityAt: '2026-07-12T10:30:00Z',
     origin: 'user',
     archived: false,
     readAt: null,
@@ -66,7 +66,7 @@ describe('workingSinceMs', () => {
     })
     expect(workingSinceMs([a, b, idle])).toBe(Date.parse('2026-07-12T09:50:00Z'))
   })
-  test('busy shell without agentState falls back to lastActiveAt', () => {
+  test('busy shell without agentState falls back to activityAt', () => {
     const shell = session({ agentKind: 'shell', busy: true, agentState: undefined })
     expect(workingSinceMs([shell])).toBe(Date.parse('2026-07-12T10:30:00Z'))
   })

@@ -143,7 +143,7 @@ it('preserves nesting and order through hidden ancestors, cycles, moves, seats a
           agentKind: 'codex',
           status: 'live',
           archived: false,
-          lastActiveAt: stamp,
+          activityAt: stamp,
           agentState: { state: 'blocked', since: stamp },
         } as never,
       },

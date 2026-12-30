@@ -30,7 +30,7 @@ function fixture(scale: 1 | 4) {
     stage: 'done', archived: true, createdAt: stamp, updatedAt: stamp, closedAt: stamp })
   for (let n = 0; n < 32 * scale; n++) {
     const id = `session-${n}`
-    put('sessions', id, { sessionId: id, title: `Synthetic session ${n}`, createdAt: stamp, lastActiveAt: stamp,
+    put('sessions', id, { sessionId: id, title: `Synthetic session ${n}`, createdAt: stamp, activityAt: stamp,
       machineId: 'host', handoffTargetMachineId: n % 3 ? 'target' : 'missing', agentKind: n % 2 ? 'codex' : 'claude-code',
       refRepoId: n % 5 ? 'project' : 'other', ...(n % 4 ? { refSeq: n + 1, refLetter: 'A' } : { refDraft: n }),
       issueId: n ? 'history' : undefined, status: n ? 'exited' : 'live', archived: !!n,

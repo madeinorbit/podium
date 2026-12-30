@@ -26,7 +26,7 @@ const session = {
   status: 'live',
   archived: false,
   agentKind: 'claude-code',
-  lastActiveAt: stamp,
+  activityAt: stamp,
   createdAt: stamp,
   agentState: { phase: 'working', since: stamp, nativeSubagentCount: 0, turnStartedAt: stamp },
 }
@@ -179,7 +179,7 @@ it('interrupting while the Stop is on its way; stuck only while its turn still r
 it.each([
   { agentState: { ...session.agentState, phase: 'idle', since: later } },
   { agentState: { ...session.agentState, since: later } },
-  { lastActiveAt: later },
+  { activityAt: later },
   { agentState: { ...session.agentState, turnStartedAt: later } },
   { status: 'exited' },
 ])('a Stop outcome clears on a newer observation: %j', (patch) => {

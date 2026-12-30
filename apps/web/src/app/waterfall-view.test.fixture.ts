@@ -45,7 +45,7 @@ export async function waterfallFixture(count = 12) {
           status: seat < 2 ? 'running' : 'exited',
           archived: false,
           createdAt: new Date(NOW - (60 + seat) * 60000).toISOString(),
-          lastActiveAt: new Date(NOW - (seat < 2 ? 0 : 10) * 60000).toISOString(),
+          activityAt: new Date(NOW - (seat < 2 ? 0 : 10) * 60000).toISOString(),
           stoppedAt: seat < 2 ? null : new Date(NOW - 10 * 60000).toISOString(),
           agentState: {
             state: seat < 2 ? 'working' : 'idle',

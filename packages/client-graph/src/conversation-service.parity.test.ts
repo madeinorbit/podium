@@ -35,7 +35,7 @@ function fixture() {
     title: 'Chat title',
     cwd: '/repo',
     status: 'live',
-    lastActiveAt: '2026-10-10T10:00:00.000Z',
+    activityAt: '2026-10-10T10:00:00.000Z',
     agentKind: 'codex',
     agentState: { state: 'working', since: '2026-10-10T10:00:00.000Z' },
   } as SessionFixture
@@ -176,7 +176,7 @@ it('does not redraw chat chrome for an unrelated session field or a streamed tok
   stops.push(autorun(chrome), autorun(first), autorun(streaming), autorun(order))
   for (const read of [chrome, first, streaming, order]) read.mockClear()
   f.publish({
-    lastActiveAt: '2026-10-10T10:01:00.000Z',
+    activityAt: '2026-10-10T10:01:00.000Z',
     observedModel: 'another-model',
     agentState: { ...f.previous.get().agentState, workingMsTotal: 1000 },
   })

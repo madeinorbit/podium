@@ -7,7 +7,7 @@ import type { RowRecord, RowSourceEvent } from './shared/source'
 const now = Date.parse('2026-10-08T00:00:00Z')
 const session = (id: string): RowRecord => ({ kind: 'session', id, value: {
   sessionId: id, agentKind: 'codex', cwd: '/foreign', status: 'exited',
-  lastActiveAt: '2020-01-01T00:00:00Z', stoppedAt: '2020-01-01T00:00:00Z',
+  activityAt: '2020-01-01T00:00:00Z', stoppedAt: '2020-01-01T00:00:00Z',
 } } as RowRecord)
 
 function fixture(owner: 'pool' | 'source', rows: RowRecord[]) {

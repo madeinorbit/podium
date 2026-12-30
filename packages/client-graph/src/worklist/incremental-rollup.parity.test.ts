@@ -87,7 +87,7 @@ function sessionOf(id: string, issueId: string, next: () => number): Row {
     agentKind: next() < 0.5 ? 'claude-code' : 'codex',
     status: next() < 0.8 ? 'live' : 'ended',
     archived: false,
-    lastActiveAt: at(Math.floor(next() * 90)),
+    activityAt: at(Math.floor(next() * 90)),
     createdAt: at(200),
     agentState: PHASES[Math.floor(next() * PHASES.length)],
     ...(next() < 0.1 ? { offer: { message: 'Ready', createdAt: stamp, actions: [] } } : {}),

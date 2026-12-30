@@ -170,7 +170,7 @@ describe('raw on-demand relation reads', () => {
       issueId: 'i0',
       origin: { kind: 'spawn' },
       cwd: '/synthetic',
-      lastActiveAt: stamp,
+      finalActivityAt: stamp,
       agentState: { phase: 'working', since: stamp },
     })
     const device = await openEmptyDevice({

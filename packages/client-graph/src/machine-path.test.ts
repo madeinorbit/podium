@@ -67,14 +67,14 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
 
   it('indexes ancestor activity and presence with matching read keys', () => {
     const questions = createSessionQuestions(() => false)
-    questions.set('session', { sessionId: 'session', cwd, agentKind: 'codex', lastActiveAt: at })
+    questions.set('session', { sessionId: 'session', cwd, agentKind: 'codex', activityAt: at })
     expect(questions.hasWithin(alias)).toBe(true)
     expect(questions.hasWithin(alias + 'ish')).toBe(false)
     expect(questions.activity({ kind: 'commandRootActivity', roots: [alias] })).toBe(Date.parse(at))
     questions.set('session', undefined)
     expect(questions.hasWithin(alias)).toBe(false)
     const activity = createSessionActivityIndex(() => false)
-    activity.set('session', { cwd, lastActiveAt: at })
+    activity.set('session', { cwd, activityAt: at })
     expect(activity.answer({ kind: 'commandRootActivity', roots: [alias] })).toBe(Date.parse(at))
   })
 
@@ -160,13 +160,13 @@ describe.each(cases)('machine paths: current client graph under %s', (root, alia
 
   it('notifies exact and ancestor activity readers across path spelling changes and moves', () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) })
-    const session = (cwd: string, lastActiveAt: string) => ({
+    const session = (cwd: string, activityAt: string) => ({
       kind: 'session' as const,
       id: 'activity',
       value: {
         sessionId: 'activity',
         cwd,
-        lastActiveAt,
+        activityAt,
         agentKind: 'codex',
         status: 'live',
         archived: false,
@@ -280,7 +280,7 @@ it('does not crash graph indexes or labels on malformed Windows paths', () => {
   expect(relations.forward('session', 'bad', 'worktree')).toBeNull()
   expect(repoLabelOf(root)).toBe('...')
   const questions = createSessionQuestions(() => false)
-  questions.set('bad', { sessionId: 'bad', cwd, agentKind: 'codex', lastActiveAt: at })
+  questions.set('bad', { sessionId: 'bad', cwd, agentKind: 'codex', activityAt: at })
   expect(questions.hasWithin(String.raw`C:\repo`)).toBe(false)
   expect(longestPrefixPath(cwd, [String.raw`C:\repo`])).toBeNull()
 })

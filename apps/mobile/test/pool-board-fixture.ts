@@ -52,7 +52,7 @@ function fixture(issues: readonly IssueViewModel[], workers: ReadonlyMap<string,
               status: 'live',
               archived: false,
               createdAt: at,
-              lastActiveAt: at,
+              activityAt: at,
               agentState: { state: 'working', since: at },
             } as never,
           }

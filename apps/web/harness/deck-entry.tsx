@@ -195,7 +195,7 @@ const MISSIONS = {
         status: 'exited',
         createdAt: ago(190),
         stoppedAt: ago(150),
-        lastActiveAt: ago(150),
+        activityAt: ago(150),
       }),
       session('c2', {
         issueId: 't1',
@@ -205,7 +205,7 @@ const MISSIONS = {
         status: 'exited',
         createdAt: ago(155),
         stoppedAt: ago(120),
-        lastActiveAt: ago(120),
+        activityAt: ago(120),
       }),
       session('lead2', {
         issueId: 't2',
@@ -247,7 +247,7 @@ const MISSIONS = {
           status: 'exited',
           createdAt: ago(170 - index * 25),
           stoppedAt: ago(150 - index * 25),
-          lastActiveAt: ago(150 - index * 25),
+          activityAt: ago(150 - index * 25),
         }),
       ),
       session('live4', {
@@ -528,7 +528,7 @@ const MISSIONS = {
         title: 'Dual-write layer',
         spawnedBy: 'session:s1',
         unread: true,
-        lastActiveAt: '2025-12-31T23:30:00.000Z',
+        activityAt: '2025-12-31T23:30:00.000Z',
       }),
       session('s3', {
         issueId: 'root',
@@ -557,7 +557,7 @@ const MISSIONS = {
         name: 'Schema survey',
         title: 'Schema survey',
         archived: true,
-        lastActiveAt: '2025-12-30T00:00:00.000Z',
+        activityAt: '2025-12-30T00:00:00.000Z',
       }),
       session('a2', {
         issueId: 'root',
@@ -565,7 +565,7 @@ const MISSIONS = {
         name: 'Connection pool spike',
         title: 'Connection pool spike',
         archived: true,
-        lastActiveAt: '2025-12-30T00:00:00.000Z',
+        activityAt: '2025-12-30T00:00:00.000Z',
       }),
       session('a3', {
         issueId: 'root',
@@ -573,7 +573,7 @@ const MISSIONS = {
         name: 'Wire format check',
         title: 'Wire format check',
         archived: true,
-        lastActiveAt: '2025-12-30T00:00:00.000Z',
+        activityAt: '2025-12-30T00:00:00.000Z',
       }),
     ]
     state.selectedIssueId = 'root'
@@ -830,8 +830,8 @@ const MISSIONS = {
         name: 'Import order probe',
         title: 'Import order probe',
         // Wall-clock, like the working `since` above: an ask with no agentState
-        // dates its timer off `lastActiveAt`, and a fixed one prints "232d ago".
-        lastActiveAt: new Date(Date.now() - 640_000).toISOString(),
+        // dates its timer off `activityAt`, and a fixed one prints "232d ago".
+        activityAt: new Date(Date.now() - 640_000).toISOString(),
         offer: { message: 'Ready to merge', actions: [], createdAt: '2026-01-01T00:20:00.000Z' },
       }),
       // Parked on a finished task: not asking, not working, not going.
@@ -886,7 +886,7 @@ const MISSIONS = {
         title: 'New session',
         status: 'exited',
         // Six minutes before the stub's `now`, so the stamp is the filed one.
-        lastActiveAt: '2026-01-01T00:24:00.000Z',
+        activityAt: '2026-01-01T00:24:00.000Z',
       }),
     ]
     state.selectedIssueId = 'root'
@@ -945,7 +945,7 @@ const MISSIONS = {
         name: 'New session',
         title: 'New session',
         status: 'exited',
-        lastActiveAt: '2026-01-01T00:24:00.000Z',
+        activityAt: '2026-01-01T00:24:00.000Z',
       }),
     ]
     state.selectedIssueId = 'root'
@@ -1050,7 +1050,7 @@ const MISSIONS = {
         name: 'Live Footer Metrics',
         title: 'Live Footer Metrics',
         status: 'exited',
-        lastActiveAt: '2026-01-01T00:24:00.000Z',
+        activityAt: '2026-01-01T00:24:00.000Z',
       }),
     ]
     state.selectedIssueId = 'root'

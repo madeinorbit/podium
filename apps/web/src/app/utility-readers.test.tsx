@@ -61,7 +61,7 @@ const session = {
   archived: false,
   createdAt: '2026-10-02T09:00:00Z',
   lastInputAt: '2026-10-02T10:00:00Z',
-  lastActiveAt: '2026-10-02T10:00:00Z',
+  activityAt: '2026-10-02T10:00:00Z',
   transcriptAvailable: true,
 } as SessionView
 const issue = {

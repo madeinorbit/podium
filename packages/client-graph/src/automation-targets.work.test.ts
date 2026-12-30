@@ -38,8 +38,8 @@ function fixture(scale: 1 | 4) {
     load: () => undefined, schedule: () => () => {},
   })
   pool.sources.register(['settingsCatalog', 'settingsRepository', 'settingsMachine'], new SettingsSource(owner))
-  const session = (id: string, cwd: string, lastActiveAt = old): RowRecord => ({
-    kind: 'session', id, value: { sessionId: id, cwd, lastActiveAt, createdAt: old,
+  const session = (id: string, cwd: string, activityAt = old): RowRecord => ({
+    kind: 'session', id, value: { sessionId: id, cwd, activityAt, createdAt: old,
       agentKind: 'codex', status: 'live', archived: false },
   } as RowRecord)
   pool.apply({ type: 'replace', rows: [

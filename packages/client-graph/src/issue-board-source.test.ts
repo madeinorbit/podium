@@ -213,7 +213,7 @@ it('orders a virtual fleet by declared member IDs after resume collapse', () => 
     resume,
     archived: false,
     agentState: { state: status === 'live' ? 'working' : 'idle' },
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
   })
   pool.apply({
     type: 'update',
@@ -222,7 +222,7 @@ it('orders a virtual fleet by declared member IDs after resume collapse', () => 
       seat('m', 'live'),
       {
         ...seat('z', 'exited', { kind: 'codex', value: 'same' }),
-        lastActiveAt: '2026-02-01T00:00:00Z',
+        activityAt: '2026-02-01T00:00:00Z',
       },
     ].map((value) => ({ kind: 'session' as const, id: value.sessionId, value })),
   })

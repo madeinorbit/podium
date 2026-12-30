@@ -188,7 +188,7 @@ it('releases header sessions with the attached history source when the last head
     agentKind: 'codex',
     cwd: '/header',
     status: 'live',
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: 'idle', since: stamp, outcome: 'done' },
   }
   f.pool.apply({ type: 'replace', rows: [{ kind: 'session', id: 'seat', value: row as never }] })
@@ -223,7 +223,7 @@ it('asks for history on retain, on a working-count change and every 5 minutes; l
     agentKind: 'codex',
     cwd: '/header',
     status: 'live',
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: 'idle', since: stamp, outcome: 'done' },
   }
   f.pool.apply({ type: 'replace', rows: [{ kind: 'session', id: 'seat', value: row as never }] })

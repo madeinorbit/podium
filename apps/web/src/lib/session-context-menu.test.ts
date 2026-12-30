@@ -15,7 +15,7 @@ function meta(over: Partial<SessionViewInput>): SessionView {
     cwd: '/w',
     status: 'live',
     createdAt: '2026-06-01T00:00:00.000Z',
-    lastActiveAt: '2026-06-10T00:00:00.000Z',
+    activityAt: '2026-06-10T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,

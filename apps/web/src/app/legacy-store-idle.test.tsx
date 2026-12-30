@@ -125,7 +125,7 @@ it.each([
     expect(runtime, name).not.toHaveProperty('legacyFoldStats')
   }
   await check('heartbeat', () =>
-    data.patch('session', sid, { lastActiveAt: new Date().toISOString() }),
+    data.patch('session', sid, { activityAt: new Date().toISOString() }),
   )
   await check('agent phase', () =>
     data.patch('session', sid, {

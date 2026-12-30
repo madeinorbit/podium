@@ -176,7 +176,7 @@ const session = (id: string, issueId: string, patch: Record<string, unknown> = {
     status: 'live',
     archived: false,
     createdAt: STAMP,
-    lastActiveAt: STAMP,
+    activityAt: STAMP,
     resumable: true,
     agentState: { phase: 'working', since: STAMP },
     ...patch,

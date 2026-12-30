@@ -15,7 +15,7 @@ function sess(
   return {
     sessionId: id,
     cwd,
-    lastActiveAt: new Date(NOW - hoursAgo * 3_600_000).toISOString(),
+    activityAt: new Date(NOW - hoursAgo * 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'hibernated',
     busy: false,

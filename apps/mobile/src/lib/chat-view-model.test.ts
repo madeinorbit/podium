@@ -28,7 +28,7 @@ it('keeps each phone reader independent while sharing its session draft and stre
     title: 'Chat',
     agentState: { phase: 'idle' },
     offer: { createdAt: '2026-10-10T10:00:00Z', message: 'Ready', actions: [] },
-    lastActiveAt: '2026-10-10T10:00:00Z',
+    activityAt: '2026-10-10T10:00:00Z',
   }
   pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: row as never }] })
   const service = new MobileConversation({
@@ -92,7 +92,7 @@ it('keeps each phone reader independent while sharing its session draft and stre
           id: sid,
           value: {
             ...row,
-            lastActiveAt: '2026-10-10T10:01:00Z',
+            activityAt: '2026-10-10T10:01:00Z',
             agentState: { ...row.agentState, workingMsTotal: 1000 },
           } as never,
         },
@@ -128,7 +128,7 @@ function phoneReader() {
     cwd: '/repo',
     title: 'Chat',
     agentState: { phase: 'idle' },
-    lastActiveAt: '2026-10-10T10:00:00Z',
+    activityAt: '2026-10-10T10:00:00Z',
   }
   pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: row as never }] })
   const service = new MobileConversation({
@@ -176,7 +176,7 @@ it('keeps the short phone line specific to the request or stop', () => {
   const show = (agentState: object) => {
     const value = {
       ...row,
-      agentState: { since: row.lastActiveAt, nativeSubagentCount: 0, ...agentState },
+      agentState: { since: row.activityAt, nativeSubagentCount: 0, ...agentState },
     }
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: value as never }] })
     return view.tailLabel

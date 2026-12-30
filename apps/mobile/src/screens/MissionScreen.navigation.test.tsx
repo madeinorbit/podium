@@ -269,7 +269,7 @@ const agent = (id: string, issueId: string) =>
     archived: false,
     origin: { kind: 'spawn' },
     createdAt: '2026-11-13T07:00:00Z',
-    lastActiveAt: '2026-11-13T07:00:00Z',
+    activityAt: '2026-11-13T07:00:00Z',
     agentState: { phase: 'working', since: '2026-11-13T07:00:00Z' },
   }) as SessionView
 

@@ -501,7 +501,7 @@ it('dismisses Inspect Task before its session row opens chat, then pushes Consol
     archived: false,
     cwd: '/normalized/podium',
     createdAt: '2026-10-03T19:00:00Z',
-    lastActiveAt: '2026-10-03T19:00:00Z',
+    activityAt: '2026-10-03T19:00:00Z',
     origin: { kind: 'spawn' },
     agentState: { phase: 'working', since: '2026-10-03T19:00:00Z' },
   } as ReplicaRows['sessions']

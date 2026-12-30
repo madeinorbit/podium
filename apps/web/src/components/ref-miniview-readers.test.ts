@@ -28,7 +28,7 @@ function fixture(size: number) {
     agentKind: 'codex',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
   }
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
   pool.apply({

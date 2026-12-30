@@ -126,7 +126,7 @@ describe("a Concertmaster's worklist row", () => {
             status: 'live',
             archived: false,
             createdAt: stamp,
-            lastActiveAt: stamp,
+            activityAt: stamp,
             agentState: { state: 'idle', since: stamp, outcome: 'done' },
             ...session,
           },

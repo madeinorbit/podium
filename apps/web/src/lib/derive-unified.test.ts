@@ -29,7 +29,7 @@ function sess(id: string, cwd: string, over: Partial<SessionViewInput> = {}): Se
     sessionId: id,
     cwd,
     createdAt: new Date(NOW - 24 * HOUR).toISOString(),
-    lastActiveAt: new Date(NOW - HOUR).toISOString(),
+    activityAt: new Date(NOW - HOUR).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
     machineOnline: true,
@@ -158,7 +158,7 @@ describe('sessionUrgencyRank / mostUrgentSession', () => {
     expect(sessionUrgencyRank(idle('c', '/w'), NOW)).toBe(0)
     expect(
       sessionUrgencyRank(
-        idle('d', '/w', { lastActiveAt: new Date(NOW - 48 * HOUR).toISOString() }),
+        idle('d', '/w', { activityAt: new Date(NOW - 48 * HOUR).toISOString() }),
         NOW,
       ),
     ).toBe(3)
@@ -172,7 +172,7 @@ describe('sessionUrgencyRank / mostUrgentSession', () => {
 
   it('mostUrgentSession returns the lowest-ranked child', () => {
     const urgent = needsYou('u', '/w')
-    const olderIdle = idle('i1', '/w', { lastActiveAt: new Date(NOW - 2 * HOUR).toISOString() })
+    const olderIdle = idle('i1', '/w', { activityAt: new Date(NOW - 2 * HOUR).toISOString() })
     expect(mostUrgentSession([working('w1', '/w'), urgent, olderIdle], NOW)).toBe(urgent)
     expect(mostUrgentSession([], NOW)).toBeUndefined()
   })
@@ -273,11 +273,11 @@ describe('repoUsageAt', () => {
     ({ path, kind: 'repository', worktrees }) as never
   it('takes the max session activity over the repo root and its worktrees', () => {
     const r = wire('/src/a', [{ path: '/src/a/.worktrees/x' }])
-    const s1 = sess('s1', '/src/a/pkg', { lastActiveAt: new Date(NOW - 2 * HOUR).toISOString() })
+    const s1 = sess('s1', '/src/a/pkg', { activityAt: new Date(NOW - 2 * HOUR).toISOString() })
     const s2 = sess('s2', '/src/a/.worktrees/x', {
-      lastActiveAt: new Date(NOW - HOUR).toISOString(),
+      activityAt: new Date(NOW - HOUR).toISOString(),
     })
-    const other = sess('s3', '/src/b', { lastActiveAt: new Date(NOW).toISOString() })
+    const other = sess('s3', '/src/b', { activityAt: new Date(NOW).toISOString() })
     expect(repoUsageAt(r, [s1, s2, other])).toBe(NOW - HOUR)
     expect(repoUsageAt(wire('/src/never'), [s1, s2, other])).toBe(0)
   })

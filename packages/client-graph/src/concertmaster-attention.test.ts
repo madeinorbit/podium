@@ -24,7 +24,7 @@ const row = (patch: object = {}) =>
     status: 'live',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     concertmaster: true,
     agentState: { state: 'idle', since: stamp, outcome: 'done' },
     ...patch,

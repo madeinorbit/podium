@@ -15,7 +15,7 @@ const session = (at: number): RowRecord => ({
     status: 'live',
     cwd: '/synthetic/deep/path/worktree/child',
     createdAt: stamp,
-    lastActiveAt: new Date(Date.parse(stamp) + at * 1000).toISOString(),
+    activityAt: new Date(Date.parse(stamp) + at * 1000).toISOString(),
   },
 })
 

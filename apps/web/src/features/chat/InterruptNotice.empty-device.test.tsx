@@ -26,7 +26,7 @@ const session = {
   cwd: '/project',
   agentKind: 'claude-code',
   createdAt: at,
-  lastActiveAt: at,
+  finalActivityAt: at,
   agentState: { phase: 'working', since: at, turnStartedAt: at, nativeSubagentCount: 0 },
 }
 const record = (status: string) => ({
@@ -97,7 +97,7 @@ it.each([
           id: session.sessionId,
           value: {
             ...session,
-            lastActiveAt: '2026-12-14T06:01:00.000Z',
+            finalActivityAt: '2026-12-14T06:01:00.000Z',
           },
         },
       ],

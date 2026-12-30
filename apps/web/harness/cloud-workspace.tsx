@@ -123,7 +123,7 @@ function seed() {
     resumable: asleep || deleted,
     transcriptAvailable: true,
     createdAt,
-    lastActiveAt: createdAt,
+    activityAt: createdAt,
   })
   put('session', 'demo-auth', { machineId: 'demo-machine' })
   put('issueProjection', 'demo-issue-auth', { machineId: 'demo-machine' })

@@ -193,7 +193,7 @@ function changeOccupancy() {
           machineId: MACHINE,
           status: 'live',
           archived: false,
-          lastActiveAt: stamp(NOW),
+          activityAt: stamp(NOW),
           agentKind: 'shell',
         } as RowRecord['value'],
       },

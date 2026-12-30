@@ -345,7 +345,7 @@ it.each([
         archived: true,
         cwd: '/synthetic',
         createdAt: '2024-01-01T00:00:00Z',
-        lastActiveAt: '2024-01-01T00:00:00Z',
+        activityAt: '2024-01-01T00:00:00Z',
       })
     },
   })

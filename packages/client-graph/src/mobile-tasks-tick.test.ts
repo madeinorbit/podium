@@ -68,7 +68,7 @@ it('counts a quiet mobile worker until the machine goes offline', async () => {
     [issue('root', { memberSessionIds: ['worker'] })],
     [{
       sessionId: 'worker', machineId:'machine', issueId: 'root', status: 'live', agentKind: 'codex',
-      lastActiveAt: liveAt,
+      activityAt: liveAt,
       agentState: { state: 'working', since: liveAt },
     }],
   )

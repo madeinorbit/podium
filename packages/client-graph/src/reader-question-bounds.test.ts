@@ -38,7 +38,7 @@ function fixture(scale: 1 | 4 = 1) {
         status: 'live',
         cwd: '/other',
         machineId: 'other',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
         ...patch,
       },
@@ -53,7 +53,7 @@ function fixture(scale: 1 | 4 = 1) {
     issueId: 'target',
     cwd: '/wanted/wt',
     machineId: 'm0',
-    lastActiveAt: stamp,
+    activityAt: stamp,
     createdAt: stamp,
     refRepoId: 'wanted',
     refSeq: 1,
@@ -239,7 +239,7 @@ it('answers successor after mass snooze expiry and clock rewind without replayin
       questions.set(`sleep-${n}`, {
         status: 'live',
         agentKind: 'codex',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
         snoozedUntil: '2026-10-02T12:00:00Z',
         cwd: `/history/${n}`,
@@ -248,7 +248,7 @@ it('answers successor after mass snooze expiry and clock rewind without replayin
     questions.set('mine', {
       status: 'live',
       agentKind: 'codex',
-      lastActiveAt: stamp,
+      activityAt: stamp,
       createdAt: stamp,
     })
     const before = questions.visits
@@ -307,7 +307,7 @@ it('publishes scalar replacement when independent resident revisions collide wit
         status: 'live',
         cwd: '',
         machineId: 'm0',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: stamp,
         ...patch,
       },

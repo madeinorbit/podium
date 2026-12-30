@@ -64,7 +64,7 @@ function pickSession(
     : undefined
   return (
     coordinator ??
-    [...mine].sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''))[0] ??
+    [...mine].sort((a, b) => (b.activityAt ?? '').localeCompare(a.activityAt ?? ''))[0] ??
     null
   )
 }

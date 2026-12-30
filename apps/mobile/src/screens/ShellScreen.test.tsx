@@ -38,7 +38,7 @@ const row = (id: string, patch: Partial<SessionView> = {}): SessionView =>
     status: 'live',
     archived: false,
     createdAt: '2026-12-24T10:00:00Z',
-    lastActiveAt: '2026-12-24T10:00:00Z',
+    activityAt: '2026-12-24T10:00:00Z',
     origin: { kind: 'spawn' },
     ...patch,
   }) as SessionView

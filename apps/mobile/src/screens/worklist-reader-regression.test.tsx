@@ -332,7 +332,7 @@ describe('mobile pool-only worklist regressions', () => {
         ? {
             ...session,
             title: 'Incoming mobile session',
-            lastActiveAt: new Date(corpus.fixedNow + 1_000).toISOString(),
+            activityAt: new Date(corpus.fixedNow + 1_000).toISOString(),
           }
         : session,
     )

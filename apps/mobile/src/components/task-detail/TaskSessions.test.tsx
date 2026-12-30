@@ -47,7 +47,7 @@ it('reads live state words and observed/requested models from the shared session
     agentKind: 'codex',
     status: 'live',
     createdAt: '2026-10-01T00:00:00Z',
-    lastActiveAt: '2026-10-01T00:00:00Z',
+    activityAt: '2026-10-01T00:00:00Z',
     model: 'spawn-model',
     requestedModel: 'requested-model',
     agentState: { state: 'error', error: { class: 'unknown', retryable: true } },
@@ -109,7 +109,7 @@ it('opens every agent from the visible roster without opening Details', () => {
     agentKind: 'codex',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     agentState: { state: 'idle' },
   })) as SessionView[]
   pool.apply({

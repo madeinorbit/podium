@@ -428,7 +428,7 @@ const fixture = {
   },
   async event(kind: string, iteration: number) {
     const stamp = new Date(Date.now() + iteration).toISOString()
-    if (kind === 'unrelated') patch('session', targets.heartbeatSessionId, { lastActiveAt: stamp })
+    if (kind === 'unrelated') patch('session', targets.heartbeatSessionId, { activityAt: stamp })
     else if (kind === 'title')
       assembly.replica.batch(() => {
         patch('issueProjection', targets.visibleRootId, {
@@ -441,7 +441,7 @@ const fixture = {
           iteration % 2
             ? { phase: 'working', since: stamp }
             : { phase: 'idle', since: stamp, idle: { kind: 'done' } },
-        lastActiveAt: stamp,
+        activityAt: stamp,
       })
     else if (kind === 'draft')
       referenceState(owner!).setSessionDraft(

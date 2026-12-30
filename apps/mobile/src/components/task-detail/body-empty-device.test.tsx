@@ -179,7 +179,7 @@ it.each([
         status: 'live',
         cwd: '/synthetic',
         createdAt: '2026-11-17T12:00:00.000Z',
-        lastActiveAt: '2026-11-17T12:00:00.000Z',
+        finalActivityAt: '2026-11-17T12:00:00.000Z',
       })
       server.put('issuePanelArtifact', 'uploaded-photo', {
         id: 'uploaded-photo',
@@ -241,7 +241,7 @@ it('a refused stored chat upload says not available and only holds its artifact 
         status: 'live',
         cwd: '/synthetic',
         createdAt: '2026-11-17T12:00:00.000Z',
-        lastActiveAt: '2026-11-17T12:00:00.000Z',
+        finalActivityAt: '2026-11-17T12:00:00.000Z',
       })
       refuseCollections(server, (instance) => instance.collection === 'issuePanelArtifact.ofIssue')
     },
