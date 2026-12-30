@@ -990,11 +990,17 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       !checkpoint ||
       (bootstrapAdvanced && (!onlyUnflushedAcceptedPrompt || capture.compactedInRange))
     ) {
-      // Compaction continues the accepted turn. Fold its actual state evidence
-      // over that checkpoint; a bounded tail's empty/default guess proves no
-      // phase change and must not erase working or waiting state.
-      const sameTurnCompaction = checkpoint && gapPromptCount === 0 && capture.compactedInRange
-      bootstrapState = sameTurnCompaction
+      // Compaction continues the accepted turn, and so does an open turn whose
+      // records show no end: a command that runs through the restart leaves a
+      // tool call as the newest record. Fold the actual state evidence over that
+      // checkpoint; a bounded tail's empty/default guess proves no phase change
+      // and must not erase working or waiting state.
+      const phase = checkpoint?.turnState.phase
+      const turnOpen = phase === 'working' || phase === 'compacting' || phase === 'needs_user'
+      const noEndSeen = capture.bootEvents.every((event) => event.kind === 'session_started')
+      const sameTurn =
+        checkpoint && gapPromptCount === 0 && (capture.compactedInRange || (turnOpen && noEndSeen))
+      bootstrapState = sameTurn
         ? {
             ...checkpoint.turnState,
             // Keep the accepted state, but the old observer's confidence must
@@ -1005,7 +1011,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
           }
         : initialAgentState(new Date().toISOString())
       for (const event of capture.bootEvents) {
-        if (sameTurnCompaction && event.kind === 'session_started') continue
+        if (sameTurn && event.kind === 'session_started') continue
         bootstrapState = reduceAgentState(bootstrapState, event, new Date().toISOString())
       }
       if (latestPrompt?.hasAssistantOutputAfter === false) {
