@@ -27,6 +27,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { failureNoticeId } from '../../message-ids'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
+import { reportToServer } from '../../test-support/machine-reports'
 import { sessionColumns } from '../../test-support/session-columns'
 import { followStart } from '../../test-support/session-run'
 import {
@@ -542,6 +543,12 @@ describe("an await's claim retirement is its own write", () => {
       f.o.reg,
       spawned.result as { sessionId: string; effectId: string },
     )
+    const at = new Date().toISOString()
+    await reportToServer(f.o.reg, f.o.machineId, 'sessionAgentState', {
+      sessionId: asSessionId(child),
+      state: { state: 'working', since: at },
+      observedAt: at,
+    })
     const calls = entryCalls(f.o)
     const awaited = await relay(f, 'messages', 'awaitAgent', {
       sessionId: child,

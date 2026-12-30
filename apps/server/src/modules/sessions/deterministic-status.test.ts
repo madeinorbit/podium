@@ -121,8 +121,8 @@ it('captures spawn values instead of drifting issue defaults in row, meta, and s
     contextUsagePercent: 38,
     machine: expect.any(String),
     draft: false,
-    nativeSubagentCount: 0,
   })
+  expect(status).not.toHaveProperty('nativeSubagentCount')
   expect(status.model).not.toBe(ISSUE.defaultModel)
   expect(status.effort).not.toBe(ISSUE.defaultEffort)
 })

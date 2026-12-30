@@ -154,10 +154,12 @@ describe('oracle: mutationId dedup (what makes an outbox replay safe)', () => {
     await runStarted(o.reg, sessionId)
 
     await o.call.sessions.markRead({ sessionId, mutationId: 'm-read' })
+    expect((await o.meta(sessionId)).readAt).not.toBeNull()
     await o.call.sessions.markUnread({ sessionId })
     await o.call.sessions.markRead({ sessionId, mutationId: 'm-read' })
 
-    expect(await o.meta(sessionId)).toMatchObject({ readAt: null, unread: true })
+    // Replaying the write must leave the cursor cleared. This shell has no finished turn.
+    expect(await o.meta(sessionId)).toMatchObject({ readAt: null, unread: false })
     expect(
       await o.store.sync.getAppliedMutation(scopedMutationId(o.principal, asMutationId('m-read'))),
     ).toBeDefined()

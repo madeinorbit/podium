@@ -5,10 +5,8 @@
  * triggers on the store's own connection: the change-log entries, the writes of the `sessions`
  * row and the rows written to `session_activity`.
  *
- * Before this task every changed value was written to the session row (thirty writes); the
- * change log took an entry only where the busy edge moved the last-active time, and the offer
- * a later input made stale took none. Now the values go to `session_activity`, the session row
- * is written only where the last-active time moves, and hiding the offer is one more entry.
+ * While the shell runs, activity belongs to the saved reading (POD-9453). Only hiding the offer
+ * on the first input changes the session record and produces a change-log entry.
  */
 import { sql } from 'drizzle-orm'
 import { afterEach, expect, it } from 'vitest'
@@ -97,12 +95,7 @@ it('(17) ten commands of one shell: change-log entries, session row writes, save
   console.info(
     `[POD-8050] ten commands: change-log entries ${changes}, sessions row writes ${count('sessions')}, session_activity rows written ${savedTable ? count('session_activity') : 'n/a'}`,
   )
-  // Thirty values, each its own saved row. The session row is written only where a busy edge
-  // moves the last-active time (twice a command) and once more for the hidden offer's asking
-  // flag, not for every value as before; the change log takes the same entries as before, plus
-  // at most the hidden offer. The measured numbers are in POD-8050's report.
   expect(count('session_activity')).toBe(30)
-  expect(count('sessions')).toBeLessThanOrEqual(21)
-  expect(changes).toBeGreaterThanOrEqual(20)
-  expect(changes).toBeLessThanOrEqual(21)
+  expect(count('sessions')).toBe(1)
+  expect(changes).toBe(1)
 })
