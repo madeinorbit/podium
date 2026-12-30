@@ -53,6 +53,7 @@ import { FAKE_CLAUDE_SOURCE } from './delivery/fake-claude'
 import type { ServerProcessConfig } from './delivery/server-process'
 import { freePort, waitFor } from './delivery/world'
 import { applyHarnessEnv, reapHarnessSessions } from './harness-env'
+import { savedAgentState } from './saved-agent-state'
 
 const ISOLATION_PORT = 9944
 process.env.PODIUM_DEVELOPMENT = '1'
@@ -262,7 +263,6 @@ it.each([
         (await api.sessions.list.query()) as {
           sessionId: string
           status?: string
-          agentState?: { phase?: string }
         }[]
       ).find((entry) => entry.sessionId === sessionId)
     const chat = async (api: ReturnType<typeof client>) =>
@@ -283,7 +283,7 @@ it.each([
     await waitFor(
       async () =>
         agent(sessionId).some((entry) => entry.event === 'UserPromptSubmit') &&
-        (await session(before))?.agentState?.phase === 'working',
+        savedAgentState(dirs.old, sessionId) === 'working',
       30_000,
       'the turn running',
       said,
@@ -311,7 +311,7 @@ it.each([
     writeFileSync(join(dirs.next, 'config.json'), JSON.stringify({ ...nextConfig, port: nextPort }))
     await startServer(dirs.next, nextPort)
     const after = client(nextPort, await login(nextPort))
-    expect((await session(after))?.agentState?.phase).toBe('working')
+    expect(savedAgentState(dirs.next, sessionId)).toBe('working')
     expect(await chat(after)).not.toContain('"ok"')
     const movedTo = `http://127.0.0.1:${nextPort}`
     const signingKey = readOrCreateUpdateSigningKey(dirs.old, {
@@ -363,7 +363,7 @@ it.each([
     await waitFor(
       async () => {
         const now = await session(after)
-        return now?.status === 'live' && now.agentState?.phase === 'idle'
+        return now?.status === 'live' && savedAgentState(dirs.next, sessionId) === 'idle'
       },
       30_000,
       'the kept end of the turn at the new server',
