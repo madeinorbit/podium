@@ -47,6 +47,7 @@ const seat = (id: string, patch: object = {}) => ({
   title: id,
   status: 'live',
   agentKind: 'codex',
+  machineId: 'connected',
   archived: false,
   createdAt: '2026-01-01T00:00:00Z',
   activityAt: at(now),
@@ -67,7 +68,9 @@ async function setupBoard(rows: ReturnType<typeof issue>[], seats: ReturnType<ty
     load,
     schedule: () => () => {},
   })
-  reportAgents(pool)
+  const live = reportAgents(pool)
+  live.online('connected', true)
+  live.online('disconnected', false)
   pool.apply({
     type: 'replace',
     rows: [
@@ -129,13 +132,18 @@ const ROWS = [
 const SEATS = [
   seat('fresh'),
   seat('stale', {
+    machineId: 'disconnected',
     activityAt: at(now - 20 * 60_000),
     agentState: { state: 'working', since: at(now - 20 * 60_000) },
   }),
   seat('shell', { agentKind: 'shell' }),
   seat('archived', { archived: true, status: 'exited', activityAt: at(now - 1000) }),
   seat('old-archive', { archived: true, status: 'exited', activityAt: '2026-02-01T00:00:00Z' }),
-  seat('exited', { status: 'exited', agentState: { state: 'idle', since: at(now), outcome: 'done' } }),
+  seat('exited', {
+    status: 'exited',
+    turnFinishedAt: at(now),
+    agentState: { state: 'idle', since: at(now), outcome: 'done', turnFinishedAt: at(now) },
+  }),
   seat('asking', {
     agentKind: 'claude-code',
     agentState: { state: 'unknown', since: at(now) },
@@ -175,6 +183,8 @@ const SEATS = [
     archived: true,
     status: 'exited',
     activityAt: at(now - 1000),
+    turnFinishedAt: at(now - 1000),
+    agentState: { state: 'idle', since: at(now - 1000), outcome: 'done', turnFinishedAt: at(now - 1000) },
   }),
 ]
 const IDS = ROWS.map((row) => row.id)
@@ -205,7 +215,12 @@ it('answers every board card field like the old card graph on nested, archived, 
         const model = cards.issue(id)
         const card = cards.card(model, agents)
         const fleet = old.fleet
-        const working = confirmedWorkingAgentCount(fleet, pool.clock.peekNow())
+        const working = confirmedWorkingAgentCount(
+          fleet.map((seat) => ({
+            ...seat,
+            machineOnline: seat.machineId ? pool.live?.onlineOf(seat.machineId) : undefined,
+          })),
+        )
         pairs[id] = {
           ...Object.fromEntries(
             (

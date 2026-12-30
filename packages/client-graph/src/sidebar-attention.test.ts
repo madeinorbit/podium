@@ -9,12 +9,12 @@ const old = '2026-01-01T00:00:00Z'
 const issue = (id: string, patch: object = {}) => ({ id, seq: 1, title: id, stage: 'planning',
   audience: 'human', repoPath: '/synthetic', createdAt: stamp, updatedAt: stamp, ...patch })
 const sender = (sessionId: string, patch: object = {}) => ({ sessionId, issueId: 'root',
-  cwd: '/synthetic', agentKind: 'codex', status: 'exited', archived: true, activityAt: old, ...patch })
+  cwd: '/synthetic', machineId: 'host', agentKind: 'codex', status: 'exited', archived: true, activityAt: old, ...patch })
 
 for (const history of [32, 128]) {
   it(`reads the shown sidebar neighbourhood without enumerating ${history} archived members`, () => {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
-    reportAgents(pool)
+    reportAgents(pool).online('host', true)
     pool.apply({ type: 'replace', rows: [
       { kind: 'issue', id: 'root', value: issue('root') },
       { kind: 'issue', id: 'child', value: issue('child', { parentId: 'root' }) },

@@ -19,6 +19,7 @@ import {
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import { missionLegacyStats } from '@podium/client-core/values'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { LOADING } from '@podium/client-graph/loading'
 import { MissionScreen as MissionScreenModel } from '@podium/client-graph/mission-screen'
 import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
@@ -32,7 +33,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { autorun } from 'mobx'
 import { type ReactNode, useCallback } from 'react'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
-import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture'
+import { connectedCorpus } from '../../../../tests/worklist/harness/src/fixture/connected-corpus'
 import { measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import type { MobilePool } from '../client/mobile-pool'
 import {
@@ -304,7 +305,7 @@ const { MissionDetailsScreen } = await import('./MissionDetailsScreen')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-function kernelFixture(corpus: ReturnType<typeof buildCorpus>) {
+function kernelFixture(corpus: ReturnType<typeof connectedCorpus>) {
   const records = new Map<string, EntityRecord>()
   let seq = 1
   const key = (entity: string, id: string) => `${entity}:${id}`
@@ -403,7 +404,7 @@ afterAll(() => vi.unstubAllEnvs())
 it('three mounted phone screens keep cumulative legacy derivations at zero (ON=true)', async () => {
   missionLegacyStats.enable()
   missionLegacyStats.reset()
-  const corpus = buildCorpus(1)
+  const corpus = connectedCorpus(1)
   const root = corpus.issueProjections
     .filter(
       (issue) =>
@@ -515,6 +516,10 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
         ),
       })
       throw error
+    })
+    // This test owns the runtime attachment and its load windows.
+    await act(async () => {
+      reportAgents(state.pool!, undefined, feed.replica)
     })
     return { view, feed }
   }

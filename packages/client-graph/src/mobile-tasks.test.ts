@@ -66,7 +66,8 @@ async function setup(rows: ReturnType<typeof issue>[], seats: ReturnType<typeof 
     load,
     schedule: () => () => {},
   })
-  reportAgents(pool)
+  const link = reportAgents(pool)
+  link.online('worker-host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -76,7 +77,7 @@ async function setup(rows: ReturnType<typeof issue>[], seats: ReturnType<typeof 
   })
   await attachMobileScreens(pool)
   disposals.push(() => pool.dispose())
-  return { pool, load }
+  return { pool, load, link }
 }
 const layout = (board: MobileTasksBoard) => {
   const sections = board.sections
@@ -179,10 +180,10 @@ it('keeps list membership, peer rows and proposals quiet when one drawn issue ch
   expect(banner).toBe(before.banner)
 })
 
-it('updates addressed confirmed workers at the inclusive expiry deadline without publishing new membership', async () => {
-  const { pool } = await setup(
+it('counts workers until their machine disconnects without publishing new membership', async () => {
+  const { pool, link } = await setup(
     [issue('root'), issue('child', { parentId: 'root' })],
-    [seat('worker', { issueId: 'child' })],
+    [seat('worker', { issueId: 'child', machineId: 'worker-host' })],
   )
   const board = new MobileTasksBoard(pool, options),
     root = pool.issueObject('root')
@@ -202,11 +203,14 @@ it('updates addressed confirmed workers at the inclusive expiry deadline without
   pool.clock.advance(now + 15 * 60_000)
   expect(live).toBe(1)
   pool.clock.advance(now + 15 * 60_000 + 1)
+  expect(live).toBe(1)
+  link.online('worker-host', false)
   expect(live).toBe(0)
   expect(sections).toBe(before)
-  // Rewinds revive the same per-session fact, with no whole-board clock.
-  pool.clock.advance(now)
+  // Reconnecting revives the same report, even beyond the former expiry.
+  link.online('worker-host', true)
   expect(live).toBe(1)
+  expect(sections).toBe(before)
 })
 
 async function workAt(scale: number, plant = false) {

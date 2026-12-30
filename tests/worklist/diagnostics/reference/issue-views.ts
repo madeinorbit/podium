@@ -55,7 +55,7 @@ export interface SessionViewInput {
   issueId?: IssueId | null
   agentKind?: string | null
   phase?: string | null
-  lastActiveAt?: string | null
+  turnFinishedAt?: string | null
 }
 
 export function sessionRollupPhase(
@@ -77,7 +77,7 @@ function toSessionViewInput(row: SessionMeta): SessionViewInput {
     issueId: row.issueId,
     agentKind: row.agentKind,
     phase: sessionRollupPhase(row),
-    lastActiveAt: row.lastActiveAt,
+    turnFinishedAt: row.finalTurnFinishedAt,
   }
   return next
 }
@@ -238,8 +238,8 @@ export function deriveIssueRollups(
     total++
     const phase = session.phase ?? 'unknown'
     byPhase[phase] = (byPhase[phase] ?? 0) + 1
-    if (!unread && session.lastActiveAt) {
-      const activeAt = Date.parse(session.lastActiveAt)
+    if (!unread && session.turnFinishedAt) {
+      const activeAt = Date.parse(session.turnFinishedAt)
       if (Number.isFinite(activeAt) && (readAt === null || activeAt > readAt)) unread = true
     }
   }
