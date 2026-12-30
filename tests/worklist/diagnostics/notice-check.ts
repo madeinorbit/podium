@@ -78,6 +78,7 @@ export function checkNotices(
           actions: row.actions,
           surface: row.surface,
           ...(row.note !== undefined ? { note: row.note } : {}),
+          ...(row.inTerminal ? { inTerminal: row.inTerminal } : {}),
         },
       })),
     })
