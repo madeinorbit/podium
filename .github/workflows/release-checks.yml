@@ -1,7 +1,7 @@
 name: Focused 0.5.0 release checks
 on:
   push:
-    branches: [checks/0.5.0-integration]
+    branches: [checks/0.5.0-saved-state]
 
 permissions:
   contents: read
@@ -16,13 +16,20 @@ jobs:
       fail-fast: false
       matrix:
         lane:
+          - integration-focus
+          - integration-terminal
+          - integration-outage
+          - integration-transfer
+          - client-builds
+          - mobile
+          - typecheck
+          - webkit-iphone-1
+          - webkit-iphone-2
+          - webkit-iphone-3
+          - webkit-iphone-4
           - chromium-pixel-1
           - chromium-pixel-2
           - chromium-pixel-3
-          - integration-1
-          - integration-2
-          - fixtures
-          - typecheck
     env:
       PODIUM_DEVELOPMENT: "1"
       TURBO_ENV_MODE: loose
@@ -62,7 +69,7 @@ jobs:
             local rc=0
             "$@" > "$RUNNER_TEMP/check.log" 2>&1 || rc=$?
             sed -E 's/\x1b\[[0-9;]*m//g;s/[[:alnum:]._%+-]+@[[:alnum:].-]+\.[[:alpha:]]+/<redacted>/g;s/([0-9]+\.){3}[0-9]+/<ip>/g' "$RUNNER_TEMP/check.log" |
-              grep -E '^ *[0-9]+\) |^ *[[:digit:]]+ failed|^ *[[:digit:]]+ skipped|^ *[[:digit:]]+ passed| Locator:|waiting for (getBy|locator)|^Locator:|^ *[0-9]+ +[|]| (FAIL|Tests|Test Files|Tasks|Duration|Suites) |\.(test|spec)\.tsx? \(|\.(browser\.e2e|integration\.bun\.test)\.ts|^\(fail\)|^ *(Error|TypeError|AssertionError|TimeoutError):|[[:digit:]]+ (passed|failed|skipped|pass|fail)|^browser lane|^preflight:|suites found:|quarantined:|handed to playwright:|errored on import:|Expected:|Received:|^error:|^\[release-rollout|error TS|LEAN GATE|test:file:|^ *at [a-zA-Z/]|build: .*([Ee]rror|failed|not found|Cannot|ERR_)|[[:digit:]]+ tests|^Checked |^Found |^.*\.(ts|tsx):[0-9]+:[0-9]+|^ *[-+] ' |
+              grep -E 'Transfer [0-9]+ handoff|build stamp: sw.js has|^ *[0-9]+\) |^ *[[:digit:]]+ failed|^ *[[:digit:]]+ skipped|^ *[[:digit:]]+ passed| Locator:|waiting for (getBy|locator)|^Locator:|^ *[0-9]+ +[|]| (FAIL|Tests|Test Files|Tasks|Duration|Suites) |\.(test|spec)\.tsx? \(|\.(browser\.e2e|integration\.bun\.test)\.ts|^\(fail\)|^ *(Error|TypeError|AssertionError|TimeoutError):|[[:digit:]]+ (passed|failed|skipped|pass|fail)|^browser lane|^preflight:|suites found:|quarantined:|handed to playwright:|errored on import:|Expected:|Received:|^error:|^\[release-rollout|error TS|LEAN GATE|test:file:|^ *at [a-zA-Z/]|build: .*([Ee]rror|failed|not found|Cannot|ERR_)|[[:digit:]]+ tests|^Checked |^Found |^.*\.(ts|tsx):[0-9]+:[0-9]+|^ *[-+] ' |
               grep -Eiv 'credential.*=|@ip-|[[:alnum:]]{42,}|cookie|session[_ -]?id|secret|password|token|key[":=]|authorization|bearer|@[[:alnum:].-]+\.[[:alpha:]]|https?://' |
               cut -c1-320 || true
             grep -E 'FAIL |\(fail\)|[0-9]+ failed|\[.*\] › ' "$RUNNER_TEMP/check.log" |
@@ -71,63 +78,69 @@ jobs:
             return "$rc"
           }
           case "$LANE" in
-            chromium-pixel-1)
-              check bun run test:browser -- --project=chromium-pixel --suite attachment-driver-contract \
-                --suite desktop-session-shortcuts \
-                --suite expo-mobile-parity \
-                --suite expo-mobile-shell \
-                --suite expo-mobile-terminal-reopen \
-                --suite grok-transcript \
-                --suite issue-reference \
-                --suite native-view-latency \
-                --suite preload-error-recovery \
-                --suite reflow \
-                --suite setup-reachability-port \
-                --suite transport-compression \
-                --suite expo-mobile-session-context ;;
-            chromium-pixel-2)
-              check bun run test:browser -- --project=chromium-pixel --suite capability-screens \
-                --suite expo-mobile-composer-media \
-                --suite expo-mobile-preferences \
-                --suite expo-mobile-terminal-crop \
-                --suite expo-mobile-terminal-states \
-                --suite harness-scoped-session-defaults \
-                --suite mobile-scroll \
-                --suite offer-layout \
-                --suite quarter-size \
-                --suite screening-card-swipe \
-                --suite snooze \
-                --suite warm-panel-residency ;;
-            chromium-pixel-3)
-              check bun run test:browser -- --project=chromium-pixel --suite daemon-restart \
-                --suite expo-mobile-keyboard \
-                --suite expo-mobile-reader-retirement \
-                --suite expo-mobile-terminal-rendering \
-                --suite expo-pull-refresh \
-                --suite interaction-feedback \
-                --suite motion-primitives \
-                --suite phone-dead-message-replay \
-                --suite reattach \
-                --suite server-restart \
-                --suite terminal-spectator-input \
-                --suite expo-mobile-startup-silence ;;
-            integration-1)
-              check bun run test:lane -- integration apps/daemon/src/runtime/server-host-survival.integration.test.ts \
-                packages/pty/test/pty-behavior/pty-behavior.pty.test.ts \
-                scripts/upgrade-4428.integration.test.ts \
-                tests/e2e/cloud-sandbox.e2e.test.ts \
-                tests/e2e/handoff-transfer.e2e.test.ts \
-                tests/e2e/harness-env.test.ts \
-                tests/e2e/offline-machine-move.e2e.test.ts \
-                tests/e2e/resume-send-delivery.e2e.test.ts \
-                tests/e2e/runtime-contract.e2e.test.ts \
-                tests/e2e/settings-harness-clear.test.ts \
-                tests/e2e/state-channel-attention.e2e.test.ts ;;
-            integration-2)
-              check bun run test:lane -- integration tests/e2e/delivery/delivery-outage.e2e.test.ts ;;
-            fixtures)
-              check bun run test:file -- apps/server/src/modules/messages/mail-path.test.ts apps/mobile/src/client/mobile-screens-regression.test.ts apps/daemon/src/sandbox-git/sandbox-git.test.ts scripts/check-session-readers.test.ts scripts/audit-ledger-commit-tail.test.ts ;;
+            integration-focus)
+              check bun run test:lane -- integration tests/e2e/offline-machine-move.e2e.test.ts tests/e2e/resume-send-delivery.e2e.test.ts tests/e2e/runtime-contract.e2e.test.ts ;;
+            integration-terminal)
+              check env CI=false bun run test:lane -- integration packages/pty/test/pty-behavior/pty-behavior.pty.test.ts ;;
+            integration-outage)
+              check bun run test:lane -- integration tests/e2e/delivery/delivery-outage.e2e.test.ts -t 'second device retracts a queued message while the machine is away' ;;
+            integration-transfer)
+              check bun run test:lane -- integration tests/e2e/handoff-transfer.e2e.test.ts ;;
+            client-builds)
+              check env NODE_ENV=production bun run test:file -- ./scripts/named-dev-release.integration.bun.test.ts ;;
+            mobile)
+              check bun run test:file -- apps/mobile/src/client/mobile-screens-regression.test.ts ;;
             typecheck)
               check bun run typecheck ;;
+            webkit-iphone-1)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite attachment-driver-contract \
+                --suite expo-mobile-routing \
+                --suite interaction-feedback \
+                --suite native-view-latency \
+                --suite quarter-size \
+                --suite setup-reachability-port ;;
+            webkit-iphone-2)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite capability-screens \
+                --suite expo-mobile-terminal-rendering \
+                --suite issue-reference \
+                --suite offer-layout \
+                --suite reattach \
+                --suite snooze ;;
+            webkit-iphone-3)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite daemon-restart \
+                --suite grok-transcript \
+                --suite mobile-scroll \
+                --suite phone-dead-message-replay \
+                --suite reflow \
+                --suite transport-compression ;;
+            webkit-iphone-4)
+              check env CI=false bun run test:browser -- --project=webkit-iphone --suite desktop-session-shortcuts \
+                --suite harness-scoped-session-defaults \
+                --suite motion-primitives \
+                --suite preload-error-recovery \
+                --suite server-restart \
+                --suite warm-panel-residency ;;
+            chromium-pixel-1)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite capability-screens \
+                --suite harness-scoped-session-defaults \
+                --suite quarter-size \
+                --suite warm-panel-residency \
+                --suite expo-mobile-terminal-rendering \
+                --suite motion-primitives \
+                --suite server-restart ;;
+            chromium-pixel-2)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite expo-mobile-terminal-crop \
+                --suite mobile-scroll \
+                --suite screening-card-swipe \
+                --suite daemon-restart \
+                --suite expo-pull-refresh \
+                --suite phone-dead-message-replay ;;
+            chromium-pixel-3)
+              check env CI=false bun run test:browser -- --project=chromium-pixel --suite expo-mobile-terminal-states \
+                --suite offer-layout \
+                --suite snooze \
+                --suite expo-mobile-keyboard \
+                --suite interaction-feedback \
+                --suite reattach ;;
             *) exit 2 ;;
           esac
