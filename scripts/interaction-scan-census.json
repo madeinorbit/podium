@@ -2220,12 +2220,12 @@
       "file": "apps/web/src/app/workspace-inputs.ts",
       "holder": "useWorkspaceInputs/read/useCallback:callback/sessions",
       "rule": "helper-consumer",
-      "tokens": "6a5f379942e6ea1a417a5cf00d74bf61bd659b1cc6b9053918d2e882eda89842",
+      "tokens": "7112bd6e11f808eb4e16dac2bd71aabdc6fb7630ba94ed9387d3616855367306",
       "gate": [],
       "origin": [
         "55b5dd66415715360f9a6a47e15be4f5c82c7034671e0b278bddc9218bc76d2e"
       ],
-      "fingerprint": "675a0c4bea4faae566264bdddf14a5b186b96ae253b62e66a683c87c23f286ac",
+      "fingerprint": "c6265df3760791c63b796e2d372267bef18643deb145d75cb9ed18397f8139a2",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -2312,12 +2312,12 @@
       "file": "apps/web/src/app/workspace-inputs.ts",
       "holder": "workspaceSessions",
       "rule": "consume:flatMap",
-      "tokens": "b2cea50191bcc00bf821849f363ea5bc45919aa12585c137c63d666bbd582155",
+      "tokens": "c0e26384b9c9a6596251c81b0e29736f5134150e1effb204307ae12c4e683968",
       "gate": [],
       "origin": [
         "55b5dd66415715360f9a6a47e15be4f5c82c7034671e0b278bddc9218bc76d2e"
       ],
-      "fingerprint": "94570b2229c99d4bc4028539b38159744210ea0864a791a251a4c0b2e52ff183",
+      "fingerprint": "3c761d6df8f0763d942df7749f68dd68e25edef84529b218853ef0697ff34da6",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -6967,13 +6967,13 @@
       "file": "apps/web/src/features/worklist/use-pool-unified-work.ts",
       "holder": "sessionMembership",
       "rule": "loop:for-of",
-      "tokens": "d5f731892769a812a3f6a7c526e44b6d0290c50a01e2a4fdfecce5170fd857e3",
+      "tokens": "ad39a1079435696298accd5935144f8aa3e9b33e2e8dfe46fbe52525b4026119",
       "gate": [],
       "origin": [
         "0facd2c4ae775163b009f04b761912b6fc59f54929e4cfeb7f169a66a1ebd209",
         "9c65be6957000824277f87e7fddb3ca783b76e1d2b537fdec4c4f7562c297487"
       ],
-      "fingerprint": "c8cf75620055b494545a4f064ef7302454e3ff80bb3fe5b34b31804823065a75",
+      "fingerprint": "9c81b16a1f472685835cc6dd317f97b4cad086cb062b29f0899bfcaf13ecf925",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
