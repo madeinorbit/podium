@@ -1005,7 +1005,10 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       // Never for a new process that resumes the conversation: it does nothing yet.
       const phase = checkpoint?.turnState.phase
       const openTurn =
-        lease.adopted && (phase === 'working' || phase === 'compacting' || phase === 'needs_user')
+        lease.adopted &&
+        // Over, and held for its subagents only: its records say nothing new.
+        !checkpoint?.turnState.awaitingSubagents &&
+        (phase === 'working' || phase === 'compacting' || phase === 'needs_user')
       const sameTurn = checkpoint && gapPromptCount === 0 && (capture.compactedInRange || openTurn)
       bootstrapState = sameTurn
         ? {
