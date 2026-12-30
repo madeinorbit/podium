@@ -2,7 +2,11 @@
 import type { Window } from 'happy-dom'
 import { describe, expect, it } from 'vitest'
 import { scopedAssetUrl } from '@/lib/asset-url'
-import { buildStaticHtmlPreview, linkedStylesheetPathsForStaticHtml, rewriteCssUrls } from './html-preview-transform'
+import {
+  buildStaticHtmlPreview,
+  linkedStylesheetPathsForStaticHtml,
+  rewriteCssUrls,
+} from './html-preview-transform'
 
 const resolveAsset = (baseDir: string, value: string): string =>
   `/files/asset?base=${encodeURIComponent(baseDir)}&src=${encodeURIComponent(value)}`
@@ -64,8 +68,7 @@ describe('buildStaticHtmlPreview', () => {
   })
 })
 
-/** Artifact scope — agent-authored prototypes are meant to be clickable,
- *  so scripts survive and the iframe grants allow-scripts. Every other scope stays static. */
+/** After "Run scripts": the reader asked for this file, so its scripts survive in a closed page. */
 describe('buildStaticHtmlPreview with allowScripts', () => {
   const build = (html: string): string =>
     buildStaticHtmlPreview({
@@ -109,6 +112,25 @@ describe('buildStaticHtmlPreview with allowScripts', () => {
     expect(head?.firstElementChild?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
   })
 
+  it('starts with the page runtime and carries the page’s own script files in it', () => {
+    const doc = new DOMParser().parseFromString(
+      buildStaticHtmlPreview({
+        html: '<script src="./app.js"></script><script src="https://cdn.example/x.js"></script>',
+        fileDir: '/repo',
+        resolveAsset,
+        readTextAsset: (path) =>
+          path === '/repo/app.js' ? 'const end = "</script>"; window.ran = 1' : undefined,
+        allowScripts: true,
+      }),
+      'text/html',
+    )
+    const scripts = Array.from(doc.querySelectorAll('script'))
+    expect(scripts[0]?.textContent).toContain('localStorage')
+    expect(scripts[1]?.hasAttribute('src')).toBe(false)
+    expect(scripts[1]?.textContent).toContain('window.ran = 1')
+    expect(scripts[2]?.getAttribute('src')).toBe('https://cdn.example/x.js')
+  })
+
   it('omits an empty origin rather than emitting a bare "data:" hole', () => {
     const csp = cspOf(
       buildStaticHtmlPreview({
@@ -124,7 +146,7 @@ describe('buildStaticHtmlPreview with allowScripts', () => {
     expect(csp).toContain('img-src data: blob:')
   })
 
-  it('still strips scripts when allowScripts is not set (every non-artifact scope)', () => {
+  it('still strips scripts when allowScripts is not set', () => {
     const html = buildStaticHtmlPreview({
       html: '<button onclick="go()">Hi</button><script>go()</script>',
       fileDir: '',
@@ -159,21 +181,33 @@ it('inlines Windows stylesheets and resolves their asset directory on the machin
   expect(html).not.toContain('<link')
 })
 
-
-it.each(['/r/docs', String.raw`C:\r\docs`])('keeps a preview alive with trailing-dot assets under %s', fileDir => {
+it.each([
+  '/r/docs',
+  String.raw`C:\r\docs`,
+])('keeps a preview alive with trailing-dot assets under %s', (fileDir) => {
   const settings = (window as unknown as Window).happyDOM.settings
   const previous = settings.disableCSSFileLoading
   const previousSuccess = settings.handleDisabledFileLoadingAsSuccess
   settings.disableCSSFileLoading = true
   settings.handleDisabledFileLoadingAsSuccess = true
   try {
-    const source = '<img src="img."><style>.x{background:url(x.)}</style><link rel="stylesheet" href="style.">'
+    const source =
+      '<img src="img."><style>.x{background:url(x.)}</style><link rel="stylesheet" href="style.">'
     const reads: string[] = []
     const html = buildStaticHtmlPreview({
       html: source,
       fileDir,
-      resolveAsset: (baseDir, src) => scopedAssetUrl({ httpOrigin: 'https://podium.test', scope: { kind: 'worktree', root: fileDir }, fileDir: baseDir, src }),
-      readTextAsset: path => { reads.push(path); return undefined },
+      resolveAsset: (baseDir, src) =>
+        scopedAssetUrl({
+          httpOrigin: 'https://podium.test',
+          scope: { kind: 'worktree', root: fileDir },
+          fileDir: baseDir,
+          src,
+        }),
+      readTextAsset: (path) => {
+        reads.push(path)
+        return undefined
+      },
     })
     const doc = new DOMParser().parseFromString(html, 'text/html')
     const paths = linkedStylesheetPathsForStaticHtml(source, fileDir)

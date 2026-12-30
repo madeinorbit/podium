@@ -1,4 +1,5 @@
 import { isValidMachinePath, machinePathDirname, resolveMachinePath } from '@podium/model/browser'
+import { ARTIFACT_PAGE_RUNTIME } from '@podium/protocol'
 
 type ResolveAsset = (baseDir: string, value: string) => string | null
 
@@ -7,12 +8,12 @@ export interface StaticHtmlPreviewOptions {
   fileDir: string
   resolveAsset: ResolveAsset
   readTextAsset: (absPath: string) => string | undefined
-  /** Artifact scope only: keep scripts so an agent-authored prototype is
-   *  actually clickable. The iframe grants allow-scripts (opaque origin — no app DOM, no
-   *  cookies, no storage) and the CSP below blocks egress. Every other scope stays static:
-   *  a worktree .html is arbitrary content (node_modules, fetched fixtures), not a deliverable. */
+  /** Only after the reader pressed "Run scripts": a file on disk is arbitrary content
+   *  (node_modules, fetched fixtures), not a deliverable. The iframe then grants allow-scripts
+   *  (opaque origin — no app DOM, no cookies, no storage) and the CSP below blocks egress.
+   *  An artifact is not built here at all; the server serves it (./artifact-view). */
   allowScripts?: boolean
-  /** Origin serving this artifact's subresources; the only one the CSP admits. */
+  /** Origin serving the file's subresources; the only one the CSP admits. */
   assetOrigin?: string
 }
 
@@ -48,6 +49,24 @@ function setLinkHref(link: HTMLLinkElement, value: string): void {
   link.removeAttribute('data-podium-href')
 }
 
+/** Whether the page carries anything a static preview leaves out. */
+export function htmlHasScripts(html: string): boolean {
+  return /<script[\s>]/i.test(html) || /<[a-z][^>]*\son[a-z]+\s*=/i.test(html)
+}
+
+/** The page's own script files. Read as text and inlined like its styles: the sandboxed frame
+ *  has no cookie to load them with. */
+export function linkedScriptPaths(html: string, fileDir: string): string[] {
+  const doc = new DOMParser().parseFromString(neutralizeLinkHrefsForParsing(html), 'text/html')
+  const paths = new Set<string>()
+  for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
+    const src = script.getAttribute('src')
+    if (shouldRewrite(src) && isValidMachinePath(fileDir) && isValidMachinePath(src, fileDir))
+      paths.add(resolveMachinePath(fileDir, src))
+  }
+  return Array.from(paths)
+}
+
 export function linkedStylesheetPathsForStaticHtml(html: string, fileDir: string): string[] {
   const parser = new DOMParser()
   const doc = parser.parseFromString(neutralizeLinkHrefsForParsing(html), 'text/html')
@@ -57,7 +76,8 @@ export function linkedStylesheetPathsForStaticHtml(html: string, fileDir: string
     doc.querySelectorAll<HTMLLinkElement>('link[href], link[data-podium-href]'),
   )) {
     const href = link.getAttribute('data-podium-href') ?? link.getAttribute('href')
-    if (!shouldRewrite(href) || !isValidMachinePath(fileDir) || !isValidMachinePath(href, fileDir)) continue
+    if (!shouldRewrite(href) || !isValidMachinePath(fileDir) || !isValidMachinePath(href, fileDir))
+      continue
     const rel = (link.getAttribute('rel') ?? '').toLowerCase()
     if (rel.split(/\s+/).includes('stylesheet')) paths.add(resolveMachinePath(fileDir, href))
   }
@@ -82,8 +102,24 @@ export function buildStaticHtmlPreview(opts: StaticHtmlPreviewOptions): string {
     const meta = doc.createElement('meta')
     meta.setAttribute('http-equiv', 'Content-Security-Policy')
     meta.setAttribute('content', interactiveCsp(opts.assetOrigin))
+    const runtime = doc.createElement('script')
+    runtime.textContent = ARTIFACT_PAGE_RUNTIME
     // First in <head>: a meta CSP only governs what follows it.
-    doc.querySelector('head')?.prepend(meta)
+    doc.querySelector('head')?.prepend(meta, runtime)
+    for (const script of Array.from(doc.querySelectorAll('script[src]'))) {
+      const src = script.getAttribute('src')
+      if (
+        !shouldRewrite(src) ||
+        !isValidMachinePath(opts.fileDir) ||
+        !isValidMachinePath(src, opts.fileDir)
+      )
+        continue
+      const text = opts.readTextAsset(resolveMachinePath(opts.fileDir, src))
+      if (text === undefined) continue
+      script.removeAttribute('src')
+      // The parser of the frame ends a script at the first closing tag, wherever it stands.
+      script.textContent = text.replace(/<\/(script)/gi, '<\\/$1')
+    }
   } else {
     for (const script of Array.from(doc.querySelectorAll('script'))) script.remove()
     for (const el of Array.from(doc.querySelectorAll('*'))) {
@@ -126,7 +162,11 @@ export function buildStaticHtmlPreview(opts: StaticHtmlPreviewOptions): string {
   )) {
     const href = link.getAttribute('data-podium-href') ?? link.getAttribute('href')
     if (!href) continue
-    if (!shouldRewrite(href) || !isValidMachinePath(opts.fileDir) || !isValidMachinePath(href, opts.fileDir)) {
+    if (
+      !shouldRewrite(href) ||
+      !isValidMachinePath(opts.fileDir) ||
+      !isValidMachinePath(href, opts.fileDir)
+    ) {
       setLinkHref(link, href)
       continue
     }

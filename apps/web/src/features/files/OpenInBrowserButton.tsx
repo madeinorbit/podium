@@ -1,17 +1,21 @@
 import { useHttpOrigin } from '@podium/client-core/react'
 import type { FileScope } from '@podium/client-core/values'
+import { observer } from '@podium/client-graph/react'
 import { ExternalLink } from 'lucide-react'
 import type { JSX } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { openInSystemBrowser } from '@/lib/nativeDesktop'
+import { useArtifactView } from './artifact-view'
 import { isPdfPath } from './file-kind'
 import { rawFileUrl } from './open-in-browser'
 
 /**
- * Hands the open file to a real browser tab. The panel's HTML preview runs in an
- * opaque-origin iframe with scripts off outside artifact scope, so a mockup only
- * shows its true self in a browser — this is that escape hatch.
+ * Hands the open file to a real browser tab: a mockup gets the whole window, and an
+ * HTML file on disk runs its scripts there, which the panel's preview leaves off.
+ *
+ * An artifact opens at its view address (./artifact-view), so the browser needs no
+ * Podium sign-in; until that address is known the file's own one stands in.
  *
  * A plain anchor rather than a scripted `window.open`: ⌘-click, middle-click and
  * "copy link" all work, and no popup blocker gets in the way.
@@ -21,7 +25,7 @@ import { rawFileUrl } from './open-in-browser'
  * gets answered with an in-app webview window — the one place this button must not land.
  * `openInSystemBrowser` takes those over and declines the rest.
  */
-export function OpenInBrowserButton({
+export const OpenInBrowserButton = observer(function OpenInBrowserButton({
   scope,
   path,
   dirty,
@@ -35,7 +39,10 @@ export function OpenInBrowserButton({
 }): JSX.Element | null {
   const httpOrigin = useHttpOrigin()
   const origin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
-  const url = rawFileUrl({ httpOrigin: origin, scope, path, pdfOnly: isPdfPath(path) })
+  const pdfOnly = isPdfPath(path)
+  const view = useArtifactView(scope, path)
+  const raw = rawFileUrl({ httpOrigin: origin, scope, path, pdfOnly })
+  const url = (!pdfOnly && view.answer) || raw
   if (!url) return null
 
   return (
@@ -55,7 +62,20 @@ export function OpenInBrowserButton({
         if (!handoff) return
         event.preventDefault()
         handoff.catch(() => {
-          toast.error('Could not hand the file to your browser.')
+          // Desktop apps up to 0.4.0 lost their link to the system when hosted Podium moved to
+          // app.podium.do. The address still works by hand; only a newer app opens it itself.
+          toast.error('Podium could not open your browser.', {
+            description: 'Copy the link and paste it there. Updating the Podium app fixes this.',
+            action: {
+              label: 'Copy link',
+              onClick: () => {
+                navigator.clipboard.writeText(url).then(
+                  () => toast.success('Link copied'),
+                  () => toast.error('The link could not be copied.'),
+                )
+              },
+            },
+          })
         })
       }}
     >
@@ -63,4 +83,4 @@ export function OpenInBrowserButton({
       {showLabel && 'Open in browser'}
     </Button>
   )
-}
+})

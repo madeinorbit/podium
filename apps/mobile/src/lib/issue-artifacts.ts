@@ -164,6 +164,39 @@ export function sandboxedArtifactHtml(html: string, url: string): string {
   return `<!doctype html><html><head>${meta}<meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:#fff}</style></head><body><iframe id="podium-artifact-frame" title="HTML artifact" sandbox="allow-scripts" srcdoc="${htmlAttribute(page)}"></iframe></body></html>`
 }
 
+/** What the page of an artifact may do in its frame; the server's header says the same. */
+export const ARTIFACT_SANDBOX =
+  'allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox'
+
+/** An artifact's own address, which the server can answer with one that opens without a login. */
+export const isStoredArtifactUrl = (url: string): boolean => {
+  try {
+    return new URL(url).pathname.startsWith('/files/artifact/')
+  } catch {
+    return false
+  }
+}
+
+/** The address the artifact is opened at (POD-9493): its credential is in the path, so the
+ *  page's own scripts, pictures and links load without the bearer header a WebView cannot send. */
+export async function artifactViewUrl(
+  url: string,
+  fetchAsset: (url: string) => Promise<Pick<Response, 'ok' | 'status' | 'json'>>,
+): Promise<string> {
+  const response = await fetchAsset(`${url}?view=link`)
+  if (!response.ok) throw new Error(`Could not load (${response.status})`)
+  const { path } = (await response.json()) as { path: string }
+  return `${new URL(url).origin}${path}`
+}
+
+/** The trusted wrapper around an artifact at its view address. The native bridge exists in the
+ *  main document, so the artifact is never that document. */
+export function artifactFrameHtml(viewUrl: string): string {
+  const { origin } = new URL(viewUrl)
+  const policy = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src ${origin}`
+  return `<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="${htmlAttribute(policy)}"><meta name="viewport" content="width=device-width, initial-scale=1"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;width:100%;height:100%;border:0;background:#fff}</style></head><body><iframe id="podium-artifact-frame" title="HTML artifact" sandbox="${ARTIFACT_SANDBOX}" src="${htmlAttribute(viewUrl)}"></iframe></body></html>`
+}
+
 /**
  * Drop a trailing half-written tag from a document that was cut at a byte cap.
  *

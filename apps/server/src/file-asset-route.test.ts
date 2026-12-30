@@ -434,6 +434,8 @@ describe('GET /files/asset: who may read', () => {
     )
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
+    // The desktop app's webview shows a page whatever the disposition says; it saves this type.
+    expect(res.headers.get('content-type')).toBe('application/octet-stream')
     expect(res.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
   })
 })

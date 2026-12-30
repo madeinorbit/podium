@@ -6,6 +6,7 @@ import {
   writeFilePanelMode,
 } from '@podium/client-core/ui-state'
 import { type FileScope, legacyWorktreeTabId, scopeKey, tabIdFor } from '@podium/client-core/values'
+import { observer } from '@podium/client-graph/react'
 import { machinePathDirname } from '@podium/model'
 import { Columns2, Eye, Pencil, Save, X } from 'lucide-react'
 import { type JSX, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -15,11 +16,14 @@ import { scopedAssetUrl } from '@/lib/asset-url'
 import { useIsMobile } from '@/lib/hooks/use-is-mobile'
 import { modChord } from '@/lib/mod-chord'
 import { usePersistedUiValue } from '@/lib/use-persisted-ui-state'
+import { useArtifactView } from './artifact-view'
 import { DownloadFileButton } from './DownloadFileButton'
 import { canSave } from './editor-save'
 import { FileReadError } from './FileReadError'
 import {
   buildStaticHtmlPreview,
+  htmlHasScripts,
+  linkedScriptPaths,
   linkedStylesheetPathsForStaticHtml,
 } from './html-preview-transform'
 import { OpenInBrowserButton } from './OpenInBrowserButton'
@@ -28,7 +32,7 @@ import { useFileDocument } from './useFileDocument'
 
 type Mode = 'preview' | 'source' | 'split'
 
-export function HtmlFilePanel({
+export const HtmlFilePanel = observer(function HtmlFilePanel({
   scope,
   path,
   onClose,
@@ -64,7 +68,9 @@ export function HtmlFilePanel({
     (next: Mode): void => writeFilePanelMode(uiState, HTML_MODE_MAP_KEY, tabId, next),
     [uiState, tabId],
   )
-  const [cssTextByPath, setCssTextByPath] = useState<Record<string, string>>({})
+  // Files on disk stay static until the reader asks for this one; a new file starts static again.
+  const [scriptsRunFor, setScriptsRunFor] = useState<string | null>(null)
+  const [textByPath, setTextByPath] = useState<Record<string, string>>({})
   const viewRef = useRef<EditorView | null>(null)
   const fileDir = machinePathDirname(path)
 
@@ -72,51 +78,62 @@ export function HtmlFilePanel({
     if (mobile && mode === 'split') setMode('source')
   }, [mobile, mode, setMode])
 
-  const stylesheetPaths = useMemo(
-    () => (doc.status === 'ready' ? linkedStylesheetPathsForStaticHtml(doc.content, fileDir) : []),
-    [doc.status, doc.content, fileDir],
+  // An artifact is a page an agent built for the user to use: the server serves it ready to
+  // run, with its bundle around it. Any other .html is just a file on disk.
+  const isArtifact = scope.kind === 'artifact'
+  const view = useArtifactView(scope, path)
+  const allowScripts = !isArtifact && scriptsRunFor === tabId
+
+  const linkedPaths = useMemo(
+    () =>
+      doc.status === 'ready' && !isArtifact
+        ? [
+            ...linkedStylesheetPathsForStaticHtml(doc.content, fileDir),
+            ...(allowScripts ? linkedScriptPaths(doc.content, fileDir) : []),
+          ]
+        : [],
+    [doc.status, doc.content, fileDir, isArtifact, allowScripts],
   )
-  const stylesheetPathKey = stylesheetPaths.join('\n')
+  const linkedPathKey = linkedPaths.join('\n')
 
   useEffect(() => {
     let cancelled = false
-    setCssTextByPath({})
-    if (doc.status !== 'ready' || stylesheetPaths.length === 0) return
+    setTextByPath({})
+    if (doc.status !== 'ready' || linkedPaths.length === 0) return
 
     void (async () => {
       const next: Record<string, string> = {}
       await Promise.all(
-        stylesheetPaths.map(async (cssPath) => {
-          const result = await readFileScoped(scope, cssPath)
+        linkedPaths.map(async (linkedPath) => {
+          const result = await readFileScoped(scope, linkedPath)
           if (!cancelled && result.ok && result.content !== undefined)
-            next[cssPath] = result.content
+            next[linkedPath] = result.content
         }),
       )
-      if (!cancelled) setCssTextByPath(next)
+      if (!cancelled) setTextByPath(next)
     })()
 
     return () => {
       cancelled = true
     }
-  }, [doc.status, stylesheetPathKey, readFileScoped, scope])
+  }, [doc.status, linkedPathKey, readFileScoped, scope])
 
-  // Artifacts are deliverables an agent built for the user to click; every
-  // other scope is just some .html on disk. Only the former earns script execution.
-  const allowScripts = scope.kind === 'artifact'
   const assetOrigin = httpOrigin || (typeof window === 'undefined' ? '' : window.location.origin)
 
   const srcDoc = useMemo(
     () =>
-      buildStaticHtmlPreview({
-        html: doc.content,
-        fileDir,
-        resolveAsset: (baseDir, src) =>
-          scopedAssetUrl({ httpOrigin, scope, fileDir: baseDir, src }),
-        readTextAsset: (absPath) => cssTextByPath[absPath],
-        allowScripts,
-        assetOrigin,
-      }),
-    [doc.content, fileDir, httpOrigin, scope, cssTextByPath, allowScripts, assetOrigin],
+      isArtifact
+        ? ''
+        : buildStaticHtmlPreview({
+            html: doc.content,
+            fileDir,
+            resolveAsset: (baseDir, src) =>
+              scopedAssetUrl({ httpOrigin, scope, fileDir: baseDir, src }),
+            readTextAsset: (absPath) => textByPath[absPath],
+            allowScripts,
+            assetOrigin,
+          }),
+    [isArtifact, doc.content, fileDir, httpOrigin, scope, textByPath, allowScripts, assetOrigin],
   )
 
   const handleClose = (): void => {
@@ -194,7 +211,12 @@ export function HtmlFilePanel({
         </Button>
       </div>
 
-      {doc.status === 'error' ? (
+      {isArtifact && mode === 'preview' ? (
+        // The page does not wait for its source, nor for a source too large to read as text.
+        <div className="flex min-h-0 flex-1">
+          <ArtifactFrame view={view} nonce={doc.reloadNonce} />
+        </div>
+      ) : doc.status === 'error' ? (
         <FileReadError doc={doc} />
       ) : doc.status === 'loading' ? (
         <div className="p-4 text-sm text-muted-foreground/60">Loading...</div>
@@ -213,14 +235,25 @@ export function HtmlFilePanel({
               />
             </div>
           )}
-          {showPreview && (
-            <div className="flex min-w-0 flex-1 bg-white">
+          {showPreview && isArtifact && <ArtifactFrame view={view} nonce={doc.reloadNonce} />}
+          {showPreview && !isArtifact && (
+            <div className="flex min-w-0 flex-1 flex-col">
+              {!allowScripts && htmlHasScripts(doc.content) && (
+                <div className="flex items-center gap-3 border-b border-border px-3 py-1.5 text-xs text-muted-foreground">
+                  <span className="min-w-0 flex-1">
+                    This page has scripts. They are off for files on disk.
+                  </span>
+                  <Button variant="outline" size="xs" onClick={() => setScriptsRunFor(tabId)}>
+                    Run scripts
+                  </Button>
+                </div>
+              )}
               <iframe
+                key={allowScripts ? 'running' : 'static'}
                 title="Rendered HTML preview"
                 // allow-scripts WITHOUT allow-same-origin ⇒ opaque origin: no app DOM, no
-                // session cookie, no storage. Modals/popups/forms/top-navigation/downloads
-                // stay ungranted; the injected CSP blocks network egress.
-                sandbox={allowScripts ? 'allow-scripts' : ''}
+                // session cookie, no storage. The injected CSP blocks network egress.
+                sandbox={allowScripts ? 'allow-scripts allow-forms allow-modals' : ''}
                 srcDoc={srcDoc}
                 className="h-full min-h-0 w-full flex-1 border-0 bg-white"
               />
@@ -230,7 +263,42 @@ export function HtmlFilePanel({
       )}
     </div>
   )
-}
+})
+
+/** What the page of an artifact may do. No allow-same-origin: the opaque origin is what keeps
+ *  Podium, its cookie and its storage out of reach. The server's own header says the same for a
+ *  page opened outside this frame (artifact-view-page.ts). */
+const ARTIFACT_SANDBOX =
+  'allow-scripts allow-forms allow-modals allow-downloads allow-pointer-lock allow-popups allow-popups-to-escape-sandbox'
+
+const ArtifactFrame = observer(function ArtifactFrame({
+  view,
+  nonce,
+}: {
+  view: ReturnType<typeof useArtifactView>
+  nonce: number
+}): JSX.Element {
+  if (view.error)
+    return (
+      <div role="alert" className="space-y-3 p-4 text-sm text-muted-foreground">
+        <p>{view.error}</p>
+        <Button variant="outline" size="sm" onClick={view.retry}>
+          Try again
+        </Button>
+      </div>
+    )
+  if (!view.answer) return <div className="p-4 text-sm text-muted-foreground/60">Loading...</div>
+  return (
+    <iframe
+      key={nonce}
+      title="Rendered HTML preview"
+      sandbox={ARTIFACT_SANDBOX}
+      allow="fullscreen *; clipboard-write *"
+      src={view.answer}
+      className="h-full min-h-0 w-full flex-1 border-0 bg-white"
+    />
+  )
+})
 
 function ModeButton({
   active,

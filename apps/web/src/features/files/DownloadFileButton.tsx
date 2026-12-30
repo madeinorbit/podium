@@ -11,8 +11,9 @@ import { downloadFileUrl } from './open-in-browser'
  * same raw-bytes route, with `download=1` so the server answers as an attachment.
  *
  * The server flag, not just the anchor's `download` attribute, is what carries the
- * feature: browsers ignore `download` on a cross-origin link, and the desktop shell's
- * webview only saves what the response declares a download. Unlike Open in browser,
+ * feature: browsers ignore `download` on a cross-origin link. The desktop shell's webview
+ * ignores the disposition too and saves only a type it cannot show, which is why the
+ * server answers this flag with `application/octet-stream` (raw-file-headers.ts). Unlike Open in browser,
  * this stays inside the webview, so the request rides the app's own session cookie
  * everywhere; the shell's download handler picks the destination.
  */

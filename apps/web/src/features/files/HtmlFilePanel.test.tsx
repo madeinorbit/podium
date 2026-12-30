@@ -179,15 +179,71 @@ describe('HtmlFilePanel', () => {
     expect(srcdoc).not.toContain('src="./hero.png"')
   })
 
-  // Only an artifact is a deliverable the agent built to be clicked; any
-  // other .html is incidental content on disk and stays inert.
-  describe('script execution is scoped to artifacts', () => {
-    const renderScope = (
-      scope: Parameters<typeof HtmlFilePanel>[0]['scope'],
-    ): HTMLIFrameElement => {
-      documentContent = '<button onclick="go()">Go</button><script>window.go = () => {}</script>'
+  describe('an artifact', () => {
+    const artifact = {
+      kind: 'artifact',
+      issueId: asIssueId('i1'),
+      artifactId: asArtifactId('a1'),
+    } as const
+    const answer = (status: number, body: unknown) =>
+      vi.fn(async (_url: string) => new Response(JSON.stringify(body), { status }))
+    const show = async () => {
+      await act(async () => {
+        root.render(<HtmlFilePanel scope={artifact} path="site/proto.html" onClose={vi.fn()} />)
+      })
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+    }
+    const frame = () =>
+      container.querySelector<HTMLIFrameElement>('iframe[title="Rendered HTML preview"]')
+
+    afterEach(() => vi.unstubAllGlobals())
+
+    it('runs at the address the server gives it, in an opaque origin', async () => {
+      const fetcher = answer(200, { path: '/files/view/ws/token/site/proto.html' })
+      vi.stubGlobal('fetch', fetcher)
+      await show()
+      expect(fetcher.mock.calls[0]?.[0]).toBe(
+        'http://podium.test/files/artifact/i1/a1/site/proto.html?view=link',
+      )
+      expect(frame()?.getAttribute('src')).toBe(
+        'http://podium.test/files/view/ws/token/site/proto.html',
+      )
+      expect(frame()?.hasAttribute('srcdoc')).toBe(false)
+      const sandbox = frame()?.getAttribute('sandbox')?.split(' ') ?? []
+      expect(sandbox).toContain('allow-scripts')
+      expect(sandbox).toContain('allow-popups')
+      expect(sandbox).not.toContain('allow-same-origin')
+      expect(sandbox.some((flag) => flag.startsWith('allow-top'))).toBe(false)
+    })
+
+    it('says when it cannot be opened, and tries again when asked', async () => {
+      vi.stubGlobal('fetch', answer(503, {}))
+      await show()
+      expect(frame()).toBeNull()
+      expect(container.querySelector('[role="alert"]')?.textContent).toContain('(503)')
+      vi.stubGlobal('fetch', answer(200, { path: '/files/view/ws/token/site/proto.html' }))
+      await act(async () => {
+        Array.from(container.querySelectorAll('button'))
+          .find((button) => button.textContent === 'Try again')
+          ?.click()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+      expect(frame()).toBeTruthy()
+    })
+  })
+
+  describe('a file on disk', () => {
+    const render = (path = 'proto.html'): HTMLIFrameElement => {
       act(() => {
-        root.render(<HtmlFilePanel scope={scope} path="proto.html" onClose={vi.fn()} />)
+        root.render(
+          <HtmlFilePanel
+            scope={{ kind: 'worktree', root: '/repo' }}
+            path={path}
+            onClose={vi.fn()}
+          />,
+        )
       })
       const iframe = container.querySelector<HTMLIFrameElement>(
         'iframe[title="Rendered HTML preview"]',
@@ -195,33 +251,34 @@ describe('HtmlFilePanel', () => {
       if (!iframe) throw new Error('no preview iframe')
       return iframe
     }
+    const runButton = () =>
+      Array.from(container.querySelectorAll('button')).find(
+        (button) => button.textContent === 'Run scripts',
+      )
 
-    it('grants allow-scripts and keeps the script for an artifact', () => {
-      const iframe = renderScope({
-        kind: 'artifact',
-        issueId: asIssueId('i1'),
-        artifactId: asArtifactId('a1'),
-      })
-      const srcdoc = iframe.getAttribute('srcdoc') ?? ''
+    it('keeps its scripts off until the reader runs them, for that file only', () => {
+      documentContent = '<button onclick="go()">Go</button><script>window.go = () => {}</script>'
+      const still = render()
+      expect(still.getAttribute('sandbox')).toBe('')
+      expect(still.getAttribute('srcdoc')).not.toContain('<script')
+      expect(still.getAttribute('srcdoc')).not.toContain('onclick')
 
-      expect(iframe.getAttribute('sandbox')).toBe('allow-scripts')
-      expect(srcdoc).toContain('<script>')
-      expect(srcdoc).toContain('onclick')
-      // Opaque origin is the isolation; the CSP is what stops a script phoning home.
-      expect(srcdoc).toContain("connect-src 'none'")
-      expect(srcdoc).toContain('img-src http://podium.test')
+      act(() => runButton()?.click())
+      const running = render()
+      expect(running.getAttribute('sandbox')?.split(' ')).toContain('allow-scripts')
+      expect(running.getAttribute('sandbox')).not.toContain('allow-same-origin')
+      expect(running.getAttribute('srcdoc')).toContain('window.go')
+      expect(running.getAttribute('srcdoc')).toContain("connect-src 'none'")
+      expect(runButton()).toBeUndefined()
+
+      expect(render('other.html').getAttribute('sandbox')).toBe('')
+      expect(runButton()).toBeTruthy()
     })
 
-    it.each([
-      ['session', { kind: 'session', sessionId: asSessionId('s1') }],
-      ['worktree', { kind: 'worktree', root: '/repo' }],
-    ] as const)('keeps a %s file fully sandboxed and script-free', (_label, scope) => {
-      const iframe = renderScope(scope)
-      const srcdoc = iframe.getAttribute('srcdoc') ?? ''
-
-      expect(iframe.getAttribute('sandbox')).toBe('')
-      expect(srcdoc).not.toContain('<script')
-      expect(srcdoc).not.toContain('onclick')
+    it('offers nothing for a page without scripts', () => {
+      documentContent = '<h1>Report</h1>'
+      render()
+      expect(runButton()).toBeUndefined()
     })
   })
 })

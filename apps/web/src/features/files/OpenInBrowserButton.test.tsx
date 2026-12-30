@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import '@/test-support/mock-core-store-handle'
-import { asSessionId } from '@podium/model'
+import { asArtifactId, asIssueId, asSessionId } from '@podium/model'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -14,7 +14,10 @@ vi.mock('@/app/store', () => ({
 
 const toastInfo = vi.fn()
 const toastError = vi.fn()
-vi.mock('sonner', () => ({ toast: { info: toastInfo, error: toastError } }))
+const toastSuccess = vi.fn()
+vi.mock('sonner', () => ({
+  toast: { info: toastInfo, error: toastError, success: toastSuccess },
+}))
 
 const { OpenInBrowserButton } = await import('./OpenInBrowserButton')
 
@@ -126,6 +129,42 @@ describe('OpenInBrowserButton', () => {
 
     clickIsHandled(renderButton())
     await vi.waitFor(() => expect(toastError).toHaveBeenCalled())
+  })
+
+  it('offers the link itself when the shell cannot open it', async () => {
+    desktopGlobal.__PODIUM_DESKTOP__ = shellBridge({
+      openExternal: vi.fn(async () => {
+        throw new Error('opener.open_url not allowed on window "main"')
+      }),
+    })
+    const writeText = vi.fn(async () => {})
+    vi.stubGlobal('navigator', { clipboard: { writeText } })
+    clickIsHandled(renderButton())
+    await vi.waitFor(() => expect(toastError).toHaveBeenCalled())
+    toastError.mock.calls[0]?.[1].action.onClick()
+    expect(writeText).toHaveBeenCalledWith(assetUrl())
+    vi.unstubAllGlobals()
+  })
+
+  it('opens an artifact at its view address, which needs no sign-in in that browser', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({ path: '/files/view/ws/token/a.html' }))),
+    )
+    await act(async () => {
+      root.render(
+        <OpenInBrowserButton
+          scope={{ kind: 'artifact', issueId: asIssueId('i1'), artifactId: asArtifactId('a1') }}
+          path="a.html"
+          dirty={false}
+        />,
+      )
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+    expect(container.querySelector('a')?.getAttribute('href')).toBe(
+      `${window.location.origin}/files/view/ws/token/a.html`,
+    )
+    vi.unstubAllGlobals()
   })
 
   it('warns that the browser gets the on-disk bytes when the editor is dirty', () => {

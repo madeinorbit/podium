@@ -264,7 +264,7 @@ it.each([
   render(
     <ArtifactViewer
       artifact={art('index.html')}
-      url="https://podium.example/files/artifact/issue/art/index.html"
+      url="https://podium.example/files/asset?root=%2Fw&path=%2Fw%2Findex.html"
       onClose={() => {}}
     />,
   )
@@ -285,8 +285,43 @@ it.each([
   expect(props?.useExpoModulesBridge).toBe(false)
 })
 
-it('fetches and contains HTML in the phone browser too', async () => {
-  media.fetch.mockResolvedValueOnce(new Response('<button>Interactive concept</button>'))
+it.each([
+  'ios',
+  'android',
+] as const)('opens a stored artifact at its view address in a frame of the %s WebView', async (os) => {
+  Platform.OS = os
+  media.fetch.mockResolvedValueOnce(
+    new Response(JSON.stringify({ path: '/files/view/ws/token/index.html' })),
+  )
+  render(
+    <ArtifactViewer
+      artifact={art('index.html')}
+      url="https://podium.example/files/artifact/issue/art/index.html"
+      onClose={() => {}}
+    />,
+  )
+  await screen.findByTestId('artifact-html-webview')
+  expect(media.fetch.mock.lastCall?.[0]).toBe(
+    'https://podium.example/files/artifact/issue/art/index.html?view=link',
+  )
+  const uri = webview.mock.lastCall?.[0]?.source.uri ?? ''
+  const doc = new DOMParser().parseFromString(atob(uri.slice(uri.indexOf(',') + 1)), 'text/html')
+  // The bridge to the app exists in the main document: that one is ours, never the artifact.
+  expect(uri).toMatch(/^data:text\/html/)
+  const frame = doc.querySelector('iframe')
+  expect(frame?.getAttribute('src')).toBe('https://podium.example/files/view/ws/token/index.html')
+  expect(frame?.getAttribute('sandbox')).toContain('allow-scripts')
+  expect(frame?.getAttribute('sandbox')).not.toContain('allow-same-origin')
+  // The page cannot take the frame to a sign-in page of somebody else.
+  expect(doc.querySelector('meta')?.getAttribute('content')).toContain(
+    'frame-src https://podium.example',
+  )
+})
+
+it('opens a stored artifact at its view address in the phone browser', async () => {
+  media.fetch.mockResolvedValueOnce(
+    new Response(JSON.stringify({ path: '/files/view/ws/token/index.html' })),
+  )
   render(
     <ArtifactViewer
       artifact={art('index.html')}
@@ -296,10 +331,25 @@ it('fetches and contains HTML in the phone browser too', async () => {
   )
   await screen.findByTestId('artifact-html-webview')
   const frame = document.querySelector('iframe')
+  expect(frame?.getAttribute('src')).toBe('https://podium.example/files/view/ws/token/index.html')
+  expect(frame?.getAttribute('sandbox')).not.toContain('allow-same-origin')
+})
+
+it('fetches and contains HTML in the phone browser too', async () => {
+  media.fetch.mockResolvedValueOnce(new Response('<button>Interactive concept</button>'))
+  render(
+    <ArtifactViewer
+      artifact={art('index.html')}
+      url="https://podium.example/files/asset?root=%2Fw&path=%2Fw%2Findex.html"
+      onClose={() => {}}
+    />,
+  )
+  await screen.findByTestId('artifact-html-webview')
+  const frame = document.querySelector('iframe')
   expect(frame?.getAttribute('sandbox')).toBe('allow-scripts')
   expect(frame?.getAttribute('src')).toMatch(/^data:text\/html;charset=utf-8;base64,/)
   expect(media.fetch).toHaveBeenCalledExactlyOnceWith(
-    'https://podium.example/files/artifact/issue/art/index.html',
+    'https://podium.example/files/asset?root=%2Fw&path=%2Fw%2Findex.html',
     null,
   )
   expect(webview).not.toHaveBeenCalled()

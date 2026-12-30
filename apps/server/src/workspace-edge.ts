@@ -9,7 +9,8 @@
  *    that belongs to no workspace (`/health`, `/version`, `/.well-known/*`,
  *    the web shell, ...) is passed through unbound, and says why.
  * 2. A hosted process takes the workspace by id: `Podium-Workspace-Id`, `?workspace=<id>`,
- *    the `/files/artifact/workspace/<id>/` and `/desktop-stream/workspace/<id>/` paths. The
+ *    the `/files/artifact/workspace/<id>/`, `/files/view/workspace/<id>/` and
+ *    `/desktop-stream/workspace/<id>/` paths. The
  *    client apps send a slug in `Podium-Workspace` when they have no id: a hosted `api` process
  *    resolves it, and a `?workspace=` value or an artifact path segment that is not an id,
  *    through the hosted edition (`resolveSlug`, POD-9106). A process without that lookup
@@ -180,6 +181,12 @@ export const WORKSPACE_ENTRY_POINTS: readonly EntryPoint[] = [
     path: '/sync/',
     binding: 'member',
     why: "bootstrap, delta and collections read only the bound workspace's log",
+  },
+  {
+    transport: 'http',
+    path: '/files/view/',
+    binding: 'credential',
+    why: "an artifact page's files (POD-9493); the token in the path is signed with the bound workspace's key and opens one artifact, for a sandboxed page or a browser that never signed in",
   },
   {
     transport: 'http',
@@ -479,7 +486,8 @@ export const WORKSPACE_QUERY = 'workspace'
  * segment is a slug (POD-9106, POD-9421).
  */
 export const WORKSPACE_ID_SHAPE = /^ws_[0-9A-Za-z]{27}$/
-const ARTIFACT_WORKSPACE_PREFIX = '/files/artifact/workspace/'
+/** The paths under `/files/` whose first segment names the workspace. */
+const ARTIFACT_WORKSPACE_PREFIXES = ['/files/artifact/workspace/', '/files/view/workspace/']
 
 export interface WorkspaceSelector {
   readonly source: 'id-header' | 'header' | 'query' | 'artifact-path' | 'desktop-path'
@@ -509,8 +517,11 @@ export function readWorkspaceSelectors(request: Request): SelectorRead {
   const queries = url.searchParams.getAll(WORKSPACE_QUERY)
   if (queries.length > 1) return { kind: 'invalid', source: 'query' }
   if (!add('query', queries[0] ?? null)) return { kind: 'invalid', source: 'query' }
-  if (url.pathname.startsWith(ARTIFACT_WORKSPACE_PREFIX)) {
-    const encoded = url.pathname.slice(ARTIFACT_WORKSPACE_PREFIX.length).split('/')[0] ?? ''
+  const artifactPrefix = ARTIFACT_WORKSPACE_PREFIXES.find((prefix) =>
+    url.pathname.startsWith(prefix),
+  )
+  if (artifactPrefix) {
+    const encoded = url.pathname.slice(artifactPrefix.length).split('/')[0] ?? ''
     let decoded = ''
     try {
       decoded = decodeURIComponent(encoded)

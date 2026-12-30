@@ -20,6 +20,11 @@ const INERT_TYPES = new Set([
   'application/octet-stream',
 ])
 
+/** A type the browser only draws or plays: it runs nothing, and a sandbox breaks its viewer. */
+export const isInertType = (type: string | undefined): boolean =>
+  type !== undefined &&
+  (INERT_TYPES.has(type) || type.startsWith('audio/') || type.startsWith('video/'))
+
 /** Trusted pages that may embed files, including a separately hosted app. Never
  * infer this list from Origin, Referer, or fetch metadata on an untrusted request. */
 export function fileFrameAncestors(allowedOrigins?: ReadonlySet<string>): string {
@@ -56,11 +61,12 @@ export function rawFileHeaders(args: {
 }): Record<string, string> {
   const { cacheControl, download } = args
   const type = canonicalAssetType(args.contentType)
-  const inert =
-    type && (INERT_TYPES.has(type) || type.startsWith('audio/') || type.startsWith('video/'))
+  const inert = isInertType(type)
   const interactive = !download && type === 'text/html; charset=utf-8'
   return {
-    'content-type': type ?? 'text/plain; charset=utf-8',
+    // The webview of the desktop app shows any type it can show, whatever the disposition says:
+    // a downloaded page or note replaced Podium in its window (POD-9493). It saves this type.
+    'content-type': download ? 'application/octet-stream' : (type ?? 'text/plain; charset=utf-8'),
     'cache-control': cacheControl,
     'x-content-type-options': 'nosniff',
     'content-security-policy': [

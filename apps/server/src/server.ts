@@ -96,7 +96,11 @@ import { createCloudRuntimeProviderFromEnv } from './cloud-runtime'
 import { userCommandPrincipal } from './command-principal'
 import { LifecyclePort } from './composition/lifecycle-port'
 import { limitRequestBody } from './edge-limits'
-import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
+import {
+  edgeWorkspaceBinding,
+  isArtifactViewPath,
+  registerArtifactRoute,
+} from './file-artifact-route'
 import { registerAssetRoute } from './file-asset-route'
 import { createServerFileStorage } from './file-storage'
 import {
@@ -2475,7 +2479,8 @@ async function bootServer(
   // preflight reaches this middleware rather than the login gate.
   app.use('/files/*', cors())
   app.use('/files/*', boundary)
-  app.use('/files/*', guard)
+  // An artifact page's files are opened by the token in their path, never by a sign-in.
+  app.use('/files/*', (c, next) => (isArtifactViewPath(c.req.raw) ? next() : guard(c, next)))
   // The bytes of an asset are `file.asset` machine queries (POD-8194), passed to the link holder
   // (POD-8030) as the tRPC context's `machineQueries` passes them: to this process's own answer
   // when it holds the machine (POD-8190). One service per data composition.
@@ -2564,6 +2569,7 @@ async function bootServer(
         : undefined
     },
     edgeWorkspaceBinding(capabilities.mode),
+    (request) => workspaceOf<DataComposition>(request).store.secrets.machineUploadTokenKey(),
     allowedOrigins,
   )
 

@@ -381,6 +381,7 @@ describe('the /files route over two workspaces', () => {
         bound: (c) => asWorkspaceId(c.req.header('x-bound-workspace') ?? 'none'),
         mayName: (c, segment) => segment === c.req.header('x-bound-workspace'),
       },
+      async () => Buffer.alloc(32, 7),
     )
     const get = (path: string, bound: string, headers: Record<string, string> = {}) =>
       server.request(path, { headers: { 'x-bound-workspace': bound, ...headers } })

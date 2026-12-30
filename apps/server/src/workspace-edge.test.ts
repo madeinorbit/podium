@@ -32,7 +32,11 @@ import {
   resolveRouterAddresses,
 } from './admission-refusals'
 import { clientAuthGuard, registerAuthRoute } from './auth-route'
-import { edgeWorkspaceBinding, registerArtifactRoute } from './file-artifact-route'
+import {
+  edgeWorkspaceBinding,
+  isArtifactViewPath,
+  registerArtifactRoute,
+} from './file-artifact-route'
 import { admitClientUpgrade } from './gateway/client-upgrade'
 import {
   connectionFactsOf,
@@ -301,7 +305,9 @@ describe('hosted edge, two workspaces in one database', () => {
     const hono = new Hono()
     hono.use('*', edge.middleware)
     const guard = clientAuthGuard({ memberOfRequest, renew: async () => new Headers() })
-    for (const prefix of ['/trpc/*', '/sync/*', '/files/*']) hono.use(prefix, guard)
+    for (const prefix of ['/trpc/*', '/sync/*']) hono.use(prefix, guard)
+    // As in server.ts: an artifact page's files are opened by the token in their path.
+    hono.use('/files/*', (c, next) => (isArtifactViewPath(c.req.raw) ? next() : guard(c, next)))
     hono.use('/desktop-stream/*', (c, next) =>
       isDesktopViewPath(c.req.path) ? next() : guard(c, next),
     )
@@ -1002,10 +1008,10 @@ describe('hosted edge, two workspaces in one database', () => {
 
   it('opens an artifact link that names its workspace by slug, as the web app builds it (POD-9421)', async () => {
     const bytes = (body: string) => ({
-      readStream: async () => ({
+      readStream: async (_issue: unknown, _artifact: unknown, path: string) => ({
         body: new Response(body).body as ReadableStream<Uint8Array>,
         size: body.length,
-        contentType: 'text/html',
+        contentType: path.endsWith('.txt') ? 'text/plain' : 'text/html',
         etag: 'page',
       }),
     })
@@ -1014,9 +1020,9 @@ describe('hosted edge, two workspaces in one database', () => {
       host: fixedHost([servedA, servedB]),
       // `old-acme` is a former slug of A, as the slug history resolves it.
       resolveSlug: async (slug) =>
-        slug === 'beta'
+        slug === 'beta' || slug === servedB.id
           ? servedB.id
-          : slug === 'acme' || slug === 'old-acme'
+          : slug === 'acme' || slug === 'old-acme' || slug === servedA.id
             ? servedA.id
             : undefined,
     })
@@ -1026,6 +1032,7 @@ describe('hosted edge, two workspaces in one database', () => {
       hono,
       (id) => bytes(id === servedA.id ? 'page of A' : 'page of B'),
       edgeWorkspaceBinding('hosted'),
+      async () => Buffer.alloc(32, 7),
     )
     const open = (workspace: string, headers: Record<string, string> = {}, query = '') =>
       hono.request(
@@ -1037,6 +1044,17 @@ describe('hosted edge, two workspaces in one database', () => {
       expect(opened.status, slug).toBe(200)
       expect(await opened.text()).toBe('page of A')
     }
+    // The view address (POD-9493) binds the workspace its path names, for a caller without a
+    // sign-in; another workspace's token opens nothing there.
+    const linkOf = async (slug: string) =>
+      ((await (await open(slug, {}, '?view=link')).json()) as { path: string }).path
+    const view = await linkOf('acme')
+    expect(view.startsWith(`/files/view/workspace/${servedA.id}/`)).toBe(true)
+    expect((await hono.request(`${ORIGIN}${view.replace(/page\.html$/, 'x.txt')}`)).status).toBe(
+      200,
+    )
+    const elsewhere = view.replace(servedA.id, servedB.id).replace(/page\.html$/, 'x.txt')
+    expect((await hono.request(`${ORIGIN}${elsewhere}`)).status).toBe(404)
     // The same workspace named twice is one workspace.
     expect((await open('acme', { 'Podium-Workspace-Id': servedA.id })).status).toBe(200)
     expect((await open('acme', {}, '?workspace=old-acme')).status).toBe(200)

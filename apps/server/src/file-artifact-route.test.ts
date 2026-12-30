@@ -33,6 +33,7 @@ function selfHostedRoute(
     app,
     (workspaceId) => (workspaceId === SELF_HOSTED_WORKSPACE_ID ? store : undefined),
     edgeWorkspaceBinding('self-hosted'),
+    async () => Buffer.alloc(32, 7),
     allowedOrigins,
   )
 }
@@ -299,6 +300,8 @@ describe('GET /files/artifact/:issueId/:artifactId/*', () => {
     const res = await app.request(url('site/index.html?download=1'))
     expect(res.status).toBe(200)
     expect(res.headers.get('content-disposition')).toBe('attachment; filename="index.html"')
+    // The desktop app's webview shows a page whatever the disposition says; it saves this type.
+    expect(res.headers.get('content-type')).toBe('application/octet-stream')
     expect(res.headers.get('content-security-policy')?.split('; ')).toContain('sandbox')
   })
 })
@@ -326,10 +329,12 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     mayName: (segment: string) => boolean,
   ): Hono => {
     const app = new Hono()
-    registerArtifactRoute(app, artifactsOf, {
-      bound: () => bound,
-      mayName: (_c, segment) => mayName(segment),
-    })
+    registerArtifactRoute(
+      app,
+      artifactsOf,
+      { bound: () => bound, mayName: (_c, segment) => mayName(segment) },
+      async () => Buffer.alloc(32, 7),
+    )
     return app
   }
 
@@ -349,7 +354,9 @@ describe('the workspace bound to the request (POD-6963 design 2.7)', () => {
     const artifactsOf = await twoWorkspaces()
     const app = new Hono()
     bindRequestsTo(app, A, 'acme')
-    registerArtifactRoute(app, artifactsOf, edgeWorkspaceBinding('hosted'))
+    registerArtifactRoute(app, artifactsOf, edgeWorkspaceBinding('hosted'), async () =>
+      Buffer.alloc(32, 7),
+    )
     for (const segment of [A]) {
       const own = await app.request(prefixed(segment))
       expect(own.status).toBe(200)

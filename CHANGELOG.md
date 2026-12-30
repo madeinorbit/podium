@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **HTML artifacts just work.** Pages that load sibling scripts, link to each other, keep state in the browser, use a chart library or web fonts, or come out of a site build now run in the viewer, on the desktop, the web and the phone. `podium issue artifact --add page.html` also attaches the files that page shows and links to.
+
+### Fixed
+- **Desktop app on hosted Podium:** links, "Open in browser", window controls and app updates work again; the app had lost its rights when hosted Podium moved to app.podium.do.
+- **Downloads in the desktop app** no longer replace Podium with the file, and ask where to save when macOS keeps the app out of the Downloads folder.
+- "Open in browser" shows an artifact in any browser, without signing in to Podium there.
+
 ## [0.4.0] - 2026-12-04
 
 **Podium for teams: several people on one server, each with their own sessions, credentials and machines. Also new: Podium installs harnesses for you, and much less resource usage and faster starts.**

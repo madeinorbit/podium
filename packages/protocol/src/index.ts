@@ -1,6 +1,7 @@
 /**
  * @podium/protocol — wire types + codecs for agent/terminal sessions.
  */
+export * from './artifact-page'
 export * from './binary-envelope'
 export * from './bundle-version'
 export * from './chat-bodies'
