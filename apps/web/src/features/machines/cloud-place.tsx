@@ -11,6 +11,7 @@ import { instancePreferences } from '@podium/client-graph/instance-preferences'
 import { here } from '@podium/client-graph/lookup'
 import { type AgentKind, asIssueId, CLOUD_PLACE, type CloudPlace } from '@podium/model/browser'
 import { Cloud } from 'lucide-react'
+import { observer } from 'mobx-react-lite'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
@@ -21,15 +22,17 @@ export const CloudContext = createContext<{
   pool?: MobxPool | null
   start?: (id: string, agent: AgentKind, place: CloudPlace) => Promise<boolean>
   capabilities?: CloudCapabilities
+  order?: readonly string[]
   last: LastPlace
   remember: (place: LastPlace) => void
 }>({ last: {}, remember: () => {} })
 
 /** One plan answer for all open pickers of this signed-in workspace. A focus
  * refresh picks up a plan change. No polling, and no wait on the start path. */
-export function CloudPlaces({ children }: { children: ReactNode }) {
+export const CloudPlaces = observer(function CloudPlaces({ children }: { children: ReactNode }) {
   const client = useRequestClient<Trpc>()
   const pool = useWorklistPool()
+  const order = pool ? instancePreferences(pool)?.sandboxProviderOrder : undefined
   const commands = useCommands<Trpc>()
   const [capabilities, setCapabilities] = useState<CloudCapabilities>()
   const [last, remember] = usePersistedUiState('podium.launch.place', lastPlace, JSON.stringify)
@@ -56,6 +59,7 @@ export function CloudPlaces({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       capabilities,
+      order,
       last,
       remember,
       pool,
@@ -78,17 +82,16 @@ export function CloudPlaces({ children }: { children: ReactNode }) {
         }).settled
       },
     }),
-    [capabilities, last, remember, pool, commands],
+    [capabilities, order, last, remember, pool, commands],
   )
   return <CloudContext.Provider value={value}>{children}</CloudContext.Provider>
-}
+})
 
 /** Cloud is a place, never a placeholder MachineId. Size, provider and place
  * travel between tasks. Sharing is always scoped to this particular start. */
 export function useCloudPicker() {
-  const { capabilities: plan, last, remember, pool, start } = useContext(CloudContext)
+  const { capabilities: plan, order, last, remember, pool, start } = useContext(CloudContext)
   const [choice, setChoice] = useState<CloudPlace>()
-  const order = pool ? instancePreferences(pool)?.sandboxProviderOrder : undefined
   const picker = cloudPicker(plan, last, choice, order)
   return {
     ...picker,

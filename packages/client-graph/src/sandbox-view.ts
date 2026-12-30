@@ -445,7 +445,7 @@ export function startLine(cloud: CloudMachineWire, online: boolean, session?: St
   }
 }
 
-/** A new top-level task has only a size. Sharing becomes a choice when
+/** A new top-level task can choose size and provider. Sharing becomes a choice when
  * starting a sub-task or adding an agent to a task. */
 export function sandboxOptions(
   picker: CloudPickerPlan,

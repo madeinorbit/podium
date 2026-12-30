@@ -318,8 +318,13 @@ export function createHostedCloudRuntimeProvider({
         response.status === 400 &&
         code === 'invalid_request' &&
         Array.isArray(envelope.issues) &&
+        envelope.issues.length === 1 &&
         envelope.issues.some(
-          (issue) => issue?.code === 'unrecognized_keys' && issue.keys?.includes('providers'),
+          (issue) =>
+            issue?.code === 'unrecognized_keys' &&
+            Array.isArray(issue.keys) &&
+            issue.keys.length === 1 &&
+            issue.keys[0] === 'providers',
         )
       )
         return call<T>(path, { ...init, body: legacyBody })

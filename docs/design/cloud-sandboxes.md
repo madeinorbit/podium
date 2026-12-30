@@ -184,7 +184,7 @@ interface SandboxProvider {
   sandbox, so a test deployment never touches another one's sandboxes.
 - The control plane's durable operation worker is the only caller. Steps are recorded, so a crash
   never makes two sandboxes.
-- **Placement** walks the operator's ordered provider list and takes the first with room. A create
+- **Placement** walks the workspace order (§3.2) and takes the first with room. A create
   that fails for capacity moves on to the next one. A sandbox never changes its provider.
 - **Several hosts of our own** are one provider (`cloudkin`) with a host list. It places by free
   memory and disk, and a sandbox stays on its host.

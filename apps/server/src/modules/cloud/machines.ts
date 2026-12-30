@@ -145,7 +145,7 @@ export class CloudMachineService {
     const { capabilities } = await this.plan()
     if (!capabilities.enabled || !this.deps.offers) return capabilities
     const sample = await this.deps.offers().catch(() => undefined)
-    return sample
+    return sample && Array.isArray(sample.providers)
       ? { ...capabilities, providers: sample.providers.map(providerSummary) }
       : capabilities
   }

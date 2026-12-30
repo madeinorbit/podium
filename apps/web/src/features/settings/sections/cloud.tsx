@@ -79,7 +79,7 @@ function ProviderRows({
                 aria-label={`Reorder ${name}`}
                 aria-keyshortcuts="ArrowUp ArrowDown"
                 title="Drag or press the up and down arrow keys"
-                className="inline-flex size-8 touch-none cursor-grab items-center justify-center rounded-md text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
+                className="inline-flex size-8 touch-none cursor-grab items-center justify-center rounded-md max-md:ml-auto text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring active:cursor-grabbing"
                 onKeyDown={(event) => {
                   if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
                   event.preventDefault()

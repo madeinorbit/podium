@@ -555,7 +555,7 @@ function perUser(
   schema: ModelSchemaName,
   arrivesOn: RowArrival,
   why: string,
-  fields: Readonly<Record<string, { type: FieldType; note: string; nullable?: true }>>,
+  fields: Readonly<Record<string, { type: FieldType; note: string; nullable?: true; optional?: true }>>,
 ) {
   return {
     key: 'id',
@@ -575,6 +575,7 @@ function perUser(
           {
             type: f.type,
             ...(f.nullable ? { nullable: true } : {}),
+            ...(f.optional ? { optional: true } : {}),
             source: { schema, arrivesOn },
             note: f.note,
           },
@@ -1876,6 +1877,11 @@ const DECLARED = defineSchema({
       gitWorkflow: {
         type: 'object',
         note: 'Default parent branch, merge style, rebase before merge.',
+      },
+      sandboxProviderOrder: {
+        type: 'object',
+        optional: true,
+        note: 'Workspace provider ids in automatic placement order.',
       },
       issues: { type: 'object', note: 'Whether the issue assistant runs.' },
       steward: { type: 'object', note: 'Whether the steward runs.' },
