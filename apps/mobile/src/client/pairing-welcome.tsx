@@ -118,39 +118,7 @@ export function PairingWelcome({
             {error}
           </Text>
         ) : null}
-        {native && cloudAvailable ? (
-          <>
-            <View style={styles.choice}>
-              <HostedSignInButton variant="primary" onBegin={onHostedBegin} />
-              <Text style={styles.caption}>Sign in with your account. Nothing to set up.</Text>
-            </View>
-
-            <View style={styles.divider} accessibilityRole="text">
-              <View style={styles.rule} />
-              <Text style={styles.dividerText}>or use your own server</Text>
-              <View style={styles.rule} />
-            </View>
-
-            <PressableScale
-              style={styles.secondary}
-              onPress={onScan}
-              accessibilityRole="button"
-              accessibilityLabel="Scan pairing code"
-            >
-              <Icon as={QrCode} size={20} color={color.text} />
-              <Text style={styles.secondaryText}>Scan pairing code</Text>
-            </PressableScale>
-            <PressableScale
-              style={styles.link}
-              onPress={onManual}
-              accessibilityRole="button"
-              accessibilityLabel="Enter server address"
-            >
-              <Text style={styles.linkText}>Enter server address</Text>
-            </PressableScale>
-            <Text style={styles.help}>{PAIRING_HELP}</Text>
-          </>
-        ) : native ? (
+        {native ? (
           <>
             <Text style={styles.lead}>Connect to the Podium server on your computer.</Text>
             <PressableScale
@@ -171,6 +139,12 @@ export function PairingWelcome({
               <Text style={styles.linkText}>Enter server address</Text>
             </PressableScale>
             <Text style={styles.help}>{PAIRING_HELP}</Text>
+            {cloudAvailable && (
+              <View style={styles.choice}>
+                <Text style={styles.caption}>Already have an account?</Text>
+                <HostedSignInButton variant="link" onBegin={onHostedBegin} />
+              </View>
+            )}
           </>
         ) : (
           <>
@@ -248,16 +222,8 @@ const styles = StyleSheet.create({
   featureTitle: { color: color.text, ...sans(600), fontSize: font.body },
   featureDetail: { color: color.textDim, fontSize: font.small, lineHeight: 20 },
   actions: { gap: space.sm },
-  choice: { gap: space.xs },
-  caption: { color: color.textFaint, fontSize: font.tiny, textAlign: 'center' },
-  divider: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    paddingVertical: space.xs,
-  },
-  rule: { flex: 1, height: StyleSheet.hairlineWidth, backgroundColor: color.borderStrong },
-  dividerText: { color: color.textFaint, fontSize: font.tiny },
+  choice: { marginTop: space.sm, alignItems: 'center' },
+  caption: { color: color.textDim, fontSize: font.small, textAlign: 'center' },
   lead: { color: color.textDim, fontSize: font.small, textAlign: 'center' },
   primary: {
     minHeight: 50,
@@ -271,20 +237,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
   },
   primaryText: { color: color.onAccent, ...sans(700), fontSize: font.body },
-  secondary: {
-    minHeight: 50,
-    flexDirection: 'row',
-    gap: space.sm,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: color.borderStrong,
-    borderRadius: radius.md,
-    borderCurve: 'continuous',
-    backgroundColor: color.surface,
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: space.lg,
-  },
-  secondaryText: { color: color.text, ...sans(600), fontSize: font.body },
   link: { minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   linkText: { color: color.accentTint, ...sans(600), fontSize: font.body },
   help: { color: color.textFaint, fontSize: font.tiny, lineHeight: 18, textAlign: 'center' },

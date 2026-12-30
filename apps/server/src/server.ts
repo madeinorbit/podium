@@ -200,6 +200,7 @@ import {
 import { machineQueriesWithoutLinks } from './modules/machine-queries/without-links'
 import { dropPerfPrincipalCache, perfPrincipalCacheSize } from './modules/perf/principal'
 import { perf } from './modules/perf/registry'
+import { hostedMoveCredentials } from './modules/server-transfer/hosted-grant'
 import { assertWritableServerBoot, serverTransferBootMode } from './modules/server-transfer/journal'
 import {
   RECOVERY_ANSWER_WAIT_MS,
@@ -510,7 +511,7 @@ export function registerVersionRoute(
     /**
      * THIS PROCESS'S TOTALS (POD-8102, design point 19): its holder id, its data and live hosts'
      * counts (live null without the `machine` role) and how many registries it has built since
-     * it started. Hosted processes expose these only through the operator routes.
+     * it started. These are operator diagnostics only.
      */
     processTotals?: () => {
       readonly holderId: string
@@ -682,33 +683,24 @@ export function registerVersionRoute(
     })
   }
 
-  const diagnostics = async (
-    daemonConnected = deps.daemonConnected?.(),
-  ): Promise<ProcessDiagnostics> => {
+  // The supervisor and updater read child readiness before sign-in. Only operator
+  // diagnostics need the number of sockets relayed to each child.
+  const components = (daemonConnected: boolean | undefined, diagnostics: boolean) => {
     const backgroundWorker = deps.backgroundWorker?.()
     const sync = deps.sync?.()
     const machine = deps.machine?.()
-    const health = await deps.runtimeHealth?.()
+    const childStatus = (child: SyncChildComponent) => {
+      if (diagnostics) return child
+      const { name, state, pid, restarts, ready } = child
+      return { name, state, pid, restarts, ready }
+    }
     return {
-      ...(deps.processTotals
-        ? { process: { ...deps.processTotals(), ...(health ? { load: health.load } : {}) } }
-        : {}),
-      ...(health ? { runtime: health.runtime } : {}),
-      components: {
-        // Named as the operator reads it: "background worker", with its state and restarts.
-        ...(backgroundWorker ? { backgroundWorker } : {}),
-        // The Sync child: its state, restarts and the `/feed` sockets relayed to it.
-        ...(sync ? { sync } : {}),
-        // The machine child: its state, restarts and the live sockets relayed to it.
-        ...(machine ? { machine } : {}),
-        ...(daemonConnected === undefined
-          ? {}
-          : {
-              daemon: {
-                state: daemonConnected ? ('connected' as const) : ('disconnected' as const),
-              },
-            }),
-      },
+      ...(backgroundWorker ? { backgroundWorker } : {}),
+      ...(sync ? { sync: childStatus(sync) } : {}),
+      ...(machine ? { machine: childStatus(machine) } : {}),
+      ...(daemonConnected === undefined
+        ? {}
+        : { daemon: { state: daemonConnected ? 'connected' : 'disconnected' } }),
     }
   }
 
@@ -776,11 +768,20 @@ export function registerVersionRoute(
       ...(stableLink ? { stableLink } : {}),
       ...(feedScoping ? { feedScoping } : {}),
       ...(daemonConnected === undefined ? {} : { daemonConnected }),
-      ...(await diagnostics(daemonConnected)),
+      components: components(daemonConnected, false),
       ...(target ? { target } : {}),
     })
   })
-  return () => diagnostics()
+  return async () => {
+    const health = await deps.runtimeHealth?.()
+    return {
+      ...(deps.processTotals
+        ? { process: { ...deps.processTotals(), ...(health ? { load: health.load } : {}) } }
+        : {}),
+      ...(health ? { runtime: health.runtime } : {}),
+      components: components(deps.daemonConnected?.(), true),
+    }
+  }
 }
 
 /**
@@ -2044,7 +2045,7 @@ async function bootServer(
   const versionDiagnostics = registerVersionRoute(app, {
     hosted,
     runtimeHealth: async () => {
-      const snapshot = hosted ? await runtimeHealth.diagnostics() : await runtimeHealth.snapshot()
+      const snapshot = await runtimeHealth.diagnostics()
       await runtimeHealth.summary(snapshot)
       return snapshot
     },
@@ -2412,6 +2413,7 @@ async function bootServer(
   registerAdminRoutes(app, (request) => {
     const data = workspaceOf<DataComposition>(request)
     return {
+      hasImportGrant: () => hostedMoveCredentials(data.store).hasGrant(),
       users: data.store.users,
       settings: data.store.settings,
       sessions: data.store.sessions,

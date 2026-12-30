@@ -188,10 +188,10 @@ finishes the move and makes this computer one of the new server's machines. If n
 nothing and tells you how to keep the server here (`podium move-recover --stay-here`). Do that
 only when Podium will not run as the server on the other computer again.
 
-**Moving the server to Podium Cloud.** Settings → Machines → **Move server** offers
-Podium Cloud beside the workspace's own machines (the button is shown on a self-hosted
-server only, to an administrator). Copy an import grant from your Podium Cloud account
-page and paste it there with Podium Cloud's address. The grant is a secret: this
+**Moving the server to Podium Cloud.** As an administrator, open the move link from
+Podium on your own server (`/settings/machines?move=cloud`). If the server already holds
+an import grant, Settings → Machines → **Move server** also offers Podium Cloud.
+Paste the grant and API address from your Podium Cloud account page into the form. The grant is a secret: this
 server keeps it sealed under its own key in the state directory, records only its
 SHA-256 in the move's journal and operation, and deletes it when the move ends. The
 move then:

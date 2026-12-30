@@ -91,7 +91,7 @@ describe('page visibility comes from the admin viewer', () => {
   }))
   const rail = (sections: readonly string[], server: { assistantAddress?: string } = {}) =>
     Object.fromEntries(
-      visibleSettingsGroups(groups, sections, server).map((group) => [
+      visibleSettingsGroups(groups, sections, server, true).map((group) => [
         group.surface,
         group.tabs.map((page) => page.key),
       ]),

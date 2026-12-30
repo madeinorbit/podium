@@ -47,6 +47,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
+import { useFeature } from '@/lib/use-feature'
 import { cn } from '@/lib/utils'
 
 const HOUR_MS = 3_600_000
@@ -78,6 +79,7 @@ const MemoryScreenHost = observer(function MemoryScreenHost({
 }: {
   owner: string
 }): JSX.Element | null {
+  const concertmaster = useFeature('concertmaster')
   const trpc = useRequestClient<Trpc>()
   const pool = useWorklistPool()
   const ui = useUi()
@@ -96,14 +98,20 @@ const MemoryScreenHost = observer(function MemoryScreenHost({
           ui.memoryFactId === null ? undefined : { factId: ui.memoryFactId },
         ),
   )
-  useEffect(() => screen?.open(), [screen])
+  useEffect(() => screen?.open({ preview: concertmaster }), [screen, concertmaster])
   // A receipt opened while the page is already open names another fact.
   const focus = ui.memoryFactId
   useEffect(() => {
     if (focus !== null) screen?.select(focus)
   }, [screen, focus])
   if (screen === null) return null
-  return <MemoryScreenBody screen={screen} onShowWhereLearned={(id) => ui.navigateToSession(id)} />
+  return (
+    <MemoryScreenBody
+      concertmaster={concertmaster}
+      screen={screen}
+      onShowWhereLearned={(id) => ui.navigateToSession(id)}
+    />
+  )
 })
 
 /** The server reads, over tRPC (`memory.*`). */
@@ -127,15 +135,17 @@ function download(name: string, type: string, text: string): void {
 
 /** The screen's body, given its view model: what the harness draws too. */
 export const MemoryScreenBody = observer(function MemoryScreenBody({
+  concertmaster,
   screen,
   onShowWhereLearned,
 }: {
+  concertmaster: boolean
   screen: MemoryScreen
   onShowWhereLearned: (sessionId: string) => void
 }): JSX.Element {
   return (
     <div className="memory-scroll" data-testid="memory-screen">
-      <PreviewSection screen={screen} />
+      {concertmaster && <PreviewSection screen={screen} />}
       <RecentSection screen={screen} />
       {/* The daily job's suggestions (design §9.3) take this place when they exist. */}
       <section className="memory-section memory-suggestions" data-slot="suggestions" hidden />

@@ -540,7 +540,7 @@ export const SETTINGS_PAGES: readonly SettingsPageDefinition[] = [
     icon: Users,
     description:
       'People who can sign in to this workspace. Open someone to change their role, see their devices and keys, or remove them.',
-    keywords: 'people users directory roles invitations admin plan limits usage storage upgrade',
+    keywords: 'people users directory roles invitations admin',
     rows: [
       section(
         'members',
@@ -811,7 +811,16 @@ export const settingsPage = (page: SettingsPage): SettingsPageDefinition =>
 export function pageForServer(
   page: SettingsPageDefinition,
   flags: ClientServerCapabilities,
+  concertmaster: boolean,
 ): SettingsPageDefinition {
+  if (page.key === 'members' && !flags.hosted)
+    return { ...page, rows: page.rows.filter((entry) => entry.label !== 'Plan and limits') }
+  if (page.key === 'memory' && !concertmaster)
+    return {
+      ...page,
+      description: 'Review, edit, pin, forget or export what your agents remember about you.',
+      rows: page.rows.filter((entry) => entry.label !== 'What a Concertmaster gets'),
+    }
   if (page.key === 'updates' && !flags.serverUpdates)
     return {
       ...page,

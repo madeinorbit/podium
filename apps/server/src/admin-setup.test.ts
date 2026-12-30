@@ -23,7 +23,7 @@ afterEach(async () => {
   for (const path of directories.splice(0)) rmSync(path, { recursive: true, force: true })
 })
 
-async function fixture(path = ':memory:') {
+async function fixture(path = ':memory:', hasImportGrant?: () => boolean) {
   const store = await openTestStore(path)
   stores.push(store)
   const identity = await openTestIdentity(store)
@@ -32,6 +32,8 @@ async function fixture(path = ':memory:') {
   const admin = asUserId(firstAdmin.id)
   const app = new Hono()
   registerAdminRoutes(app, () => ({
+    mode: 'self-hosted',
+    hasImportGrant,
     users: store.users,
     settings: store.settings,
     sessions: store.sessions,
@@ -80,6 +82,17 @@ async function seedSessions(f: Awaited<ReturnType<typeof fixture>>, size: number
 }
 
 describe('the server setup answer', () => {
+  it('checks for a held import grant only for an administrator', async () => {
+    const held = vi.fn(() => true)
+    const f = await fixture(':memory:', held)
+    expect(await f.viewer()).toMatchObject({ capabilities: { hasImportGrant: true } })
+    const member = await f.identity.addMember({ name: 'Member', email: 'member@example.com' })
+    expect(await (await f.request('viewer', member)).json()).not.toHaveProperty(
+      'capabilities.hasImportGrant',
+    )
+    expect(held).toHaveBeenCalledTimes(1)
+  })
+
   it('starts unfinished, and completing without a session reaches another server and survives reopening', async () => {
     const path = mkdtempSync(join(tmpdir(), 'podium-setup-answer-'))
     directories.push(path)

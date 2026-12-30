@@ -1,4 +1,5 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { get } from 'node:http'
 import { resolve } from 'node:path'
 import {
   type APIRequestContext,
@@ -9,6 +10,7 @@ import {
   type WebSocket,
 } from '@playwright/test'
 import { TRPC_REQUEST_HEADERS } from '@podium/protocol'
+import { harnessEnv } from '../harness-env'
 import { RELAY } from './_harness'
 
 /**
@@ -41,16 +43,30 @@ async function rpc<T>(request: APIRequestContext, proc: string, input?: unknown)
 
 interface SyncComponent {
   ready: boolean
-  sockets: number
   pid?: number
 }
 
-async function syncChild(request: APIRequestContext): Promise<SyncComponent> {
+async function syncChild(request: APIRequestContext): Promise<SyncComponent & { sockets: number }> {
   const response = await request.get(`${HTTP}/version`)
   const body = (await response.json()) as { components?: { sync?: SyncComponent } }
   const sync = body.components?.sync
   if (!sync) throw new Error(`the harness server runs no Sync child: ${JSON.stringify(body)}`)
-  return sync
+  // On this Linux fixture the child listens beside the isolated SQLite file. Read
+  // its own count there, since public readiness no longer exposes live traffic.
+  const { stateDir } = harnessEnv(Number(process.env.PORT ?? 8799))
+  const socketPath = resolve(stateDir, 'sync', 'podium.db.sock')
+  const sockets = await new Promise<number>((resolveCount, reject) => {
+    get({ socketPath, path: '/version' }, async (response) => {
+      try {
+        let text = ''
+        for await (const chunk of response) text += chunk
+        resolveCount(JSON.parse(text).sockets)
+      } catch (error) {
+        reject(error)
+      }
+    }).on('error', reject)
+  })
+  return { ...sync, sockets }
 }
 
 function rssKb(pid: number): number {

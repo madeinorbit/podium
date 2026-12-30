@@ -1,3 +1,4 @@
+import { useServerCapabilities } from '@podium/client-core/react/server-capabilities'
 import type { MemberDirectoryAnswer } from '@podium/client-graph/member-directory'
 import type { MemberRosterAnswer } from '@podium/client-graph/member-roster'
 import { useOpeningView } from '@podium/client-graph/react'
@@ -28,6 +29,7 @@ import { ConfirmInline, EntityRow, Section } from './shared'
 const createPage = (pool: import('@podium/client-graph/pool').MobxPool) => new MembersPage(pool)
 
 export const MembersSection = observer(function MembersSection() {
+  const { hosted } = useServerCapabilities()
   const origin = serverConfig(window.location).httpOrigin
   const data = useOpeningView(useWorklistPool(), createPage)
   const viewer = useAdminSections()
@@ -79,7 +81,7 @@ export const MembersSection = observer(function MembersSection() {
 
   return (
     <>
-      <PlanAndLimits />
+      {hosted && <PlanAndLimits />}
       {admin && (
         <SettingsPageActions>
           <Button

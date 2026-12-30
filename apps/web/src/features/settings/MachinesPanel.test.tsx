@@ -50,12 +50,14 @@ const admin = {
   capabilities: { addMachine: true },
   retry: vi.fn(),
 }
-type Viewer = 'admin' | 'member' | 'no-add'
+type Viewer = 'grant' | 'admin' | 'member' | 'no-add'
 function frame(ui: ReactElement, who: Viewer = 'admin') {
   const viewer =
-    who === 'admin'
-      ? admin
-      : { ...admin, sections: [], capabilities: { addMachine: who === 'member' } }
+    who === 'grant'
+      ? { ...admin, capabilities: { ...admin.capabilities, hasImportGrant: true } }
+      : who === 'admin'
+        ? admin
+        : { ...admin, sections: [], capabilities: { addMachine: who === 'member' } }
   return (
     <SettingsOpening>
       <AdminViewerContext.Provider value={viewer}>
@@ -208,17 +210,23 @@ it('offers only own machines without an import grant or a cloud move link', () =
   state.machines = [machine()]
   render()
   open('Move server')
-  expect(screen.queryByText(/Podium Cloud/) === null).toBe(true)
+  expect(screen.queryAllByText(/Podium Cloud/)).toHaveLength(0)
   fireEvent.click(screen.getByRole('radio', { name: 'Build box' }))
   expect(screen.getByLabelText('The new server’s web address')).toBeTruthy()
+})
+
+it('offers a cloud move when the server holds a grant', () => {
+  client()
+  render('grant')
+  open('Move server')
+  expect(screen.getByRole('radio', { name: 'Podium Cloud' })).toBeTruthy()
 })
 
 it('directs a cloud move to the API address shown with the grant', () => {
   history.replaceState(null, '', '/settings/machines?move=cloud')
   client()
   render()
-  open('Move server')
-  fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
+  expect(screen.getByRole('radio', { name: 'Podium Cloud' })).toHaveProperty('checked', true)
   expect(
     screen.getByRole('textbox', {
       name: 'Podium Cloud API address',
@@ -289,10 +297,10 @@ describe('add machine choices', () => {
     vi.spyOn(status, 'watch').mockReturnValue(() => {})
     state.machines = [machine({ online: false })]
     render()
-    fireEvent.click(screen.getByRole('button', { name: 'Move server' }))
-    fireEvent.click(screen.getByRole('radio', { name: 'Podium Cloud' }))
+
     expect(screen.getByText(/offline machines.*follow automatically/i)).toBeTruthy()
     cleanup()
+    history.replaceState(null, '', '/')
     status.noteOperation({
       id: 'offline-move',
       kind: 'server-move',

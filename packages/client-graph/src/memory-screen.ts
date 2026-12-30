@@ -204,17 +204,19 @@ export class MemoryScreen {
    * Open: the first preview, and the triggers that ask again (the person's facts
    * or memory preference changed). Answers the close.
    */
-  open(): () => void {
-    void this.preview.load(() => this.deps.reads.preview())
+  open({ preview = true } = {}): () => void {
+    if (preview) void this.preview.load(() => this.deps.reads.preview())
     this.stops.push(
       reaction(
         () => this.changeMark,
         () => {
-          clearTimeout(this.previewTimer)
-          this.previewTimer = setTimeout(
-            () => void this.preview.load(() => this.deps.reads.preview()),
-            PREVIEW_DEBOUNCE_MS,
-          )
+          if (preview) {
+            clearTimeout(this.previewTimer)
+            this.previewTimer = setTimeout(
+              () => void this.preview.load(() => this.deps.reads.preview()),
+              PREVIEW_DEBOUNCE_MS,
+            )
+          }
           if (this.query.trim() !== '') this.runSearch()
         },
       ),

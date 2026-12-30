@@ -134,6 +134,8 @@ function ControlsBoundary({
 
 export function SettingsFrame({
   page,
+  cloud = false,
+  concertmaster = false,
   selectedPage,
   onPageChange,
   onClose,
@@ -144,6 +146,8 @@ export function SettingsFrame({
   children,
 }: {
   page: SettingsPage
+  cloud?: boolean
+  concertmaster?: boolean
   selectedPage?: boolean
   onPageChange: (page: SettingsPage | null) => void
   onClose: () => void
@@ -159,17 +163,17 @@ export function SettingsFrame({
 }) {
   const capabilities = useServerCapabilities()
   const workspace = capabilities.hosted ? currentWorkspaceSlug() : undefined
-  const definition = pageForServer(settingsPage(page), capabilities)
+  const definition = pageForServer(settingsPage(page), capabilities, concertmaster)
   const description =
     page === 'members' && !viewer.sections.includes('people')
       ? 'People who can sign in to this workspace.'
       : page === 'machines' && !viewer.sections.includes('machines')
         ? 'The computers you look after or may run agents on.'
         : definition.description
-  const groups = visibleSettingsGroups(SETTINGS_GROUPS, viewer.sections, capabilities)
+  const groups = visibleSettingsGroups(SETTINGS_GROUPS, viewer.sections, capabilities, cloud)
   const pages = groups
     .flatMap((group) => group.tabs)
-    .map((entry) => pageForServer(entry, capabilities))
+    .map((entry) => pageForServer(entry, capabilities, concertmaster))
   const requiredSection = adminSectionOf(page)
   const pageOffered = requiredSection === undefined || viewer.sections.includes(requiredSection)
   const [query, setQuery] = useState('')

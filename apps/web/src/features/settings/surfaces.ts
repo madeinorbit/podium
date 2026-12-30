@@ -136,7 +136,9 @@ export function adminSectionOf(page: SettingsPage): AdminSection | undefined {
 export function pageServed(
   page: SettingsPage,
   server: Pick<ClientServerCapabilities, 'assistantAddress'>,
+  cloud: boolean,
 ): boolean {
+  if (page === 'cloud') return cloud
   return page !== 'connections' || server.assistantAddress !== undefined
 }
 
@@ -146,13 +148,17 @@ export function visibleSettingsGroups<
   groups: readonly G[],
   sections: readonly string[],
   server: Pick<ClientServerCapabilities, 'assistantAddress'>,
+  cloud: boolean,
 ): G[] {
   return groups
     .map((group) => ({
       ...group,
       tabs: group.tabs.filter((page) => {
         const section = adminSectionOf(page.key)
-        return (section === undefined || sections.includes(section)) && pageServed(page.key, server)
+        return (
+          (section === undefined || sections.includes(section)) &&
+          pageServed(page.key, server, cloud)
+        )
       }),
     }))
     .filter((group) => group.tabs.length > 0)

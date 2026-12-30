@@ -23,7 +23,7 @@ export function HostedSignInButton({
   label?: string
   /** `primary` is the screen's main action: the bisque fill every other
    *  primary button uses. `claude` keeps the original terracotta chip. */
-  variant?: 'claude' | 'primary'
+  variant?: 'claude' | 'primary' | 'link'
   onBegin?(): void | Promise<void>
 }) {
   const inFlight = useRef(false)
@@ -51,7 +51,9 @@ export function HostedSignInButton({
                 backgroundColor: color.accent,
                 opacity: busy ? 0.7 : 1,
               }
-            : { ...webTarget, padding: space.md, borderRadius: 8, backgroundColor: color.claude }
+            : variant === 'link'
+              ? { minHeight: 44, justifyContent: 'center', alignItems: 'center' }
+              : { ...webTarget, padding: space.md, borderRadius: 8, backgroundColor: color.claude }
         }
         onPress={() => {
           if (Platform.OS === 'web' && !onBegin) {
@@ -102,6 +104,17 @@ export function HostedSignInButton({
               {label}
             </Text>
           </>
+        ) : variant === 'link' ? (
+          <Text
+            style={{
+              color: color.text,
+              ...sans(600),
+              fontSize: font.small,
+              textDecorationLine: 'underline',
+            }}
+          >
+            {label}
+          </Text>
         ) : (
           <Text style={{ ...webLabel, color: color.bg }}>{label}</Text>
         )}

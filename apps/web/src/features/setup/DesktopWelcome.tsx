@@ -73,15 +73,15 @@ export function DesktopWelcome(props: Welcome) {
   }, [props, run])
   const choosing = 'choose' in props
   return (
-    <main className="flex h-full flex-col items-center justify-center gap-8 overflow-auto bg-[#16171a] px-8 py-10 text-center text-[#f2f3f5]">
-      <AsciiWordmark color="#f2f3f5" />
+    <main className="flex h-full flex-col items-center justify-center gap-8 overflow-auto bg-background px-8 py-10 text-center text-foreground">
+      <AsciiWordmark color="currentColor" />
       <div>
         <h1 className="text-3xl font-semibold tracking-tight">
           {choosing ? 'Welcome to Podium' : 'Sign in to Podium Cloud'}
         </h1>
-        <p className="mt-2 text-base text-[#b3b7c0]">
+        <p className="mt-2 text-base text-muted-foreground">
           {choosing
-            ? 'Choose where to run your workspace.'
+            ? 'Start on this computer or connect to a server you run.'
             : 'Finish signing in in your browser, then return to Podium.'}
         </p>
       </div>
@@ -89,24 +89,23 @@ export function DesktopWelcome(props: Welcome) {
         <button
           type="button"
           disabled={busy}
-          onClick={() => void run(true)}
-          className="min-h-12 cursor-pointer rounded-xl bg-[#ffe4c4] px-5 font-semibold text-[#221c15] hover:brightness-95 disabled:opacity-60"
+          onClick={() => void run(!choosing)}
+          className="min-h-12 cursor-pointer rounded-xl bg-primary px-5 font-semibold text-primary-foreground hover:brightness-95 disabled:opacity-60"
         >
-          {choosing
-            ? 'Continue with Podium Cloud'
-            : busy
-              ? 'Opening browser…'
-              : 'Open browser again'}
+          {choosing ? 'Use my own server' : busy ? 'Opening browser…' : 'Open browser again'}
         </button>
         {choosing && (
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void run(false)}
-            className="min-h-12 cursor-pointer rounded-xl border border-[#444852] bg-[#23262d] px-5 font-semibold hover:bg-[#30343c] disabled:opacity-60"
-          >
-            Use my own server
-          </button>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Already have an account?{' '}
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void run(true)}
+              className="cursor-pointer font-medium text-foreground underline underline-offset-4 hover:opacity-80 disabled:opacity-60"
+            >
+              Continue with Podium Cloud
+            </button>
+          </p>
         )}
         {failed && (
           <p role="alert">

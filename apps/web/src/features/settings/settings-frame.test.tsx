@@ -88,14 +88,22 @@ describe('settings frame', () => {
   it('omits unavailable pages and rows from the rail and settings search', () => {
     render(<Harness />)
     expect.soft(screen.queryByText('Cloud') === null).toBe(true)
-    for (const label of ['Use the git logins of my machines in my sandboxes', 'Plan and limits', 'What a Concertmaster gets']) {
+    for (const label of [
+      'Use the git logins of my machines in my sandboxes',
+      'Plan and limits',
+      'What a Concertmaster gets',
+    ]) {
       fireEvent.change(screen.getByRole('searchbox'), { target: { value: label } })
       expect.soft(screen.queryByText(label) === null, label).toBe(true)
     }
   })
 
   it('keeps hosted plan usage searchable', () => {
-    render(<ServerCapabilitiesContext.Provider value={cloudServer}><Harness /></ServerCapabilitiesContext.Provider>)
+    render(
+      <ServerCapabilitiesContext.Provider value={cloudServer}>
+        <Harness />
+      </ServerCapabilitiesContext.Provider>,
+    )
     fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'Plan and limits' } })
     expect(screen.getByText('Plan and limits')).toBeTruthy()
   })
