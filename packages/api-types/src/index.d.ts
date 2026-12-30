@@ -1130,7 +1130,7 @@ interface SessionActivityHistoryResult {
  * WHERE THE COUNT IS TAKEN (POD-8049, design "Records and realtime" 7.2): only in the machine
  * process, on its bus events `session.agentStateSaved` and `session.exited`, from the sessions it
  * holds in memory and what each agent does by its saved reading. One machine-role process holds a workspace's live machine traffic, so its
- * count is the workspace's. Work follows the current standing and the machine link.
+ * count is the workspace's. Work follows execution and the machine link, even when an offer is open.
  *
  * THE HISTORY READ (`sessions.concurrencyHistory`) NEVER TAKES A SAMPLE. It is served by an api
  * process, which holds no session and no machine link: a sample there would count zero and save
