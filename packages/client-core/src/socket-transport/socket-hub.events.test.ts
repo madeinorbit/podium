@@ -1,5 +1,6 @@
 import { resetLevels, resetLogging, setProcessContext } from '@podium/logger'
 import { asSessionId, type SessionId, type SessionMeta } from '@podium/model'
+import { rawSessionActivity } from '../session-values'
 import {
   createDispatcher,
   type DispatchHandlers,
@@ -46,7 +47,7 @@ const meta = (sessionId: SessionId): SessionMeta => ({
   cwd: '/w',
   status: 'live',
   createdAt: '2026-07-01T00:00:00.000Z',
-  finalActivityAt: '2026-07-01T00:00:00.000Z',
+  ...rawSessionActivity('2026-07-01T00:00:00.000Z'),
   origin: { kind: 'spawn' },
   archived: false,
 })

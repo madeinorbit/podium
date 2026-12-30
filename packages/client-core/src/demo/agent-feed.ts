@@ -6,7 +6,7 @@ import {
   savedOfAgentState,
 } from '@podium/model'
 import type { ActivityFeedEntry } from '@podium/protocol'
-import type { SessionView } from '../session-values'
+import { rawSessionActivity, type SessionView } from '../session-values'
 
 /** The parts of a session record a fixture's feed entry is made from. */
 export interface FedSession {
@@ -45,40 +45,51 @@ const joinedSessions = new WeakMap<object, object>()
 /**
  * A fixture's session as the server stores it: one that does not run keeps what its agent still
  * asked for or failed with, and its last finished turn, as its final values (POD-9451). For a
- * fixture that feeds a replica. A running session is returned as it is: its state reaches the
+ * fixture that feeds a replica. A running session's state reaches the
  * app through {@link fixtureFeedEntries} alone.
  */
-export function storedSession<T extends object>(session: T): T {
-  const { status, agentState, activityAt, turnFinishedAt } = joinedSession(session) as {
+export function storedSession<T extends object>(
+  session: T,
+): T & ReturnType<typeof rawSessionActivity> {
+  const cached = storedSessions.get(session)
+  if (cached) return cached as T & ReturnType<typeof rawSessionActivity>
+  const { status, agentState, activityAt, turnFinishedAt, createdAt } = joinedSession(session) as {
+    createdAt?: string
     status?: string | null
     activityAt?: string | null
     turnFinishedAt?: string | null
     agentState?: AgentState | null
   }
-  if (status === 'live' || status === 'starting' || (!agentState && !activityAt && !turnFinishedAt))
-    return session
-  let row = storedSessions.get(session)
-  if (!row) {
-    const { state, since = NO_TIME, need, error, outcome } = agentState ?? {}
-    const finished =
-      turnFinishedAt ?? agentState?.turnFinishedAt ?? (outcome === 'done' ? since : undefined)
-    const {
-      agentState: _agentState,
-      activityAt: _activityAt,
-      turnFinishedAt: _finished,
-      ...own
-    } = session as T & Partial<FedSession>
-    row = {
-      ...(activityAt && { finalActivityAt: activityAt }),
-      ...((state === 'blocked' || state === 'error') && {
-        finalState: { state, since, ...(need && { need }), ...(error && { error }) },
-      }),
-      ...(finished !== undefined && { finalTurnFinishedAt: finished }),
-      ...own,
-    }
+  const raw = rawSessionActivity(activityAt ?? createdAt ?? NO_TIME)
+  if (
+    status === 'live' ||
+    status === 'starting' ||
+    (!agentState && !activityAt && !turnFinishedAt)
+  ) {
+    const row = { ...raw, ...session }
     storedSessions.set(session, row)
+    return row
   }
-  return row as T
+  const { state, since = NO_TIME, need, error, outcome } = agentState ?? {}
+  const finished =
+    turnFinishedAt ?? agentState?.turnFinishedAt ?? (outcome === 'done' ? since : undefined)
+  const {
+    agentState: _agentState,
+    activityAt: _activityAt,
+    turnFinishedAt: _finished,
+    ...own
+  } = session as T & Partial<FedSession>
+  const row = {
+    ...raw,
+    ...(activityAt && { finalActivityAt: activityAt }),
+    ...((state === 'blocked' || state === 'error') && {
+      finalState: { state, since, ...(need && { need }), ...(error && { error }) },
+    }),
+    ...(finished !== undefined && { finalTurnFinishedAt: finished }),
+    ...own,
+  }
+  storedSessions.set(session, row)
+  return row as T & ReturnType<typeof rawSessionActivity>
 }
 const storedSessions = new WeakMap<object, object>()
 

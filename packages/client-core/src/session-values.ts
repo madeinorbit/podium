@@ -48,7 +48,7 @@ export interface SessionLiveFields {
   readonly contextUsagePercent?: number | undefined
   /** Last activity, from the running session's feed or its record after a stop. */
   readonly activityTimeMs?: number | null | undefined
-  readonly activityAt?: string | undefined
+  readonly activityAt: string
   /** Last turn that ended by itself or failed, even while a later turn is running. */
   readonly turnFinishedAt?: string | null | undefined
 }
@@ -60,7 +60,12 @@ export interface SessionLiveFields {
 export interface SessionAgentField {
   readonly agentState?: AgentState | undefined
 }
-export type SessionView = Omit<SessionMeta, 'agentState'> &
+// LEGACY(remove-after: 2027-02): the record still requires a timestamp until POD-9453.
+// Only raw fixture and launch records need it. Joined views drop every key it supplies.
+export const rawSessionActivity = (createdAt: string) => ({ lastActiveAt: createdAt })
+type SessionFields<T> = Omit<T, 'agentState' | keyof ReturnType<typeof rawSessionActivity>>
+
+export type SessionView = SessionFields<SessionMeta> &
   SessionAgentField &
   SessionValues &
   SessionLiveFields
@@ -70,7 +75,7 @@ export type SessionView = Omit<SessionMeta, 'agentState'> &
  * now, ADR 12 D1). A row never carries that; read it, never write it.
  */
 export type SessionViewWithLink = SessionView & { readonly reconnecting?: boolean }
-export type SessionViewInput = Omit<SessionMetaInput, 'agentState'> &
+export type SessionViewInput = SessionFields<SessionMetaInput> &
   SessionAgentField &
   Partial<SessionValues> &
   SessionLiveFields
@@ -205,7 +210,7 @@ const views: Memo = { next: new WeakMap() }
 const MISSING = Object.freeze({})
 const LOADING = Object.freeze({})
 /** A row as {@link sessionView} joins it: `agentState` is how its agent stood at the stop. */
-export type JoinedSession<T> = Omit<T, 'agentState'> &
+export type JoinedSession<T> = SessionFields<T> &
   SessionAgentField &
   SessionValues &
   Pick<SessionLiveFields, 'turnFinishedAt' | 'activityAt'>

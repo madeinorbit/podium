@@ -22,6 +22,7 @@ import {
 } from '@podium/model'
 import type { DeviceSignInView, HostMemoryBreakdown } from '@podium/protocol'
 import type { IssueViewModel } from '../replica'
+import { rawSessionActivity } from '../session-values'
 
 /** A demo issue: the pool row plus its bodies, which the demo seeds as
  *  `issueBrief` and `issueDescription` records and panel records (POD-6921). */
@@ -90,6 +91,7 @@ function session(
     cwd: '/home/dev/src/podium',
     status: 'live',
     createdAt: min(240),
+    ...rawSessionActivity(min(240)),
     activityAt: min(3),
     origin: { kind: 'spawn' },
     archived: false,

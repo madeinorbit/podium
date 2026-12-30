@@ -1,4 +1,4 @@
-import { feedAgent } from '@podium/client-core/demo'
+import { feedAgent, storedSession } from '@podium/client-core/demo'
 import { asRepoId, asSessionId, asUserId, type SessionMeta } from '@podium/model'
 import { act, cleanup } from '@testing-library/react'
 import { NavigationContext } from 'expo-router/build/react-navigation/core/NavigationContext'
@@ -28,7 +28,7 @@ const issue = {
   updatedAt: stamp(),
   readAt: stamp(),
 }
-const session = {
+const session = storedSession({
   sessionId,
   issueId,
   cwd: '/synthetic',
@@ -37,7 +37,7 @@ const session = {
   activityAt: stamp(),
   createdAt: stamp(),
   archived: false,
-} as SessionMeta
+}) as SessionMeta
 
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
 afterEach(() => {
