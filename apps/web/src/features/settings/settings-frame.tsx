@@ -163,7 +163,7 @@ export function SettingsFrame({
 }) {
   const capabilities = useServerCapabilities()
   const workspace = capabilities.hosted ? currentWorkspaceSlug() : undefined
-  const definition = pageForServer(settingsPage(page), capabilities, concertmaster)
+  const definition = pageForServer(settingsPage(page), capabilities, { cloud, concertmaster })
   const description =
     page === 'members' && !viewer.sections.includes('people')
       ? 'People who can sign in to this workspace.'
@@ -173,7 +173,7 @@ export function SettingsFrame({
   const groups = visibleSettingsGroups(SETTINGS_GROUPS, viewer.sections, capabilities, cloud)
   const pages = groups
     .flatMap((group) => group.tabs)
-    .map((entry) => pageForServer(entry, capabilities, concertmaster))
+    .map((entry) => pageForServer(entry, capabilities, { cloud, concertmaster }))
   const requiredSection = adminSectionOf(page)
   const pageOffered = requiredSection === undefined || viewer.sections.includes(requiredSection)
   const [query, setQuery] = useState('')
@@ -239,9 +239,9 @@ export function SettingsFrame({
   }
 
   // A route change, including browser Back/Forward, drops a flow from the old page.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: navigation resets the old page’s flow and scroll.
   useEffect(() => {
-    setFlow(null)
+    // A linked flow may have opened on the incoming page during the same commit.
+    setFlow((current) => (current?.page === page ? current : null))
     scrollRef.current?.scrollTo?.({ top: 0 })
   }, [page])
 

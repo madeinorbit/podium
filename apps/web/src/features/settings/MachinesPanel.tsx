@@ -65,6 +65,11 @@ export const MachinesPanel = observer(function MachinesPanel() {
     if (!canMove || !linked || openedLink.current) return
     openedLink.current = true
     openMove()
+    // The router preserves unknown search parameters across tabs. Consume this one
+    // so a later visit to Machines does not open the move again.
+    const url = new URL(window.location.href)
+    url.searchParams.delete('move')
+    window.history.replaceState(window.history.state, '', url)
   }, [canMove, linked, openMove])
 
   return (

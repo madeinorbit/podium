@@ -98,7 +98,7 @@ const MemoryScreenHost = observer(function MemoryScreenHost({
           ui.memoryFactId === null ? undefined : { factId: ui.memoryFactId },
         ),
   )
-  useEffect(() => screen?.open({ preview: concertmaster }), [screen, concertmaster])
+  useEffect(() => screen?.open(), [screen])
   // A receipt opened while the page is already open names another fact.
   const focus = ui.memoryFactId
   useEffect(() => {
@@ -160,6 +160,7 @@ const PreviewSection = observer(function PreviewSection({
 }: {
   screen: MemoryScreen
 }): JSX.Element {
+  useEffect(() => screen.openPreview(), [screen])
   const answer = screen.preview.answer
   const over = answer !== undefined && answer.tokens > answer.budgetTokens
   return (

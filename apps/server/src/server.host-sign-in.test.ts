@@ -47,6 +47,17 @@ afterAll(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
+it('serves process and runtime figures only on the user control socket', async () => {
+  const local = await control('/v1/version')
+  expect(local.status).toBe(200)
+  const diagnostics = await local.json()
+  expect(diagnostics).toHaveProperty('process.load.sessionsInMemory')
+  expect(diagnostics).toHaveProperty('runtime.machineCommands')
+  const probe = await (await fetch(origin() + '/version')).json()
+  expect(probe).not.toHaveProperty('process')
+  expect(probe).not.toHaveProperty('runtime')
+})
+
 it('issues one local recovery code, redeems it once and revokes only host devices', async () => {
   const password = 'test-password-for-the-host'
   expect((await control('/v1/login-password', { password })).status).toBe(200)

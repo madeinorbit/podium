@@ -227,6 +227,7 @@ it('directs a cloud move to the API address shown with the grant', () => {
   client()
   render()
   expect(screen.getByRole('radio', { name: 'Podium Cloud' })).toHaveProperty('checked', true)
+  expect(window.location.search).not.toContain('move=cloud')
   expect(
     screen.getByRole('textbox', {
       name: 'Podium Cloud API address',

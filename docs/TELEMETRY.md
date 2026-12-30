@@ -21,19 +21,19 @@ from what actually ships.
 
 ## Runtime health (local operational diagnostics)
 
-Authenticated `GET /operator/version` exposes hosted process totals under `runtime`, and
-placement inputs under `process.load`; self-hosted processes also expose them on `GET /version`.
-These figures stay in the process status and local logs; neither telemetry
-tier sends them. The response contains no workspace ids, machine ids, session ids or pipe
+Hosted operators read process totals under `runtime` and placement inputs under `process.load`
+with authenticated `GET /operator/version`. On a self-hosted server, the local user can read
+them with `GET /v1/version` on the server control socket. Public `GET /version` probes omit
+these figures. Neither telemetry tier sends them. The response contains no workspace ids, machine ids, session ids or pipe
 addresses. Per-workspace activity remains on the operator-token-protected
 `GET /operator/workspaces` route.
 
 The process writes `server:runtime` → `runtime health` with the same `runtime` object and
 `process.load` once per minute, on an existing job-runner summary or an authenticated diagnostic
-read (a `/version` read on self-hosted processes).
+read (a control socket read on a self-hosted server).
 Multiple runners share that throttle. An idle api or Sync process logs nothing until read.
 There is no new JavaScript timer, poll or background job. Counters restart at zero with the
-process. Hosted operator reads share a sample for five seconds. Queue gauges query the database
+process. Operator and local control socket reads share a sample for five seconds. Queue gauges query the database
 when a sample is filled or a summary is written; the runner also
 reads one bounded per-kind lag aggregate at each scan, including when its execution slots
 are occupied. Each aggregate returns at most 256 kind totals. Missing kinds have no due or

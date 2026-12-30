@@ -123,6 +123,7 @@ describe('Settings rail — the admin area', () => {
       </CloudContext.Provider>
     )
     const { rerender } = render(view(false))
+    await screen.findByRole('button', { name: 'Agents' })
     expect(railTabs()).not.toContain('Cloud')
     rerender(view(true))
     expect(screen.getByRole('button', { name: 'Cloud' }).getAttribute('aria-current')).toBe('page')

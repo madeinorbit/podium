@@ -811,9 +811,9 @@ export const settingsPage = (page: SettingsPage): SettingsPageDefinition =>
 export function pageForServer(
   page: SettingsPageDefinition,
   flags: ClientServerCapabilities,
-  concertmaster: boolean,
+  { cloud, concertmaster }: { cloud: boolean; concertmaster: boolean },
 ): SettingsPageDefinition {
-  if (page.key === 'members' && !flags.hosted)
+  if (page.key === 'members' && !flags.hosted && !cloud)
     return { ...page, rows: page.rows.filter((entry) => entry.label !== 'Plan and limits') }
   if (page.key === 'memory' && !concertmaster)
     return {

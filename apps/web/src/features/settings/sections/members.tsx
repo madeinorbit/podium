@@ -12,6 +12,7 @@ import { useWorklistPool } from '@/app/store-worklist-pool'
 import { serverConfig } from '@/app/trpc'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
+import { useCloudSettings } from '@/features/machines/cloud-place'
 import { authRequest, memberRequest } from '@/features/setup/member-api'
 import { webAuth } from '@/lib/accounts'
 import { AdminViewerError } from '../AdminViewerError'
@@ -30,6 +31,7 @@ const createPage = (pool: import('@podium/client-graph/pool').MobxPool) => new M
 
 export const MembersSection = observer(function MembersSection() {
   const { hosted } = useServerCapabilities()
+  const cloud = useCloudSettings()
   const origin = serverConfig(window.location).httpOrigin
   const data = useOpeningView(useWorklistPool(), createPage)
   const viewer = useAdminSections()
@@ -81,7 +83,7 @@ export const MembersSection = observer(function MembersSection() {
 
   return (
     <>
-      {hosted && <PlanAndLimits />}
+      {(hosted || cloud) && <PlanAndLimits />}
       {admin && (
         <SettingsPageActions>
           <Button

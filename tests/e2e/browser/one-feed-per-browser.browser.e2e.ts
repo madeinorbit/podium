@@ -43,30 +43,27 @@ async function rpc<T>(request: APIRequestContext, proc: string, input?: unknown)
 
 interface SyncComponent {
   ready: boolean
+  sockets: number
   pid?: number
 }
 
-async function syncChild(request: APIRequestContext): Promise<SyncComponent & { sockets: number }> {
-  const response = await request.get(`${HTTP}/version`)
-  const body = (await response.json()) as { components?: { sync?: SyncComponent } }
-  const sync = body.components?.sync
-  if (!sync) throw new Error(`the harness server runs no Sync child: ${JSON.stringify(body)}`)
-  // On this Linux fixture the child listens beside the isolated SQLite file. Read
-  // its own count there, since public readiness no longer exposes live traffic.
+// Process load is available only through the isolated harness's local control socket.
+async function syncChild(): Promise<SyncComponent> {
   const { stateDir } = harnessEnv(Number(process.env.PORT ?? 8799))
-  const socketPath = resolve(stateDir, 'sync', 'podium.db.sock')
-  const sockets = await new Promise<number>((resolveCount, reject) => {
-    get({ socketPath, path: '/version' }, async (response) => {
+  const socketPath = resolve(stateDir, 'run', 'control.sock')
+  return new Promise((resolveChild, reject) => {
+    get({ socketPath, path: '/v1/version' }, async (response) => {
       try {
         let text = ''
         for await (const chunk of response) text += chunk
-        resolveCount(JSON.parse(text).sockets)
+        const sync = JSON.parse(text).components?.sync
+        if (!sync) throw new Error('the harness server runs no Sync child')
+        resolveChild(sync)
       } catch (error) {
         reject(error)
       }
     }).on('error', reject)
   })
-  return { ...sync, sockets }
 }
 
 function rssKb(pid: number): number {
@@ -80,8 +77,8 @@ function parentPid(pid: number): number {
 }
 
 /** What the server holds: open feed sockets on the Sync child, and both processes' memory. */
-async function serverNumbers(request: APIRequestContext) {
-  const sync = await syncChild(request)
+async function serverNumbers() {
+  const sync = await syncChild()
   if (sync.pid === undefined) throw new Error('the Sync child reports no pid')
   const main = parentPid(sync.pid)
   return { feedSockets: sync.sockets, syncRssKb: rssKb(sync.pid), serverRssKb: rssKb(main) }
@@ -155,14 +152,14 @@ test('web: five tabs share one /feed socket, and the next tab takes it over when
   mkdirSync(artifacts, { recursive: true })
   const label = process.env.MEASURE_LABEL ?? 'branch'
   const sockets = trackSockets(context, page)
-  const idle = await serverNumbers(request)
+  const idle = await serverNumbers()
 
   const pages = [page]
   for (let i = 1; i < TABS; i++) pages.push(await context.newPage())
   for (const tab of pages) await openBoard(tab)
   // Let every tab finish its bootstrap and the sockets settle.
   await page.waitForTimeout(10_000)
-  const loaded = await serverNumbers(request)
+  const loaded = await serverNumbers()
   const measure = {
     label,
     tabs: TABS,
@@ -199,7 +196,7 @@ test('web: five tabs share one /feed socket, and the next tab takes it over when
   await pages[0]?.close()
   const left = pages.slice(1)
   await expect
-    .poll(async () => ({ open: sockets.open(), server: (await syncChild(request)).sockets }), {
+    .poll(async () => ({ open: sockets.open(), server: (await syncChild()).sockets }), {
       timeout: 30_000,
     })
     .toEqual({ open: { feed: 1, client: TABS - 1 }, server: 1 })
@@ -216,6 +213,6 @@ test('web: five tabs share one /feed socket, and the next tab takes it over when
   expect(sockets.dialled()['/feed']).toBeGreaterThanOrEqual(2)
   writeFileSync(
     resolve(artifacts, `handover-${label}.json`),
-    `${JSON.stringify({ open: sockets.open(), dialled: sockets.dialled(), server: await serverNumbers(request) }, null, 2)}\n`,
+    `${JSON.stringify({ open: sockets.open(), dialled: sockets.dialled(), server: await serverNumbers() }, null, 2)}\n`,
   )
 })

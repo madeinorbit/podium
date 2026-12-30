@@ -316,7 +316,7 @@ describe('one workspace floods every channel of a shared machine process (Postgr
     ]) {
       expect({ kind, refused: (counts[kind] ?? 0) > 0 }).toEqual({ kind, refused: true })
     }
-    // `/version` carries totals only: no workspace id.
+    // Operator diagnostics carry totals only: no workspace id.
     expect(JSON.stringify(version)).not.toContain(workspaceA.id)
   }, 240_000)
 })
@@ -373,8 +373,8 @@ describe('a self-hosted server (SQLite)', () => {
         )
       }
       await delay(500)
-      // Check the outcome at every caller. Self-hosted public probes carry no rate counters.
-      expect(await (await server.diagnostics()).json()).not.toHaveProperty('process')
+      const version = await versionOf(server)
+      console.log(`[POD-8459] self-hosted: ${JSON.stringify(version.process.rateRefusals)}`)
       expect(reports).toHaveLength(300)
       expect(queries.filter((answer) => reasonOf(answer) === 'workspace-rate-limited')).toEqual([])
       expect(queries.map(reasonOf)).toEqual(Array(QUERY_BURST).fill('unknown-kind'))
@@ -383,6 +383,9 @@ describe('a self-hosted server (SQLite)', () => {
         client.clientFrames.slice(from).filter((frame) => frame.type === 'rateLimited'),
       ).toEqual([])
       expect(client.socketOpen).toBe(true)
+      expect(Object.values(version.process.rateRefusals ?? {}).every((count) => count === 0)).toBe(
+        true,
+      )
     } finally {
       await driver?.disconnect().catch(() => undefined)
       await single?.close()

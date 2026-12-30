@@ -498,7 +498,7 @@ export function shouldAdvertiseLocalSetupDefault(
   return opts.localSetupDefault === true && isLoopbackHost(resolveBindHost(opts, env))
 }
 
-/** Register the public build probe and return diagnostics for authenticated operator routes. */
+/** Register the public build probe and return diagnostics for the operator and local control socket. */
 export function registerVersionRoute(
   app: Hono,
   deps: {
@@ -3680,7 +3680,11 @@ async function bootServer(
       installation?.startServing()
       // The local programs' control socket (POD-4640), on behalf of the HTTP app.
       if (memberInvites) {
-        await installation?.openControlSocket({ port: server.port as number, memberInvites })
+        await installation?.openControlSocket({
+          port: server.port as number,
+          memberInvites,
+          versionDiagnostics,
+        })
       }
       // A SELF-HOSTED SERVER IS UP ONCE ITS MACHINE CHILD IS (POD-8168): it said `ready` with its
       // workspace live and its listener bound. Until then `/ready` says `machine-child`.

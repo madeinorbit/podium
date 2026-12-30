@@ -264,6 +264,7 @@ export interface Installation extends InstallationFacts {
   startServing(): void
   /** The local programs' control socket (POD-4640), on behalf of the HTTP app. */
   openControlSocket(deps: {
+    versionDiagnostics: () => Promise<unknown>
     port: number
     memberInvites: ReturnType<typeof memberLinks>
   }): Promise<void>
@@ -876,7 +877,7 @@ export async function startInstallation(
     },
     // THE LOCAL PROGRAMS' CONTROL SOCKET is the HTTP app's, so the api process's: a self-hosted
     // server's parent, never its machine child (POD-8168).
-    openControlSocket: async ({ port, memberInvites }) => {
+    openControlSocket: async ({ port, memberInvites, versionDiagnostics }) => {
       // Local programs (the quick-tunnel utility first) reach this server on a
       // user-only unix socket; a new public URL written there reaches Connect at
       // once instead of on the publisher's 5-minute tick (POD-4640). A socket that
@@ -900,6 +901,7 @@ export async function startInstallation(
                     }
                   : {}),
                 tunnelHealth: (report) => installation.tunnelHealth.report(report),
+                versionDiagnostics,
                 diagnostics: async () => ({
                   connect: await connect.diagnostics(),
                   tunnelHealth: installation.readTunnelHealth(),
