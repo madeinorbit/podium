@@ -100,14 +100,20 @@ test('real two-member invitations, reset links, and one-device sign-out', async 
   await settings(page, 'members')
   await expect(page.getByText('Bob', { exact: true })).toBeVisible()
   await expect(page.getByText('Manage organisations')).toHaveCount(0)
-  await page.getByLabel('Email (optional)').fill('dana@example.com')
-  await page.getByRole('button', { name: 'Create invite', exact: true }).click()
+  await page.getByRole('button', { name: 'Invite', exact: true }).click()
+  await page.getByRole('textbox', { name: 'Email', exact: true }).fill(['dana', 'example.com'].join('@'))
+  await page.getByRole('button', { name: 'Create invite link', exact: true }).click()
   const invite = await page.getByLabel('Invite link').inputValue()
   expect(invite).toContain('#invite=')
   await expect(page.getByRole('button', { name: 'Copy link' })).toBeVisible()
-  await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  if (info.project.name.startsWith('chromium-')) {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin })
+  }
   await page.getByRole('button', { name: 'Copy link' }).click()
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(invite)
+  await expect(page.getByText('Link copied.')).toBeVisible()
+  if (info.project.name.startsWith('chromium-')) {
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(invite)
+  }
   await shot('02-invitation-link')
 
   // An existing Alice cookie must never hide an invitation for another person.
@@ -147,12 +153,13 @@ test('real two-member invitations, reset links, and one-device sign-out', async 
     await signIn(bob, 'bob@example.com', 'bob-fixture-password')
     await signIn(otherBob, 'bob@example.com', 'bob-fixture-password')
     await settings(page, 'members')
-    const bobRow = page.locator('li').filter({ has: page.locator('strong', { hasText: /^Bob$/ }) })
-    await bobRow.getByRole('button', { name: 'Recovery link', exact: true }).click()
+    await page.getByRole('button', { name: 'Bob', exact: true }).click()
+    const bobRow = page.getByRole('dialog', { name: 'Settings' })
+    await bobRow.getByRole('button', { name: 'Create link…', exact: true }).click()
     await bobRow.getByLabel('Your password').fill('alice-fixture-password')
-    await bobRow.getByRole('button', { name: 'Create recovery link' }).click()
+    await bobRow.getByRole('button', { name: 'Create password reset link' }).click()
     const reset = await bobRow
-      .getByRole('textbox', { name: 'Recovery link', exact: true })
+      .getByRole('textbox', { name: 'Password reset link', exact: true })
       .inputValue()
     await shot('06-admin-reset-link')
     await bob.goto(reset)
@@ -169,17 +176,16 @@ test('real two-member invitations, reset links, and one-device sign-out', async 
     await signIn(bob, 'bob@example.com', 'bob-reset-password')
     await signIn(otherBob, 'bob@example.com', 'bob-reset-password')
     await settings(bob, 'devices')
-    const devices = bob.getByRole('region', { name: 'Signed-in devices' })
-    await expect(devices.getByRole('button', { name: 'Revoke', exact: true })).toHaveCount(2)
+    const devices = bob.getByRole('region', { name: 'Where you’re signed in' })
+    await expect(devices.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(2)
     await shot('08-device-list', bob)
     // Select the row without "This device", then observe revocation on that device.
     const otherRow = devices
-      .locator('.py-3\\.5')
-      .filter({ has: bob.getByRole('button', { name: 'Revoke', exact: true }) })
+      .locator('.settings-entity-row')
+      .filter({ has: bob.getByRole('button', { name: 'Sign out', exact: true }) })
       .filter({ hasNotText: 'This device' })
-    await otherRow.getByRole('button', { name: 'Revoke', exact: true }).click()
-    await devices.getByRole('button', { name: 'Revoke device', exact: true }).click()
-    await expect(devices.getByRole('button', { name: 'Revoke', exact: true })).toHaveCount(1)
+    await otherRow.getByRole('button', { name: 'Sign out', exact: true }).click()
+    await expect(devices.getByRole('button', { name: 'Sign out', exact: true })).toHaveCount(1)
     await expect
       .poll(async () => (await (await otherBob.request.get(`${origin}/auth/status`)).json()).authed)
       .toBe(false)
@@ -250,12 +256,13 @@ test('reported account capabilities show mail and providers without host-only co
     await route.fulfill({ json: { mailSent: true } })
   })
   await settings(page, 'members')
-  await expect(page.getByRole('button', { name: 'Recovery link', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Password reset link', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Sign out everywhere', exact: true })).toHaveCount(
     0,
   )
+  await page.getByRole('button', { name: 'Invite', exact: true }).click()
   await page.getByLabel('Email', { exact: true }).fill('mailed@example.com')
-  await page.getByLabel('Role').selectOption('admin')
+  await page.getByRole('button', { name: 'Admin', exact: true }).click()
   await page.getByLabel('Your password', { exact: true }).fill('alice-fixture-password')
   await page.getByRole('button', { name: 'Send invitation' }).click()
   await expect(page.getByText('Invitation emailed.')).toBeVisible()
