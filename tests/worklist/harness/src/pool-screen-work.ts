@@ -907,7 +907,8 @@ async function measureScreenCells(
         )
       },
       'rename-by-ref': () => {
-        const row = ctx.cache.read('session', referencedId)!.value as object
+        const row = ctx.cache.read('session', referencedId)?.value as object | undefined
+        if (!row) throw new Error('Missing referenced session')
         upsert(ctx, 'session', referencedId, { ...row, title: renamedTitle }, 3)
       },
       heartbeat: () => {
@@ -943,7 +944,9 @@ async function measureScreenCells(
       if (action === 'navigate-by-ref' && state.paneA !== referencedId)
         throw new Error('Birth-ref navigation did not open its target')
       if (action === 'rename-by-ref') {
-        const linked = values.get('navigation.ref') as { sessionId: string; title: string } | undefined
+        const linked = values.get('navigation.ref') as
+          | { sessionId: string; title: string }
+          | undefined
         if (linked?.sessionId !== referencedId || linked.title !== renamedTitle)
           throw new Error('Navigation did not see the updated session by its birth reference')
       }
