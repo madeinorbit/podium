@@ -17,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runJobNow } from '../../test-support/jobs'
 import { reportToServer } from '../../test-support/machine-reports'
+import { storeSql } from '../../test-support/store-sql'
 import { jobKinds } from '../jobs/kinds'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import './notify-job'
@@ -38,7 +39,7 @@ const FINISHED: AgentRuntimeState = {
   ...WORKING,
   phase: 'idle',
   since: '2026-12-29T10:05:00.000Z',
-  idle: { kind: 'done', summary: 'Dark mode is in, see /home/robin/x.' },
+  idle: { kind: 'done', summary: 'Finished.' },
 }
 
 interface Received {
@@ -174,6 +175,15 @@ describe('an assistant’s alerts', () => {
     const agent = await h.agent(task.id)
     await h.reports(agent, WORKING)
     expect(await h.job(agent)).toBeUndefined()
+    // The full answer comes from the conversation. The old report's summary is different.
+    const text = 'Dark mode is in, see /home/person/x.'
+    await storeSql(h.store).transaction(async () => {
+      await h.store.chatItems.append(
+        agent,
+        [{ id: 'answer', cursor: 'native-answer', role: 'assistant', text, ts: FINISHED.since }],
+        { now: Date.parse(FINISHED.since) },
+      )
+    })
     await h.reports(agent, FINISHED)
     expect(await h.run(agent)).toBe(true)
 
