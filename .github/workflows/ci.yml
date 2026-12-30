@@ -558,7 +558,8 @@ jobs:
       matrix:
         project: [chromium-desktop, chromium-pixel, webkit-iphone]
     name: browser suites — ${{ matrix.project }} (non-blocking)
-    runs-on: ubuntu-latest
+    # Playwright 1.60 cannot install Chromium or WebKit on Ubuntu 26.04.
+    runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
