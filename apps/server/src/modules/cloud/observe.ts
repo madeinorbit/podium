@@ -24,6 +24,7 @@ import { revokeMachineRows } from '../machines/revoke'
 import { forgetSandboxLogins } from '../machines/sandbox-login'
 import { failLoginWaits, loginWaitsOn } from '../sessions/login-start'
 import { advanceQueue, fallBack, PREFERRED_CREATE, queueStart, waitForProvider } from './capacity'
+import { scheduleCloudReconcile } from './jobs-refs'
 import { SAVE_WAKE, wakeOnUse } from './power'
 import { orderLastSave } from './prepare-sleep'
 import { orderProjectResumes } from './project-hooks'
@@ -38,6 +39,13 @@ export const MACHINE_LOST = 'This cloud machine was lost. Delete it and create a
 
 /** The sentence for an operation that did not end in time. */
 export const OPERATION_TIMED_OUT = 'The cloud did not finish in time. Try again.'
+
+/** The code and the sentence for a sandbox that runs, but whose daemon never connected. */
+export const NO_CONNECTION_CODE = 'no-connection'
+export const NO_CONNECTION = 'The sandbox started but did not connect to Podium.'
+
+/** How long a sandbox that is up may take to connect for the first time (POD-9490). */
+export const CONNECT_DEADLINE_MS = 3 * 60_000
 
 /** A runtime state as the row's `power_observed`. `quarantined` reads as failed to a member. */
 export function observedOf(state: CloudRuntimeWireState): CloudMachinePowerObserved {
@@ -246,8 +254,12 @@ export async function observeCloudMachine(
     await stoppedByItself(store, row, Date.parse(observation.observedAt))
   if (observation.powerObserved === 'failed' && row.operationKind === 'prepared-sleep')
     await store.cloudMachines.setOperation(row.machineId, row.generation, null)
-  if (changed && observation.powerObserved === 'awake')
+  if (changed && observation.powerObserved === 'awake') {
     await nudgeMachine(store, row.machineId, MACHINE_COMMANDS_NUDGE)
+    // Its first connection has a deadline, which the reconcile judges.
+    if (await store.machines.awaitsEnrollment(row.machineId))
+      await scheduleCloudReconcile(store, CONNECT_DEADLINE_MS)
+  }
   if (
     changed &&
     observation.powerObserved === 'failed' &&
@@ -279,6 +291,34 @@ export async function observeCloudMachine(
     await advanceQueue(store, disk ? (observation.provider ?? row.provider) : undefined)
   }
   return changed || placed
+}
+
+/**
+ * A SANDBOX THAT NEVER CONNECTS (POD-9490): awake for {@link CONNECT_DEADLINE_MS}, and no daemon
+ * took its code. It fails like one that could not be made, so its starts end with a sentence and
+ * Retry instead of waiting for ever. In the caller's transaction; answers when to look again.
+ */
+export async function judgeFirstConnection(
+  store: SessionStore,
+  machineId: MachineId,
+  now: number,
+): Promise<number | undefined> {
+  const row = await store.cloudMachines.get(machineId)
+  if (
+    row?.powerObserved !== 'awake' ||
+    row.powerDesired !== 'awake' ||
+    !(await store.machines.awaitsEnrollment(machineId))
+  )
+    return undefined
+  const deadline = Date.parse(row.observedAt) + CONNECT_DEADLINE_MS
+  if (deadline > now) return deadline
+  log.warn('a cloud machine never connected', { machineId })
+  await observeCloudMachine(
+    store,
+    row,
+    failureObservation(NO_CONNECTION_CODE, NO_CONNECTION, new Date(now).toISOString()),
+  )
+  return undefined
 }
 
 /**

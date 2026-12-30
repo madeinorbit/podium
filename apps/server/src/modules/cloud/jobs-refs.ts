@@ -78,13 +78,17 @@ export async function scheduleCloudMachineJob(
   })
 }
 
-/** Schedule the workspace's reconcile, in the caller's transaction; a second call joins it. */
+/**
+ * Schedule the workspace's reconcile, in the caller's transaction; a second call joins it, and the
+ * earlier of the two times wins.
+ */
 export async function scheduleCloudReconcile(
   store: Pick<SessionStore, 'database' | 'workspaceId'>,
+  delayMs = CLOUD_RECONCILE_EVERY_MS,
 ): Promise<void> {
   await scheduleJob(store.database, CLOUD_MACHINE_RECONCILE, {
     workspaceId: store.workspaceId,
     payload: undefined,
-    due: { delayMs: CLOUD_RECONCILE_EVERY_MS },
+    due: { delayMs },
   })
 }

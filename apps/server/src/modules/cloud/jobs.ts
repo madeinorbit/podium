@@ -30,7 +30,9 @@
  * cloud machine): lists the workspace's runtimes once and corrects `power_observed` both ways; a
  * runtime the control plane does not know fails its machine ("machine lost"); an operation past
  * its deadline (create 10 minutes, the others 5) fails its machine. A control plane that cannot be
- * reached marks nothing failed. A sandbox still failed after one day is scheduled for deletion.
+ * reached marks nothing failed. Before that call it fails a machine that is up and whose daemon
+ * never connected within three minutes (POD-9490), and runs again when the next one is due; the
+ * runtime of such a machine is given back, and Retry makes a new one. A sandbox still failed after one day is scheduled for deletion.
  */
 import { createLogger } from '@podium/logger'
 import {
@@ -69,11 +71,14 @@ import {
   scheduleCloudMachineJob,
 } from './jobs-refs'
 import {
+  CONNECT_DEADLINE_MS,
   deadlineMs,
   failureObservation,
   IN_FLIGHT,
   inFlightOf,
+  judgeFirstConnection,
   MACHINE_LOST,
+  NO_CONNECTION_CODE,
   OPERATION_TIMED_OUT,
   observationOf,
   observeCloudMachine,
@@ -469,6 +474,8 @@ export async function reconcileCloudMachines(
     )
       continue
     const runtime = row.runtimeRef === null ? undefined : byId.get(row.runtimeRef)
+    // It never connected. That its runtime is up is no news, until its daemon is there after all.
+    if (await neverConnected(store, row)) continue
     let observation = row.runtimeRef === null ? undefined : lostOrDeleted(row, runtime, at)
     if (runtime !== undefined && listedAfter(row, runtime)) {
       // A refused wake leaves the runtime asleep with no failure on it.
@@ -523,6 +530,44 @@ function lostOrDeleted(row: CloudMachineRow, runtime: CloudRuntime | undefined, 
         failureReason: null,
       } as const)
     : failureObservation('platform-lost', MACHINE_LOST, at)
+}
+
+/** Whether the row failed because its daemon never connected, and it still has not. */
+async function neverConnected(store: SessionStore, row: CloudMachineRow): Promise<boolean> {
+  return (
+    row.powerObserved === 'failed' &&
+    row.failureCode === NO_CONNECTION_CODE &&
+    row.powerDesired !== 'deleted' &&
+    (await store.machines.awaitsEnrollment(row.machineId))
+  )
+}
+
+/**
+ * Give back the runtimes of machines that never connected: nothing runs in them, and Retry makes
+ * a new one. One the cloud does not take back now is asked for again at the next reconcile.
+ */
+async function discardUnconnected(
+  provider: CloudRuntimeProvider,
+  store: SessionStore,
+  rows: readonly CloudMachineRow[],
+): Promise<void> {
+  for (const { machineId } of rows) {
+    const row = await store.cloudMachines.get(machineId)
+    if (!row?.runtimeRef || row.capacityWait || !(await neverConnected(store, row))) continue
+    const { runtimeRef } = row
+    try {
+      await discardRuntime(provider, store.workspaceId, row, runtimeRef)
+    } catch (error) {
+      log.warn('the runtime of a machine that never connected was not deleted', {
+        machineId,
+        err: error,
+      })
+      continue
+    }
+    await store.transact(
+      async () => await store.cloudMachines.clearRuntimeRef(machineId, runtimeRef),
+    )
+  }
 }
 
 /** Declare the five kinds with `registry`; tests pass their own registry, provider and clock. */
@@ -612,10 +657,18 @@ export function defineCloudMachineJobs(
           (row) => row.powerObserved !== 'deleted',
         )
         // Who still uses each sandbox, and whose date has come (POD-9333).
-        for (const { machineId } of rows)
-          await store.transact(async () => await judgeSandbox(store, machineId, now()))
+        let next = CLOUD_RECONCILE_EVERY_MS
+        for (const { machineId } of rows) {
+          const connectBy = await store.transact(async () => {
+            const deadline = await judgeFirstConnection(store, machineId, now())
+            await judgeSandbox(store, machineId, now())
+            return deadline
+          })
+          if (connectBy !== undefined) next = Math.min(next, connectBy - now())
+        }
+        const again = { again: { delayMs: Math.max(0, next) } }
         const provider = providerOf()
-        if (rows.length === 0 || !provider.configured) return 'done'
+        if (rows.length === 0 || !provider.configured) return again
         if (ctx.signal.aborted) return { again: { delayMs: 0 } }
         let runtimes: CloudRuntime[]
         try {
@@ -623,11 +676,16 @@ export function defineCloudMachineJobs(
         } catch (error) {
           // Unreachable: nothing is marked failed; the next run tries again.
           log.warn('cloud reconcile could not list the runtimes', { err: error })
-          return 'done'
+          return again
         }
+        await discardUnconnected(provider, store, rows)
         await ctx.commit(
           async () => await reconcileCloudMachines(store, rows, runtimes, now),
-          'done',
+          // One it just learned to be up has its deadline from now.
+          (corrected) =>
+            corrected === 0
+              ? again
+              : { again: { delayMs: Math.min(again.again.delayMs, CONNECT_DEADLINE_MS) } },
         )
         return undefined
       },

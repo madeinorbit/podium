@@ -14,6 +14,10 @@
  * plane asks again. A new code deletes the machine's earlier unused one. The answer is never
  * logged.
  *
+ * THE DAEMON'S VERSION (POD-9490). The answer also names the daemon release this server serves, so
+ * the control plane can install it in the machine before the join. Below the server's wire window a
+ * machine that never paired could not update itself: it has pinned no key to check an update with.
+ *
  * UNBOUND by the edge and called with the callback token, like `operation-ended-route.ts`.
  */
 import { createLogger } from '@podium/logger'
@@ -96,6 +100,8 @@ export interface CloudEnrollDeps {
   publicUrl(): string | undefined
   /** Whether a join names its workspace: hosted, where one address serves many. */
   readonly namesWorkspace: boolean
+  /** The daemon release this server serves, with its installer; absent where it serves none. */
+  readonly daemon?: { readonly version: string; readonly installerUrl: string }
 }
 
 export function registerCloudEnrollRoute(app: Hono, deps: CloudEnrollDeps): void {
@@ -136,6 +142,7 @@ export function registerCloudEnrollRoute(app: Hono, deps: CloudEnrollDeps): void
         name: enrollment.name,
         machineId: enrollment.machineId,
       }),
+      ...(deps.daemon === undefined ? {} : { daemon: deps.daemon }),
     })
   })
 }

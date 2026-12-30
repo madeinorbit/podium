@@ -54,7 +54,13 @@ async function pendingMachine(store: SessionStore, id: string): Promise<MachineI
   return machineId
 }
 
-async function fixture(options: { namesWorkspace?: boolean; machineLimit?: number } = {}) {
+async function fixture(
+  options: {
+    namesWorkspace?: boolean
+    machineLimit?: number
+    daemon?: { version: string; installerUrl: string }
+  } = {},
+) {
   const [store] = await openWorkspaceStores(['ws_cloud_enroll'], { path: ':memory:' })
   await memberFacts(store).create(
     { id: ALICE, displayName: 'Alice', role: 'member', createdAt: AT, disabledAt: null },
@@ -84,6 +90,7 @@ async function fixture(options: { namesWorkspace?: boolean; machineLimit?: numbe
     withPairing: async (_id, body) => await body(store, pairing),
     publicUrl: () => 'https://podium.example.com',
     namesWorkspace: options.namesWorkspace ?? true,
+    ...(options.daemon === undefined ? {} : { daemon: options.daemon }),
   })
   const post = async (body: unknown, token = 'callback-token') =>
     await app.request(CLOUD_ENROLL_PATH, {
@@ -169,6 +176,26 @@ describe('the cloud enroll route', () => {
     expect(await store.machines.awaitsEnrollment(machineId)).toBe(true)
 
     expect(await pair(pairCode, 'cloud-1', key)).toMatchObject({ ok: true })
+  })
+
+  it('names the daemon this server serves, and none where it serves none', async () => {
+    const daemon = {
+      version: '0.5.0-hosted.7',
+      installerUrl: 'https://podium.example.com/updates/daemon/install.sh',
+    }
+    for (const [options, expected] of [
+      [{ daemon }, { join: expect.any(String), daemon }],
+      [{}, { join: expect.any(String) }],
+    ] as const) {
+      const { store, post } = await fixture(options)
+      await pendingMachine(store, 'cloud-version')
+      const answer = await post({
+        workspaceId: store.workspaceId,
+        runtimeRef: 'rt-cloud-version',
+        machinePublicKey: newKey(),
+      })
+      expect(await answer.json()).toEqual(expected)
+    }
   })
 
   it('keeps only the newest code of a machine', async () => {

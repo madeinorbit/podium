@@ -44,7 +44,7 @@ import { judgeSandbox } from './end'
 import { defineCloudMachineJobs } from './jobs'
 import { CLOUD_MACHINE_JOBS, CLOUD_MACHINE_RECONCILE, type CloudLifecycleKind } from './jobs-refs'
 import { CLOUD_MACHINE_UNKNOWN } from './machines'
-import { MACHINE_LOST } from './observe'
+import { CONNECT_DEADLINE_MS, MACHINE_LOST, NO_CONNECTION, observeCloudMachine } from './observe'
 import { applyOperationEnded } from './operation-ended-route'
 import { idleSleepDue } from './power'
 
@@ -1258,6 +1258,105 @@ describe('the reconcile job', () => {
     if (!busy) await use()
     await w.runJob('wake', machineId)
     expect(cloud.calls.filter((call) => call.startsWith('wake'))).toHaveLength(1)
+  })
+
+  it('fails a sandbox that never connected, keeps it failed, and gives its runtime back', async () => {
+    const [store] = await stores(['ws_cloud_unconnected'])
+    const cloud = fakeControlPlane()
+    let now = NOW
+    const w = await workspace(store, cloud, PLAN, () => now)
+    const machineId = await createdBy(w)
+    await w.runJob('create', machineId)
+    const reconcileDue = async () =>
+      (await store.database.jobs.get(store.workspaceId, CLOUD_MACHINE_RECONCILE.kind, ''))?.dueAt
+    const before = (await reconcileDue()) ?? 0
+    // The control plane handed it its code: it is up, and its daemon should come next.
+    const runtime = cloud.runtimes.get('rt-1')
+    if (!runtime) throw new Error('Missing runtime')
+    cloud.runtimes.set(runtime.id, { ...runtime, state: 'awake' })
+    await store.transact(async () => {
+      const row = await store.cloudMachines.get(machineId)
+      if (!row) throw new Error('Missing sandbox')
+      await observeCloudMachine(store, row, {
+        powerObserved: 'awake',
+        observedAt: new Date(now).toISOString(),
+        failureCode: null,
+        failureReason: null,
+      })
+    })
+    // The look at it does not wait for the reconcile's own five minutes.
+    expect(await reconcileDue()).toBeLessThan(before)
+
+    now += CONNECT_DEADLINE_MS - 1
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({ powerObserved: 'awake' })
+
+    // The cloud's silence does not keep a person waiting; its runtime is given back afterwards.
+    now += 1
+    const failed = {
+      powerObserved: 'failed',
+      failureCode: 'no-connection',
+      failureReason: NO_CONNECTION,
+    }
+    const list = vi.spyOn(cloud.provider, 'listRuntimes').mockRejectedValueOnce(new TypeError('x'))
+    await w.runJob('reconcile')
+    list.mockRestore()
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({ ...failed, runtimeRef: 'rt-1' })
+
+    // The cloud still says "awake", and refuses the delete once: it stays failed.
+    const refuse = vi
+      .spyOn(cloud.provider, 'requestOperation')
+      .mockRejectedValueOnce(new TypeError('fetch failed'))
+    await w.runJob('reconcile')
+    refuse.mockRestore()
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({ ...failed, runtimeRef: 'rt-1' })
+
+    await w.runJob('reconcile')
+    expect(cloud.runtimes.size).toBe(0)
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({ ...failed, runtimeRef: null })
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(machineId)).toMatchObject(failed)
+
+    applied(await w.submitAs(w.alice, 'member', 'cloud.retry', { machineId }))
+    await w.runJob('create', machineId)
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({
+      powerObserved: 'provisioning',
+      runtimeRef: 'rt-2',
+    })
+  })
+
+  it('leaves a sandbox alone whose daemon did connect, however late', async () => {
+    const [store] = await stores(['ws_cloud_connected'])
+    const cloud = fakeControlPlane()
+    let now = NOW
+    const w = await workspace(store, cloud, PLAN, () => now)
+    const machineId = await createdBy(w)
+    await w.runJob('create', machineId)
+    const runtime = cloud.runtimes.get('rt-1')
+    if (!runtime) throw new Error('Missing runtime')
+    cloud.runtimes.set(runtime.id, { ...runtime, state: 'awake' })
+    const see = async (powerObserved: 'awake' | 'failed') =>
+      await store.transact(async () => {
+        await store.cloudMachines.observe(machineId, {
+          powerObserved,
+          observedAt: new Date(now).toISOString(),
+          failureCode: powerObserved === 'failed' ? 'no-connection' : null,
+          failureReason: powerObserved === 'failed' ? NO_CONNECTION : null,
+        })
+      })
+    vi.spyOn(store.machines, 'awaitsEnrollment').mockResolvedValue(false)
+    await see('awake')
+    now += 10 * CONNECT_DEADLINE_MS
+    await w.runJob('reconcile')
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({ powerObserved: 'awake' })
+    // It connected after it was given up, before its runtime went: it is a machine like any other.
+    await see('failed')
+    await w.runJob('reconcile')
+    expect(cloud.runtimes.size).toBe(1)
+    expect(await store.cloudMachines.get(machineId)).toMatchObject({
+      powerObserved: 'awake',
+      failureCode: null,
+    })
   })
 
   it('marks nothing failed when the cloud cannot be reached', async () => {
