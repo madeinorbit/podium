@@ -754,7 +754,10 @@ describe('long instance durable sockets', () => {
       (await import(legacySource)).buildVendoredAbduco(join(TEST_ROOT, 'legacy-abduco', 'abduco'))
     if (!bin) throw new Error('set PODIUM_TEST_ABDUCO_BIN for legacy adoption acceptance')
 
-    const instanceId = `update-e2e-${'x'.repeat(21)}`
+    // The pinned path still includes the local account and host. Leave them
+    // space on hosted runners while proving below that the old path overflows.
+    // The longest instance ID is covered independently by the host test above.
+    const instanceId = 'update-e2e'
     const sessionId = asSessionId(randomUUID())
     const oldLabel = `podium-${instanceId}-${sessionId}`
     const socketTestRoot = mkdtempSync('/tmp/podium-mi-socket-')
