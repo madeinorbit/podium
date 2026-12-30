@@ -341,6 +341,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     }
   >()
   type CausalLease = HarnessObservationLease & {
+    /** The process was running before this lease: a restarted daemon took it over. */
+    adopted?: boolean
     cwd: string
   }
   type ClaudeCausalTracker = {
@@ -363,6 +365,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     /** The stopped turn whose prompt the daemon already saw back in Claude's box
      *  and began clearing: a later probe that finds the box empty may end it. */
     withdrawnEpoch?: number
+    /** The process was running before this lease: a restarted daemon took it over. */
+    adopted?: boolean
   }
   const causalLeases = new Map<string, CausalLease>()
   /**
@@ -925,6 +929,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       inode: 'missing',
       fileIdentity: 'missing',
       bootEvents: [{ kind: 'session_started' as const }],
+      turnEvents: [],
       prompts: [],
       promptCount: 0,
       firstPrompt: null,
@@ -992,16 +997,16 @@ export function createSessionObservers(deps: SessionObserversDeps) {
       !checkpoint ||
       (bootstrapAdvanced && (!onlyUnflushedAcceptedPrompt || capture.compactedInRange))
     ) {
-      // Compaction continues the accepted turn, and so does an open turn whose
-      // records show no end: a command that runs through the restart leaves a
-      // tool call as the newest record. Fold the actual state evidence over that
-      // checkpoint; a bounded tail's empty/default guess proves no phase change
-      // and must not erase working or waiting state.
+      // Compaction continues the accepted turn. Fold its actual state evidence
+      // over that checkpoint; a bounded tail's empty/default guess proves no
+      // phase change and must not erase working or waiting state. The same holds
+      // for a turn that was open when this process was adopted: a command that
+      // runs through a daemon restart leaves its tool call as the newest record.
+      // Never for a new process that resumes the conversation: it does nothing yet.
       const phase = checkpoint?.turnState.phase
-      const turnOpen = phase === 'working' || phase === 'compacting' || phase === 'needs_user'
-      const noEndSeen = capture.bootEvents.every((event) => event.kind === 'session_started')
-      const sameTurn =
-        checkpoint && gapPromptCount === 0 && (capture.compactedInRange || (turnOpen && noEndSeen))
+      const openTurn =
+        lease.adopted && (phase === 'working' || phase === 'compacting' || phase === 'needs_user')
+      const sameTurn = checkpoint && gapPromptCount === 0 && (capture.compactedInRange || openTurn)
       bootstrapState = sameTurn
         ? {
             ...checkpoint.turnState,
@@ -1012,12 +1017,15 @@ export function createSessionObservers(deps: SessionObserversDeps) {
             stateObservedAt: undefined,
           }
         : initialAgentState(new Date().toISOString())
-      for (const event of capture.bootEvents) {
+      const wholeTurn =
+        !capture.compactedInRange && lease.adopted && (openTurn || latestPrompt !== null)
+      for (const event of wholeTurn ? capture.turnEvents : capture.bootEvents) {
         if (sameTurn && event.kind === 'session_started') continue
+        // The call a request is about can reach the file after the request.
+        if (wholeTurn && sameTurn && phase === 'needs_user' && event.kind === 'activity') continue
         bootstrapState = reduceAgentState(bootstrapState, event, new Date().toISOString())
       }
-      // A prompt since the checkpoint, and no end after it: that turn runs.
-      if (latestPrompt && (!latestPrompt.hasAssistantOutputAfter || noEndSeen)) {
+      if (latestPrompt?.hasAssistantOutputAfter === false) {
         bootstrapState = reduceAgentState(
           initialAgentState(new Date().toISOString()),
           { kind: 'prompt_submitted' },
@@ -2058,6 +2066,7 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         bindingVersion,
         cwd: msg.cwd,
         acceptedCheckpoint,
+        adopted: msg.type === 'reattach',
       })
       try {
         const identity = checkpoints.fence({

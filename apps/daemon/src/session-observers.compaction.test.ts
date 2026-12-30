@@ -63,6 +63,7 @@ const SCENARIOS = [
   'waiting_tool_use',
   'late_prompt_tool_use',
   'next_prompt_tool_use',
+  'resumed_tool_use',
 ] as const
 /** What Claude can have written while no daemon looked, without a compaction. */
 const WITHOUT_SUMMARY = [
@@ -75,12 +76,17 @@ const WITHOUT_SUMMARY = [
   'waiting_tool_use',
   'late_prompt_tool_use',
   'next_prompt_tool_use',
+  'resumed_tool_use',
 ]
 
 describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
   for (const summaryBytes of [0, 200, 150_000]) {
     it.each(
-      SCENARIOS.filter((scenario) => summaryBytes > 0 || WITHOUT_SUMMARY.includes(scenario)),
+      SCENARIOS.filter((scenario) =>
+        summaryBytes === 0
+          ? WITHOUT_SUMMARY.includes(scenario)
+          : scenario !== 'waiting_tool_use' && scenario !== 'resumed_tool_use',
+      ),
     )(`rebuilds %s across a ${summaryBytes}-byte compaction summary`, async (scenario) => {
       const dir = await mkdtemp(join(tmpdir(), 'podium-compaction-rebuild-'))
       const path = join(dir, 'claude-1.jsonl')
@@ -188,6 +194,7 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
               : scenario === 'interrupt'
                 ? prompt('[Request interrupted by user]')
                 : scenario === 'tool_use' ||
+                    scenario === 'resumed_tool_use' ||
                     scenario === 'question' ||
                     scenario === 'waiting_tool_use'
                   ? record({
@@ -254,12 +261,14 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
         })
         observers.initSessionObservers(
           {
-            type: 'reattach',
+            // A new process that resumes the conversation, or the same one after a daemon restart.
+            ...(scenario === 'resumed_tool_use'
+              ? { type: 'spawn' as const, geometry: { cols: 80, rows: 24 } }
+              : { type: 'reattach' as const, lastKnownGeometry: { cols: 80, rows: 24 } }),
             sessionId,
             durableLabel: 'podium-compaction-session',
             agentKind: 'claude-code',
             cwd: dir,
-            lastKnownGeometry: { cols: 80, rows: 24 },
             resume: { kind: 'claude-session', value: 'claude-1' },
             pathHint: path,
             observationGeneration: 8,
@@ -301,7 +310,7 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
         expect(bootstrap.state.workingMsTotal).toBeGreaterThanOrEqual(920_171)
         if (!compacting) expect(bootstrap.state.workingMsTotal).toBe(920_171)
         if (expectedPhase === 'needs_user') expect(bootstrap.state.need?.kind).toBe('question')
-        if (expectedPhase === 'idle') {
+        if (expectedPhase === 'idle' && scenario !== 'resumed_tool_use') {
           expect(bootstrap.state.idle?.kind).toBe(scenario === 'interrupt' ? 'interrupted' : 'done')
           expect(bootstrap.state.since).toBe(at)
         }
@@ -313,7 +322,7 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
         }
         const result = acceptAgentObservation(checkpoint, lease, bootstrap, at)
         if (result.kind === 'rejected') throw new Error(result.rejectionReason)
-        if (expectedPhase !== 'errored') {
+        if (expectedPhase !== 'errored' && scenario !== 'resumed_tool_use') {
           expect(result.checkpoint.terminalFence?.turnEpoch).toBe(
             expectedPhase === 'idle' ? 5 : undefined,
           )

@@ -1031,6 +1031,10 @@ export interface ClaudeTranscriptCapture {
   inode: string
   fileIdentity: string
   bootEvents: AgentStateEvent[]
+  /** What the newest records say of the turn they belong to, activity and errors included: for a
+   *  process that lived through it. {@link bootEvents} leaves those out, because a new process
+   *  that resumes the conversation does not work on it. */
+  turnEvents: AgentStateEvent[]
   prompts: ClaudePromptEvidence[]
   promptCount: number
   firstPrompt: ClaudePromptEvidence | null
@@ -1346,6 +1350,10 @@ function createTurnEndReader() {
       if (row.record.type === 'assistant') assistantOutput = true
       if (conversationalTexts(row.record)) last = row
     },
+    turnEvents(tail: Record<string, unknown>[]): AgentStateEvent[] {
+      const seen = tail.some((record) => conversationalTexts(record))
+      return bootEventsForClaudeRecords(last && !seen ? [last.record] : tail, true)
+    },
     bootEvents(tail: Record<string, unknown>[]): AgentStateEvent[] {
       // A large summary can displace the turn's final answer or interrupt from
       // the byte-bounded tail. The gap scan already read that record, so retain
@@ -1463,6 +1471,7 @@ export async function captureClaudeTranscript(
       inode,
       fileIdentity: `${device}:${inode}`,
       bootEvents: withStateChannel(turnEnd.bootEvents(records), 'classifier'),
+      turnEvents: withStateChannel(turnEnd.turnEvents(records), 'classifier'),
       prompts: promptAccumulator.collected,
       promptCount: promptAccumulator.count,
       firstPrompt: promptAccumulator.first,
