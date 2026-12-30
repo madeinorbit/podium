@@ -242,6 +242,41 @@ export interface SeedRefresh {
   rewrittenBytes: number
 }
 
+/**
+ * Read-only counterpart of a seed refresh, in the live-file child. A retained
+ * snapshot is never a seed: even one differing byte rules it out for reuse.
+ */
+export function identicalDatabaseFiles(source: string, snapshot: string): boolean {
+  const entry = lstatSync(snapshot)
+  if (!entry.isFile() || entry.nlink !== 1) return false
+  const from = openSync(source, 'r')
+  try {
+    const to = openSync(snapshot, 'r')
+    try {
+      const current = fstatSync(from)
+      const held = fstatSync(to)
+      if (!sameFile(entry, held) || sameFile(current, held) || current.size !== held.size)
+        return false
+      const live = Buffer.allocUnsafe(COMPARE_CHUNK_BYTES)
+      const saved = Buffer.allocUnsafe(COMPARE_CHUNK_BYTES)
+      for (let offset = 0; offset < current.size; offset += COMPARE_CHUNK_BYTES) {
+        const length = Math.min(COMPARE_CHUNK_BYTES, current.size - offset)
+        if (
+          readFully(from, live, offset) !== length ||
+          readFully(to, saved, offset) !== length ||
+          !live.subarray(0, length).equals(saved.subarray(0, length))
+        )
+          return false
+      }
+      return true
+    } finally {
+      closeSync(to)
+    }
+  } finally {
+    closeSync(from)
+  }
+}
+
 /** Compare unit for a clean run, and the block a difference is rewritten in. */
 const COMPARE_CHUNK_BYTES = 1 << 20
 const REWRITE_BLOCK_BYTES = 4096

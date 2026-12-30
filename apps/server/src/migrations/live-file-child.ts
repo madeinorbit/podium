@@ -36,7 +36,7 @@ export const LIVE_FILE_CHILD_ENV = 'PODIUM_LIVE_FILE_REQUEST'
  * seed turns out not to be a file of its own, it removes that name and copies.
  */
 export interface LiveFileStep {
-  op: 'copy' | 'refresh'
+  op: 'copy' | 'refresh' | 'compare'
   from: string
   to: string
 }
@@ -44,6 +44,7 @@ export interface LiveFileStep {
 /** What a step did. */
 export type LiveFileStepResult =
   | { op: 'copy' }
+  | { op: 'compare'; identical: boolean }
   | { op: 'refresh'; bytes: number; rewrittenBytes: number }
   | { op: 'refresh'; refused: string }
 
@@ -97,10 +98,16 @@ async function streamToStdout(path: string): Promise<void> {
 }
 
 async function runSteps(steps: LiveFileStep[]): Promise<StepsReply> {
-  const { refreshFromSeed, SeedIdentityError } = await import('./backup-seed')
+  const { identicalDatabaseFiles, refreshFromSeed, SeedIdentityError } = await import(
+    './backup-seed'
+  )
   const results: LiveFileStepResult[] = []
   try {
     for (const step of steps) {
+      if (step.op === 'compare') {
+        results.push({ op: 'compare', identical: identicalDatabaseFiles(step.from, step.to) })
+        continue
+      }
       if (step.op === 'copy') {
         copyFileSync(step.from, step.to)
         results.push({ op: 'copy' })

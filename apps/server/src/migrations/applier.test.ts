@@ -8,7 +8,7 @@
  * never trusted on its own.
  */
 
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { linkSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
@@ -23,6 +23,7 @@ import { rollbackDecision } from '@podium/runtime/parent-supervisor'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
+import { backupDatabase, measureBackupSpace, retainedSnapshotPaths } from './backup'
 import { appliedDrizzleNames, type DrizzleMigration, runDrizzleMigrations } from './index'
 import { migrateStoreConnection } from './store-lifecycle'
 
@@ -182,6 +183,72 @@ describe('runDrizzleMigrations', () => {
     expect(hasTable(db, 'c')).toBe(false)
     expect(appliedDrizzleNames(db)).toEqual(new Set())
     db.close()
+  })
+
+  it('reuses an identical backup after rollback with room only for the rewrite', () => {
+    const dbPath = tmpDbFile('retry.db')
+    const db = openDatabase(dbPath)
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      runDrizzleMigrations(db, [A])
+      const bad = { ...C, sql: 'SELECT * FROM missing_table' }
+      expect(() => runDrizzleMigrations(db, [A, B, bad], { dbPath })).toThrow(/missing_table/)
+      const original = retainedSnapshotPaths(dbPath)
+      expect(original).toHaveLength(1)
+      const size = measureBackupSpace(dbPath).needed
+      const retry = (free: number) =>
+        runDrizzleMigrations(db, [A, B], { dbPath, freeBytes: () => free })
+      expect(() => retry(size)).toThrow(/not enough free disk space/)
+      expect(retry(2 * size)).toEqual([B.name])
+      expect(retainedSnapshotPaths(dbPath)).toEqual(original)
+      expect(hasTable(db, 'b')).toBe(true)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('refuses a stale backup even when the ledger and file size match', () => {
+    const dbPath = tmpDbFile('changed.db')
+    const db = openDatabase(dbPath)
+    try {
+      db.exec('PRAGMA journal_mode = WAL')
+      runDrizzleMigrations(db, [A])
+      db.exec("INSERT INTO a VALUES ('old')")
+      const bad = { ...B, sql: 'SELECT * FROM missing_table' }
+      expect(() => runDrizzleMigrations(db, [A, bad], { dbPath })).toThrow(/missing_table/)
+      const size = measureBackupSpace(dbPath).needed
+      db.exec("UPDATE a SET id = 'new'")
+      expect(() => runDrizzleMigrations(db, [A, B], { dbPath, freeBytes: () => 2 * size })).toThrow(
+        /not enough free disk space/,
+      )
+      expect(hasTable(db, 'b')).toBe(false)
+      expect(db.prepare('SELECT id FROM a').get()).toEqual({ id: 'new' })
+      expect(retainedSnapshotPaths(dbPath)).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+  })
+
+  it.each(['journal', 'link', 'wrong count'])('never credits a snapshot with %s', (kind) => {
+    const dbPath = tmpDbFile('unsafe.db')
+    const db = openDatabase(dbPath)
+    try {
+      runDrizzleMigrations(db, [A])
+      const count = kind === 'wrong count' ? 2 : 1
+      if (kind === 'link') linkSync(dbPath, `${dbPath}.backup-vdrizzle-1-2026-12-30T00-00-00-000Z`)
+      else {
+        const path = backupDatabase(db, dbPath, `drizzle-${count}`)
+        expect(path).toBeDefined()
+        if (kind === 'journal') writeFileSync(`${path}-wal`, 'uncheckpointed')
+      }
+      const size = measureBackupSpace(dbPath).needed
+      expect(() => runDrizzleMigrations(db, [A, B], { dbPath, freeBytes: () => 2 * size })).toThrow(
+        /not enough free disk space/,
+      )
+      expect(hasTable(db, 'b')).toBe(false)
+    } finally {
+      db.close()
+    }
   })
 
   it('backup (#43): an empty file gets no backup; an advancing one does', () => {

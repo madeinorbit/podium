@@ -4,7 +4,7 @@
  * A snapshot is copied to a temporary sibling, fsynced, and renamed only when
  * complete.
  *
- * NOTHING HERE OPENS A RETAINED SNAPSHOT (POD-3068). Retention used to decide
+ * RETENTION NEVER OPENS A RETAINED SNAPSHOT (POD-3068). Retention used to decide
  * what to evict by running `PRAGMA quick_check` over every retained file, and
  * the read path used to do the same before answering "what can I restore to?" —
  * ~80 seconds of blocked event loop on three ~747 MiB files. Proving a snapshot
@@ -121,6 +121,36 @@ export function backupSpaceShortfall(space: BackupSpace): string | undefined {
     `need ~${space.required} bytes (database + sidecars + 10% margin), only ${space.available} bytes free. ` +
     'The server refuses to start the migration until disk space is freed.'
   )
+}
+
+/**
+ * A failed migration can leave its complete backup beside a rolled-back DB.
+ * Only consider a published snapshot for this ledger count, and only at boot
+ * with no other writer. Fold away uncommitted WAL residue before measuring
+ * free space. If either file still needs a journal, main-file equality alone
+ * cannot prove the snapshot contains the same committed data.
+ */
+export function matchingMigrationBackup(
+  db: SqlDatabase,
+  dbPath: string,
+  label: string,
+): string | undefined {
+  const candidate = retainedSnapshotPaths(dbPath).find((path) =>
+    basename(path).startsWith(`${basename(dbPath)}.backup-v${label}-`),
+  )
+  if (!candidate) return undefined
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const standalone = (path: string) =>
+    !existsSync(`${path}-journal`) &&
+    (!existsSync(`${path}-wal`) || statSync(`${path}-wal`).size === 0)
+  try {
+    if (!standalone(dbPath) || !standalone(candidate)) return undefined
+    const [result] = runLiveFileSteps([{ op: 'compare', from: dbPath, to: candidate }])
+    if (result?.op === 'compare' && result.identical) return candidate
+  } catch (err) {
+    log.warn('could not compare the previous migration backup', { path: candidate, err })
+  }
+  return undefined
 }
 
 /**

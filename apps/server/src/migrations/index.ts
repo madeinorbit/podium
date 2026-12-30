@@ -33,7 +33,12 @@ import { bunSqliteClient, isBunRuntime, type SqlDatabase } from '@podium/runtime
 import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
-import { backupDatabase, freeDiskBytes, measureBackupSpace } from './backup'
+import {
+  backupDatabase,
+  freeDiskBytes,
+  matchingMigrationBackup,
+  measureBackupSpace,
+} from './backup'
 import { discardBackupSeed } from './backup-seed'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import {
@@ -260,9 +265,18 @@ export function runDrizzleMigrations(
   // Snapshot before schema work. A retry with only retirement deferred keeps
   // the original pre-upgrade snapshot instead of ageing it out of retention.
   if (filePath !== undefined && hasAnyDataTable(db)) {
-    refuseWithoutFreeSpace(db, filePath, opts.freeBytes ?? freeDiskBytes, opts.update?.grantId)
     const backupStarted = performance.now()
-    backupDatabase(db, filePath, `drizzle-${applied.size}`)
+    const label = `drizzle-${applied.size}`
+    const previous = matchingMigrationBackup(db, filePath, label)
+    refuseWithoutFreeSpace(
+      db,
+      filePath,
+      opts.freeBytes ?? freeDiskBytes,
+      previous,
+      opts.update?.grantId,
+    )
+    if (previous) log.info('reusing identical migration backup', { path: previous })
+    else backupDatabase(db, filePath, label)
     bootStage('backup', backupStarted)
     // The published seed was consumed; this removes what a killed old server left.
     discardBackupSeed(filePath)
@@ -367,9 +381,8 @@ export function runDrizzleMigrations(
  * again into the WAL while it rebuilds tables (the keys migration rebuilds nearly all of them);
  * and the file grows by about its largest table, whose new copy cannot reuse the old one's
  * pages. Measured on a 1.83 GB database with no free pages, the keys migration peaked at 2.2
- * times the database beside it (backup 1.0, WAL 0.9, growth 0.3). Refusing here changes
- * nothing; running out of space halfway through would roll the whole batch back after minutes
- * of work, with a backup beside it.
+ * times the database beside it (backup 1.0, WAL 0.9, growth 0.3). A byte-identical backup
+ * from a previous attempt leaves only the WAL and table growth to budget for.
  */
 export const UPGRADE_SPACE_FACTOR = 2.5
 
@@ -377,19 +390,24 @@ function refuseWithoutFreeSpace(
   db: SqlDatabase,
   dbPath: string,
   freeBytes: (dir: string) => number,
+  previous: string | undefined,
   installedGrantId?: string,
 ): void {
   // The backup's own measure (database and sidecars, `migrations/backup.ts`), so the two
   // checks read one number; the backup itself still asks for its copy with a margin.
   const space = measureBackupSpace(dbPath, freeBytes)
-  const required = Math.ceil(UPGRADE_SPACE_FACTOR * space.needed)
-  if (space.available + space.reusable >= required) return
+  // A verified snapshot saves one copy. Never count a seed as well.
+  const required = Math.ceil((UPGRADE_SPACE_FACTOR - (previous ? 1 : 0)) * space.needed)
+  if (space.available + (previous ? 0 : space.reusable) >= required) return
   log.warn('refusing the upgrade: not enough free disk space', { dbPath, ...space })
   const reason =
     `Podium cannot upgrade its database: there is not enough free disk space. The upgrade ` +
-    `needs about ${megabytes(required)} free in ${space.dir} (a backup copy and ` +
-    `room to rewrite the tables), and ${megabytes(space.available)} is free. Free some ` +
-    `space and start Podium again. Nothing was changed.`
+    `needs about ${megabytes(required)} free in ${space.dir} to ` +
+    (previous
+      ? `rewrite the tables using the existing backup ${previous}`
+      : 'make a backup and rewrite the tables') +
+    `, and ${megabytes(space.available)} is free. Free some space and start Podium again. ` +
+    'The migration has not started.'
   preserveUpgradeRefusal(db, installedGrantId, reason)
   throw new Error(reason)
 }
