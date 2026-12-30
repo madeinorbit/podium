@@ -21,11 +21,12 @@
  * no state-dir paths; the result leaves on stdout.
  */
 
-import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, execFile, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFileSync, rmSync } from 'node:fs'
 import { open } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
 
 /** Environment variable carrying the JSON {@link LiveFileRequest}. */
 export const LIVE_FILE_CHILD_ENV = 'PODIUM_LIVE_FILE_REQUEST'
@@ -36,7 +37,7 @@ export const LIVE_FILE_CHILD_ENV = 'PODIUM_LIVE_FILE_REQUEST'
  * seed turns out not to be a file of its own, it removes that name and copies.
  */
 export interface LiveFileStep {
-  op: 'copy' | 'refresh'
+  op: 'copy' | 'refresh' | 'compare'
   from: string
   to: string
 }
@@ -44,6 +45,7 @@ export interface LiveFileStep {
 /** What a step did. */
 export type LiveFileStepResult =
   | { op: 'copy' }
+  | { op: 'compare'; identical: boolean }
   | { op: 'refresh'; bytes: number; rewrittenBytes: number }
   | { op: 'refresh'; refused: string }
 
@@ -97,10 +99,16 @@ async function streamToStdout(path: string): Promise<void> {
 }
 
 async function runSteps(steps: LiveFileStep[]): Promise<StepsReply> {
-  const { refreshFromSeed, SeedIdentityError } = await import('./backup-seed')
+  const { identicalDatabaseFiles, refreshFromSeed, SeedIdentityError } = await import(
+    './backup-seed'
+  )
   const results: LiveFileStepResult[] = []
   try {
     for (const step of steps) {
+      if (step.op === 'compare') {
+        results.push({ op: 'compare', identical: identicalDatabaseFiles(step.from, step.to) })
+        continue
+      }
       if (step.op === 'copy') {
         copyFileSync(step.from, step.to)
         results.push({ op: 'copy' })
@@ -184,18 +192,34 @@ export function runLiveFileSteps(
     maxBuffer: 16 << 20,
   })
   if (run.error) throw run.error
-  const line = run.stdout?.trim().split('\n').at(-1)
+  if (run.status !== 0) {
+    throw new Error(
+      `the database copy process failed (exit ${run.status ?? run.signal}): ${run.stderr?.trim() || 'no output'}`,
+    )
+  }
+  return readStepsReply(run.stdout)
+}
+
+/** The boot thread must stay free to tell the supervisor it is still copying. */
+export async function runLiveFileStepsAsync(steps: LiveFileStep[]): Promise<LiveFileStepResult[]> {
+  const { file, args } = childCommand({})
+  const { stdout } = await promisify(execFile)(file, args, {
+    env: childEnv({ kind: 'steps', steps }),
+    encoding: 'utf8',
+    maxBuffer: 16 << 20,
+  })
+  return readStepsReply(stdout)
+}
+
+function readStepsReply(stdout: string): LiveFileStepResult[] {
+  const line = stdout?.trim().split('\n').at(-1)
   let reply: StepsReply | undefined
   try {
     reply = line ? (JSON.parse(line) as StepsReply) : undefined
   } catch {
     reply = undefined
   }
-  if (run.status !== 0 || reply === undefined) {
-    throw new Error(
-      `the database copy process failed (exit ${run.status ?? run.signal}): ${run.stderr?.trim() || 'no output'}`,
-    )
-  }
+  if (!reply) throw new Error('the database copy process returned no valid result')
   if (!reply.ok) {
     throw Object.assign(
       new Error(reply.error.message),

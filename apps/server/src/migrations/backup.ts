@@ -4,7 +4,7 @@
  * A snapshot is copied to a temporary sibling, fsynced, and renamed only when
  * complete.
  *
- * NOTHING HERE OPENS A RETAINED SNAPSHOT (POD-3068). Retention used to decide
+ * RETENTION NEVER OPENS A RETAINED SNAPSHOT (POD-3068). Retention used to decide
  * what to evict by running `PRAGMA quick_check` over every retained file, and
  * the read path used to do the same before answering "what can I restore to?" —
  * ~80 seconds of blocked event loop on three ~747 MiB files. Proving a snapshot
@@ -20,7 +20,7 @@ import { createLogger } from '@podium/logger'
 import { fsyncPath } from '@podium/runtime/fsync'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { backupSeedBytes, usableBackupSeed } from './backup-seed'
-import { type LiveFileStep, runLiveFileSteps } from './live-file-child'
+import { type LiveFileStep, type LiveFileStepResult, runLiveFileSteps } from './live-file-child'
 import { SNAPSHOT_SIDECARS } from './snapshot-catalogue'
 
 const log = createLogger('server:migrations')
@@ -124,6 +124,59 @@ export function backupSpaceShortfall(space: BackupSpace): string | undefined {
 }
 
 /**
+ * Yield just the file work. Boot awaits the child and flushes asynchronously
+ * while tools and fixtures keep their synchronous migration API. Feed failures
+ * back into the same cleanup and fallback paths in either case.
+ */
+export type BackupSteps<T> = Generator<LiveFileStep[], T, LiveFileStepResult[]>
+
+export function runBackupStepsSync<T>(work: BackupSteps<T>): T {
+  let next = work.next()
+  while (!next.done) {
+    let results: LiveFileStepResult[]
+    try {
+      results = runLiveFileSteps(next.value)
+      for (const step of next.value) if (step.op !== 'compare') fsyncPath(step.to)
+    } catch (error) {
+      next = work.throw(error)
+      continue
+    }
+    next = work.next(results)
+  }
+  return next.value
+}
+
+/**
+ * A failed migration can leave its complete backup beside a rolled-back DB.
+ * Only consider a published snapshot for this ledger count, and only at boot
+ * with no other writer. Fold away uncommitted WAL residue before measuring
+ * free space. If either file still needs a journal, main-file equality alone
+ * cannot prove the snapshot contains the same committed data.
+ */
+export function* matchingMigrationBackup(
+  db: SqlDatabase,
+  dbPath: string,
+  label: string,
+): BackupSteps<string | undefined> {
+  const candidate = retainedSnapshotPaths(dbPath).find((path) =>
+    basename(path).startsWith(`${basename(dbPath)}.backup-v${label}-`),
+  )
+  if (!candidate) return undefined
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  const standalone = (path: string) =>
+    !existsSync(`${path}-journal`) &&
+    (!existsSync(`${path}-wal`) || statSync(`${path}-wal`).size === 0)
+  try {
+    if (!standalone(dbPath) || !standalone(candidate)) return undefined
+    const [result] = yield [{ op: 'compare', from: dbPath, to: candidate }]
+    if (result?.op === 'compare' && result.identical) return candidate
+  } catch (err) {
+    log.warn('could not compare the previous migration backup', { path: candidate, err })
+  }
+  return undefined
+}
+
+/**
  * Copies the on-disk database (plus its -wal when present) to a timestamped
  * sibling, then prunes old usable snapshots.
  *
@@ -156,13 +209,19 @@ export function backupSpaceShortfall(space: BackupSpace): string | undefined {
  * `freeBytes` and `prune` are injectable for focused failure tests.
  */
 export function backupDatabase(
+  ...args: Parameters<typeof backupDatabaseSteps>
+): string | undefined {
+  return runBackupStepsSync(backupDatabaseSteps(...args))
+}
+
+export function* backupDatabaseSteps(
   db: SqlDatabase,
   dbPath: string,
   label: string,
   freeBytes: (dir: string) => number = freeDiskBytes,
   prune: (dbPath: string, activeFallback?: string) => void = pruneBackups,
   activeFallback: () => string | undefined = () => undefined,
-): string | undefined {
+): BackupSteps<string | undefined> {
   if (!existsSync(dbPath)) return undefined
   db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
 
@@ -196,7 +255,8 @@ export function backupDatabase(
       from: `${dbPath}${suffix}`,
       to: `${partialPath}${suffix}`,
     }))
-    for (const result of runLiveFileSteps(steps)) {
+    const results = yield steps
+    for (const result of results) {
       if (result.op !== 'refresh') continue
       if ('refused' in result) {
         log.warn('pre-migration backup seed refused; copied the database in full', {
@@ -206,7 +266,6 @@ export function backupDatabase(
         log.info('pre-migration backup refreshed from its seed', { path: backupPath, ...result })
       }
     }
-    for (const suffix of suffixes) fsyncPath(`${partialPath}${suffix}`)
 
     // Sidecars become visible first; the main filename is the trust marker and
     // is published last, only after every byte of the snapshot set is durable.

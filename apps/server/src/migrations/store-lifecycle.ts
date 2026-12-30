@@ -21,7 +21,9 @@ import { dirname, join, resolve } from 'node:path'
 import { createLogger } from '@podium/logger'
 import type { WorkspaceId } from '@podium/model'
 import { stateDir } from '@podium/runtime/config'
+import { fsyncPathAsync } from '@podium/runtime/fsync'
 import type { InstallSecretCodec } from '@podium/runtime/install-vault'
+import { reportLifecycleProgress } from '@podium/runtime/lifecycle-channel'
 import { migratingUpdate } from '@podium/runtime/machine-update'
 import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { releaseCarriesNewMigrations } from '@podium/runtime/update-schema'
@@ -44,6 +46,7 @@ import {
 import type { DriverSession, QueryClient } from '../store/executor/driver'
 import type { RootStoreExecutor, StoreExecutorOptions } from '../store/executor/executor'
 import type { StatementProbe } from '../store/executor/statement-probe'
+import { withProgressHeartbeat } from '../store/legacy-plaintext-jobs'
 import { sweepOldNativeLoginTransfers } from '../store/native-login-transfer-sweep'
 import { openStoreDatabase, storeEngineFor } from '../store-database'
 import {
@@ -62,10 +65,12 @@ import { type BackupSeedOutcome, discardBackupSeed, writeBackupSeed } from './ba
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import {
   appliedDrizzleNames,
+  drizzleMigrationSteps,
   latestAppliedMigration,
   runDrizzleMigrations,
   UPGRADE_SPACE_FACTOR,
 } from './index'
+import { type LiveFileStepResult, runLiveFileStepsAsync } from './live-file-child'
 import { SnapshotVerifier, type SnapshotVerifierDeps } from './snapshot-verifier'
 
 const log = createLogger('server:migrations')
@@ -251,7 +256,7 @@ export async function openSqliteStoreLifecycle(
       // also refuses the drop of a column it reads, on a paused server too (POD-9233).
       await dropChangeCapture(session)
       const migrationStarted = performance.now()
-      const result = migrateStoreConnection(database, path)
+      const result = await migrateStoreConnection(database, path)
       stage('migrations', migrationStarted)
       const importsStarted = performance.now()
       const directory = memory ? undefined : dirname(path)
@@ -637,19 +642,48 @@ export function configureStoreConnection(db: SqlDatabase): void {
   db.exec('PRAGMA foreign_keys = ON')
 }
 
-export function migrateStoreConnection(db: SqlDatabase, path: string): string[] {
+export async function migrateStoreConnection(
+  db: SqlDatabase,
+  path: string,
+  heartbeatMs?: number,
+): Promise<string[]> {
   configureStoreConnection(db)
   // Pin the current grant before running SQL; a later executor transition must
   // not attribute this batch to another update. In-memory test stores are not updates.
   const update = path === ':memory:' ? undefined : migratingUpdate(join(stateDir(), 'runtime'))
   // This bracket belongs to this connection, OUTSIDE drizzle's transaction.
   // Inside BEGIN, foreign_keys is a no-op and a rebuild can delete child rows.
-  return withMigrationForeignKeysDisabled(db, () =>
-    runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, {
+  db.exec('PRAGMA foreign_keys = OFF')
+  try {
+    const work = drizzleMigrationSteps(db, DRIZZLE_MIGRATIONS, {
       dbPath: path === ':memory:' ? undefined : resolve(path),
       update,
-    }),
-  )
+    })
+    let next = work.next()
+    while (!next.done) {
+      const steps = next.value
+      let results: LiveFileStepResult[]
+      try {
+        results = await withProgressHeartbeat(
+          steps[0]?.op === 'compare' ? 'database backup verification' : 'database backup',
+          async () => {
+            const copied = await runLiveFileStepsAsync(steps)
+            for (const step of steps) if (step.op !== 'compare') await fsyncPathAsync(step.to)
+            return copied
+          },
+          reportLifecycleProgress,
+          heartbeatMs,
+        )
+      } catch (error) {
+        next = work.throw(error)
+        continue
+      }
+      next = work.next(results)
+    }
+    return next.value
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON')
+  }
 }
 
 /** The initial migration pass already captured the pre-import backup. */

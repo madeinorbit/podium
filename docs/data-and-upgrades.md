@@ -597,6 +597,12 @@ The seed is never restored or listed as a snapshot. A missing seed (or one that 
 plain file of its own) means a full copy; a damaged or stale one means more is rewritten.
 A seed that no boot uses (a canceled update, a release with no migration) is removed.
 
+On a retry after an interrupted migration, the server can reuse the previous snapshot
+for the same migration count. It checkpoints the database and compares every byte with
+the snapshot. If both files stand alone and match exactly, the upgrade needs only the
+remaining 1.5 times the database size for rewriting tables. Otherwise it still requires
+room for a fresh backup.
+
 Snapshots use names such as `podium.db.backup-vdrizzle-<applied-count>-<timestamp>`; older
 installations may also hold `podium.db.backup-vupdate-<from>-to-<target>-<timestamp>` files
 from before this change. Podium writes the database and any present SQLite sidecars to
