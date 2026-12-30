@@ -678,6 +678,115 @@ parts untouched; present files replace their own parts byte for byte, remove
 stale trailing parts, and are deleted only after read-back verification. A
 completed pass writes the marker again.
 
+## Going back to 0.4.0
+
+You go back by restoring the copy of the database that 0.5.0 made before it changed anything.
+**Everything done on 0.5.0 is lost**: tasks, messages, settings, sign-ins, and sessions started
+since the update. The agents' own conversation files stay on their machines.
+
+`podium update` and `podium channel` cannot do this. A 0.5.0 machine refuses 0.4.0 before it
+downloads anything, and 0.4.0 refuses to open a 0.5.0 database.
+
+These commands are for a Linux headless install using the default instance; for a named
+instance, use its command and state directory, and pass the same `--instance <id>` to the
+installer. Do not use them if you moved the server to another computer, or to Podium Cloud,
+after the update: the backup then describes a server that is no longer here.
+
+**On the server:**
+
+1. Let running agents finish, then stop Podium: `podium stop`. Check with `podium status` that
+   nothing runs. If systemd supervises the install, `systemctl --user stop podium` stops it too.
+2. Find the backup 0.5.0 made at its first start:
+
+   ```sh
+   rollback_state_dir="${PODIUM_STATE_DIR:-$HOME/.podium}"
+   ls -lt "$rollback_state_dir"/podium.db.backup-v*
+   ```
+
+   Its name is `podium.db.backup-vdrizzle-<number>-<time>`, and its time is the time of the
+   update. If you also installed a 0.5.0 test build or a later release, there is more than one:
+   take the one made when 0.4.0 was replaced. Do not use a `.partial-…` file or
+   `podium.db.backup-seed`. Podium keeps the newest three backups, so copy this one elsewhere
+   if you want to be able to go back later.
+   If `sqlite3` is installed, check the file: `sqlite3 /path/to/backup 'PRAGMA integrity_check'`
+   must print `ok`.
+3. Keep the 0.5.0 database aside, and put the backup in its place:
+
+   ```sh
+   mkdir "$rollback_state_dir/from-0.5.0"
+   mv -- "$rollback_state_dir"/podium.db "$rollback_state_dir/from-0.5.0/"
+   rm -f -- "$rollback_state_dir/podium.db-wal" "$rollback_state_dir/podium.db-shm"
+   cp -- /path/to/backup "$rollback_state_dir/podium.db"
+   ```
+
+@@UPDATE@@
+5. Do the steps under **On every machine** below on this computer too, if it runs agents.
+6. If `$rollback_state_dir/.server-transfer/journal.json` exists, move it aside. It is the record
+   of an earlier server move; 0.5.0 rewrote it in a format that keeps 0.4.0 from starting:
+
+   ```sh
+   [ ! -e "$rollback_state_dir/.server-transfer/journal.json" ] ||
+     mv -- "$rollback_state_dir/.server-transfer/journal.json" "$rollback_state_dir/from-0.5.0/"
+   ```
+
+7. Install exactly 0.4.0 and start it:
+
+   ```sh
+   curl -fsSL https://podium.do/install.sh | sh -s -- --version 0.4.0
+   podium --version
+   podium
+   ```
+
+   How `--version` works, and what the installer checks, is described under
+   [Going back to 0.3.1](#going-back-to-031). It selects the installed version only: the update
+   channel stays as it was, so Podium offers 0.5.0 again. It installs nothing by itself.
+
+**On every machine** that ran 0.5.0, the server's computer included:
+
+1. Stop Podium: `podium stop`.
+2. Move the 0.5.0 daemon database aside. 0.4.0 has no such database and ignores it, but a later
+   update would find it and skip the reports 0.4.0 wrote in between:
+
+   ```sh
+   machine_runtime_dir="${PODIUM_STATE_DIR:-$HOME/.podium}/runtime"
+   mkdir "$machine_runtime_dir/from-0.5.0"
+   for file in daemon.db daemon.db-wal daemon.db-shm; do
+     [ ! -e "$machine_runtime_dir/$file" ] ||
+       mv -- "$machine_runtime_dir/$file" "$machine_runtime_dir/from-0.5.0/"
+   done
+   ```
+
+   There is no backup of it to restore: 0.5.0 created the file. The snapshots described under
+   [The daemon database's snapshot](#the-daemon-databases-snapshot) serve later releases.
+3. Install 0.4.0 with the same installer command, and start Podium. The machine keeps its
+   connection to the server; you do not join it again.
+
+A machine that still runs 0.5.0 stays connected to the 0.4.0 server, but some of what it reports
+is refused, so update every machine back.
+
+**Apps.** The website goes back with the server; reload open tabs. The 0.5.0 desktop and phone
+apps cannot use a 0.4.0 server and say that the server runs an older version. Install the
+desktop app from the [v0.4.0 release](https://github.com/madeinorbit/podium/releases/tag/v0.4.0).
+A phone app cannot go back; use Podium in the phone's browser until the server is updated again.
+
+**What you have after that:**
+
+- Your tasks, chats, credentials and members as they were at the update, with the superagent
+  chats, the Telegram bot and the Shipping records that 0.5.0 had deleted. Your stored keys
+  open with the same vault key file: do not delete or replace
+  `~/.config/podium/vault-default.key`.
+- Agents that were running are started again. A message that was typed into an agent around the
+  update may be typed again. An agent started on 0.5.0 is unknown to 0.4.0 and is not shown; its
+  process may still run, so end it on its machine.
+- Attachments you had not sent yet in a message box must be attached again.
+- Do **not** clear the three `*.done` markers named under
+  [Going back to 0.3.1](#going-back-to-031): 0.4.0 already uses the converted files.
+- Files 0.5.0 stored for chats (full command output, images, packed conversations) stay in the
+  state directory, unused.
+
+Updating to 0.5.0 again later works like the first time. When you no longer need them, delete the
+two `from-0.5.0` folders.
+
 ## Rehearse a candidate against real state
 
 From the candidate checkout, install its own dependencies with `bun run setup:worktree`, then:

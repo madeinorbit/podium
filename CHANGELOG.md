@@ -7,13 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+**Chats you can rely on: Podium keeps every conversation itself, shows agents think and write live, and tells you correctly what each agent is doing. Also new: a reworked phone web app.**
+
+### Added
+- **Chats that stay readable when the machine is off.** Your server now keeps every conversation, with its images and the full output of commands. Older chats are copied over in the background.
+- **Watch agents think and write.** Thinking shows live in the chat and folds into "Thought for 12s". The phone now shows the answer while it is being written.
+- **Work waits for an offline machine.** Starting an agent on a machine that is off no longer hangs or gets lost: the task says what it waits for, and it goes on when the machine is back.
+- **A shell on the phone.** Open the shell of a task's folder from the chat, task and flight deck menus.
+- **Answer Codex in the chat.** When a headless Codex asks to use a tool, allow or decline it right there, on web and phone.
+- **The `podium` command on every machine.** Sign in once with `podium auth login`, and it works on machines that are only connected to your server.
+
 ### Changed
-- **HTML artifacts just work.** Pages that load sibling scripts, link to each other, keep state in the browser, use a chart library or web fonts, or come out of a site build now run in the viewer, on the desktop, the web and the phone. `podium issue artifact --add page.html` also attaches the files that page shows and links to.
+- **Agent status you can trust.** Working, Waiting, Idle, Needs you and Error now mean the same on every screen. Waiting means that only a timer or a background command is left; an open session shows what its agent is doing right now.
+- **The phone web app is reworked:** Work, Tasks, chat, task page, terminal and Settings, with larger touch targets and errors that say what to do.
+- **HTML artifacts just work.** Pages with their own scripts, links to other pages, charts, web fonts or saved state now run in the viewer, on desktop, web and phone. `podium issue artifact --add page.html` also attaches the files the page needs.
+- **Moving your server to another computer** has no 512 MB limit any more, and machines that were offline during the move find the new server by themselves.
+
+### Removed
+- **Superagent**, with its panel, chats and settings. Start a normal agent instead.
+- **Telegram** notifications and chat. Use browser notifications or the ntfy app.
+- **Shipping** (a Labs feature). Tasks merge with the normal Merge action.
 
 ### Fixed
-- **Desktop app on hosted Podium:** links, "Open in browser", window controls and app updates work again; the app had lost its rights when hosted Podium moved to app.podium.do.
-- **Downloads in the desktop app** no longer replace Podium with the file, and ask where to save when macOS keeps the app out of the Downloads folder.
-- "Open in browser" shows an artifact in any browser, without signing in to Podium there.
+- **Long chats** scroll much more steadily, without gaps or blank rows between messages.
+- **Claude's short progress updates** show in the chat again.
+- **Large screenshots** no longer cut off a Claude chat without an error.
+- **Messages to Claude** are no longer marked as unconfirmed although they arrived, and are never typed into one of its open questions, which could compact the conversation.
+- **Continue and auto-continue** work again for a terminal session that stopped on an error.
+- **A stopped session whose folder was deleted** starts again, in the task's worktree or the project folder.
+- **Later updates** no longer interrupt a Claude chat that is working.
+- **Teams:** members can no longer read the questions of another member's private session, or move that session to a task of their own.
+- **Desktop app:** links, window controls and app updates work again on hosted Podium. Downloads no longer replace Podium with the file, and "Open in browser" shows an artifact without a sign-in.
+
+### Upgrading from 0.4.0
+- **The first start takes longer** and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running. Afterwards the data folder grows, because it now holds your conversations.
+- **Update every app.** The website updates with the server. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
+- **Let working agents finish first.** This one update still interrupts headless Claude chats.
+- **Deleted from Podium:** superagent chats, the Telegram bot token and its connected chats, and Shipping history. Tasks in the Shipping or Verifying stage move to Review and ask for you.
+- **Keep machines switched on after the update** until their older chats are copied. A chat says so while messages are missing.
+- **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
+- **Going back to 0.4.0.** Restore the pre-update database, clear a few files, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
 
 ## [0.4.0] - 2026-12-04
 
