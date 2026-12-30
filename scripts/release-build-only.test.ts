@@ -73,6 +73,21 @@ function run(step: Step | undefined, env: Record<string, string>) {
 }
 
 describe('unpublished release candidates', () => {
+  it('installs the protocol before running the desktop manifest CLI in each job', () => {
+    for (const { steps } of [desktopValidate, desktopPublish]) {
+      const firstUse = steps.findIndex((step) =>
+        step.run?.includes('bun scripts/desktop-release.ts'),
+      )
+      const install = steps.findIndex((step) =>
+        step.run?.includes(
+          'bun install --frozen-lockfile --ignore-scripts --filter @podium/protocol',
+        ),
+      )
+      expect(install).toBeGreaterThanOrEqual(0)
+      expect(install).toBeLessThan(firstUse)
+    }
+  })
+
   it('keeps publication enabled by default and uses boolean dispatch inputs', () => {
     for (const config of [desktop, headless]) {
       expect(config.on.workflow_dispatch.inputs.publish_release).toMatchObject({

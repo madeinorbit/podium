@@ -489,6 +489,24 @@ export class UnreadableChatPack extends Error {
   }
 }
 
+/**
+ * WHAT A PAGE SHOWS FOR A PACK THAT CANNOT BE READ (POD-9535): one system item at the pack's first
+ * seq, so the chat says there that messages are missing and a reader pages on past them. Never
+ * stored: the pack's row and its file stay as they are, and a file that comes back is read again.
+ */
+export function missingPackItem(pack: Pick<ChatPack, 'firstSeq' | 'maxRev'>): StoredChatItem {
+  const key = `podium:chat-pack-missing:${pack.firstSeq}`
+  return {
+    seq: pack.firstSeq,
+    rev: pack.maxRev,
+    key,
+    item: { id: key, role: 'system', text: MISSING_PACK_TEXT },
+  }
+}
+
+export const MISSING_PACK_TEXT =
+  'Some messages of this chat can’t be shown here. The file that holds them is missing or damaged on the server.'
+
 /** The copied items of one session. */
 export interface OlderChatItems {
   readonly sessionId: SessionId
@@ -578,6 +596,8 @@ export class ChatItemsRepository {
    * (`installSessionSourceWrites`).
    */
   sessionRecordWrite?: ChangeLogCommit
+  /** The unreadable pack files this process logged: each is logged once (POD-9535). */
+  private readonly loggedUnreadable = new Set<string>()
   /**
    * @param packs the session's packs (POD-9058), for a page that reaches into them.
    * @param packFiles the workspace's files, where a page reads a pack's items; undefined in a
@@ -704,6 +724,10 @@ export class ChatItemsRepository {
    * `since` is in rev order, and a pack's revs are not a range: it reads every pack holding a rev
    * above the cursor. Only a cursor older than the session's packing has one; it is normally one
    * pack (one packing run's files are one per 8 MiB of items).
+   *
+   * A DAMAGED PACK NEVER FAILS A PAGE (POD-9535): {@link missingPackItem} stands for its items.
+   * When the storage does not answer, the page is the rows beyond the pack, and fails only when
+   * there are none: the reader asks again.
    */
   private async withPacks(
     shape: ChatItemsPageShape,
@@ -717,31 +741,75 @@ export class ChatItemsRepository {
     if (shape === 'since') {
       const read: StoredChatItem[] = [...rows]
       for (const pack of await packs.since(sessionId, at)) {
-        for (const item of await this.readPack(pack)) if (item.rev > at) read.push(item)
+        for (const item of (await this.pageOfPack(sessionId, pack, false)) ?? [])
+          if (item.rev > at) read.push(item)
       }
       return read.sort((a, b) => a.rev - b.rev).slice(0, limit)
     }
     if (shape === 'after') {
-      const [pack, beyond] = await packs.above(sessionId, at)
-      const highest = rows.at(-1)?.seq
-      if (!pack || (rows.length >= limit && highest !== undefined && pack.firstSeq > highest))
-        return [...rows]
-      const merged = [...rows]
-      for (const item of await this.readPack(pack)) if (item.seq > at) merged.push(item)
-      merged.sort((a, b) => a.seq - b.seq)
-      const contiguous = beyond ? merged.filter((item) => item.seq <= pack.lastSeq) : merged
-      return contiguous.slice(0, limit)
+      for (let from = at; ; ) {
+        const [pack, beyond] = await packs.above(sessionId, from)
+        const highest = rows.at(-1)?.seq
+        if (!pack || (rows.length >= limit && highest !== undefined && pack.firstSeq > highest))
+          return [...rows]
+        const nearer = rows.filter((item) => item.seq < pack.firstSeq)
+        const packed = await this.pageOfPack(sessionId, pack, nearer.length > 0)
+        if (packed === undefined) return nearer
+        const merged = [...rows]
+        for (const item of packed) if (item.seq > at) merged.push(item)
+        merged.sort((a, b) => a.seq - b.seq)
+        const contiguous = beyond ? merged.filter((item) => item.seq <= pack.lastSeq) : merged
+        // Only a damaged pack has nothing above the cursor: its one item is at its first seq.
+        if (contiguous.length === 0 && beyond) {
+          from = pack.lastSeq
+          continue
+        }
+        return contiguous.slice(0, limit)
+      }
     }
     const bound = shape === 'newest' ? TOP_SEQ : at
     const [pack, beyond] = await packs.below(sessionId, bound)
     const lowest = rows[0]?.seq
     if (!pack || (rows.length >= limit && lowest !== undefined && pack.lastSeq < lowest))
       return [...rows]
+    const nearer = rows.filter((item) => item.seq > pack.lastSeq)
+    const packed = await this.pageOfPack(sessionId, pack, nearer.length > 0)
+    if (packed === undefined) return nearer
     const merged = [...rows]
-    for (const item of await this.readPack(pack)) if (item.seq < bound) merged.push(item)
+    for (const item of packed) if (item.seq < bound) merged.push(item)
     merged.sort((a, b) => b.seq - a.seq)
     const contiguous = beyond ? merged.filter((item) => item.seq >= pack.firstSeq) : merged
     return contiguous.slice(0, limit).reverse()
+  }
+
+  /**
+   * A pack's items for a page: {@link missingPackItem} alone when its file is damaged, and
+   * undefined when the storage did not answer and the page has `nearer` rows to show without it.
+   */
+  private async pageOfPack(
+    sessionId: SessionId,
+    pack: ChatPack,
+    nearer: boolean,
+  ): Promise<StoredChatItem[] | undefined> {
+    try {
+      return await this.readPack(pack)
+    } catch (err) {
+      if (!(err instanceof UnreadableChatPack)) throw err
+      const logged = `${err.damaged} ${err.fileKey}`
+      if (!this.loggedUnreadable.has(logged)) {
+        this.loggedUnreadable.add(logged)
+        log.error('a saved chat file cannot be read', {
+          sessionId,
+          fileKey: err.fileKey,
+          items: pack.items,
+          damaged: err.damaged,
+          err,
+        })
+      }
+      if (err.damaged) return [missingPackItem(pack)]
+      if (nearer) return undefined
+      throw err
+    }
   }
 
   /**

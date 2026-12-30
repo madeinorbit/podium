@@ -21,7 +21,12 @@
 import { AgentKind, type ResumeRef, type SessionId, type TranscriptItem } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K, type QueryParsedRequest } from '@podium/protocol'
 import type { SessionStore } from '../../store'
-import type { ChatItemsRepository, StoredChatItem } from '../../store/chat-items'
+import {
+  type ChatItemsPage,
+  type ChatItemsRepository,
+  type StoredChatItem,
+  UnreadableChatPack,
+} from '../../store/chat-items'
 import type { SessionRow } from '../../store/types'
 import { MachineQueryRefused } from '../machine-queries'
 import { defineQueryKind, type ForMachineContext } from '../machine-queries/kinds'
@@ -170,11 +175,18 @@ export async function readStoredTranscript(
   let exhausted = false
   for (let reads = 0; reads < PAGE_READS_MAX; reads++) {
     const need = want - stored.length
-    const page = after
-      ? await chatItems.after(input.sessionId, stored.at(-1)?.seq ?? (at as number), need)
-      : stored.length === 0 && at === undefined
-        ? await chatItems.newest(input.sessionId, need)
-        : await chatItems.before(input.sessionId, stored[0]?.seq ?? (at as number), need)
+    let page: ChatItemsPage
+    try {
+      page = after
+        ? await chatItems.after(input.sessionId, stored.at(-1)?.seq ?? (at as number), need)
+        : stored.length === 0 && at === undefined
+          ? await chatItems.newest(input.sessionId, need)
+          : await chatItems.before(input.sessionId, stored[0]?.seq ?? (at as number), need)
+    } catch (err) {
+      // The storage did not answer for a pack further on: the page ends short of it (POD-9535).
+      if (stored.length > 0 && err instanceof UnreadableChatPack) break
+      throw err
+    }
     rev ??= page.head
     stored = after ? [...stored, ...page.items] : [...page.items, ...stored]
     if (page.items.length === 0 || (page.packed !== true && page.items.length < need)) {

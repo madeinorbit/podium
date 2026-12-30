@@ -6,6 +6,7 @@ import { DaemonReadiness, MachinePresenceSource } from '../entities/machine'
 import type { SessionFinalState } from '../entities/session'
 import { Geometry } from '../fields/session'
 import { PresenceIdentity } from '../identity/presence'
+import { boundedArray } from '../wire-bounds'
 
 /** `machine.condition` — the server's view of the daemon connection. */
 export const MachineConditionLive = z.object({
@@ -101,15 +102,15 @@ export const AGENT_DETAIL_LENGTH = 200
 export const AGENT_DETAIL_TASKS = 20
 export const SessionAgentDetail = z.object({
   line: z.string().max(AGENT_DETAIL_LENGTH).nullable(),
-  tasks: z
-    .array(
-      z.object({
-        id: z.string().min(1).max(AGENT_DETAIL_LENGTH),
-        title: z.string().max(AGENT_DETAIL_LENGTH),
-        kind: z.enum(['agent', 'command', 'timer']),
-      }),
-    )
-    .max(AGENT_DETAIL_TASKS),
+  // Refused by its length before any element is read (POD-8679, POD-9526): a daemon sends it.
+  tasks: boundedArray(
+    z.object({
+      id: z.string().min(1).max(AGENT_DETAIL_LENGTH),
+      title: z.string().max(AGENT_DETAIL_LENGTH),
+      kind: z.enum(['agent', 'command', 'timer']),
+    }),
+    AGENT_DETAIL_TASKS,
+  ),
 })
 export type SessionAgentDetail = z.infer<typeof SessionAgentDetail>
 

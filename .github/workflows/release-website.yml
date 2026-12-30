@@ -86,4 +86,10 @@ jobs:
             -H 'X-GitHub-Api-Version: 2026-03-10' -f ref=main --jq .workflow_run_id)
           [[ "$run_id" =~ ^[0-9]+$ ]] && ((run_id > 0)) || { echo 'Site dispatch did not return a run ID'; exit 1; }
           echo "Website deployment: https://github.com/$site_repo/actions/runs/$run_id"
+          # Dispatch can return the id before the run is readable (a 404 on v0.4.0).
+          # Retry only the lookup. Never dispatch twice or retry a failed deployment.
+          for delay in 1 2 4 8 16; do
+            if gh api --silent "repos/$site_repo/actions/runs/$run_id"; then break; fi
+            sleep "$delay"
+          done
           gh run watch "$run_id" --repo "$site_repo" --exit-status --interval 15

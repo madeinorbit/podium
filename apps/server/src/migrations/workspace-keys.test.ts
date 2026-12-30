@@ -590,7 +590,7 @@ describe('POD-7024 — the workspace keys migration', () => {
     const size = statSync(path).size
     const before = contentOf(db)
     expect(() => upgrade(db, path, () => Math.ceil(2.5 * size) - 1)).toThrow(
-      /not enough free disk space.*Nothing was changed/,
+      /not enough free disk space.*migration has not started/,
     )
     expect(retainedSnapshotPaths(path)).toEqual([])
     expect(contentOf(db)).toEqual(before)
