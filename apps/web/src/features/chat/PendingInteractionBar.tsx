@@ -1,11 +1,12 @@
 import type { PendingInteractionAction, PendingInteractionCard } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model/browser'
-import { OctagonAlert, ShieldAlert } from 'lucide-react'
+import { OctagonAlert, ShieldAlert, SquareTerminal } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { type JSX, useId, useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 import { useAnswerSession } from './answer-session'
+import { useOpenTerminal } from './open-terminal'
 import { usePoolInteractionCards } from './use-pool-notices'
 
 /**
@@ -74,6 +75,7 @@ const InteractionPrompt = observer(function InteractionPrompt({
   answerSession: ReturnType<typeof useAnswerSession>
 }) {
   const promptId = useId()
+  const openTerminal = useOpenTerminal()
   const [sending, setSending] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -151,6 +153,19 @@ const InteractionPrompt = observer(function InteractionPrompt({
             </Button>
           ))}
         </div>
+      )}
+      {card.inTerminal && openTerminal && (
+        <Button
+          type="button"
+          data-testid="pending-interaction-open-terminal"
+          aria-describedby={promptId}
+          variant="outline"
+          className="h-auto min-h-8 px-3 py-1 text-xs pointer-coarse:min-h-11"
+          onClick={openTerminal}
+        >
+          <SquareTerminal size={12} aria-hidden="true" />
+          Answer in terminal
+        </Button>
       )}
       {error !== null && (
         <p role="alert" className="basis-full text-xs text-destructive">

@@ -620,7 +620,6 @@ export class InteractionService {
       const outlived = (row: InteractionRow): boolean =>
         driverOwned === true &&
         state !== 'unknown' &&
-        row.status === 'asked' &&
         row.answerable === 'keystroke-emulated' &&
         (row.kind === 'question' || row.kind === 'permission') &&
         Date.parse(row.askedAt) < Date.parse(input.next.since)
@@ -1379,9 +1378,9 @@ export class InteractionService {
    * driver. The driver refuses an answer it cannot type and nothing is sent —
    * see the terminal driver's `answer()`, whose refusal keeps the ask open.
    *
-   * PROSE IS EXCLUDED, and it is not a hedge. A `plan-approval`, `login` or
+   * PROSE IS EXCLUDED, and it is not a hedge. A `login` or
    * `recovery` answer is not a menu selection — it is text delivered as an
-   * ordinary turn over the durable send path, which is why these three are the
+   * ordinary turn over the durable send path, which is why these two are the
    * exact set {@link deliver} gives `textFallback`. The synthesis that raises
    * them says the same thing in the other direction: they are deliberately NOT
    * `structured` because "the ANSWER is prose the durable send path delivers,
@@ -1389,8 +1388,8 @@ export class InteractionService {
    * `structured` would route it to a driver with nothing to reply to." Routing
    * them here would do precisely that.
    *
-   * A `permission` answer never reaches this function at all — POD-707 refuses
-   * it before the row is claimed, and that is unchanged.
+   * A keystroke `permission` or `plan-approval` answer never reaches this function
+   * at all: {@link unsupportedAnswerReason} refuses it before the row is claimed.
    */
   private async answeredByDriver(
     row: InteractionRow,
@@ -1399,9 +1398,7 @@ export class InteractionService {
   ): Promise<boolean> {
     if (row.answerable === 'structured') return true
     if (row.answerable !== 'keystroke-emulated') return false
-    if (answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery') {
-      return false
-    }
+    if (answer.kind === 'login' || answer.kind === 'recovery') return false
     // Persisted provenance, independent of a later binding's delivery mode.
     // These fingerprints are minted only by the admitted runtime ingress.
     if (row.fingerprint === `runtime:${row.id}`) return true
@@ -1500,21 +1497,19 @@ export class InteractionService {
         sessionId: row.sessionId,
         answer: text,
         principal,
-        // A plan verdict and a login report are PROSE, not menu digits: there is
-        // no native menu for them, and the durable resumeAndSend path is how
-        // they reach the agent. A permission or question answer must hit the
+        // A login report is PROSE, not menu digits: there is
+        // no native menu for it, and the durable resumeAndSend path is how
+        // it reaches the agent. A permission or question answer must hit the
         // live menu, so it gets no fallback — free text landing on top of an
         // open menu is the failure the delivery gate exists to prevent.
         //
-        // A `recovery` verdict joins them (POD-2414): a resume decision and a
+        // A `recovery` verdict joins it (POD-2414): a resume decision and a
         // failure acknowledgement are prose too, and the ask that carries them
         // is raised precisely when there is no menu — at startup, or after a
         // turn died. `resumeAndSend` is the path that wakes a parked session and
         // queues while one is still starting, which is what makes a STARTING
         // recovery answerable instead of deadlocked.
-        ...(answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery'
-          ? { textFallback: true }
-          : {}),
+        ...(answer.kind === 'login' || answer.kind === 'recovery' ? { textFallback: true } : {}),
       })
       // ALSO TYPED, and this is the correction that matters (POD-2414 third
       // pass). Every `ok: false` from the delivery gate is a PRE-SEND refusal —
@@ -1621,6 +1616,15 @@ export function unsupportedAnswerReason(
       'pressed programmatically. Answer it at the terminal.'
     )
   }
+  // A PLAN DIALOG TAKES NO PROSE. A terminal reports a plan only while its dialog stands, and a
+  // message goes in only once the dialog is gone: a verdict sent as one closed the card, reached
+  // nobody and was dropped. Its rows vary like a permission's, so nothing presses them either.
+  if (row.kind === 'plan-approval') {
+    return (
+      'a plan waiting in a terminal dialog cannot be answered from outside: a message cannot ' +
+      'reach the agent while the dialog is open. Answer it at the terminal.'
+    )
+  }
   return null
 }
 
@@ -1631,13 +1635,13 @@ export function unsupportedAnswerReason(
  * filled with a guess: an elicitation is a form, and typing something at a
  * terminal that is waiting for structured content would be worse than refusing.
  *
- * There is NO `permission` arm, and its absence is the POD-707 rule made
- * structural — see {@link unsupportedAnswerReason}. A permission answer never
- * reaches this function.
+ * A `permission` or a `plan-approval` has none either: {@link unsupportedAnswerReason}
+ * refuses both before they get here.
  */
 function deliverableText(answer: InteractionAnswer): string | null {
   switch (answer.kind) {
     case 'permission':
+    case 'plan-approval':
       return null
     case 'question': {
       // The digit path takes 1-based indices; `matchAnswerToOptions` reads a
@@ -1648,10 +1652,6 @@ function deliverableText(answer: InteractionAnswer): string | null {
       if (first.text !== undefined) return first.text
       return first.optionIndices.join(',')
     }
-    case 'plan-approval':
-      return answer.decision === 'approve'
-        ? 'Approved — go ahead with the plan.'
-        : `Not yet.${answer.feedback ? ` ${answer.feedback}` : ''}`
     case 'login':
       return answer.outcome === 'completed'
         ? 'The credential has been refreshed — please retry.'

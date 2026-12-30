@@ -435,6 +435,29 @@ describe('the end writes the row (1, 6, 8, A)', () => {
     })
   })
 
+  // A restarted driver gives the menu that stands a new id: it typed nothing.
+  const lostMenu = async (id: string) => {
+    await ask(id, 'keystroke-emulated', 'question')
+    await answer(id, PICK)
+    await connect()
+    return async () => {
+      await result(answerCommandId(id), { state: 'failed', reason: 'unknown-interaction' })
+      return await row(id)
+    }
+  }
+
+  it('failed `unknown-interaction` of a terminal menu: the ask is open again', async () => {
+    const end = await lostMenu('ixn-lost')
+    expect(await end()).toMatchObject({ status: 'asked' })
+    await nothingParked()
+  })
+
+  it('failed `unknown-interaction` of a menu the session is past: it stays gone', async () => {
+    const end = await lostMenu('ixn-past')
+    await h.store.interactions.overtake('ixn-past', new Date().toISOString())
+    expect(await end()).toMatchObject({ status: 'answered', deliveredVia: 'unverified' })
+  })
+
   it('failed `partial-delivery`: answered, unverified', async () => {
     expect(await refusal('ixn-pd', 'partial-delivery')).toMatchObject({
       status: 'answered',

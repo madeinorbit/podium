@@ -39,9 +39,14 @@
  * | assistant refused), `prepare-failed`             |                                          |
  * | failed `already-answered`                        | superseded                               |
  * | failed `expired`                                 | expired                                  |
+ * | failed `unknown-interaction` of a terminal menu  | reopened, unless the session is past it  |
  * | failed `unknown-interaction`, `partial-delivery` | answered, `unverified`                   |
  * | unknown, expired, cancelled, any other failure   | answered, `unverified`; a default answer |
  * |                                                  | is reopened, unless the session is past it |
+ *
+ * A TERMINAL MENU ITS DRIVER DOES NOT KNOW: a restarted driver gives the menu that stands a new id,
+ * so it typed nothing and the agent may still ask. The card must not disappear with it; the next
+ * state that asks nothing closes it.
  *
  * "The session is past it": a closer passed the row while its answer was out (`expired_at` set,
  * `InteractionsRepository.overtake`), the session ended or was deleted, or a fresh ask with the
@@ -272,7 +277,8 @@ export async function settleAnswer(
     return
   }
   const refusal = command.state === 'failed' ? (command.reason ?? '') : ''
-  if (KEEPS_ASK_OPEN.has(refusal) || neverHandedOver(command, refusal)) {
+  const menuNotKnown = refusal === 'unknown-interaction' && row.answerable === 'keystroke-emulated'
+  if (KEEPS_ASK_OPEN.has(refusal) || menuNotKnown || neverHandedOver(command, refusal)) {
     if (!(await reopenUnlessPast(store, row, body))) await unverified()
     return
   }
@@ -319,7 +325,7 @@ const REFUSAL_SENTENCES: Readonly<Record<string, string>> = {
   'already-answered': 'The question was already answered.',
   expired: 'The question is no longer open.',
   'unknown-interaction':
-    "The agent's program no longer has this question; check the session before answering again.",
+    'Podium lost track of this question, for example in a restart. If the agent still asks, answer it in the terminal.',
   'partial-delivery': 'Only part of the answer reached the agent; check the session.',
 }
 

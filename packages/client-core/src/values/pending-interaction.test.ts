@@ -56,6 +56,23 @@ describe('pendingInteractionCard', () => {
     expect(without.actions.map((a) => a.id)).toEqual(['allow', 'deny'])
   })
 
+  it('shows a plan in a terminal without buttons, and offers a verdict only over a protocol', () => {
+    const plan = (answerable: string) =>
+      pendingInteractionCard(
+        row({
+          kind: 'plan-approval',
+          answerable,
+          payload: { v: 1, plan: '1. Add a.txt', autoAcceptOffered: false },
+        }),
+      )
+    const terminal = plan('keystroke-emulated')
+    expect(terminal).toMatchObject({ detail: '1. Add a.txt', actions: [], inTerminal: true })
+    expect(terminal.note).toContain('Answer it in the terminal')
+    const chat = plan('structured')
+    expect(chat.actions.map((a) => a.id)).toEqual(['approve', 'reject'])
+    expect(chat.inTerminal).toBeUndefined()
+  })
+
   it('defers a readable KEYSTROKE question to the transcript card', () => {
     const card = pendingInteractionCard(
       row({

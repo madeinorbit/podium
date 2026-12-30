@@ -517,6 +517,25 @@ describe('InteractionService — answering', () => {
     expect(await svc.get(id)).toMatchObject({ status: 'asked' })
   })
 
+  it('REFUSES a verdict on a plan in a terminal, sends nothing, and leaves the plan open', async () => {
+    const { svc, delivered } = harness()
+    const need = { kind: 'plan' as const, summary: '1. Add a.txt' }
+    const since = '2026-09-15T00:00:00.000Z'
+    await svc.onStateChanged({ sessionId: S, next: { state: 'blocked', since, need } })
+    const id = (await svc.listOpen())[0]!.id
+    for (const verdict of ['approve', 'reject', 'Split step 2 first']) {
+      const outcome = await answerAs(svc, id, verdict)
+      expect(outcome).toMatchObject({ ok: false, reason: 'not-yet-supported' })
+      expect(outcome.detail).toContain('Answer it at the terminal')
+    }
+    expect(delivered).toEqual([])
+    expect(await svc.get(id)).toMatchObject({ status: 'asked' })
+    // It goes when the dialog does.
+    const next: AgentState = { state: 'working', since: '2026-09-15T00:01:00.000Z' }
+    await svc.onStateChanged({ sessionId: S, next })
+    expect(await svc.listOpen()).toEqual([])
+  })
+
   it('REFUSES a structured answer — no protocol driver exists yet', async () => {
     const { svc, store, delivered } = harness()
     await store.insert({

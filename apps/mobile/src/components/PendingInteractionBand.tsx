@@ -8,6 +8,7 @@ import { useLayoutMargin } from '../hooks/useLayoutMargin'
 import { useAnswerSession } from '../lib/answer-session'
 import { color, font, leading, sans, space } from '../theme/theme'
 import { decisionTile } from './decision-tile'
+import { useOpenTerminal } from './open-terminal'
 import { PressableScale } from './PressableScale'
 
 /**
@@ -44,6 +45,7 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
   const { height } = useWindowDimensions()
   const layoutMargin = useLayoutMargin()
   const answerSession = useAnswerSession()
+  const openTerminal = useOpenTerminal()
   const [sending, setSending] = useState<string | null>(null)
   const [error, setError] = useState<{ id: string; message: string } | null>(null)
   if (cards.length === 0) return null
@@ -126,6 +128,20 @@ const PendingInteractionBandBody = observer(function PendingInteractionBandBody(
                   </Text>
                 </PressableScale>
               ))}
+            </View>
+          ) : null}
+          {card.inTerminal && openTerminal ? (
+            <View style={styles.actions}>
+              <PressableScale
+                testID="pending-interaction-open-terminal"
+                accessibilityRole="button"
+                accessibilityLabel="Answer in terminal"
+                hitSlop={6}
+                onPress={openTerminal}
+                style={({ pressed }) => [styles.action, pressed && styles.actionPressed]}
+              >
+                <Text style={styles.actionLabel}>Answer in terminal</Text>
+              </PressableScale>
             </View>
           ) : null}
           {error?.id === card.id ? (
