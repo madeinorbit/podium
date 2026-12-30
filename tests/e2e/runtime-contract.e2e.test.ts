@@ -400,6 +400,9 @@ writeFileSync(${JSON.stringify(readyPath)}, 'ready')
         ended: 'stopped',
       })
 
+      // The interrupt acknowledgement and its saved activity report travel
+      // separately. Park refuses a session whose last report is still working.
+      await waitFor(async () => (await agent())?.state === 'idle')
       // The resume ref was minted by the real hooks. Park now succeeds, and
       // the daemon confirms that its process ended on the park command.
       expect(await sessions.hibernateSession({ sessionId })).toMatchObject({ ok: true })
