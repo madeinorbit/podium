@@ -18,7 +18,6 @@ import {
   orderIssues,
   reposToViews,
   sessionAsksOnIssue,
-  sessionAtWork,
   sessionNeedsHuman,
   sessionsForIssueNav,
   tallyMissionBuckets,
@@ -29,8 +28,11 @@ import { defaultSeat } from '@podium/client-graph/mission-seat'
 import { asIssueId, dedupeSessionsByResume, isFinished } from '@podium/model'
 import {
   coordinatedSeat,
+  coordinatedStanding,
   coordinatorLive,
+  countsAsWorking,
   leafTasks,
+  sessionStanding,
   worksNow,
 } from '@podium/model/browser'
 import { expect } from 'vitest'
@@ -293,9 +295,14 @@ function referenceDeck(
             coordinated ? (session) => verdict(session).asks : undefined,
           )
         : row.sessions.some((session) =>
-            coordinated
-              ? !session.archived && session.status !== 'exited' && verdict(session).working
-              : sessionAtWork(session),
+            countsAsWorking(
+              coordinated
+                ? coordinatedStanding(verdict(session))
+                : sessionStanding(session, {
+                    issueClosed: isFinished(byIssue.get(session.issueId ?? '') ?? {}),
+                    pendingInteractions: pending.get(session.sessionId) ?? 0,
+                  }),
+            ),
           )
     if (matched) matches.add(row.issue.id)
   }
