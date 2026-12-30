@@ -121,6 +121,7 @@ type PastLine = {
   state?: unknown
   request_id?: unknown
   request?: { tool_use_id?: unknown }
+  subtype?: unknown
   response?: { request_id?: unknown }
   message?: { content?: unknown }
 }
@@ -136,7 +137,8 @@ type PastLine = {
  * The CLI does not ask an open question again on a new handshake, but under
  * `--replay-user-messages` it echoes each answer it gets (both measured on
  * 2.1.358). So a request without its echo is one it still waits for. A tool
- * that has returned settles its question too, whatever was echoed.
+ * that has returned settles its question too, whatever was echoed, and a CLI
+ * that says it is idle waits for none.
  */
 export function turnInPast(lines: readonly string[], opener: string): TurnInPast {
   const own = opener.toLowerCase()
@@ -144,7 +146,10 @@ export function turnInPast(lines: readonly string[], opener: string): TurnInPast
   const waiting = new Map<unknown, { text: string; toolUseId: unknown }>()
   let result: string | undefined
   for (const text of lines) {
-    if (!/"(command_lifecycle|result|tool_result|control_[a-z_]+)"/.test(text)) continue
+    if (
+      !/"(command_lifecycle|result|tool_result|session_state_changed|control_[a-z_]+)"/.test(text)
+    )
+      continue
     let line: PastLine
     try {
       line = JSON.parse(text)
@@ -154,6 +159,9 @@ export function turnInPast(lines: readonly string[], opener: string): TurnInPast
     switch (line.type) {
       case 'result':
         result = queued.size === 0 ? text : undefined
+        break
+      case 'system':
+        if (line.subtype === 'session_state_changed' && line.state === 'idle') waiting.clear()
         break
       case 'control_request':
         waiting.set(line.request_id, { text, toolUseId: line.request?.tool_use_id })

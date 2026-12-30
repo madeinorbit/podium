@@ -273,6 +273,8 @@ export function createClaudeSdkSessionRuntime(deps: ClaudeSdkSessionDeps): Daemo
     ...(deps.agentDetail ? { agentDetail: deps.agentDetail } : {}),
     observeEngine: (sessionId, listener) =>
       deps.engine.observeEngine?.(sessionId, listener) ?? (() => {}),
+    ...(deps.engine.answerRequest ? { answerRequest: deps.engine.answerRequest } : {}),
+    ...(deps.engine.interruptEngine ? { interruptEngine: deps.engine.interruptEngine } : {}),
     attachEngine: async (input) => await deps.engine.attachEngine?.(input),
     engineOutputSeq: (sessionId) => deps.engine.engineOutputSeq?.(sessionId),
     ...(engineProcessFor ? { processFor: engineProcessFor } : {}),

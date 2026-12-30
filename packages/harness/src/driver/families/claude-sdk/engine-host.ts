@@ -66,6 +66,7 @@ import {
 import { type RingReplay, replayRing, turnInPast } from './ring-replay.js'
 import type {
   ClaudeEngineNews,
+  ClaudeSdkInterruptAck,
   ClaudeSdkRejoinedTurn,
   ClaudeSdkRuntimeHost,
   ClaudeSdkStreamPosition,
@@ -450,6 +451,8 @@ export interface ClaudeEngineHost {
   releaseEngines(): void
   /** The three ports the agent state needs; see the runtime host's. */
   observeEngine?: ClaudeSdkRuntimeHost['observeEngine']
+  answerRequest?: ClaudeSdkRuntimeHost['answerRequest']
+  interruptEngine?: ClaudeSdkRuntimeHost['interruptEngine']
   attachEngine?: ClaudeSdkRuntimeHost['attachEngine']
   engineOutputSeq?: ClaudeSdkRuntimeHost['engineOutputSeq']
   /**
@@ -705,6 +708,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       ...(spec.contextPrompt ? { contextPrompt: spec.contextPrompt } : {}),
       ...(claudeSessionId ? { sessionId: claudeSessionId } : {}),
       ...(boundary ? { boundaryContext: boundary.respond } : {}),
+      onOwnRequest: (request) => tell(sessionId, { kind: 'request', request }),
       onNativePayload: (raw) => {
         for (const listener of nativeListeners.get(sessionId) ?? []) {
           try {
@@ -817,7 +821,8 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       accepted: Promise.resolve(),
       exited: turn.exited,
       ...turnControls(sessionId, { turn, tornDown: false }),
-      begin: () => replay.start(result !== undefined ? [result] : open),
+      // A request that follows our turn's end is one of a run Claude started itself.
+      begin: () => replay.start(result !== undefined ? [result, ...open] : open),
     }
   }
 
@@ -829,7 +834,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     const { sessionId } = input
     const survivor = await takeUp(sessionId)
     if (!survivor) return
-    const { held, replay } = survivor
+    const { held, replay, past } = survivor
     const spec = spawnSpec({ ...input, turn: { text: '' }, newConversation: false })
     bindClient(sessionId, held, spec, replay).catch((err: unknown) => {
       // Released, not ended: the next turn attaches to it anew.
@@ -840,7 +845,8 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       held.attachment.dispose()
       tell(sessionId, { kind: 'lost' })
     })
-    replay.start([])
+    // What a run Claude started itself still waits for.
+    replay.start(turnInPast(past, '').unanswered.filter((text) => !isHook(text)))
   }
 
   /**
@@ -1118,6 +1124,16 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
       await done
     },
 
+    answerRequest(sessionId, interactionId, answer) {
+      engines.get(sessionId)?.client.answerPermission(interactionId, answer)
+    },
+
+    async interruptEngine(sessionId) {
+      const held = engines.get(sessionId)
+      if (!held) return { outcome: 'unconfirmed', detail: 'no Claude engine is attached' }
+      return await stopOrSignal(sessionId, held.client)
+    },
+
     engineOutputSeq: (sessionId) => engines.get(sessionId)?.handled?.(),
 
     async stopEngine(sessionId, retire) {
@@ -1297,6 +1313,24 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
     return { done, accepted, exited, ...turnControls(sessionId, live) }
   }
 
+  async function stopOrSignal(
+    sessionId: SessionId,
+    running: Pick<ClaudeStreamClient, 'requestInterrupt'>,
+  ): Promise<ClaudeSdkInterruptAck> {
+    const ack = await running.requestInterrupt()
+    if (ack.outcome === 'unconfirmed') {
+      // A wedged CLI never acks (synara): SIGINT via the host is the
+      // escalation, and `unconfirmed` stays the honest answer — the
+      // signal was sent, not confirmed.
+      try {
+        engines.get(sessionId)?.attachment.connection.signal(2)
+      } catch {
+        // The engine is already gone; the answer stands.
+      }
+    }
+    return ack
+  }
+
   /** What a turn's owner does to it, over whichever stream turn runs it. */
   function turnControls(
     sessionId: SessionId,
@@ -1342,18 +1376,7 @@ export function createClaudeEngineHost(deps: ClaudeEngineHostDeps): ClaudeEngine
             detail: 'the Claude stream turn had not started when the interrupt arrived',
           }
         }
-        const ack = await turn.requestInterrupt()
-        if (ack.outcome === 'unconfirmed') {
-          // A wedged CLI never acks (synara): SIGINT via the host is the
-          // escalation, and `unconfirmed` stays the honest answer — the
-          // signal was sent, not confirmed.
-          try {
-            engines.get(sessionId)?.attachment.connection.signal(2)
-          } catch {
-            // The engine is already gone; the answer stands.
-          }
-        }
-        return ack
+        return await stopOrSignal(sessionId, turn)
       },
       answerPermission(interactionId, answer) {
         engines.get(sessionId)?.client.answerPermission(interactionId, answer)

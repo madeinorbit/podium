@@ -552,6 +552,8 @@ export interface ClaudeStreamClient {
     options: { userMessageUuid: string; queued: readonly string[] },
   ): ClaudeStreamTurn
   answerPermission(interactionId: string, answer: ClaudePermissionAnswer): void
+  /** Stop whatever the CLI runs, a turn of ours or not. */
+  requestInterrupt(): Promise<ClaudeStreamInterruptAck>
   close(): void
 }
 
@@ -605,6 +607,8 @@ export function createClaudeStreamClient(
     /** Every raw payload, before family translation. Native selection stays
      * in the adapter; observing cannot block the transport pump. */
     onNativePayload?(raw: unknown): void
+    /** A request of a run Claude started itself: it came with no turn open (POD-9465). */
+    onOwnRequest?(request: ClaudeStreamPermissionRequest): void
   },
 ): ClaudeStreamClient {
   const namedSessionId = spec.sessionId ?? ''
@@ -904,6 +908,22 @@ export function createClaudeStreamClient(
     )
   }
 
+  function requestInterrupt(): Promise<ClaudeStreamInterruptAck> {
+    const requestId = randomUUID()
+    const answered = new Promise<ClaudeStreamInterruptAck>((res) => {
+      pendingAcks.set(requestId, res)
+    })
+    const deadline = setTimeout(() => {
+      pendingAcksReceive(requestId, {
+        outcome: 'unconfirmed',
+        detail: 'the Claude model host did not confirm the interrupt in time',
+      })
+    }, CLAUDE_STREAM_INTERRUPT_ACK_MS)
+    deadline.unref?.()
+    sendInterrupt(requestId)
+    return answered.finally(() => clearTimeout(deadline))
+  }
+
   function onLine(line: string): void {
     let msg: Record<string, unknown>
     try {
@@ -975,7 +995,8 @@ export function createClaudeStreamClient(
           ...(req.permission_suggestions ? { suggestions: req.permission_suggestions } : {}),
           toolUseId: typeof req.tool_use_id === 'string' ? req.tool_use_id : '',
         })
-        openTurn?.callbacks.onPermission({
+        const ask = openTurn ? openTurn.callbacks.onPermission : spec.onOwnRequest
+        ask?.({
           id: interactionId,
           toolName: req.tool_name ?? 'unknown',
           ...(req.input !== undefined ? { input: req.input } : {}),
@@ -1486,30 +1507,6 @@ export function createClaudeStreamClient(
           }
         })
     }
-    const requestInterruptFor = (requestId: string): Promise<ClaudeStreamInterruptAck> => {
-      const answered = new Promise<ClaudeStreamInterruptAck>((res) => {
-        pendingAcks.set(requestId, res)
-      })
-      const deadline = setTimeout(() => {
-        const resolveAck = pendingAcks.get(requestId)
-        if (resolveAck) {
-          pendingAcks.delete(requestId)
-          resolveAck({
-            outcome: 'unconfirmed',
-            detail: 'the Claude model host did not confirm the interrupt in time',
-          })
-        }
-      }, CLAUDE_STREAM_INTERRUPT_ACK_MS)
-      deadline.unref?.()
-      turn.interruptRequested = true
-      sendInterrupt(requestId)
-      return answered
-        .then((ack) => {
-          if (ack.outcome === 'rejected') turn.interruptRequested = false
-          return ack
-        })
-        .finally(() => clearTimeout(deadline))
-    }
     return {
       done,
       accepted,
@@ -1553,7 +1550,12 @@ export function createClaudeStreamClient(
           writeLine(userMessageLine(steerPrompt, id))
         })
       },
-      requestInterrupt: () => requestInterruptFor(randomUUID()),
+      requestInterrupt: async () => {
+        turn.interruptRequested = true
+        const ack = await requestInterrupt()
+        if (ack.outcome === 'rejected') turn.interruptRequested = false
+        return ack
+      },
       answerPermission,
       exited,
     }
@@ -1621,6 +1623,7 @@ export function createClaudeStreamClient(
       }
     },
     answerPermission,
+    requestInterrupt,
     close() {
       if (closed) return
       closed = true
