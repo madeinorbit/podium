@@ -222,12 +222,20 @@ export function reportAgents(
       // A row the pool let go of says nothing: its agent runs on.
       if (!row) continue
       const held = lastValue(live.sessionActivityFeed.get(id))
-      const [entry] = fixtureFeedEntries([{ ...row, sessionId: id, lastActiveAt: null }])
+      const [entry] = fixtureFeedEntries([{ ...row, sessionId: id }])
       if (!entry) {
         if (held) removed.push(id)
-      } else if (!held || !compareStructural(held.agent, entry.agent))
-        // What a test set itself on an entry stands; only the agent follows the row.
-        changed.push({ ...entry, ...held, agent: entry.agent })
+      } else if (
+        !held ||
+        !compareStructural(held.agent, entry.agent) ||
+        (row.activityAt !== undefined && entry.activityAt !== held.activityAt)
+      )
+        changed.push({
+          ...entry,
+          ...held,
+          activityAt: entry.activityAt ?? held?.activityAt ?? null,
+          agent: entry.agent,
+        })
     }
     moved.clear()
     if (changed.length + removed.length > 0)

@@ -12,6 +12,7 @@ import { missions } from './mission'
 import { navigationActivity } from './navigation-activity'
 import type { MobxPool } from './pool'
 import { createPoolProjection } from './runtime-pool'
+import { sessionRow } from './session-row'
 import type { SliceIssue } from './shared/slice-types'
 import { LOADING } from './worklist/rollup'
 
@@ -29,9 +30,9 @@ export function createPoolNavigationProvider(pool: MobxPool): NavigationProvider
         issueId: id,
         archived: false,
       })) {
-        const row = omitGone(pool.row('session', key))
+        const row = sessionRow(pool, key)
         if (row === LOADING) return NAVIGATION_LOADING
-        if (row) rows.push(row as unknown as SessionView)
+        if (row) rows.push(row)
       }
       return rows
     },
@@ -65,8 +66,8 @@ export function createPoolNavigationProvider(pool: MobxPool): NavigationProvider
       const key = parseSessionRef(token) ? pool.queries.sessionReferenceId(token) : id
       // No publication means the reference index cannot establish absence yet.
       if (!key) return pool.deviceIndex().version === 0 ? NAVIGATION_LOADING : undefined
-      const row = omitGone(pool.row('session', key))
-      return row === LOADING ? NAVIGATION_LOADING : (row as SessionView | undefined)
+      const row = sessionRow(pool, key)
+      return row === LOADING ? NAVIGATION_LOADING : row
     },
     sessionMembership(id) {
       const row = omitGone(pool.row('session', id))

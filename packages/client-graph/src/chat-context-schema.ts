@@ -80,7 +80,7 @@ const CHAT_CONTEXT_SCHEMA = {
       'name',
       'archived',
       'status',
-      'lastActiveAt',
+      'activityAt',
       'agentKind',
       'resume',
     ],

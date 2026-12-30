@@ -13,7 +13,8 @@ export interface FedSession {
   readonly sessionId: string
   readonly status?: string | null
   readonly agentKind?: string | null
-  readonly lastActiveAt?: string | null
+  readonly activityAt?: string | null
+  readonly turnFinishedAt?: string | null
   /** As the record stores it, or already in the new form. */
   readonly agentState?: AgentRuntimeState | AgentState | null
 }
@@ -48,22 +49,32 @@ const joinedSessions = new WeakMap<object, object>()
  * app through {@link fixtureFeedEntries} alone.
  */
 export function storedSession<T extends object>(session: T): T {
-  const { status, agentState } = joinedSession(session) as {
+  const { status, agentState, activityAt, turnFinishedAt } = joinedSession(session) as {
     status?: string | null
+    activityAt?: string | null
+    turnFinishedAt?: string | null
     agentState?: AgentState | null
   }
-  if (!agentState || status === 'live' || status === 'starting') return session
+  if (status === 'live' || status === 'starting' || (!agentState && !activityAt && !turnFinishedAt))
+    return session
   let row = storedSessions.get(session)
   if (!row) {
-    const { state, since = NO_TIME, need, error, outcome, turnFinishedAt } = agentState
-    const finished = turnFinishedAt ?? (outcome === 'done' ? since : undefined)
-    const { agentState: _agentState, ...own } = session as T & { agentState?: unknown }
+    const { state, since = NO_TIME, need, error, outcome } = agentState ?? {}
+    const finished =
+      turnFinishedAt ?? agentState?.turnFinishedAt ?? (outcome === 'done' ? since : undefined)
+    const {
+      agentState: _agentState,
+      activityAt: _activityAt,
+      turnFinishedAt: _finished,
+      ...own
+    } = session as T & Partial<FedSession>
     row = {
-      ...own,
+      ...(activityAt && { finalActivityAt: activityAt }),
       ...((state === 'blocked' || state === 'error') && {
         finalState: { state, since, ...(need && { need }), ...(error && { error }) },
       }),
       ...(finished !== undefined && { finalTurnFinishedAt: finished }),
+      ...own,
     }
     storedSessions.set(session, row)
   }
@@ -78,7 +89,7 @@ const storedSessions = new WeakMap<object, object>()
  */
 export function fixtureFeedEntries(sessions: Iterable<FedSession>): ActivityFeedEntry[] {
   const entries: ActivityFeedEntry[] = []
-  for (const { sessionId, status, agentKind, lastActiveAt, agentState } of sessions) {
+  for (const { sessionId, status, agentKind, activityAt, agentState, turnFinishedAt } of sessions) {
     if (status !== 'live' && status !== 'starting') continue
     const state =
       agentState && 'phase' in agentState
@@ -86,10 +97,13 @@ export function fixtureFeedEntries(sessions: Iterable<FedSession>): ActivityFeed
         : (agentState ?? undefined)
     entries.push({
       id: sessionId,
-      activityAt: lastActiveAt ?? null,
+      activityAt: activityAt ?? null,
       busy: false,
       live: true,
-      agent: agentKind === 'shell' || state === undefined ? null : feedAgent(state),
+      agent:
+        agentKind === 'shell' || state === undefined
+          ? null
+          : feedAgent(turnFinishedAt ? { ...state, turnFinishedAt } : state),
     })
   }
   return entries

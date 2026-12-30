@@ -385,7 +385,7 @@ export class IssuePageRow {
       !this.issue.deletedAt &&
       (!Number.isFinite(at) ||
         Date.parse(this.issue.updatedAt) > at ||
-        this.issue.memberLatestActivity > at)
+        this.issue.memberLatestTurnMs > at)
     )
   }
   @lazy get presence() {

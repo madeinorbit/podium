@@ -415,7 +415,7 @@ export const NO_TARGET_EXCLUSIONS: AutomationTargetExclusions = {
  */
 export function automationTargetChoices(
   repos: readonly GitRepositoryWire[],
-  sessions: readonly Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>[],
+  sessions: readonly Pick<SessionView, 'cwd' | 'activityAt'>[],
   views: readonly MachineView<MachineFacts>[],
   currentPath?: string | null,
 ): { choices: AutomationTargetChoice[]; excluded: AutomationTargetExclusions } {
@@ -498,7 +498,7 @@ export function automationTargetChoices(
 function usageAt(
   repos: readonly GitRepositoryWire[],
   path: string,
-  sessions: readonly Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>[],
+  sessions: readonly Pick<SessionView, 'cwd' | 'activityAt'>[],
 ): number {
   const repo = repos.find((r) => r.path === path)
   return repo ? repoUsageAt(repo, [...sessions]) : 0

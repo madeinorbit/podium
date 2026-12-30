@@ -1,5 +1,11 @@
-import type { AgentNowRecord, Reading, SessionFeedActivity } from '@podium/client-core/live'
+import type {
+  AgentNow,
+  AgentNowRecord,
+  Reading,
+  SessionFeedActivity,
+} from '@podium/client-core/live'
 import { agentNowOf, lastValue } from '@podium/client-core/live'
+import { sessionUnread } from '@podium/client-core/values'
 import { machinePathAncestors, machinePathKey, machinePathSeparator } from '@podium/model/browser'
 import { SideMap } from '@podium/sync/side-state'
 import type { SliceSession } from './slice-types'
@@ -39,38 +45,36 @@ export function withAgentNow<T extends SliceSession>(
   reading: Reading<SessionFeedActivity> | undefined,
 ): T {
   if (row.status !== 'live' && row.status !== 'starting') return row
-  const { state, live } = agentNowOf(row as AgentNowRecord, reading)
-  return { ...row, agentState: state, agentStateLive: live }
+  return {
+    ...row,
+    ...currentAgentFields(row, agentNowOf(row as AgentNowRecord, reading)),
+    activityAt: sessionActivityAtOf(row.status, row.activityAt, reading),
+  }
 }
 
-/**
- * When a session was last active (epoch ms): the newer of its record's
- * `lastActiveAt` and the activity reading's time, live or last known, so it
- * never goes back because a reading went unknown (POD-8048).
- */
-export function sessionActivityTimeMs(
-  lastActiveAt: string | null | undefined,
-  reading: Reading<SessionActivityTime> | undefined,
-): number | null {
-  const times = [lastActiveAt, lastValue(reading)?.activityAt]
-    .map((stamp) => Date.parse(stamp ?? ''))
-    .filter(Number.isFinite)
-  return times.length > 0 ? Math.max(...times) : null
+/** Live state and the read cursor joined for a single filing or roll-up. */
+export function currentAgentFields(row: SliceSession, { state, live }: AgentNow) {
+  const turnFinishedAt = state?.turnFinishedAt ?? null
+  return {
+    agentState: state,
+    agentStateLive: live,
+    turnFinishedAt,
+    unread: sessionUnread({ readAt: row.readAt, readPending: row.readPending, turnFinishedAt }),
+  }
 }
 
-/**
- * {@link sessionActivityTimeMs} as ISO 8601. The record's own string while it
- * is the newer, so a reading at or behind it changes nothing; `''` when neither
- * parses.
- */
+/** The row source supplies creation order until the feed answers, and the final
+ * activity after a stop. A kept entry for an earlier run cannot date a new start. */
 export function sessionActivityAtOf(
-  lastActiveAt: string | null | undefined,
+  status: string | null | undefined,
+  baseline: string | undefined,
   reading: Reading<SessionActivityTime> | undefined,
 ): string {
-  const ms = sessionActivityTimeMs(lastActiveAt, reading)
-  const record = lastActiveAt ?? ''
-  if (ms === null) return record
-  return Date.parse(record) === ms ? record : new Date(ms).toISOString()
+  if (status === 'live' || (status === 'starting' && reading?.known)) {
+    const at = lastValue(reading)?.activityAt
+    if (at) return at
+  }
+  return baseline ?? ''
 }
 
 type Entry = { id: string; at: number }
@@ -181,7 +185,7 @@ export function createSessionActivityIndex(collapsed: (id: string) => boolean) {
         typeof cwd === 'string'
           ? [key('exact', cwd), ...sessionActivityRoots(cwd).map((path) => key('within', path))]
           : []
-      const next = row ? { keys, at: Date.parse(String(row.lastActiveAt ?? '')) || 0 } : undefined
+      const next = row ? { keys, at: Date.parse(String(row.activityAt ?? '')) || 0 } : undefined
       if (before)
         file(
           id,

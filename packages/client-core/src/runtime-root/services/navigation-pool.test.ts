@@ -28,7 +28,7 @@ const seat = {
   sessionId: asSessionId('seat'),
   issueId: child.id,
   cwd: '/repo',
-  lastActiveAt: stamp,
+  turnFinishedAt: stamp,
   unread: true,
 } as SessionView
 const provider: NavigationProvider = {
@@ -454,7 +454,7 @@ describe('navigation with an injected pool provider', () => {
     })
     try {
       reactions.updateMarkReadTimer()
-      expect(markSessionRead).toHaveBeenCalledExactlyOnceWith(seat.sessionId, seat.lastActiveAt)
+      expect(markSessionRead).toHaveBeenCalledExactlyOnceWith(seat.sessionId, seat.turnFinishedAt)
     } finally {
       reactions.dispose()
     }

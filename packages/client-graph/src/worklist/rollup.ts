@@ -138,7 +138,7 @@ export interface SeatVerdict {
   readonly working: boolean
   /**
    * `workingSinceMs` (`time-indicators.tsx:34-43`, the oracle's
-   * `workingSinceOf`): `agentState.since ?? lastActiveAt` while working.
+   * `workingSinceOf`): `agentState.since ?? activityAt` while working.
    */
   readonly workingSinceMs: number | null
   /**
@@ -166,7 +166,7 @@ export function seatVerdictOf(
     pendingInteractions: interactions.count,
   })
   const working = countsAsWorking(standing)
-  const stateSince = Date.parse(session.agentState?.since ?? session.lastActiveAt)
+  const stateSince = Date.parse(session.agentState?.since ?? session.activityAt)
   const shown = { ...session, standing }
   const role = (name: SeatRole): RoleVerdict =>
     roleVerdictOf(coordinatedSeat(facts, name, interactions, taskOpen), stateSince)
@@ -687,9 +687,7 @@ export interface RollupInputs {
   /** A session's cached seat verdict (`LOADING` while its row is cold). */
   seat(id: string): Loaded<SeatVerdict>
   /**
-   * A session's cached ACTIVITY time (`SessionVisibility.activityTimeMs`, POD-8048): the newer of
-   * its record's `lastActiveAt` and its activity reading. An order stamp; unread reads the
-   * record's time (`recordActivityMs`).
+   * A session's cached activity time for order. Unread reads the last finished turn.
    */
   seatActivity(id: string): number | null
   spinOffIds(id: string): readonly string[]

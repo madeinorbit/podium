@@ -60,19 +60,17 @@ export function sessionCardModel(
 }
 
 /**
- * When the session was last active (epoch ms), as a row or card shows it (POD-8049): the shared
- * model's activity time, the newer of the record's time and the activity reading's; a stored row
- * without the model answers its record time.
+ * When the session was last active (epoch ms), as a row or card shows it.
  */
 export function sessionActivityMs(
-  session: Pick<SessionView, 'lastActiveAt' | 'activityTimeMs'>,
+  session: Pick<SessionView, 'activityAt' | 'activityTimeMs'>,
 ): number {
-  return session.activityTimeMs ?? Date.parse(session.lastActiveAt)
+  return session.activityTimeMs ?? Date.parse(session.activityAt ?? '')
 }
 
 /** "Active x ago" of a session row or card: "5m ago", from {@link sessionActivityMs}. */
 export function sessionActiveAgo(
-  session: Pick<SessionView, 'lastActiveAt' | 'activityTimeMs'>,
+  session: Pick<SessionView, 'activityAt' | 'activityTimeMs'>,
   now: number,
 ): string {
   return relativeAgeText(sessionActivityMs(session), now)

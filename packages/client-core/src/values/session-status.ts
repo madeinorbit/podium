@@ -431,7 +431,7 @@ export interface MotionTiming {
 
 export function motionTiming(s: SessionView): MotionTiming {
   const phase = motionPhase(s)
-  const sinceMs = Date.parse(s.agentState?.since ?? s.lastActiveAt)
+  const sinceMs = Date.parse(s.agentState?.since ?? s.activityAt ?? '')
   const total = s.agentState?.workingMsTotal
   if (total === undefined) return { phase, sinceMs }
   if (phase === 'working') return { phase, sinceMs, baseMs: total }

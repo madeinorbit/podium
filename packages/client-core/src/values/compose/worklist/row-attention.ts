@@ -292,7 +292,7 @@ export function rowStatusLine(
 export function rowMotionTiming(row: UnifiedWorkRow): MotionTiming {
   const sessions = rowSessions(row)
   const phase = rowMotionPhase(row)
-  const since = (s: SessionView): number => Date.parse(s.agentState?.since ?? s.lastActiveAt)
+  const since = (s: SessionView): number => Date.parse(s.agentState?.since ?? s.activityAt ?? '')
   const earliest = (list: SessionView[]): SessionView | undefined =>
     list.reduce<SessionView | undefined>(
       (best, s) => (best === undefined || since(s) < since(best) ? s : best),

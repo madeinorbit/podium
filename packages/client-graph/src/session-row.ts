@@ -1,11 +1,13 @@
-import { type AgentNow, agentNowOf } from '@podium/client-core/live'
+import type { AgentNow } from '@podium/client-core/live'
 import type { SessionView } from '@podium/client-core/session-values'
 import { compareStructural } from 'mobx'
 import { omitGone } from './lookup'
+import type { SessionModel } from './models'
 import type { MobxPool } from './pool'
 import { LOADING, type Loaded } from './worklist/rollup'
 
 interface Joined {
+  readonly session: SessionModel
   readonly now: AgentNow
   readonly online: boolean | undefined
   readonly value: SessionView
@@ -22,19 +24,25 @@ const joined = new WeakMap<object, Joined>()
  */
 export function sessionRow(pool: MobxPool, id: string): Loaded<SessionView> {
   const row = omitGone(pool.row('session', id)) as Loaded<SessionView>
-  const { live } = pool
-  if (!live || !row || row === LOADING || (row.status !== 'live' && row.status !== 'starting'))
-    return row
-  const now = agentNowOf(row, live.sessionActivityOf(id))
-  const online = row.machineId ? live.onlineOf(row.machineId) : undefined
+  if (!row || row === LOADING) return row
+  const session = pool.sessionObject(id)
+  const now = session.agentNow
+  const online = row.machineId ? pool.live?.onlineOf(row.machineId) : undefined
   const last = joined.get(row)
-  if (last && last.online === online && compareStructural(last.now, now)) return last.value
+  if (last?.session === session && last.online === online && compareStructural(last.now, now))
+    return last.value
   const value = {
     ...row,
     agentState: now.state,
     agentStateLive: now.live,
     machineOnline: online,
+    turnFinishedAt: session.turnFinishedAt,
+    unread: session.needsReadMark,
+    // Only consumers of this time should wake for a tick of activity.
+    get activityAt() {
+      return session.activityAt
+    },
   } as SessionView
-  joined.set(row, { now, online, value })
+  joined.set(row, { session, now, online, value })
   return value
 }

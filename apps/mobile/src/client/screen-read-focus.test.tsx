@@ -1,3 +1,4 @@
+import { feedAgent } from '@podium/client-core/demo'
 import { asRepoId, asSessionId, asUserId, type SessionMeta } from '@podium/model'
 import { act, cleanup } from '@testing-library/react'
 import { NavigationContext } from 'expo-router/build/react-navigation/core/NavigationContext'
@@ -33,7 +34,7 @@ const session = {
   cwd: '/synthetic',
   agentKind: 'codex',
   status: 'live',
-  lastActiveAt: stamp(),
+  activityAt: stamp(),
   createdAt: stamp(),
   archived: false,
 } as SessionMeta
@@ -145,7 +146,14 @@ async function fixture({
         [{ ...issue, updatedAt: stamp(offset) } as never],
         [],
       )
-      view.replica.applyChanges('sessions', [{ ...session, lastActiveAt: stamp(offset) }], [])
+      view.runtime.live.applyActivityFeed([{
+        kind: 'update',
+        changed: [{
+          id: sessionId, activityAt: stamp(offset), live: true, busy: false,
+          agent: feedAgent({ state: 'idle', outcome: 'done', turnFinishedAt: stamp(offset), since: stamp(offset) }),
+        }],
+        removed: [],
+      }])
     })
   const advance = async (ms: number) =>
     act(async () => {

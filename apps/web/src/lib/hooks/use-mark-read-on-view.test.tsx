@@ -19,7 +19,7 @@ function sess(over: Partial<SessionViewInput>): SessionView {
     cwd: '/w',
     status: 'live',
     createdAt: '2026-07-06T12:00:00.000Z',
-    lastActiveAt: '2026-07-06T12:00:00.000Z',
+    turnFinishedAt: '2026-07-06T12:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -71,14 +71,14 @@ describe('useMarkReadOnView', () => {
     expect(mark).not.toHaveBeenCalled()
   })
 
-  it('defers while the session keeps producing output, then fires once it settles', () => {
+  it('defers when another turn finishes, then fires once it settles', () => {
     const mark = vi.fn()
     const { rerender } = render(<Harness session={sess({ unread: true })} mark={mark} />)
     vi.advanceTimersByTime(600) // not settled yet
-    // New output arrives (lastActiveAt advances) → the debounce restarts.
+    // A new turn finishes (turnFinishedAt advances) → the debounce restarts.
     rerender(
       <Harness
-        session={sess({ unread: true, lastActiveAt: '2026-07-06T12:00:01.000Z' })}
+        session={sess({ unread: true, turnFinishedAt: '2026-07-06T12:00:01.000Z' })}
         mark={mark}
       />,
     )
@@ -110,7 +110,7 @@ describe('useMarkReadOnView', () => {
     const { rerender } = render(<Harness session={sess({ unread: false })} mark={mark} />)
     vi.advanceTimersByTime(1000)
     expect(mark).not.toHaveBeenCalled()
-    // User marks THIS open session unread — same id + same lastActiveAt, only the
+    // User marks THIS open session unread — same id + same turnFinishedAt, only the
     // flag flips. The debounce must NOT restart (else it'd instantly re-read it).
     rerender(<Harness session={sess({ unread: true })} mark={mark} />)
     vi.advanceTimersByTime(5000)

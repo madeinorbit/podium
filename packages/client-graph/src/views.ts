@@ -138,8 +138,7 @@ export interface ViewInputs {
   issue(id: string): SliceIssue | undefined
   session(id: string): SliceSession | undefined
   /**
-   * A member session's ACTIVITY time, epoch ms (POD-8048): the newer of its
-   * record's `lastActiveAt` and its activity reading, the session model's
+   * A member session's activity time, epoch ms. Read the session model's
    * `activityTimeMs` in the live pool, so a row re-composing its activity
    * reads each unchanged member's cached value, not its row. The row's
    * order stamp and shown age; never unread.
@@ -395,11 +394,6 @@ export function originTickOf(originId: string, label: Label | undefined): RowOri
 /** The own sessions (`IssueParts.sessionIds`): the maintained list, already in session-id order. */
 export function sessionIdsPartOf(input: ViewInputs, id: string): readonly string[] {
   return input.seatList(id)
-}
-
-/** A session row's `lastActiveAt`, epoch ms, or null (absent, empty or unparseable): the record's time. */
-export function activityMsOf(session: SliceSession | undefined): number | null {
-  return parseMs(session?.lastActiveAt)
 }
 
 /**

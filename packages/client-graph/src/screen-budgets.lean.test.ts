@@ -5,9 +5,14 @@
  * per row at any size, so a small workspace catches it; the full set, on a
  * 1,000-issue workspace, is in `screen-loads.test.ts`.
  */
-import { afterEach, describe, it } from 'vitest'
-import { type Device, openDevice } from './test-support/device.test.fixture'
+import { feedAgent } from '@podium/client-core/demo'
+import { autorun, runInAction } from 'mobx'
+import { afterEach, describe, expect, it } from 'vitest'
+import { session } from '../../sync/src/conformance/collection-server'
+import { liveFixture } from './live-fixture'
+import { type Device, ISSUE, issueValue, openDevice } from './test-support/device.test.fixture'
 import { BUDGETS, expectWithinBudget } from './test-support/screen-budgets.test.fixture'
+import { worklistView } from './worklist/view-model'
 
 const disposers: (() => void)[] = []
 afterEach(() => {
@@ -28,4 +33,55 @@ describe('the deck, the issue page and the Memory screen open with a fixed numbe
         return opened
       })
     })
+})
+
+it('moving a session dot uses the existing feed and costs no subscription or fetch', async () => {
+  const device = await openDevice({
+    world(server) {
+      server.put(ISSUE, 'root', issueValue('root'))
+      server.put('session', 'seat', session('seat', { issueId: 'root', cwd: '/synthetic' }))
+    },
+  })
+  disposers.push(() => device.dispose())
+  const { pool, recorder } = device
+  const { live } = liveFixture(pool)
+  const seat = pool.sessionObject('seat')
+  const row = worklistView(pool).row(pool.issueObject('root'))
+  const dots: boolean[] = []
+  disposers.push(
+    autorun(() => {
+      void seat.standing
+      void row.visibleUnread
+      dots.push(seat.unread)
+    }),
+  )
+  await device.settle()
+  expect(live.activityFeedWatched).toBe(true)
+  const watched = live.watchedRecords()
+  const loads = recorder.loads.length
+  const at = '2026-10-08T12:05:00.000Z'
+  runInAction(() =>
+    live.applyActivityFeed([
+      {
+        kind: 'update',
+        changed: [
+          {
+            id: 'seat',
+            live: true,
+            busy: false,
+            activityAt: at,
+            agent: feedAgent({ state: 'idle', outcome: 'done', turnFinishedAt: at, since: at }),
+          },
+        ],
+        removed: [],
+      },
+    ]),
+  )
+  await device.settle()
+  expect(dots[0]).toBe(false)
+  expect(dots.at(-1)).toBe(true)
+  expect(live.activityFeedWatched).toBe(true)
+  expect(live.watchedRecords()).toEqual(watched)
+  expect(live.watchedRecords().filter(({ kind }) => kind.startsWith('session.'))).toEqual([])
+  expect(recorder.loads.length).toBe(loads)
 })

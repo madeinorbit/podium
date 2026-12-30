@@ -44,7 +44,7 @@ import { type SessionView, sessionActivityAt } from '../../../session-values'
 import type { RepoView, WorktreeView } from '../../types'
 
 /** A session as repository usage reads it: its place and its activity time. */
-type UsageSession = Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>
+type UsageSession = Pick<SessionView, 'cwd' | 'activityAt'>
 
 // ---------------------------------------------------------------------------
 // Repo / worktree structure. A machine fact.

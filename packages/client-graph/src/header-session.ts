@@ -25,5 +25,5 @@ export function headerHostSession(row: SessionView | undefined) {
 export function headerDockSession(row: SessionView | undefined) {
   if (!row) return undefined
   return { sessionId: row.sessionId, issueId: row.issueId, cwd: row.cwd, machineId: row.machineId,
-    archived: row.archived, lastActiveAt: row.lastActiveAt }
+    archived: row.archived, activityAt: row.activityAt }
 }

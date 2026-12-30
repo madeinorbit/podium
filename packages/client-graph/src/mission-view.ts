@@ -1413,7 +1413,7 @@ export class MissionViewReader {
           !row.deletedAt &&
           (!Number.isFinite(readTime) ||
             Date.parse(row.updatedAt) > readTime ||
-            (this.pool.visibleInputs.seatSummary?.(id).activity ?? 0) > readTime),
+            (this.facts(id).latestTurnFinishedMs ?? 0) > readTime),
         ...children,
         sessionSummary: { total: this.facts(id).memberCount, byPhase: {} },
       },
@@ -1655,7 +1655,7 @@ export class MissionViewReader {
     const issue = this.facts(id)
     return settled(() => ({
       ids: issue.memberSessionIds,
-      latest: issue.memberLatestActivity,
+      latest: issue.memberLatestTurnMs,
       summary: issue.memberSummary,
     }))
   }

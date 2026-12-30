@@ -66,7 +66,7 @@ export const SESSION_PANE_SCHEMA = {
       'resume',
       'queuedMessageCount',
       'createdAt',
-      'lastActiveAt',
+      'activityAt',
       'archived',
       'readAt',
       'unread',

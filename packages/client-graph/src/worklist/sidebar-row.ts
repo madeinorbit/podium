@@ -113,7 +113,7 @@ export function sidebarSessionOrder(session: SliceSession): SidebarSessionOrder 
     },
     get recency() {
       if (recency === undefined) {
-        const activeAt = session.lastActiveAt
+        const activeAt = session.activityAt
         const draftAt = session.draftUpdatedAt
         recency = draftAt && draftAt > activeAt ? draftAt : activeAt
       }
@@ -179,7 +179,7 @@ export function sidebarTiming(
   sessions: readonly SliceSession[], phase: SlicePhase, finished: boolean,
   activityAt: number, decidingAt?: number,
   executing: (session: SliceSession) => boolean = (session)=>isSessionWorking(session as SeatSessionFacts),
-  stateSince: (session: SliceSession) => number = session => Date.parse(session.agentState?.since ?? session.lastActiveAt),
+  stateSince: (session: SliceSession) => number = session => Date.parse(session.agentState?.since ?? session.activityAt),
 ): SidebarTiming {
   const since = stateSince
   const earliest = (list: readonly SliceSession[]): SliceSession | undefined => list.reduce<SliceSession | undefined>(
@@ -258,7 +258,7 @@ export function roleWaiting(role: RoleVerdict): TimerAnchor | undefined {
 }
 
 export function sidebarSessionFacts(session: SliceSession, delegate?: RoleVerdict): SidebarSessionFacts {
-  const stateSince = Date.parse(session.agentState?.since ?? session.lastActiveAt)
+  const stateSince = Date.parse(session.agentState?.since ?? session.activityAt)
   const working = isSessionWorking(session as SeatSessionFacts)
   const waiting: TimerAnchor = { stateSince,
     sinceMs: Date.parse(session.concertmasterAskedAt ?? session.offer?.createdAt ?? '') || stateSince }

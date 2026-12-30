@@ -1,5 +1,6 @@
 import type { AgentNow } from '@podium/client-core/live'
 import { type MissionTaskBucket, missionTaskBucket } from '@podium/client-core/values'
+import { currentAgentFields } from '../shared/session-activity'
 import { LOADING } from '../loading'
 import type { IssueSessionFactReader } from '../shared/issue-session-facts'
 import { isExcluded, isFinished } from '../shared/predicates'
@@ -224,7 +225,7 @@ export interface Standing {
   /** `issueFinishedAt` (`issues.ts:310`): `closedAt ?? updatedAt`, epoch ms. */
   readonly finishedMs: number
   readonly updatedMs: number | null
-  readonly replicaActivityMs?: number | null
+  readonly replicaTurnFinishedMs?: number | null
   readonly deleted: boolean
   readonly pinned: boolean
   /**
@@ -246,7 +247,7 @@ export function standingOf(
     | 'finishedMs'
     | 'updatedMs'
     | 'formalParent'
-    | 'replicaActivityMs'
+    | 'replicaTurnFinishedMs'
     | 'pinned'
   >,
   sessionFact?: IssueSessionFactReader,
@@ -297,8 +298,8 @@ export function standingOf(
     get updatedMs() {
       return facts ? facts.updatedMs : parseMs(issue.updatedAt)
     },
-    get replicaActivityMs() {
-      return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt'))
+    get replicaTurnFinishedMs() {
+      return facts ? facts.replicaTurnFinishedMs : parseMs(sessionFact?.(issue.id, 'replicaTurnFinishedAt'))
     },
     get deleted() {
       return issue.deletedAt != null
@@ -450,13 +451,8 @@ export function parkedOnFinishedIssue(
   return issueFinished === true && (status === 'hibernated' || status === 'exited')
 }
 
-/**
- * A row's `lastActiveAt`, epoch ms. The record's time: what the unread roll-up and retention
- * compare. A stored row carries no reading, so it is also a row's activity time where only rows
- * are held (the rebuild); the live pool reads the order stamp from the session model.
- */
-export function activityMsOf(session: SliceSession | undefined): number | null {
-  return parseMs(session?.lastActiveAt)
+export function turnFinishedMsOf(session: SliceSession | undefined): number | null {
+  return parseMs(session?.turnFinishedAt)
 }
 
 // ------------------------------------------------------------------ parts
@@ -464,16 +460,9 @@ export function activityMsOf(session: SliceSession | undefined): number | null {
 /** One session's cached parts. */
 export interface SessionVisibility {
   readonly retention: Retention | null
-  /**
-   * The RECORD's time (`lastActiveAt`), epoch ms: the unread roll-up compares it with the read
-   * cursor, the same on every client app and offline (POD-8048). Never an order.
-   */
-  readonly recordActivityMs: number | null
-  /**
-   * The ACTIVITY time, epoch ms: the newer of the record's time and the activity reading. The
-   * roll-up's latest seat (`seatActivity`), so the row's order and its recency anchor. Never
-   * unread.
-   */
+  /** Last result compared with the read cursor. */
+  readonly turnFinishedMs: number | null
+  /** The time used for order and recency. */
   readonly activityTimeMs: number | null
   /** The seat's roll-up verdict, from the RESIDENT row; `LOADING` while it is on its way. */
   readonly verdict: Loaded<SeatVerdict>
@@ -494,8 +483,13 @@ export function withLiveReadings<T extends SliceSession>(
   const machineOnline=input.sessionMachineOnline?.(id)
   const busy = row.agentKind === 'shell' && input.sessionBusy?.(id)
   const now = input.sessionAgentNow?.(id)
-  return machineOnline === undefined && !busy && now === undefined ? row : { ...row, machineOnline,
-    ...(now ? { agentState: now.state, agentStateLive: now.live } : {}), ...(busy ? {busy:true} : {}) }
+  if (machineOnline === undefined && !busy && now === undefined) return row
+  return {
+    ...row,
+    machineOnline,
+    ...(now && currentAgentFields(row, now)),
+    ...(busy && { busy: true }),
+  }
 }
 
 /** A seat's verdict from the resident row. */
@@ -531,12 +525,12 @@ export function directSessionVisibility(
   >,
   id: string,
 ): SessionVisibility {
-  const row = input.sessionRow(id)
+  const stored = input.sessionRow(id)
+  const row = stored && withLiveReadings(input, id, stored)
   return {
-    retention: retentionOf(row && withLiveReadings(input, id, row)),
-    // A row holds no reading: its activity time is its record's time.
-    recordActivityMs: activityMsOf(row),
-    activityTimeMs: activityMsOf(row),
+    retention: retentionOf(row),
+    turnFinishedMs: turnFinishedMsOf(row),
+    activityTimeMs: parseMs(row?.activityAt),
     verdict: verdictPartOf(input, id),
   }
 }
@@ -867,7 +861,7 @@ export function membersOf(
 
 /**
  * The replica's unread rollup (`issue-views.ts:391-410`): never read, updated
- * past the cursor, or an explicit non-shell seat (archived included) active
+ * past the cursor, or an explicit non-shell seat (archived included) finished a turn
  * past it; a deleted issue reads as read.
  */
 export function unreadPartOf(
@@ -880,17 +874,17 @@ export function unreadPartOf(
   const { readMs } = readCursorOf(input.issueRead(id))
   if (readMs === null) return true
   if (standing.updatedMs !== null && standing.updatedMs > readMs) return true
-  if (standing.replicaActivityMs != null && standing.replicaActivityMs > readMs) return true
-  // The live pool keeps the seats' latest activity in the issue's seat
+  if (standing.replicaTurnFinishedMs != null && standing.replicaTurnFinishedMs > readMs) return true
+  // The live pool keeps the latest finished turn in the issue's seat
   // summary (POD-5423): one number, never a walk of the seat history.
   if (input.seatSummary !== undefined) {
-    const activity = seatIds.length === 0 ? null : input.seatSummary(id).activity
+    const activity = seatIds.length === 0 ? null : input.seatSummary(id).turnFinishedMs
     return activity !== null && activity > readMs
   }
   for (const sessionId of seatIds) {
     const session = input.session(sessionId)
     if (session.retention === null || session.retention.shell) continue
-    const at = session.recordActivityMs
+    const at = session.turnFinishedMs
     if (at !== null && at > readMs) return true
   }
   return false

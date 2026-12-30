@@ -66,7 +66,7 @@ export function startingSessionRow(args: LaunchRowArgs): StartingSessionRow {
     ...(args.credentialId !== undefined ? { credentialId: args.credentialId } : {}),
     status: 'starting',
     createdAt: args.nowIso,
-    lastActiveAt: args.nowIso,
+    finalActivityAt: args.nowIso,
     origin: { kind: 'spawn' },
     archived: false,
     issueId: args.issueId,

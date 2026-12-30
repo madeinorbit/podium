@@ -6,6 +6,7 @@ import {
   type MissionTaskBucket,
   missionTaskBucket,
   type SessionOlderMessages,
+  sessionUnread,
 } from '@podium/client-core/values'
 import { canonicalDriverIdOf } from '@podium/harness/browser'
 import type {
@@ -72,7 +73,6 @@ import type { CredentialModel, DeviceModel, MemberModel, RepositoryModel } from 
 import {
   type SessionActivityTime,
   sessionActivityAtOf,
-  sessionActivityTimeMs,
 } from './shared/session-activity'
 import type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
 
@@ -164,7 +164,6 @@ import { awaitingMergeOf, type EntityName, type ModelSchema, SCHEMA } from './sh
 import type { SliceIssue, SliceSession, SliceWorktree } from './shared/slice-types'
 import type { StoredRow } from './tables'
 import {
-  activityMsOf,
   DEFER_NEXT_MESSAGE,
   displayRefOf,
   originRefPartOf,
@@ -792,14 +791,12 @@ export class IssueModel extends EntityModel {
 
   // Activity: raw ownership maxima from the
   // feed's session facts; they never replace the stored issue record.
-  @lazy get lastActivityAt(): string | undefined {
-    return this.host.issueSessionFact(this.id, 'replicaActivityAt')
+  @lazy get replicaTurnFinishedAt(): string | undefined {
+    return this.host.issueSessionFact(this.id, 'replicaTurnFinishedAt')
   }
   /**
    * The latest ACTIVITY time of its unarchived sessions (POD-8048): what picks the most recent
-   * spin-off tip. The feed's maximum of their records, raised by the activity time of each one in
-   * memory: only a running session has a reading that can be newer, and the policy holds every
-   * live one (as `missionWorking` reads them).
+   * spin-off tip. The replica covers stopped sessions. The policy keeps running ones in memory.
    */
   @lazy get tipActivityAt(): string | undefined {
     let latest = this.host.issueSessionFact(this.id, 'tipActivityAt')
@@ -1150,8 +1147,19 @@ export class IssueModel extends EntityModel {
     return present
   }
 
-  // Read state: the replica rollup. Updated, or a non-shell member (archived
-  // included) active, after this user's read cursor; a deleted issue reads as read.
+  // Read state includes archived sessions. The replica covers stored history,
+  // even collapsed twins. The seat summary follows the live feed without a fetch.
+  @lazy get latestTurnFinishedMs(): number | null {
+    const stored = parseMs(this.replicaTurnFinishedAt)
+    const inputs = this.host.visibleInputs
+    const latest = inputs.seatSummary
+      ? inputs.seatList(this.id).length === 0
+        ? null
+        : inputs.seatSummary(this.id).turnFinishedMs
+      : this.memberLatestTurnMs
+    return latest === null ? stored : stored === null ? latest : Math.max(stored, latest)
+  }
+
   @lazy get unread(): boolean {
     const row = this.readFacts()
     if (row === undefined || row.deletedAt) return false
@@ -1161,24 +1169,16 @@ export class IssueModel extends EntityModel {
     const seen = this.readObservation.seenAt
     const read = parseMs(seen && (!durable || seen > durable) ? seen : durable)
     if (read === null) return true
-    const updated = this.updatedMs,
-      active = parseMs(this.lastActivityAt)
-    if ((updated !== null && updated > read) || (active !== null && active > read)) return true
-    // Standalone row feeds can omit replica metadata. Borrow the maintained
-    // non-shell member activity, as the old raw unread answer did.
-    const inputs = this.host.visibleInputs
-    const memberActivity = inputs.seatSummary
-      ? inputs.seatList(this.id).length === 0
-        ? null
-        : inputs.seatSummary(this.id).activity
-      : this.memberLatestActivity
-    return memberActivity !== null && memberActivity > read
+    const updated = this.updatedMs
+    if (updated !== null && updated > read) return true
+    const finished = this.latestTurnFinishedMs
+    return finished !== null && finished > read
   }
 
   @lazy
-  get memberLatestActivity(): number {
-    const present = this.presentMemberActivity,
-      archived = this.archivedMemberActivity
+  get memberLatestTurnMs(): number {
+    const present = this.presentMemberTurnMs,
+      archived = this.archivedMemberTurnMs
     if (present === LOADING || archived === LOADING) throw LOADING
     return Math.max(present, archived)
   }
@@ -1191,11 +1191,11 @@ export class IssueModel extends EntityModel {
   @lazy private get archivedMemberPhases() {
     return this.readMemberPhases(true)
   }
-  @lazy private get presentMemberActivity() {
-    return this.readMemberActivity(false)
+  @lazy private get presentMemberTurnMs() {
+    return this.readMemberTurnMs(false)
   }
-  @lazy private get archivedMemberActivity() {
-    return this.readMemberActivity(true)
+  @lazy private get archivedMemberTurnMs() {
+    return this.readMemberTurnMs(true)
   }
 
   private readMemberPhases(
@@ -1225,14 +1225,14 @@ export class IssueModel extends EntityModel {
     return pending ? LOADING : phases
   }
 
-  private readMemberActivity(archived: boolean): number | typeof LOADING {
+  private readMemberTurnMs(archived: boolean): number | typeof LOADING {
     const ids = this.host.sessionSeatIds('pageSessions', this.id, archived)
     if (ids === LOADING) return LOADING
     let latest = -Infinity,
       pending = false
     for (const id of ids) {
       try {
-        const at = this.host.sessionObject(id).activityMs
+        const at = this.host.sessionObject(id).turnFinishedMs
         if (at !== null && at > latest) latest = at
       } catch (error) {
         if (error !== LOADING) throw error
@@ -1469,6 +1469,8 @@ export class SessionModel extends EntityModel {
     'concertmasterAskedAt',
     'concertmasterAskCount',
     'agentState',
+    'activityAt',
+    'turnFinishedAt',
   ])
 
   constructor(id: string, host: ModelHost) {
@@ -1778,24 +1780,17 @@ export class SessionModel extends EntityModel {
     if (topic?.known) return topic
     return feed ?? topic
   }
-  /**
-   * When this session was last active (epoch ms): the newer of the record's `lastActiveAt` and
-   * the activity reading's time, live or last known, so it never goes back because a reading
-   * went unknown. A newer live value replaces an older last one, so it may step back once, never
-   * below the record's time. Null when neither parses.
-   */
-  @lazy get activityTimeMs(): number | null {
-    return sessionActivityTimeMs(this.lastActiveAt, this.activityReading)
-  }
-  /**
-   * {@link activityTimeMs} as ISO 8601 (POD-8048): what every list order, "most recent" pick and
-   * shown age reads (`sessionActivityAt`). The record's own string while it is the newer, so a
-   * reading at or behind it changes nothing; else the reading's time, written as `toISOString`
-   * so it compares as a string with every other session's. `''` when neither parses. The record's
-   * time alone (`lastActiveAt`, {@link activityMs}) stays what unread, markRead and retention read.
-   */
+  /** List order and shown ages use the feed while running and the record after a stop. */
   @lazy get activityAt(): string {
-    return sessionActivityAtOf(this.lastActiveAt, this.activityReading)
+    const { status } = this
+    return sessionActivityAtOf(
+      status,
+      this.storedField('activityAt') as string | undefined,
+      status === 'live' || status === 'starting' ? this.liveReadings?.sessionActivityOf(this.id) : undefined,
+    )
+  }
+  @lazy get activityTimeMs(): number | null {
+    return parseMs(this.activityAt)
   }
   /** Writing to its terminal now. Only a running session is asked: a stopped
    *  one is not busy. Busy only from a KNOWN activity reading (POD-8049: the
@@ -2134,7 +2129,7 @@ export class SessionModel extends EntityModel {
 
   @lazy
   get stateSinceMs(): number {
-    return Date.parse(this.agentState?.since ?? this.lastActivity)
+    return Date.parse(this.agentState?.since ?? this.activityAt)
   }
 
   @lazy
@@ -2152,12 +2147,19 @@ export class SessionModel extends EntityModel {
     return this.agentState?.workingMsTotal
   }
 
-  @lazy get unread(): SessionView['unread'] {
+  /** A foreground visit can hide the dot before its read mark has been saved. */
+  @lazy get needsReadMark(): boolean {
+    return sessionUnread({
+      readAt: this.readAt,
+      readPending: this.storedField('readPending') === true,
+      turnFinishedAt: this.turnFinishedAt,
+    })
+  }
+  @lazy get unread(): boolean {
     if (this.readObservation.blocked) return true
     if (this.readObservation.viewing) return false
     const seen = this.readObservation.seenAt
-    if (seen && this.lastActiveAt <= seen) return false
-    return this.storedField('unread') as SessionView['unread']
+    return this.needsReadMark && (!seen || sessionUnread({ readAt: seen, turnFinishedAt: this.turnFinishedAt }))
   }
 
   @lazy({ equals: compareStructural })
@@ -2255,11 +2257,6 @@ export class SessionModel extends EntityModel {
   }
 
   @lazy
-  get lastActivity(): string {
-    return this.lastActiveAt ?? ''
-  }
-
-  @lazy
   get lastInput(): string | undefined {
     return this.lastInputAt
   }
@@ -2298,12 +2295,8 @@ export class SessionModel extends EntityModel {
     )
   }
 
-  // Activity: the RECORD's time (`lastActiveAt`), epoch ms: what unread, the read cursor's
-  // cover and retention compare (POD-8048). An order or a "most recent" pick reads
-  // `activityTimeMs` / `activityAt` instead, which a running session's reading moves.
-  @lazy
-  get activityMs(): number | null {
-    return activityMsOf({ lastActiveAt: this.lastActivity } as SliceSession)
+  @lazy get turnFinishedMs(): number | null {
+    return parseMs(this.turnFinishedAt)
   }
 
   // Links

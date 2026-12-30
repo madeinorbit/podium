@@ -34,7 +34,6 @@ export interface ConversationSession {
   agentStateName?: ConversationContext['agentStateName']
   agentSince?: string
   agentError?: ConversationContext['agentError']
-  lastActiveAt?: string | null
   /** The activity time (the session model's `activityAt`, POD-8048). */
   activityAt?: string
   busy?: boolean | null
@@ -193,9 +192,7 @@ export class ConversationService {
   @lazy get agentActivityAt(): string | undefined {
     return this.options.readContext
       ? this.options.readContext().agentActivityAt
-      : (this.options.readSession?.()?.activityAt ??
-          this.options.readSession?.()?.lastActiveAt ??
-          undefined)
+      : this.options.readSession?.()?.activityAt
   }
   @lazy get offer(): SessionOffer | null | undefined {
     return this.options.readContext

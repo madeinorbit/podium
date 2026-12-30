@@ -46,7 +46,7 @@ function make(store: FixtureStore) {
     (latest, value) => {
       const row = value as Record<string, unknown>
       const stamp =
-        [row.updatedAt, row.lastActiveAt, row.createdAt]
+        [row.updatedAt, row.turnFinishedAt, row.createdAt]
           .filter((value): value is string => typeof value === 'string')
           .sort()
           .at(-1) ?? ''

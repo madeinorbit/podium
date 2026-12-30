@@ -107,7 +107,9 @@ export interface SliceSession
   /** Whether a running session's `agentState` is current (`withAgentNow`); never stored. */
   agentStateLive?: boolean
   archived?: boolean
-  lastActiveAt: string
+  activityAt: string
+  turnFinishedAt?: string | null
+  readPending?: boolean
   stoppedAt?: string | null
   agentState?: SliceAgentState
   /** Standing offer; only its `createdAt` participates in the slice (waiting-age anchor). */

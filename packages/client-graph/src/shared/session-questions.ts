@@ -648,7 +648,7 @@ export function createSessionQuestions(
       const group = attentionGroup(row as unknown as SessionView)
       // A resident row comes filed with its activity time (`ReaderQueries.filedSession`,
       // POD-8048): every order and pick below ranks it, never unread.
-      const activity = String(row.lastActiveAt ?? ''),
+      const activity = String(row.activityAt ?? ''),
         draft = String(row.draftUpdatedAt ?? '')
       setFacts(id, {
         id,

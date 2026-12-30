@@ -12,8 +12,7 @@ import { type Retention, retentionOf, type SessionVisibility, withLiveReadings }
 export class WorklistSession implements SessionVisibility {
   constructor(readonly session: SessionModel) {}
   get id() { return this.session.id }
-  /** The record's time: unread and retention (POD-8048). */
-  get recordActivityMs() { return this.session.activityMs }
+  get turnFinishedMs() { return this.session.turnFinishedMs }
   /** The activity time, record or reading: the row's order and recency anchor (POD-8048). */
   get activityTimeMs() { return this.session.activityTimeMs }
   private get host() { return hostOf(this.session) }

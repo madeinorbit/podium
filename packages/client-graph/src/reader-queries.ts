@@ -1,4 +1,4 @@
-import type { LiveStore, Reading } from '@podium/client-core/live'
+import type { LiveStore } from '@podium/client-core/live'
 import type { NavigationTopologyDelta } from '@podium/client-core/ui'
 import type { IssueCloseMemberCounts } from '@podium/client-core/values'
 import { createDemandAtoms } from '@podium/mobx-helpers'
@@ -22,8 +22,6 @@ import {
 import type { ModelSchema } from './shared/schema'
 import {
   type SessionActivityQuestion,
-  type SessionActivityTime,
-  sessionActivityAtOf,
   sessionActivityRoots,
   withAgentNow,
 } from './shared/session-activity'
@@ -246,8 +244,8 @@ export class ReaderQueries {
   /**
    * THE SESSION QUESTIONS FILE THE ACTIVITY TIME (POD-8048). Their orders and picks (the header's
    * most recent session, the next session in attention order, the setup's default agent, a
-   * root's latest activity) rank the newer of a session's record time and its activity feed
-   * entry. A feed change re-files that one session; a removed entry files its record time again.
+   * root's latest activity) rank a running session by the feed and a stopped one by its
+   * final activity. A feed change re-files that one session; a removed entry files its record time again.
    * Bound once by the pool when its LiveStore arrives; released with the queries.
    */
   bindActivity(live: LiveStore): void {
@@ -294,13 +292,8 @@ export class ReaderQueries {
     return () => this.activityListeners.delete(listener)
   }
   /**
-   * A resident session row as the session questions file it (POD-8048): its `lastActiveAt` is the
-   * session model's derived `activityAt` (the newer of the record and its activity reading, the
-   * one rule every order reads), and while the session runs its agent state is the feed's
-   * (`withAgentNow`). The questions are a maintained index that files rows on row
-   * events and cannot observe a model field, so the row is filed as a shallow copy for this one
-   * filing (as `withLiveReadings` reads `busy`), and `bindActivity` re-files it when the reading
-   * moves. The stored row is never written; unread never reads the copy.
+   * File the same activityAt and agent state as the model. This maintained index
+   * files rows on events, so bindActivity re-files a session as its entry moves.
    */
   private filedSession(
     id: string,
@@ -310,21 +303,10 @@ export class ReaderQueries {
     const live = this.pool.live
     if (!live) return row
     const entry = live.sessionActivityFeed.get(id)
-    let reading: Reading<SessionActivityTime> | undefined = entry
-    if (!reading?.known) {
-      const topic = live.readingsOf('session.activity').get(id)
-      if (topic?.known) reading = topic
-    }
-    const lastActiveAt = typeof row.lastActiveAt === 'string' ? row.lastActiveAt : null
-    const activityAt = sessionActivityAtOf(lastActiveAt, reading)
     const machineOnline =
       typeof row.machineId === 'string' ? live.onlineOf(row.machineId) : undefined
     const now = withAgentNow(row as unknown as SliceSession, entry)
-    return now !== (row as unknown) ||
-      (activityAt && activityAt !== row.lastActiveAt) ||
-      machineOnline !== undefined
-      ? { ...now, machineOnline, lastActiveAt: activityAt || row.lastActiveAt }
-      : row
+    return now !== (row as unknown) || machineOnline !== undefined ? { ...now, machineOnline } : row
   }
   private changeWorktree(id: string, row: Readonly<Record<string, unknown>> | undefined): void {
     const before = this.worktrees.first()

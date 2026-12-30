@@ -64,7 +64,7 @@ const sessionRow = (patch: object = {}) => ({
   cwd: '/synthetic',
   agentKind: 'codex',
   status: 'live',
-  lastActiveAt: stamp,
+  activityAt: stamp,
   archived: false,
   agentState: { state: 'working', since: stamp },
   ...patch,
@@ -300,7 +300,7 @@ it.each([
     'parentRef',
     'finishedMs',
     'updatedMs',
-    'lastActivityAt',
+    'replicaTurnFinishedAt',
     'finished',
     'pinned',
   ]

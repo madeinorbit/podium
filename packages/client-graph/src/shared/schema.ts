@@ -1159,7 +1159,19 @@ const DECLARED = defineSchema({
         source: meta(),
         note: 'Read-side filter (L1b), NOT a membership filter: the unread rollup must see the same seats (arms/hand/indexes.ts:26).',
       },
-      lastActiveAt: { type: 'isoDate', source: meta() },
+      activityAt: {
+        type: 'isoDate',
+        source: meta('finalActivityAt'),
+        note: 'Creation time until the feed answers, or the final activity of a stopped session.',
+      },
+      turnFinishedAt: {
+        type: 'isoDate', optional: true, nullable: true, source: meta('finalTurnFinishedAt'),
+        note: 'Last finished turn at the stop. The model supplies the live value while running.',
+      },
+      readPending: {
+        type: 'boolean', optional: true, source: sessionValue('readAt'),
+        note: 'The per-user read cursor has yet to load.',
+      },
       messageDraft: {
         type: 'string',
         optional: true,
@@ -1200,7 +1212,7 @@ const DECLARED = defineSchema({
         type: 'boolean',
         optional: true,
         source: sessionValue('readAt'),
-        note: 'Derived from the personal read cursor and session activity at the row-source boundary; legacy only while the companion is absent.',
+        note: 'The read cursor compared with the last finished turn.',
       },
       agentState: {
         type: 'object',
@@ -1365,7 +1377,7 @@ const DECLARED = defineSchema({
       }),
     },
     collapse: {
-      fields: ['resume', 'status', 'lastActiveAt'],
+      fields: ['resume', 'status', 'activityAt'],
       groupKey: (row) => {
         const resume = row['resume'] as { kind?: unknown; value?: unknown } | undefined | null
         if (resume == null) return null
@@ -1375,7 +1387,7 @@ const DECLARED = defineSchema({
       },
       keepsGroup: (row) => ACTIVE_SESSION_STATUSES.has(row['status'] as string),
       rank: (row) => SESSION_STATUS_RANK[row['status'] as string] ?? 0,
-      recency: 'lastActiveAt',
+      recency: 'activityAt',
       order: 'first-member',
       source:
         'dedupeSessionsByResume (model/src/identity/session-identity.ts), preserved by the pool resumeGroup collapse rule.',

@@ -45,8 +45,8 @@ const sessionRow = (patch: object = {}) =>
     status: 'live',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
-    agentState: { state: 'idle', outcome: 'done' },
+    activityAt: stamp,
+    agentState: { state: 'idle', since: stamp, outcome: 'done', turnFinishedAt: stamp },
     ...patch,
   }) as SessionView
 function open(issue: object = issueRow(), sessions: SessionView[] = [sessionRow()], cold = false) {
@@ -161,7 +161,7 @@ it('member summary preserves raw membership, ID phase order and activity', () =>
   if (previous === LOADING) throw LOADING
   expect(tracked(() => model.memberSessionIds)).toEqual(previous.ids)
   expect(tracked(() => model.memberSummary)).toEqual(previous.summary)
-  expect(tracked(() => model.memberLatestActivity)).toBe(previous.latest)
+  expect(tracked(() => model.memberLatestTurnMs)).toBe(previous.latest)
   expect(tracked(() => model.memberSessionIds)).toEqual(['a', 'z'])
   expect(tracked(() => model.memberSummary)).toEqual({
     total: 2,
@@ -177,7 +177,7 @@ it.each([
   'hasLead',
   'memberSummary',
   'memberSessionIds',
-  'memberLatestActivity',
+  'memberLatestTurnMs',
 ] as const)('rejects a deliberately wrong issue %s field', (name) => {
   const { pool } = open(issueRow({ coordinatorSessionId: 'crew' }))
   const model = pool.issueObject('root'),
@@ -187,7 +187,7 @@ it.each([
       ? { total: 999, byPhase: {} }
       : name === 'memberSessionIds'
         ? ['wrong']
-        : name === 'memberLatestActivity'
+        : name === 'memberLatestTurnMs'
           ? -Infinity
           : !expected
   Object.defineProperty(model, name, { configurable: true, get: () => wrong })
@@ -198,7 +198,7 @@ it.each([
 // not a fact of the row, so it has no raw-row counterpart to match.
 it.each([
   'moved',
-  'lastActivity',
+  'activityAt',
   'transcript',
   'historyKind',
   'rosterEligible',
@@ -213,7 +213,7 @@ it.each([
     model = pool.sessionObject('crew')
   const expected = {
     moved: Boolean(row.handoffTarget),
-    lastActivity: row.lastActiveAt,
+    activityAt: row.activityAt,
     lastInput: row.lastInputAt,
     transcript: row.transcriptAvailable,
     historyKind: row.agentKind,

@@ -537,7 +537,7 @@ export interface MissionSessionIndex {
    *  presence test the staffing rules ask, precomputed. */
   openIssues: Set<string>
   /** Issue id → the latest activity time (`sessionActivityAt`, POD-8048) among
-   *  its NON-ARCHIVED sessions, the session half of {@link lastActiveAt}'s max.
+   *  its NON-ARCHIVED sessions, the session half of {@link issueActivityAt}'s max.
    *  Absent when it has none. */
   lastActive: Map<string, string>
 }
@@ -703,7 +703,7 @@ function spinOffDescendants(
   return out
 }
 
-function lastActiveAt(
+function issueActivityAt(
   issue: IssueNavigationModel,
   sessions: readonly SessionView[],
   sessionIndex?: MissionSessionIndex,
@@ -725,7 +725,7 @@ function preferredSpinOffTip(
   const pool = staffed.length > 0 ? staffed : candidates.filter((issue) => !issueClosed(issue))
   const pick = (pool.length > 0 ? pool : candidates).slice()
   pick.sort((a, b) =>
-    lastActiveAt(b, sessions, sessionIndex).localeCompare(lastActiveAt(a, sessions, sessionIndex)),
+    issueActivityAt(b, sessions, sessionIndex).localeCompare(issueActivityAt(a, sessions, sessionIndex)),
   )
   return pick[0] ?? null
 }

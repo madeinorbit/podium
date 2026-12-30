@@ -27,7 +27,7 @@ const shell = (id: string, status = 'live') => ({
   cwd: `/w/${id}`,
   machineId: 'm-a',
   createdAt: at,
-  lastActiveAt: at,
+  activityAt: at,
 })
 const agent = (id: string) => ({
   ...shell(id),
@@ -189,7 +189,7 @@ describe("a session's activity from the feed (POD-8049)", () => {
     ...frames: Parameters<ReturnType<typeof fixture>['live']['live']['applyActivityFeed']>[0]
   ) => runInAction(() => live.live.applyActivityFeed(frames))
 
-  it('(10) activity time is the newer of the record and the reading, and never below the record', () => {
+  it('(10) the feed supplies the activity time even when its clock is behind', () => {
     const { pool, live } = fixture()
     try {
       const model = pool.sessionObject('sh')
@@ -202,13 +202,13 @@ describe("a session's activity from the feed (POD-8049)", () => {
         entries: [feedEntry('sh', '2026-11-10T00:00:07.000Z', { busy: true })],
       })
       expect(seen.at(-1)).toEqual([NOW + 7_000, true])
-      // An older reading than the record leaves the record's time.
+      // The current reading wins even if its clock is behind.
       apply(live, {
         kind: 'update',
         changed: [feedEntry('sh', '2026-11-09T23:00:00.000Z')],
         removed: [],
       })
-      expect(seen.at(-1)).toEqual([NOW, false])
+      expect(seen.at(-1)).toEqual([NOW - 3_600_000, false])
       // Machine offline: last known keeps its time, busy unknown.
       apply(live, {
         kind: 'update',

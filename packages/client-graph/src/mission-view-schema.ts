@@ -80,5 +80,5 @@ export const MISSION_VIEW_SUMMARIES = {
     'isDraftVessel',
     'audience',
   ],
-  session: ['sessionId', 'issueId', 'archived', 'agentKind', 'lastActiveAt'],
+  session: ['sessionId', 'issueId', 'archived', 'agentKind', 'status', 'activityAt', 'turnFinishedAt'],
 } as const

@@ -163,9 +163,8 @@ export function createIssueBoardSource(
         .sort(byId)
         .map(asSessionId)
       const sessionsUnknown = pool.collections.available && !inSidebar(value)
-      const readAt = pool.readCursor(id) ?? null,
-        readTime = Date.parse(readAt ?? '')
-      let unread = !Number.isFinite(readTime) || Date.parse(value.updatedAt) > readTime
+      const readAt = pool.readCursor(id) ?? null
+      const unread = pool.issueObject(id).unread
       const byPhase: Record<string, number> = {}
       let total = 0
       for (const sid of memberSessionIds) {
@@ -175,13 +174,6 @@ export function createIssueBoardSource(
         total++
         const phase = countedWord(pool.sessionObject(sid).standing)
         byPhase[phase] = (byPhase[phase] ?? 0) + 1
-      }
-      // Unread follows the activity of every session in memory, archived
-      // ones included, as the counts above do not.
-      for (const sid of pool.graph.many('issue', id, 'pageSessions')) {
-        const seat = omitGone(pool.row('session', sid)) as Loaded<SessionView>
-        if (seat === LOADING) return LOADING
-        if (seat && Date.parse(seat.lastActiveAt) > readTime) unread = true
       }
       return {
         ...value,

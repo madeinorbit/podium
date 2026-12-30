@@ -121,7 +121,7 @@ export class HeaderSession {
       get cwd() { return model.headerDockCwd },
       get machineId() { return model.headerDockMachineId },
       get archived() { return model.headerDockArchived },
-      get lastActiveAt() { return model.headerDockLastActiveAt },
+      get activityAt() { return model.headerDockActivityAt },
     }
   }
 
@@ -151,8 +151,8 @@ export class HeaderSession {
   }
 
   @lazy
-  private get headerDockLastActiveAt(): NonNullable<ReturnType<typeof headerDockSession>>['lastActiveAt'] {
-    return this.session.lastActiveAt
+  private get headerDockActivityAt(): NonNullable<ReturnType<typeof headerDockSession>>['activityAt'] {
+    return this.session.activityAt
   }
 
 }

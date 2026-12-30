@@ -307,8 +307,8 @@ export class WorklistIssue implements HeldIssue, RowView {
       get formalParent() {
         return issue.formalParent
       },
-      get replicaActivityMs() {
-        return parseMs(issue.lastActivityAt)
+      get replicaTurnFinishedMs() {
+        return parseMs(issue.replicaTurnFinishedAt)
       },
       get pinned() {
         return issue.pinned
@@ -857,8 +857,8 @@ export class WorklistIssue implements HeldIssue, RowView {
       get updatedMs() {
         return model.issue.updatedMs
       },
-      get replicaActivityMs() {
-        return model.lastSessionActivity
+      get replicaTurnFinishedMs() {
+        return model.lastSessionTurnMs
       },
       get deleted() {
         return model.issue.deletedAt != null
@@ -888,8 +888,8 @@ export class WorklistIssue implements HeldIssue, RowView {
   }
 
   @lazy
-  get lastSessionActivity(): Standing['replicaActivityMs'] {
-    return parseMs(this.issue.lastActivityAt)
+  get lastSessionTurnMs(): Standing['replicaTurnFinishedMs'] {
+    return parseMs(this.issue.replicaTurnFinishedAt)
   }
 
   // ------------------------------------------------------ own-seat attention
@@ -1740,6 +1740,16 @@ export class WorklistIssue implements HeldIssue, RowView {
       this.visibleAttention.decidingAt,
     )
   }
+  /** Compose only the filed children, so a heartbeat can reorder a row without
+   * changing the unread answer or walking the subtree. */
+  @lazy private get visibleTurnFinishedMs(): number {
+    let latest = this.issue.latestTurnFinishedMs ?? -Infinity
+    for (const id of this.visibleDescendantIds) {
+      const child = this.worklist.knownRow(id)
+      if (child) latest = Math.max(latest, child.visibleTurnFinishedMs)
+    }
+    return latest
+  }
   /** Emphasize unseen activity even while a background agent is working. */
   @lazy get visibleUnread(): boolean {
     if (this.issue.readObservation.blocked) return true
@@ -1754,7 +1764,7 @@ export class WorklistIssue implements HeldIssue, RowView {
         readAt &&
           Number.isFinite(readMs) &&
           ((Date.parse(this.visibleAttention.updatedAt ?? '') || 0) > readMs ||
-            (this.visibleSessionActivity ?? 0) > readMs) &&
+            this.visibleTurnFinishedMs > readMs) &&
           this.visibleDescendantIds.length > 0,
       )
     )

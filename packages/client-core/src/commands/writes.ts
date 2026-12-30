@@ -31,19 +31,17 @@ export function createCommandWrites<TApi extends PodiumClientApi>(rt: CommandDep
     kind: 'issueUserState',
     id: issueUserStateRowId(rt.userId, asIssueId(id)),
   })
-  /**
-   * The read mark a press without one writes: what this device has seen. It
-   * is now, or the last activity it holds if that is later (a server clock
-   * ahead of this one), so the mark covers every message on screen and the
-   * dot does not come back when the server's row lands.
-   */
-  const coveringReadAt = (activityAt: unknown): string => {
-    const now = new Date().toISOString()
-    return typeof activityAt === 'string' && activityAt > now ? activityAt : now
+  // The pane supplies the finish it saw. A click reads the held row. Never
+  // re-read a later result when a queued observation finally goes out.
+  const coveringReadAt = (observed: unknown): string => {
+    const now = new Date()
+    return typeof observed === 'string' && Date.parse(observed) > now.getTime()
+      ? observed
+      : now.toISOString()
   }
-  const sessionActivity = (sessionId: SessionId): unknown => {
+  const sessionFinish = (sessionId: SessionId): unknown => {
     const session = rt.ui.screen.navigation.session(sessionId)
-    return session === NAVIGATION_LOADING ? undefined : session?.lastActiveAt
+    return session === NAVIGATION_LOADING ? undefined : session?.turnFinishedAt
   }
   const issueActivity = (id: string): unknown => {
     const at = rt.ui.screen.navigation.activityAt(id)
@@ -64,7 +62,7 @@ export function createCommandWrites<TApi extends PodiumClientApi>(rt: CommandDep
     const send = (): Promise<void> =>
       kind === 'session'
         ? editRecord(mySessionState(id as SessionId), {
-            readAt: readAt ?? coveringReadAt(sessionActivity(id as SessionId)),
+            readAt: coveringReadAt(readAt ?? sessionFinish(id as SessionId)),
           })
         : editRecord(myIssueState(id), { readAt: readAt ?? coveringReadAt(issueActivity(id)) })
     if (

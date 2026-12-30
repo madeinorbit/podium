@@ -95,14 +95,14 @@ import { CommandPalette } from './CommandPalette'
 
 const styles = readFileSync(resolve(import.meta.dirname, '../styles.css'), 'utf8')
 
-function makeSession(over: Partial<UnbrandIds<SessionMeta>> & { sessionId: string }): SessionMeta {
+function makeSession(over: Partial<UnbrandIds<SessionMeta>> & { sessionId: string; activityAt?: string }): SessionMeta {
   return {
     agentKind: 'claude-code',
     title: 'agent',
     cwd: '/repo/wt',
     status: 'live',
     createdAt: '2026-08-01T00:00:00.000Z',
-    lastActiveAt: '2026-08-01T00:00:00.000Z',
+    activityAt: '2026-08-01T00:00:00.000Z',
     origin: 'user',
     archived: false,
     readAt: null,
@@ -151,8 +151,8 @@ describe('CommandPalette', () => {
 
   it('rests on Recent and Actions, not on a list of agents', () => {
     fixture.sessions = [
-      makeSession({ sessionId: 's1', name: 'older agent', lastActiveAt: '2026-08-01T00:00:00Z' }),
-      makeSession({ sessionId: 's2', name: 'newer agent', lastActiveAt: '2026-08-09T00:00:00Z' }),
+      makeSession({ sessionId: 's1', name: 'older agent', activityAt: '2026-08-01T00:00:00Z' }),
+      makeSession({ sessionId: 's2', name: 'newer agent', activityAt: '2026-08-09T00:00:00Z' }),
     ]
     fixture.issues = [makeIssue({ id: 'i1', title: 'Merge lock lease expiry' })]
     render(<CommandPalette />)

@@ -92,7 +92,7 @@ function fixture() {
         cwd,
         issueId,
         unread: true,
-        lastActiveAt: stamp,
+        turnFinishedAt: stamp,
       } as SessionView)
     })
   put()

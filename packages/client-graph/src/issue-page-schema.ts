@@ -115,7 +115,7 @@ export const ISSUE_PAGE_SUMMARIES = {
     'agentKind',
     'archived',
     'status',
-    'lastActiveAt',
+    'activityAt',
     'name',
     'title',
     'resume',

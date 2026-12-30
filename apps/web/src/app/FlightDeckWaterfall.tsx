@@ -1211,7 +1211,7 @@ const WaterfallContent = observer(function WaterfallContent({
       view.followed,
       view.followed?.createdAt,
       view.followed?.stoppedAt,
-      view.followed?.lastActiveAt,
+      view.followed?.activityAt,
       view.followed?.settled,
       trackPx,
     ],

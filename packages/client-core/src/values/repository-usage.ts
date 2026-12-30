@@ -7,7 +7,7 @@ import {
 import { recordSliceDerivation } from '../perf/store-stats'
 import { type SessionView, sessionActivityAt } from '../session-values'
 
-type UsageSession = Pick<SessionView, 'agentKind' | 'cwd' | 'lastActiveAt' | 'activityAt'>
+type UsageSession = Pick<SessionView, 'agentKind' | 'cwd' | 'activityAt'>
 /** A session's place and its activity time (`sessionActivityAt`, POD-8048). */
 type Material = { cwd: string; activeAt: string }
 

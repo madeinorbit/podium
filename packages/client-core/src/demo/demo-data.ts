@@ -83,14 +83,15 @@ const min = (n: number) => new Date(T0 - n * 60_000).toISOString()
 const DEMO_POOL_HARNESSES = [ISSUE_AGENT_KINDS[1]!, ISSUE_AGENT_KINDS[0]!] as const
 
 function session(
-  partial: Partial<SessionMetaInput> & { sessionId: SessionId; title: string },
+  partial: Partial<SessionMetaInput> & { sessionId: SessionId; title: string; activityAt?: string },
 ): SessionMeta {
   return {
     agentKind: issueDefaultAgentKind(undefined),
     cwd: '/home/dev/src/podium',
     status: 'live',
     createdAt: min(240),
-    lastActiveAt: min(3),
+    activityAt: min(3),
+    finalActivityAt: min(240),
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -106,7 +107,7 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     name: 'Check status and plan for landing PR 554',
     issueId: 'demo-mission-root',
     agentColor: 'rose',
-    lastActiveAt: min(1),
+    activityAt: min(1),
     agentState: {
       phase: 'working',
       since: min(31),
@@ -120,7 +121,7 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     name: 'Worktree GC background job',
     issueId: 'demo-mission-gc',
     agentColor: 'orange',
-    lastActiveAt: min(12),
+    activityAt: min(12),
     agentState: {
       phase: 'idle',
       since: min(12),
@@ -143,7 +144,7 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     name: 'Load-pressure hibernation path',
     agentKind: DEMO_POOL_HARNESSES[0],
     issueId: 'demo-mission-hibernate',
-    lastActiveAt: min(64),
+    activityAt: min(64),
     agentState: { phase: 'idle', since: min(64), nativeSubagentCount: 0, idle: { kind: 'done' } },
   }),
   session({
@@ -152,7 +153,7 @@ const DEMO_MISSION_SESSIONS: SessionMeta[] = [
     name: 'Archive frees the worktree',
     issueId: 'demo-mission-archive',
     status: 'hibernated',
-    lastActiveAt: min(140),
+    finalActivityAt: min(140),
     agentState: {
       phase: 'idle',
       since: min(140),
@@ -171,7 +172,7 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     name: 'Fix OAuth token refresh',
     agentColor: 'orange',
     issueId: 'demo-issue-auth',
-    lastActiveAt: min(2),
+    activityAt: min(2),
     agentState: {
       phase: 'needs_user',
       since: min(2),
@@ -188,7 +189,7 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     agentColor: 'cyan',
     issueId: 'demo-issue-header',
     name: 'claude — header polish',
-    lastActiveAt: min(11),
+    activityAt: min(11),
     agentState: {
       phase: 'idle',
       since: min(11),
@@ -212,14 +213,14 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     sessionId: asSessionId('demo-flaky'),
     title: 'Deflake payments e2e suite',
     agentColor: 'purple',
-    lastActiveAt: min(26),
+    activityAt: min(26),
     agentState: { phase: 'working', since: min(26), nativeSubagentCount: 3 },
   }),
   session({
     sessionId: asSessionId('demo-docs'),
     title: 'API reference overhaul',
     agentColor: 'green',
-    lastActiveAt: min(95),
+    finalActivityAt: min(95),
     status: 'hibernated',
     resumable: true,
     agentState: { phase: 'idle', since: min(95), nativeSubagentCount: 0, idle: { kind: 'done' } },
@@ -228,7 +229,7 @@ export const DEMO_SESSIONS: SessionMeta[] = [
     sessionId: asSessionId('demo-migrate'),
     title: 'Migrate CI to blacksmith runners',
     agentColor: 'blue',
-    lastActiveAt: min(41),
+    activityAt: min(41),
     agentState: { phase: 'working', since: min(41), nativeSubagentCount: 1 },
     queuedMessageCount: 1,
   }),
