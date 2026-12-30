@@ -950,10 +950,12 @@ export class IssueReportsModule {
         const s = wired.get(member.sessionId)
         if (!s) continue // not readable by this principal — as before
         // One named mapper owns this projection (inventory §6.5) — including the
-        // name/title -> label and agentState.phase -> phase flattenings.
+        // name/title -> label and agentState.state -> state flattenings.
         entry.node.sessions.push(
           toIssueTreeSession({
             ...s,
+            // The walk's facts hold how the session stands.
+            agentState: member.agentState,
             machineOnline: s.machineId ? connected?.has(s.machineId) : undefined,
             // OBSERVED beats configured: what the harness is actually running is
             // what a reader of the tree needs (ab75ab1e).

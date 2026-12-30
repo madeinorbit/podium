@@ -279,6 +279,8 @@ const issue = (id: string, over: Issue = {}): Issue => ({
 const session = (id: string, over: Record<string, unknown> = {}): SessionView =>
   ({
     sessionId: id,
+    machineId: 'host',
+    agentState: { state: 'idle', since: '2026-01-01T00:00:00.000Z' },
     agentKind: 'claude-code',
     status: 'live',
     cwd: '/repo',
@@ -286,7 +288,7 @@ const session = (id: string, over: Record<string, unknown> = {}): SessionView =>
     title: id,
     unread: false,
     archived: false,
-    lastActiveAt: '2026-01-01T00:00:00.000Z',
+    activityAt: '2026-01-01T00:00:00.000Z',
     createdAt: '2026-01-01T00:00:00.000Z',
     ...over,
   }) as unknown as SessionView
@@ -419,7 +421,7 @@ beforeEach(() => {
   resetPolledQueryCache()
   harness.listeners.clear()
   harness.repos = []
-  harness.machines = []
+  harness.machines = [{ id: 'host', name: 'Host', online: true }]
   harness.codingHarness = 'claude-code'
   harness.selectedIssueId = 'root'
   harness.paneA = null
@@ -784,7 +786,7 @@ describe('Full mission header', () => {
     await waitFor(() =>
       expect(
         screen.getByTestId('mission-gauge-track').parentElement?.getAttribute('aria-label'),
-      ).toBe('1 of 2 tasks done, 0 working, 0 waiting, 1 to do'),
+      ).toBe('1 of 2 tasks done, 0 working, 0 not working, 1 to do'),
     )
     expect(screen.getByRole('button', { name: /^All 2$/ })).toBeTruthy()
     // Done work shows by default (POD-6245); the done line appears once it is hidden.
@@ -817,7 +819,7 @@ describe('Full mission header', () => {
     await deck()
     expect(
       screen.getByTestId('mission-gauge-track').parentElement?.getAttribute('aria-label'),
-    ).toBe('1 of 4 tasks done, 1 working, 0 waiting, 2 to do')
+    ).toBe('1 of 4 tasks done, 1 working, 0 not working, 2 to do')
     captureHeader('Four bands · shared live leaf totals')
   })
 
@@ -827,7 +829,7 @@ describe('Full mission header', () => {
     await deck()
     expect(
       screen.getByTestId('mission-gauge-track').parentElement?.getAttribute('aria-label'),
-    ).toBe('0 of 1 tasks done, 0 working, 0 waiting, 1 to do')
+    ).toBe('0 of 1 tasks done, 0 working, 0 not working, 1 to do')
   })
 
   it('keeps the cost floor and existing Add agent action without the crew chip', async () => {
@@ -1117,7 +1119,7 @@ describe('flight deck unread (POD-912)', () => {
       workingAgentCount: 0,
       descendantIds: [],
       collapsedSummary: {
-        crew: [session('s1', { unread: true, lastActiveAt: '2026-01-01T00:20:00.000Z' })],
+        crew: [session('s1', { unread: true, turnFinishedAt: '2026-01-01T00:20:00.000Z' })],
       },
     } as unknown as Parameters<typeof deckTaskUnread>[0]
     expect(deckTaskUnread(row, true, new Map())).toBe(true)
@@ -1135,7 +1137,7 @@ describe('flight deck unread (POD-912)', () => {
       workingAgentCount: 0,
       descendantIds: ['t4'],
       collapsedSummary: {
-        crew: [session('s-child', { unread: true, lastActiveAt: '2026-01-01T00:30:00.000Z' })],
+        crew: [session('s-child', { unread: true, turnFinishedAt: '2026-01-01T00:30:00.000Z' })],
       },
     } as unknown as Parameters<typeof deckTaskUnread>[0]
     expect(deckTaskUnread(row, true, new Map([['t4', child]]))).toBe(true)

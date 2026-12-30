@@ -1,8 +1,23 @@
 import { asIssueId } from '@podium/model'
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { harness, sessionId, myIssue, mySession } from './commands.test.fixture'
 
 describe('navigation read command coalescing', () => {
+  // The pending marks below are ten minutes ahead of this device.
+  const now = '2026-10-29T11:50:00.000Z'
+  beforeEach(() => {
+    vi.useFakeTimers({ now: Date.parse(now), toFake: ['Date'] })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it('queues the device time when a finished turn is ten minutes behind it', async () => {
+    const h = harness()
+    await h.actions.markSessionRead(sessionId, '2026-10-29T11:40:00.000Z')
+    expect(h.queued).toEqual([mySession(sessionId, { readAt: now })])
+  })
+
   it('keeps the latest observed receipt when a visit ends during leading enqueue', async () => {
     const h = harness()
     const first = h.actions.markIssueRead('issue-1', '2026-10-29T12:00:00.000Z')

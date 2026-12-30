@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { DraftStore } from '@podium/client-core/conversation'
 import { fixtureRoot } from '@podium/client-core/test-support/command-hooks'
 import { fixtureUi } from '@podium/client-core/test-support/ui'
@@ -11,7 +12,7 @@ import {
   transcriptPhase,
 } from '@podium/client-core/values'
 import { MobxPool } from '@podium/client-graph'
-import { asSessionId, isAgentComputing } from '@podium/model'
+import { asSessionId, sessionDoing } from '@podium/model'
 import { autorun, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { ChatViewModel } from './chat-view-model'
@@ -21,7 +22,8 @@ function fixture() {
   vi.stubGlobal('Worker', undefined)
   const id = asSessionId('shown')
   const pool = new MobxPool({ coarseNow: 0, selectedIssueId: null })
-  const session = (title: string, status = 'live') => ({
+  reportAgents(pool)
+  const session = (title: string, status = 'live', details = {}) => ({
     kind: 'session' as const,
     id,
     value: {
@@ -33,7 +35,8 @@ function fixture() {
       machineId: 'machine',
       issueId: 'issue',
       archived: false,
-      lastActiveAt: '2026-10-01T00:00:00Z',
+      activityAt: '2026-10-01T00:00:00Z',
+      ...details,
     } as never,
   })
   const issue = (title: string) => ({
@@ -133,11 +136,11 @@ function oldAnswers(f: ReturnType<typeof fixture>) {
     pendingAsk: pendingAskFromState(
       session?.agentState?.need,
       session?.status,
-      session?.agentState?.phase,
       pendingIndex >= 0,
     ),
     turnActive:
-      (session !== undefined && isAgentComputing(session)) || f.conversation.sends.justSent,
+      (session !== undefined && sessionDoing(session).doing === 'working') ||
+      f.conversation.sends.justSent,
     attribution: transcriptAttributionTable(session),
   }
 }
@@ -159,6 +162,21 @@ it('matches the old display answers for each session state and rejects a wrong v
       expect(newAnswers(f.view)).toEqual(oldAnswers(f))
     }
     expect(() => expect({ ...newAnswers(f.view), cwd: '/wrong' }).toEqual(oldAnswers(f))).toThrow()
+  } finally {
+    f.dispose()
+  }
+})
+
+it('keeps Stop available when the working turn also has an open offer', () => {
+  const f = fixture()
+  try {
+    const row = f.session('Review', 'live', {
+      offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
+      agentState: { state: 'working' },
+    })
+    f.pool.apply({ type: 'update', rows: [row] })
+    expect(f.view.activity?.tone).toBe('attention')
+    expect(f.view.turnActive).toBe(true)
   } finally {
     f.dispose()
   }

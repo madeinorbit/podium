@@ -19,6 +19,12 @@ import type {
   MachineReportRefusal,
 } from '@podium/protocol/daemon'
 import type { SessionRegistry } from '../live/relay'
+import { agentStateBody, type RuntimeStateReport, reportBody } from './agent-state-body'
+
+/** A kind's body as a test states it: an agent state may be in its old form. */
+type StatedBody<K extends MachineReportKindName> =
+  | MachineReportBody<K>
+  | (K extends 'sessionAgentState' ? RuntimeStateReport : never)
 
 interface Link {
   epoch: number
@@ -73,7 +79,7 @@ export async function reportToServer<K extends MachineReportKindName>(
   registry: SessionRegistry,
   machineId: MachineId | string,
   kind: K,
-  body: MachineReportBody<K>,
+  body: StatedBody<K>,
 ): Promise<MachineReportRefusal | undefined> {
   return await reportAnyToServer(registry, machineId, kind, body)
 }
@@ -93,7 +99,7 @@ export async function reportAnyToServer(
   await registry.gateway.routeDaemonFrame(machineId as MachineId, {
     type: 'machineReports',
     epoch: link.epoch,
-    items: [{ seq, kind, body }],
+    items: [{ seq, kind, body: reportBody(kind, body) }],
   })
   await registry.machineReports.settled()
   const after = registry.machineReports.counters().kinds[kind]?.refused ?? {}
@@ -119,7 +125,7 @@ export async function reportBatchToServer(
   const link = await linkOf(registry, machineId)
   const items = reports.map((report) => {
     link.seq += 1
-    return { ...report, seq: link.seq }
+    return { ...report, body: reportBody(report.kind, report.body), seq: link.seq }
   })
   await registry.gateway.routeDaemonFrame(machineId as MachineId, {
     type: 'machineReports',
@@ -137,13 +143,16 @@ export async function reportBatchToServer(
 export async function applySessionAgentState(
   registry: SessionRegistry,
   machineId: MachineId | string,
-  body: MachineReportBody<'sessionAgentState'>,
+  body: StatedBody<'sessionAgentState'>,
 ): Promise<void> {
   const sessions = registry.live.sessions.machineReports
   await sessions.hold(
     [body.sessionId],
     [body.sessionId],
-    () => registry.sessionStore.transact(() => sessions.agentState(machineId as MachineId, body)),
+    () =>
+      registry.sessionStore.transact(() =>
+        sessions.agentState(machineId as MachineId, agentStateBody(body)),
+      ),
     async (after) => {
       await after?.()
     },
@@ -246,7 +255,13 @@ export function daemonReportHistory(databaseId: string) {
     ): Promise<Extract<ControlMessage, { type: 'machineReportsSaved' }>> {
       const top = Math.max(...items.map((item) => item.seq))
       issued = Math.max(issued, top)
-      linkOf().send({ type: 'machineReports', epoch, items: [...items] })
+      linkOf().send({
+        type: 'machineReports',
+        epoch,
+        items: items.map((item) =>
+          'body' in item ? { ...item, body: reportBody(item.kind, item.body) } : item,
+        ),
+      })
       const saved = await linkOf().waitFor(
         (frame): frame is Extract<ControlMessage, { type: 'machineReportsSaved' }> =>
           frame.type === 'machineReportsSaved' && frame.epoch === epoch && frame.through >= top,

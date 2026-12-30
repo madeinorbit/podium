@@ -76,6 +76,7 @@ import { isReturnWait } from '../cloud/return-refs'
 import { resolveSessionAccess } from '../credentials/access'
 import { readIssue } from '../issues/issue-reader'
 import { issueWorktreeColumnsOf } from '../issues/issue-worktree-end'
+import { sessionNowOf } from '../live-readings/session-now'
 import { type MachineCommandView, PrepareRefusal, viewOfRow } from '../machine-commands'
 import { loginWaitOf } from '../machines/sandbox-login-refs'
 import { sandboxSetupForRun } from '../machines/sandbox-setup'
@@ -681,9 +682,7 @@ export class SessionRun {
             : unleasedHead
               ? { observationGeneration: unleasedHead.observerGeneration + 1 }
               : {}),
-          ...(session.workingMsTotal !== undefined
-            ? { workingMsTotal: session.workingMsTotal }
-            : {}),
+          ...(await this.workingTimeOf(sessionId)),
           ...(resume ? { resume } : {}),
           ...(session.lifecycleDriverRequest()
             ? { requestedDriverId: session.lifecycleDriverRequest() }
@@ -802,7 +801,7 @@ export class SessionRun {
           : {}),
         ...(first.resume ? { resume: first.resume } : {}),
         // The working time total the daemon reported last (POD-7682).
-        ...(session.workingMsTotal !== undefined ? { workingMsTotal: session.workingMsTotal } : {}),
+        ...(await this.workingTimeOf(sessionId)),
         geometry: session.terminal.geometry,
         ...(first.model ? { model: first.model } : {}),
         ...(first.effort ? { effort: first.effort } : {}),
@@ -820,6 +819,13 @@ export class SessionRun {
       throw new PrepareRefusal('body-too-large')
     }
     return body
+  }
+
+  /** The working time total its daemon reported last (POD-7682): a daemon that holds no state for
+   *  the session starts its own from it. */
+  private async workingTimeOf(sessionId: SessionId): Promise<{ workingMsTotal?: number }> {
+    const total = (await sessionNowOf(this.ports.store, sessionId))?.state.workingMsTotal
+    return total === undefined ? {} : { workingMsTotal: total }
   }
 
   // Only for a new sandbox process that never obtained a conversation.

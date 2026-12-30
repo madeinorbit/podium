@@ -1,0 +1,62 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "plain-turn",
+  "entries": [
+    {
+      "at": 1351,
+      "from": "key",
+      "text": "Reply only: ok."
+    },
+    {
+      "at": 1751,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1783,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1843,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Reply only: ok."
+      }
+    },
+    {
+      "at": 3437,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 3473,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    }
+  ]
+}

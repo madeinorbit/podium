@@ -51,9 +51,8 @@ export type SessionBinding = z.infer<typeof SessionBinding>
  */
 export const SessionSnapshot = z.object({
   binding: SessionBinding,
-  /** The folded projection. An open record for the same directional reason
-   *  `RuntimeEventBody.change` is: `AgentRuntimeState` is `@podium/model`'s and
-   *  is re-narrowed at the driver contract boundary. */
+  /** The driver's folded observation. Like `RuntimeEventBody.change`, this open
+   *  record is narrowed at the driver contract boundary. */
   state: boundedRecord(z.string(), z.unknown(), WIRE_RECORD_KEYS_MAX),
   cursor: ProviderCursor,
   /** NON-NEGATIVE, matching the contract type exactly (POD-2023 review, 6a).

@@ -1,4 +1,8 @@
-import { type SessionValueInput, sessionValues } from '@podium/client-core/session-values'
+import {
+  type SessionValueInput,
+  sessionRecordValues,
+  sessionValues,
+} from '@podium/client-core/session-values'
 import { machinePathKey, machinePathsEqual } from '@podium/model'
 import { machinePathBasename } from '@podium/model/browser'
 import { compareStructural, runInAction } from 'mobx'
@@ -488,17 +492,24 @@ export function createRowSource(
         : undefined,
       pending?.sessionUserStates.get(id) ?? NO_OVERLAYS,
     )
-    const { readAt, unread, snoozedUntil } = sessionValues(value, {
-      userStatesLoaded: replica.sessionUserStatesLoaded?.() ?? true,
-      userState: userState as { readAt: string | null; snoozedUntil?: string | null } | undefined,
-    })
+    const { agentState, activityAt, turnFinishedAt } = sessionRecordValues(value)
+    const readPending = !userState && replica.sessionUserStatesLoaded?.() === false
+    const { readAt, unread, snoozedUntil } = sessionValues(
+      value,
+      {
+        userStatesLoaded: !readPending,
+        userState: userState as { readAt: string | null; snoozedUntil?: string | null } | undefined,
+      },
+      turnFinishedAt,
+    )
     const {
       machineName: _machineName,
       condition: _condition,
       handoffTarget: _handoffTarget,
       displayRef: _displayRef,
+      agentState: _agentState,
       ...own
-    } = value
+    } = value as typeof value & { agentState?: unknown }
     let memo = composedSessions
     for (const key of [raw, userState ?? NO_USER_STATE]) {
       let next = memo.next.get(key)
@@ -513,10 +524,20 @@ export function createRowSource(
       current !== undefined &&
       current.readAt === readAt &&
       current.unread === unread &&
+      (current.readPending === true) === readPending &&
       current.snoozedUntil === snoozedUntil
     )
       return current
-    memo.value = { ...own, readAt, unread, snoozedUntil }
+    memo.value = {
+      ...own,
+      ...(agentState && { agentState }),
+      activityAt,
+      turnFinishedAt,
+      readAt,
+      unread,
+      ...(readPending && { readPending }),
+      snoozedUntil,
+    }
     return memo.value
   }
 
@@ -641,7 +662,16 @@ export function createRowSource(
 
   function installSessionFacts(id: string, row: AnyRow | undefined): void {
     const scanned = issueSessionFacts.stats.rescanned
-    issueSessionFacts.install(id, row)
+    issueSessionFacts.install(
+      id,
+      row && {
+        issueId: row.issueId,
+        agentKind: row.agentKind,
+        archived: row.archived,
+        status: row.status,
+        ...sessionRecordValues(row),
+      },
+    )
     stats.sessionFactsVisited += 1 + issueSessionFacts.stats.rescanned - scanned
     stats.sessionFactsRescanned += issueSessionFacts.stats.rescanned - scanned
   }

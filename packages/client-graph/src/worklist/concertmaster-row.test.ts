@@ -7,6 +7,7 @@
 import { murmurOf } from '@podium/client-core/values'
 import { describe, expect, it } from 'vitest'
 import { seedInstancePreferences } from '../instance-preferences-fixture'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import { worklistView } from './view-model'
 import { concertmasterVoice, type RowVoice } from './voice'
@@ -96,6 +97,7 @@ describe('concertmasterVoice', () => {
 describe("a Concertmaster's worklist row", () => {
   function rowOf(session: object, feature = true) {
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+    reportAgents(pool).online('host', true)
     pool.apply({
       type: 'replace',
       rows: [
@@ -117,19 +119,15 @@ describe("a Concertmaster's worklist row", () => {
           id: 'cm',
           value: {
             sessionId: 'cm',
+            machineId: 'host',
             issueId: 'mission',
             cwd: '/repo',
             agentKind: 'claude-code',
             status: 'live',
             archived: false,
             createdAt: stamp,
-            lastActiveAt: stamp,
-            agentState: {
-              phase: 'idle',
-              since: stamp,
-              idle: { kind: 'done' },
-              nativeSubagentCount: 0,
-            },
+            activityAt: stamp,
+            agentState: { state: 'idle', since: stamp, outcome: 'done' },
             ...session,
           },
         },
@@ -164,7 +162,7 @@ describe("a Concertmaster's worklist row", () => {
   it('says what it is doing while it works', () => {
     const { pool, row } = rowOf({
       concertmaster: true,
-      agentState: { phase: 'working', since: stamp, nativeSubagentCount: 0 },
+      agentState: { state: 'working', since: stamp },
     })
     try {
       expect(row.visibleWorking).toBe(true)

@@ -39,7 +39,7 @@ export const sessionRow = {
   status: 'live',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
 }
 
 export function commandSceneInput(

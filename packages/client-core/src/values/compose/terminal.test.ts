@@ -38,7 +38,7 @@ function session(id: string, over: Partial<SessionView> = {}): SessionView {
     cwd: '/repo/a',
     status: 'live',
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     busy: false,
@@ -99,8 +99,8 @@ describe('isCoordinatorSession', () => {
 })
 
 describe('pickPaneSession', () => {
-  const a = session('a', { lastActiveAt: '2026-07-01T00:00:00.000Z' })
-  const b = session('b', { lastActiveAt: '2026-07-05T00:00:00.000Z' })
+  const a = session('a', { activityAt: '2026-07-01T00:00:00.000Z' })
+  const b = session('b', { activityAt: '2026-07-05T00:00:00.000Z' })
 
   it('keeps the current pane when it is still a member', () => {
     expect(pickPaneSession([a, b], asSessionId('a'))).toBe('a')
@@ -130,7 +130,7 @@ describe('pickPaneSession', () => {
   })
 
   it('opens an exited coordinator (hibernated after a merge) and still keeps a remembered pane', () => {
-    const exited = session('x', { lastActiveAt: '2026-06-01T00:00:00.000Z', status: 'exited' })
+    const exited = session('x', { activityAt: '2026-06-01T00:00:00.000Z', status: 'exited' })
     expect(pickPaneSession([exited, a, b], null, [], ['x'])).toBe('x')
     expect(pickPaneSession([a, b], asSessionId('b'), [], ['a'])).toBe('b')
   })
@@ -230,9 +230,9 @@ describe('planWorktreeMoves', () => {
 })
 
 describe('taskOpenSeat — opening a task, desktop sidebar and phone alike (POD-2432)', () => {
-  const lead = session('lead', { lastActiveAt: '2026-07-01T00:00:00.000Z' })
-  const taskLead = session('task-lead', { lastActiveAt: '2026-07-02T00:00:00.000Z' })
-  const worker = session('worker', { lastActiveAt: '2026-07-09T00:00:00.000Z' })
+  const lead = session('lead', { activityAt: '2026-07-01T00:00:00.000Z' })
+  const taskLead = session('task-lead', { activityAt: '2026-07-02T00:00:00.000Z' })
+  const worker = session('worker', { activityAt: '2026-07-09T00:00:00.000Z' })
   const members = [lead, taskLead, worker]
   const seat = (remembered: string | null, task: string | null, root: string | null) =>
     taskOpenSeat({

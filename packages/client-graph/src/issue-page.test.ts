@@ -3,6 +3,7 @@ import { presenceNote, issueDisplayTitle } from '@podium/client-core/values'
 import { autorun, observable, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
+import { reportAgents } from './live-fixture'
 import { issuePages, type PageIssue } from './issue-page'
 import { MobxPool } from './pool'
 import { lazyKeptCount } from '@podium/mobx-helpers'
@@ -47,7 +48,7 @@ const seat = (id: string, patch: object = {}): RowRecord =>
       agentKind: 'codex',
       status: 'exited',
       archived: true,
-      lastActiveAt: old,
+      activityAt: old,
       ...patch,
     },
   }) as RowRecord
@@ -94,7 +95,7 @@ it('rejects hidden neighbour history and planted catalogs on open and heartbeat'
         children: page.children?.map((child) => child.id),
         members: page.activeSessions?.map((member) => ({
           id: member.sessionId,
-          at: member.lastActiveAt,
+          at: member.activityAt,
         })),
       }
     }
@@ -117,7 +118,7 @@ it('rejects hidden neighbour history and planted catalogs on open and heartbeat'
                   refIssueId: 'child',
                   archived: false,
                   status: 'running',
-                  lastActiveAt: '2026-10-08T08:00:00Z',
+                  activityAt: '2026-10-08T08:00:00Z',
                 }),
               ],
             })
@@ -156,6 +157,7 @@ it('keeps identities, raw members and continuation witnesses live without neighb
     seat(`history-${String(n).padStart(3, '0')}`),
   )
   const pool = fullDevice(new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(old) }))
+  reportAgents(pool).online('host', true)
   pool.sources.register(['issueExit'], { read: () => ({ kind: undefined }), dispose() {} })
   pool.apply({
     type: 'replace',
@@ -195,7 +197,7 @@ it('keeps identities, raw members and continuation witnesses live without neighb
     expect(dock !== LOADING && dock?.map((row) => row.sessionId)).toEqual([])
     expect(page.retiredCount).toBe(history.length + 1)
     expect(page.rosterCount).toBe(history.length)
-    expect(summary).toEqual({ total: 48, byPhase: { unknown: 48 } })
+    expect(summary).toEqual({ total: 48, byPhase: { done: 48 } })
     // A live attached shell belongs to the dock and suppresses continuation,
     // while raw page membership and its summary still exclude shells.
     pool.apply({ type: 'update', rows: [seat('shell', { agentKind: 'shell', archived: false, status: 'running' })] })
@@ -203,7 +205,7 @@ it('keeps identities, raw members and continuation witnesses live without neighb
     expect(presence).toBeNull()
     expect(page.retiredCount).toBe(history.length)
     expect(ids()).toEqual(history.map((row) => row.id))
-    expect(summary).toEqual({ total: 48, byPhase: { unknown: 48 } })
+    expect(summary).toEqual({ total: 48, byPhase: { done: 48 } })
     pool.apply({ type: 'update', rows: [seat('shell', { agentKind: 'shell', archived: false })] })
     expect(dock !== LOADING && dock?.map((row) => row.sessionId)).toEqual([])
     expect(presence).toMatchObject({ text: 'Work continued in P-3' })
@@ -216,13 +218,15 @@ it('keeps identities, raw members and continuation witnesses live without neighb
       rows: [
         seat('history-000', {
           archived: false,
-          status: 'running',
-          agentState: { phase: 'working' },
+          machineId: 'host',
+          status: 'live',
+          agentState: { state: 'working', since: old },
         }),
       ],
     })
     expect(presence).toBeNull()
-    expect(summary).toEqual({ total: 48, byPhase: { working: 1, unknown: 47 } })
+    // The task is closed, so its agents read Done whatever they do (D5).
+    expect(summary).toEqual({ total: 48, byPhase: { done: 48 } })
     pool.apply({ type: 'update', rows: [seat('history-000', { issueId: 'tip' })] })
     expect(ids()).toEqual(history.slice(1).map((row) => row.id))
     expect(presence).toMatchObject({ text: 'Work continued in P-3' })

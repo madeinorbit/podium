@@ -38,7 +38,7 @@ export function fixtureNavigation(rows: {
         ...rows
           .sessions()
           .filter((row) => row.issueId && members.has(row.issueId))
-          .map((row) => row.lastActiveAt),
+          .map((row) => row.turnFinishedAt),
       ]
       return stamps
         .filter((stamp): stamp is string => !!stamp)

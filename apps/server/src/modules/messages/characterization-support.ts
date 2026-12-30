@@ -43,11 +43,12 @@ import type { Capability } from '../../issue-authz'
 import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { fixtureNow } from '../../test-support/agent-state-body'
 import { TEST_MACHINE_ID } from '../../test-support/machine-id'
 import { runDeliveryJobs } from '../../test-support/message-delivery-jobs'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 import { openTestStore } from '../../test-support/open-test-store'
-import { metaAsFacts, sessionReadPorts } from '../../test-support/session-facts'
+import { type FixtureSession, metaAsFacts, sessionReadPorts } from '../../test-support/session-facts'
 import { type IssueDeps, IssueService } from '../issues/service'
 import { issueTestPlumbing } from '../issues/service/test-plumbing'
 import { readMessageRecords } from '../message-feed/records'
@@ -122,7 +123,7 @@ export interface SessionFixture {
   issueId?: IssueId
   spawnedBy?: string
   agentKind?: string
-  lastActiveAt?: string
+  finalActivityAt?: string
   queuedMessageCount?: number
   machineId?: MachineId
   busy?: boolean
@@ -133,7 +134,7 @@ export interface SessionFixture {
 
 /** A minimal, well-typed agentState for a phase — used when a test moves a live
  *  session's phase mid-scenario (a turn ending, a child blocking). */
-export function phaseState(phase: AgentPhase): NonNullable<SessionMeta['agentState']> {
+export function phaseState(phase: AgentPhase): NonNullable<FixtureSession['agentState']> {
   return { phase, since: '2026-07-20T12:00:00.000Z', nativeSubagentCount: 0 }
 }
 
@@ -146,7 +147,7 @@ export function session(f: SessionFixture): SessionMeta {
     cwd: f.cwd ?? '/repo',
     status: f.status ?? 'live',
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: f.lastActiveAt ?? '2026-07-01T00:00:00.000Z',
+    finalActivityAt: f.finalActivityAt ?? '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' as const },
     archived: false,
     readAt: null,
@@ -454,6 +455,7 @@ export async function mailHarness(opts?: HarnessOptions): Promise<MailHarness> {
       directWriter: messageTestWriter(),
       issues,
       sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
+      sessionNow: async (sessionId) => fixtureNow(sessions.find((s) => s.sessionId === sessionId)),
       messageRecords: async (userId, ids, transcriptSessionId) =>
         await readMessageRecords(
           { messages: store.messages, sessions: store.sessions, queued: store.sync },

@@ -17,7 +17,7 @@ it('keeps compose catalog setup on shared path queries, flat across unrelated hi
         sessionId: `s${index}`,
         agentKind: 'codex',
         cwd: index ? '/foreign' : '/shown/wt/nested',
-        lastActiveAt: recent,
+        activityAt: recent,
         status: 'exited',
         stoppedAt: recent,
       },

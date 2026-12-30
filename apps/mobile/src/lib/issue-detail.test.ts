@@ -43,7 +43,7 @@ const session = (partial: Partial<SessionViewInput> = {}): SessionView =>
     cwd: '/r/wt',
     status: 'live',
     createdAt: '2026-07-22T10:00:00.000Z',
-    lastActiveAt: '2026-07-22T10:00:00.000Z',
+    activityAt: '2026-07-22T10:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,

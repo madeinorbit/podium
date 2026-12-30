@@ -37,12 +37,15 @@ import {
   normalizeOriginUrl,
   repoNameFromOrigin,
   type SessionStatus,
+  type SessionWord,
+  worksNow,
 } from '@podium/model'
+import { type StandingSource, viewStanding } from '../../../focus'
 import { type SessionView, sessionActivityAt } from '../../../session-values'
 import type { RepoView, WorktreeView } from '../../types'
 
 /** A session as repository usage reads it: its place and its activity time. */
-type UsageSession = Pick<SessionView, 'cwd' | 'lastActiveAt' | 'activityAt'>
+type UsageSession = Pick<SessionView, 'cwd' | 'activityAt'>
 
 // ---------------------------------------------------------------------------
 // Repo / worktree structure. A machine fact.
@@ -485,6 +488,23 @@ export function hostAgentsViewFromCounts(
   }
 }
 
+/** Machine totals count live execution before classifying the other residents. */
+export function hostSessionWord(session: StandingSource): SessionWord {
+  if (worksNow(session)) return 'working'
+  const standing = viewStanding(session)
+  return standing.stale ? 'unknown' : standing.word
+}
+
+export const residencyBucket: Record<SessionWord, 'working' | 'idle' | 'waiting' | 'other'> = {
+  working: 'working',
+  waiting: 'waiting',
+  'needs-you': 'waiting',
+  error: 'other',
+  unknown: 'other',
+  idle: 'idle',
+  done: 'idle',
+}
+
 /** Split idle-live sessions into parkable vs protected (needs_user / no resume). */
 export function idleSessionSplit(
   sessions: readonly SessionView[],
@@ -495,10 +515,9 @@ export function idleSessionSplit(
   let protectedCount = 0
   for (const s of sessions) {
     if (s.machineId !== machineId || s.status !== 'live' || s.archived) continue
-    const phase = s.agentState?.phase
-    if (phase !== 'idle' && phase !== 'ended' && phase !== 'needs_user') continue
-    // needs_user and sessions without a resume ref are protected on purpose.
-    if (phase === 'needs_user' || !s.resumable) protectedCount += 1
+    const word = hostSessionWord(s)
+    if (word !== 'idle' && word !== 'done' && word !== 'needs-you') continue
+    if (word === 'needs-you' || !s.resumable) protectedCount += 1
     else parkable += 1
   }
   return { parkable, protected: protectedCount, idle: parkable + protectedCount }
@@ -611,16 +630,9 @@ export function residencyBreakdown(
   sessions: readonly SessionView[],
   machineId: MachineId | undefined,
 ): { working: number; idle: number; waiting: number; other: number } {
-  let working = 0
-  let idle = 0
-  let waiting = 0
-  let other = 0
-  for (const s of residentSessionsOnMachine(sessions, machineId)) {
-    const phase = s.agentState?.phase
-    if (phase === 'working' || phase === 'compacting') working += 1
-    else if (phase === 'idle' || phase === 'ended') idle += 1
-    else if (phase === 'needs_user') waiting += 1
-    else other += 1
+  const totals = { working: 0, idle: 0, waiting: 0, other: 0 }
+  for (const session of residentSessionsOnMachine(sessions, machineId)) {
+    totals[residencyBucket[hostSessionWord(session)]]++
   }
-  return { working, idle, waiting, other }
+  return totals
 }

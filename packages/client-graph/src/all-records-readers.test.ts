@@ -127,14 +127,14 @@ const SESSION_ROWS = [
     archived: false,
     agentKind: 'claude',
     issueId: 'i0',
-    lastActiveAt: '2026-11-01T00:00:00Z',
+    activityAt: '2026-11-01T00:00:00Z',
   },
   {
     sessionId: 's1',
     status: 'hibernated',
     archived: true,
     agentKind: 'shell',
-    lastActiveAt: '2026-10-01T00:00:00Z',
+    activityAt: '2026-10-01T00:00:00Z',
   },
   {
     sessionId: 's2',
@@ -142,7 +142,7 @@ const SESSION_ROWS = [
     archived: false,
     agentKind: 'codex',
     issueId: 'i1',
-    lastActiveAt: '2026-09-01T00:00:00Z',
+    activityAt: '2026-09-01T00:00:00Z',
   },
 ]
 

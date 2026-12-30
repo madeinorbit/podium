@@ -102,7 +102,7 @@ async function setup(allTasks = true) {
       exitCode: null,
       durableLabel: `podium-${id}`,
       createdAt: new Date(T0).toISOString(),
-      lastActiveAt: new Date(lastActive).toISOString(),
+      finalActivityAt: new Date(lastActive).toISOString(),
       lastResumedAt: null,
       archived: false,
       workState: null,

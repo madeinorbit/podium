@@ -1,6 +1,7 @@
 import { modelName } from '@podium/client-core/agent-models'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -28,6 +29,7 @@ it('reads live state words and observed/requested models from the shared session
     coarseNow: Date.parse('2026-10-01T00:00:00Z'),
   })
   state.pool = pool
+  reportAgents(pool)
   const issue = {
     id: 'task',
     title: 'Task',
@@ -45,10 +47,10 @@ it('reads live state words and observed/requested models from the shared session
     agentKind: 'codex',
     status: 'live',
     createdAt: '2026-10-01T00:00:00Z',
-    lastActiveAt: '2026-10-01T00:00:00Z',
+    activityAt: '2026-10-01T00:00:00Z',
     model: 'spawn-model',
     requestedModel: 'requested-model',
-    agentState: { phase: 'errored' },
+    agentState: { state: 'error', error: { class: 'unknown', retryable: true } },
   }
   pool.apply({
     type: 'replace',
@@ -73,7 +75,7 @@ it('reads live state words and observed/requested models from the shared session
           value: {
             ...session,
             observedModel: 'observed-model',
-            agentState: { phase: 'idle' },
+            agentState: { state: 'idle' },
             offer: { message: 'Ready', actions: [{ label: 'Accept', prompt: 'Accept' }] },
           },
         },
@@ -89,6 +91,7 @@ it('opens every agent from the visible roster without opening Details', () => {
   const stamp = '2026-10-01T00:00:00Z'
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
   state.pool = pool
+  reportAgents(pool)
   const issue = {
     id: 'task',
     title: 'Task',
@@ -106,8 +109,8 @@ it('opens every agent from the visible roster without opening Details', () => {
     agentKind: 'codex',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
-    agentState: { phase: 'idle' },
+    activityAt: stamp,
+    agentState: { state: 'idle' },
   })) as SessionView[]
   pool.apply({
     type: 'replace',

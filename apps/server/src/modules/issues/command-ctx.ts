@@ -29,6 +29,7 @@ import type { MutationLedgerPort } from '@podium/sync'
 import { TRPCError } from '@trpc/server'
 import { type CommandPrincipal, connectionActor, onBehalfOfUser } from '../../command-principal'
 import { authorize, type Capability, type IssueAccessReader } from '../../issue-authz'
+import type { SessionStore } from '../../store'
 import type { IssueRow } from '../../store/types'
 import type { CompleteInput, CompleteResult } from '../inference/complete'
 import {
@@ -173,6 +174,8 @@ export interface IssueCommandDeps {
    * session service's `principalFor`.
    */
   principalFor(capability: Capability): Promise<CommandPrincipal>
+  /** Live machine links for the working count in a session summary. */
+  connectedMachines?(): Promise<ReadonlySet<import('@podium/model').MachineId>>
   /** The member sessions of ONE issue, wired [POD-1639]. `issues.get` embeds
    *  them in its reply, so these do cross to a reader — but only an issue's
    *  own handful, never the fleet. `forUser` is the reader: a read handed to a
@@ -188,7 +191,8 @@ export interface IssueCommandDeps {
    *  Every result a person or an agent receives is reduced through it. */
   executionFacts: {
     rows(ids: readonly string[]): Promise<ReadonlyMap<string, IssueRow>>
-    readonly store: ExecutionFactsStore
+    /** With the saved readings: what the sessions a result names do now (POD-9453). */
+    readonly store: ExecutionFactsStore & Pick<SessionStore, 'savedReadings'>
   }
   /** Which of these mail rows the caller may see (POD-6288): the mail read
    *  rule (`MessageGate.visibleMailIds`), for a task mailbox read outside the

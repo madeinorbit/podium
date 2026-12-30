@@ -1,9 +1,11 @@
+import { storedSession } from '@podium/client-core/demo'
 import { EMPTY_FIRST_TASK_DRAFT, readFirstTaskDraft } from '@podium/client-core/first-task-draft'
 import { COORDINATOR_PROMPT } from '@podium/client-core/new-task'
 import { FIRST_TASK_ACTIVATION_DRAFT_KEY, LAST_LAUNCH_PICK_KEY } from '@podium/client-core/ui-state'
 import {
   asMachineId,
   asRepoId,
+  asSessionId,
   type GitRepositoryWire,
   type MachineWire,
   type SessionMeta,
@@ -975,16 +977,19 @@ describe('native New Task sheet logic', () => {
   })
 
   it('refreshes project recency on each menu opening while keeping the presented order steady', async () => {
-    const session = (id: string, project: string, at: string) =>
-      ({
-        sessionId: id,
+    const session = (id: string, project: string, at: string): SessionMeta =>
+      storedSession({
+        sessionId: asSessionId(id),
+        title: project,
+        archived: false,
+        origin: { kind: 'spawn' },
         cwd: `/repo/${project}`,
-        machineId: 'host',
+        machineId: asMachineId('host'),
         agentKind: 'claude-code',
         status: 'live',
         createdAt: at,
-        lastActiveAt: at,
-      }) as SessionMeta
+        activityAt: at,
+      })
     const alpha = session('alpha-session', 'alpha', '2026-01-02T00:00:00Z')
     const beta = session('beta-session', 'beta', '2026-01-01T00:00:00Z')
     const app = await mount({
@@ -1003,7 +1008,7 @@ describe('native New Task sheet logic', () => {
     await act(async () => {
       app.replica.applyChanges(
         'sessions',
-        [{ ...beta, createdAt: '2026-01-03T00:00:00Z', lastActiveAt: '2026-01-03T00:00:00Z' }],
+        [storedSession({ ...beta, createdAt: '2026-01-03T00:00:00Z', activityAt: '2026-01-03T00:00:00Z' })],
         [],
       )
     })

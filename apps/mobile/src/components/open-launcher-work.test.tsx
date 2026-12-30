@@ -1,6 +1,7 @@
+import { storedSession } from '@podium/client-core/demo'
 import type { MobxPool } from '@podium/client-graph/pool'
 import type { GitRepositoryWire, MachineWire, SessionMeta } from '@podium/model'
-import { asMachineId } from '@podium/model/browser'
+import { asMachineId, asSessionId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, screen } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -105,16 +106,18 @@ function fixture(scale: number) {
       branch: 'topic',
     })),
   })) as GitRepositoryWire[]
-  const sessions = Array.from({ length: 128 * scale }, (_, at) => ({
-    sessionId: `s${at}`,
+  const sessions: SessionMeta[] = Array.from({ length: 128 * scale }, (_, at) => storedSession({
+    sessionId: asSessionId(`s${at}`),
+    title: `s${at}`,
+    origin: { kind: 'spawn' },
     agentKind: 'codex',
     status: 'live',
     archived: false,
     cwd: repos[at % repos.length]!.path,
     machineId: repos[at % repos.length]!.machineId,
     createdAt: '2026-10-01T00:00:00Z',
-    lastActiveAt: '2026-10-01T00:00:00Z',
-  })) as SessionMeta[]
+    activityAt: '2026-10-01T00:00:00Z',
+  }))
   return { machines, repos, sessions }
 }
 
@@ -246,11 +249,11 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
         app.replica.applyChanges(
           'sessions',
           [
-            {
+            storedSession({
               ...data.sessions[0]!,
               createdAt: '2026-10-03T00:00:00Z',
-              lastActiveAt: '2026-10-03T00:00:00Z',
-            },
+              activityAt: '2026-10-03T00:00:00Z',
+            }),
           ],
           [],
         ),
@@ -261,11 +264,11 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
         app.replica.applyChanges(
           'sessions',
           [
-            {
+            storedSession({
               ...data.sessions[0]!,
               createdAt: '2026-10-03T00:00:00Z',
-              lastActiveAt: '2026-10-04T00:00:00Z',
-            },
+              activityAt: '2026-10-04T00:00:00Z',
+            }),
           ],
           [],
         ),
@@ -279,7 +282,7 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
         await measured('picker-heartbeat', () =>
           app.replica.applyChanges(
             'sessions',
-            [{ ...data.sessions[1]!, lastActiveAt: '2026-10-06T00:00:00Z' }],
+            [storedSession({ ...data.sessions[1]!, activityAt: '2026-10-06T00:00:00Z' })],
             [],
           ),
         ),
@@ -295,11 +298,11 @@ it.each(['NewIssueScreen'] as const)('meters actual open %s at 1x/4x', async (su
         app.replica.applyChanges(
           'sessions',
           [
-            {
+            storedSession({
               ...data.sessions[0]!,
               createdAt: '2026-10-03T00:00:00Z',
-              lastActiveAt: '2026-10-05T00:00:00Z',
-            },
+              activityAt: '2026-10-05T00:00:00Z',
+            }),
           ],
           [],
         ),

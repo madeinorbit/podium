@@ -498,9 +498,7 @@ export function composerState(input: {
   // lossless; that capability must not turn a send into an implicit unarchive.
   const archived = session?.archived === true
   const terminalError =
-    session?.agentState?.phase === 'errored' && session.agentState.error?.retryable === false
-      ? session.agentState.error
-      : undefined
+    session?.agentState?.error?.retryable === false ? session.agentState.error : undefined
   // POD-4800: a reconnecting session (its machine's link is down, ADR 12 D1)
   // is still `live`: transport state, not a stopped session. The server queues
   // the send durably and forwards it when the daemon re-attaches, so the
@@ -587,6 +585,6 @@ export function chatActivityState(input: {
 }): ChatActivity | null {
   const { session, justSent } = input
   return 'phoneWakeRequestedAt' in input
-    ? phoneChatActivity(session, justSent, undefined, input.phoneWakeRequestedAt)
+    ? phoneChatActivity(session, justSent, input.phoneWakeRequestedAt)
     : chatActivity(session, justSent)
 }

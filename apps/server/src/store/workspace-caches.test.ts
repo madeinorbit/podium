@@ -125,7 +125,7 @@ function session(tag: Tag, patch: Partial<SessionRow> = {}): SessionRow {
     spawnFailure: null,
     durableLabel: 'podium-1',
     createdAt: AT,
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     geometry: { cols: 120, rows: 40 },
     archived: false,
     workState: null,

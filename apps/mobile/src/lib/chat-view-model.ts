@@ -1,12 +1,12 @@
 import type { ConversationSendInput } from '@podium/client-core/conversation'
-import { composerState, phoneChatActivity } from '@podium/client-core/values'
+import { chatTailText, composerState, phoneChatActivity } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { here } from '@podium/client-graph/lookup'
 import { MailReply, type MailReplyApi } from '@podium/client-graph/mail-reply'
 import type { CurrentMessageRecord } from '@podium/client-graph/message-models'
 
 import { lazy } from '@podium/mobx-helpers'
-import { isAgentComputing } from '@podium/model'
+import { sessionDoing } from '@podium/model'
 import { actionBound, compareStructural, observable } from 'mobx'
 import { MobileTranscriptSearch } from './conversation-presentation'
 import type { MobileConversation } from './mobile-conversation'
@@ -141,17 +141,18 @@ export class MobileChatViewModel {
     return this.service.sends.interruptError
   }
   @lazy({ equals: compareStructural }) get activity() {
-    return phoneChatActivity(
-      this.session,
-      this.justSent,
-      this.offer,
-      this.service.sends.wakeRequestedAt,
-    )
+    return phoneChatActivity(this.session, this.justSent, this.service.sends.wakeRequestedAt)
+  }
+  @lazy get tailLabel() {
+    const activity = this.activity
+    return chatTailText(activity, this.session)?.shortLabel ?? activity?.label
   }
   @lazy get tailSince() {
     const activity = this.activity
     if (activity?.transient === 'waking') return this.service.sends.wakeSince
-    if (activity?.transient === 'just-sent' || activity?.label === 'interrupted') return undefined
+    if (activity?.transient === 'just-sent' || this.tailLabel === 'interrupted') return undefined
+    // "was working, 3 min ago" has its age already.
+    if (this.session?.standing.stale) return undefined
     return this.session?.agentSince
   }
   @lazy({ equals: compareStructural }) get composer() {
@@ -162,7 +163,8 @@ export class MobileChatViewModel {
     })
   }
   @lazy get turnActive(): boolean {
-    return (this.session !== undefined && isAgentComputing(this.session)) || this.justSent
+    const session = this.session
+    return (session !== undefined && sessionDoing(session).doing === 'working') || this.justSent
   }
   @lazy get justSent() {
     return this.service.sends.justSent

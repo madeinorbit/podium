@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import {
   type MissionIssueTopology,
   missionIndexStats,
@@ -49,7 +49,7 @@ const session = (
   status: 'live',
   cwd: '/synthetic',
   createdAt: STAMP,
-  lastActiveAt: STAMP,
+  activityAt: STAMP,
   agentKind: 'codex',
   ...patch,
 })
@@ -202,7 +202,7 @@ describe('declared pool mission', () => {
     tracked(() => ctx.view.rootFor('child'))
     const count = { ...ctx.view.stats }
     ctx.patchIssue('child', { title: 'A new title', readAt: STAMP })
-    ctx.patchSession('unrelated', { lastActiveAt: new Date(NOW).toISOString() })
+    ctx.patchSession('unrelated', { activityAt: new Date(NOW).toISOString() })
     expect(tracked(() => ctx.view.members('a'))).toBe(a)
     expect(tracked(() => ctx.view.members('b'))).toBe(b)
     expect(ctx.view.stats).toEqual(count)
@@ -279,7 +279,7 @@ describe('declared pool mission', () => {
         stage === 'proposed' || stage === 'backlog',
       )
     }
-    ctx.patchSession('twin', { status: 'hibernated', lastActiveAt: new Date(NOW).toISOString() })
+    ctx.patchSession('twin', { status: 'hibernated', activityAt: new Date(NOW).toISOString() })
     expect(tracked(() => ctx.view.contains('root', 'spin'))).toBe(false)
     expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
     ctx.patchSession('sender', { archived: true })

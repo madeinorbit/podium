@@ -1,12 +1,12 @@
-import { omitGone } from './lookup'
-import { CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS } from '@podium/model/browser'
 import { autorun, runInAction } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
+import { reportAgents } from './live-fixture'
+import { omitGone } from './lookup'
 import { attachMobileScreens } from './mobile-screens'
 import type { MobileTasksOptions } from './mobile-screens-schema'
+import { MobileTasksBoard } from './mobile-tasks'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
-import { MobileTasksBoard } from './mobile-tasks'
 
 const now = Date.parse('2026-10-05T12:00:00Z')
 const options: MobileTasksOptions = {
@@ -44,6 +44,7 @@ async function setup(
     load: vi.fn(),
     schedule: () => () => {},
   })
+  const live = reportAgents(pool, () => now)
   pool.apply({
     type: 'replace',
     rows: [
@@ -59,19 +60,20 @@ async function setup(
   disposals.push(() => pool.dispose())
   const reader = omitGone(pool.row('mobileScreenReader', 'reader'))
   if (!reader || reader === LOADING) throw new Error('screen reader missing')
-  return { pool, reader }
+  return { pool, reader, live }
 }
 
-it('holds mobile tasks across an empty minute tick and expires the worker at its deadline', async () => {
+it('counts a quiet mobile worker until the machine goes offline', async () => {
   const liveAt = new Date(now - 60_000).toISOString()
-  const { pool, reader } = await setup(
+  const { pool, reader, live } = await setup(
     [issue('root', { memberSessionIds: ['worker'] })],
     [{
-      sessionId: 'worker', issueId: 'root', status: 'live', agentKind: 'codex',
-      lastActiveAt: liveAt,
-      agentState: { phase: 'working', since: liveAt },
+      sessionId: 'worker', machineId:'machine', issueId: 'root', status: 'live', agentKind: 'codex',
+      activityAt: liveAt,
+      agentState: { state: 'working', since: liveAt },
     }],
   )
+  live.online('machine', true)
   const board = new MobileTasksBoard(pool, options)
   const model = pool.issueObject('root')
   let tasks: MobileTasksBoard['sections'] | undefined
@@ -85,8 +87,12 @@ it('holds mobile tasks across an empty minute tick and expires the worker at its
   runInAction(() => pool.clock.advance(now + 60_000))
   expect(tasks).toBe(before)
   expect(runs).toBe(observed)
-  runInAction(() => pool.clock.advance(now + CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS + 1))
+  runInAction(() => pool.clock.advance(now + 3_600_000))
   expect(tasks).toBe(before)
   expect(runs).toBe(observed)
+  expect(workers).toBe(1)
+  live.online('machine', false)
   expect(workers).toBe(0)
+  live.online('machine', true)
+  expect(workers).toBe(1)
 })

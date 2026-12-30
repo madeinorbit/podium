@@ -2,6 +2,7 @@ import { StringDecoder } from 'node:string_decoder'
 import type { Geometry } from '@podium/model'
 import { defaultPtyBackend } from './backends/index.js'
 import type { PtyBackend, PtyProcess } from './backends/types.js'
+import type { StatusRecord } from './osc-status.js'
 import { createTitleScanner } from './osc-title.js'
 
 export interface SpawnOptions {
@@ -52,6 +53,12 @@ export interface DurableAttachment {
   onFrame(cb: (frame: AgentFrame) => void): () => void
   /** Live terminal title (OSC 0/1/2) the agent set, emitted on each change. */
   onTitle(cb: (title: string) => void): () => void
+  /** Current OSC 7501 records (root first), then changes from DATA and pictures.
+   * Known records that disappear produce a clear, children first, except at exit.
+   * Repeated pictures produce no events. A fresh attachment cannot clear ids it
+   * never saw. Consumers that outlive an attachment must drop previous ids absent
+   * from the new attachment's initial records. Only on host attachments. */
+  onStatus?(cb: (record: StatusRecord) => void): () => void
   onExit(cb: (code: number) => void): () => void
   /** Legacy base64 adapter for input bytes; new callers should use writeBytes. */
   write(dataBase64: string): void

@@ -126,8 +126,6 @@ export function failedStartColumns(
     selectedDriverId: null,
     boundDriverId: null,
     boundDriverCapabilities: null,
-    agentStateJson: null,
-    agentStateLive: false,
     stoppedAt: row.stoppedAt ?? now,
     stopReason: row.stopReason === 'oom' ? 'exited' : (row.stopReason ?? 'exited'),
     startWaitsOn: null,

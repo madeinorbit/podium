@@ -55,11 +55,12 @@ const fixture = vi.hoisted(() => {
     extraIssues: [] as ReturnType<typeof makeIssue>[],
     sessions: [] as Array<{
       sessionId?: string
+      machineId?: string
       agentKind?: string
       title?: string
       name?: string
       displayRef?: string
-      lastActiveAt?: string
+      activityAt?: string
       status?: string
       archived?: boolean
       agentState?: { phase: string }
@@ -84,6 +85,7 @@ vi.mock('./store', () => ({
     selector({
       ...fixture.store,
       sessions: fixture.sessions,
+      machines: [{ id: 'host', name: 'Host', online: true }],
       issues: [...(fixture.issue ? [fixture.issue] : []), ...fixture.extraIssues],
       coarseNow: NOW,
       selectedIssueId: fixture.issue?.id,
@@ -161,8 +163,9 @@ describe('StatusStrip agent concurrency history', () => {
         sessionId: `closed-${index}`,
         agentKind: 'codex',
         title: `Worker ${index}`,
-        lastActiveAt: new Date(NOW).toISOString(),
+        activityAt: new Date(NOW).toISOString(),
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'working' },
       })),
     )
@@ -217,9 +220,10 @@ describe('StatusStrip agent concurrency history', () => {
   it('shares the live concurrency reading through a prefilled X intent', () => {
     fixture.sessions.push({
       sessionId: 's1',
+      machineId: 'host',
       agentKind: 'codex',
       title: 'Footer agent',
-      lastActiveAt: '2026-08-06T18:19:00.000Z',
+      activityAt: '2026-08-06T18:19:00.000Z',
       status: 'live',
       agentState: { phase: 'working' },
     })
@@ -241,8 +245,9 @@ describe('StatusStrip agent concurrency history', () => {
         agentKind: 'codex',
         title: 'First agent',
         displayRef: 'POD-1-A',
-        lastActiveAt: '2026-08-06T18:19:00.000Z',
+        activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
@@ -250,8 +255,9 @@ describe('StatusStrip agent concurrency history', () => {
         agentKind: 'claude-code',
         title: 'Second agent',
         displayRef: 'POD-2-A',
-        lastActiveAt: '2026-08-06T18:19:00.000Z',
+        activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'compacting' },
       },
     )
@@ -283,33 +289,37 @@ describe('StatusStrip agent concurrency history', () => {
         sessionId: 'live',
         agentKind: 'codex',
         title: 'Live',
-        lastActiveAt: '2026-08-06T18:19:00.000Z',
+        activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
         sessionId: 'exited',
         agentKind: 'codex',
         title: 'Exited',
-        lastActiveAt: '2026-08-06T18:19:00.000Z',
+        activityAt: '2026-08-06T18:19:00.000Z',
         status: 'exited',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
         sessionId: 'parked',
         agentKind: 'codex',
         title: 'Parked',
-        lastActiveAt: '2026-08-06T18:19:00.000Z',
+        activityAt: '2026-08-06T18:19:00.000Z',
         status: 'hibernated',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
         sessionId: 'archived',
         agentKind: 'codex',
         title: 'Archived',
-        lastActiveAt: '2026-08-06T18:19:00.000Z',
+        activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
         archived: true,
+        machineId: 'host',
         agentState: { phase: 'compacting' },
       },
     )

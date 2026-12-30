@@ -7,9 +7,9 @@ import {
   type SessionCardModel,
   sessionActiveAgo,
   sessionActivityMs,
+  sessionStateLabel,
 } from '@podium/client-core/values'
 import { observer } from '@podium/client-graph/react'
-import type { SessionMeta } from '@podium/model'
 import { StyleSheet, Text, View } from 'react-native'
 import { useAgeNow } from '../lib/clock-hooks'
 import { alpha } from '../theme/mix'
@@ -55,7 +55,7 @@ const SQUARE_STATE: Record<DotTone, IdSquareState> = {
  * draft read as "something is live here" when nothing was (round 2, item 4).
  *
  * Gated on the actual facts, not on the draft flag alone: the moment the agent
- * reports ANY runtime state — a turn started (`working`), a question
+ * reports ANY state — a turn started (`working`), a question
  * (`attention`), an error, or idle-after-a-turn — the dot comes back, because
  * those states are live regardless of whether the vessel is still a draft.
  * Non-live tones only, so an offer-carrying draft (attention with no
@@ -64,12 +64,14 @@ const SQUARE_STATE: Record<DotTone, IdSquareState> = {
 export function hidesDraftDot(
   model: Pick<SessionCardModel, 'dotTone'>,
   issue: Pick<IssueViewModel, 'isDraftVessel'> | undefined,
-  session: (Pick<SessionMeta, 'agentState'> & { readonly busy?: boolean | undefined }) | undefined,
+  session: (Pick<SessionView, 'agentState'> & { readonly busy?: boolean | undefined }) | undefined,
 ): boolean {
   if (!issue?.isDraftVessel || !session) return false
-  if (model.dotTone !== 'ready' && model.dotTone !== 'neutral') return false
-  const phase = session.agentState?.phase
-  return (phase === undefined || phase === 'unknown') && !session.busy
+  return (
+    model.dotTone === 'neutral' &&
+    !session.busy &&
+    (session.agentState?.state ?? 'unknown') === 'unknown'
+  )
 }
 
 /**
@@ -90,7 +92,7 @@ export function SessionCard({
   issue?: IssueViewModel
   /** The row's session, for the draft-dot gate ({@link hidesDraftDot}).
    *  Optional so existing call sites keep today's behaviour untouched. */
-  session?: SessionMeta
+  session?: SessionView
   agentColor?: string
   onPress: () => void
   /** Long-press peek (the task peek sheet) — forwarded to the pressable. */
@@ -248,10 +250,7 @@ const styles = StyleSheet.create({
   },
 })
 
-const SessionSubtitle = observer(function SessionSubtitle({
-  session,
-}: {
-  session: SessionMeta & Pick<SessionView, 'activityTimeMs'>
-}) {
-  return `${panelLabel(session.agentKind)} · ${session.status} · ${sessionActiveAgo(session, useAgeNow(sessionActivityMs(session)))}`
+const SessionSubtitle = observer(function SessionSubtitle({ session }: { session: SessionView }) {
+  const now = useAgeNow(sessionActivityMs(session))
+  return `${panelLabel(session.agentKind)} · ${sessionStateLabel(session, now)}${session.standing?.stale ? '' : ` · ${sessionActiveAgo(session, now)}`}`
 })

@@ -19,16 +19,19 @@
  */
 
 import {
-  type AgentRuntimeState,
+  type AgentState,
+  agentWorks,
   type IssueId,
-  isTurnOpen,
   type MachineId,
   type SessionId,
+  turnOpen,
 } from '@podium/model'
 import { memberVia } from '../../command-principal'
+import { parseSavedReadingName } from '../../saved-reading-name'
 import type { SessionStore } from '../../store'
 import { guardConnectionReply } from '../assistant-connections/guard'
 import { commandAccess } from '../issues/command-ctx'
+import { presentOf, sessionNowOf } from '../live-readings/session-now'
 import { type LocalRefreshListener, localRefreshOf } from '../local-refresh'
 import { configureThroughEffect } from '../sessions/configure-submit'
 import { type InterruptOutcome, interruptThroughEffect } from '../sessions/interrupt-submit'
@@ -45,8 +48,8 @@ export interface RunSession {
   readonly agentKind: string
   readonly machineId: MachineId
   readonly status: string
-  readonly phase: string | undefined
-  readonly agentState: AgentRuntimeState | null | undefined
+  /** What it does now, or how it stood when it stopped. */
+  readonly agentState: AgentState | undefined
   /** The turn that runs or ran last, by its start; what an interrupt names. */
   readonly turn: string | undefined
   /** Whether that turn is open: it works or asks. `undefined`: nothing is known of its state. */
@@ -67,7 +70,10 @@ export interface AssistantRunReads {
    * another start takes other ids.
    */
   startOf(id: SessionId, effectId: string): Promise<StartAsked>
-  /** Hear of changed records, written by any process. Returns the unsubscribe. */
+  /**
+   * Hear of changed records, written by any process. Returns the unsubscribe. What an agent does is
+   * no part of its session's record (POD-9453): with the kind `session` its saved state counts too.
+   */
   onChange(kinds: readonly string[], listener: LocalRefreshListener): () => void
 }
 
@@ -76,15 +82,15 @@ export function assistantRunReads(store: SessionStore): AssistantRunReads {
     session: async (id) => {
       const row = await liveSessionRow(store, id)
       if (row === undefined) return undefined
+      const { agentState } = presentOf(row, await sessionNowOf(store, id))
       return {
         id: row.id,
         agentKind: row.agentKind,
         machineId: row.machineId,
         status: row.status,
-        phase: row.agentState?.phase,
-        agentState: row.agentState,
-        turn: row.agentState?.turnStartedAt,
-        turnOpen: row.agentState ? isTurnOpen(row.agentState) : undefined,
+        agentState,
+        turn: agentState?.turnStartedAt,
+        turnOpen: agentState && turnOpen(agentState),
         resumable: Boolean(row.resumeKind && row.resumeValue),
         configureFields: row.boundDriverCapabilities?.configureFields,
       }
@@ -102,7 +108,26 @@ export function assistantRunReads(store: SessionStore): AssistantRunReads {
       const status = launch && (await store.effects.get(launch))?.status
       return status === 'pending' || status === 'running' ? 'under-way' : 'over'
     },
-    onChange: (kinds, listener) => localRefreshOf(store).on(kinds, listener),
+    onChange: (kinds, listener) => {
+      const offRecords = localRefreshOf(store).on(kinds, listener)
+      if (!kinds.includes('session')) return offRecords
+      const offStates = store.database.wakeUps.subscribeSavedReadings(
+        store.workspaceId,
+        (names) => {
+          // No names: the transport reconnected, and any state may have changed.
+          if (names === undefined) return void listener({ kind: 'session', all: true })
+          const ids = names.flatMap((name) => {
+            const reading = parseSavedReadingName(name)
+            return reading?.topic === 'session.agentState' ? [reading.recordId] : []
+          })
+          if (ids.length > 0) void listener({ kind: 'session', ids })
+        },
+      )
+      return () => {
+        offRecords()
+        offStates()
+      }
+    },
   }
 }
 
@@ -110,7 +135,7 @@ export const isRunning = (session: RunSession): boolean =>
   session.status === 'live' || session.status === 'starting'
 
 export const isWorking = (session: RunSession): boolean =>
-  isRunning(session) && (session.phase === 'working' || session.phase === 'compacting')
+  isRunning(session) && session.agentState !== undefined && agentWorks(session.agentState)
 
 /** Whether there may be a turn to stop: one is open, or nothing is known of its state. */
 export const mayHaveTurn = (session: RunSession): boolean =>

@@ -54,6 +54,7 @@ import { messageDeliveryJobs } from './modules/messages/delivery-job-schedule'
 import { OPERATIONS_CLEANUP } from './modules/operations/cleanup'
 import { OperationStore } from './modules/operations/store'
 import { UpdateRecoveryStore } from './modules/updates/recovery-store'
+import { savedReadingName } from './saved-reading-name'
 import { SELF_HOSTED_WORKSPACE_ID } from './self-hosted-workspace'
 import { SELF_HOSTED_CAPABILITIES, type ServerCapabilities } from './server-mode'
 import { AgentBranchesRepository } from './store/agent-branches'
@@ -1769,6 +1770,10 @@ export class SessionStore {
         ]
         if (files.length > 0) await deleteBlobsLater(this, this.workspaceId, files)
       },
+      (id) =>
+        database.wakeUps.publishSavedReadings(workspaceId, [
+          savedReadingName('session.agentState', id),
+        ]),
     )
     this.issues = new IssuesRepository(
       this.queries,

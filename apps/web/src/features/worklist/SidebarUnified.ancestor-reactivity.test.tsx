@@ -3,6 +3,7 @@
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asUserId } from '@podium/model/browser'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -38,6 +39,7 @@ async function mount() {
   fixture.patch('issueProjection', 'synthetic-6', { parentId: 'synthetic-0' })
   fixture.patch('issueProjection', 'synthetic-7', { parentId: 'synthetic-1' })
   fixture.patch('session', 'synthetic-session-3', {
+    machineId: 'machine',
     agentState: { phase: 'working', since: new Date(NOW - 60_000).toISOString() },
   })
   render(
@@ -63,6 +65,12 @@ async function mount() {
     </StoreProvider>,
   )
   await waitFor(() => expect(pool).not.toBeNull())
+  await act(async () =>
+    reportAgents(pool!, undefined, fixture.replica, ['synthetic-session-3']).online(
+      'machine',
+      true,
+    ),
+  )
   await waitFor(() => expect(screen.getByText('Synthetic task 0')).toBeTruthy())
   return fixture
 }
@@ -87,7 +95,11 @@ it('updates a mounted ancestor status when a grandchild session asks', async () 
   expect(ancestor.querySelector('[title^="Working since"]')?.textContent).toContain('1:00')
   await act(async () => {
     fixture.patch('session', 'synthetic-session-3', {
-      agentState: { phase: 'idle', idle: { kind: 'question' }, since: new Date(NOW).toISOString() },
+      agentState: {
+        phase: 'needs_user',
+        need: { kind: 'question' },
+        since: new Date(NOW).toISOString(),
+      },
     })
   })
   await waitFor(() =>

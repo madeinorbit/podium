@@ -1,4 +1,3 @@
-import { sessionValues } from '@podium/client-core/session-values'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
 /**
@@ -13,6 +12,7 @@ import { relayFeed } from '../../test-support/relay-feed'
  */
 
 import { randomUUID } from 'node:crypto'
+import { sessionUnread } from '@podium/client-core/values'
 import {
   asMutationId,
   asSessionId,
@@ -24,6 +24,7 @@ import { CLIENT_WIRE_VERSION, type ServerMessage } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
+import { agentStateNow, saveAgentState } from '../../test-support/agent-state-body'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openParkCommands } from '../../test-support/park-commands'
 import { agentNameRow } from '../../test-support/session-name'
@@ -269,69 +270,87 @@ describe('oracle: setArchived', () => {
 
 describe('oracle: read state', () => {
   for (const afterRead of [false, true]) {
-    it(`${MUST_NOT_CHANGE}: a submit reported a minute late ${afterRead ? 'reopens unread after' : 'stays read before'} readAt (POD-8051, POD-8055)`, async () => {
+    it(`${MUST_NOT_CHANGE}: a finished turn reported a minute late ${afterRead ? 'reopens unread after' : 'stays read before'} readAt (POD-8051; design section 11, point 9)`, async () => {
       let now = Date.now()
       const o = await makeOracle({ now: () => now })
-      const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+      const machineId = o.store.hostMachine!.id
+      const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
       await runStarted(o.reg, sessionId)
       now += 10_000
       const observedAt = new Date(now - 1_000).toISOString()
       const readAt = new Date(now).toISOString()
-      expect((await o.meta(sessionId)).lastActiveAt <= observedAt).toBe(true)
       await o.call.sessions.markRead({ sessionId, readAt: observedAt })
       expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(readAt)
       expect((await o.meta(sessionId)).unread).toBe(false)
       const eventAt = new Date(now + (afterRead ? 1_000 : -1_000)).toISOString()
       now = Date.parse(eventAt) + 60_000
-      // A submitted input is one of the events that write the record (POD-8055).
-      await reportToServer(o.reg, o.store.hostMachine!.id, 'sessionActivity', {
+      // Activity and a submitted input are nothing to read (POD-9453): the finished turn is.
+      await reportToServer(o.reg, machineId, 'sessionActivity', {
         sessionId,
         active: false,
         busy: false,
         lastInputAt: eventAt,
         lastHumanInputAt: eventAt,
         lastOutputAt: null,
-        activityAt: null,
+        activityAt: new Date(now).toISOString(),
         submittedAt: eventAt,
         personSubmittedAt: eventAt,
         observedAt: new Date(now).toISOString(),
       })
-      const meta = await o.meta(sessionId)
-      expect(meta.lastActiveAt).toBe(eventAt)
-      expect(meta.readAt).toBe(readAt)
-      expect(meta.unread).toBe(afterRead)
-      // The actual client predicate over the same synced fields, not a second implementation.
-      expect(sessionValues(meta, { userState: { readAt: meta.readAt ?? null } }).unread).toBe(
-        afterRead,
+      expect((await o.meta(sessionId)).unread).toBe(false)
+      await reportToServer(o.reg, machineId, 'sessionAgentState', {
+        sessionId,
+        state: { phase: 'idle', since: eventAt, nativeSubagentCount: 0, idle: { kind: 'done' } },
+      })
+      const { turnFinishedAt } = (await agentStateNow(o.store, sessionId))!
+      expect(turnFinishedAt).toBe(eventAt)
+      const running = await o.meta(sessionId)
+      expect(running.readAt).toBe(readAt)
+      // The client predicate over what the server saved, and the server's own rule for a receipt.
+      expect(sessionUnread({ readAt, turnFinishedAt })).toBe(afterRead)
+      // Stopped: the record alone says it.
+      await o.reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
+      await vi.waitFor(async () =>
+        expect((await o.store.sessions.getSession(sessionId))?.finalTurnFinishedAt).toBe(eventAt),
       )
+      const stopped = await o.meta(sessionId)
+      expect(stopped.turnFinishedAt).toBe(eventAt)
+      expect(sessionUnread({ readAt, turnFinishedAt: stopped.turnFinishedAt })).toBe(afterRead)
     })
   }
 
-  it(`${MUST_NOT_CHANGE}: keeps post-read grace when a quiet historical session is viewed`, async () => {
+  it(`${MUST_NOT_CHANGE}: keeps post-read grace when a quiet historical session is viewed (design section 11, point 9)`, async () => {
     let now = Date.parse('2026-10-29T12:00:00.000Z')
     const o = await makeOracle({ now: () => now })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    const seen = (await o.meta(sessionId)).lastActiveAt
+    const seen = (await o.store.sessions.getSession(sessionId))!.createdAt
     now += 2 * 24 * 60 * 60 * 1000
     await o.call.sessions.markRead({ sessionId, readAt: seen })
     expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(
       new Date(now).toISOString(),
     )
   })
-  it(`${MUST_NOT_CHANGE}: stores only observed session activity for delayed receipts and keeps cursors independent`, async () => {
+  it(`${MUST_NOT_CHANGE}: a delayed receipt never covers a turn that finished after it, and cursors stay independent (design section 11, point 9)`, async () => {
     const o = await makeOracle()
-    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await runStarted(o.reg, sessionId)
     const other = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, other.sessionId)
     const seen = '2026-01-01T12:00:00.000Z'
+    const turnFinishedAt = '2026-01-01T13:00:00.000Z'
+    await saveAgentState(o.store, sessionId, {
+      state: 'idle',
+      since: turnFinishedAt,
+      outcome: 'done',
+      turnFinishedAt,
+    })
     await o.call.sessions.markRead({ sessionId, readAt: seen })
     expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(seen)
     expect(await o.store.sessions.getReadAt(firstAdminMemberId(), other.sessionId)).toBeNull()
-    // This receipt predates the session's current activity, so that activity
-    // must remain unread even though the delayed receipt just reached us.
-    expect((await o.meta(sessionId)).unread).toBe(true)
+    // This receipt predates the session's last result, so that result must
+    // remain unread even though the delayed receipt just reached us.
+    expect(sessionUnread({ readAt: seen, turnFinishedAt })).toBe(true)
     await o.call.sessions.markRead({ sessionId, readAt: '2025-01-01T12:00:00.000Z' })
     expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(seen)
     await o.call.sessions.markUnread({ sessionId })
@@ -397,10 +416,22 @@ describe('oracle: read state', () => {
     expect(await o.store.sessions.getReadAt(asUserId('user:somebody-else'), sessionId)).toBeNull()
   })
 
-  it(`${MUST_NOT_CHANGE}: markRead flips derived unread to false; markUnread clears readAt and flips it back`, async () => {
+  it(`${MUST_NOT_CHANGE}: markRead flips derived unread to false; markUnread clears readAt and flips it back (of a finished turn: design section 11, point 9)`, async () => {
     const o = await makeOracle()
-    const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
+    const { sessionId } = await o.call.sessions.create({ agentKind: 'claude-code', cwd: '/p' })
     await runStarted(o.reg, sessionId)
+    expect((await o.meta(sessionId)).unread).toBe(false)
+    const machineId = o.store.hostMachine!.id
+    const at = new Date(Date.now() - 1_000).toISOString()
+    await reportToServer(o.reg, machineId, 'sessionAgentState', {
+      sessionId,
+      state: { state: 'idle', since: at, outcome: 'done', turnFinishedAt: at },
+      observedAt: at,
+    })
+    await o.reg.gateway.routeDaemonFrame(machineId, { type: 'agentExit', sessionId, code: 0 })
+    await vi.waitFor(async () =>
+      expect((await o.store.sessions.getSession(sessionId))?.finalTurnFinishedAt).toBe(at),
+    )
     expect(await o.meta(sessionId)).toMatchObject({ readAt: null, unread: true })
 
     await o.call.sessions.markRead({ sessionId })

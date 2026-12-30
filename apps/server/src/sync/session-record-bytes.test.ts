@@ -59,7 +59,7 @@ async function world(): Promise<Fixture> {
       spawnFailure: null,
       durableLabel: `label-${id}`,
       createdAt: AT,
-      lastActiveAt: AT,
+      finalActivityAt: AT,
       geometry: { cols: 80, rows: 24 },
       archived: false,
       workState: null,

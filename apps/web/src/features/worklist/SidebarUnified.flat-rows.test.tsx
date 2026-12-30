@@ -70,12 +70,13 @@ function sess(
 ): Record<string, unknown> {
   return {
     sessionId: id,
+    machineId: 'host',
     agentKind: 'claude-code',
     cwd: '/repo',
     title: id,
     status: 'live',
     createdAt: '2026-07-06T12:00:00.000Z',
-    lastActiveAt: '2026-07-06T12:00:00.000Z',
+    activityAt: '2026-07-06T12:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     issueId,
@@ -89,7 +90,7 @@ function sess(
 
 /** A session parked on a question — `motionPhase` reads this as `waiting`. */
 const asking = {
-  agentState: { phase: 'idle', idle: { kind: 'question' }, since: '2026-07-06T12:00:00.000Z' },
+  agentState: { state: 'blocked', need: { kind: 'question' }, since: '2026-07-06T12:00:00.000Z' },
 }
 
 function issue(id: string, title: string, over: Record<string, unknown> = {}) {
@@ -175,7 +176,7 @@ vi.mock('@/app/store', () => {
     uiState: ui,
     repos: [{ path: '/repo', kind: 'repository', branch: 'main', worktrees: [] }],
     sessions: SESSIONS,
-    machines: [],
+    machines: [{ id: 'host', name: 'Host', online: true }],
     pins: { panels: [], worktrees: [], repos: [] },
     setPinned: vi.fn(),
     issues: fixture.issues ?? ISSUES,
@@ -263,7 +264,7 @@ describe('the worklist is one flat row per mission (POD-516 §1.1)', () => {
     const status = missionRow().querySelector('[data-testid="row-lifecycle-status"]') as HTMLElement
     // POD-2237 counts leaf tasks: root -> child -> grandchild is one unit.
     // The calm row (POD-2074) says the ask once and omits a redundant 0/1.
-    expect(status.textContent).toContain('Waiting on you')
+    expect(status.textContent).toContain('Needs you')
     expect(status.textContent).not.toMatch(/\d+\/\d+/)
     // The ochre is on the PHRASE, not the whole line: the trailing facts (git,
     // the spin-off tick) must not inherit an ask they are not part of.
@@ -295,7 +296,7 @@ describe('the worklist is one flat row per mission (POD-516 §1.1)', () => {
     const status = missionRow().querySelector('[data-testid="row-lifecycle-status"]') as HTMLElement
     const phrase = status.querySelector<HTMLElement>('[data-testid="row-status-phrase"]')
     // The intermediate child is a container; only grandchild and sibling count.
-    expect(phrase?.textContent).toBe('Waiting on you')
+    expect(phrase?.textContent).toBe('Needs you')
     expect(phrase?.style.color).toBe('var(--attention)')
     const fraction = screen.getByText(`· ${tally}`)
     expect(status.contains(fraction)).toBe(true)

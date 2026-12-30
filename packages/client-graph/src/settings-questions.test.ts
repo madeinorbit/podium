@@ -24,7 +24,7 @@ const session = (id: string, patch: object = {}): RowRecord =>
       sessionId: id,
       agentKind: 'codex',
       cwd: '/foreign',
-      lastActiveAt: old,
+      activityAt: old,
       status: 'exited',
       stoppedAt: old,
       ...patch,
@@ -86,10 +86,10 @@ it('keeps checkout-derived repository answers inside their principal pool', asyn
 
 it('keeps first setup demand, named presence, counts and heartbeat updates flat at 1x/4x', async () => {
   async function measured(scale: 1 | 4) {
-    const target = session('target', { cwd: '/shown/sub', lastActiveAt: recent }),
+    const target = session('target', { cwd: '/shown/sub', activityAt: recent }),
       fallback = session('fallback', {
         cwd: '/shown/sub',
-        lastActiveAt: '2025-01-01T00:00:00Z',
+        activityAt: '2025-01-01T00:00:00Z',
         agentKind: 'grok',
       })
     const f = fixture([
@@ -126,7 +126,7 @@ it('keeps first setup demand, named presence, counts and heartbeat updates flat 
       const unrelated = await measure('setup unrelated heartbeat', () =>
         f.publish({
           type: 'update',
-          rows: [session('foreign-0', { lastActiveAt: '2021-01-01T00:00:00Z' })],
+          rows: [session('foreign-0', { activityAt: '2021-01-01T00:00:00Z' })],
         }),
       )
       expect(paint).not.toHaveBeenCalled()
@@ -136,7 +136,7 @@ it('keeps first setup demand, named presence, counts and heartbeat updates flat 
           rows: [
             session('target', {
               cwd: '/shown/sub',
-              lastActiveAt: recent,
+              activityAt: recent,
               agentKind: 'claude-code',
             }),
           ],
@@ -162,7 +162,7 @@ it('keeps first setup demand, named presence, counts and heartbeat updates flat 
       rows.mockClear()
       paint.mockClear()
       const closed = await measure('setup closed', () =>
-        f.publish({ type: 'update', rows: [session('fallback', { lastActiveAt: recent })] }),
+        f.publish({ type: 'update', rows: [session('fallback', { activityAt: recent })] }),
       )
       expect(
         rows.mock.calls.every(
@@ -195,23 +195,23 @@ it('keeps first setup demand, named presence, counts and heartbeat updates flat 
 
 it('preserves source-order defaults, shell/headless usage, archived history and resume winners', () => {
   let rows = [
-    session('first', { cwd: '/shown/sub', lastActiveAt: recent, archived: true }),
-    session('tie', { agentKind: 'grok', cwd: '/shown/sub', lastActiveAt: recent }),
+    session('first', { cwd: '/shown/sub', activityAt: recent, archived: true }),
+    session('tie', { agentKind: 'grok', cwd: '/shown/sub', activityAt: recent }),
     session('headless', {
       cwd: '/shown/wt/child',
-      lastActiveAt: '2028-01-01T00:00:00Z',
+      activityAt: '2028-01-01T00:00:00Z',
     }),
-    session('shell', { agentKind: 'shell', cwd: '/shown', lastActiveAt: '2030-01-01T00:00:00Z' }),
-    session('invalid', { cwd: '/invalid', lastActiveAt: 'invalid' }),
-    session('negative', { cwd: '/negative', lastActiveAt: '1960-01-01T00:00:00Z' }),
+    session('shell', { agentKind: 'shell', cwd: '/shown', activityAt: '2030-01-01T00:00:00Z' }),
+    session('invalid', { cwd: '/invalid', activityAt: 'invalid' }),
+    session('negative', { cwd: '/negative', activityAt: '1960-01-01T00:00:00Z' }),
     session('twin-old', {
       cwd: '/twins',
-      lastActiveAt: old,
+      activityAt: old,
       resume: { kind: 'codex.thread', value: 'twin' },
     }),
     session('twin-new', {
       cwd: '/twins',
-      lastActiveAt: '2027-01-01T00:00:00Z',
+      activityAt: '2027-01-01T00:00:00Z',
       resume: { kind: 'codex.thread', value: 'twin' },
     }),
   ]
@@ -237,7 +237,7 @@ it('preserves source-order defaults, shell/headless usage, archived history and 
       row.id === 'twin-old'
         ? session(row.id, {
             cwd: '/twins/moved',
-            lastActiveAt: '2029-01-01T00:00:00Z',
+            activityAt: '2029-01-01T00:00:00Z',
             resume: { kind: 'codex.thread', value: 'twin' },
           })
         : row,
@@ -263,10 +263,10 @@ it('preserves source-order defaults, shell/headless usage, archived history and 
 
 it('orders visible automation targets with path maxima and no session catalog at 1x/4x', async () => {
   async function measured(scale: 1 | 4) {
-    const target = session('target', { cwd: '/shown/wt/sub', lastActiveAt: recent }),
+    const target = session('target', { cwd: '/shown/wt/sub', activityAt: recent }),
       other = session('other', {
         cwd: '/other',
-        lastActiveAt: '2025-01-01T00:00:00Z',
+        activityAt: '2025-01-01T00:00:00Z',
         agentKind: 'shell',
       })
     const f = fixture([
@@ -315,7 +315,7 @@ it('orders visible automation targets with path maxima and no session catalog at
       const unrelated = await measure('automation choices unrelated heartbeat', () =>
         f.publish({
           type: 'update',
-          rows: [session('foreign-0', { lastActiveAt: '2021-01-01T00:00:00Z' })],
+          rows: [session('foreign-0', { activityAt: '2021-01-01T00:00:00Z' })],
         }),
       )
       expect(paint).not.toHaveBeenCalled()
@@ -326,7 +326,7 @@ it('orders visible automation targets with path maxima and no session catalog at
             session('other', {
               cwd: '/other',
               agentKind: 'shell',
-              lastActiveAt: '2027-01-01T00:00:00Z',
+              activityAt: '2027-01-01T00:00:00Z',
             }),
           ],
         }),
@@ -341,7 +341,7 @@ it('orders visible automation targets with path maxima and no session catalog at
       const closed = await measure('automation choices closed', () =>
         f.publish({
           type: 'update',
-          rows: [session('target', { cwd: '/shown', lastActiveAt: '2028-01-01T00:00:00Z' })],
+          rows: [session('target', { cwd: '/shown', activityAt: '2028-01-01T00:00:00Z' })],
         }),
       )
       expect(

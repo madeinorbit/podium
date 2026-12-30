@@ -13,6 +13,7 @@ import { worklistGroups } from '../worklist/groups'
 import { type IssueSessionFacts, IssueSessionFactsIndex } from './issue-session-facts'
 import { fixedLocals } from './locals-source'
 import { createRowSource, type RowSourceOptions, type RowSourceReplica } from './row-source'
+import type { SliceSession } from './slice-types'
 import type { RowSourceEvent } from './source'
 
 function fixture(options: RowSourceOptions = { pending: EMPTY_PENDING }) {
@@ -320,7 +321,7 @@ it.each([
       sessionId: 'active',
       title: 'server',
       status: 'running',
-      lastActiveAt: '2026-10-09',
+      finalActivityAt: '2026-10-09', finalTurnFinishedAt: '2026-10-09',
     })
     f.update('active')
     f.source.flush()
@@ -558,17 +559,17 @@ it('disposal cancels queued recovery and a fresh principal has fresh diagnostics
 // Kept reference to the pre-change rebuild. This is deliberately independent
 // of the running maxima so removal, archive and rehome errors are observable.
 function rebuiltFacts(rows: Iterable<Record<string, unknown>>, owner: string): IssueSessionFacts {
-  let replicaActivityAt: string | undefined, tipActivityAt: string | undefined
+  let replicaTurnFinishedAt: string | undefined, tipActivityAt: string | undefined
   for (const row of rows) {
     if (row.issueId !== owner) continue
-    const replica = row.agentKind === 'shell' ? undefined : (row.lastActiveAt as string | undefined)
-    const tip = row.archived === true ? undefined : (row.lastActiveAt as string | undefined)
-    if (replica && (!replicaActivityAt || replica > replicaActivityAt)) replicaActivityAt = replica
+    const replica = row.agentKind === 'shell' ? undefined : (row.finalTurnFinishedAt as string | undefined)
+    const tip = row.archived === true ? undefined : (row.finalActivityAt as string | undefined)
+    if (replica && (!replicaTurnFinishedAt || replica > replicaTurnFinishedAt)) replicaTurnFinishedAt = replica
     if (tip && (!tipActivityAt || tip > tipActivityAt)) tipActivityAt = tip
   }
-  return { replicaActivityAt, tipActivityAt }
+  return { replicaTurnFinishedAt, tipActivityAt }
 }
-const fields = ['replicaActivityAt', 'tipActivityAt'] as const
+const fields = ['replicaTurnFinishedAt', 'tipActivityAt'] as const
 
 it('matches the old owner-history rebuild on every activity and membership transition', () => {
   const f = fixture(),
@@ -577,7 +578,7 @@ it('matches the old owner-history rebuild on every activity and membership trans
   const change = (id: string, row?: Record<string, unknown>) => {
     if (row) f.put('sessions', id, { sessionId: id, ...row })
     else f.tables.get('sessions')?.delete(id)
-    index.install(id, row)
+    index.install(id, row && { ...row, activityAt: row.finalActivityAt, turnFinishedAt: row.finalTurnFinishedAt })
     f.update(id)
     f.source.flush()
     for (const owner of ['one', 'two']) {
@@ -591,17 +592,17 @@ it('matches the old owner-history rebuild on every activity and membership trans
       expect(published).toEqual(expected)
     }
   }
-  const seat = { issueId: 'one', agentKind: 'codex', lastActiveAt: '2026-10-01', status: 'live' }
+  const seat = { issueId: 'one', agentKind: 'codex', finalActivityAt: '2026-10-01', finalTurnFinishedAt: '2026-10-01', status: 'exited' }
   try {
     change('a', seat)
-    change('b', { ...seat, lastActiveAt: '2026-10-02' })
-    change('archived', { ...seat, archived: true, lastActiveAt: '2026-10-05' })
-    change('shell', { ...seat, agentKind: 'shell', lastActiveAt: '2026-10-06' })
-    change('a', { ...seat, lastActiveAt: '2026-10-07' })
-    change('a', { ...seat, lastActiveAt: '2026-09-01' })
-    change('b', { ...seat, archived: true, lastActiveAt: '2026-10-02' })
-    change('b', { ...seat, status: 'exited', issueId: 'two', lastActiveAt: '2026-10-02' })
-    change('shell', { ...seat, agentKind: 'codex', lastActiveAt: '2026-10-06' })
+    change('b', { ...seat, finalActivityAt: '2026-10-02', finalTurnFinishedAt: '2026-10-02' })
+    change('archived', { ...seat, archived: true, finalActivityAt: '2026-10-05', finalTurnFinishedAt: '2026-10-05' })
+    change('shell', { ...seat, agentKind: 'shell', finalActivityAt: '2026-10-06', finalTurnFinishedAt: '2026-10-06' })
+    change('a', { ...seat, finalActivityAt: '2026-10-07', finalTurnFinishedAt: '2026-10-07' })
+    change('a', { ...seat, finalActivityAt: '2026-09-01', finalTurnFinishedAt: '2026-09-01' })
+    change('b', { ...seat, archived: true, finalActivityAt: '2026-10-02', finalTurnFinishedAt: '2026-10-02' })
+    change('b', { ...seat, status: 'exited', issueId: 'two', finalActivityAt: '2026-10-02', finalTurnFinishedAt: '2026-10-02' })
+    change('shell', { ...seat, agentKind: 'codex', finalActivityAt: '2026-10-06', finalTurnFinishedAt: '2026-10-06' })
     change('shell')
     change('archived')
     change('a')
@@ -638,7 +639,7 @@ it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx'
     agentKind: 'codex',
     status: 'live',
     archived: false,
-    lastActiveAt: '2026-10-07',
+    finalActivityAt: '2026-10-07', finalTurnFinishedAt: '2026-10-07',
     agentState: { phase: 'working', since: '2026-10-01' },
   }
   for (let i = 0; i < 128 * scale; i++)
@@ -647,7 +648,7 @@ it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx'
       sessionId: `history-${i}`,
       archived: true,
       status: 'exited',
-      lastActiveAt: '2026-01-01',
+      finalActivityAt: '2026-01-01', finalTurnFinishedAt: '2026-01-01',
     })
   f.put('sessions', 'active', row)
   f.replace()
@@ -662,7 +663,7 @@ it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx'
   watcher.track(() => {
     void issue.title
     void issue.stage
-    void issue.memberLatestActivity
+    void issue.memberLatestTurnMs
     void work.issue.unread
     void work.openOwn
     void work.tip
@@ -692,14 +693,14 @@ it.each([1, 4])('records heartbeat owner-history work and watched fields at %sx'
   })
   try {
     f.source.stats.reset()
-    f.put('sessions', 'active', { ...row, lastActiveAt: '2026-10-09' })
+    f.put('sessions', 'active', { ...row, status: 'hibernated', finalActivityAt: '2026-10-09', finalTurnFinishedAt: '2026-10-09' })
     f.update('active')
     const event = f.source.flush()
     expect(f.source.stats).toMatchObject({ sessionFactsVisited: 1, sessionFactsRescanned: 0 })
     expect(event?.rows.filter((record) => record.kind === 'issue')).toHaveLength(0)
     expect(omitGone(handle.pool.row('issue', 'one'))).toBe(original)
     expect(storedRuns).toBe(1)
-    expect(issue.lastActivityAt).toBe('2026-10-09')
+    expect(issue.replicaTurnFinishedAt).toBe('2026-10-09')
     console.info(
       '[issue heartbeat]',
       JSON.stringify({
@@ -934,4 +935,31 @@ it('does not let later snapshots swallow pending updates or inserts and replaces
   } finally {
     f.source.dispose()
   }
+})
+
+it('joins how a stopped session’s agent stood, and never the record’s old state', () => {
+  const f = fixture()
+  const since = '2026-10-01T00:00:00.000Z'
+  const own = {
+    cwd: '/synthetic',
+    agentKind: 'codex',
+    finalActivityAt: since,
+    agentState: { phase: 'working', since },
+  }
+  const finalState = { state: 'error', since, error: { class: 'rate_limit', retryable: true } }
+  f.put('sessions', 'stopped', { ...own, sessionId: 'stopped', status: 'exited', finalState })
+  f.put('sessions', 'quiet', { ...own, sessionId: 'quiet', status: 'hibernated' })
+  f.put('sessions', 'running', { ...own, sessionId: 'running', status: 'live', finalState })
+  f.replace()
+  f.source.flush()
+  const handle = createWorklistPool(
+    f.source.source,
+    fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(since) }).source,
+  )
+  const state = (id: string) => (handle.pool.tables.session.get(id) as SliceSession).agentState
+  expect(state('stopped')).toEqual(finalState)
+  expect(state('quiet')).toBeUndefined()
+  expect(state('running')).toBeUndefined()
+  expect(handle.pool.sessionObject('stopped').standing.word).toBe('error')
+  handle.dispose()
 })

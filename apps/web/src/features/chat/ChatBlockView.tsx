@@ -601,7 +601,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
   if (isInterviewQuestion(item))
     return (
       <AskUserQuestionCard
-        key={askLivePending ? `${item.id}:${answerInteractionId ?? ''}` : item.id}
+        key={item.id}
         interactionId={askLivePending ? answerInteractionId : undefined}
         awaitingMenu={askLivePending && answerInteractionId === undefined}
         block={block}
@@ -710,6 +710,15 @@ const ChatBlockRow = observer(function ChatBlockRow({
     const planApproval = /(?:exit.*plan|plan.*approval|approve.*plan)/i.test(
       `${item.toolName ?? ''} ${item.toolTitle ?? ''}`,
     )
+    // Answered or dismissed: the row stays as history and asks nobody any more.
+    const settled = (block.result ?? item.toolResult) !== undefined
+    const label = planApproval
+      ? settled
+        ? 'Plan'
+        : 'Plan ready · needs you'
+      : settled
+        ? 'Asked you'
+        : 'Needs your input'
     return (
       <div className={rowClass} data-block={index} data-row-key={item.id} data-testid="asked-you">
         <div className="transcript-rail transcript-rail--none" aria-hidden="true" />
@@ -717,7 +726,7 @@ const ChatBlockRow = observer(function ChatBlockRow({
           <div className="asked-you" data-attention={planApproval ? 'plan' : 'question'}>
             <div className="asked-you-label">
               <MessageCircleQuestion size={11} aria-hidden="true" />
-              {planApproval ? 'Plan ready · needs you' : 'Needs your input'}
+              {label}
               <span className="asked-you-tool">
                 {item.toolName ? (mcpLabel(item.toolName) ?? item.toolName) : 'a question'}
               </span>

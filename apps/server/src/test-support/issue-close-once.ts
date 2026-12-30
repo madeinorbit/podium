@@ -90,7 +90,7 @@ export async function seedRunning(
     exitCode: null,
     durableLabel: `podium-${sessionId}`,
     createdAt: '2026-12-01T00:00:00.000Z',
-    lastActiveAt: '2026-12-01T00:00:00.000Z',
+    finalActivityAt: '2026-12-01T00:00:00.000Z',
     lastResumedAt: null,
     archived: false,
     workState: null,

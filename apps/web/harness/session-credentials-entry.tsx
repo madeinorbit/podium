@@ -91,7 +91,7 @@ const session = (over: Partial<ChipSession> = {}): ChipSession => ({
   machineId: LAPTOP,
   status: 'live',
   credentialId: workMax.id,
-  agentState: { phase: 'idle', since: '2026-11-17T10:00:00.000Z' },
+  agentState: { state: 'idle', since: '2026-11-17T10:00:00.000Z', outcome: 'done' },
   ...over,
 })
 const onSwitch = async () => undefined
@@ -192,7 +192,7 @@ function Scene() {
                 scene === 'busy'
                   ? {
                       agentState: {
-                        phase: 'working',
+                        state: 'working',
                         since: '2026-11-17T10:00:00.000Z',
                         turnStartedAt: '2026-11-17T10:00:00.000Z',
                       },

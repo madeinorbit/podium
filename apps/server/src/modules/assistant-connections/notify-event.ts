@@ -2,7 +2,7 @@
  * WHAT A BOT IS TOLD (POD-9406): one alert per turn or question of an agent on a task that its
  * connection started. Pure: which state of a session is an alert, and what the POST says.
  *
- *  - `finished`: the turn ended by itself, with or without open to-dos.
+ *  - `finished`: the turn ended by itself and nothing it started runs any more.
  *  - `needs-answer`: a question, a permission request, a plan to approve.
  *  - `failed`: an agent error, a crash, a failed start.
  *
@@ -15,14 +15,14 @@
  */
 
 import { createHash } from 'node:crypto'
-import { type AgentRuntimeState, sessionErrorFact } from '@podium/model'
+import { type AgentState, sessionErrorFact, stillAtWork } from '@podium/model'
 
 export type AlertKind = 'finished' | 'needs-answer' | 'failed'
 
 /** The session facts an alert is read from: a stored row and the session's draft both fit. */
 export interface AlertFacts {
   readonly status: string
-  readonly agentState?: AgentRuntimeState | null
+  readonly agentState?: AgentState | undefined
   readonly exitCode?: number | null
   readonly spawnFailure?: string | null
   readonly stopReason?: string | null
@@ -38,26 +38,19 @@ export interface Alert {
 export function alertOf(facts: AlertFacts): Alert | undefined {
   const { status, agentState: state } = facts
   if (status === 'exited') {
-    return sessionErrorFact({ ...facts, agentState: null })
+    const { agentState: _, ...exit } = facts
+    return sessionErrorFact(exit)
       ? { kind: 'failed', mark: `stopped:${facts.stoppedAt ?? ''}` }
       : undefined
   }
   if (!state) return undefined
   const turn = state.turnStartedAt
-  switch (state.phase) {
-    case 'errored':
-      return { kind: 'failed', mark: `turn:${turn ?? state.since}` }
-    case 'needs_user':
-      return { kind: 'needs-answer', mark: `ask:${state.since}` }
-    case 'idle': {
-      const verdict = state.idle?.kind
-      if (turn === undefined || verdict === 'interrupted') return undefined
-      const asks = verdict === 'question' || verdict === 'approval'
-      return { kind: asks ? 'needs-answer' : 'finished', mark: `turn:${turn}` }
-    }
-    default:
-      return undefined
-  }
+  if (state.state === 'error') return { kind: 'failed', mark: `turn:${turn ?? state.since}` }
+  if (state.state === 'blocked') return { kind: 'needs-answer', mark: `ask:${state.since}` }
+  if (state.state !== 'idle' || stillAtWork(state)) return undefined
+  return turn !== undefined && state.outcome === 'done'
+    ? { kind: 'finished', mark: `turn:${turn}` }
+    : undefined
 }
 
 export const sameAlert = (a: Alert | undefined, b: Alert | undefined): boolean =>
@@ -86,7 +79,6 @@ export interface AlertBodyInput {
   readonly title: string
   readonly url: string
   readonly status: string
-  readonly openTodos: boolean
   /** What the agent said or asked, scrubbed and capped; only what the connection may read. */
   readonly agentText?: { readonly answer?: string; readonly question?: string }
 }
@@ -96,7 +88,7 @@ function sentence(input: AlertBodyInput): string {
   const link = `(${input.url})`
   switch (input.kind) {
     case 'finished':
-      return `Podium: the agent on ${task} finished its turn${input.openTodos ? ' with open to-dos left' : ''}. Look with get_task ${input.task} and tell the person. ${link}`
+      return `Podium: the agent on ${task} finished its turn. Look with get_task ${input.task} and tell the person. ${link}`
     case 'needs-answer':
       return `Podium: ${task} needs an answer. Read the question with get_task ${input.task} and ask the person. ${link}`
     case 'failed':

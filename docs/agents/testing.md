@@ -498,6 +498,36 @@ the lean gate, fails for such a file anywhere in the repository. Prefer an ordin
 Bun's own runner, and add the file to the script whose trigger fits it. Every Bun test file is
 typechecked by the `@podium/scripts` project, the one that knows `bun:test`.
 
+#### Claude state recordings
+
+When checking a new Claude Code version, use this **opt-in lab run** on a machine with
+a signed-in `claude`, Bun and Git. It spends model quota and is outside the gate and CI.
+Each scenario starts a fresh Haiku session with a one-line prompt, one session at a time.
+
+    bun run test:agent-status -- permission
+    bun run test:agent-status -- sdk-background-command
+
+Use the fixture name without `.json` from
+[`status/`](../../packages/harness/src/adapters/claude-code/__fixtures__/status/).
+The `sdk-` prefix selects stream JSON. Other names select the terminal. Omit the name to
+run all 18 in order. The command compares state words and task changes, ignores timing and
+repeated detail updates, and exits nonzero on a difference. It leaves the fixtures untouched.
+
+To replace a reviewed recording, run `bun run test:agent-status -- --update permission`.
+The recorder uses a temporary project and Claude home for trust, transcripts and plans.
+Only `trust-dialog` includes the startup dialog. Each `at` is milliseconds since launch.
+Inspect the redacted JSON, including base64 OSC messages, before committing.
+Run `bun run test:file -- scripts/agent-status/record.test.ts` to check the fixtures and
+redaction offline.
+
+`bun run test:agent-status:daemon -- permission restart-command` runs the same Claude in the
+terminal of a whole Podium of its own and prints each state as the server reads it. It also
+restarts the daemon (`restart-*`), sends a message to a waiting agent and checks the titles. Omit
+the names to run all, about ten seconds to a minute each. The `chat-` names run Claude behind the chat
+driver, with the app's Stop and permission answer; in `chat-own-*` Claude goes on by itself when its
+command ends. `--watched` plays an open terminal, and
+`--claude <binary>` tries another version. Linux only.
+
 #### Bun test files run by hand
 
 These are the only exceptions, listed as `MANUAL_BUN_TESTS` in that check. Run each with

@@ -2,14 +2,15 @@
  * No colour tokens, timer formatting, status copy, or glyphs live here.
  * The compatibility payload lets the current row keep its presentation.
  */
+
+import { isOfferOnlyAttention, isSessionWorking, motionPhase, sessionErrored } from '@podium/client-core/values'
 import { resolveDescriptors } from '@podium/harness/browser'
-import { machinePathBasename } from '@podium/model/browser'
+import { coordinatedSeat, machinePathBasename, type SeatSessionFacts, seatErrorClass } from '@podium/model/browser'
 import type { RowOriginTick } from '../shared/row-view'
 import { awaitingMergeOf } from '../shared/schema'
 import type { SliceIssue, SlicePhase, SliceSession } from '../shared/slice-types'
 import { type CloseFacts, DEFER_NEXT_MESSAGE, FINISHED_GRACE_MS, isClosedTopLevel, issueAbandoned } from '../views'
-import { coordinatedSeat, type SeatSessionFacts } from '@podium/model/browser'
-import { attentionGroup, isSessionWorking, motionPhase, type RoleVerdict, roleVerdictOf, type UnitState } from './rollup'
+import { type RoleVerdict, roleVerdictOf, type UnitState } from './rollup'
 
 export interface SidebarProgress extends Readonly<Record<UnitState, number>> { readonly total: number }
 export interface SidebarTiming {
@@ -95,8 +96,14 @@ export function sidebarSessionOrder(session: SliceSession): SidebarSessionOrder 
   let createdAt: string | undefined
   let offerOnly: boolean | undefined
   return {
-    get id() { return id ??= session.sessionId },
-    get working() { return working ??= attentionGroup(session) === 'working' },
+    get id() {
+      id ??= session.sessionId
+      return id
+    },
+    get working() {
+      working ??= isSessionWorking(session as SeatSessionFacts)
+      return working
+    },
     get snoozedUntil() {
       if (!hasSnoozedUntil) {
         snoozedUntil = session.snoozedUntil
@@ -106,15 +113,19 @@ export function sidebarSessionOrder(session: SliceSession): SidebarSessionOrder 
     },
     get recency() {
       if (recency === undefined) {
-        const activeAt = session.lastActiveAt
+        const activeAt = session.activityAt
         const draftAt = session.draftUpdatedAt
         recency = draftAt && draftAt > activeAt ? draftAt : activeAt
       }
       return recency
     },
-    get createdAt() { return createdAt ??= session.createdAt ?? '' },
+    get createdAt() {
+      createdAt ??= session.createdAt ?? ''
+      return createdAt
+    },
     get offerOnly() {
-      return offerOnly ??= Boolean(session.offer) && attentionGroup(session, false) !== 'needsYou'
+      offerOnly ??= isOfferOnlyAttention(session as SeatSessionFacts)
+      return offerOnly
     },
   }
 }
@@ -167,8 +178,8 @@ export function sortedSidebarSessions<T>(
 export function sidebarTiming(
   sessions: readonly SliceSession[], phase: SlicePhase, finished: boolean,
   activityAt: number, decidingAt?: number,
-  executing: (session: SliceSession) => boolean = isSessionWorking,
-  stateSince: (session: SliceSession) => number = session => Date.parse(session.agentState?.since ?? session.lastActiveAt),
+  executing: (session: SliceSession) => boolean = (session)=>isSessionWorking(session as SeatSessionFacts),
+  stateSince: (session: SliceSession) => number = session => Date.parse(session.agentState?.since ?? session.activityAt),
 ): SidebarTiming {
   const since = stateSince
   const earliest = (list: readonly SliceSession[]): SliceSession | undefined => list.reduce<SliceSession | undefined>(
@@ -178,7 +189,7 @@ export function sidebarTiming(
     if (anchor) return { phase, sinceMs: since(anchor), ...(anchor.agentState?.workingMsTotal !== undefined ? { baseMs: anchor.agentState.workingMsTotal } : {}) }
   }
   if (phase === 'waiting') {
-    const anchor = earliest(sessions.filter(s => motionPhase(s, finished, () => executing(s)) === 'waiting'))
+    const anchor = earliest(sessions.filter(s => motionPhase(s as SeatSessionFacts, finished) === 'waiting'))
     if (anchor) return { phase, sinceMs: Date.parse(anchor.concertmasterAskedAt ?? anchor.offer?.createdAt ?? '') || since(anchor) }
     if (decidingAt !== undefined) return { phase, sinceMs: decidingAt }
   }
@@ -203,7 +214,7 @@ export function fleetOf(sessions: readonly SliceSession[],
   }
   return { total: present.length, tiles,
     parkedCount: present.filter(s => s.status === 'hibernated').length,
-    nativeCount: present.reduce((count, s) => count + (s.status === 'hibernated' ? 0 : s.agentState?.nativeSubagentCount ?? 0), 0) }
+    nativeCount: present.reduce((count, s) => count + (s.status === 'hibernated' ? 0 : s.agentState?.waitingOn?.agents ?? 0), 0) }
 }
 
 /** The session facts a clock-only row redraw needs, composed in the existing
@@ -247,8 +258,8 @@ export function roleWaiting(role: RoleVerdict): TimerAnchor | undefined {
 }
 
 export function sidebarSessionFacts(session: SliceSession, delegate?: RoleVerdict): SidebarSessionFacts {
-  const stateSince = Date.parse(session.agentState?.since ?? session.lastActiveAt)
-  const working = isSessionWorking(session)
+  const stateSince = Date.parse(session.agentState?.since ?? session.activityAt)
+  const working = isSessionWorking(session as SeatSessionFacts)
   const waiting: TimerAnchor = { stateSince,
     sinceMs: Date.parse(session.concertmasterAskedAt ?? session.offer?.createdAt ?? '') || stateSince }
   const totalMs = session.agentState?.workingMsTotal
@@ -259,15 +270,14 @@ export function sidebarSessionFacts(session: SliceSession, delegate?: RoleVerdic
     fleet: fleetOf([session]),
     ...(working ? { working: { stateSince, sinceMs: stateSince,
       ...(totalMs !== undefined ? { baseMs: totalMs } : {}) } } : {}),
-    ...(motionPhase(session, false) === 'waiting' ? { waitingOpen: waiting } : {}),
-    ...(motionPhase(session, true) === 'waiting' ? { waitingFinished: waiting } : {}),
+    ...(motionPhase(session as SeatSessionFacts) === 'waiting' ? { waitingOpen: waiting } : {}),
+    ...(motionPhase(session as SeatSessionFacts, true) === 'waiting' ? { waitingFinished: waiting } : {}),
     ...(workingDelegated ? { workingDelegated } : {}),
     ...(waitingDelegated ? { waitingDelegated } : {}),
     ...(role.errorClass !== null ? { errorClassDelegated: role.errorClass } : {}),
     doneSince: stateSince || 0,
     ...(totalMs !== undefined ? { totalMs } : {}),
-    errorClass: !session.archived && session.status !== 'exited' && session.agentState?.phase === 'errored'
-      ? session.agentState.error?.class ?? 'unknown' : null,
+    errorClass: sessionErrored(session as SeatSessionFacts) ? seatErrorClass(session as SeatSessionFacts) : null,
     allUnstarted: unstarted(session),
   }
 }

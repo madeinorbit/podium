@@ -18,6 +18,7 @@ import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
 import type { SessionStore } from '../../store'
+import { agentStateNow } from '../../test-support/agent-state-body'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { reportToServer } from '../../test-support/machine-reports'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -63,7 +64,7 @@ async function send(
 }
 
 describe('durable runtime turn state (POD-6160 D2h)', () => {
-  it('keeps a hibernated session waiting on its user in needs_user, read as a record and after a restart', async () => {
+  it('keeps a hibernated session waiting on its user blocked, read as a record and after a restart', async () => {
     const file = join(mkdtempSync(join(tmpdir(), 'podium-turn-state-')), 'state.sqlite')
     const store = await openTestStore(file)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
@@ -79,7 +80,7 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
       sessionId,
       state: waiting,
     })
-    expect((await reg.live.sessions.sessionById(sessionId))?.agentState?.phase).toBe('needs_user')
+    expect((await agentStateNow(store, sessionId))?.state).toBe('blocked')
 
     // A runtime session learns its resume ref from a binding event.
     await send(reg, store, sessionId, {
@@ -102,13 +103,13 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
     // notify replay reads for the not-exited sessions.
     const record = (await reg.live.sessions.records.read([sessionId])).get(sessionId)
     expect(record?.status).toBe('hibernated')
-    expect(record?.agentState).toMatchObject({ phase: 'needs_user' })
+    expect(record?.finalState).toMatchObject({ state: 'blocked' })
     const replayed = await reg.live.sessions.readSessionFactsWithStatuses([
       'starting',
       'live',
       'hibernated',
     ])
-    expect(replayed.find((s) => s.sessionId === sessionId)?.agentState?.phase).toBe('needs_user')
+    expect(replayed.find((s) => s.sessionId === sessionId)?.agentState?.state).toBe('blocked')
 
     // After a restart: restored with the session, and replayed again.
     await reg.dispose()
@@ -116,12 +117,12 @@ describe('durable runtime turn state (POD-6160 D2h)', () => {
     const store2 = await openTestStore(file)
     const reg2 = await SessionRegistry.create(store2, undefined, { instanceId: 'default' })
     registries.push(reg2)
-    expect((await reg2.live.sessions.sessionById(sessionId))?.agentState?.phase).toBe('needs_user')
+    expect((await reg2.live.sessions.sessionById(sessionId))?.finalState?.state).toBe('blocked')
     const replayedAfterRestart = await reg2.live.sessions.readSessionFactsWithStatuses([
       'hibernated',
     ])
-    expect(replayedAfterRestart.find((s) => s.sessionId === sessionId)?.agentState?.phase).toBe(
-      'needs_user',
+    expect(replayedAfterRestart.find((s) => s.sessionId === sessionId)?.agentState?.state).toBe(
+      'blocked',
     )
   })
 })

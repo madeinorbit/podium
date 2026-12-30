@@ -32,6 +32,7 @@ import { storedRuntimeTranscript } from '../modules/sessions/runtime-transcript'
 import { mergeLatestTranscriptPage, mergeTranscriptItems } from '../modules/sessions/terminal'
 import { SESSION_TRANSCRIPT_BYTES } from '../modules/sessions/transcript-buffer'
 import type { SessionStore } from '../store'
+import { agentStateNow } from '../test-support/agent-state-body'
 import { attachCommandDaemon } from '../test-support/host-daemon'
 import { deliveringThrough } from '../test-support/interaction-delivery'
 import { testRunner } from '../test-support/jobs'
@@ -465,7 +466,7 @@ describe('durable runtime observation gate', () => {
     try {
       const sessionId = await bindContract(registry, store, () => {}, null)
       const initial = await registry.live.sessions.sessionById(sessionId)
-      const at = new Date(Date.parse(initial?.lastActiveAt ?? '') + 1_000).toISOString()
+      const at = new Date(Date.parse(initial?.finalActivityAt ?? '') + 1_000).toISOString()
       const effects: string[] = []
       registry.bus.on('issue.sessionDerived', (event) => effects.push(event.kind))
       for (const phase of ['working', 'needs_user'] as const) {
@@ -474,7 +475,7 @@ describe('durable runtime observation gate', () => {
           state: { phase, since: at, nativeSubagentCount: 0 },
         })
       }
-      expect((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(at)
+      expect(await agentStateNow(store, sessionId)).toMatchObject({ state: 'blocked', since: at })
       expect(effects).toEqual(['activity', 'activity', 'turnEnd', 'attention'])
       expect(registry.live.sessions.runtimeGateway.ready(sessionId)).toBe(false)
       expect(await store.events.runtimeEventCheckpoint(sessionId)).toBeNull()
@@ -1029,7 +1030,7 @@ describe('durable runtime observation gate', () => {
     await store.close()
   })
 
-  it('projects causal failure detail into SessionMeta, beside the turn event', async () => {
+  it('saves causal failure detail with the agent state, beside the turn event', async () => {
     const store = await openTestStore(':memory:')
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const sessionId = await bindContract(registry, store)
@@ -1072,8 +1073,8 @@ describe('durable runtime observation gate', () => {
     )
     await failureTurnCompletion
 
-    expect((await registry.live.sessions.sessionById(sessionId))?.agentState).toMatchObject({
-      phase: 'errored',
+    expect(await agentStateNow(store, sessionId)).toMatchObject({
+      state: 'error',
       error: { class: 'usage_limit', retryable: false, detail },
     })
     expect(await store.events.listRuntimeEvents(sessionId)).toContainEqual(
@@ -1096,12 +1097,12 @@ describe('durable runtime observation gate', () => {
     const summaries = vi.spyOn(store.conversations.index, 'setMeta')
     const initial = await registry.live.sessions.sessionById(sessionId)
     expect(initial).toBeDefined()
-    const legacyAt = new Date(Date.parse(initial?.lastActiveAt ?? '') + 1_000).toISOString()
+    const legacyAt = new Date(Date.parse(initial?.finalActivityAt ?? '') + 1_000).toISOString()
     const runtimeBoard: string[] = []
     registry.bus.on('issue.runtimeDerived', (event) => runtimeBoard.push(event.kind))
 
-    // POD-7682: a sessionAgentState report is the daemon's state, stored as told (with its
-    // recency; causal-observation-gate.test.ts pins that). It does not make the runtime gate
+    // POD-7682: a sessionAgentState report is the daemon's state, stored as told
+    // (causal-observation-gate.test.ts pins that). It does not make the runtime gate
     // ready: readiness waits for a coarse event to commit.
     await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
       sessionId,
@@ -1139,7 +1140,9 @@ describe('durable runtime observation gate', () => {
     )
     await event1Completion
     // A runtime event moves no recency (POD-7678, POD-8055): it moves the activity reading only.
-    expect((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(legacyAt)
+    expect((await registry.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(
+      initial?.finalActivityAt,
+    )
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(2)
     expect(await store.events.runtimeEventCheckpoint(sessionId)).toMatchObject({
       observerGeneration: 1,
@@ -1194,7 +1197,9 @@ describe('durable runtime observation gate', () => {
       },
     )
     await event2Completion
-    expect((await restarted.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(legacyAt)
+    expect((await restarted.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(
+      initial?.finalActivityAt,
+    )
     expect(restartedBoard).toEqual([])
 
     const fineSeen: string[] = []
@@ -1430,7 +1435,7 @@ describe('durable runtime observation gate', () => {
     const sessionId = await bindContract(registry, store, (msg) => {
       if (msg.type === 'runtimeEventAck') acks.push(msg)
     })
-    const before = (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? ''
+    const before = (await registry.live.sessions.sessionById(sessionId))?.finalActivityAt ?? ''
     const rollbackBootstrapCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
@@ -1480,7 +1485,7 @@ describe('durable runtime observation gate', () => {
     }
     expect(await store.events.listRuntimeEvents(sessionId)).toHaveLength(1)
     expect((await store.events.runtimeEventCheckpoint(sessionId))?.cursor.components.seq).toBe(1)
-    expect((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(before)
     expect(acks).toEqual([])
     await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
       type: 'runtimeEvent',
@@ -1503,7 +1508,7 @@ describe('durable runtime observation gate', () => {
     const registry = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     const sessionId = await bindContract(registry, store)
     const initial = await registry.live.sessions.sessionById(sessionId)
-    const at = new Date(Date.parse(initial?.lastActiveAt ?? '') + 1_000).toISOString()
+    const at = new Date(Date.parse(initial?.finalActivityAt ?? '') + 1_000).toISOString()
     const crashBootstrapCompletion: Promise<void> = registry.gateway.routeDaemonFrame(
       store.hostMachine!.id,
       {
@@ -1511,7 +1516,7 @@ describe('durable runtime observation gate', () => {
         deliveryId: 'crash-bootstrap',
         sessionId,
         event: stateEvent({
-          at: (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt ?? at,
+          at: (await registry.live.sessions.sessionById(sessionId))?.finalActivityAt ?? at,
           seq: 1,
           observerGeneration: 1,
           provenance: 'bootstrap',
@@ -1575,8 +1580,8 @@ describe('durable runtime observation gate', () => {
       baselineCursor,
     )
     // The events moved no recency (POD-7678): the time is the session's own from before them.
-    expect((await restarted.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(
-      initial?.lastActiveAt,
+    expect((await restarted.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(
+      initial?.finalActivityAt,
     )
 
     await restarted.dispose()
@@ -2740,7 +2745,7 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
       sessionId,
       event: turnEvent({ at, seq: 2, turnEpoch: 1, ev: 'completed' }),
     })
-    const before = (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt
+    const before = (await registry.live.sessions.sessionById(sessionId))?.finalActivityAt
     const event: RuntimeEvent = {
       t: 'metadata',
       change: { kind: 'context', source: 'transcript', percent: 42 },
@@ -2757,7 +2762,7 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
     expect(
       await registry.live.sessions.liveTopics.snapshot('session.condition', sessionId),
     ).toMatchObject({ contextUsagePercent: 42 })
-    expect((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(before)
     expect(await gateway.record(store.hostMachine!.id, { sessionId, event })).toMatchObject({
       kind: 'duplicate',
     })
@@ -2765,7 +2770,7 @@ it('projects metadata after a closed turn, preserves recency, and deduplicates d
     expect(
       await registry.live.sessions.liveTopics.snapshot('session.condition', sessionId),
     ).toMatchObject({ contextUsagePercent: 42 })
-    expect((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
+    expect((await registry.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(before)
   } finally {
     await registry.dispose()
     await store.close()
@@ -2900,7 +2905,9 @@ it.each([
       sessionId,
       state: { phase, since: at, workingMsTotal: 0, nativeSubagentCount: 0 },
     })
-    const before = (await registry.live.sessions.sessionById(sessionId))?.lastActiveAt
+    const before = (await registry.live.sessions.sessionById(sessionId))?.finalActivityAt
+    const standing = await agentStateNow(store, sessionId)
+    expect(standing).toBeDefined()
     percent = 0
     seq = 2
     await registry.gateway.routeDaemonFrame(store.hostMachine!.id, {
@@ -2919,8 +2926,9 @@ it.each([
         contextUsagePercent: 0,
       }),
     )
-    expect((await registry.live.sessions.sessionById(sessionId))?.lastActiveAt).toBe(before)
-    expect((await registry.live.sessions.sessionById(sessionId))?.agentState?.phase).toBe(phase)
+    expect((await registry.live.sessions.sessionById(sessionId))?.finalActivityAt).toBe(before)
+    expect((await registry.live.sessions.sessionById(sessionId))?.finalState).toBeUndefined()
+    expect(await agentStateNow(store, sessionId)).toEqual(standing)
   } finally {
     await Promise.all(replies)
     await registry.dispose()
@@ -3451,6 +3459,44 @@ describe('the conversation item store behind the gate (POD-9053)', () => {
       // The rule still fences what is not an item.
       await f.send('turn-closed', turnEvent({ at: AT, seq: 4, turnEpoch: 2, ev: 'completed' }))
       expect(f.ack('turn-closed')).toMatchObject([
+        { outcome: 'rejected', rejectionReason: 'terminal-epoch-closed' },
+      ])
+    } finally {
+      await f.close()
+    }
+  })
+
+  it('closes the card of a request Claude took back between two turns (POD-9465)', async () => {
+    const f = await opened()
+    try {
+      const { interactions } = f.registry.services
+      const interaction = {
+        id: 'claude-ask-r1',
+        sessionId: f.sessionId,
+        kind: 'permission' as const,
+        payload: { v: 1 as const, toolName: 'Bash', canAlwaysAllow: false },
+        askedAt: AT,
+        source: 'protocol' as const,
+        answerable: 'structured' as const,
+      }
+      const event = (seq: number, ev: InteractionEvent): RuntimeEvent => ({
+        t: 'interaction',
+        ev,
+        at: AT,
+        provenance: 'live',
+        cursor: { segmentId: 'runtime-segment', components: { seq } },
+        observerGeneration: 1,
+        turnEpoch: 2,
+      })
+      await f.send('over', turnEvent({ at: AT, seq: 3, turnEpoch: 2, ev: 'completed' }))
+      await interactions.ask({ interaction })
+      expect(await interactions.listOpen(f.sessionId)).toHaveLength(1)
+      await f.send('expired', event(4, { ev: 'expired', id: interaction.id, at: AT }))
+      expect(f.ack('expired')).toMatchObject([{ outcome: 'committed' }])
+      await vi.waitFor(async () => expect(await interactions.listOpen(f.sessionId)).toEqual([]))
+      // It opens none there: the driver's own frame does.
+      await f.send('asked', event(5, { ev: 'asked', interaction }))
+      expect(f.ack('asked')).toMatchObject([
         { outcome: 'rejected', rejectionReason: 'terminal-epoch-closed' },
       ])
     } finally {

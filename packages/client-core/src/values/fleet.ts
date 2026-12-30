@@ -1,5 +1,5 @@
+import type { AgentKind } from '@podium/model'
 import type { SessionView } from '../session-values'
-import type { AgentKind} from '@podium/model'
 
 /**
  * WHO IS ON THIS TASK — the one presence rule behind every fleet stack.
@@ -79,7 +79,7 @@ export function deriveFleetPresence(sessions: readonly SessionView[]): FleetPres
   }
   const nativeCount = present.reduce(
     (sum, session) =>
-      sum + (sessionParked(session) ? 0 : (session.agentState?.nativeSubagentCount ?? 0)),
+      sum + (sessionParked(session) ? 0 : (session.agentState?.waitingOn?.agents ?? 0)),
     0,
   )
   const label = [

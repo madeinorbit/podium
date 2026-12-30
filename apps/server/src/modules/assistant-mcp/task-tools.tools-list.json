@@ -157,7 +157,7 @@
         },
         "word": {
           "type": "string",
-          "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
+          "enum": ["error", "needs-you", "working", "waiting", "unknown", "idle", "blocked", "not-started", "done"],
           "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
         },
         "wordLabel": {
@@ -279,18 +279,18 @@
         },
         "word": {
           "type": "string",
-          "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
+          "enum": ["error", "needs-you", "working", "waiting", "unknown", "idle", "blocked", "not-started", "done"],
           "description": "Only tasks with this word; done lists closed tasks."
         },
         "words": {
           "type": "array",
           "items": {
             "type": "string",
-            "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
+            "enum": ["error", "needs-you", "working", "waiting", "unknown", "idle", "blocked", "not-started", "done"],
             "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
           },
           "minItems": 1,
-          "maxItems": 7,
+          "maxItems": 9,
           "description": "Only tasks with one of these words, e.g. [\"needs-you\", \"error\"]."
         },
         "turns": {
@@ -361,7 +361,7 @@
               },
               "word": {
                 "type": "string",
-                "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
+                "enum": ["error", "needs-you", "working", "waiting", "unknown", "idle", "blocked", "not-started", "done"],
                 "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
               },
               "wordLabel": {
@@ -599,7 +599,7 @@
         },
         "word": {
           "type": "string",
-          "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
+          "enum": ["error", "needs-you", "working", "waiting", "unknown", "idle", "blocked", "not-started", "done"],
           "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
         },
         "wordLabel": {
@@ -959,7 +959,7 @@
         },
         "word": {
           "type": "string",
-          "enum": ["error", "needs-you", "working", "idle", "blocked", "not-started", "done"],
+          "enum": ["error", "needs-you", "working", "waiting", "unknown", "idle", "blocked", "not-started", "done"],
           "description": "Podium's task word (the deck's verdict). working also stands for an agent that is just starting and one that waits for an offline machine: turn and the machine's online say which."
         },
         "wordLabel": {

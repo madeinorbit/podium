@@ -1,10 +1,12 @@
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import '@podium/client-graph/synced-models'
 
 export const at = '2026-12-14T06:00:00.000Z'
 export const sessionId = 'stop-notice-session'
 export const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) }))
+reportAgents(pool)
 const session = {
   sessionId,
   title: 'Workspace agent',
@@ -12,8 +14,8 @@ const session = {
   status: 'live',
   agentKind: 'claude-code',
   createdAt: at,
-  lastActiveAt: at,
-  agentState: { phase: 'working', since: at, turnStartedAt: at, nativeSubagentCount: 0 },
+  activityAt: at,
+  agentState: { state: 'working', since: at, turnStartedAt: at },
 }
 const stop = {
   id: 'eff_stop',
@@ -36,8 +38,10 @@ export function scene(value: string) {
         id: sessionId,
         value: {
           ...session,
-          ...(value === 'working' ? { lastActiveAt: '2026-12-14T06:01:00.000Z' } : {}),
-          ...(value === 'idle' ? { agentState: { ...session.agentState, phase: 'idle' } } : {}),
+          ...(value === 'working' ? { activityAt: '2026-12-14T06:01:00.000Z' } : {}),
+          ...(value === 'idle'
+            ? { agentState: { ...session.agentState, state: 'idle', outcome: 'done' } }
+            : {}),
         },
       },
       {

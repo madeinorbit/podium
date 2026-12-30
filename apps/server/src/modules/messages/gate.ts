@@ -44,6 +44,7 @@ import { spanOpen } from '../../store/executor/executor'
 import { withReadScope } from '../../store/executor/read-scope'
 import type { FrontDoorTransport } from '../front-door'
 import type { IssueService } from '../issues/service'
+import type { SessionNow } from '../live-readings'
 import type { SyncWriteEntry } from '../sync-write/entry'
 import {
   type MachineAccess,
@@ -196,6 +197,13 @@ export interface MessageGateDeps {
    * child has not settled when it starts.
    */
   changes?(listener: () => void): () => void
+  /** What a session does now, from rows (`SavedReadings.sessionNow`); undefined when it is gone. */
+  sessionNow(sessionId: SessionId): Promise<Pick<SessionNow, 'state' | 'activityAt'> | undefined>
+  /**
+   * A session's saved agent state changed, in any process. It has no entry in the change log, so
+   * `awaitAgent` listens to it beside {@link changes}. Returns the unsubscribe.
+   */
+  agentStateChanged?(sessionId: SessionId, listener: () => void): () => void
   now?(): string
   /**
    * Consume a notification_facts claim (POD-917/POD-923): when a parent

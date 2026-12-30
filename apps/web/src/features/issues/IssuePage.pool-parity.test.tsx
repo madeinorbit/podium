@@ -4,11 +4,11 @@ import type { IssueViewInput } from '../../../../../tests/worklist/diagnostics/r
 // @vitest-environment happy-dom
 import '@/test-support/mock-store-action-ports'
 import '@/test-support/model-catalog-mock'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import { storeStats } from '@podium/client-core/perf'
 import { useClientRuntime } from '@podium/client-core/react'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
-import type { SessionView } from '@podium/client-core/session-values'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createPoolHost, type PoolHost } from '@podium/client-graph/host'
 import { ISSUE_BOARD_ENTITIES } from '@podium/client-graph/issue-board-schema'
@@ -176,7 +176,7 @@ const session = (id: string, issueId: string, patch: Record<string, unknown> = {
     status: 'live',
     archived: false,
     createdAt: STAMP,
-    lastActiveAt: STAMP,
+    activityAt: STAMP,
     resumable: true,
     agentState: { phase: 'working', since: STAMP },
     ...patch,

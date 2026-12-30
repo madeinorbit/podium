@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 /**
  * PHONE SESSION PAGE NAMES ITS OFFLINE MACHINE (this issue).
  *

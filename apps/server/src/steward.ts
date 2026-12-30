@@ -15,6 +15,7 @@ import { preferIssueCoordinator, sessionsForIssue } from './issue-util'
 import { derivedMessageId } from './message-ids'
 import type { IssueService } from './modules/issues/service'
 import type { MessageDeliveryService } from './modules/messages/service'
+import { type AgentFact, SESSION_PHASE_KIND, storedNews } from './modules/notify/agent-news'
 import type { SessionFacts } from './modules/sessions/facts'
 import type { MessageLifecycle, SessionStore, Subscription } from './store'
 import { withOwnOperation } from './store/executor/operation-scope'
@@ -88,48 +89,17 @@ export interface StewardEvent {
   repoPath: string | null
   payload: unknown
 }
-type CausalPhasePayload = {
-  phase?: string
-  verdict?: string
-  transitionId?: string
-  transitionKind?: string
-  provenance?: string
-  observerGeneration?: number
-  providerCursor?: { segmentId?: string; components?: Record<string, number> }
-  turnEpoch?: number
-  priorPhase?: string
-  nextPhase?: string
-}
+/**
+ * What a `session.phase` row says of its agent. The row is written once per fact, for a live report
+ * only, and `finished` only when nothing of the agent runs any more (`modules/notify/agent-news.ts`):
+ * nothing here judges it again.
+ */
+const factOf = (e: StewardEvent): AgentFact | undefined =>
+  e.kind === SESSION_PHASE_KIND ? storedNews(e.payload)?.fact : undefined
 
-/** Fully legacy rows remain routable until a v1 checkpoint exists. Once a row
- * carries any causal field, however, it must prove one accepted live terminal
- * edge; partial/bootstrap/replay/same-phase shapes fail closed. */
-export function isAcceptedLiveTerminalEvent(e: StewardEvent): boolean {
-  if (e.kind !== 'session.phase') return false
-  const p = (e.payload ?? {}) as CausalPhasePayload
-  const causal =
-    p.transitionId !== undefined ||
-    p.provenance !== undefined ||
-    p.observerGeneration !== undefined ||
-    p.providerCursor !== undefined ||
-    p.turnEpoch !== undefined
-  if (!causal) return true
-  const terminal = (p.phase === 'idle' && p.verdict === 'done') || p.phase === 'errored'
-  return (
-    terminal &&
-    p.provenance === 'live' &&
-    (p.transitionKind === 'turn_terminal' || p.transitionKind === 'subagent_bookkeeping') &&
-    typeof p.transitionId === 'string' &&
-    p.transitionId.length > 0 &&
-    Number.isInteger(p.observerGeneration) &&
-    (p.observerGeneration ?? 0) > 0 &&
-    Number.isInteger(p.turnEpoch) &&
-    (p.turnEpoch ?? 0) > 0 &&
-    typeof p.providerCursor?.segmentId === 'string' &&
-    p.priorPhase !== p.nextPhase &&
-    p.nextPhase === p.phase
-  )
-}
+/** The facts that end a piece of work: its parent and its unanswered senders are told. */
+const settles = (fact: AgentFact | undefined): fact is 'finished' | 'error' =>
+  fact === 'finished' || fact === 'error'
 
 /**
  * Event kind → coalescing key(s). Events sharing a key in one poll are handled
@@ -173,18 +143,10 @@ export const TRIGGER_RULES: Record<string, (e: StewardEvent) => string | string[
   // M4 / POD-904: ALSO fan out a session-parent wake (resolved via spawnedBy in
   // the handler — pure rules cannot look up sessions). Keep ackfallback always.
   'session.phase': (e) => {
-    const p = e.payload as { phase?: string; verdict?: string } | null
-    if (p?.phase === 'idle' && p.verdict === 'done') {
-      return isAcceptedLiveTerminalEvent(e)
-        ? [`ackfallback:${e.subject}`, `sessionparentnudge:done:${e.subject}`]
-        : `ackfallback:${e.subject}`
-    }
-    if (p?.phase === 'errored') {
-      return isAcceptedLiveTerminalEvent(e)
-        ? [`ackfallback:${e.subject}`, `sessionparentnudge:errored:${e.subject}`]
-        : `ackfallback:${e.subject}`
-    }
-    return undefined
+    const fact = factOf(e)
+    if (!settles(fact)) return undefined
+    const group = fact === 'finished' ? 'done' : 'errored'
+    return [`ackfallback:${e.subject}`, `sessionparentnudge:${group}:${e.subject}`]
   },
   // Child process gone (exit-without-report half of §09-D). Handler skips when
   // the child already settled done/errored (shared settle fact) or has no
@@ -336,21 +298,18 @@ export function causedByOwnHuman(
  * The subscription-event kind(s) a raw log event qualifies as, or [] if it is not
  * subscribable (see the event-subscriptions design). Two derivations:
  *  - `session.phase` → a SEMANTIC session kind so subscriptions stay filter-free:
- *    idle+done → 'session.finished', errored → 'session.errored',
- *    needs_user → 'session.waiting'. All other phases (started/stopped/…) are ignored.
+ *    finished → 'session.finished', error → 'session.errored',
+ *    blocked → 'session.waiting'. Every other fact is ignored.
  *  - `issue.*` → the raw kind; `issue.stage_changed` ALSO yields the
  *    `issue.stage_changed:<to>` variant so a subscription can target `:review`.
  * Everything else (steward.* breadcrumbs, etc.) is not subscribable.
  */
 export function subscriptionEventKinds(e: StewardEvent): string[] {
-  if (e.kind === 'session.phase') {
-    const p = e.payload as { phase?: string; verdict?: string } | null
-    if ((p?.phase === 'idle' || p?.phase === 'errored') && !isAcceptedLiveTerminalEvent(e))
-      return []
-    if (p?.phase === 'idle' && p.verdict === 'done') return ['session.finished']
-    if (p?.phase === 'errored') return ['session.errored']
-    if (p?.phase === 'needs_user') return ['session.waiting']
-    return []
+  if (e.kind === SESSION_PHASE_KIND) {
+    const fact = factOf(e)
+    if (fact === 'finished') return ['session.finished']
+    if (fact === 'error') return ['session.errored']
+    return fact === 'blocked' ? ['session.waiting'] : []
   }
   if (e.kind === 'session.exited') {
     // The terminal fence suppresses only the seeded parent-wake fallback above.
@@ -616,23 +575,17 @@ export class StewardService {
     const sessions = await this.deps.readSessionFactsByIds([
       ...new Set(
         readEvents.flatMap((event) =>
-          event.kind === 'session.phase' ? [asSessionId(event.subject)] : [],
+          event.kind === SESSION_PHASE_KIND ? [asSessionId(event.subject)] : [],
         ),
       ),
     ])
     const events = readEvents.filter((event) => {
-      if (event.kind !== 'session.phase') return true
+      if (event.kind !== SESSION_PHASE_KIND) return true
       const session = sessions.find((s) => s.sessionId === event.subject)
-      const payload = event.payload as {
-        phase?: string
-        verdict?: string
-        producer?: string
-        sessionStatus?: string
-      } | null
+      const payload = event.payload as { producer?: string; sessionStatus?: string } | null
+      const fact = factOf(event)
       const stopped = session?.status === 'hibernated' || session?.status === 'exited'
-      const settled =
-        (payload?.phase === 'idle' && payload.verdict === 'done') || payload?.phase === 'errored'
-      if (stopped || settled) {
+      if (stopped || settles(fact)) {
         // Attribution belongs at the window source, before any handler can
         // claim a fact. Event time can be hours behind this poll; record both
         // the producer's lifecycle snapshot and the current one.
@@ -651,8 +604,7 @@ export class StewardService {
             stoppedAt: session?.stoppedAt,
             producer: payload?.producer ?? 'legacy',
             producerSessionStatus: payload?.sessionStatus ?? 'unknown',
-            phase: payload?.phase,
-            verdict: payload?.verdict,
+            fact,
             disposition: stopped ? 'ignored-stopped' : 'eligible',
           },
         )
@@ -753,13 +705,12 @@ export class StewardService {
     for (const e of events) {
       // `e.subject` is the event's subject id, untyped on StewardEvent; for a
       // session.phase event it is the session's id (POD-362).
-      if (e.kind === 'session.phase') lastPhaseBySession.set(asSessionId(e.subject), e)
+      if (e.kind === SESSION_PHASE_KIND) lastPhaseBySession.set(asSessionId(e.subject), e)
     }
     for (const [sessionId, e] of lastPhaseBySession) {
-      const phase = (e.payload as { phase?: string } | null)?.phase
-      // Settled conditions that claim settle/sessionparent facts are idle and
-      // errored. Any other phase means the session left that condition.
-      if (phase && phase !== 'idle' && phase !== 'errored') {
+      const fact = factOf(e)
+      // It works or asks again: it left the condition its settle fact was claimed for.
+      if (fact === 'working' || fact === 'blocked') {
         await this.retireSessionSettledFacts(sessionId)
       }
     }
@@ -834,7 +785,7 @@ export class StewardService {
   private async dispatchSubscriptions(events: StewardEvent[]): Promise<void> {
     const polled = events.flatMap((e) => {
       const kinds = subscriptionEventKinds(e)
-      const isSession = e.kind === 'session.phase' || e.kind === 'session.exited'
+      const isSession = e.kind === SESSION_PHASE_KIND || e.kind === 'session.exited'
       return kinds.length ? [{ e, kinds, isSession }] : []
     })
     if (polled.length === 0) return
@@ -1392,7 +1343,6 @@ export class StewardService {
   private async handleAckFallback(sessionId: SessionId, batch: StewardEvent[]): Promise<void> {
     if (!this.deps.messaging) return
     const last = batch[batch.length - 1]!
-    const p = last.payload as { phase?: string } | null
     const issueId = (await this.deps.sessionById(sessionId))?.issueId
     const factKey = `settle:${sessionId}`
     if (
@@ -1405,7 +1355,7 @@ export class StewardService {
     }
     await this.deps.messaging.ackFallback(
       sessionId,
-      p?.phase === 'errored' ? 'errored' : 'finished',
+      factOf(last) === 'error' ? 'errored' : 'finished',
       {
         factKey,
         target: sessionId,

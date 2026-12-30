@@ -19,7 +19,7 @@ import {
   sessionCredentialLine,
 } from '@podium/client-graph/session-credential-facts'
 import type { SessionSwitchCredentialOutput } from '@podium/commands'
-import { type CredentialId, type CredentialView, isTurnOpen, type SessionId } from '@podium/model'
+import { type CredentialId, type CredentialView, type SessionId, turnOpen } from '@podium/model'
 import { KeyRound } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
 import { type JSX, type ReactElement, useState } from 'react'
@@ -93,7 +93,7 @@ export function SwitchCredentialMenu({
       : []
   const choose = (value: CredentialId | null) => {
     if (value === current) return
-    if (session.status === 'live' && isTurnOpen(session.agentState)) {
+    if (session.status === 'live' && turnOpen(session.agentState)) {
       setAsking({ value })
       return
     }

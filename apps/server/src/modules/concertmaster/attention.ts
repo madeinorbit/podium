@@ -15,8 +15,8 @@
  *    person's web-notification setting, and into their ntfy push while no
  *    Podium window of theirs is visible). One
  *    notice per turn, naming the turn's last say; an ack never notifies. A
- *    turn that ended on a question or an approval the transcript shows is
- *    already notified by the agent-state path, so it adds nothing here.
+ *    request inside a turn, a plan to approve among them, is no turn's end: the
+ *    agent-state path tells of it.
  *
  * ONE PER SAY, ACROSS RESTARTS AND REPEATS: the notice claims a notification
  * fact keyed on the say (the steward's arbiter table), so a second turn end
@@ -29,7 +29,7 @@
  */
 
 import { createLogger } from '@podium/logger'
-import type { AgentRuntimeState, SessionId, UserId } from '@podium/model'
+import type { AgentState, SessionId, UserId } from '@podium/model'
 import type { ConcertmasterEntryRow } from '../../store/concertmaster'
 
 const log = createLogger('server:concertmaster:attention')
@@ -71,18 +71,17 @@ export function noticeLine(text: string): string {
 }
 
 /**
- * Whether a state change ends a turn the person did not end themselves: the
- * agent goes idle from anything else. An interrupt is the person's own doing.
- * `prev` is absent on the first report after a restart, which is no turn end.
+ * Whether a state change ends a turn the person did not end themselves: the agent goes idle from
+ * anything else with a result, also while a command it started runs on. An interrupt is the
+ * person's own doing. On a session's first report `prev` is absent or unknown: that is a turn end
+ * only when it names one that `prev` does not.
  */
-export function endsTurn(prev: AgentRuntimeState | undefined, next: AgentRuntimeState): boolean {
-  if (prev === undefined || prev.phase === 'idle' || next.phase !== 'idle') return false
-  return next.idle?.kind !== 'interrupted'
+export function endsTurn(prev: AgentState | undefined, next: AgentState): boolean {
+  if (prev === undefined || prev.state === 'idle') return false
+  if (prev.state === 'unknown' && (next.turnFinishedAt ?? '') <= (prev.turnFinishedAt ?? ''))
+    return false
+  return next.state === 'idle' && next.outcome === 'done'
 }
-
-/** The agent-state path already notified this turn end (`attentionNotice`). */
-const notifiedByState = (next: AgentRuntimeState): boolean =>
-  next.idle?.kind === 'question' || next.idle?.kind === 'approval'
 
 export class ConcertmasterAttention {
   constructor(private readonly deps: ConcertmasterAttentionDeps) {}
@@ -91,11 +90,11 @@ export class ConcertmasterAttention {
   async stateChanged(event: {
     sessionId: SessionId
     ownerUserId?: UserId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
+    prev: AgentState | undefined
+    next: AgentState
   }): Promise<void> {
     const { sessionId, prev, next } = event
-    if (!event.ownerUserId || !endsTurn(prev, next) || notifiedByState(next)) return
+    if (!event.ownerUserId || !endsTurn(prev, next)) return
     try {
       if (!(await this.deps.isConcertmaster(sessionId))) return
       const say = await this.deps.latestSay(sessionId)

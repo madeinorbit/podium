@@ -701,7 +701,7 @@ async function seedWaitingRow(
         exitCode: null,
         durableLabel: `label-${sessionId}`,
         createdAt: now,
-        lastActiveAt: now,
+        finalActivityAt: now,
         lastResumedAt: null,
         archived: false,
         workState: null,

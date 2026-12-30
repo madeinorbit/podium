@@ -6,6 +6,7 @@ import type { MessageDeliveryService } from '../modules/messages/service'
 import type { MessageWriter } from '../modules/messages/writer'
 import type { MessageRow, SessionStore } from '../store'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
+import { saveAgentState } from './agent-state-body'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { applySessionAgentState } from './machine-reports'
 import { seedSessionRow } from './session-row-seed'
@@ -108,17 +109,17 @@ export async function seedMessageHop(store: SessionStore, machineId: MachineId):
           exitCode: null,
           durableLabel: `podium-${id}`,
           createdAt: HOP_AT,
-          lastActiveAt: HOP_AT,
+          finalActivityAt: HOP_AT,
           lastResumedAt: null,
           archived: false,
           workState: null,
           machineId,
-          agentState: HOP_WORKING,
         })
       }
       await store.messages.addMessage(scope, hopMessage())
     },
   })
+  await saveAgentState(store, HOP_SESSION, HOP_WORKING)
 }
 
 /** Make the row eligible for the real daemon state-report path, after the hand-off. */

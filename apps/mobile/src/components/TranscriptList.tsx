@@ -388,7 +388,15 @@ function AskedMurmur({ item, result }: { item: TranscriptItem; result: string | 
   const plan = /(?:exit.*plan|plan.*approval|approve.*plan)/i.test(
     `${item.toolName ?? ''} ${item.toolTitle ?? ''}`,
   )
-  const lead = plan ? 'Plan ready · needs you' : 'Needs your input'
+  // Answered or dismissed: the row stays as history and asks nobody any more.
+  const lead =
+    result === undefined
+      ? plan
+        ? 'Plan ready · needs you'
+        : 'Needs your input'
+      : plan
+        ? 'Plan'
+        : 'Asked you'
   const tool = item.toolName ? (mcpLabel(item.toolName) ?? item.toolName) : 'a question'
   const title = item.toolTitle ?? item.toolInput
   const label = title ? `${lead} · ${title}` : `${lead} · ${tool}`
@@ -1430,7 +1438,7 @@ const TranscriptFeedRow = memo(
       case 'question':
         content = (
           <AskQuestionCard
-            key={liveQuestion ? answerInteractionId : row.item.id}
+            key={row.item.id}
             interactionId={liveQuestion ? answerInteractionId : undefined}
             awaitingMenu={liveQuestion && answerInteractionId === undefined}
             item={row.item}

@@ -44,7 +44,13 @@
  *
  * Concrete translators carry mechanical expiry. When the support floor passes
  * their version, remove them and keep the registry, telemetry and 426 backstop
- * for the next rollout. The current window is [8, 8]. Version 8 is the
+ * for the next rollout. The current window is [9, 9]. Version 9 moves
+ * agent state and last activity out of the running session record into the
+ * activity feed (POD-9385). A wire-8 app expects those fields on the record
+ * and cannot show current state. The server asks it to update over HTTP (426)
+ * or the /client rejection frame.
+ *
+ * Version 8 introduced the
  * transcript set (POD-7320): a transcript item may have the role `thinking`
  * and a `thinking` field, a session descriptor states `capabilities.thinking`,
  * and later lanes of the set add more items. A wire-7 app parses transcript
@@ -80,7 +86,7 @@ import { z } from 'zod'
 /** Client framing evolves independently of daemon framing. Bump only for breaking
  * changes; additive features negotiate capabilities. Each floor retains the edge
  * adapters needed for cached clients and rolling daemon upgrades. */
-export const CLIENT_WIRE_VERSION = 8
+export const CLIENT_WIRE_VERSION = 9
 
 /**
  * @deprecated Use {@link versionSupport}. This equality check is NOT what the
@@ -108,7 +114,7 @@ export function isProtocolCompatible(a: number, b: number): boolean {
  * fails while an adapter for a version below this floor still exists, so the
  * floor and the adapter set cannot drift apart.
  */
-export const MIN_CLIENT_WIRE_VERSION = 8
+export const MIN_CLIENT_WIRE_VERSION = 9
 
 /**
  * Every version inside the window, ascending.
@@ -137,6 +143,8 @@ export const WireVersionOffer = z.union([z.number().int(), WireVersionRange])
 export type WireVersionRange = z.infer<typeof WireVersionRange>
 export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 
+// Wire 7 reports a session's agent state as `AgentState` (POD-9448). A server before it refuses the
+// report as invalid; the daemon reports the current states again after its next handshake.
 // Wire 6 is the live directory (POD-9106): a daemon asks `GET /live/where` where its workspace
 // is live and dials that process with a connect token (FIRST_DIRECTORY_DAEMON_WIRE_VERSION). A
 // self-hosted server still admits an older daemon's tokenless dial so it can be updated.
@@ -144,7 +152,7 @@ export type WireVersionOffer = z.infer<typeof WireVersionOffer>
 // (`delta`) carries a required `offset` (POD-9051), and transcript items may be
 // `thinking`. Wire 4 identified builds serving the hosted machine value-report
 // contract.
-export const DAEMON_WIRE_VERSION = 6
+export const DAEMON_WIRE_VERSION = 7
 
 /**
  * THE OLDEST SERVER THIS RELEASE'S DAEMON AND SUPERVISOR LINK TO (POD-9187). A fleet update moves

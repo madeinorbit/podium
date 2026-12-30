@@ -3,7 +3,7 @@ import { foldRowOverlays } from './command-reducers'
 import { sessionValues, sessionView, sessionViews } from './session-values'
 
 const active = '2026-10-01T12:00:00Z'
-const raw = { sessionId: 'session', machineId: 'host', agentKind: 'codex', refRepoId: 'repo', refSeq: 42, refLetter: 'B', handoffTargetMachineId: 'target', lastActiveAt: active }
+const raw = { sessionId: 'session', machineId: 'host', agentKind: 'codex', refRepoId: 'repo', refSeq: 42, refLetter: 'B', handoffTargetMachineId: 'target', status: 'hibernated', finalActivityAt: active, finalTurnFinishedAt: active }
 const homes = { userState: { readAt: active }, repo: { prefix: 'POD' }, machine: { name: 'Host', loggedOutHarnesses: [] as string[] }, handoffMachine: { name: 'Target' } }
 
 it('joins explicit companion inputs with authoritative cleared values', () => {
@@ -64,4 +64,15 @@ it('keeps snapshot adapters frozen and preserves nested facts and prototypes', (
   expect(sessionView(input, homes)).toBe(view)
   expect(sessionViews([input], { userId: 'operator', userStates: [{ userId: 'operator', sessionId: raw.sessionId, ...homes.userState }],
     repos: [{ id: 'repo', ...homes.repo }], machines: [{ id: 'host', ...homes.machine }, { id: 'target', name: 'Target', loggedOutHarnesses: [] }] })[0]).toEqual(view)
+})
+
+it('only a stopped record supplies a finished turn, independently of its activity', () => {
+  const later = '2026-10-01T12:05:00Z'
+  const earlier = '2026-10-01T11:55:00Z'
+  const stopped = { ...raw, createdAt: earlier, finalActivityAt: later }
+  expect(sessionView(stopped, homes)).toMatchObject({ activityAt: later, turnFinishedAt: active, unread: false })
+  expect(sessionView({ ...stopped, finalTurnFinishedAt: later }, homes)).toMatchObject({ turnFinishedAt: later, unread: true })
+  expect(sessionView({ ...stopped, finalTurnFinishedAt: undefined })).toMatchObject({ turnFinishedAt: null, unread: false })
+  for (const status of ['live', 'starting'])
+    expect(sessionView({ ...stopped, status })).toMatchObject({ activityAt: earlier, turnFinishedAt: null, unread: false })
 })

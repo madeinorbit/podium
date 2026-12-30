@@ -1075,7 +1075,8 @@ export class RuntimeEventGate {
     // its final turn has closed, and that exit must remain an admissible causal
     // event rather than being mistaken for a late turn update. Workspace and
     // browser auxiliaries join that set for the same reason: a commit observed
-    // after completion is still that session's commit.
+    // after completion is still that session's commit. So is the end of a request:
+    // Claude also asks in a run it starts itself, which is no turn (POD-9465).
     if (current.closedTurnEpoch !== null && event.turnEpoch <= current.closedTurnEpoch) {
       if (
         event.t !== 'process' &&
@@ -1083,6 +1084,7 @@ export class RuntimeEventGate {
         event.t !== 'metadata' &&
         event.t !== 'workspace' &&
         event.t !== 'open-url' &&
+        !(event.t === 'interaction' && event.ev.ev !== 'asked') &&
         !item
       ) {
         return { kind: 'rejected', reason: 'terminal-epoch-closed' }

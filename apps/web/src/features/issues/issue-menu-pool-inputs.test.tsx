@@ -102,7 +102,8 @@ function open(scale: number) {
     origin: { kind: 'spawn' },
     readAt: null,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
+    finalActivityAt: stamp,
   })
   const sessions = [
     row('chosen-session', 'chosen-issue'),

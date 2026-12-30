@@ -954,6 +954,8 @@ async function copyInto(
     if (!is(sqliteTable, Table)) continue
     const name = getTableName(sqliteTable as Table)
     if (name === 'sync_capture' || name === 'sync_capture_guard' || !relations.has(name)) continue
+    // The Postgres chain raised its own floor.
+    if (name === 'schema_floor') continue
     const pgTable = (PG_TABLES as Record<string, unknown>)[key]
     if (!is(pgTable, PgTable)) continue
     const rows = (await from.select().from(sqliteTable as never)) as Record<string, unknown>[]

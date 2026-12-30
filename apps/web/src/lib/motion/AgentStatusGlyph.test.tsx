@@ -18,29 +18,20 @@ function session(over: Partial<SessionViewInput>): SessionView {
     agentKind: 'claude-code',
     cwd: '/w',
     status: 'live',
-    lastActiveAt: '2026-07-14T12:00:00.000Z',
+    machineOnline: true,
+    activityAt: '2026-07-14T12:00:00.000Z',
     ...over,
   } as SessionView
 }
 
 const working = session({
-  agentState: { phase: 'working', since: '2026-07-14T12:00:00.000Z', nativeSubagentCount: 0 },
+  agentState: { state: 'working', since: '2026-07-14T12:00:00.000Z' },
 })
 const waiting = session({
-  agentState: {
-    phase: 'needs_user',
-    since: '2026-07-14T12:00:00.000Z',
-    nativeSubagentCount: 0,
-    need: { kind: 'question' },
-  },
+  agentState: { state: 'blocked', since: '2026-07-14T12:00:00.000Z', need: { kind: 'question' } },
 } as Partial<SessionViewInput>)
 const done = session({
-  agentState: {
-    phase: 'idle',
-    since: '2026-07-14T12:00:00.000Z',
-    nativeSubagentCount: 0,
-    idle: { kind: 'done' },
-  },
+  agentState: { state: 'idle', since: '2026-07-14T12:00:00.000Z', outcome: 'done' },
 })
 
 describe('AgentStatusGlyph — tab variant', () => {

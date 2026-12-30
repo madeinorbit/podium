@@ -168,13 +168,13 @@ it.each([
       await measured('usage', () =>
         fixture.patch('session', 'synthetic-session-0', {
           createdAt: '2026-10-03T00:00:00Z',
-          lastActiveAt: '2026-10-03T00:00:00Z',
+          activityAt: '2026-10-03T00:00:00Z',
         }),
       ),
     )
     cells.push(
       await measured('heartbeat', () =>
-        fixture.patch('session', 'synthetic-session-0', { lastActiveAt: '2026-10-04T00:00:00Z' }),
+        fixture.patch('session', 'synthetic-session-0', { activityAt: '2026-10-04T00:00:00Z' }),
       ),
     )
     await act(async () => {
@@ -184,7 +184,7 @@ it.each([
     })
     cells.push(
       await measured('closed-heartbeat', () =>
-        fixture.patch('session', 'synthetic-session-0', { lastActiveAt: '2026-10-05T00:00:00Z' }),
+        fixture.patch('session', 'synthetic-session-0', { activityAt: '2026-10-05T00:00:00Z' }),
       ),
     )
     usageQuery.mockClear()

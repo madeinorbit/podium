@@ -4,22 +4,30 @@ import {
   isDecisionIssue,
   isFinished as issueClosed,
   leafTasks,
-  seatWords,
-  sessionWorkingFact,
-  TASK_WORD_LABEL,
+  seatStandings,
+  standingGroup,
+  standingText,
+  type TaskStandings,
   type TaskWord,
-  type TaskWords,
   taskHidden,
-  taskWords,
+  taskStandings,
   wordWantsAttention,
+  worksNow,
 } from '@podium/model/browser'
 import { type HarnessDescriptorWire, issueDisplayRef } from '@podium/protocol'
+import { viewStanding } from '../focus'
 import { type SessionView, type SessionViewWithLink, sessionActivityAt } from '../session-values'
 import { type IssueNavigationModel, isEmptyDraftVessel, issueAbandoned } from './compose/issues'
 import { sessionParked, sessionPresentOnTask } from './fleet'
 import { agentLabel } from './quota'
 import { sessionsForIssueNav } from './session-ownership'
-import { motionPhase, sessionErrored, sessionErrorLabel } from './session-status'
+import {
+  isSessionWorking,
+  motionPhase,
+  nativeSubagentCountOf,
+  sessionErrored,
+  sessionErrorLabel,
+} from './session-status'
 
 export { isFinished as issueClosed } from '@podium/model/browser'
 
@@ -211,7 +219,7 @@ export function tallyMissionBuckets<T>(
 }
 
 export function missionProgressLabel(progress: MissionProgress): string {
-  return `${progress.done} of ${progress.total} tasks done, ${progress.working} working, ${progress.waiting} waiting, ${progress.todo} to do`
+  return `${progress.done} of ${progress.total} tasks done, ${progress.working} working, ${progress.waiting} not working, ${progress.todo} to do`
 }
 
 /**
@@ -244,61 +252,8 @@ export function sessionSettled(session: SessionView): boolean {
   return !openSession(session) || motionPhase(session) === 'done'
 }
 
-/**
- * AN AGENT GENUINELY COMPUTING RIGHT NOW — the only thing that may keep a
- * FINISHED task on the `Active` view (POD-1245).
- *
- * `Active` used to ask {@link openSession} here, and presence is far too weak a
- * question: it means "not archived and not exited", which a PARKED agent
- * satisfies — and parking is how an agent normally ends. So four closed tasks in
- * five kept a hibernated session and were re-admitted to a view whose whole job
- * is hiding finished work, cancelled and duplicate ones included.
- *
- * The escape hatch is still needed — an agent really can still be running on a
- * task somebody already closed, and hiding that would lose it — but it has to
- * ask whether the agent is WORKING, not whether it exists. `motionPhase` is the
- * same verdict the green dot and the braille spinner read, and it demotes a
- * hibernated session to `ready` (session-status.ts), so a parked agent can never
- * answer yes here. Deliberately the same predicate as `workingAgentCount` below:
- * the row's own spinner and this filter must never disagree about who is busy.
- */
-function sessionWorking(session: SessionView): boolean {
-  return openSession(session) && motionPhase(session) === 'working'
-}
-
-/**
- * IS THIS AGENT AT WORK RIGHT NOW — the question the `Working` view asks, once
- * per agent (POD-1452).
- *
- * The bar used to ask nothing about agents at all: `Active` kept every task that
- * was not closed, and then {@link deckSessions} handed the row its whole crew.
- * So a task in `review` listed the agent that had finished it, ✓ and all, under
- * a tab promising live work — which is the one thing a filtered view may not do.
- *
- * THE TWO NARROWED VIEWS ARE DISJOINT, NOT NESTED. An agent stopped on a
- * question is not working, so it does not appear here — it appears under
- * `Needs you`, and only there. The alternative was a nesting where every row in
- * the strictest view was already in the middle one, which made `Needs you` read
- * as having done nothing and gave the operator no way to separate "the machine
- * is busy" from "the machine is stuck on me". Those are the two questions this
- * bar exists to answer, and each tab now answers exactly one of them.
- *
- * `starting` and a reconnecting session (its machine offline, derived) are at
- * work without a phase to prove it: an
- * agent mid-spawn has no transcript yet and reads as `queued`, and dropping it
- * would blank the view for exactly as long as the operator is watching for the
- * agent they just started. Everything else `queued` — parked, hibernated, an
- * idle uninstrumented shell — is not in play, which is the reading POD-1245
- * already settled on for this same view.
- *
- * Deliberately NOT {@link sessionWorking} itself: that predicate feeds
- * `workingAgentCount` and the row's own spinner, and a spawning agent has
- * nothing to spin yet. Same core question, one extra beat at the start.
- */
 export function sessionAtWork(session: SessionViewWithLink): boolean {
-  if (!openSession(session)) return false
-  if (session.status === 'starting' || session.reconnecting === true) return true
-  return sessionWorking(session)
+  return isSessionWorking(session)
 }
 
 /** The census behind a fold: deduplicated, ordered working → present → settled,
@@ -334,12 +289,7 @@ function deckCrew(sessions: readonly SessionView[]): SessionView[] {
  * session could read amber on its own row and contribute nothing to its task.
  */
 export function sessionNeedsHuman(session: SessionView): boolean {
-  return (
-    session.agentState?.phase === 'needs_user' ||
-    sessionErrored(session) ||
-    Boolean(session.offer) ||
-    Boolean(session.concertmasterAskedAt)
-  )
+  return standingGroup(viewStanding(session)) === 'needsYou'
 }
 
 /**
@@ -586,7 +536,7 @@ export interface MissionSessionIndex {
    *  presence test the staffing rules ask, precomputed. */
   openIssues: Set<string>
   /** Issue id → the latest activity time (`sessionActivityAt`, POD-8048) among
-   *  its NON-ARCHIVED sessions, the session half of {@link lastActiveAt}'s max.
+   *  its NON-ARCHIVED sessions, the session half of {@link issueActivityAt}'s max.
    *  Absent when it has none. */
   lastActive: Map<string, string>
 }
@@ -752,7 +702,7 @@ function spinOffDescendants(
   return out
 }
 
-function lastActiveAt(
+function issueActivityAt(
   issue: IssueNavigationModel,
   sessions: readonly SessionView[],
   sessionIndex?: MissionSessionIndex,
@@ -774,7 +724,9 @@ function preferredSpinOffTip(
   const pool = staffed.length > 0 ? staffed : candidates.filter((issue) => !issueClosed(issue))
   const pick = (pool.length > 0 ? pool : candidates).slice()
   pick.sort((a, b) =>
-    lastActiveAt(b, sessions, sessionIndex).localeCompare(lastActiveAt(a, sessions, sessionIndex)),
+    issueActivityAt(b, sessions, sessionIndex).localeCompare(
+      issueActivityAt(a, sessions, sessionIndex),
+    ),
   )
   return pick[0] ?? null
 }
@@ -1353,11 +1305,10 @@ function computeMissionRollup(
     const members = issue.memberSessionIds?.length
       ? sessionsForIssueNav(issue, sessions, [], { includeShells: true })
       : NO_SESSIONS
-    const works = (session: SessionView) => !session.archived && sessionWorkingFact(session)
     return missionTaskBucket(
       issue,
       index.bornIssues.has(issue.id) || own.length > 0 || Boolean(issue.memberSessionIds?.length),
-      own.some(works) || members.some(works),
+      own.some(worksNow) || members.some(worksNow),
     )
   })
   return { progress: Object.freeze(counts), fromChildren }
@@ -1592,7 +1543,7 @@ export function buildFlightDeckRows(
       descendantIds,
       actionableCount,
       liveAgentCount: subtreeSessions.filter(openSession).length,
-      workingAgentCount: subtreeSessions.filter(sessionWorking).length,
+      workingAgentCount: subtreeSessions.filter(worksNow).length,
       waitingAgentCount,
       matched: selfMatches(issue),
       collapsedSummary: {
@@ -1725,8 +1676,8 @@ export type DeckState = TaskWord
 
 export interface DeckIssueState {
   state: DeckState
-  /** The word this issue shows an ancestor whose coordinator is live: only exceptions ask (POD-2171, `taskWords`). */
-  delegated: DeckState
+  /** The word this issue shows an ancestor whose coordinator is live: only exceptions ask (POD-2171, `taskStandings`). */
+  standings: TaskStandings
   /** The right-aligned word beside the mark. */
   label: string
   /**
@@ -1737,7 +1688,7 @@ export interface DeckIssueState {
 }
 
 /**
- * What a task strip says on its right-hand side: the shared {@link taskWord}
+ * What a task strip says on its right-hand side: the shared {@link taskStanding}
  * over the task's crew and, for a parent, its sub-issues' words (D6: a parent
  * shows its most urgent descendant).
  *
@@ -1751,7 +1702,7 @@ export interface DeckIssueState {
  *
  * On an issue whose coordinator is live (`coordinated`), asks come only from
  * the coordinator and the issue's own facts; its other sessions and its
- * sub-issues pass up only work and exceptions (POD-2171, `taskWords`).
+ * sub-issues pass up only work and exceptions (POD-2171, `taskStandings`).
  */
 export function deckIssueState(
   issue: IssueNavigationModel,
@@ -1762,7 +1713,7 @@ export function deckIssueState(
     /** The deck's own answer to the same question, from its catalog. */
     unmetDependency?: boolean
     /** The sub-issues' words, for a parent. */
-    children?: readonly TaskWords[]
+    children?: readonly TaskStandings[]
     /** The issue's coordinator seat is held by a live session (`coordinatorLive`). */
     coordinated?: boolean
     /** Open pending interactions addressed to a session (a seat fact, `seatAttention`). */
@@ -1780,25 +1731,25 @@ export function deckIssueState(
       context.unmetDependency === true ||
       waitingRefs(issue, context.byId).length > 0,
   }
-  const words = taskWords(facts, {
+  const standings = taskStandings(facts, {
     seats: sessions.map((session) =>
-      // The plain word reads as it always did on the client; the role words
-      // count open interactions, as every coordinated surface does.
-      seatWords(
+      seatStandings(
         session,
-        { issueClosed: closed },
+        {
+          issueClosed: closed,
+          pendingInteractions: context.pendingInteractions?.(session.sessionId) ?? 0,
+        },
         session.sessionId === issue.coordinatorSessionId,
-        context.pendingInteractions?.(session.sessionId) ?? 0,
       ),
     ),
     children: context.children,
     coordinated: context.coordinated,
   })
-  const state = words.word
+  const state = standings.own.word
   return {
     state,
-    delegated: words.delegated,
-    label: taskHidden(facts) ? 'Cancelled' : TASK_WORD_LABEL[state],
+    standings,
+    label: taskHidden(facts) ? 'Cancelled' : standingText(standings.own),
     attention: wordWantsAttention(state),
   }
 }
@@ -1924,9 +1875,7 @@ export interface NativeSubagentRow {
   type: string
   /**
    * Native workers carry no phase of their own, so a row follows the SESSION
-   * that owns it: while that session computes — or is holding a finished turn
-   * open *for* them (`awaitingSubagents`) — they are working. Anything else and
-   * the fan-out is parked with its parent.
+   * that owns it. Only current Working gives the fan-out motion.
    */
   working: boolean
   /** Counted by the harness but not yet identified; the row has no real id. */
@@ -1934,26 +1883,13 @@ export interface NativeSubagentRow {
 }
 
 export function nativeSubagentRows(session: SessionView): NativeSubagentRow[] {
-  const state = session.agentState
-  const named = state?.nativeSubagents ?? []
-  const missing = Math.max(0, (state?.nativeSubagentCount ?? 0) - named.length)
-  const working =
-    openSession(session) &&
-    (motionPhase(session) === 'working' || state?.awaitingSubagents === true)
-  return [
-    ...named.map((agent) => ({
-      id: agent.id,
-      type: agent.type?.trim() || 'subagent',
-      working,
-      anonymous: false,
-    })),
-    ...Array.from({ length: missing }, (_, index) => ({
-      id: `native-${index + 1}`,
-      type: 'subagent',
-      working,
-      anonymous: true,
-    })),
-  ]
+  const working = isSessionWorking(session)
+  return Array.from({ length: nativeSubagentCountOf(session) }, (_, index) => ({
+    id: `native-${index + 1}`,
+    type: 'subagent',
+    working,
+    anonymous: true,
+  }))
 }
 
 /**

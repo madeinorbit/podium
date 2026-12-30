@@ -32,6 +32,7 @@ import {
   type RecordLiveTopicKind,
   type RecordLiveTopicOf,
   type SavedLiveTopic,
+  type SessionAgentStateLive,
 } from '@podium/model'
 import type {
   AccountQuotaPayload,
@@ -43,7 +44,14 @@ import type {
   SessionMurmurLabelPayload,
   SessionTerminalStatePayload,
 } from '@podium/protocol'
-import { action, type ObservableMap, observable, observableRef, runInAction } from 'mobx'
+import {
+  action,
+  compareStructural,
+  type ObservableMap,
+  observable,
+  observableRef,
+  runInAction,
+} from 'mobx'
 import type { OutboxDeadLetterEntry } from '../outbox'
 
 /**
@@ -153,6 +161,22 @@ export interface SessionFeedActivity {
   /** The fine activity time (ISO 8601, the machine's clock); null before the first. */
   readonly activityAt: string | null
   readonly busy: boolean
+  /**
+   * What its agent does; null for a shell and before the first report. Read through
+   * `agentNowOf` alone (`./agent-now.ts`), which also knows when the entry may speak.
+   */
+  readonly agent: SessionAgentStateLive | null
+}
+
+/**
+ * One running session whose agent changed what it does, in an update of the feed. `current` is
+ * null once the session left the feed. Never made from a snapshot, a cached value or a lost
+ * connection: whoever acts on an event (a sound) hears it once.
+ */
+export interface SessionAgentChange {
+  readonly sessionId: string
+  readonly previous: SessionAgentStateLive | null
+  readonly current: SessionAgentStateLive | null
 }
 
 /**
@@ -171,10 +195,17 @@ export type ActivityFeedFrame =
   | { readonly kind: 'unknown' }
 
 const cachedKey = (topic: string, id: string): string => `${topic}\u0000${id}`
-const ACTIVITY_PREFIX = cachedKey('session.activity', '')
-/** The session id of a cached `session.activity` key; undefined for another topic. */
-const cachedActivityId = (key: string): string | undefined =>
-  key.startsWith(ACTIVITY_PREFIX) ? key.slice(ACTIVITY_PREFIX.length) : undefined
+/** The saved readings an entry of the activity feed is cached as: its time and flag, and its state. */
+const FEED_TOPICS = ['session.activity', 'session.agentState'] as const
+type FeedTopic = (typeof FEED_TOPICS)[number]
+const isFeedTopic = (topic: string): topic is FeedTopic =>
+  (FEED_TOPICS as readonly string[]).includes(topic)
+/** The session id of a cached key of a {@link FEED_TOPICS} topic; undefined for another topic. */
+const cachedFeedId = (key: string): string | undefined => {
+  const [topic = '', id] = key.split('\u0000')
+  return isFeedTopic(topic) ? id : undefined
+}
+const NO_FEED_VALUE: SessionFeedActivity = { activityAt: null, busy: false, agent: null }
 
 const isoMs = (iso: string | null): number | undefined => {
   if (iso === null) return undefined
@@ -335,6 +366,8 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
    * value from the server has replaced it yet. Read only by actions, never by a derivation.
    */
   private readonly cachedKeys = new Set<string>()
+  /** The agents the feed's last batch moved ({@link sessionAgentChanges}). */
+  @observableRef private accessor agentChanges: readonly SessionAgentChange[] = []
 
   constructor(options: LiveStoreOptions = {}) {
     super(RECORDS, options.onRecordDemand)
@@ -377,6 +410,15 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     if (this.disposed) return undefined
     this.activityFeedDemand.observe('feed')
     return this.activityFeedReadings.get(sessionId)
+  }
+
+  /**
+   * The agents that changed what they do in the feed's last batch: a new list per batch that
+   * moved one, so a reaction to it runs once per event. A tracked read holds the feed.
+   */
+  sessionAgentChanges(): readonly SessionAgentChange[] {
+    if (!this.disposed) this.activityFeedDemand.observe('feed')
+    return this.agentChanges
   }
 
   /** Whether a reader is watching the activity feed (the live feed's demand). */
@@ -520,10 +562,18 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
       const value: SessionFeedActivity = Object.freeze({
         activityAt: entry.activityAt,
         busy: entry.busy,
+        agent: entry.agent === null ? null : Object.freeze({ ...entry.agent }),
       })
       return entry.live
         ? knownReading(value, now, isoMs(value.activityAt))
         : unknownReading(now, value, isoMs(value.activityAt))
+    }
+    const changes: SessionAgentChange[] = []
+    // An update follows a snapshot, so what an entry held before is what this app showed.
+    const moved = (sessionId: string, current: SessionAgentStateLive | null): void => {
+      const held = lastValue(map.get(sessionId))
+      if (held !== undefined && !compareStructural(held.agent, current))
+        changes.push({ sessionId, previous: held.agent, current })
     }
     for (const frame of frames) {
       switch (frame.kind) {
@@ -532,16 +582,20 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
           // A session the snapshot leaves out has no entry: a cached reading of it goes too.
           const running = new Set(frame.entries.map((entry) => entry.id))
           for (const key of [...this.cachedKeys]) {
-            const id = cachedActivityId(key)
-            if (id !== undefined && !running.has(id)) this.dropCachedActivity(id)
+            const id = cachedFeedId(key)
+            if (id !== undefined && !running.has(id)) this.dropCachedFeed(id)
           }
           break
         }
         case 'update':
-          for (const entry of frame.changed) map.set(entry.id, readingOf(entry))
+          for (const entry of frame.changed) {
+            moved(entry.id, entry.agent)
+            map.set(entry.id, readingOf(entry))
+          }
           for (const id of frame.removed) {
+            moved(id, null)
             map.delete(id)
-            this.dropCachedActivity(id)
+            this.dropCachedFeed(id)
           }
           break
         case 'unknown':
@@ -554,36 +608,45 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
           frame satisfies never
       }
     }
+    if (changes.length > 0) this.agentChanges = changes
   }
 
   /**
    * POD-8047 — the saved readings read from the disk cache, once, when the runtime starts: each
    * becomes an unknown reading with its value as `last` and its observation time as `lastAt`,
    * never known. A key that already has a reading keeps it (live always wins). A cached
-   * `session.activity` also fills the activity feed's entry, which lists read.
+   * `session.activity` and `session.agentState` also fill the activity feed's entry, which
+   * lists read.
    */
   @action seedCachedReadings(rows: readonly CachedLiveReading[]): void {
     if (this.disposed) return
     const now = this.now()
+    const entries = new Map<string, { value: SessionFeedActivity; at: number }>()
     for (const row of rows) {
       const readings = this.readingsOf(row.topic) as ObservableMap<string, Reading<unknown>>
       if (readings.has(row.id)) continue
       readings.set(row.id, unknownReading(now, row.value, row.observedAt))
       this.cachedKeys.add(cachedKey(row.topic, row.id))
-      if (row.topic !== 'session.activity' || this.activityFeedReadings.has(row.id)) continue
-      const { activityAt, busy } = row.value as LiveValueOf<typeof RECORDS, 'session.activity'>
-      this.activityFeedReadings.set(
-        row.id,
-        unknownReading(now, Object.freeze({ activityAt, busy }), row.observedAt),
-      )
+      if (!isFeedTopic(row.topic) || this.activityFeedReadings.has(row.id)) continue
+      const held = entries.get(row.id)
+      const value = held?.value ?? NO_FEED_VALUE
+      if (row.topic === 'session.agentState') {
+        const agent = row.value as LiveValueOf<typeof RECORDS, 'session.agentState'>
+        entries.set(row.id, { value: { ...value, agent }, at: held?.at ?? row.observedAt })
+      } else {
+        // The entry's time is the activity's, whichever of the two is read first.
+        const { activityAt, busy } = row.value as LiveValueOf<typeof RECORDS, 'session.activity'>
+        entries.set(row.id, { value: { ...value, activityAt, busy }, at: row.observedAt })
+      }
     }
+    for (const [id, { value, at }] of entries)
+      this.activityFeedReadings.set(id, unknownReading(now, Object.freeze(value), at))
   }
 
-  /** A cached `session.activity` that the server's feed says has no entry: forget it. */
-  private dropCachedActivity(id: string): void {
-    const key = cachedKey('session.activity', id)
-    if (!this.cachedKeys.delete(key)) return
-    this.readingsOf('session.activity').delete(id)
+  /** The cached parts of an entry the server's feed no longer has: forget them. */
+  private dropCachedFeed(id: string): void {
+    for (const topic of FEED_TOPICS)
+      if (this.cachedKeys.delete(cachedKey(topic, id))) this.readingsOf(topic).delete(id)
   }
 
   @action setConnection(next: ConnectionCondition): void {
@@ -604,6 +667,7 @@ export class LiveStore extends RecordLiveStore<typeof RECORDS> {
     this.usageDemand.clear()
     this.activityFeedDemand.clear()
     this.activityFeedReadings.clear()
+    this.agentChanges = []
     this.cachedKeys.clear()
     this.quota = unknownReading(this.now())
     this.usageReading = unknownReading(this.now())

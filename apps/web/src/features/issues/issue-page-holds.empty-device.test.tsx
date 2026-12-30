@@ -67,7 +67,7 @@ function world(server: CollectionServer): void {
     server.put(
       'session',
       id,
-      session(id, { status: 'exited', lastActiveAt: OLD, issueId }) as Record<string, unknown>,
+      session(id, { status: 'exited', finalActivityAt: OLD, issueId }) as Record<string, unknown>,
     )
 }
 
@@ -155,9 +155,9 @@ describe('a sub-task row on the issue page (POD-7611)', () => {
   function rowWorld(server: CollectionServer): void {
     world(server)
     for (const [id, issueId, fields] of [
-      ['past', ID, { status: 'exited', lastActiveAt: OLD }],
-      ['child-past', CHILD, { status: 'exited', lastActiveAt: OLD }],
-      ['child-live', CHILD, { status: 'live', lastActiveAt: new Date().toISOString() }],
+      ['past', ID, { status: 'exited', finalActivityAt: OLD }],
+      ['child-past', CHILD, { status: 'exited', finalActivityAt: OLD }],
+      ['child-live', CHILD, { status: 'live', finalActivityAt: new Date().toISOString() }],
     ] as const)
       server.put(
         'session',

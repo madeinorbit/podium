@@ -204,10 +204,7 @@ export function turnPosition(row: ChatRow): TurnPosition | undefined {
 }
 
 export function queueIsBlocked(session: SessionView | SessionModel | undefined): boolean {
-  const phase = session && 'agentPhase' in session ? session.agentPhase : session?.agentState?.phase
-  if (phase !== 'errored') return false
-  const error = session && 'agentError' in session ? session.agentError : session?.agentState?.error
-  return error?.retryable === false
+  return session?.agentState?.state === 'error' && session.agentState.error?.retryable === false
 }
 export function queuePositionSuffix(position: number | undefined): string {
   return typeof position === 'number' && Number.isInteger(position) && position > 0
@@ -220,11 +217,7 @@ export function queuedDeliveryLabel(
   position?: number,
   resumeTimedOut = false,
 ): string {
-  const error = queueIsBlocked(session)
-    ? session && 'agentError' in session
-      ? session.agentError
-      : session?.agentState?.error
-    : undefined
+  const error = queueIsBlocked(session) ? session?.agentState?.error : undefined
   if (error) {
     const instruction = agentErrorRecoveryInstruction(error).replace(/\.$/, '')
     return `blocked · ${formatAgentError(error)} — ${instruction} to send${queuePositionSuffix(position)}`

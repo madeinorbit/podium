@@ -26,8 +26,9 @@ const working = (id: string): SessionView =>
     name: `Agent ${id}`,
     status: 'live',
     archived: false,
-    lastActiveAt: '2026-08-10T12:00:00.000Z',
-    agentState: { phase: 'working', since: '2026-08-10T12:00:00.000Z', nativeSubagentCount: 0 },
+    activityAt: '2026-08-10T12:00:00.000Z',
+    machineOnline: true,
+    agentState: { state: 'working', since: '2026-08-10T12:00:00.000Z' },
   }) as unknown as SessionView
 
 const renderHeader = (sessions: SessionView[] = []): ReturnType<typeof render> =>

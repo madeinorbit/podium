@@ -9,9 +9,12 @@
 
 import {
   type AgentRuntimeState,
+  type AgentState,
+  agentStateFromRuntime,
   asIssueId,
   asMachineId,
   asSessionId,
+  firstAdminMemberId,
   type MachineId,
   type SessionId,
   type SessionMeta,
@@ -45,21 +48,23 @@ const PRINCIPAL: InboxPrincipalReference = {
 
 const S = asSessionId('ses_1')
 
-const state = (partial: Partial<AgentRuntimeState>): AgentRuntimeState => ({
-  phase: 'idle',
-  since: '2026-08-14T00:00:00.000Z',
-  nativeSubagentCount: 0,
-  ...partial,
-})
+/** What today's detection reports, in the form the server saves. */
+const state = (partial: Partial<AgentRuntimeState>): AgentState =>
+  agentStateFromRuntime({
+    phase: 'idle',
+    since: '2026-08-14T00:00:00.000Z',
+    nativeSubagentCount: 0,
+    ...partial,
+  })
 
-const permissionState = (detail = 'ls'): AgentRuntimeState =>
+const permissionState = (detail = 'ls'): AgentState =>
   state({
     phase: 'needs_user',
     stateSource: 'hook',
     need: { kind: 'permission', ask: { toolName: 'Bash', detail, canAlwaysAllow: false } },
   })
 
-const questionState = (): AgentRuntimeState =>
+const questionState = (): AgentState =>
   state({ phase: 'needs_user', stateSource: 'classifier', need: { kind: 'question' } })
 
 const ASK_USER_QUESTION = {
@@ -115,7 +120,7 @@ function storedSessions(store: InteractionsRepository) {
       turnEpochOf: async (sessionId: SessionId) => turns.get(sessionId),
     },
     /** Store `agentState` on the session's row, as a state report does, without its handler. */
-    stored(sessionId: SessionId, agentState: AgentRuntimeState): void {
+    stored(sessionId: SessionId, agentState: AgentState): void {
       rows.set(sessionId, { ended: false, agentState })
     },
     /** The runtime event stream moved to `turn` (its checkpoint). */
@@ -166,6 +171,7 @@ function harness(
   )
   const published: InteractionRow[] = []
   const delivered: string[] = []
+  const sentBy: string[] = []
   const typedAtMenu: Array<readonly QuestionSelection[]> = []
   const answeredThroughContract: Array<{ interactionId: string; answer: unknown }> = []
   let clock = 0
@@ -174,6 +180,7 @@ function harness(
   const delivery: InteractionDelivery = {
     deliver: async (input) => {
       delivered.push(input.answer)
+      sentBy.push(input.principal.kind)
       return options.delivery?.(input.answer) ?? { ok: true, via: 'menu', choices: [] }
     },
     ...(options.contractRouted !== undefined
@@ -218,6 +225,7 @@ function harness(
     exit: sessions.exit,
     published,
     delivered,
+    sentBy,
     typedAtMenu,
     answeredThroughContract,
   }
@@ -246,7 +254,7 @@ const answerAs = async (svc: InteractionService, id: string, text: string) =>
 describe('InteractionService — synthesis', () => {
   it('a permission prompt produces one durable, enumerable row', async () => {
     const { svc, published } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     const open = await svc.listOpen()
     expect(open).toHaveLength(1)
     expect(open[0]).toMatchObject({
@@ -262,9 +270,9 @@ describe('InteractionService — synthesis', () => {
 
   it('an AskUserQuestion menu carries its options onto the row', async () => {
     const { svc } = harness({ transcript: [ASK_USER_QUESTION] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     const [row] = await svc.listOpen()
-    expect(row).toMatchObject({ kind: 'question', source: 'screen-classifier' })
+    expect(row).toMatchObject({ kind: 'question', source: 'hook' })
     expect(row?.kind === 'question' && row.payload.questions[0]?.options).toEqual([
       { label: 'Postgres' },
       { label: 'SQLite' },
@@ -273,7 +281,7 @@ describe('InteractionService — synthesis', () => {
 
   it('a re-observed CLASSIFIER ask does NOT mint a second row or re-announce', async () => {
     // The at-least-once defence: a re-rendered scraped menu is one ask.
-    const scraped = (): AgentRuntimeState =>
+    const scraped = (): AgentState =>
       state({
         phase: 'needs_user',
         stateSource: 'classifier',
@@ -283,8 +291,8 @@ describe('InteractionService — synthesis', () => {
         },
       })
     const { svc, published } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: scraped() })
-    await svc.onStateChanged({ sessionId: S, prev: scraped(), next: scraped() })
+    await svc.onStateChanged({ sessionId: S, next: scraped() })
+    await svc.onStateChanged({ sessionId: S, next: scraped() })
     expect(await svc.listOpen()).toHaveLength(1)
     // A collapsed duplicate must not ping every surface again.
     expect(published).toHaveLength(1)
@@ -297,11 +305,11 @@ describe('InteractionService — synthesis', () => {
     // session stuck on a second nothing enumerates.
     const { svc } = harness()
     const first = permissionState()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: first })
+    await svc.onStateChanged({ sessionId: S, next: first })
     const answered = state({ phase: 'working' })
-    await svc.onStateChanged({ sessionId: S, prev: first, next: answered })
+    await svc.onStateChanged({ sessionId: S, next: answered })
     const second = { ...permissionState(), since: '2026-08-14T00:05:00.000Z' }
-    await svc.onStateChanged({ sessionId: S, prev: answered, next: second })
+    await svc.onStateChanged({ sessionId: S, next: second })
     expect(await svc.listOpen()).toHaveLength(1)
     // Two rows overall: the first superseded when the session moved on, the
     // second open — not one row reused.
@@ -312,8 +320,8 @@ describe('InteractionService — synthesis', () => {
     // `since` is the transition instant, so a repeated observation of one
     // transition is one ask — the discriminator distinguishes asks, not frames.
     const { svc } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
-    await svc.onStateChanged({ sessionId: S, prev: permissionState(), next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     expect(await svc.listForSession(S)).toHaveLength(1)
   })
 
@@ -331,7 +339,6 @@ describe('InteractionService — synthesis', () => {
     })
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({
         phase: 'needs_user',
         stateSource: 'poll',
@@ -350,7 +357,7 @@ describe('InteractionService — synthesis', () => {
 
   it('still synthesizes the classifier ask for a terminal-family session', async () => {
     const { svc } = harness({ driverFamily: 'terminal' })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     expect(await svc.listOpen()).toHaveLength(1)
     expect((await svc.listOpen())[0]).toMatchObject({
       source: 'screen-classifier',
@@ -361,11 +368,10 @@ describe('InteractionService — synthesis', () => {
   it('a DIFFERENT ask on the same session expires the stale one', async () => {
     // Two open asks on one terminal session would both claim the same menu.
     const { svc } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState('ls') })
+    await svc.onStateChanged({ sessionId: S, next: permissionState('ls') })
     const first = (await svc.listOpen())[0]!
     await svc.onStateChanged({
       sessionId: S,
-      prev: permissionState('ls'),
       next: permissionState('rm -rf /'),
     })
     expect(await svc.listOpen()).toHaveLength(1)
@@ -377,10 +383,9 @@ describe('InteractionService — synthesis', () => {
     // Answered in the terminal by a human: the aggregate must stop claiming the
     // session is blocked, or it is lying about which sessions need attention.
     const { svc } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     await svc.onStateChanged({
       sessionId: S,
-      prev: permissionState(),
       next: state({ phase: 'working' }),
     })
     expect(await svc.listOpen()).toHaveLength(0)
@@ -388,7 +393,7 @@ describe('InteractionService — synthesis', () => {
 
   it('a session exit expires everything it left behind', async () => {
     const { svc, exit } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     await exit(S)
     expect(await svc.listOpen()).toHaveLength(0)
     // EXPIRED here: the process died and took the menu with it.
@@ -416,7 +421,7 @@ describe('InteractionService — synthesis', () => {
       { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
     )
     await expect(
-      broken.onStateChanged({ sessionId: S, prev: undefined, next: questionState() }),
+      broken.onStateChanged({ sessionId: S, next: questionState() }),
     ).resolves.toBeUndefined()
     void svc
   })
@@ -473,7 +478,7 @@ describe('InteractionService — the public ask() ingress', () => {
 describe('InteractionService — answering', () => {
   it('drives the native menu through the existing delivery path', async () => {
     const { svc, delivered } = harness({ transcript: [ASK_USER_QUESTION] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     const id = (await svc.listOpen())[0]!.id
     const outcome = await answerAs(svc, id, 'Postgres')
     expect(outcome).toEqual({ ok: true })
@@ -489,7 +494,7 @@ describe('InteractionService — answering', () => {
 
   it('answering twice returns the typed error and delivers once', async () => {
     const { svc, delivered } = harness({ transcript: [ASK_USER_QUESTION] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     const id = (await svc.listOpen())[0]!.id
     expect(await answerAs(svc, id, 'Postgres')).toEqual({ ok: true })
     expect(await answerAs(svc, id, 'SQLite')).toEqual({ ok: false, reason: 'already-answered' })
@@ -505,7 +510,7 @@ describe('InteractionService — answering', () => {
     // answered would drop out of `listOpen` and hide a session that is still
     // sitting on the prompt.
     const { svc, delivered } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     const id = (await svc.listOpen())[0]!.id
     const outcome = await answerAs(svc, id, 'allow')
     expect(outcome.ok).toBe(false)
@@ -514,6 +519,25 @@ describe('InteractionService — answering', () => {
     expect(delivered).toEqual([])
     expect((await svc.listOpen()).map((i) => i.id)).toEqual([id])
     expect(await svc.get(id)).toMatchObject({ status: 'asked' })
+  })
+
+  it('REFUSES a verdict on a plan in a terminal, sends nothing, and leaves the plan open', async () => {
+    const { svc, delivered } = harness()
+    const need = { kind: 'plan' as const, summary: '1. Add a.txt' }
+    const since = '2026-09-15T00:00:00.000Z'
+    await svc.onStateChanged({ sessionId: S, next: { state: 'blocked', since, need } })
+    const id = (await svc.listOpen())[0]!.id
+    for (const verdict of ['approve', 'reject', 'Split step 2 first']) {
+      const outcome = await answerAs(svc, id, verdict)
+      expect(outcome).toMatchObject({ ok: false, reason: 'not-yet-supported' })
+      expect(outcome.detail).toContain('Answer it at the terminal')
+    }
+    expect(delivered).toEqual([])
+    expect(await svc.get(id)).toMatchObject({ status: 'asked' })
+    // It goes when the dialog does.
+    const next: AgentState = { state: 'working', since: '2026-09-15T00:01:00.000Z' }
+    await svc.onStateChanged({ sessionId: S, next })
+    expect(await svc.listOpen()).toEqual([])
   })
 
   it('REFUSES a structured answer — no protocol driver exists yet', async () => {
@@ -549,11 +573,10 @@ describe('InteractionService — answering', () => {
     // say the answer was too late for an ask nobody handled; "already answered"
     // says the true thing — somebody got there first.
     const { svc } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     const id = (await svc.listOpen())[0]!.id
     await svc.onStateChanged({
       sessionId: S,
-      prev: permissionState(),
       next: state({ phase: 'working' }),
     })
     expect(await svc.get(id)).toMatchObject({ status: 'superseded' })
@@ -562,7 +585,7 @@ describe('InteractionService — answering', () => {
 
   it('answering an expired ask returns `expired`, not `already-answered`', async () => {
     const { svc, exit } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     const id = (await svc.listOpen())[0]!.id
     await exit(S)
     expect(await answerAs(svc, id, 'allow')).toEqual({ ok: false, reason: 'expired' })
@@ -581,7 +604,7 @@ describe('InteractionService — answering', () => {
     // free text: that dialog has no Other row (POD-770), so routing text
     // through one would select option 1 and throw the text away.
     const { svc, delivered } = harness({ transcript: [ASK_USER_QUESTION_PREVIEW] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     const id = (await svc.listOpen())[0]!.id
     const outcome = await answerAs(svc, id, 'DuckDB')
     expect(outcome.ok).toBe(false)
@@ -592,7 +615,7 @@ describe('InteractionService — answering', () => {
 
   it('refuses a typed answer whose kind does not match the ask', async () => {
     const { svc } = harness({ transcript: [ASK_USER_QUESTION] })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     const id = (await svc.listOpen())[0]!.id
     const outcome = await svc.answer({
       id,
@@ -616,7 +639,7 @@ describe('InteractionService — answering', () => {
       delivery: () => ({ ok: false, message: 'session not running' }),
       transcript: [ASK_USER_QUESTION],
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await svc.onStateChanged({ sessionId: S, next: questionState() })
     const id = (await svc.listOpen())[0]!.id
     const outcome = await answerAs(svc, id, 'Postgres')
     expect(outcome).toMatchObject({ ok: false, reason: 'delivery-failed' })
@@ -663,7 +686,7 @@ describe('InteractionService — the default answer table', () => {
 
   it('does NOT auto-answer a permission ask', async () => {
     const { svc } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     expect((await svc.listOpen())[0]).toMatchObject({ status: 'asked' })
   })
 })
@@ -675,7 +698,6 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     const { svc } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'errored', error: { class: 'billing_error', retryable: false } }),
     })
     const [row] = await svc.listOpen()
@@ -686,11 +708,37 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     expect(row?.kind === 'recovery' && row.payload.offered).toEqual(['full-resume'])
   })
 
+  // A terminal agent whose turn failed takes a person's words at once and holds the server's
+  // back (POD-9036): sent as the server's, "I signed in" would never arrive.
+  it.each([
+    ['authentication', { kind: 'login', outcome: 'completed' }, 'user'],
+    ['authentication', { kind: 'login', outcome: 'cancelled' }, 'system'],
+    ['billing_error', { kind: 'recovery', choice: 'full-resume' }, 'user'],
+  ] as const)('after a failed turn (%s) the answer %o goes out as the message of: %s', async (errorClass, answer, sender) => {
+    const { svc, delivered, sentBy } = harness()
+    await svc.onStateChanged({
+      sessionId: S,
+      next: state({ phase: 'errored', error: { class: errorClass, retryable: false } }),
+    })
+    const id = (await svc.listOpen())[0]!.id
+    const person: InboxPrincipalReference = {
+      kind: 'user',
+      attribution: {
+        actor: { kind: 'user', id: firstAdminMemberId() },
+        onBehalfOf: firstAdminMemberId(),
+      },
+      principalRef: firstAdminMemberId(),
+      delegation: null,
+    }
+    await svc.answer({ id, answer, answeredBy: 'human', principal: PRINCIPAL, person })
+    expect(delivered).toHaveLength(1)
+    expect(sentBy).toEqual([sender])
+  })
+
   it('an auth error phase still produces exactly the login row it always did', async () => {
     const { svc } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'errored', error: { class: 'authentication', retryable: false } }),
     })
     expect((await svc.listOpen())[0]).toMatchObject({
@@ -703,7 +751,6 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     const { svc } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'errored', error: { class: 'overloaded', retryable: true } }),
     })
     expect(await svc.listOpen()).toHaveLength(0)
@@ -716,7 +763,6 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     const { svc } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'needs_user', stateSource: 'poll' }),
     })
     const [row] = await svc.listOpen()
@@ -731,7 +777,6 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     const { svc, delivered } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'needs_user', stateSource: 'poll' }),
     })
     const id = (await svc.listOpen())[0]?.id ?? ''
@@ -785,7 +830,7 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     // a turn in progress; closing it on a turn event would close it the instant
     // it was raised.
     const { svc } = harness()
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: permissionState() })
+    await svc.onStateChanged({ sessionId: S, next: permissionState() })
     await svc.onTurnEvent({
       sessionId: S,
       at: '2026-08-14T00:01:00.000Z',
@@ -811,7 +856,6 @@ describe('InteractionService — needs-human failure materialization (POD-2414)'
     })
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'working' }),
     })
     expect(await svc.get('ixn_driver')).toMatchObject({ status: 'asked' })
@@ -903,7 +947,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
       { deliver: async () => ({ ok: true, via: 'menu', choices: [] }) },
     )
     sessions.attach(service)
-    await service.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    await service.onStateChanged({ sessionId: S, next: questionState() })
     const open = await service.listOpen()
     expect(open).toHaveLength(1)
     expect(open[0]).toMatchObject({ kind: 'question', status: 'asked' })
@@ -1113,11 +1157,10 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // close. The question's insert transaction then reads `working` as the stored state, so it
     // inserts nothing: no card says "blocked" about a session that runs.
     const { svc, release, reading } = heldRead()
-    const asking = svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    const asking = svc.onStateChanged({ sessionId: S, next: questionState() })
     await reading
     await svc.onStateChanged({
       sessionId: S,
-      prev: questionState(),
       next: state({ phase: 'working', since: '2026-08-14T00:00:05.000Z' }),
     })
     release()
@@ -1129,7 +1172,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // THE SAME INTERLEAVING WITH THE EXIT (POD-2414 third pass): the exit's close found nothing
     // open, and the question's insert transaction reads an ended session, so it inserts nothing.
     const { svc, sessions, release, reading } = heldRead()
-    const asking = svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    const asking = svc.onStateChanged({ sessionId: S, next: questionState() })
     await reading
     await sessions.exit(S)
     release()
@@ -1142,7 +1185,7 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // Without the per-session chain the two ingresses run side by side (POD-8108): neither
     // waits for the other, and each records its own ask.
     const { svc, published, release, reading } = heldRead()
-    const asking = svc.onStateChanged({ sessionId: S, prev: undefined, next: questionState() })
+    const asking = svc.onStateChanged({ sessionId: S, next: questionState() })
     await reading
     await svc.onTurnEvent({
       sessionId: S,
@@ -1253,7 +1296,6 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     // THE SHADOW ARRIVES SECOND — the ordering the old bit needed.
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'errored', error: { class: 'provider_refusal', retryable: false } }),
     })
     expect(await svc.listOpen()).toHaveLength(0)
@@ -1266,7 +1308,6 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     const { svc } = harness({ causalSessions: [S] })
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'errored', error: { class: 'provider_refusal', retryable: false } }),
     })
     expect(await svc.listOpen()).toHaveLength(0)
@@ -1278,7 +1319,6 @@ describe('InteractionService — the POD-2414 adversarial review round', () => {
     const { svc } = harness()
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'errored', error: { class: 'billing_error', retryable: false } }),
     })
     expect(await svc.listOpen()).toHaveLength(1)
@@ -1373,7 +1413,7 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
   /** Claude's onboarding dialog as the classifier reports it: a needs_user
    *  question whose options ride on the STATE, because the CLI drew the dialog
    *  itself and filed no AskUserQuestion in the transcript. */
-  const dialogState = (): AgentRuntimeState =>
+  const dialogState = (): AgentState =>
     state({
       phase: 'needs_user',
       stateSource: 'classifier',
@@ -1395,7 +1435,7 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
     // THE OPERATOR'S COMPLAINT, END TO END: a dialog that blocked every turn
     // they sent, with no way to answer it from the app.
     const { svc, delivered, typedAtMenu } = harness({ nativeMenu: () => ({ ok: true }) })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: dialogState() })
+    await svc.onStateChanged({ sessionId: S, next: dialogState() })
     const [row] = await svc.listOpen(S)
     expect(row).toMatchObject({ kind: 'question', source: 'screen-classifier' })
 
@@ -1419,9 +1459,9 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
 
   it('a REFUSED menu answer reopens the ask — nothing was typed', async () => {
     const { svc } = harness({
-      nativeMenu: () => ({ ok: false, reason: 'no menu on screen (phase=working)' }),
+      nativeMenu: () => ({ ok: false, reason: 'no menu on screen (state=working)' }),
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: dialogState() })
+    await svc.onStateChanged({ sessionId: S, next: dialogState() })
     const [row] = await svc.listOpen(S)
     const outcome = await svc.answer({
       // biome-ignore lint/style/noNonNullAssertion: asserted open above.
@@ -1447,7 +1487,7 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
         message: 'no pending AskUserQuestion found in the transcript tail',
       }),
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: dialogState() })
+    await svc.onStateChanged({ sessionId: S, next: dialogState() })
     const [row] = await svc.listOpen(S)
     const outcome = await svc.answer({
       // biome-ignore lint/style/noNonNullAssertion: asserted open above.
@@ -1469,7 +1509,6 @@ describe('InteractionService — answering a screen-drawn dialog (POD-2414)', ()
     })
     await svc.onStateChanged({
       sessionId: S,
-      prev: undefined,
       next: state({ phase: 'needs_user', stateSource: 'hook', need: { kind: 'question' } }),
     })
     const [row] = await svc.listOpen(S)
@@ -1667,7 +1706,7 @@ describe('InteractionService under the async store (POD-3806)', () => {
  * owns the session's input.
  */
 describe('InteractionService — a contract session answers through its driver (POD-3986)', () => {
-  const menuState = (): AgentRuntimeState =>
+  const menuState = (): AgentState =>
     state({
       phase: 'needs_user',
       stateSource: 'classifier',
@@ -1682,13 +1721,88 @@ describe('InteractionService — a contract session answers through its driver (
       },
     })
 
+  // As recorded with Claude Code: a plan arrives as the agent's own word and as a permission
+  // request for its tool, which the terminal driver raises too. Older ones say only the second.
+  it.each<[string, NonNullable<AgentState['need']>]>([
+    ['the agent says it itself', { kind: 'plan', summary: '1. Add a.txt' }],
+    [
+      'only its permission request does',
+      { kind: 'permission', ask: { toolName: 'ExitPlanMode', detail: '1. Add a.txt' } },
+    ],
+  ])('a plan is one plan card, whichever channel is first, when %s', async (_what, need) => {
+    const next: AgentState = { state: 'blocked', since: '2026-09-15T00:00:00.000Z', need }
+    const driverAsks = {
+      sessionId: S,
+      ev: {
+        ev: 'asked' as const,
+        interaction: {
+          id: 'ask:plan',
+          sessionId: S,
+          kind: 'permission' as const,
+          payload: { v: 1 as const, toolName: 'ExitPlanMode', canAlwaysAllow: false },
+          askedAt: '2026-09-15T00:00:00.000Z',
+          source: 'hook' as const,
+          answerable: 'keystroke-emulated' as const,
+        },
+      },
+    }
+    for (const driverFirst of [true, false]) {
+      const { svc } = harness({ structured: true, contractRouted: true })
+      if (driverFirst) await svc.onInteractionResolved(driverAsks)
+      await svc.onStateChanged({ sessionId: S, next })
+      if (!driverFirst) await svc.onInteractionResolved(driverAsks)
+      // Reported again: still the one card.
+      await svc.onStateChanged({ sessionId: S, next })
+      expect(await svc.listOpen(S)).toMatchObject([
+        { kind: 'plan-approval', payload: { plan: '1. Add a.txt' } },
+      ])
+      await svc.onStateChanged({ sessionId: S, next: state({ phase: 'working' }) })
+      expect(await svc.listOpen(S)).toEqual([])
+    }
+  })
+
+  it('a menu its restarted driver no longer knows closes with a newer state that asks nothing', async () => {
+    const { svc } = harness({ structured: true, contractRouted: true })
+    const askedAt = '2026-09-15T00:00:10.000Z'
+    await svc.onInteractionResolved({
+      sessionId: S,
+      ev: {
+        ev: 'asked',
+        interaction: {
+          id: 'ask:before-the-restart',
+          sessionId: S,
+          kind: 'permission',
+          payload: { v: 1, toolName: 'Bash', canAlwaysAllow: false },
+          askedAt,
+          source: 'hook',
+          answerable: 'keystroke-emulated',
+        },
+      },
+    })
+    const told = async (next: AgentState) => {
+      await svc.onStateChanged({ sessionId: S, next })
+      return (await svc.listOpen(S)).length
+    }
+    // Still true: the turn before the menu, the menu itself, and a restart that knows nothing yet.
+    expect(await told({ state: 'working', since: '2026-09-15T00:00:01.000Z' })).toBe(1)
+    const need = { kind: 'permission' as const, ask: { toolName: 'Bash' } }
+    expect(await told({ state: 'blocked', since: '2026-09-15T00:00:10.080Z', need })).toBe(1)
+    expect(await told({ state: 'unknown', since: '2026-09-15T00:01:00.000Z' })).toBe(1)
+    // Answered in the terminal. The driver closes the id it gave the menu after its restart.
+    await svc.onInteractionResolved({
+      sessionId: S,
+      ev: { ev: 'answered', id: 'ask:after-the-restart', answeredBy: 'human', at: askedAt },
+    })
+    expect(await told({ state: 'working', since: '2026-09-15T00:02:00.000Z' })).toBe(0)
+  })
+
   it('sends a keystroke-emulated menu answer to the driver, not the server script', async () => {
     const { svc, delivered, typedAtMenu, answeredThroughContract } = harness({
       structured: true,
       contractRouted: true,
       nativeMenu: () => ({ ok: true }),
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: menuState() })
+    await svc.onStateChanged({ sessionId: S, next: menuState() })
     expect(await svc.listOpen(S)).toEqual([])
     await svc.onInteractionResolved({
       sessionId: S,
@@ -1746,7 +1860,7 @@ describe('InteractionService — a contract session answers through its driver (
       contractRouted: false,
       nativeMenu: () => ({ ok: true }),
     })
-    await svc.onStateChanged({ sessionId: S, prev: undefined, next: menuState() })
+    await svc.onStateChanged({ sessionId: S, next: menuState() })
     const [row] = await svc.listOpen(S)
 
     const outcome = await svc.answer({

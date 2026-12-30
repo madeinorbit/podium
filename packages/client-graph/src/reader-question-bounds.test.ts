@@ -1,6 +1,7 @@
 import { autorun, } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { createKeyedAnswer } from './query-result'
 import { createSessionQuestions } from './shared/session-questions'
@@ -37,7 +38,7 @@ function fixture(scale: 1 | 4 = 1) {
         status: 'live',
         cwd: '/other',
         machineId: 'other',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
         ...patch,
       },
@@ -52,17 +53,17 @@ function fixture(scale: 1 | 4 = 1) {
     issueId: 'target',
     cwd: '/wanted/wt',
     machineId: 'm0',
-    lastActiveAt: stamp,
+    activityAt: stamp,
     createdAt: stamp,
     refRepoId: 'wanted',
     refSeq: 1,
     refLetter: 'A',
-    agentState: { phase: 'needs_user' },
+    agentState: { state: 'blocked' },
   })
   const peer = session('peer', {
     machineId: 'm1',
     createdAt: '2025-01-01T00:00:00Z',
-    agentState: { phase: 'idle', idle: { kind: 'done' } },
+    agentState: { state: 'idle', outcome: 'done' },
   })
   const repo = (id: string, path: string, prefix: string): RowRecord =>
     ({ kind: 'worktree', id, value: { repoId: id, repoPath: path, prefix } }) as RowRecord
@@ -83,6 +84,7 @@ function fixture(scale: 1 | 4 = 1) {
     load: () => undefined,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   pool.apply({ type: 'replace', rows })
   const publish = (event: RowSourceEvent) => {
     pool.apply(event)
@@ -237,7 +239,7 @@ it('answers successor after mass snooze expiry and clock rewind without replayin
       questions.set(`sleep-${n}`, {
         status: 'live',
         agentKind: 'codex',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
         snoozedUntil: '2026-10-02T12:00:00Z',
         cwd: `/history/${n}`,
@@ -246,7 +248,7 @@ it('answers successor after mass snooze expiry and clock rewind without replayin
     questions.set('mine', {
       status: 'live',
       agentKind: 'codex',
-      lastActiveAt: stamp,
+      activityAt: stamp,
       createdAt: stamp,
     })
     const before = questions.visits
@@ -305,7 +307,7 @@ it('publishes scalar replacement when independent resident revisions collide wit
         status: 'live',
         cwd: '',
         machineId: 'm0',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: stamp,
         ...patch,
       },
@@ -322,6 +324,7 @@ it('publishes scalar replacement when independent resident revisions collide wit
     load: () => undefined,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   pool.apply({ type: 'replace', rows: [resident, cold] })
   const answers: unknown[] = [],
     stop = autorun(() => answers.push(pool.queries.latestMachineSession(['m0', 'm1'])))

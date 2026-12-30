@@ -32,9 +32,11 @@ import {
   SlimIssueProjection,
   type UserId,
 } from '@podium/model'
+import type { ActivityFeedEntry } from '@podium/protocol'
 import type { EntityRecord } from '@podium/sync/replica'
 import { memoryStorage } from '../replica/contract'
 import { createKernelReplica, createSideCache, type KernelBackedReplica } from '../replica/kernel'
+import { type FedSession, fixtureFeedEntry, storedSession } from './agent-feed'
 import {
   DEMO_ISSUES,
   DEMO_MACHINES,
@@ -85,7 +87,7 @@ function put(
 export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityRecord[] {
   const records = new Map<string, EntityRecord>()
   for (const session of DEMO_SESSIONS) {
-    put(records, 'session', session.sessionId, { ...session })
+    put(records, 'session', session.sessionId, { ...storedSession(session) })
   }
   let panelId = 0
   const repos = new Map<string, { id: string; repoPath: string; prefix?: string; name: string }>()
@@ -212,12 +214,17 @@ export function buildDemoEntityRecords(userId: UserId = DEMO_PRINCIPAL): EntityR
  */
 export function createDemoReplica(
   seed: readonly EntityRecord[] = buildDemoEntityRecords(),
-): KernelBackedReplica {
+): KernelBackedReplica & { readonly demoActivity: readonly ActivityFeedEntry[] } {
   const records = new Map<string, EntityRecord>()
+  const demoActivity: ActivityFeedEntry[] = []
   for (const record of seed) {
     records.set(recordKey(record.entity, record.entityId), record)
+    if (record.entity === 'session') {
+      const entry = fixtureFeedEntry(record.value as FedSession)
+      if (entry) demoActivity.push(entry)
+    }
   }
-  return createKernelReplica({
+  const replica = createKernelReplica({
     cache: {
       readCursor: () => null,
       readEntities: () => [...records.values()],
@@ -226,6 +233,7 @@ export function createDemoReplica(
     },
     side: createSideCache({ storage: memoryStorage(), enumerateKeys: () => [] }),
   })
+  return Object.assign(replica, { demoActivity })
 }
 
 const DEMO_SLICE_KINDS = [

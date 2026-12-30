@@ -10,7 +10,7 @@ import {
   parseAskQuestions,
 } from '@podium/client-core/values'
 import type { TranscriptItem } from '@podium/model'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   Platform,
   ScrollView,
@@ -64,15 +64,15 @@ export type AskQuestionAnswer =
  * whole dialog. The box is deliberately single-line — the server types the text
  * straight into the live menu's Other field, where a newline would submit early.
  */
-export function AskQuestionCard({
-  item,
-  live,
-  onAnswer,
-  interactionId,
-  awaitingMenu: menuNotReported = false,
-  presentation = 'card',
-  compact = false,
-}: {
+export function AskQuestionCard(props: AskQuestionCardProps) {
+  // One card per question. While an answer is on its way the question has no id to answer by; the
+  // card stays the same one then, so a refused answer can still say that it was not delivered.
+  const held = useRef(props.interactionId)
+  if (props.interactionId !== undefined) held.current = props.interactionId
+  return <QuestionCard key={`${props.item.id}:${held.current ?? ''}`} {...props} />
+}
+
+interface AskQuestionCardProps {
   item: TranscriptItem
   live: boolean
   interactionId?: string
@@ -86,7 +86,17 @@ export function AskQuestionCard({
   presentation?: 'card' | 'band'
   askedAt?: string
   compact?: boolean
-}) {
+}
+
+function QuestionCard({
+  item,
+  live,
+  onAnswer,
+  interactionId,
+  awaitingMenu: menuNotReported = false,
+  presentation = 'card',
+  compact = false,
+}: AskQuestionCardProps) {
   const questions = parseAskQuestions(item.toolInputJson)
   const codex = isCodexAsyncQuestion(item)
   const outcome = askQuestionOutcome({ item })
@@ -115,6 +125,13 @@ export function AskQuestionCard({
   const band = presentation === 'band'
   const answerSent = state === 'sent' && !resultDetail
   const awaitingMenu = pending && !codex && menuNotReported
+  // Answered, and open again: that answer did not arrive.
+  const wasAwaiting = useRef(awaitingMenu)
+  useEffect(() => {
+    if (wasAwaiting.current && !awaitingMenu)
+      setState((state) => (state === 'idle' ? state : 'failed'))
+    wasAwaiting.current = awaitingMenu
+  }, [awaitingMenu])
   const [menuLate, setMenuLate] = useState(false)
   useEffect(() => {
     if (!awaitingMenu) {

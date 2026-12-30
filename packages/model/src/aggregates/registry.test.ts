@@ -345,7 +345,6 @@ const SESSION_AGGREGATE_KEYS = [
   'accountId',
   'agentKind',
   'agentProfileId',
-  'agentState',
   'archived',
   // POD-7211: the Concertmaster mark. Durable truth by this list's test: it
   // has a column (`concertmaster`), nothing derives it, it reads the same for
@@ -359,6 +358,7 @@ const SESSION_AGGREGATE_KEYS = [
   'durableLabel',
   'effort',
   'exitCode',
+  'finalActivityAt',
   // POD-9195: why that history keeps failing to come up (`history_problem`). Same writer, same
   // truth for every viewer.
   'historyProblem',
@@ -367,7 +367,6 @@ const SESSION_AGGREGATE_KEYS = [
   // the same for every viewer, and it is no provenance and no right.
   'historyState',
   'issueId',
-  'lastActiveAt',
   'lastInputAt',
   'lastOutputAt',
   'lastResumedAt',
@@ -570,9 +569,9 @@ describe('SESSION_IMMUTABLE_AFTER_CREATE is a meaningful subset', () => {
     expect(mutable.length).toBeGreaterThan(0)
     // Named members of the complement, so the test fails if the constant grows
     // to swallow fields the product changes on every write. `status` and
-    // `lastActiveAt` are the two most obviously mutable things a session has.
+    // `finalActivityAt` are the two most obviously mutable things a session has.
     expect(mutable).toContain('status')
-    expect(mutable).toContain('lastActiveAt')
+    expect(mutable).toContain('finalActivityAt')
   })
 
   it('holds the fields whose mutability would be a correctness bug', () => {

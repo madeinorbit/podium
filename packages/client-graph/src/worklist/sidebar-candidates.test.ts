@@ -77,8 +77,8 @@ const session = (id: string, issueId: string | null | undefined, patch: object =
     agentKind: 'codex',
     status: 'live',
     archived: false,
-    lastActiveAt: stamp,
-    agentState: { phase: 'needs_user', since: stamp },
+    activityAt: stamp,
+    agentState: { state: 'blocked', since: stamp },
     ...patch,
   },
 })
@@ -161,17 +161,17 @@ describe('the declared candidates, by row', () => {
     const now = Date.parse(stamp)
     const value = (patch: object) => session('s', 't', patch).value as never
     const ended = (at: string, patch: object = {}) =>
-      value({ status: 'exited', stoppedAt: at, lastActiveAt: at, ...patch })
+      value({ status: 'exited', stoppedAt: at, activityAt: at, ...patch })
     // No finish recorded: retained whatever its age.
     expect(sidebarKeeperOf(value({ status: 'live' }), now)).toBe('t')
-    expect(sidebarKeeperOf(value({ status: 'exited', lastActiveAt: lastMonth }), now)).toBe('t')
+    expect(sidebarKeeperOf(value({ status: 'exited', activityAt: lastMonth }), now)).toBe('t')
     // Finished inside the unread window, and outside it.
     expect(sidebarKeeperOf(ended(yesterday), now)).toBe('t')
     expect(sidebarKeeperOf(ended(lastMonth), now)).toBeUndefined()
     // The ended phase dates the finish when no stop time is recorded.
     expect(
       sidebarKeeperOf(
-        value({ status: 'exited', agentState: { phase: 'ended', since: lastMonth } }),
+        value({ status: 'exited', agentState: { state: 'idle', since: lastMonth } }),
         now,
       ),
     ).toBeUndefined()
@@ -333,8 +333,8 @@ describe('the pool files only candidates', () => {
     const endedAt = (at: string) => ({
       status: 'exited',
       stoppedAt: at,
-      lastActiveAt: at,
-      agentState: { phase: 'ended', since: at },
+      activityAt: at,
+      agentState: { state: 'idle', since: at },
     })
     const pool = poolWith([
       issue('open-1'),

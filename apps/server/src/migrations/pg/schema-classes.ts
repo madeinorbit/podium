@@ -435,6 +435,11 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
       'last_input_at last_human_input_at last_output_at activity_at submitted_at person_submitted_at observed_at',
     text: 'session_id machine_id workspace_id',
   },
+  session_agent_state: {
+    timestamp: 'since turn_started_at turn_finished_at observed_at',
+    json: 'content_json',
+    text: 'session_id state need_kind outcome error_class error_detail machine_id workspace_id',
+  },
   session_context_use: {
     timestamp: 'measured_at observed_at',
     text: 'session_id machine_id workspace_id',
@@ -461,8 +466,9 @@ export const TEXT_COLUMN_CLASSES: Readonly<Record<string, TableTextClasses>> = {
     text: 'user_id session_id workspace_id',
   },
   sessions: {
-    timestamp: 'created_at last_active_at last_resumed_at stopped_at oom_killed_at deleted_at',
-    json: 'agent_state_json delegation launch_posture_json effective_auth credential_mismatch stopping_json start_run_json',
+    timestamp:
+      'created_at last_active_at last_resumed_at stopped_at oom_killed_at deleted_at final_activity_at final_turn_finished_at',
+    json: 'agent_state_json final_state_json delegation launch_posture_json effective_auth credential_mismatch stopping_json start_run_json',
     text: 'id owner_user_id agent_kind model effort requested_model requested_effort account_id credential_id login_harness cwd title origin_kind conversation_id resume_kind resume_value selected_driver_id requested_driver_id bound_driver_id bound_driver_capabilities agent_color observed_model observed_effort observed_mode handoff_target_machine_id conversation_binding status spawn_failure durable_label name work_state machine_id spawned_by issue_id stop_reason deleted_by_issue_id deletion_source workflow_run_id workflow_step_id agent_profile_id name_source ref_issue_id ref_letter created_by_actor_kind created_by_actor_id created_by_on_behalf_of desired lifecycle_failure desired_by_user desired_by_agent start_waits_on pending_conversation_move_json adopt_move_id history_state history_problem workspace_id',
   },
   settings_audit_events: {

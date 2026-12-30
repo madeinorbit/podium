@@ -1,33 +1,107 @@
-# Transcript classification: agent state & chat rendering
+# Agent state and transcript classification
 
-> **Audience:** a later agent (or human) working on Podium's chat view (`apps/web/src/ChatView.tsx`,
-> `apps/web/src/chat.ts`), the transcript parser (`packages/transcript/src/claude.ts`),
-> or the agent-state detector (`packages/harness/src/agent-state/*`).
->
-> **What this is:** a field guide to the markers in Claude Code's JSONL transcript that let us
-> classify each record correctly — for the chat view AND the agent-state detector, which share the
-> same source data. Everything here was derived empirically from ~12 real transcripts
-> (`~/.claude/projects/*/*.jsonl`, ~3k assistant / ~1.4k user records) on 2026-06-16.
+Start with the [state design](../design/POD-9385-agent-state.md). Use a report to decide
+what the agent is doing now. Use transcript markers to decide how to render a message.
+A finished answer can contain a question mark without creating a request for the person.
 
----
+## Find the source
 
-## 1. The two problems
+1. **Claude in a terminal.** `packages/pty/vendor/podium-host` answers the OSC 7501
+   support query when enabled. It keeps validated reports in terminal pictures.
+   `packages/pty/src/host.ts` exposes the current records on attach and changes thereafter.
+   `apps/daemon/src/session-observers.ts` connects them to
+   `packages/harness/src/adapters/claude-code/status.ts`. A historical replay is silent.
+2. **Claude through the SDK.** `packages/harness/src/driver/families/claude-sdk/status.ts`
+   reads `session_state_changed`, `background_tasks_changed` and `result`. Ambient tasks
+   are excluded. Results and idle can arrive in either order. The driver asks Claude
+   to emit session state events and can replay its buffered messages after a restart.
+3. **No self-report.** The previous detector in `packages/harness/src/observer.ts`
+   still serves other drivers and older sessions. The daemon converts its answer with
+   `agentStateFromRuntime`. Once a process speaks for itself, its observations own
+   `AgentState` until the next spawn. A detector checkpoint can still advance separately.
 
-1. **What is the user supposed to read?** An assistant turn emits several kinds of visible text:
-   - **Final answer** — the message the agent ends its turn with (what a human reads).
-   - **Intermediate narration** — "Let me check X…", "Strip fix merged…" between tool calls.
-   - **Thinking** — extended-thinking blocks (reasoning, usually hidden/dimmed).
+The owner in `apps/daemon/src/agent-state/owner.ts` stores the value and prepares a
+machine report. Local turn readers use `readAgent`. On the report path, `send-gate.ts`
+lets a transient idle or an incomplete block settle for 300 ms and a sign-in block
+for three seconds. A burst over 30 changes in a minute limits reports to one per five
+seconds. Server readers use [saved readings](server-data.md#saved-readings).
 
-   We want to render the final answer as a prominent agent **chat bubble** and accent it in the
-   birds-eye minimap; narration should read as secondary; thinking should be collapsible/hidden.
+## Interpret a turn
 
-2. **What is a real user turn vs. harness-injected noise?** Not every `type:"user"` record is the
-   user typing — see §3. This matters for the chat ("You" bubbles) *and* for the agent-state
-   detector deciding whether the user actually acted.
+A terminal prompt or a tool hook can start a turn. A Stop hook with its background
+list can distinguish a finished turn from an agent still working. Root and child
+reports are separate. A blocked child can request help for the session. A child
+leaving the picture clears its own record. A SubagentStop list can still contain
+the departing child, so do not adopt it as the root's list.
 
----
+A completed turn can leave active child agents, commands or timers. An active child
+keeps the session Working. Only commands or timers left means Waiting. Sending a
+message in that interval can open and finish another turn without ending the earlier
+command. The queue can deliver at a turn boundary. Ordinary idle parking and the
+parent's finish notice must take remaining work into account.
 
-## 2. Assistant records — final answer vs. narration vs. thinking
+Permission, question, plan and sign-in blocks come from structured requests. Use
+the hook or SDK request to supply the card content, including bounded plan text.
+A plan dialog in a terminal requires an answer there. Keep its card until the
+dialog clears. An SDK plan can take an answer through its request.
+A plain answer in plan mode, a sentence that sounds like a question and unfinished
+to-dos never manufacture a block. `turnStartedAt` names the turn that Stop targets.
+`turnFinishedAt` is the last result or failure that can be unread. Interrupting a turn
+leaves the previous finish time alone.
+
+## Check the displayed word
+
+Read `sessionStanding` and `taskStanding` in `packages/model/src/predicates/state-word.ts`
+and `sessionDoing` in `seat-attention.ts`. Use the same functions on all surfaces.
+
+| Example | Session word |
+|---|---|
+| A blocked agent or an open offer | Needs you |
+| A running turn, or an active child after the turn | Working |
+| Idle with a timer or command left | Waiting |
+| An online agent that woke for a queued message and has no usable report yet | Working |
+| No usable report from a live agent, with an empty queue or an offline machine | Unknown |
+| A completed answer or a turn stopped by the person | Idle |
+| An agent error or crash | Error |
+| Archived session or closed task | Done |
+
+The machine link and the feed's liveness control the stale mark for Working and
+Waiting. A stale report does not count as active. Count with `worksNow`, including
+a live worker whose word says Needs you because of an offer. Use the
+[client join](frontend-data.md#session-state-and-the-reading-cache) for live fields.
+The detail line can contain command text and requires its own watched session topic.
+
+## Record and replay
+
+The redacted fixtures are in `packages/harness/src/adapters/claude-code/__fixtures__/status/`.
+Each recording says which version, channel and scenario produced it. It orders OSC,
+hook, stream and key events by elapsed time. Start with the matching reducer test.
+
+```sh
+bun run test:file -- packages/harness/src/adapters/claude-code/status.test.ts
+bun run test:file -- packages/harness/src/driver/families/claude-sdk/status.test.ts
+bun run test:file -- apps/daemon/src/agent-state/owner.test.ts apps/daemon/src/agent-state/send-gate.test.ts
+```
+
+For a live comparison on an authorized test instance, use `bun run test:agent-status -- plain-turn`
+or another scenario in `scripts/agent-status/scenarios.ts`. A changed sequence fails
+the comparison. Inspect the event order before changing the reducer or replacing
+a fixture. The `--update` switch writes a new recording. Review its redaction before
+committing it. Keep paths, account details, credentials and private prompts out of
+fixtures. The whole-daemon lab is `bun run test:agent-status:daemon -- plain-turn`.
+Start test instances with `PODIUM_DEVELOPMENT=1`.
+
+A host restart can lose hook-only content. An SDK replay gap can leave an agent
+Unknown until a fresh report. A lost Stop hook can lose a turn's precise finish time
+when background work survives. A missing event is a reason to compare the recording
+with live reports, never a reason to infer a request from prose.
+
+## Transcript markers for rendering
+
+The following observations came from Claude Code transcripts in June 2026. They
+describe transcript rendering independently of live state.
+
+## Reading assistant records for chat
 
 ### The key marker: `message.stop_reason`
 
@@ -117,13 +191,13 @@ the per-record parser.
 
 ### Live vs. on-disk
 
-`stop_reason` is the **on-disk** (transcript) signal. The **live** equivalent is the agent-state
-detector's `Stop` hook → `turn_completed` → phase `idle`/`needs_user` (see §4). When the chat is
-following a live tail, the same record gains `stop_reason:"end_turn"` the moment the turn lands.
+A transcript's `stop_reason` can identify the final answer as it arrives on a live
+tail. The agent's status and the list of remaining work decide whether the session
+can rest. A final answer can appear while a background command keeps running.
 
 ---
 
-## 3. User records — real prompt vs. injected vs. action
+## Reading user records for chat
 
 `type:"user"` is overloaded. The distinguishing fields (all on the record, not inside `message`):
 
@@ -155,84 +229,3 @@ are conversational; the parser ignores all but `user`/`assistant`/`system`:
 - **`queue-operation`** (`{operation:"enqueue"|"dequeue", content}`) carries text but is a queue
   *event*; the queued prompt re-appears as its own `promptSource:"queued"` user record on submit, so
   dropping the queue-operation avoids double-showing it.
-
----
-
-## 4. The agent-state detector (shared concern)
-
-`packages/harness/src/agent-state/` is currently **hook-driven**, not transcript-driven
-(`claudeHookSettings` subscribes SessionStart / UserPromptSubmit / Pre/PostToolUse / Permission /
-Stop / StopFailure / Compact / Task* / SessionEnd; `translateClaudeHookPayload` maps them to events;
-`reducer.ts` runs the phase machine: `prompt_submitted`→`working`, `turn_completed`→`idle`/`needs_user`, …).
-
-**Open parallel risk (unverified):** `UserPromptSubmit` → `prompt_submitted` → `working`
-unconditionally, and the hook handler does **not** consume `promptSource`. If Claude Code fires
-`UserPromptSubmit` for *injected* turns (task-notifications / `promptSource:"system"`), the agent
-would flip to `working` (and reset `since`) on a non-user event — the same misclassification we fixed
-in the transcript. **To verify:** capture a real `UserPromptSubmit` hook payload during a background
-task-notification injection and check (a) whether the hook fires at all and (b) whether the payload
-carries `promptSource`. If it does, apply the same guard (treat `promptSource:"system"` as `activity`,
-not `prompt_submitted`). Impact may be benign (the agent genuinely processes injected turns), so
-confirm before patching.
-
-**Why this doc lives here:** the answer-vs-narration signal (`stop_reason`) is also useful to
-agent-state — e.g. an `end_turn` text that reads like a question is the basis for the
-`idle{kind:"question"}` verdict (`classifyIdleFromStop`). Keep the transcript classification and the
-state classification using the *same* taxonomy.
-
----
-
-## 5. Implementation notes (for the chat-bubble / minimap feature)
-
-**Status:** the final-answer path (1–3 below) shipped 2026-06-16 — parser sets
-`TranscriptItem.answer`, the chat renders an "Answer" bubble, and the minimap
-accents it (emerald) with intermediate agent prose in its own tone. Thinking (4)
-and the lead-response heuristic remain open.
-
-The data needed already exists; the parser just isn't surfacing it. Shape:
-
-1. **Parser** (`claude.ts` `assistantItems`): thread `message.stop_reason` in and tag the produced
-   assistant item, e.g. add an optional `TranscriptItem` field
-   `answer?: boolean` (true when `stop_reason ∈ {end_turn, stop_sequence}` and the record has text),
-   or a more general `turn?: "final" | "intermediate"`. (Mirror the existing `event:"interrupt"`
-   pattern — a presentation hint that does **not** change `role`.)
-2. **Chat view** (`ChatView.tsx`): render `role:"assistant"` + `answer` as a distinct agent **chat
-   bubble**; render intermediate narration as the current lighter style. Optionally fold consecutive
-   narration under the answer.
-3. **Minimap** (`chat.ts` `minimapSegments` + `ChatView` `Minimap`): give final-answer segments their
-   own tone (today only `role:"user"` gets the accent; add an accent for `answer` assistant items).
-4. **Thinking** (optional): emit `type:"thinking"` blocks as a collapsed item rather than dropping
-   them, if a "show thoughts" affordance is wanted.
-
-### Don'ts
-
-- Don't infer "final" from record position/ordering — use `stop_reason`.
-- Don't reclassify `role` to express presentation; add a hint field (like `event`/`answer`) and let
-  the renderer decide. The role must stay semantically true for the state detector and the /btw seed,
-  which share this parser.
-
----
-
-## 6. Quick reference — marker → classification
-
-```
-RECORD type:"assistant"
-  block type "thinking"                         → thinking (currently dropped; read .thinking)
-  block type "text",  stop_reason end_turn/stop_sequence → FINAL ANSWER  (elevate: bubble + minimap accent)
-  block type "text",  stop_reason tool_use      → intermediate narration (secondary)
-  block type "tool_use"                          → tool call (role "tool")
-
-RECORD type:"user"
-  isMeta:true                                    → drop
-  promptSource:"system"  (string content)        → drop (injected: task-notification, …)
-  content has tool_result                        → role "tool"
-  text == "[Request interrupted by user]"        → role "user" + event:"interrupt" (inline, not a bubble)
-  <system-reminder>…</system-reminder> inside    → strip block; drop iff nothing real remains
-  promptSource:"typed"/"queued" (or absent)      → role "user" (real prompt)
-
-RECORD type:"system"                             → role "system"
-RECORD any other type                            → drop (bookkeeping: attachment, mode, queue-operation, …)
-```
-
-**Source of truth:** `packages/transcript/src/claude.ts` (parser) and
-`packages/transcript/src/claude.test.ts` (locks each rule above with a fixture).

@@ -1,9 +1,10 @@
-import type { AgentRuntimeState, SessionId, SessionMeta, UserId } from '@podium/model'
+import type { AgentState, SessionId, SessionMeta, UserId } from '@podium/model'
 import { machinePathBasename } from '@podium/model'
-import type { AgentObservation, LiveServerMessage, ServerMessage } from '@podium/protocol'
+import type { LiveServerMessage, ServerMessage } from '@podium/protocol'
 import type { PodiumSettings } from '@podium/runtime'
 import { type AttentionNotice, attentionNotice, pushNtfy } from '../../notify'
 import type { EventBus } from '../bus'
+import { type AgentNews, newsPayload, SESSION_PHASE_KIND } from './agent-news'
 import { NotificationDelivery, type NotificationPushers } from './delivery'
 
 export type { NotificationPushers } from './delivery'
@@ -42,14 +43,13 @@ export interface NotifyDeps {
   sessionInfo(
     sessionId: SessionId,
   ): SessionNoticeInfo | undefined | Promise<SessionNoticeInfo | undefined>
-  /** Runtime state per not-exited session (running or hibernated) —
+  /** What each not-exited session (running or hibernated) does now —
    *  notifyAttentionForNewExternalTargets replays the current blocked states to
-   *  a freshly configured external target. From the database where a session
-   *  is not resident (POD-6160). */
+   *  a freshly configured external target. From the database (POD-6160). */
   sessionStates(): Promise<
     Iterable<{
       info: SessionNoticeInfo
-      state: AgentRuntimeState | undefined
+      state: AgentState | undefined
       ownerUserId?: UserId
     }>
   >
@@ -58,8 +58,9 @@ export interface NotifyDeps {
 /**
  * Attention notifications (ntfy / in-app attentionEvent) — peeled off
  * SessionRegistry (issue #13 Phase 2). Subscribes to the typed bus:
- * - 'session.stateRecorded' → durable phase event, in the report's transaction
- * - 'session.stateChanged' → in-app attention, after commit
+ * - 'session.agentStateSaved' → durable phase event, in the report's transaction
+ * - 'session.agentStateChanged' → in-app attention, after commit
+ * Both act on the event's `news` alone (`agent-news.ts`): a state restated tells nobody.
  * A member's notification routing that changed is replayed to through
  * {@link NotifyService.notifyAttentionForNewExternalTargets}, by the settings follower
  * (`live/settings-follower.ts`, POD-8187).
@@ -73,18 +74,18 @@ export class NotifyService {
     bus: EventBus,
   ) {
     this.delivery = new NotificationDelivery(deps, pushers)
-    bus.on('session.stateRecorded', async (event) => {
+    bus.on('session.agentStateSaved', async (event) => {
       if (!event.ownerUserId || event.status === 'hibernated' || event.status === 'exited') return
-      await this.recordPhase(event, event.prev, event.next, event.observation)
+      if (event.news) await this.recordPhase(event, event.news)
     })
-    bus.on('session.stateChanged', async ({ sessionId, ownerUserId, prev, next }) => {
+    bus.on('session.agentStateChanged', async ({ sessionId, ownerUserId, next, news }) => {
       // No ambient operator fallback: unresolved ownership means no recipient.
-      if (!ownerUserId) return
+      if (!ownerUserId || !news) return
       const info = await this.deps.sessionInfo(sessionId)
       // Bus delivery is deferred past commit. A stop that won that interval
       // must not turn an earlier state projection into a fresh terminal notice.
       if (!info || info.status === 'hibernated' || info.status === 'exited') return
-      const notice = attentionNotice(this.attentionNoticeName(info), prev, next)
+      const notice = attentionNotice(this.attentionNoticeName(info), next)
       if (notice) await this.notifyNotice(ownerUserId, info, notice, false)
     })
     bus.on('attention.raised', async ({ sessionId, ownerUserId, title, body }) => {
@@ -121,7 +122,7 @@ export class NotifyService {
       // A member's own new target hears only about that member's sessions.
       if (member !== undefined && ownerUserId !== member) continue
       if (!state) continue
-      const notice = attentionNotice(this.attentionNoticeName(info), undefined, state)
+      const notice = attentionNotice(this.attentionNoticeName(info), state)
       if (!notice) continue
       if (sendNtfy) await this.pushers.ntfy(nextNtfy, notice)
     }
@@ -145,54 +146,26 @@ export class NotifyService {
     await this.delivery.notifyExternal(notice, ownerUserId)
   }
 
-  /** The report's observational row; no socket, settings read or external push. */
+  /** The row the steward tells a parent, a sender or a subscriber from. Best-effort, and no
+   *  socket, settings read or external push. */
   private async recordPhase(
-    info: SessionNoticeInfo,
-    prev: AgentRuntimeState | undefined,
-    next: AgentRuntimeState,
-    observation?: AgentObservation,
+    info: Pick<SessionNoticeInfo, 'sessionId' | 'status' | 'agentKind' | 'cwd'>,
+    news: AgentNews,
   ): Promise<void> {
-    // Durable event log: one row per REAL phase transition (the caller fires on
-    // every agentState message, including same-phase refreshes). prev==null is the
-    // first seed after a server restart (agentState isn't restored from the DB) —
-    // skip it or every redeploy logs a phantom row per live session. Best-effort.
-    if (prev != null && prev.phase !== next.phase) {
-      try {
-        await this.deps.appendEvent({
-          ts: new Date(this.deps.now()).toISOString(),
-          kind: 'session.phase',
-          subject: info.sessionId,
-          payload: {
-            producer: 'notify.session.stateRecorded',
-            sessionStatus: info.status,
-            phase: next.phase,
-            ...(next.idle?.kind ? { verdict: next.idle.kind } : {}),
-            ...(observation
-              ? {
-                  transitionId: observation.transitionId,
-                  provider: observation.provider,
-                  providerSessionId: observation.providerSessionId,
-                  providerTurnId: observation.providerTurnId,
-                  providerPromptId: observation.providerPromptId,
-                  observerGeneration: observation.observerGeneration,
-                  providerCursor: observation.providerCursor,
-                  turnEpoch: observation.turnEpoch,
-                  transitionKind: observation.transitionKind,
-                  providerAt: observation.providerAt,
-                  receivedAt: observation.receivedAt,
-                  sourceEventKind: observation.sourceEventKind,
-                  provenance: observation.provenance,
-                  inputOrigin: observation.inputOrigin,
-                  priorPhase: observation.priorPhase,
-                  nextPhase: observation.nextPhase,
-                }
-              : {}),
-            agentKind: info.agentKind,
-            cwd: info.cwd,
-          },
-        })
-      } catch {}
-    }
+    try {
+      await this.deps.appendEvent({
+        ts: new Date(this.deps.now()).toISOString(),
+        kind: SESSION_PHASE_KIND,
+        subject: info.sessionId,
+        payload: {
+          producer: 'notify.session.agentStateSaved',
+          sessionStatus: info.status,
+          ...newsPayload(news),
+          agentKind: info.agentKind,
+          cwd: info.cwd,
+        },
+      })
+    } catch {}
   }
 
   private async notifyNotice(

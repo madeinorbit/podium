@@ -1,27 +1,32 @@
 import { deckSessions, isCoordinatorSession } from '@podium/client-core/values'
+import { activitySample } from '@podium/model/browser'
 import { runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
-import * as old from './flight-deck-waterfall.legacy.test.fixture'
 import {
-  waterfallBarGeometry,
   foldWaterfallSegments,
   followWaterfallSessionViewport,
+  waterfallBarGeometry,
 } from './flight-deck-waterfall'
-import { WaterfallView } from './waterfall-view'
+import * as old from './flight-deck-waterfall.legacy.test.fixture'
 import type { WaterfallSessionModel } from './waterfall-view'
+import { WaterfallView } from './waterfall-view'
 
 import { NOW, waterfallFixture } from './waterfall-view.test.fixture'
 
 it('matches the old visible-row lane metrics, geometry and segments on the same fixtures', async () => {
   const f = await waterfallFixture()
   const viewport = { start: NOW - 30 * 60000, end: NOW + 5 * 60000 }
-  const samples = [
+  // The history as recorded, in the old detection's words.
+  const recorded = [
     { at: NOW - 90 * 60000, phase: 'working' },
     { at: NOW - 45 * 60000, phase: 'needs_user' },
     { at: NOW - 40 * 60000, phase: 'idle' },
     { at: NOW - 20 * 60000, phase: 'working' },
     { at: NOW - 10 * 60000, phase: 'ended' },
   ]
+  const samples = recorded.map(({ at, phase }) =>
+    activitySample({ at: new Date(at).toISOString(), phase }),
+  )
   try {
     for (const active of [null, 's-1-4']) {
       f.view.focus(active)
@@ -53,7 +58,7 @@ it('matches the old visible-row lane metrics, geometry and segments on the same 
           )
           for (const msPerPx of [1000, 60000, 10 * 60000]) {
             expect(foldWaterfallSegments(fact.segments, msPerPx)).toEqual(
-              old.foldWaterfallSegments(old.waterfallSegments(samples, start, end), msPerPx),
+              old.foldWaterfallSegments(old.waterfallSegments(recorded, start, end), msPerPx),
             )
           }
         }
@@ -146,7 +151,7 @@ it('ignores history answers from a closed opening and superseded phase request',
         {
           kind: 'session',
           id: 's-0-0',
-          value: { ...row, agentState: { ...(row.agentState as object), phase: 'needs_user' } },
+          value: { ...row, agentState: { ...(row.agentState as object), state: 'blocked' } },
         },
       ],
     })

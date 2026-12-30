@@ -10,7 +10,7 @@
 
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createConnection, createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
@@ -27,6 +27,7 @@ import {
   type HostDurableAttachment,
   HostErr,
   HostFrame,
+  hostCreateArgs,
   hostHasSession,
   hostSocketDir,
   hostSocketPath,
@@ -36,7 +37,8 @@ import {
   spawnHostAgent,
   WriterLeaseRefusedError,
 } from './host.js'
-import { resolveHostBin } from './host-bin.js'
+import { hostBinFeatures, resolveHostBin } from './host-bin.js'
+import type { StatusRecord } from './osc-status.js'
 import type { DurableAttachment } from './session.js'
 
 /** The Rust host, built from the vendored crate on first use; without one these tests skip. */
@@ -151,6 +153,138 @@ afterAll(() => {
 })
 
 describe.skipIf(!hostAvailable)('podium-host: SPEC-6 acceptance', () => {
+  it('OSC 7501 replies require an explicit opt-in on a pty', () => {
+    const cmd = { socketPath: 'socket', cwd: '.', cmd: 'child' }
+    const pty = { ...cmd, cols: 80, rows: 24 }
+    expect(hostCreateArgs(pty)).not.toContain('--agent-status')
+    expect(hostCreateArgs({ ...pty, agentStatus: true })).toContain('--agent-status')
+    expect(hostCreateArgs({ ...cmd, noPty: true, agentStatus: true })).not.toContain(
+      '--agent-status',
+    )
+  })
+
+  it.each([
+    false,
+    true,
+  ])('OSC 7501 at a tail attach comes from the picture exactly once (watcher %s)', async (watching) => {
+    const name = label(watching ? 'watched' : 'alone')
+    const signals = mkdtempSync(join(root, 'status-'))
+    const go = join(signals, 'go')
+    const sent = join(signals, 'sent')
+    const child = String.raw`
+      stty raw -echo
+      printf '\033]7501;?\033\\'
+      expected=$(printf '\033]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\033\\')
+      answer=$(dd bs=1 count="$3" 2>/dev/null)
+      test "$answer" = "$expected"
+      printf '\033]7501;state=working\007'
+      while ! test -e "$1"; do sleep .01; done
+      printf '\033]7501;state=blocked:kind=permission:msg=QXNr\007'
+      touch "$2"
+      exec sleep 60
+    `
+    const reply =
+      '\x1b]7501;?:states=idle,working,done,blocked,error:kinds=permission,question,auth\x1b\\'
+    const first = await spawnHostAgent({
+      label: name,
+      cmd: '/bin/sh',
+      args: ['-ec', child, 'child', go, sent, String(reply.length)],
+      cols: 80,
+      rows: 24,
+      agentStatus: true,
+    })
+    sessions.push(first)
+    const live: StatusRecord[] = []
+    first.onStatus((record) => live.push(record))
+    await waitFor(() => live.length > 0, 'support reply and working report')
+    expect(live).toEqual([{ id: '', state: 'working' }])
+
+    const watcher = watching ? connectHost(hostSocketPath(name), { mode: 'reader' }) : undefined
+    try {
+      let watched = ''
+      watcher?.onData((_, bytes) => {
+        watched += bytes.toString()
+      })
+      if (watcher) await watcher.welcome
+      const closed = new Promise<void>((resolve) => first.connection.onClose(() => resolve()))
+      first.dispose()
+      await closed
+      writeFileSync(go, '')
+      await waitFor(() => existsSync(sent), 'child emitted blocked while detached')
+      if (watcher) await waitFor(() => watched.includes('state=blocked'), 'watcher saw the report')
+
+      const next = attachHostAgent({ label: name, fromSeq: 'tail', requireLease: true })
+      sessions.push(next)
+      const seen: StatusRecord[] = []
+      next.onStatus((record) => seen.push(record))
+      const data = reader(next)
+      let pictures = 0
+      next.onPicture(() => pictures++)
+      await next.ready
+      expect(seen).toEqual([])
+      for (let i = 1; i <= 2; i++) {
+        expect(next.requestPicture()).toBe(true)
+        await waitFor(() => pictures === i, 'status picture')
+      }
+      expect(data.text()).toBe('')
+      // Replaying history to draw a viewer must not rewind the observer.
+      await next.replay(4096)
+      expect(data.text()).toContain('state=working')
+      expect(data.text()).not.toContain(reply)
+      expect(seen).toEqual([{ id: '', state: 'blocked', kind: 'permission', msg: 'Ask' }])
+    } finally {
+      watcher?.detach()
+    }
+  }, 30_000)
+
+  // An old binary built from the feature 3 crate, as with PODIUM_TEST_C_HOST_BIN.
+  const oldHost = process.env.PODIUM_TEST_V3_HOST_BIN
+  it.skipIf(!oldHost)(
+    'OSC 7501 adoption of a level 3 host preserves the child without reporting status',
+    async () => {
+      const name = label('old')
+      const socketPath = hostSocketPath(name)
+      mkdirSync(dirname(socketPath), { recursive: true, mode: 0o700 })
+      const opts = {
+        socketPath,
+        cols: 80,
+        rows: 24,
+        cmd: '/bin/sh',
+        cwd: root,
+        args: [
+          '-ec',
+          String.raw`read line; printf 'old:%s\033]7501;state=idle\007' "$line"; exec sleep 60`,
+        ],
+      }
+      expect(hostBinFeatures(oldHost as string)).toBe(3)
+      const created = spawnSync(oldHost as string, hostCreateArgs(opts), { encoding: 'utf8' })
+      expect(created.status, created.stderr).toBe(0)
+      const session = await spawnHostAgent({
+        label: name,
+        cols: 80,
+        rows: 24,
+        cmd: '/bin/false',
+        agentStatus: true,
+      })
+      sessions.push(session)
+      expect(session.adopted).toBe(true)
+      expect((await session.ready).features).toBe(1)
+      const seen: StatusRecord[] = []
+      session.onStatus((record) => seen.push(record))
+      const out = reader(session)
+      session.writeBytes(Buffer.from('ping\n'))
+      await waitFor(() => out.text().includes('old:ping\x1b]7501;state=idle'), 'original child')
+      let picture = false
+      session.onPicture(() => {
+        picture = true
+      })
+      expect(session.requestPicture()).toBe(true)
+      await waitFor(() => picture, 'original host picture')
+      expect(seen).toEqual([])
+    },
+    30_000,
+  )
+
   it('retains the initial OSC title of concurrent Bash shells until observers attach', async () => {
     const shells = await Promise.all(
       Array.from({ length: 12 }, (_, i) =>
@@ -187,7 +321,7 @@ describe.skipIf(!hostAvailable)('podium-host: SPEC-6 acceptance', () => {
   it('builds and answers version', () => {
     expect(bin).toBeDefined()
     expect(spawnSync(bin, ['version'], { encoding: 'utf8' }).stdout).toMatch(
-      /^podium-host \S+ features=3/,
+      /^podium-host \S+ features=4/,
     )
   })
 

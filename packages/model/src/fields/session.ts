@@ -377,7 +377,7 @@ export type SessionResume = z.infer<typeof SessionResume>
 // ---------------------------------------------------------------------------
 
 /** IS THE PROCESS ALIVE, and how did it stop. Distinct from
- *  {@link AgentRuntimeState}, which says what the agent INSIDE it is doing.
+ *  `AgentState`, which says what the agent inside it is doing.
  *  `closed`-style booleans stay derived. */
 export const SessionLifecycle = z.object({
   status: SessionStatus,
@@ -406,8 +406,9 @@ export type SessionLifecycle = z.infer<typeof SessionLifecycle>
  * unchanged; `../clock.ts` owns the conversion.
  */
 export const SessionActivity = z.object({
-  /** Recency signal for the home board. */
-  lastActiveAt: z.string(),
+  /** Its last activity when it last stopped (POD-9451); the creation time before that. What a
+   *  running session does now is a reading, not a session field. */
+  finalActivityAt: z.string(),
   /** Last human (controller) input, when one has happened. */
   lastInputAt: z.string().optional(),
   lastOutputAt: z.string().optional(),
@@ -559,7 +560,7 @@ export const SessionDerived = z.object({
    * `true` is ever sent, so no reader can mistake `false` for a verdict.
    */
   neverBound: z.literal(true).optional(),
-  /** From the reader's per-user `readAt` vs `lastActiveAt`. Per-principal. */
+  /** From the reader's per-user `readAt` vs the last finished turn. Per-principal. */
   unread: z.boolean().optional(),
   /** Server-resolved from the machines table. */
   machineName: z.string().optional(),

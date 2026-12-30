@@ -18,7 +18,8 @@ export async function clientSessionViews(registry: SessionRegistry, rows?: Sessi
     },
     ['sessionUserState', 'machine', 'repo'],
   )
-  return sessionViews(rows ?? (await registry.live.sessions.listSessions(undefined, 'rpc')), {
+  const records = rows ?? (await registry.live.sessions.listSessions(undefined, 'rpc'))
+  return sessionViews(records, {
     userId,
     userStates: snapshot.sessionUserStates ?? [],
     machines: snapshot.machines ?? [],

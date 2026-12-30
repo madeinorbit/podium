@@ -80,7 +80,7 @@ export const SHELL_SUMMARIES = {
     'name',
     'title',
     'archived',
-    'lastActiveAt',
+    'activityAt',
     'resume',
     'status',
     'agentKind',

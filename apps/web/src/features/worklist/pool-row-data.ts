@@ -79,7 +79,9 @@ export function poolIssueStatus(value: SidebarRowValues): string {
 }
 
 export function worklistIssueStatus(value: WorklistIssue): string {
-  return formatIssueStatus(value)
+  return value.visibleSessionIds.length && !value.showsChildProgress
+    ? value.statusWord
+    : formatIssueStatus(value)
 }
 
 // One vocabulary for the live companion and its frozen departure paint.

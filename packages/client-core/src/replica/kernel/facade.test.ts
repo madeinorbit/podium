@@ -279,7 +279,7 @@ describe('kind mapping', () => {
     const { cache, replica } = build()
     const old = {
       sessionId: 's1',
-      lastActiveAt: '2026-10-01T12:00:00Z',
+      finalTurnFinishedAt: '2026-10-01T12:00:00Z',
       machineId: 'm1',
       agentKind: 'codex',
       refRepoId: 'r1',
@@ -380,7 +380,7 @@ describe('kind mapping', () => {
 
   it('settles sparse session markers once on resumed catch-up, preserving raw identity and principal isolation', () => {
     const { cache, replica } = build()
-    const raw = { sessionId: 's1', lastActiveAt: '2026-10-01T12:00:00Z', unread: false }
+    const raw = { sessionId: 's1', finalTurnFinishedAt: '2026-10-01T12:00:00Z', unread: false }
     cache.put('session', 's1', raw)
     cache.cursor = { seq: 10 }
     const read = () =>
@@ -411,7 +411,7 @@ describe('kind mapping', () => {
         entityId: sessionId,
         value: {
           sessionId,
-          lastActiveAt: sessionId === 'quiet' ? undefined : '2026-10-01T12:00:00Z',
+          finalTurnFinishedAt: sessionId === 'quiet' ? undefined : '2026-10-01T12:00:00Z',
         },
         provenance: { seq: 1 },
       })),

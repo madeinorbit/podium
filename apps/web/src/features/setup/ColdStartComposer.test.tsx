@@ -212,7 +212,7 @@ function recentSession(cwd: string): SessionMeta {
     cwd,
     status: 'live',
     createdAt: '2026-08-20T00:00:00.000Z',
-    lastActiveAt: '2026-08-21T00:00:00.000Z',
+    activityAt: '2026-08-21T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     busy: false,

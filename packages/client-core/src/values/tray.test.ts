@@ -27,10 +27,11 @@ const session = (over: Partial<SessionViewInput>): SessionView =>
     sessionId: asSessionId('s1'),
     agentKind: 'claude-code',
     status: 'live',
+    machineOnline: true,
     createdAt: 't',
-    lastActiveAt: 't',
+    activityAt: 't',
     cwd: '/r/wt',
-    agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
+    agentState: { state: 'working', since: 't' },
     ...over,
   }) as SessionView
 
@@ -252,7 +253,7 @@ describe('workingSessionCount', () => {
       session({ sessionId: 'w1' }),
       session({
         sessionId: 'w2',
-        agentState: { phase: 'needs_user', since: 't', nativeSubagentCount: 0 },
+        agentState: { state: 'blocked', since: 't' },
       }),
       session({ sessionId: 'w3', agentKind: 'shell', busy: true }),
       session({ sessionId: 'w5', archived: true }),

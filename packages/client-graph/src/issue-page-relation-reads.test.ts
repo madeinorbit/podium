@@ -9,9 +9,11 @@
  * they showed the live session (the policy holds live sessions), not the one
  * that ended long ago, and they never asked for the rest.
  */
+import { runInAction } from 'mobx'
 import { afterEach, describe, expect, it } from 'vitest'
 import { type CollectionServer, session } from '../../sync/src/conformance/collection-server'
 import { issuePages } from './issue-page'
+import { liveFixture } from './live-fixture'
 import { LOADING } from './loading'
 import { closedValue, ISSUE } from './test-support/device.test.fixture'
 import {
@@ -38,8 +40,8 @@ async function openOldIssue(more: (server: CollectionServer) => void = () => {})
   const device = await openEmptyDevice({
     world: (server) => {
       server.put(ISSUE, 'old', closedValue('old', { seq: 90, updatedAt: OLD, deps: [] }))
-      putSession(server, 'past', { status: 'exited', lastActiveAt: OLD })
-      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT })
+      putSession(server, 'past', { status: 'exited', finalActivityAt: OLD })
+      putSession(server, 'now', { status: 'live', finalActivityAt: RECENT })
       more(server)
     },
   })
@@ -73,9 +75,9 @@ const putKid = (server: CollectionServer) => {
   putSession(server, 'kid-now', {
     issueId: 'kid',
     status: 'live',
-    lastActiveAt: RECENT,
+    finalActivityAt: RECENT,
   })
-  putSession(server, 'kid-parked', { issueId: 'kid', status: 'hibernated', lastActiveAt: OLD })
+  putSession(server, 'kid-parked', { issueId: 'kid', status: 'hibernated', finalActivityAt: OLD })
 }
 
 const ids = (value: unknown): unknown =>
@@ -156,10 +158,26 @@ describe('the issue page of a closed issue opened from search', () => {
 
   it('the live seat follows the current agent behind the tree', async () => {
     const device = await openOldIssue((server) => {
-      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT })
-      putSession(server, 'parked', { status: 'hibernated', lastActiveAt: OLD })
+      putSession(server, 'now', { status: 'live', finalActivityAt: RECENT })
+      putSession(server, 'parked', { status: 'hibernated', finalActivityAt: OLD })
       putKid(server)
     })
+    // While running, the feed supplies time, even on an already closed issue.
+    runInAction(() =>
+      liveFixture(device.pool).live.applyActivityFeed([
+        {
+          kind: 'update',
+          removed: [],
+          changed: ['now', 'kid-now'].map((id) => ({
+            id,
+            activityAt: RECENT,
+            busy: false,
+            live: true,
+            agent: null,
+          })),
+        },
+      ]),
+    )
     const page = openPage(device, () => [
       device.pool.issueObject('old').liveSeatId,
       device.pool.issueObject('kid').liveSeatId,
@@ -180,8 +198,8 @@ describe('the issue page of a closed issue opened from search', () => {
 
   it('a sub-task row reads the open seats behind the tree, not the whole history', async () => {
     const device = await openOldIssue((server) => {
-      putSession(server, 'now', { status: 'live', lastActiveAt: RECENT })
-      putSession(server, 'parked', { status: 'hibernated', lastActiveAt: OLD })
+      putSession(server, 'now', { status: 'live', finalActivityAt: RECENT })
+      putSession(server, 'parked', { status: 'hibernated', finalActivityAt: OLD })
       putKid(server)
     })
     const page = openPage(device, (views) => [

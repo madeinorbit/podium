@@ -13,6 +13,7 @@ import {
   asUserId,
   type IssueId,
   type SessionId,
+  savedOfAgentState,
   type UserId,
 } from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
@@ -103,7 +104,7 @@ export function session(tag: Tag, n: number, patch: Partial<SessionRow> = {}): S
     spawnFailure: null,
     durableLabel: `podium-${n}`,
     createdAt: `2026-11-0${n}T00:00:00.000Z`,
-    lastActiveAt: `2026-11-0${n}T00:00:00.000Z`,
+    finalActivityAt: `2026-11-0${n}T00:00:00.000Z`,
     geometry: { cols: 120, rows: 40 },
     archived: false,
     workState: null,
@@ -238,6 +239,12 @@ export async function seed(store: SessionStore, tag: Tag): Promise<void> {
     await store.savedReadings.saveSessionContextUse(
       sid(n),
       { usedTokens: n * 100, capacityTokens: 1000, percent: n * 10, measuredAt: at },
+      at,
+      MACHINE,
+    )
+    await store.savedReadings.saveSessionAgentState(
+      sid(n),
+      savedOfAgentState({ state: 'blocked', since: at, need: { kind: 'plan', summary: tag } }, at),
       at,
       MACHINE,
     )

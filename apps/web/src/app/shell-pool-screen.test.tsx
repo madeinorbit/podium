@@ -98,7 +98,7 @@ it('attaches the existing pool after mounting every reader without a legacy fall
   await act(async () => {
     for (let step = 0; step < 8; step++)
       fixture.patch('session', `synthetic-session-${step}`, {
-        lastActiveAt: new Date(Date.now() + step).toISOString(),
+        activityAt: new Date(Date.now() + step).toISOString(),
       })
     await Promise.resolve()
   })

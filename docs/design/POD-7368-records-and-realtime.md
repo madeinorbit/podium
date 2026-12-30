@@ -77,6 +77,10 @@ and commands, POD-8009, POD-8010). They do not change here.
 
 ### 3.1 Agent state
 
+> Sections 3.1 and 3.2 record the December 9 decision. On December 30,
+> [POD-9385](POD-9385-agent-state.md) superseded both. Current state and activity
+> are saved readings. A stop writes the final values once alongside the status.
+
 - `stateConfidence` is read only by the daemon's own reducer (`packages/harness/src/observer.ts`).
   It stops leaving the machine.
 - `stateObservedAt` has two readers off the machine, and both take the newest of it, the
@@ -247,6 +251,10 @@ Draft 1 had none.
   the daemon. No table readers are built for work that is leaving the server.
 
 ### 4.6 The activity feed for lists
+
+> From client wire version 9 this feed also carries public agent state and its
+> liveness. For a live session use the feed's time. For a stopped session use
+> its final activity time. The older maximum-of-two-times rule below is retired.
 
 Sorting by the newer of record and reading needs the fine activity time for every row of a
 list, not only for rows on screen. That is a whole-list delivery, and it is its own mechanism:

@@ -1,6 +1,9 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 // @vitest-environment happy-dom
 
 import { readFileSync, writeFileSync } from 'node:fs'
+import { feedAgent } from '@podium/client-core/demo'
+import { knownReading, unknownReading } from '@podium/client-core/live'
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
@@ -53,6 +56,7 @@ const issue = (id: string, parentId: string | null, seq: number, patch: Row = {}
 })
 const session = (id: string, issueId: string, patch: Row = {}): Row => ({
   sessionId: id,
+  machineId: 'host',
   issueId,
   name: `Agent ${id}`,
   title: `Agent ${id}`,
@@ -61,7 +65,7 @@ const session = (id: string, issueId: string, patch: Row = {}): Row => ({
   cwd: '/synthetic',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   readAt: stamp,
   agentState: { phase: 'working', since: stamp, workingMsTotal: 600000 },
   ...patch,
@@ -94,6 +98,7 @@ async function open(
   }
   // The product's device preferences are observable (UiStore); so is this port.
   attachPreferenceSource(pool, observableFixtureKeys(uiState))
+  reportAgents(pool).online('host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -141,6 +146,64 @@ async function open(
     ui.container.querySelector(`[data-flight-session="${id}"]`) as HTMLElement
   return { pool, screen, full: screen.full, actions, ui, task, fold, agent }
 }
+
+it('session.agentDetail is held only by a hover or an open session, never the deck list', async () => {
+  const f = await open()
+  const live = f.pool.live!
+  fireEvent.click(f.fold())
+  const row = f.agent('helper')
+  expect(row).toBeTruthy()
+  const watching = () => live.watchedIds('session.agentDetail')
+  expect(watching()).toEqual([])
+  fireEvent.pointerEnter(row, { pointerType: 'mouse' })
+  expect(watching()).toEqual(['helper'])
+  const detail = { line: 'Bash bun run build', tasks: [] }
+  act(() => live.applyTopic('session.agentDetail', 'helper', knownReading(detail, NOW)))
+  expect(row.textContent).toContain(detail.line)
+  expect(f.agent().textContent).not.toContain(detail.line)
+  const task = { id: 'check', kind: 'command', title: 'Run checks' } as const
+  const waiting = { ...detail, tasks: [task] }
+  act(() => {
+    live.applyActivityFeed([
+      {
+        kind: 'snapshot',
+        entries: [
+          {
+            id: 'helper',
+            live: true,
+            busy: false,
+            activityAt: stamp,
+            agent: feedAgent({
+              state: 'idle',
+              outcome: 'done',
+              since: stamp,
+              waitingOn: { agents: 0, commands: 1, timers: 0 },
+            }),
+          },
+        ],
+      },
+    ])
+    live.applyTopic('session.agentDetail', 'helper', knownReading(waiting, NOW))
+  })
+  expect(row.textContent).toContain(task.title)
+  expect(row.textContent).not.toContain(detail.line)
+  act(() => live.applyTopic('session.agentDetail', 'helper', unknownReading(NOW, waiting)))
+  expect(row.textContent).not.toContain(task.title)
+  expect(row.textContent).not.toContain(detail.line)
+  fireEvent.pointerLeave(row)
+  expect(watching()).toEqual([])
+  f.ui.rerender(
+    <FlightDeckV6Rows
+      full={f.full}
+      scrollRef={createRef()}
+      {...f.actions}
+      activeSessionId="worker"
+    />,
+  )
+  expect(watching()).toEqual(['worker'])
+  f.ui.unmount()
+  expect(watching()).toEqual([])
+})
 
 it('issue pointer and keyboard open details and fold; session actions open the existing pane', async () => {
   const f = await open()
@@ -260,9 +323,9 @@ it('native chip starts collapsed; pointer, Enter and Space toggle a read-only ru
   const f = await open(undefined, [
     session('worker', 'task', {
       agentState: {
-        phase: 'idle',
-        nativeSubagents: [{ id: 'n-1', type: 'general-purpose' }],
-        nativeSubagentCount: 2,
+        state: 'idle',
+        since: stamp,
+        waitingOn: { agents: 2, commands: 0, timers: 0 },
       },
     }),
   ])
@@ -275,7 +338,7 @@ it('native chip starts collapsed; pointer, Enter and Space toggle a read-only ru
   fireEvent.click(native)
   const list = f.ui.getByRole('list', { name: 'Native subagents of Agent worker' })
   expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-  expect(list.textContent).toContain('n-1')
+  expect(list.textContent).toBe('subagentrunningsubagentrunning')
   expect(list.textContent?.match(/running/g)).toHaveLength(2)
   expect(within(list).queryByRole('button')).toBeNull()
   fireEvent.click(list)
@@ -293,10 +356,9 @@ it('lists the coordinator’s native subagents openly in its card, with no chip'
     [
       session('coord', 'root', {
         agentState: {
-          phase: 'working',
+          state: 'idle',
           since: stamp,
-          nativeSubagents: [{ id: 'n-1', type: 'Explore' }],
-          nativeSubagentCount: 2,
+          waitingOn: { agents: 2, commands: 0, timers: 0 },
         },
       }),
     ],
@@ -306,7 +368,7 @@ it('lists the coordinator’s native subagents openly in its card, with no chip'
   expect(within(coordinator).queryByRole('button', { name: /native/ })).toBeNull()
   const list = within(coordinator).getByRole('list', { name: 'Native subagents of Agent coord' })
   expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-  expect(list.textContent).toContain('Explore')
+  expect(list.textContent).toBe('subagentrunningsubagentrunning')
 })
 
 it('draws 22px guide steps with middle, last and continuing ancestor elbows beyond three levels', async () => {
@@ -463,7 +525,9 @@ it.each([
   ['error', { agentState: { phase: 'errored' } }],
   ['needs-you', { offer: { message: 'Review ready', createdAt: stamp } }],
   ['idle', { agentState: { phase: 'idle' } }],
-  ['working', { status: 'starting', agentState: undefined }],
+  ['working', { agentState: { phase: 'working' } }],
+  ['idle', { status: 'starting', agentState: undefined }],
+  ['unknown', { agentState: undefined }],
   ['done', { status: 'exited', stopReason: 'self' }],
 ] as const)('uses the shared session word %s without inline error or offer UI', async (word, patch) => {
   const f = await open(undefined, [session('worker', 'task', patch)])

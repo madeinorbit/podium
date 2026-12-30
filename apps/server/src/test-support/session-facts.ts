@@ -1,4 +1,6 @@
 import {
+  type AgentRuntimeState,
+  type AgentState,
   asMachineId,
   firstAdminMemberId,
   type IssueId,
@@ -6,8 +8,18 @@ import {
   type SessionMeta,
 } from '@podium/model'
 import { isMemberCwd, sessionsForIssue } from '../issue-util'
+import { presentOf } from '../modules/live-readings/session-now'
 import type { SessionFacts } from '../modules/sessions/facts'
 import type { SeatFactsQuery } from '../modules/sessions/records'
+import { fixtureNow } from './agent-state-body'
+
+/** A fixture's session: the record, and what its saved readings would say beside it. */
+export type FixtureSession = SessionMeta & {
+  busy?: boolean
+  contextUsagePercent?: number
+  agentState?: AgentState | AgentRuntimeState
+  activityAt?: string
+}
 
 /**
  * A `SessionMeta` read back as {@link SessionFacts}, FOR FIXTURES ONLY.
@@ -28,7 +40,8 @@ export function metaAsFacts(
   // A fixture may state the reading only a running process has (POD-6764): a fact of a
   // resident session, never a record field. (A shell's busy is the saved reading
   // `session.activity`, POD-8050: `sessionReadPorts().liveBusy` answers it.)
-  meta: SessionMeta & { busy?: boolean; contextUsagePercent?: number },
+  // How it stands is a saved reading too: a fixture may state it on the session (POD-9453).
+  meta: FixtureSession,
 ): SessionFacts {
   return {
     sessionId: meta.sessionId,
@@ -48,10 +61,12 @@ export function metaAsFacts(
     name: meta.name ?? '',
     ...(meta.spawnedBy ? { spawnedBy: meta.spawnedBy } : {}),
     createdAt: meta.createdAt,
-    lastActiveAt: meta.lastActiveAt,
+    finalActivityAt: meta.finalActivityAt,
+    ...(meta.finalTurnFinishedAt ? { finalTurnFinishedAt: meta.finalTurnFinishedAt } : {}),
+    ...(meta.finalState ? { finalState: meta.finalState } : {}),
+    ...presentOf(meta, fixtureNow(meta)),
     ...(meta.stoppedAt ? { stoppedAt: meta.stoppedAt } : {}),
     ...(meta.exitCode !== undefined ? { exitCode: meta.exitCode } : {}),
-    ...(meta.agentState ? { agentState: meta.agentState } : {}),
     ...(meta.resume ? { resume: meta.resume } : {}),
     ...(meta.workState ? { workState: meta.workState } : {}),
     ...(meta.model ? { model: meta.model } : {}),

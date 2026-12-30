@@ -1,7 +1,7 @@
-import { standardDecorators } from '../../scripts/vite-standard-decorators'
+import { createRequire } from 'node:module'
 /** Reader proof; --complete includes every Inbox reader sibling. Not an Expo app. */
 import { fileURLToPath } from 'node:url'
-import { createRequire } from 'node:module'
+import { standardDecorators } from '../../scripts/vite-standard-decorators'
 import { resolveMobilePackage, resolveRootFile, resolveRootPackage } from './resolve-package'
 
 // The isolated linker puts Vite and its React plugin under the web package,
@@ -52,12 +52,12 @@ export default async () => {
         { find: /^\.\.\/hooks\/useContentBottomInset$/, replacement: platform },
         {
           find: complete
-            ? /^\.\.\/components\/ScreeningCard$/
-            : /^\.\.\/components\/(NewWorkButton|StorageNoticeAlert|RefreshOffer|ScreeningCard)$/,
+            ? /^\.\.\/components\/(ScreeningCard|WorkspaceContinuityNotice)$/
+            : /^\.\.\/components\/(NewWorkButton|StorageNoticeAlert|RefreshOffer|ScreeningCard|WorkspaceContinuityNotice)$/,
           replacement: platform,
         },
         {
-          find: /^\.\/BottomSheet$/,
+          find: /^\.\.?\/BottomSheet$/,
           replacement: fileURLToPath(new URL('./harness/stub-bottom-sheet.tsx', import.meta.url)),
         },
       ],

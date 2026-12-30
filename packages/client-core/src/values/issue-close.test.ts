@@ -1,7 +1,12 @@
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView, SessionViewInput } from '../session-values'
-import { blockingCloseConcerns, type IssueCloseSubject, issueCloseConcerns, issueCloseConcernsFromCounts } from './issue-close'
+import {
+  blockingCloseConcerns,
+  type IssueCloseSubject,
+  issueCloseConcerns,
+  issueCloseConcernsFromCounts,
+} from './issue-close'
 
 const session = (over: Partial<SessionViewInput>): SessionView =>
   ({
@@ -10,8 +15,9 @@ const session = (over: Partial<SessionViewInput>): SessionView =>
     title: 'Agent',
     cwd: '/r/wt',
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-07-22T10:00:00.000Z',
-    lastActiveAt: '2026-07-22T10:00:00.000Z',
+    activityAt: '2026-07-22T10:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -27,15 +33,21 @@ const issue = (over: Partial<IssueCloseSubject> = {}): IssueCloseSubject => ({
   ...over,
 })
 
-const working = { phase: 'working', since: 'now', nativeSubagentCount: 0 } as const
+const working = { state: 'working', since: 'now' } as const
 const offer = { message: 'Choose a direction', actions: [], createdAt: 'now' }
 
 describe('issue close concerns', () => {
   it('formats maintained counts identically to the explicit member adapter', () => {
     const subject = issue({ needsHuman: true, childCount: 2, childDoneCount: 1 })
-    const members = [session({ offer }), session({ agentState: working }),
-      session({ agentKind: 'shell', busy: true }), session({ archived: true, offer })]
-    expect(issueCloseConcernsFromCounts(subject, { offers: 1, working: 2 })).toEqual(issueCloseConcerns(subject, members))
+    const members = [
+      session({ offer }),
+      session({ agentState: working }),
+      session({ agentKind: 'shell', busy: true }),
+      session({ archived: true, offer }),
+    ]
+    expect(issueCloseConcernsFromCounts(subject, { offers: 1, working: 2 })).toEqual(
+      issueCloseConcerns(subject, members),
+    )
   })
   it('surfaces decisions, questions, working agents, children, and delivery work', () => {
     const members = [

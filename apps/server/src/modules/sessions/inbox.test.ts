@@ -2,6 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
+  type AgentState,
   type Attribution,
   actorAgent,
   asAgentIdentityId,
@@ -57,13 +58,14 @@ function harness(
     ownerOf?: () => Promise<typeof ALICE | null | undefined>
     status?: string
     agentKind?: 'codex' | 'opencode' | 'grok' | 'claude-code' | 'shell'
-    /** The harness's observed phase — what the interrupt's idle guard reads, and
+    /** What the harness's agent does — what the interrupt's idle guard reads, and
      *  what a queued send meets: `working` is WHY the send was queued (POD-1242). */
     archived?: boolean
     resumable?: boolean
     neverBound?: boolean
     condition?: 'logged-out'
-    phase?: string
+    state?: AgentState['state']
+    interruptQuitsWhenIdle?: boolean
     userTurns?: number
     /** Whether the session already carries transcript history — what the
      *  starting-hold keys off: a starting session WITH history is rebinding
@@ -109,7 +111,6 @@ function harness(
   const rejected: unknown[] = []
   const answered: unknown[] = []
   const promptFailed = vi.fn()
-  const attentionStateChanged = vi.fn()
   let draft: string | undefined
   const setSessionDraft = vi.fn(async ({ text }: { sessionId: SessionId; text: string }) => {
     draft = text || undefined
@@ -183,6 +184,9 @@ function harness(
     { length: options.userTurns ?? 0 },
     (_, index) => ({ id: `u${index}`, role: 'user' as const, text: `turn ${index}` }),
   )
+  const agent: { state: AgentState } = {
+    state: { state: options.state ?? 'idle', since: '2026-08-15T00:00:00.000Z' },
+  }
   const session = {
     sessionId: SID,
     machineId: 'machine-1',
@@ -195,10 +199,6 @@ function harness(
     hasBoundDriver: options.hasBoundDriver ?? false,
     driverId: options.driverId,
     transcriptAvailable: options.transcriptAvailable ?? false,
-    agentState: {
-      phase: options.phase ?? 'idle',
-      since: '2026-08-15T00:00:00.000Z',
-    },
     model: 'gpt-5-codex',
     terminal: {
       controllerId: 'client-1',
@@ -279,10 +279,8 @@ function harness(
         rejected.push(input)
       },
     },
-    attention: {
-      stateChanged: attentionStateChanged,
-      promptFailed,
-    },
+    attention: { promptFailed },
+    agentStateOf: async () => agent.state,
     now: () => Date.now(),
     transact: async <T>(fn: () => Promise<T>): Promise<T> => await fn(),
     afterCommit: (step: () => void | Promise<void>) => {
@@ -294,7 +292,13 @@ function harness(
     broadcast,
     // Which key aborts which CLI is the fact under test, and a stubbed table
     // would let the manifests drift from it.
-    harnessInterrupt,
+    harnessInterrupt: (kind) => {
+      const interrupt = harnessInterrupt(kind)
+      return {
+        ...interrupt,
+        quitsWhenIdle: options.interruptQuitsWhenIdle ?? interrupt.quitsWhenIdle,
+      }
+    },
     prepareSend: options.prepareSend ?? vi.fn(async () => {}),
     ownerOf: options.ownerOf ?? (async () => (options.owner === undefined ? ALICE : options.owner)),
     clearDraftIfText: async ({ text, sessionId }) => {
@@ -356,7 +360,6 @@ function harness(
     rejected,
     answered,
     promptFailed,
-    attentionStateChanged,
     setSessionDraft,
     getDraft: () => draft,
     applied,
@@ -386,8 +389,8 @@ function harness(
       ;(session as unknown as { status: string }).status = status
     },
     /** The harness starting or finishing a turn. */
-    setPhase: (phase: string) => {
-      ;(session as unknown as { agentState: Record<string, unknown> }).agentState.phase = phase
+    setState: (state: AgentState) => {
+      agent.state = state
     },
   }
 }
@@ -450,17 +453,15 @@ describe('SessionInbox persistence completion', () => {
   })
 })
 
-describe('SessionInbox: a stored errored phase holds nothing (POD-4775)', () => {
-  // The server's `errored` phase is its copy of the agent's state. It used to
+describe('SessionInbox: a saved error holds nothing (POD-4775)', () => {
+  // The server's saved error is its copy of the agent's state. It used to
   // refuse new sends and stop forwarding queued rows; whether the agent can
   // take input now is the daemon's to answer when it types.
   const erred = (h: ReturnType<typeof harness>) =>
-    Object.assign(h.session, {
-      agentState: {
-        phase: 'errored',
-        since: '2026-08-22T10:00:00.000Z',
-        error: { class: 'usage_limit', retryable: false, detail: 'API quota exhausted' },
-      },
+    h.setState({
+      state: 'error',
+      since: '2026-08-22T10:00:00.000Z',
+      error: { class: 'usage_limit', retryable: false, detail: 'API quota exhausted' },
     })
 
   it('an agent send reaches the daemon at once while the session reads errored', async () => {
@@ -916,11 +917,11 @@ describe('SessionInbox authorization and identity', () => {
   /**
    * THE EDGE THAT KEEPS THE REFUSAL FROM BECOMING A BAN. A menu is a reason to
    * refuse a send; it is not a reason to stop queueing generally. Once the
-   * phase leaves needs_user the same send queues as it did before.
+   * agent leaves its request the same send queues as it did before.
    */
   it('queues a Claude send again once the menu has resolved', async () => {
     vi.useFakeTimers()
-    const h = harness({ agentKind: 'claude-code', phase: 'idle' })
+    const h = harness({ agentKind: 'claude-code', state: 'idle' })
 
     expect(
       await h.inbox.sendText({ writer: messageTestWriter(), sessionId: SID, text: 'now ok' }),
@@ -969,7 +970,7 @@ describe('SessionInbox authorization and identity', () => {
   // which held send the operator meant.
   it('cancels the delayed chat submit before forwarding native Codex Escape', async () => {
     vi.useFakeTimers()
-    const h = harness({ agentKind: 'codex', phase: 'working' })
+    const h = harness({ agentKind: 'codex', state: 'working' })
     const principal = testClientPrincipal('browser-1')
     const client = { id: 'client-1' } as ClientConn
 
@@ -1010,7 +1011,7 @@ describe('SessionInbox authorization and identity', () => {
   // interrupted and let the ledger retract its newest held operator send.
   it('reports a native Codex Escape with no queued row as a pending retraction', async () => {
     vi.useFakeTimers()
-    const h = harness({ agentKind: 'codex', phase: 'working' })
+    const h = harness({ agentKind: 'codex', state: 'working' })
     const principal = testClientPrincipal('browser-1')
     const client = { id: 'client-1' } as ClientConn
 
@@ -1026,9 +1027,29 @@ describe('SessionInbox authorization and identity', () => {
     expect(h.interrupted).not.toHaveBeenCalled()
   })
 
+  it('recognizes the guarded stop key during a working turn with an open offer', async () => {
+    const h = harness({ agentKind: 'codex', state: 'working', interruptQuitsWhenIdle: true })
+    Object.assign(h.session, {
+      offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
+    })
+    const key = Buffer.from(harnessInterrupt('codex').bytes).toString('base64')
+    const press = () =>
+      h.inbox.handleControllerInput(
+        testClientPrincipal('browser-1'),
+        { id: 'client-1' } as ClientConn,
+        SID,
+        key,
+      )
+    await press()
+    expect(h.interruptedPending).toHaveBeenCalledWith({ sessionId: SID })
+    h.setState({ state: 'idle', since: 't' })
+    await press()
+    expect(h.interruptedPending).toHaveBeenCalledTimes(1)
+  })
+
   it('logs a failed native pending retraction while forwarding Escape immediately', async () => {
     vi.useFakeTimers()
-    const h = harness({ agentKind: 'codex', phase: 'working' })
+    const h = harness({ agentKind: 'codex', state: 'working' })
     const logs = captureLogs()
     h.interruptedPending.mockRejectedValueOnce(new Error('native retraction write failed'))
     try {
@@ -1048,7 +1069,7 @@ describe('SessionInbox authorization and identity', () => {
 
   it('does not cancel a chat send for Escape from a non-controlling terminal client', async () => {
     vi.useFakeTimers()
-    const h = harness({ agentKind: 'codex', phase: 'working' })
+    const h = harness({ agentKind: 'codex', state: 'working' })
     const principal = testClientPrincipal('browser-2')
     const client = { id: 'client-2' } as ClientConn
 
@@ -1179,7 +1200,7 @@ describe('SessionInbox authorization and identity', () => {
   // A shell's interrupt is the same interrupt mode of one durable row (POD-8383): its machine
   // presses the shell's interrupt key before it types the row.
   it('interrupt-urgency text to a working shell is one durable row in the interrupt mode', async () => {
-    const h = harness({ agentKind: 'shell', phase: 'working' })
+    const h = harness({ agentKind: 'shell', state: 'working' })
     expect(
       await h.inbox.interruptText({
         writer: messageTestWriter(),
@@ -1201,12 +1222,12 @@ describe('SessionInbox authorization and identity', () => {
   it.each([
     'idle',
     'working',
-  ] as const)('interrupt-urgency text to a %s agent is one durable row in the interrupt mode', async (phase) => {
+  ] as const)('interrupt-urgency text to a %s agent is one durable row in the interrupt mode', async (state) => {
     vi.useFakeTimers()
     try {
       const h = harness({
         agentKind: 'codex',
-        phase,
+        state,
         hasBoundDriver: true,
       })
 
@@ -1229,7 +1250,7 @@ describe('SessionInbox authorization and identity', () => {
   })
 
   it('a repeated interrupt of the same message is one row', async () => {
-    const h = harness({ agentKind: 'codex', phase: 'working' })
+    const h = harness({ agentKind: 'codex', state: 'working' })
     const send = {
       writer: messageTestWriter(),
       sessionId: SID,
@@ -1247,7 +1268,7 @@ describe('SessionInbox authorization and identity', () => {
     try {
       const h = harness({
         agentKind: 'opencode',
-        phase: 'working',
+        state: 'working',
       })
 
       await h.inbox.interruptText({
@@ -1431,8 +1452,8 @@ describe('SessionInbox durable wake reconciliation', () => {
 
   it.each([
     ['already-live', { status: 'live' }],
-    ['errored-live', { status: 'live', phase: 'errored' }],
-    ['logged-out-live', { status: 'live', phase: 'errored', condition: 'logged-out' }],
+    ['errored-live', { status: 'live', state: 'error' }],
+    ['logged-out-live', { status: 'live', state: 'error', condition: 'logged-out' }],
     ['archived', { status: 'exited', archived: true }],
     ['unsupported-no-resume', { status: 'exited', resumable: false }],
   ] as const)('does not reconstruct a wake for %s', async (_name, options) => {
@@ -1463,7 +1484,7 @@ describe('shell rows held past the typing loop', () => {
   it('cancels a held shell row when the CLI transcript reports an interrupt', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
-    const h = harness({ agentKind: 'shell', transcriptAvailable: true, phase: 'idle' })
+    const h = harness({ agentKind: 'shell', transcriptAvailable: true, state: 'idle' })
     // A row an earlier delivery took and released (attempts>0, no machine holds it): it is
     // withdrawn here, with no machine to ask.
     h.rows.push({
@@ -1488,10 +1509,31 @@ describe('shell rows held past the typing loop', () => {
     })
   })
 
+  it('keeps the message that asked for the interrupt when its marker arrives (POD-9465)', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(0)
+    const h = harness({ agentKind: 'claude-code', transcriptAvailable: true, state: 'idle' })
+    h.rows.push({
+      delivery: 'interrupt',
+      id: 'instead',
+      sessionId: SID,
+      queuedAt: 1,
+      text: 'do this instead',
+      attempts: 1,
+      deliveryOwner: null,
+      inputOrigin: 'controller',
+      principal: agentPrincipal(),
+      sourceMessageId: 'message-instead',
+    })
+    await h.inbox.onTranscriptDelta(SID, [{ event: 'interrupt', ts: new Date(5).toISOString() }])
+    expect(h.rows).toHaveLength(1)
+    expect(h.interrupted).not.toHaveBeenCalled()
+  })
+
   it('leaves a queued delivery to an interrupt marker older than it, or one without a time (POD-9055)', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(0)
-    const h = harness({ agentKind: 'shell', transcriptAvailable: true, phase: 'idle' })
+    const h = harness({ agentKind: 'shell', transcriptAvailable: true, state: 'idle' })
     h.rows.push({
       delivery: 'when-ready',
       id: 'shell-later',
@@ -1851,7 +1893,7 @@ describe('server-family drain via the runtime contract [POD-2291]', () => {
 
   it('asks for the delivery during a busy turn without any server readiness polling', async () => {
     vi.useFakeTimers()
-    const h = harness({ phase: 'working' })
+    const h = harness({ state: 'working' })
     await queueOne(h, 'msg_srv_3', 'msg_srv_3')
     await vi.advanceTimersByTimeAsync(0)
     const asked = h.ensured.length
@@ -2081,7 +2123,7 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
   })
 
   it('asks for the delivery again when the AskUserQuestion menu clears', async () => {
-    const h = harness({ phase: 'needs_user', transcriptAvailable: true, agentKind: 'shell' })
+    const h = harness({ state: 'blocked', transcriptAvailable: true, agentKind: 'shell' })
 
     await h.inbox.queueText({
       writer: messageTestWriter(),
@@ -2098,11 +2140,11 @@ describe('queued input that nothing would come back for [POD-1703]', () => {
     // The person answers the menu. Pre-fix "the next re-arm" meant a daemon
     // bind, which a healthy long-lived session never performs, so an offer
     // clicked during a permission prompt hung indefinitely.
-    h.setPhase('idle')
+    h.setState({ state: 'idle', since: 't' })
     await h.inbox.stateChanged({
       sessionId: SID,
-      prev: { phase: 'needs_user', since: 't' } as never,
-      next: { phase: 'idle', since: 't' } as never,
+      prev: { state: 'blocked', since: 't' },
+      next: { state: 'idle', since: 't' },
     })
     await new Promise((resolve) => setTimeout(resolve, 0))
 
@@ -2219,26 +2261,6 @@ describe('offer retirement before inbox admission', () => {
     await vi.advanceTimersByTimeAsync(500)
     expect(h.rows).toEqual([])
     expect(h.answered).toEqual([])
-  })
-})
-
-describe('async ownership at attention delivery', () => {
-  it.each([ALICE, null, undefined])('delivers only a resolved owner (%s)', async (owner) => {
-    const h = harness({ ownerOf: async () => owner })
-    const input = {
-      sessionId: SID,
-      prev: undefined,
-      next: { phase: 'idle' as const, since: '2026-09-07T12:00:00.000Z', nativeSubagentCount: 0 },
-    }
-    await h.inbox.stateChanged(input)
-    if (owner) {
-      expect(h.attentionStateChanged).toHaveBeenCalledExactlyOnceWith({
-        ...input,
-        ownerUserId: ALICE,
-      })
-    } else {
-      expect(h.attentionStateChanged).not.toHaveBeenCalled()
-    }
   })
 })
 
@@ -2627,8 +2649,8 @@ describe('a drain asks for its next delivery (POD-8062)', () => {
     await h.inbox.drain(SID, { justBound: false })
     expect(asked).toEqual([SID])
     // A turn boundary.
-    const working = { phase: 'working', since: 't' } as never
-    const idle = { phase: 'idle', since: 't' } as never
+    const working: AgentState = { state: 'working', since: 't' }
+    const idle: AgentState = { state: 'idle', since: 't' }
     await h.inbox.stateChanged({ sessionId: SID, prev: working, next: idle })
     await new Promise((resolve) => setTimeout(resolve, 0))
     expect(asked).toEqual([SID, SID])

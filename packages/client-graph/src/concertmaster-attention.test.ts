@@ -3,12 +3,15 @@
  * on the shared session model every surface reads (sidebar row, tab dot, deck
  * word, motion timer), and only while the `concertmaster` feature is on.
  */
-import { agentBadge, sessionDotTone } from '@podium/client-core/values'
+
+import { attentionGroup } from '@podium/client-core/focus'
+import { agentBadge, motionPhase, sessionDotTone } from '@podium/client-core/values'
+import type { SeatSessionFacts } from '@podium/model/browser'
 import { describe, expect, it } from 'vitest'
 import { seedInstancePreferences } from './instance-preferences-fixture'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import type { SliceSession } from './shared/slice-types'
-import { attentionGroup, motionPhase } from './worklist/rollup'
 import { sidebarSessionFacts } from './worklist/sidebar-row'
 
 const stamp = '2026-12-02T11:00:00.000Z'
@@ -21,14 +24,15 @@ const row = (patch: object = {}) =>
     status: 'live',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     concertmaster: true,
-    agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' }, nativeSubagentCount: 0 },
+    agentState: { state: 'idle', since: stamp, outcome: 'done' },
     ...patch,
   }) as SliceSession
 
 function poolWith(value: SliceSession, feature: boolean) {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: [{ kind: 'session', id: value.sessionId, value: value as never }],
@@ -68,13 +72,14 @@ describe("a Concertmaster's open ask", () => {
   it('the sidebar rules read it as a non-offer ask, even while the agent works', () => {
     const working = row({
       concertmasterAskedAt: asked,
-      agentState: { phase: 'working', since: stamp, nativeSubagentCount: 0 },
+      agentState: { state: 'working', since: stamp },
     })
-    expect(attentionGroup(working)).toBe('needsYou')
-    expect(attentionGroup(working, false)).toBe('needsYou')
-    // Under a finished row too: unlike an offer, closing does not retire it.
-    expect(motionPhase(working, true)).toBe('waiting')
+    const facts = working as SeatSessionFacts
+    expect(attentionGroup(facts)).toBe('needsYou')
+    expect(motionPhase(facts, false)).toBe('waiting')
+    // A closed task is Done, including a seat that used to have an open ask.
+    expect(motionPhase(facts, true)).toBe('done')
     expect(sidebarSessionFacts(working).waitingOpen?.sinceMs).toBe(Date.parse(asked))
-    expect(agentBadge(working as never)).toMatchObject({ tone: 'attention', label: 'needs you' })
+    expect(agentBadge(working as never)).toMatchObject({ tone: 'attention', label: 'Needs you' })
   })
 })

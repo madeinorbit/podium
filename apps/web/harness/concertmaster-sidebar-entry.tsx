@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 // A Concertmaster's sidebar row in each of its states (POD-7705, mark A of
 // POD-7703): the shipping row (`WorklistIssueRow`) over a real pool, its
 // companion deciding the face and the words, the `concertmaster` feature on.
@@ -38,7 +39,7 @@ const STATES: { id: string; label: string; selected?: boolean; session: object }
     session: {
       concertmasterAskedAt: ago(9 * MIN),
       concertmasterAskCount: 2,
-      agentState: { phase: 'idle', since: ago(9 * MIN), idle: { kind: 'done' } },
+      agentState: { state: 'idle', since: ago(9 * MIN), outcome: 'done' },
     },
   },
   {
@@ -47,59 +48,60 @@ const STATES: { id: string; label: string; selected?: boolean; session: object }
     session: {
       concertmasterAskedAt: ago(3 * MIN),
       concertmasterAskCount: 1,
-      agentState: { phase: 'working', since: ago(4 * MIN) },
+      agentState: { state: 'working', since: ago(4 * MIN) },
     },
   },
   {
     id: 'working',
     label: 'Working',
-    session: { agentState: { phase: 'working', since: ago(4 * MIN + 12_000) } },
+    session: { agentState: { state: 'working', since: ago(4 * MIN + 12_000) } },
   },
   {
     id: 'helpers',
     label: 'Waiting on helpers',
     session: {
       agentState: {
-        phase: 'idle',
+        state: 'idle',
         since: ago(18 * MIN),
-        idle: { kind: 'done' },
-        awaitingSubagents: true,
-        nativeSubagentCount: 3,
+        outcome: 'done',
+        outcome: 'done',
+        waitingOn: { agents: 3, commands: 0, timers: 0 },
       },
     },
   },
   {
     id: 'question',
     label: 'Asking in its terminal',
-    session: { agentState: { phase: 'needs_user', since: ago(2 * MIN) } },
+    session: { agentState: { state: 'blocked', since: ago(2 * MIN) } },
   },
   {
     id: 'idle',
     label: 'Idle',
-    session: { agentState: { phase: 'idle', since: ago(25 * MIN), idle: { kind: 'done' } } },
+    session: { agentState: { state: 'idle', since: ago(25 * MIN), outcome: 'done' } },
   },
   {
     id: 'hibernated',
     label: 'Hibernated',
     session: {
       status: 'hibernated',
-      agentState: { phase: 'idle', since: ago(3 * 60 * MIN), idle: { kind: 'done' } },
+      agentState: { state: 'idle', since: ago(3 * 60 * MIN), outcome: 'done' },
     },
   },
   {
     id: 'selected',
     label: 'Selected, working',
     selected: true,
-    session: { agentState: { phase: 'working', since: ago(4 * MIN + 12_000) } },
+    session: { agentState: { state: 'working', since: ago(4 * MIN + 12_000) } },
   },
   {
     id: 'plain',
     label: 'Not a Concertmaster (unchanged)',
-    session: { concertmaster: false, agentState: { phase: 'working', since: ago(12 * MIN) } },
+    session: { concertmaster: false, agentState: { state: 'working', since: ago(12 * MIN) } },
   },
 ]
 
 const pool = new MobxPool({ selectedIssueId: 'selected', coarseNow: now })
+reportAgents(pool)
 pool.apply({
   type: 'replace',
   rows: STATES.flatMap(({ id, session }, i) => [
@@ -129,7 +131,7 @@ pool.apply({
         archived: false,
         concertmaster: true,
         createdAt: ago(2 * 24 * 60 * MIN),
-        lastActiveAt: ago(MIN),
+        activityAt: ago(MIN),
         ...session,
       },
     },

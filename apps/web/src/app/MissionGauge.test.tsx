@@ -5,7 +5,8 @@ import { afterEach, expect, it } from 'vitest'
 import { MissionGauge } from './MissionGauge'
 
 afterEach(cleanup)
-const full = (buckets: FullDeck['buckets'], computing = false) => ({ buckets, computing }) as FullDeck
+const full = (buckets: FullDeck['buckets'], computing = false) =>
+  ({ buckets, computing }) as FullDeck
 
 it('shows task counts above wordless proportional segments and no crew chip', () => {
   render(
@@ -15,14 +16,14 @@ it('shows task counts above wordless proportional segments and no crew chip', ()
     />,
   )
   expect(screen.getByTestId('mission-gauge-counts').textContent).toBe(
-    '4 done3 working2 waiting3 to do',
+    '4 done3 working2 not working3 to do',
   )
   const bands = screen.getAllByTestId('mission-gauge-band')
   expect(bands.map((b) => b.getAttribute('data-s'))).toEqual(['done', 'working', 'waiting', 'todo'])
   expect(bands.map((b) => b.style.flexGrow)).toEqual(['4', '3', '2', '3'])
   expect(bands.every((b) => b.textContent === '')).toBe(true)
   expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
-    '4 of 12 tasks done, 3 working, 2 waiting, 3 to do',
+    '4 of 12 tasks done, 3 working, 2 not working, 3 to do',
   )
   expect(screen.queryByTestId('mission-live-chip')).toBeNull()
 })
@@ -42,12 +43,10 @@ it('keeps the full accessible reading when zero buckets have no visible key or s
       working={0}
     />,
   )
-  expect(screen.getByTestId('mission-gauge-counts').textContent).toBe(
-    '1 waiting',
-  )
+  expect(screen.getByTestId('mission-gauge-counts').textContent).toBe('1 not working')
   expect(screen.getAllByTestId('mission-gauge-band')).toHaveLength(1)
   expect(screen.getByRole('img').getAttribute('aria-label')).toBe(
-    '0 of 1 tasks done, 0 working, 1 waiting, 0 to do',
+    '0 of 1 tasks done, 0 working, 1 not working, 0 to do',
   )
 })
 

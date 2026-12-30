@@ -44,7 +44,7 @@ export async function seedAgentSessions(
       spawnFailure: null,
       durableLabel: `label-${id}`,
       createdAt: '2026-11-24T00:00:00.000Z',
-      lastActiveAt: '2026-11-24T00:00:00.000Z',
+      finalActivityAt: '2026-11-24T00:00:00.000Z',
       geometry: { cols: 80, rows: 24 },
       archived: false,
       workState: null,

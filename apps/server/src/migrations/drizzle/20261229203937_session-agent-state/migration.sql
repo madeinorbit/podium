@@ -1,0 +1,20 @@
+CREATE TABLE `session_agent_state` (
+	`session_id` text NOT NULL,
+	`state` text NOT NULL,
+	`since` text NOT NULL,
+	`need_kind` text,
+	`outcome` text,
+	`error_class` text,
+	`waiting_agents` integer NOT NULL,
+	`waiting_commands` integer NOT NULL,
+	`waiting_timers` integer NOT NULL,
+	`turn_started_at` text,
+	`turn_finished_at` text,
+	`working_ms_total` integer,
+	`content_json` text,
+	`observed_at` text NOT NULL,
+	`machine_id` text NOT NULL,
+	`saved_at` integer NOT NULL,
+	`workspace_id` text NOT NULL,
+	CONSTRAINT `session_agent_state_pk` PRIMARY KEY(`workspace_id`, `session_id`)
+);

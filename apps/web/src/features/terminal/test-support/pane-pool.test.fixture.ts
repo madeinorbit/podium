@@ -5,8 +5,9 @@ import {
   type ConversationCacheOptions,
   DraftStore,
 } from '@podium/client-core/conversation'
+import { storedSession } from '@podium/client-core/demo'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionValues } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { machineRecords } from '@podium/client-core/test-support/machine-records'
 import { createReplicaFixture } from '@podium/client-core/test-support/replica'
@@ -15,7 +16,7 @@ import { ChatContextSource } from '@podium/client-graph/chat-context-source'
 import { createWorklistPool } from '@podium/client-graph/create'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { headerEntities } from '@podium/client-graph/header-entities'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { liveFixture, reportAgents } from '@podium/client-graph/live-fixture'
 import { NOTICE_ENTITIES } from '@podium/client-graph/notice-schema'
 import { NoticeSource } from '@podium/client-graph/notice-source'
 import type { MobxPool } from '@podium/client-graph/pool'
@@ -39,7 +40,7 @@ import { useEffect, useMemo, useSyncExternalStore } from 'react'
 import { poolFixtureStore } from '@/test-support/pool-issue-fixture'
 
 type PaneInputs = {
-  sessions: readonly SessionMeta[]
+  sessions: readonly (SessionMeta & Partial<SessionValues>)[]
   issues?: readonly unknown[]
   machines: readonly MachineWire[]
   panelMode: Record<string, 'chat' | 'native'>
@@ -105,14 +106,16 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
     // Historical display fixtures put companion names/login on the session.
     // Materialize their authoritative machine rows and leave only stored IDs.
     const machines = [...input.machines]
+    const running = new Set<string>()
     const sessions = input.sessions.map((value) => {
+      if (value.status === 'live' || value.status === 'starting') running.add(value.sessionId)
       const {
         machineName,
         condition,
         handoffTarget,
         displayRef: _displayRef,
         ...session
-      } = value as SessionView
+      } = value
       const machineId = session.machineId ?? asMachineId(`fixture-machine:${session.sessionId}`)
       if (!machines.some((machine) => machine.id === machineId))
         machines.push({
@@ -140,7 +143,7 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
           name: handoffTarget,
           online: true,
         } as unknown as MachineWire)
-      return { ...session, machineId, handoffTargetMachineId } as SessionMeta
+      return { ...session, machineId, handoffTargetMachineId }
     })
     state = { ...normalized, replica, dockShells: {}, reposLoaded: true }
     runInAction(() => {
@@ -170,7 +173,7 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
       'machineAccess',
       machineRows.filter((row) => row.entity === 'machineAccess').map((row) => row.value) as never,
     )
-    replica.applySnapshot('sessions', sessions)
+    replica.applySnapshot('sessions', sessions.map(storedSession))
     for (const listener of listeners) listener()
     if (!pool) {
       const transactions = createPoolTransactions({
@@ -191,6 +194,8 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
       pool = fullDevice(handle.pool)
       // These suites control confirmation independently of a network spawn.
       pool.attachTransactions({ mutate: transactions.mutate, spawnPrompts })
+      // What each running agent does arrives on the activity feed.
+      reportAgents(pool, undefined, replica, running)
       sessionPaneView(pool)
       pool.sources.register(SESSION_PANE_ENTITIES, new SessionPaneSource(runtime))
       pool.sources.register(NOTICE_ENTITIES, new NoticeSource(noticeSourcePorts(runtime)))

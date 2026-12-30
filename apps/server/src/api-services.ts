@@ -262,6 +262,7 @@ import type { WorkspaceLimitsOf } from './plan-limits'
 import { ownedSessionIds } from './private-resources'
 import { MachineRepoDiscovery } from './repo-discovery'
 import { inferRepoFromRoots, RepoRegistry } from './repo-registry'
+import { savedReadingName } from './saved-reading-name'
 import type { ServerCapabilities } from './server-mode'
 import { soleMemberFor } from './sole-member'
 import { STEWARD_EVENT_LIMIT, StewardService, stewardNoticeSender } from './steward'
@@ -748,9 +749,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       now,
       failMessagesToRemovedSessions: async (scope, sessionIds, opts) =>
         await messages.failMessagesToRemovedSessions(scope, sessionIds, opts),
-      // The stop rule's input (POD-8055): the saved activity, read in the park's transaction.
-      savedActivity: async (sessionId) =>
-        (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
     },
     recordParticipation: async (writer, issueId, user, via) =>
       await issues.attention.recordParticipation(writer, issueId, user, via),
@@ -1844,6 +1842,14 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       // `awaitAgent` re-reads its rows at each change of the workspace's log, from any process
       // (POD-8164).
       changes: (listener) => store.database.wakeUps.subscribe(store.workspaceId, listener),
+      sessionNow: async (sessionId) => (await savedReadings.sessionNow([sessionId])).get(sessionId),
+      agentStateChanged: (sessionId, listener) => {
+        const name = savedReadingName('session.agentState', sessionId)
+        return store.database.wakeUps.subscribeSavedReadings(store.workspaceId, (names) => {
+          // No names: the transport reconnected, and any value may have changed.
+          if (names === undefined || names.includes(name)) listener()
+        })
+      },
       // Parent-await consume-on-ack (POD-917/POD-923).
       retireNotificationFact: async (factKey, target) => {
         await store.notificationFacts.retire(factKey, target, new Date(now()).toISOString())
@@ -2101,8 +2107,6 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
         leftToMachine,
         mayHaveArrived,
       ),
-    savedActivity: async (sessionId) =>
-      (await store.savedReadings.sessionActivities([sessionId])).get(sessionId)?.value,
     arbitrate: (writer) => issueArbitration.wrap(writer),
   })
   // One transaction around an attach: the new issue, its edge, the session's row, the cleanup.
@@ -2135,6 +2139,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
     sessionById: async (sessionId) => await sessionRecords.byId(sessionId),
     // Relayed and MCP capabilities, resolved in this store (POD-7558), from rows (POD-8187).
     principalFor: async (capability) => await sessionPrincipals.principalFor(capability),
+    connectedMachines: async () => await machines.connectedSet(),
     listSessionsForIssue: async (worktreePath, issueId, forUser) =>
       await sessionRecords.listForIssue(
         worktreePath,
@@ -2143,7 +2148,7 @@ export async function composeApiServices(parts: ApiServiceParts): Promise<ApiSer
       ),
     executionFacts: {
       rows: async (ids) => await readIssues(store.issues, ids),
-      store: { grants: store.grants, sessions: store.sessions },
+      store: { grants: store.grants, sessions: store.sessions, savedReadings: store.savedReadings },
     },
     mailVisibleIds: async (capability, ids) => await messageGate.visibleMailIds(capability, ids),
     // Starting work in a task's worktree needs `use` there (POD-6296, Q4).

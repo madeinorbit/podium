@@ -26,7 +26,7 @@ describe('phone wake outcome', () => {
       agentKind: 'claude-code',
       resumable: true,
       queuedMessageCount: 1,
-      lastActiveAt: '2026-11-13T06:00:00Z',
+      activityAt: '2026-11-13T06:00:00Z',
       agentState: { phase: 'idle', since: '2026-11-13T05:39:12Z' },
     }
     const move = (status: string, stoppedAt?: string) =>

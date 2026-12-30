@@ -3,9 +3,8 @@
  *
  * The column says whether a session waits for the user, as the "asking" rule
  * reads the record its builder makes: an offer no later input made stale, or
- * an agent state (runtime turn state over observation checkpoint over the
- * row) that needs the user, errored, or idles on a question or an approval;
- * never for an archived or deleted session. The migration's triggers write
+ * the final state of a session that stopped blocked or on an error
+ * (POD-9451); never for an archived or deleted session. The migration's triggers write
  * it. Here each input is written through the store's own write paths, and
  * after every write the column must equal the JavaScript rule over the
  * session's built record, the answer key. The migration's backfill is held to
@@ -21,6 +20,7 @@ import {
   asSessionId,
   firstAdminMemberId,
   matchesWhere,
+  type SessionFinalState,
   type SessionId,
 } from '@podium/model'
 import { openDatabase } from '@podium/runtime/sqlite'
@@ -61,6 +61,8 @@ const state = (
   nativeSubagentCount: 0,
   ...(idle ? { idle: { kind: idle } } : {}),
 })
+
+const final = (state: SessionFinalState['state']): SessionFinalState => ({ state, since: at(-60) })
 
 describe('sessions.asks_user follows every writer of its inputs', () => {
   let store: SessionStore
@@ -105,7 +107,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       spawnFailure: null,
       durableLabel: `podium-${id}`,
       createdAt: at(-600),
-      lastActiveAt: at(-1),
+      finalActivityAt: at(-1),
       geometry: { cols: 120, rows: 40 },
       archived: false,
       workState: null,
@@ -132,7 +134,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
   /** Drive the production insert/column writes, without the fixture upsert's existence read. */
   async function upsert(
     id: string,
-    over: Partial<Pick<SessionRow, 'agentState' | 'archived' | 'issueId'>> = {},
+    over: Partial<Pick<SessionRow, 'finalState' | 'archived' | 'issueId'>> = {},
   ): Promise<void> {
     const previous = rows.get(id)
     const next = { ...(previous ?? row(id)), ...over }
@@ -142,8 +144,8 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
       return
     }
     const columns: SessionColumnPatch = {}
-    if ('agentState' in over)
-      columns.agentStateJson = over.agentState ? JSON.stringify(over.agentState) : null
+    if ('finalState' in over)
+      columns.finalStateJson = over.finalState ? JSON.stringify(over.finalState) : null
     if ('archived' in over) columns.archived = over.archived
     if ('issueId' in over) columns.issueId = over.issueId
     await pinned('session column update', async () => {
@@ -228,7 +230,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
 
   it('follows the offer: set, made stale by a later input, renewed, cleared', async () => {
     const id = 's-offer'
-    await upsert(id, { agentState: state('working') })
+    await upsert(id, { finalState: null })
     await follows(id, false)
     await store.sessions.setOffer(fixtureWriteScope(), asSessionId(id), {
       message: 'Ready',
@@ -257,43 +259,32 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     await follows(id, false)
   })
 
-  it('follows each agent phase of the row', async () => {
-    const id = 's-phases'
-    const cases: readonly [AgentRuntimeState | undefined, boolean][] = [
-      [undefined, false],
-      [state('unknown'), false],
-      [state('working'), false],
-      [state('needs_user'), true],
-      [state('compacting'), false],
-      [state('errored'), true],
-      [state('idle', 'done'), false],
-      [state('idle', 'question'), true],
-      [state('idle', 'open_todos'), false],
-      [state('idle', 'approval'), true],
-      [state('idle', 'interrupted'), false],
-      [state('idle'), false],
-      [state('ended'), false],
-      [state('needs_user'), true],
-    ]
-    for (const [agentState, asks] of cases) {
-      await upsert(id, { agentState })
+  it('follows the final state (POD-9451)', async () => {
+    const id = 's-states'
+    for (const [finalState, asks] of [
+      [null, false],
+      [final('blocked'), true],
+      [final('error'), true],
+      [null, false],
+    ] as const) {
+      await upsert(id, { finalState })
       await follows(id, asks)
     }
   })
 
   it('follows the row alone: neither a checkpoint nor the observer lease overrides it (POD-7682, POD-7757)', async () => {
     const id = 's-checkpoint'
-    await upsert(id, { agentState: state('needs_user') })
+    await upsert(id, { finalState: final('blocked') })
     await follows(id, true)
     await lease(id)
     await follows(id, true)
     await runtime(id)
     await follows(id, true)
-    await upsert(id, { agentState: state('working') })
+    await upsert(id, { finalState: null })
     await follows(id, false)
     await lease(id)
     await follows(id, false)
-    await upsert(id, { agentState: state('idle', 'question') })
+    await upsert(id, { finalState: final('error') })
     await follows(id, true)
     // Deleting the lease or rebinding it leaves the row's answer.
     await store.observationCheckpoints.purge(asSessionId(id))
@@ -313,7 +304,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
 
   it('leaves out archived and deleted sessions, and takes a restored one back', async () => {
     const id = 's-archive'
-    await upsert(id, { agentState: state('needs_user'), issueId: asIssueId('iss_asks') })
+    await upsert(id, { finalState: final('blocked'), issueId: asIssueId('iss_asks') })
     await follows(id, true)
     await upsert(id, { archived: true })
     await follows(id, false)
@@ -331,16 +322,19 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
 
   it('follows the many-row upsert', async () => {
     const ids = ['s-many-a', 's-many-b', 's-many-c']
-    const write = async (states: (AgentRuntimeState | undefined)[]) => {
-      const next = ids.map((id, i) => ({ ...(rows.get(id) ?? row(id)), agentState: states[i] }))
+    const write = async (states: (SessionFinalState | null)[]) => {
+      const next = ids.map((id, i) => ({
+        ...(rows.get(id) ?? row(id, { status: 'exited' })),
+        finalState: states[i],
+      }))
       for (const r of next) rows.set(r.id, r)
       await seedSessionRows(store, fixtureWriteScope(), next)
     }
-    await write([state('needs_user'), state('working'), undefined])
+    await write([final('blocked'), null, null])
     await follows('s-many-a', true)
     await follows('s-many-b', false)
     await follows('s-many-c', false)
-    await write([state('working'), state('errored'), state('idle', 'question')])
+    await write([null, final('error'), final('blocked')])
     await follows('s-many-a', false)
     await follows('s-many-b', true)
     await follows('s-many-c', true)
@@ -348,7 +342,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
 
   it('pins offers, checkpoint deletes and 5/200 session writes with no trigger round trips', async () => {
     const id = asSessionId('s-pinned')
-    await upsert(id, { agentState: state('working') })
+    await upsert(id, { finalState: null })
     await pinned('offer insert', () =>
       store.sessions.setOffer(fixtureWriteScope(), id, {
         message: 'Ready',
@@ -372,7 +366,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
     await follows(id, false)
     for (const size of [5, 200]) {
       const batch = Array.from({ length: size }, (_, index) =>
-        row(`pin-${size}-${index}`, { agentState: state('needs_user') }),
+        row(`pin-${size}-${index}`, { finalState: final('blocked') }),
       )
       // POD-8153 removed whole-row bulk upserts: production inserts each new row
       // once and updates existing rows by column. The trigger must add no query.
@@ -388,7 +382,7 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
           for (const row of batch) {
             expect(
               await store.sessions.updateColumns(fixtureWriteScope(), row.id, {
-                agentStateJson: JSON.stringify(state('working')),
+                finalStateJson: null,
               }),
             ).toMatchObject({ kind: 'updated' })
           }
@@ -401,12 +395,12 @@ describe('sessions.asks_user follows every writer of its inputs', () => {
 
   it('updates flags inside the transaction and rolls them back with the source writes', async () => {
     const id = 's-rollback'
-    await upsert(id, { agentState: state('working') })
+    await upsert(id, { finalState: null })
     await expect(
       store.transact(async () => {
-        await upsert(id, { agentState: state('needs_user') })
+        await upsert(id, { finalState: final('blocked') })
         expect(await column(id)).toBe(1)
-        await upsert(id, { agentState: state('working') })
+        await upsert(id, { finalState: null })
         expect(await column(id)).toBe(0)
         throw new Error('roll back asking inputs')
       }),
@@ -461,7 +455,7 @@ describe.runIf(testStoreEngine() === 'pg')('asks_user maintenance on Postgres (P
         spawnFailure: null,
         durableLabel: `podium-${id}`,
         createdAt: at(-600),
-        lastActiveAt: at(-1),
+        finalActivityAt: at(-1),
         geometry: { cols: 120, rows: 40 },
         archived: false,
         workState: null,

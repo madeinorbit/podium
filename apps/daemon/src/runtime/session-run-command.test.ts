@@ -311,6 +311,27 @@ describe('the session.run kind, on the daemon', () => {
     expect(f.calls).toEqual([])
   })
 
+  it('restates the agent state when the process that ran before goes on (POD-9448)', async () => {
+    // The server set its copy to `unknown` when it handed the run over.
+    const setup = () => {
+      const f = fake()
+      const restated: string[] = []
+      const kind = sessionRunCommand({
+        ...f.deps,
+        restateAgentState: (id) => restated.push(id),
+      })
+      return { f, kind, restated }
+    }
+    const wake = setup()
+    wake.f.held.set(SID, { state: 'running', cwd: '/live' })
+    await wake.kind.run(body(), context())
+    expect(wake.restated).toEqual([SID])
+    const started = setup()
+    await started.kind.run(body(), context())
+    expect(started.f.starts).toHaveLength(1)
+    expect(started.restated).toEqual([])
+  })
+
   it('restates the held bind when a wake finds the process running (POD-7956)', async () => {
     // The park this wake overtook was cancelled before it ended anything: the server's row reads
     // `starting` and only a bind makes it live again.
@@ -510,11 +531,21 @@ describe('the session.run kind, on the daemon', () => {
     // Live, 2026-12-29: a sandbox woke, began this start and replaced its daemon five seconds later.
     it.each([
       ['a wake cut off before its process ran starts it, once', {}, 'succeeded', 1],
-      ['a wake before its first conversation also continues', { fresh: true, seen: true }, 'succeeded', 1],
+      [
+        'a wake before its first conversation also continues',
+        { fresh: true, seen: true },
+        'succeeded',
+        1,
+      ],
       ['a process that still runs is left alone', { alive: true }, 'failed', 0],
       ['a process probe that timed out proves nothing', { timeout: true }, 'failed', 0],
       ['a first start its binding never saw starts, once', { first: true }, 'succeeded', 1],
-      ['a first prompt its program may have had is not given twice', { first: true, seen: true }, 'failed', 0],
+      [
+        'a first prompt its program may have had is not given twice',
+        { first: true, seen: true },
+        'failed',
+        0,
+      ],
     ] as const)('%s', async (_name, given, state, starts) => {
       const facts: {
         alive?: boolean
@@ -529,7 +560,10 @@ describe('the session.run kind, on the daemon', () => {
       const binding = order.setup.spawn.binding
       if (facts.first || facts.fresh) delete order.setup.spawn.resume
       if (facts.first) {
-        order.wish = { origin: 'first-start', firstStart: { binding, initialPrompt: 'do the task' } }
+        order.wish = {
+          origin: 'first-start',
+          firstStart: { binding, initialPrompt: 'do the task' },
+        }
       }
       if (facts.seen) f.transitions.add(binding.transitionId)
       f.alive = facts.alive ?? false

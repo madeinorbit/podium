@@ -45,7 +45,7 @@ function fixture(size = 128) {
       archived: true,
       createdAt: '2020-01-01T00:00:00Z',
       stoppedAt: '2020-01-01T00:00:00Z',
-      lastActiveAt: '2020-01-01T00:00:00Z',
+      activityAt: '2020-01-01T00:00:00Z',
       readAt: '2020-01-02T00:00:00Z',
     }),
   )
@@ -103,13 +103,19 @@ it.each([
       (row) => row.sessionId,
     ),
   ).toEqual(['b', 'a', 'foreign-warm'])
-  expect(read.mock.calls.map((call) => call[1])).toEqual([
-    'b',
-    'b',
-    'a',
-    'a',
-    'file-tab',
-    'foreign-warm',
+  // Full tabs check presence. SessionModel also marks the resident row for
+  // its activity fields. Pin every read, including the marks, and no loads.
+  expect(read.mock.calls).toEqual([
+    ['session', 'b', 'mark'],
+    ['session', 'b'],
+    ['session', 'b', 'mark'],
+    ['session', 'a', 'mark'],
+    ['session', 'a'],
+    ['session', 'a', 'mark'],
+    ['session', 'a', 'mark'],
+    ['session', 'file-tab', 'mark'],
+    ['session', 'foreign-warm'],
+    ['session', 'foreign-warm', 'mark'],
   ])
   expect(ids).not.toHaveBeenCalled()
   expect(f.load).not.toHaveBeenCalled()
@@ -180,7 +186,11 @@ it('reads only the winning orphan while unrelated session history grows', () => 
   const read = vi.spyOn(f.pool, 'row'),
     ids = vi.spyOn(f.pool.queries, 'ids')
   expect(readOrphanWorkspaceSession(f.pool, '/synthetic/gone', null)?.sessionId).toBe('a')
-  expect(read.mock.calls.map((call) => call[1])).toEqual(['a'])
+  expect(read.mock.calls).toEqual([
+    ['session', 'a'],
+    ['session', 'a', 'mark'],
+  ])
+  expect(f.load).not.toHaveBeenCalled()
   expect(ids).not.toHaveBeenCalled()
 })
 it('preserves filesystem-root and Windows ancestor matching for the orphan fallback', () => {

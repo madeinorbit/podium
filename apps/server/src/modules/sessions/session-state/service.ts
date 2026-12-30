@@ -73,7 +73,7 @@ export interface SessionStatePrincipal {
 /** The only live-session fields this module may touch; derived from the canonical Session. */
 export type SessionStateRecord = Pick<
   Session,
-  'sessionId' | 'machineId' | 'lastActiveAt' | 'archived' | 'workState'
+  'sessionId' | 'machineId' | 'archived' | 'workState'
 > & { hasBoundDriver?: boolean }
 
 /**

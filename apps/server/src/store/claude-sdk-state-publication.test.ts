@@ -13,6 +13,7 @@ import {
   testSessionTerms,
 } from '../../../daemon/src/test-support/harness-drivers'
 import { SessionRegistry } from '../live/relay'
+import { agentStateNow, newForm } from '../test-support/agent-state-body'
 import { daemonAgentState } from '../test-support/daemon-agent-state'
 import { openTestStore } from '../test-support/open-test-store'
 
@@ -151,9 +152,8 @@ async function fixture() {
     const state = await handle.state()
     expect(state.phase).toBe(phase)
     if (workingMsTotal !== undefined) expect(state.workingMsTotal).toBe(workingMsTotal)
-    expect((await registry.live.sessions.sessionById(sessionId))?.agentState).toEqual(state)
-    const row = (await store.sessions.loadSessions()).find((session) => session.id === sessionId)
-    expect(row?.workingMsTotal).toBe(state.workingMsTotal)
+    const { turnFinishedAt: _, ...told } = newForm(state)
+    expect(await agentStateNow(store, sessionId)).toMatchObject(told)
     expect(await store.events.listRuntimeEvents(sessionId)).toEqual(
       emitted.filter((event) => event.t !== 'state'),
     )

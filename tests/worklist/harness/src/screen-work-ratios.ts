@@ -13,7 +13,8 @@ export const SCREEN_ACTIONS = [
   'machine-flip',
   'lane-change',
 ] as const
-export type ScreenAction = (typeof SCREEN_ACTIONS)[number]
+// The navigation probe also changes the record addressed by its reference.
+export type ScreenAction = (typeof SCREEN_ACTIONS)[number] | 'rename-by-ref'
 export interface ScreenWorkCell {
   action: ScreenAction
   /** The drawn rows plus their addressed neighbours, measured outside the window. */

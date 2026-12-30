@@ -402,7 +402,7 @@ async function sendText(
 ): Promise<CallToolResult> {
   const { node } = await taskState(ctx, report.id)
   const seat = options.session === undefined ? undefined : namedSeat(report, node, options.session)
-  const busy = (seat ?? seatOf(node))?.phase === 'working' && !options.now
+  const busy = (seat ?? seatOf(node))?.state === 'working' && !options.now
   const sent = await steeringOf(ctx).sendAsPerson({
     task: asIssueId(report.id),
     to: seat

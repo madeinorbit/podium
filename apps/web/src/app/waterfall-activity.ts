@@ -1,6 +1,7 @@
 import { useRequestClient } from '@podium/client-core/react'
 import type { SessionView } from '@podium/client-core/session-values'
 import { lazy } from '@podium/mobx-helpers'
+import { activitySample } from '@podium/model/browser'
 import { action, compareShallow, observableRef, reaction } from 'mobx'
 import { useEffect, useState } from 'react'
 import type { WaterfallActivitySample } from './flight-deck-waterfall'
@@ -44,7 +45,7 @@ export function useWaterfallActivity(
               next.set(
                 id,
                 (result.sessions?.[id] ?? [])
-                  .map((sample) => ({ at: Date.parse(sample.at), phase: sample.phase }))
+                  .map(activitySample)
                   .filter((sample) => Number.isFinite(sample.at)),
               )
             setSamples(next)

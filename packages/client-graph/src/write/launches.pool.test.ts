@@ -74,7 +74,7 @@ const sessionRow: Row = {
   archived: false,
   agentKind: 'claude-code',
   issueId: ISSUE,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   createdAt: stamp,
 }
 

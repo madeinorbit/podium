@@ -1,7 +1,16 @@
-import { asAgentIdentityId, asMachineId, asSessionId, firstAdminMemberId } from '@podium/model'
+import {
+  asAgentIdentityId,
+  asMachineId,
+  asSessionId,
+  firstAdminMemberId,
+  type SessionId,
+  savedOfAgentState,
+} from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import type { SessionPresentRow } from '../../store/saved-readings'
+import { readingsOf } from '../live-readings/session-now'
 import { SessionClientControl, type SessionClientControlPorts } from './client-control'
 import { type MachineReconcilerPorts, SessionMachineReconciler } from './machine-reconciler'
 import { Session } from './session'
@@ -76,7 +85,32 @@ function fixture() {
       events.push('commit')
     },
   }
-  return { session, events, entered, commit, repository }
+  const savedReadings = {
+    async sessionsPresent(ids: readonly SessionId[]): Promise<SessionPresentRow[]> {
+      expect(ids).toEqual([session.sessionId])
+      return [
+        {
+          sessionId: session.sessionId,
+          ownerUserId: session.ownerUserId,
+          status: session.status,
+          machineId: session.machineId,
+          createdAt: session.createdAt,
+          activityAt: null,
+          contextUse: undefined,
+          linkHolder: undefined,
+          saved: {
+            machineId: session.machineId,
+            value: savedOfAgentState(
+              { state: 'idle', since: session.createdAt, workingMsTotal: 7_000 },
+              session.createdAt,
+            ),
+          },
+        },
+      ]
+    },
+  }
+  const store = { savedReadings } as unknown as SessionTeardownPorts['store']
+  return { session, events, entered, commit, repository, store }
 }
 
 describe('durable session write ordering', () => {
@@ -85,6 +119,7 @@ describe('durable session write ordering', () => {
     const teardown = new SessionTeardown({
       sessions: new Map([[f.session.sessionId, f.session]]),
       repository: f.repository,
+      store: f.store,
       now: () => 0,
       autoContinue: { onSessionGone() {} },
       broadcastSessions() {},
@@ -108,6 +143,7 @@ describe('async session port boundaries', () => {
     f.session.requestedEffort = 'low'
     const plane = new SessionClientPlane({
       workspaceId: SELF_HOSTED_WORKSPACE_ID,
+      savedReadings: readingsOf(f.store),
       observerIdentity: {
         fence: async () => {
           await Promise.resolve()
@@ -126,6 +162,7 @@ describe('async session port boundaries', () => {
     expect(await plane.reattachMessageFor(f.session, f.session.machineId)).toMatchObject({
       type: 'reattach',
       model: 'selected-model',
+      workingMsTotal: 7_000,
       effort: 'low',
       observationGeneration: 7,
       observationBindingVersion: 4,

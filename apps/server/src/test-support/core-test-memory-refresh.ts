@@ -1,5 +1,11 @@
 /** Test-only observation of the state real local-refresh listeners apply in a Core. */
-import { type AgentRuntimeState, asMachineId, asSessionId, asUserId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  agentStateFromRuntime,
+  asMachineId,
+  asSessionId,
+  asUserId,
+} from '@podium/model'
 import { fixtureWriteScope } from '@podium/sync/testing'
 import type { AutoContinueController, AutoContinueDeps } from '../auto-continue'
 import type { DaemonLinks } from '../gateway/daemon-link-kind'
@@ -8,6 +14,7 @@ import { localRefreshOf } from '../modules/local-refresh'
 import type { SessionRepository } from '../modules/sessions/repository'
 import type { AutoContinueSettingsRefresh } from '../modules/sessions/settings-refresh'
 import { probeStatements, type StatementProbeHolder } from '../store/executor/statement-probe'
+import { saveAgentState } from './agent-state-body'
 import { seedSessionRow } from './session-row-seed'
 
 export type CoreMemoryRefreshOp =
@@ -126,9 +133,9 @@ export async function coreTestMemoryRefresh(registry: SessionRegistry) {
         const session = await controls.repository.materializeStoredSession(row)
         if (!session) throw new Error('retryable session could not be materialized')
         session.status = 'live'
-        session.agentState = retryable
         controls.repository.registerSession(session)
-        await controls.autoContinue.onStateChange(id, retryable)
+        await saveAgentState(store, id, retryable)
+        await controls.autoContinue.onStateChange(id, agentStateFromRuntime(retryable))
         return null
       }
       if (op.op === 'seal') {

@@ -1,6 +1,6 @@
 import { codexQuestionReplyText, parseCodexQuestionReplies } from '@podium/harness/browser'
 import { lazy } from '@podium/mobx-helpers'
-import type { AgentNeed, SessionId, SessionOffer, TranscriptItem } from '@podium/model'
+import type { AgentState, SessionId, SessionOffer, TranscriptItem } from '@podium/model'
 import type { PendingInteractionWire, TurnPreviewMessage } from '@podium/protocol'
 import { action, compareStructural, observable, observableRef, reaction } from 'mobx'
 import type { SocketHub } from '../socket-transport/socket-hub'
@@ -31,18 +31,13 @@ export {
 /** The addressed pool row. Reading this function in a reaction tracks its fields. */
 export interface ConversationSession {
   status?: string
-  agentPhase?: string
+  agentStateName?: ConversationContext['agentStateName']
   agentSince?: string
   agentError?: ConversationContext['agentError']
-  lastActiveAt?: string | null
   /** The activity time (the session model's `activityAt`, POD-8048). */
   activityAt?: string
   busy?: boolean | null
-  agentState?: {
-    phase?: string
-    since?: string
-    error?: ConversationContext['agentError']
-  } | null
+  agentState?: Pick<AgentState, 'state'> & Partial<AgentState>
   offer?: SessionOffer | null
   agentKind?: string
   /** What became of the history from before the item store (POD-9060). */
@@ -182,11 +177,11 @@ export class ConversationService {
       : (this.options.readSession?.()?.agentSince ??
           this.options.readSession?.()?.agentState?.since)
   }
-  @lazy get agentPhase(): string | undefined {
+  @lazy get agentStateName(): ConversationContext['agentStateName'] {
     return this.options.readContext
-      ? this.options.readContext().agentPhase
-      : (this.options.readSession?.()?.agentPhase ??
-          this.options.readSession?.()?.agentState?.phase)
+      ? this.options.readContext().agentStateName
+      : (this.options.readSession?.()?.agentStateName ??
+          this.options.readSession?.()?.agentState?.state)
   }
   @lazy get agentError(): ConversationContext['agentError'] {
     return this.options.readContext
@@ -197,9 +192,7 @@ export class ConversationService {
   @lazy get agentActivityAt(): string | undefined {
     return this.options.readContext
       ? this.options.readContext().agentActivityAt
-      : (this.options.readSession?.()?.activityAt ??
-          this.options.readSession?.()?.lastActiveAt ??
-          undefined)
+      : this.options.readSession?.()?.activityAt
   }
   @lazy get offer(): SessionOffer | null | undefined {
     return this.options.readContext

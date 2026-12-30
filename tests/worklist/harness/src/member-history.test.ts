@@ -1,4 +1,4 @@
-import { sidebarView } from '@podium/client-graph/worklist/sidebar'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 /**
  * POD-5423 (review finding 8): an issue's members group never walks the
  * issue's session history on a click or a single-row change. A heartbeat (the
@@ -8,6 +8,7 @@ import { sidebarView } from '@podium/client-graph/worklist/sidebar'
  * a decay deadline, a read that revives a finished seat, and a seat joining.
  */
 import { MobxPool } from '@podium/client-graph/pool'
+import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { directVisibility } from '@podium/client-graph/worklist/visible'
 import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
@@ -43,12 +44,13 @@ function build(scale: number) {
     sessionId: id,
     cwd: LANE,
     issueId: ROOT,
+    machineId: 'host',
     agentKind: 'codex',
     title: id,
     archived: false,
     status: 'exited',
     createdAt: '2026-01-01T00:00:00Z',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
     stoppedAt: '2026-01-01T00:00:00Z',
     readAt: '2026-01-02T00:00:00Z',
     ...extra,
@@ -60,12 +62,12 @@ function build(scale: number) {
     status: 'live',
     stoppedAt: undefined,
     readAt: undefined,
-    lastActiveAt: '2026-10-03T11:59:00Z',
-    agentState: { phase: 'working', since: '2026-10-03T11:00:00Z' },
+    activityAt: '2026-10-03T11:59:00Z',
+    agentState: { state: 'working', since: '2026-10-03T11:00:00Z' },
   })
   // Finished two hours ago, read at once: retained for its grace window only.
   const recent = session(RECENT, {
-    lastActiveAt: new Date(NOW - 2 * HOUR).toISOString(),
+    activityAt: new Date(NOW - 2 * HOUR).toISOString(),
     stoppedAt: new Date(NOW - 2 * HOUR).toISOString(),
     readAt: new Date(NOW - 2 * HOUR).toISOString(),
   })
@@ -102,6 +104,7 @@ function answers(pool: MobxPool) {
 async function run(scale: number) {
   const { root, history, seat, recent } = build(scale)
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  runInAction(() => reportAgents(pool).online('host', true))
   const publish = (rows: { kind: 'issue' | 'session'; value: Row }[]) =>
     pool.apply({
       type: 'update',
@@ -154,20 +157,28 @@ async function run(scale: number) {
     await step('heartbeat', () => {
       stamp += 1000
       const at = new Date(stamp).toISOString()
-      publish([
-        { kind: 'session', value: { ...seat, lastActiveAt: at } },
-      ])
+      publish([{ kind: 'session', value: { ...seat, activityAt: at } }])
     })
+    expect(runInAction(() => pool.sessionObject(SEAT).activityAt)).toBe(
+      new Date(stamp).toISOString(),
+    )
     await step('mark-read', () =>
-      publish([{ kind: 'session', value: { ...seat, readAt: new Date(stamp).toISOString() } }]),
+      publish([
+        {
+          kind: 'session',
+          value: {
+            ...seat,
+            activityAt: new Date(stamp).toISOString(),
+            readAt: new Date(stamp).toISOString(),
+          },
+        },
+      ]),
     )
     await step('stage-change', () =>
       publish([{ kind: 'issue', value: { ...root, stage: 'review' } }]),
     )
     // Correctness beyond the counted steps: a decay deadline, a revival, a join.
-    runInAction(() =>
-      pool.clock.advance(NOW + 30 * 24 * HOUR),
-    )
+    runInAction(() => pool.clock.advance(NOW + 30 * 24 * HOUR))
     parity.push(answers(pool))
     publish([
       {

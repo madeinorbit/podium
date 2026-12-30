@@ -3,7 +3,7 @@
 import { cloudPicker } from '@podium/client-core/cloud-place'
 import '@podium/client-graph/synced-models'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { requireHere } from '@podium/client-graph/lookup'
 import { MobxPool } from '@podium/client-graph/pool'
 import { sandboxes } from '@podium/client-graph/sandbox-view'
@@ -29,7 +29,7 @@ const params = new URLSearchParams(location.search)
 document.documentElement.setAttribute('data-theme', 'podium')
 document.documentElement.classList.toggle('dark', params.get('theme') !== 'light')
 const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.now() }))
-const live = liveFixture(pool)
+const live = reportAgents(pool)
 const tasks = ['Export invoices', 'Test the PDF layout']
 const agents = ['Add the export action', 'Check page breaks']
 const createdAt = new Date(Date.now() - 12000).toISOString()
@@ -75,7 +75,7 @@ const rows = cases.map(([label, observed, online, wait], n) => {
     createdAt,
     agentKind: 'codex',
     status: n === 0 ? 'live' : 'starting',
-    agentState: n === 0 ? { phase: 'working', since: createdAt } : undefined,
+    agentState: n === 0 ? { state: 'working', since: createdAt } : undefined,
     startWait: wait,
     startCloneId: wait === 'cloning' ? 'clone' : undefined,
   }
@@ -124,7 +124,7 @@ const rows = cases.map(([label, observed, online, wait], n) => {
                 ...session,
                 issueId: 'child',
                 name: agents[1],
-                agentState: { phase: 'idle', since: createdAt, idle: { kind: 'done' } },
+                agentState: { state: 'idle', since: createdAt, outcome: 'done' },
                 sessionId: 'second',
               } as never,
             },

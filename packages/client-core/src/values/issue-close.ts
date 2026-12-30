@@ -1,5 +1,5 @@
+import { worksNow } from '@podium/model/browser'
 import type { SessionView } from '../session-values'
-import { isSessionWorking } from './session-status'
 import type { IssueNavigationModel } from './compose/issues'
 
 /**
@@ -56,7 +56,7 @@ export type IssueCloseSubject = Pick<
  * desktop holds them as `memberSessionIds` against the store, the phone matches
  * `session.issueId`, and neither spelling belongs in a derivation. Archived rows
  * are dropped here rather than at each call site, so "who counts" stays one
- * answer. Shells count exactly as `isSessionWorking` counts them (#115): a
+ * answer. Shells count exactly as `worksNow` counts them (#115): a
  * terminal with a command running is work in flight, whatever launched it.
  */
 export function issueCloseConcerns(
@@ -67,7 +67,7 @@ export function issueCloseConcerns(
   for (const session of members) {
     if (session.archived) continue
     if (session.offer) offers++
-    if (isSessionWorking(session)) working++
+    if (worksNow(session)) working++
   }
   return issueCloseConcernsFromCounts(issue, { offers, working })
 }

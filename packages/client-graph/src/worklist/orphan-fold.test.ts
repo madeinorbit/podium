@@ -3,6 +3,7 @@
  * of sitting in the open lane forever because it still names a parent. */
 import { runInAction } from 'mobx'
 import { afterEach, describe, expect, it } from 'vitest'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import { worklistView } from './view-model'
 
@@ -43,8 +44,8 @@ const session = (id: string, issueId: string): Row => ({
     agentKind: 'codex',
     status: 'hibernated',
     archived: false,
-    lastActiveAt: old,
-    agentState: { phase: 'idle', since: old, idle: { kind: 'done' } },
+    activityAt: old,
+    agentState: { state: 'idle', since: old, outcome: 'done' },
   },
 })
 const closed = (at = old) => ({ stage: 'done', closedReason: 'done', closedAt: at, updatedAt: at })
@@ -64,6 +65,7 @@ const repo: Row = {
 
 function poolWith(rows: Row[]): MobxPool {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(now) })
+  reportAgents(pool)
   pools.push(pool)
   pool.apply({ type: 'replace', rows: rows as never })
   return pool

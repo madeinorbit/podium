@@ -72,7 +72,7 @@ describe('web pool navigation', () => {
       sessionId: 'seat',
       cwd: '/unscanned/old',
       status: 'live',
-      lastActiveAt: stamp,
+      activityAt: stamp,
     }
     pool.apply({ type: 'replace', rows: [{ kind: 'session', id: 'seat', value: session }] })
     const row = vi.spyOn(pool, 'row'),
@@ -463,11 +463,11 @@ describe('web pool navigation', () => {
       issue('unrelated', { updatedAt: outside }),
     ]
     const seats = [
-      { sessionId: 'owner', issueId: 'root', lastActiveAt: stamp, cwd: '/repo' },
+      { sessionId: 'owner', issueId: 'root', turnFinishedAt: stamp, agentState: { state: 'idle', since: stamp, turnFinishedAt: stamp }, cwd: '/repo' },
       {
         sessionId: 'archived-seat',
         issueId: 'archived-owner',
-        lastActiveAt: later,
+        turnFinishedAt: later, agentState: { state: 'idle', since: later, turnFinishedAt: later },
         archived: true,
         status: 'exited',
         stoppedAt: later,
@@ -476,10 +476,10 @@ describe('web pool navigation', () => {
       {
         sessionId: 'headless-seat',
         issueId: 'leaf',
-        lastActiveAt: later,
+        turnFinishedAt: later, agentState: { state: 'idle', since: later, turnFinishedAt: later },
         cwd: '/repo',
       },
-      { sessionId: 'cwd-only', lastActiveAt: outside, cwd: '/repo' },
+      { sessionId: 'cwd-only', turnFinishedAt: outside, agentState: { state: 'idle', since: outside, turnFinishedAt: outside }, cwd: '/repo' },
     ] as SessionView[]
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, {
       load: () => undefined,
@@ -602,7 +602,7 @@ describe('web pool navigation', () => {
       status: 'exited',
       cwd: '/repo',
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       stoppedAt: stamp,
       agentKind: 'codex',
     }

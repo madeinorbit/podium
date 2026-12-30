@@ -1,4 +1,4 @@
-import { asIssueId, asMachineId, asSessionId } from '@podium/model'
+import { type AgentState, asIssueId, asMachineId, asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { SessionView } from '../../../session-values'
 import {
@@ -40,8 +40,9 @@ const session = (
     title: over.sessionId,
     cwd: '/repo/.worktrees/x',
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-08-01T00:00:00.000Z',
-    lastActiveAt: '2026-08-01T00:00:00.000Z',
+    activityAt: '2026-08-01T00:00:00.000Z',
     origin: { kind: 'user' },
     archived: false,
     readAt: null,
@@ -95,16 +96,12 @@ describe('residency', () => {
       session({
         sessionId: 'a',
         status: 'live',
-        agentState: { phase: 'idle', since: '2026-08-01T00:00:00.000Z', nativeSubagentCount: 0 },
+        agentState: { state: 'idle', since: '2026-08-01T00:00:00.000Z', outcome: 'done' },
       }),
       session({
         sessionId: 'b',
         status: 'live',
-        agentState: {
-          phase: 'working',
-          since: '2026-08-01T00:00:00.000Z',
-          nativeSubagentCount: 0,
-        },
+        agentState: { state: 'working', since: '2026-08-01T00:00:00.000Z' },
       }),
       session({ sessionId: 'c', status: 'hibernated' }),
       session({ sessionId: 'd', status: 'live', machineId: asMachineId('other') }),
@@ -124,7 +121,7 @@ describe('residency', () => {
     const idle = (sessionId: string) =>
       session({
         sessionId,
-        agentState: { phase: 'idle', since: '2026-08-01T00:00:00.000Z', nativeSubagentCount: 0 },
+        agentState: { state: 'idle', since: '2026-08-01T00:00:00.000Z', outcome: 'done' },
       })
     expect(hostAgentsView([idle('a'), idle('b')], asMachineId('m1'), 2, 'h').severity).toBe('ok')
     expect(
@@ -143,15 +140,15 @@ describe('residency', () => {
   })
 
   it('breaks down working vs idle vs waiting for the tooltip', () => {
-    const phase = (p: 'working' | 'idle' | 'needs_user') => ({
-      phase: p,
+    const state = (p: AgentState['state']) => ({
+      state: p,
       since: '2026-08-01T00:00:00.000Z',
       nativeSubagentCount: 0,
     })
     const sessions = [
-      session({ sessionId: 'w', agentState: phase('working') }),
-      session({ sessionId: 'i', agentState: phase('idle') }),
-      session({ sessionId: 'n', agentState: phase('needs_user') }),
+      session({ sessionId: 'w', agentState: state('working') }),
+      session({ sessionId: 'i', agentState: state('idle') }),
+      session({ sessionId: 'n', agentState: state('blocked') }),
     ]
     expect(residencyBreakdown(sessions, asMachineId('m1'))).toEqual({
       working: 1,
@@ -164,16 +161,16 @@ describe('residency', () => {
 
 describe('idleSessionSplit', () => {
   it('protects needs_user and non-resumable idle sessions', () => {
-    const phase = (p: 'idle' | 'ended' | 'needs_user' | 'working') => ({
-      phase: p,
+    const state = (p: AgentState['state']) => ({
+      state: p,
       since: '2026-08-01T00:00:00.000Z',
       nativeSubagentCount: 0,
     })
     const sessions = [
-      session({ sessionId: 'p', resumable: true, agentState: phase('idle') }),
-      session({ sessionId: 'n', resumable: true, agentState: phase('needs_user') }),
-      session({ sessionId: 'r', resumable: false, agentState: phase('ended') }),
-      session({ sessionId: 'busy', agentState: phase('working') }),
+      session({ sessionId: 'p', resumable: true, agentState: state('idle') }),
+      session({ sessionId: 'n', resumable: true, agentState: state('blocked') }),
+      session({ sessionId: 'r', resumable: false, agentState: state('idle') }),
+      session({ sessionId: 'busy', agentState: state('working') }),
     ]
     expect(idleSessionSplit(sessions, asMachineId('m1'))).toEqual({
       parkable: 1,
@@ -335,8 +332,8 @@ describe('placeReclaimable', () => {
  * silently stale candidate list.
  */
 describe('residentWorktreeKey', () => {
-  const phase = (p: 'working' | 'idle') => ({
-    phase: p,
+  const state = (p: AgentState['state']) => ({
+    state: p,
     since: '2026-08-01T00:00:00.000Z',
     nativeSubagentCount: 0,
   })
@@ -353,13 +350,13 @@ describe('residentWorktreeKey', () => {
         sessionId: 'b',
         cwd: '/r/.worktrees/b',
         status: 'live',
-        agentState: phase('working'),
+        agentState: state('working'),
       }),
       session({
         sessionId: 'a',
         cwd: '/r/.worktrees/a',
         status: 'live',
-        agentState: phase('idle'),
+        agentState: state('idle'),
       }),
     ]
     expect(residentWorktreeKey(after)).toBe(residentWorktreeKey(before))

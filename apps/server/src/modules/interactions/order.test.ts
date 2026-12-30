@@ -9,7 +9,7 @@
  */
 
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asMachineId,
   asSessionId,
   asUserId,
@@ -20,6 +20,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import type { SessionStore } from '../../store'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import {
   type EffectOnceCase,
   expectEffectOnce,
@@ -45,12 +46,9 @@ const PRINCIPAL: InboxPrincipalReference = {
   delegation: null,
 }
 
-const base = { nativeSubagentCount: 0, stateSource: 'classifier' } as const
-
-/** The state's own interview names two options; the transcript names two others. */
-const asks = (since: string): AgentRuntimeState => ({
-  ...base,
-  phase: 'needs_user',
+/** The state's own interview names two options; the same question's transcript item two others. */
+const asks = (since: string): AgentState => ({
+  state: 'blocked',
   since,
   need: {
     kind: 'question',
@@ -62,7 +60,7 @@ const asks = (since: string): AgentRuntimeState => ({
     },
   },
 })
-const works = (since: string): AgentRuntimeState => ({ ...base, phase: 'working', since })
+const works = (since: string): AgentState => ({ state: 'working', since })
 
 const TRANSCRIPT_QUESTION = {
   role: 'tool',
@@ -70,7 +68,7 @@ const TRANSCRIPT_QUESTION = {
   toolInputJson: JSON.stringify({
     questions: [
       {
-        question: 'Which store?',
+        question: 'Which database?',
         multiSelect: false,
         options: [{ label: 'Rows' }, { label: 'Files' }],
       },
@@ -133,25 +131,23 @@ async function seedSession(store: SessionStore, owner?: UserId): Promise<void> {
   await seedLiveSession(store, SESSION, MACHINE, owner)
 }
 
-/** What a state report stores on the session row (`storeAgentState`), before any handler. */
+/** What a state report saves, before any handler. */
 async function storeState(
   store: SessionStore,
-  agentState: AgentRuntimeState,
+  agentState: AgentState,
   sessionId: SessionId = SESSION,
 ): Promise<void> {
-  const row = await store.sessions.getSession(sessionId)
-  if (row === undefined) throw new Error('test session missing')
-  await seedSessionRow(store, fixtureWriteScope(), { ...row, agentState, agentStateLive: true })
+  await saveAgentState(store, sessionId, agentState)
 }
 
 /** A state report: stored, then its one handler call. */
 async function report(
   store: SessionStore,
   service: InteractionService,
-  next: AgentRuntimeState,
+  next: AgentState,
 ): Promise<void> {
   await storeState(store, next)
-  await service.onStateChanged({ sessionId: SESSION, prev: undefined, next })
+  await service.onStateChanged({ sessionId: SESSION, next })
 }
 
 /** The session ends: its row says exited, and the exit reaction's close runs. */
@@ -188,7 +184,6 @@ describe('question open and close order (POD-8108)', () => {
     await storeState(store, asks('2026-12-01T00:00:01.000Z'))
     const asking = slow.onStateChanged({
       sessionId: SESSION,
-      prev: undefined,
       next: asks('2026-12-01T00:00:01.000Z'),
     })
     await read.reached
@@ -218,7 +213,6 @@ describe('question open and close order (POD-8108)', () => {
     await storeState(store, works('2026-12-01T00:00:01.000Z'))
     const working = service.onStateChanged({
       sessionId: SESSION,
-      prev: undefined,
       next: works('2026-12-01T00:00:01.000Z'),
     })
     await routing.reached
@@ -257,7 +251,6 @@ describe('question open and close order (POD-8108)', () => {
     await storeState(store, asks('2026-12-01T00:00:01.000Z'))
     const asking = slow.onStateChanged({
       sessionId: SESSION,
-      prev: undefined,
       next: asks('2026-12-01T00:00:01.000Z'),
     })
     await read.reached
@@ -283,7 +276,7 @@ describe('question open and close order (POD-8108)', () => {
     const both = [instance(store, { published }), instance(store, { published })]
     const settled = await Promise.allSettled(
       both.map(async (service) => {
-        await service.onStateChanged({ sessionId: SESSION, prev: undefined, next })
+        await service.onStateChanged({ sessionId: SESSION, next })
       }),
     )
     expect(settled.map((outcome) => outcome.status)).toEqual(['fulfilled', 'fulfilled'])
@@ -318,7 +311,7 @@ describe('a crash in the insert transaction (POD-8108)', () => {
             })
           },
           trigger: async (service) => {
-            await service.onStateChanged({ sessionId: SESSION, prev: undefined, next })
+            await service.onStateChanged({ sessionId: SESSION, next })
           },
           count: async () => {
             const rows = await store.interactions.listForSession(SESSION)
@@ -355,7 +348,6 @@ describe('two workspaces in one process (POD-8108)', () => {
       await storeState(first, asks('2026-12-01T00:00:01.000Z'))
       const asking = slow.onStateChanged({
         sessionId: SESSION,
-        prev: undefined,
         next: asks('2026-12-01T00:00:01.000Z'),
       })
       await read.reached

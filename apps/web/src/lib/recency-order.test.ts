@@ -13,7 +13,7 @@ function meta(over: Partial<SessionViewInput> & { sessionId: SessionId }): Sessi
     cwd: '/w',
     status: 'live',
     createdAt: '2026-06-01T00:00:00.000Z',
-    lastActiveAt: SAME,
+    activityAt: SAME,
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -24,13 +24,13 @@ function meta(over: Partial<SessionViewInput> & { sessionId: SessionId }): Sessi
 
 describe('compareRecency', () => {
   it('orders newest-active first', () => {
-    const older = meta({ sessionId: asSessionId('a'), lastActiveAt: '2026-06-09T00:00:00.000Z' })
-    const newer = meta({ sessionId: asSessionId('b'), lastActiveAt: '2026-06-10T00:00:00.000Z' })
+    const older = meta({ sessionId: asSessionId('a'), activityAt: '2026-06-09T00:00:00.000Z' })
+    const newer = meta({ sessionId: asSessionId('b'), activityAt: '2026-06-10T00:00:00.000Z' })
     expect([older, newer].sort(compareRecency).map((s) => s.sessionId)).toEqual(['b', 'a'])
   })
 
   it('breaks ties deterministically (createdAt desc, then sessionId) — no reshuffle', () => {
-    // Equal lastActiveAt is common right after a reattach. The order must be a total
+    // Equal activityAt is common right after a reattach. The order must be a total
     // order so it does not depend on input order (which would flicker frame to frame).
     const a = meta({ sessionId: asSessionId('aaa'), createdAt: '2026-06-01T00:00:00.000Z' })
     const b = meta({ sessionId: asSessionId('bbb'), createdAt: '2026-06-02T00:00:00.000Z' })
@@ -39,7 +39,7 @@ describe('compareRecency', () => {
   })
 })
 
-describe('stable ordering with equal lastActiveAt', () => {
+describe('stable ordering with equal activityAt', () => {
   it('sortSessionsForSidebar is independent of input order', () => {
     const a = meta({ sessionId: asSessionId('aaa'), createdAt: '2026-06-01T00:00:00.000Z' })
     const b = meta({ sessionId: asSessionId('bbb'), createdAt: '2026-06-02T00:00:00.000Z' })

@@ -700,7 +700,7 @@ describe('daemon multi-bridge', () => {
     const idleStates = () =>
       received.filter(
         (m): m is Extract<ReceivedFrame, { type: 'sessionAgentState' }> =>
-          m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.phase === 'idle',
+          m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.state === 'idle',
       )
     await waitFor(() => idleStates().length >= 1)
     expect(idleStates()[0]?.seq).toEqual(expect.any(Number))
@@ -803,13 +803,13 @@ describe('daemon multi-bridge', () => {
 
     // A real prompt and its end: the new generation accepts both live, with no server answer.
     await postHook('UserPromptSubmit', { prompt: 'one real prompt', prompt_id: 'prompt-1' })
-    await waitFor(() => states(reconnectStart).some((m) => m.state.phase === 'working'))
-    const working = states(reconnectStart).findIndex((m) => m.state.phase === 'working')
+    await waitFor(() => states(reconnectStart).some((m) => m.state.state === 'working'))
+    const working = states(reconnectStart).findIndex((m) => m.state.state === 'working')
     await postHook('Stop')
     await waitFor(() =>
       states(reconnectStart)
         .slice(working + 1)
-        .some((m) => m.state.phase !== 'working'),
+        .some((m) => m.state.state !== 'working'),
     )
     // The new generation's identity is reported once, and once it is nothing of the predecessor
     // generation follows. (Before it, the reconnect may send the unconfirmed generation 7
@@ -2400,7 +2400,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
     const idleStates = () =>
       b.received.filter(
         (m): m is Extract<ReceivedFrame, { type: 'sessionAgentState' }> =>
-          m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.phase === 'idle',
+          m.type === 'sessionAgentState' && m.sessionId === sessionId && m.state.state === 'idle',
       )
     try {
       b.send({
@@ -2416,7 +2416,7 @@ describe.skipIf(!isHostAvailable())('daemon podium-host survival', () => {
       await waitFor(() => b.received.some((m) => m.type === 'bind' && m.sessionId === sessionId))
       // The fix: the reattaching daemon seeds a fresh idle state for the survivor.
       await waitFor(() => idleStates().length > 0)
-      expect(idleStates().at(-1)?.state.idle).toBeUndefined() // bare idle — no verdict invented
+      expect(idleStates().at(-1)?.state.turnFinishedAt).toBeUndefined() // bare idle — no verdict invented
     } finally {
       await daemonB.close()
       await killHostSession(label)
@@ -3612,16 +3612,16 @@ describe('agent state instrumentation', () => {
         body: JSON.stringify(payload),
       })
     await post({ hook_event_name: 'UserPromptSubmit', prompt: 'go' })
-    await waitFor(() => states().some((s) => s.sessionId === 'sB' && s.state.phase === 'working'))
+    await waitFor(() => states().some((s) => s.sessionId === 'sB' && s.state.state === 'working'))
     await post({ hook_event_name: 'StopFailure', error_type: 'rate_limit' })
-    await waitFor(() => states().some((s) => s.state.phase === 'errored'))
-    const errored = states().find((s) => s.state.phase === 'errored')
+    await waitFor(() => states().some((s) => s.state.state === 'error'))
+    const errored = states().find((s) => s.state.state === 'error')
     expect(errored?.state.error).toEqual({ class: 'rate_limit', retryable: true })
     // True no-ops are deduped by reducer reference identity: working → working
     // emits nothing. (Re-entries like a repeated StopFailure DO re-broadcast,
     // because they stamp a new `since` — that's intended.)
     await post({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }) // errored → working
-    await waitFor(() => states().at(-1)?.state.phase === 'working')
+    await waitFor(() => states().at(-1)?.state.state === 'working')
     const count = states().length
     await post({ hook_event_name: 'PostToolUse', tool_name: 'Bash' }) // working → working: no-op
     await new Promise((r) => setTimeout(r, 50))
@@ -3646,7 +3646,7 @@ describe('agent state instrumentation', () => {
 
     await post({ hookEventName: 'UserPromptSubmit', prompt: 'go' })
     await waitFor(() =>
-      states().some((state) => state.sessionId === 'gHook' && state.state.phase === 'working'),
+      states().some((state) => state.sessionId === 'gHook' && state.state.state === 'working'),
     )
     await post({
       hookEventName: 'PreToolUse',
@@ -3654,7 +3654,7 @@ describe('agent state instrumentation', () => {
       toolInput: { questions: [{ question: 'Choose a model?' }] },
     })
     await waitFor(() =>
-      states().some((state) => state.sessionId === 'gHook' && state.state.phase === 'needs_user'),
+      states().some((state) => state.sessionId === 'gHook' && state.state.state === 'blocked'),
     )
     const waiting = states()
       .filter((state) => state.sessionId === 'gHook')
@@ -3663,9 +3663,9 @@ describe('agent state instrumentation', () => {
   })
   it('boot: a spawned claude-code session reports idle once frames flow, with no hook POST', async () => {
     send({ type: 'spawn', sessionId: 'sBoot', agentKind: 'claude-code', cwd: '/tmp', geometry: G })
-    await waitFor(() => states().some((m) => m.sessionId === 'sBoot' && m.state.phase === 'idle'))
+    await waitFor(() => states().some((m) => m.sessionId === 'sBoot' && m.state.state === 'idle'))
     const idle = states().find((m) => m.sessionId === 'sBoot')
-    expect(idle?.state.idle).toBeUndefined() // bare boot idle — no verdict invented
+    expect(idle?.state.turnFinishedAt).toBeUndefined() // bare boot idle — no verdict invented
   })
 
   it('boot events never override state already set by a real hook', async () => {
@@ -3677,13 +3677,13 @@ describe('agent state instrumentation', () => {
       body: JSON.stringify({ hook_event_name: 'UserPromptSubmit', prompt: 'go' }),
     })
     await waitFor(() =>
-      states().some((m) => m.sessionId === 'sFast' && m.state.phase === 'working'),
+      states().some((m) => m.sessionId === 'sFast' && m.state.state === 'working'),
     )
     await new Promise((r) => setTimeout(r, 150)) // give the boot path time to (not) fire
     const last = states()
       .filter((m) => m.sessionId === 'sFast')
       .at(-1)
-    expect(last?.state.phase).toBe('working')
+    expect(last?.state.state).toBe('working')
   })
 
   it('hook POSTs for unknown sessions are ignored', async () => {

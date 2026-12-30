@@ -1,9 +1,10 @@
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
+import { fixtureNow } from '../../test-support/agent-state-body'
 import { messageTestWriter, messageTestWriters } from '../../test-support/message-writer'
 // Cross-harness subagent spawn + bounded await (#237): gate authz ordering, deliberate-only issue creation, #285
 // pass-through metadata, parent provenance, and the never-hangs await contract.
 
-import type { SessionMeta, SessionMetaInput } from '@podium/model'
+import type { AgentState, SessionMeta, SessionMetaInput } from '@podium/model'
 import {
   asCredentialId,
   asIssueId,
@@ -20,7 +21,7 @@ import { isMemberCwd, sessionsForIssue } from '../../issue-util'
 import type { SessionStore } from '../../store'
 import { permissiveFixturePrincipalAsync } from '../../test-support/capabilities'
 import { openTestStore } from '../../test-support/open-test-store'
-import { metasAsFacts } from '../../test-support/session-facts'
+import { type FixtureSession, metasAsFacts } from '../../test-support/session-facts'
 import { ConcertmasterRefusal, ConcertmasterService } from '../concertmaster/service'
 import type { IssueService } from '../issues/service'
 import { SPAWN_BUDGET_PER_DAY } from './brakes'
@@ -109,6 +110,9 @@ async function harness(opts?: {
   sleep?: (ms: number) => Promise<void>
   /** The workspace change-log wake-up `awaitAgent` subscribes to (POD-8164). */
   changes?: MessageGateDeps['changes']
+  /** What the child does now, and the signal that it changed (POD-9454). */
+  sessionNow?: MessageGateDeps['sessionNow']
+  agentStateChanged?: MessageGateDeps['agentStateChanged']
   /** Fake clock shared by service + gate (awaitAgent freshness tests). */
   now?: () => string
   /** Reuse a prior harness's store — simulates a server restart. */
@@ -174,6 +178,10 @@ async function harness(opts?: {
     directWriter: messageTestWriter(),
     issues,
     sessionById: async (sessionId) => sessions.find((s) => s.sessionId === sessionId),
+    sessionNow:
+      opts?.sessionNow ??
+      (async (sessionId) => fixtureNow(sessions.find((s) => s.sessionId === sessionId))),
+    ...(opts?.agentStateChanged ? { agentStateChanged: opts.agentStateChanged } : {}),
     // Every session here is the first admin's, the human every capability in
     // this file acts for (POD-6283: only a session's own human mails it).
     sessionOwnerUserId: async (sessionId) =>
@@ -980,7 +988,9 @@ describe('one id per send and per spawn [POD-4763]', () => {
 })
 
 describe('agent await (bounded, never hangs)', () => {
-  const child = (over: Partial<SessionMetaInput>): SessionMeta =>
+  const child = (
+    over: Partial<SessionMetaInput> & Pick<FixtureSession, 'agentState'>,
+  ): SessionMeta =>
     ({
       sessionId: asSessionId('child1'),
       cwd: '/wt/a',
@@ -990,35 +1000,34 @@ describe('agent await (bounded, never hangs)', () => {
       createdAt: 't',
       issueId: ISSUE.id,
       spawnedBy: 'session:sParent',
-      agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
+      agentState: { state: 'working', since: 't' },
       ...over,
-    }) as SessionMeta
+    }) as unknown as SessionMeta
 
   it('returns "still working" + a status snapshot at the deadline instead of hanging', async () => {
     const { gate } = await harness({ sessions: [child({})] })
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 0,
-    })) as { done: boolean; result: string; snapshot: { phase?: string } }
+    })) as { done: boolean; result: string; snapshot: { state?: string } }
     expect(r.done).toBe(false)
     expect(r.result).toBe('working')
     expect(r.snapshot).toMatchObject({
       sessionId: asSessionId('child1'),
       status: 'live',
-      phase: 'working',
+      state: 'working',
     })
   })
 
   // Actionable result split (docs/agent-comms-target.html §09-D/§09-E): parent
   // must never get a false "working" when the child is blocked/done/gone.
-  it('phase needs_user → blocked (overnight-stall: child waiting on a question)', async () => {
+  it('blocked → blocked (overnight-stall: child waiting on a question)', async () => {
     const { gate } = await harness({
       sessions: [
         child({
           agentState: {
-            phase: 'needs_user',
+            state: 'blocked',
             since: 't',
-            nativeSubagentCount: 0,
             need: { kind: 'question', summary: 'pick a model' },
           },
         }),
@@ -1027,25 +1036,24 @@ describe('agent await (bounded, never hangs)', () => {
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 300,
-    })) as { done: boolean; result: string; snapshot: { phase?: string; need?: unknown } }
+    })) as { done: boolean; result: string; snapshot: { state?: string; need?: unknown } }
     expect(r).toMatchObject({
       done: true,
       result: 'blocked',
       snapshot: {
-        phase: 'needs_user',
+        state: 'blocked',
         need: { kind: 'question', summary: 'pick a model' },
       },
     })
   })
 
-  it('phase errored → blocked (needs escalation)', async () => {
+  it('error → blocked (needs escalation)', async () => {
     const { gate } = await harness({
       sessions: [
         child({
           agentState: {
-            phase: 'errored',
+            state: 'error',
             since: 't',
-            nativeSubagentCount: 0,
             error: { class: 'rate_limit', retryable: true },
           },
         }),
@@ -1054,20 +1062,20 @@ describe('agent await (bounded, never hangs)', () => {
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
       timeoutSeconds: 300,
-    })) as { done: boolean; result: string; snapshot: { phase?: string; error?: unknown } }
+    })) as { done: boolean; result: string; snapshot: { state?: string; error?: unknown } }
     expect(r).toMatchObject({
       done: true,
       result: 'blocked',
       snapshot: {
-        phase: 'errored',
+        state: 'error',
         error: { class: 'rate_limit', retryable: true },
       },
     })
   })
 
-  it('phase idle → done', async () => {
+  it('idle → done', async () => {
     const { gate } = await harness({
-      sessions: [child({ agentState: { phase: 'idle', since: 't', nativeSubagentCount: 0 } })],
+      sessions: [child({ agentState: { state: 'idle', since: 't' } })],
     })
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
@@ -1076,9 +1084,9 @@ describe('agent await (bounded, never hangs)', () => {
     expect(r).toMatchObject({ done: true, result: 'done' })
   })
 
-  it('phase ended → done', async () => {
+  it('idle after its process ended → done', async () => {
     const { gate } = await harness({
-      sessions: [child({ agentState: { phase: 'ended', since: 't', nativeSubagentCount: 0 } })],
+      sessions: [child({ agentState: { state: 'idle', since: 't' } })],
     })
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
       sessionId: asSessionId('child1'),
@@ -1156,6 +1164,87 @@ describe('agent await (bounded, never hangs)', () => {
     expect(r).toMatchObject({ done: false, result: 'working' })
     expect(Date.now() - started).toBeGreaterThanOrEqual(900)
     expect(wake.count()).toBe(0)
+  })
+
+  /** The child's saved agent state, and the signal that it changed. No entry in the change log. */
+  const savedState = (first: AgentState) => {
+    const wake = wakeUps()
+    let state = first
+    return {
+      ports: {
+        sessionNow: async () => ({ state, activityAt: null }),
+        agentStateChanged: (sessionId: SessionId, listener: () => void) => {
+          expect(sessionId).toBe('child1')
+          return wake.changes(listener)
+        },
+      },
+      ready: wake.ready,
+      count: wake.count,
+      becomes(next: AgentState) {
+        state = next
+        wake.fire()
+      },
+    }
+  }
+  const awaitChild = (gate: MessageGate, timeoutSeconds: number) =>
+    gate.dispatch(PARENT, undefined, 'awaitAgent', {
+      sessionId: asSessionId('child1'),
+      timeoutSeconds,
+    }) as Promise<{ done: boolean; result: string; snapshot: Record<string, unknown> }>
+  const idle: AgentState = { state: 'idle', since: 't', outcome: 'done' }
+
+  it.each([
+    { agents: 0, commands: 1, timers: 0 },
+    { agents: 0, commands: 0, timers: 1 },
+    { agents: 1, commands: 0, timers: 0 },
+  ])('a child that ended its turn and left %o running is not done', async (waitingOn) => {
+    const saved = savedState({ ...idle, waitingOn })
+    const { gate, retired } = await harness({ sessions: [child({})], ...saved.ports })
+    expect(await awaitChild(gate, 0)).toMatchObject({
+      done: false,
+      result: 'working',
+      snapshot: { state: 'idle', waitingOn },
+    })
+    expect(retired).toEqual([])
+  })
+
+  it('a child parked on an error is blocked, also when the reading has lost it to a wake that never ran', async () => {
+    const saved = savedState({ state: 'idle', since: 't' })
+    const error = { class: 'usage_limit', retryable: false }
+    const parked = child({
+      status: 'hibernated',
+      agentState: undefined,
+      finalState: { state: 'error', since: 't', error },
+    })
+    const { gate } = await harness({ sessions: [parked], ...saved.ports })
+    expect(await awaitChild(gate, 30)).toMatchObject({
+      done: true,
+      result: 'blocked',
+      snapshot: { state: 'error', error },
+    })
+  })
+
+  it('is done within a second after the command ended, with no turn and no change-log entry', async () => {
+    const saved = savedState({ ...idle, waitingOn: { agents: 0, commands: 1, timers: 0 } })
+    const { gate } = await harness({ sessions: [child({})], ...saved.ports })
+    const pending = awaitChild(gate, 30)
+    await saved.ready
+    const at = Date.now()
+    saved.becomes(idle)
+    expect(await pending).toMatchObject({ done: true, result: 'done' })
+    expect(Date.now() - at).toBeLessThan(1_000)
+    expect(saved.count()).toBe(0)
+  })
+
+  it('answers unknown at the time limit when nobody knows what the child does', async () => {
+    const saved = savedState({ state: 'unknown', since: 't' })
+    const { gate, retired } = await harness({ sessions: [child({})], ...saved.ports })
+    expect(await awaitChild(gate, 1)).toMatchObject({
+      done: false,
+      result: 'unknown',
+      snapshot: { state: 'unknown' },
+    })
+    expect(retired).toEqual([])
   })
 
   it('surfaces the child ack (rich result wins over settle / exit)', async () => {
@@ -1279,7 +1368,7 @@ describe('agent await (bounded, never hangs)', () => {
   it('parent await on settled child retires sessionparentnudge:phase-reported (consume-on-ack)', async () => {
     const now = () => '2026-01-01T00:00:00.000Z'
     const { gate, store, retired } = await harness({
-      sessions: [child({ agentState: { phase: 'idle', since: 't', nativeSubagentCount: 0 } })],
+      sessions: [child({ agentState: { state: 'idle', since: 't' } })],
       now,
     })
     // Pre-claim as the steward would after the first parent wake.
@@ -1338,7 +1427,7 @@ describe('agent await (bounded, never hangs)', () => {
 
   it('missing retireNotificationFact dep is optional-safe (await still returns)', async () => {
     const { gate } = await harness({
-      sessions: [child({ agentState: { phase: 'idle', since: 't', nativeSubagentCount: 0 } })],
+      sessions: [child({ agentState: { state: 'idle', since: 't' } })],
       omitRetireNotificationFact: true,
     })
     const r = (await gate.dispatch(PARENT, undefined, 'awaitAgent', {
@@ -1351,7 +1440,9 @@ describe('agent await (bounded, never hangs)', () => {
 
 describe('a send never blocks on the agent (gate wiring) [POD-4661]', () => {
   // A target on the PARENT's own issue subtree, so `messages.send` authz passes.
-  const target = (over: Partial<SessionMetaInput>): SessionMeta =>
+  const target = (
+    over: Partial<SessionMetaInput> & Pick<FixtureSession, 'agentState'>,
+  ): SessionMeta =>
     ({
       sessionId: asSessionId('s1'),
       cwd: '/wt/b',
@@ -1359,9 +1450,9 @@ describe('a send never blocks on the agent (gate wiring) [POD-4661]', () => {
       status: 'live',
       createdAt: 't',
       issueId: SENDER_ISSUE.id,
-      agentState: { phase: 'idle', since: 't', nativeSubagentCount: 0 },
+      agentState: { state: 'idle', since: 't' },
       ...over,
-    }) as SessionMeta
+    }) as unknown as SessionMeta
 
   // A SEND ANSWERS WITHOUT WAITING ON THE AGENT [POD-4661]. The send is
   // forwarded to the daemon at once; "delivered" comes later from the daemon's
@@ -1373,7 +1464,7 @@ describe('a send never blocks on the agent (gate wiring) [POD-4661]', () => {
         // The parent: its clamp allows an interrupt through unchanged.
         sessions: [
           target({
-            agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
+            agentState: { state: 'working', since: 't' },
             spawnedBy: 'session:sParent',
           }),
         ],
@@ -1402,7 +1493,7 @@ describe('a send never blocks on the agent (gate wiring) [POD-4661]', () => {
 
   it('an fyi send returns at queued without blocking', async () => {
     const { gate } = await harness({
-      sessions: [target({ agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 } })],
+      sessions: [target({ agentState: { state: 'working', since: 't' } })],
     })
     const r = (await gate.dispatch(PARENT, undefined, 'send', {
       to: 's1',
@@ -1414,7 +1505,9 @@ describe('a send never blocks on the agent (gate wiring) [POD-4661]', () => {
 })
 
 describe('session ask — the seance (#237 tier 4)', () => {
-  const child = (over: Partial<SessionMetaInput>): SessionMeta =>
+  const child = (
+    over: Partial<SessionMetaInput> & Pick<FixtureSession, 'agentState'>,
+  ): SessionMeta =>
     ({
       sessionId: asSessionId('child1'),
       cwd: '/wt/a',
@@ -1424,9 +1517,9 @@ describe('session ask — the seance (#237 tier 4)', () => {
       createdAt: 't',
       issueId: ISSUE.id,
       spawnedBy: 'session:sParent',
-      agentState: { phase: 'idle', since: 't', nativeSubagentCount: 0 },
+      agentState: { state: 'idle', since: 't' },
       ...over,
-    }) as SessionMeta
+    }) as unknown as SessionMeta
 
   it('round-trips: question → delivery with the answer-then-resume envelope → ack carries the answer back', async () => {
     const { gate, svc, sent } = await harness({

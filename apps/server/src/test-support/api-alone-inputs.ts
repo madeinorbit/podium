@@ -25,7 +25,7 @@ export interface ApiAloneFixtures {
   readonly workspaceId: string
   /** The machine paired through the machine process, linked to it and to the reference. */
   readonly machineId: string
-  /** A session of that machine whose row says `live`; its `last_active_at` is 2026-12-01. */
+  /** A session of that machine whose row says `live`; its last turn finished on 2026-12-01. */
   readonly sessionId: string
   /** A second session of that machine whose row says `live` (POD-8187: a lock's other agent). */
   readonly otherSessionId: string
@@ -464,17 +464,17 @@ const RENAMES: readonly ApiAloneCase[] = [
 ]
 
 /**
- * A person reads it (POD-8157), each branch of the mark-read rule against the row's
- * `last_active_at` (2026-12-01): a receipt observed before that activity (its own time), one
+ * A person reads it (POD-8157), each branch of the mark-read rule against its last
+ * finished turn (2026-12-01): a receipt observed before that end (its own time), one
  * observed after it (now: the post-read grace), none (now), and a session that is not there.
  */
 const MARK_READS: readonly ApiAloneCase[] = [
   {
-    name: 'observed before the last activity',
+    name: 'observed before the last result',
     input: ({ sessionId }) => ({ sessionId, readAt: '2026-11-30T00:00:00.000Z' }),
   },
   {
-    name: 'observed after the last activity',
+    name: 'observed after the last result',
     input: ({ sessionId }) => ({ sessionId, readAt: '2026-12-02T00:00:00.000Z' }),
   },
   { name: 'no observed time', input: ({ sessionId }) => ({ sessionId }) },

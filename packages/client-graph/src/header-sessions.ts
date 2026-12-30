@@ -1,3 +1,4 @@
+import { residencyBucket } from '@podium/client-core/values'
 import type { MachineId } from '@podium/model/browser'
 import { autorun, compareShallow, compareStructural, computed } from 'mobx'
 import { cachedKey } from './cached'
@@ -21,21 +22,14 @@ type Contribution = {
 
 function contribution(member: HostSession): Contribution | null {
   if (!member || member.archived || !member.machineId) return null
-  const phase = member.phase
+  const word = member.word
   return {
-    machineId: member.machineId,
-    phase:
-      phase === 'working' || phase === 'compacting'
-        ? 'working'
-        : phase === 'idle' || phase === 'ended'
-          ? 'idle'
-          : phase === 'needs_user'
-            ? 'waiting'
-            : 'other',
+    machineId:member.machineId,
+    phase:residencyBucket[word],
     idle:
-      member.status !== 'live' || !['idle', 'ended', 'needs_user'].includes(phase ?? '')
+      member.status !== 'live' || !['idle','done','needs-you'].includes(word)
         ? null
-        : phase === 'needs_user' || !member.resumable
+        : word === 'needs-you' || !member.resumable
           ? 'protected'
           : 'parkable',
   }

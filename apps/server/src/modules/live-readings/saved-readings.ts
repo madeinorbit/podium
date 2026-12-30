@@ -35,12 +35,19 @@
  */
 import { createLogger } from '@podium/logger'
 import {
+  type AgentState,
+  agentStateOfSaved,
   type MachineId,
+  restingAgentState,
   SAVED_LIVE_PARTS,
   type SavedLiveTopic,
+  SessionAgentStateLive,
+  type SessionAgentStateSaved,
   type SessionContextUseSaved,
   type SessionId,
   type SessionStatus,
+  type UserId,
+  unknownAgentState,
 } from '@podium/model'
 import type { TopicValueState } from '@podium/protocol'
 import { type TopicProducer, TopicReading } from '../../gateway/topic-routing'
@@ -49,6 +56,7 @@ import type {
   SavedReadingsRepository,
   SavedSessionActivity,
   SavedSessionActivityRow,
+  SessionPresentRow,
 } from '../../store/saved-readings'
 import type { SavedReadingWakeUpListener } from '../../store/workspace-wake-up'
 
@@ -66,6 +74,7 @@ export interface SavedReading<Value = unknown> {
 export interface SavedValues {
   readonly 'session.activity': SavedSessionActivity
   readonly 'session.contextUse': SessionContextUseSaved
+  readonly 'session.agentState': SessionAgentStateSaved
 }
 
 /**
@@ -106,6 +115,8 @@ interface SavedTable {
   read(repository: SavedReadingsPort, recordIds: readonly string[]): Promise<Map<string, SavedRow>>
   /** The value of a record whose session does not run. */
   resting(value: unknown): unknown
+  /** The value while the session runs on another machine than the one that reported it. */
+  moved?(value: unknown): unknown
 }
 
 export type SavedReadingsPort = Pick<
@@ -115,12 +126,39 @@ export type SavedReadingsPort = Pick<
   | 'saveSessionContextUse'
   | 'sessionContextUses'
   | 'runningSessionActivities'
+  | 'saveSessionAgentState'
+  | 'sessionAgentStates'
+  | 'sessionsPresent'
 >
 
+/** What a session does now, as server code reads it (POD-9448). */
+export interface SessionNow {
+  readonly state: AgentState
+  /** As {@link SavedReading.state}: false is last known, or nothing reported yet. */
+  readonly live: boolean
+  readonly activityAt: string | null
+  /** Whose the session is, from the same row. */
+  readonly ownerUserId: UserId | null
+  /** The saved reading `session.contextUse`, from the same statement; absent before a measurement. */
+  readonly contextUse?: SavedReading<SessionContextUseSaved>
+}
+
+/** The state a session's present row says: {@link SessionNow.state}. */
+export function stateNowOf(
+  row: Pick<SessionPresentRow, 'status' | 'machineId' | 'createdAt' | 'saved'>,
+): AgentState {
+  const { saved, machineId, createdAt } = row
+  const runs = running(row.status)
+  if (!saved) return { state: runs ? 'unknown' : 'idle', since: createdAt }
+  const here = saved.machineId === machineId
+  return agentStateOfSaved(
+    readsAs(TABLES['session.agentState'], saved.value, runs, here) as SessionAgentStateSaved,
+  )
+}
+
 /**
- * One running session's activity as the activity feed sends it (POD-8049): its fine activity time
- * and busy flag, `live` as {@link SavedReadings.readSavedReading} judges the state (false: last
- * known, or nothing saved yet), and when the database saved it.
+ * One running session's activity as the activity feed sends it (POD-8049, POD-9449).
+ * A linked machine with either reading of its own makes the entry live.
  */
 export interface RunningActivity {
   readonly sessionId: SessionId
@@ -128,12 +166,25 @@ export interface RunningActivity {
   readonly machineId: MachineId
   readonly activityAt: string | null
   readonly busy: boolean
+  readonly agent: SessionAgentStateLive | null
   readonly live: boolean
-  /** The database's clock at the saved row's write (epoch ms); undefined before the first. */
+  /** Latest database write of either reading (epoch ms), undefined before the first. */
   readonly savedAt: number | undefined
 }
 
 const TABLES: { readonly [K in SavedLiveTopic]: SavedTable } = {
+  'session.agentState': {
+    save: (repository, id, value, observedAt, machineId) =>
+      repository.saveSessionAgentState(
+        id as SessionId,
+        value as SessionAgentStateSaved,
+        observedAt,
+        machineId,
+      ),
+    read: (repository, ids) => repository.sessionAgentStates(ids as SessionId[]),
+    resting: (value) => restingAgentState(value as SessionAgentStateSaved),
+    moved: (value) => unknownAgentState(value as SessionAgentStateSaved),
+  },
   'session.contextUse': {
     save: (repository, id, value, observedAt, machineId) =>
       repository.saveSessionContextUse(
@@ -170,6 +221,12 @@ const tableOf = (topic: string): SavedTable => {
 }
 
 const running = (status: SessionStatus): boolean => status === 'starting' || status === 'live'
+
+/** The saved value as it reads for a session that runs or not, on the reporting machine or not. */
+const readsAs = (table: SavedTable, value: unknown, runs: boolean, here: boolean): unknown => {
+  if (!runs) return table.resting(value)
+  return here || !table.moved ? value : table.moved(value)
+}
 
 /** What a held key last sent, enough to judge it again when its machine's link changes. */
 interface Held {
@@ -262,27 +319,72 @@ export class SavedReadings {
   }
 
   /**
-   * The running sessions (`starting` or `live`, not deleted) with their saved activity, in one
-   * statement: all of the workspace's, or only these ids (an id that does not run is absent from
-   * the answer). Live as {@link readSavedReading} judges it; a session with nothing saved yet
-   * reads not live, not busy, with no time.
+   * Read the running sessions with both saved readings in one statement. A move can leave
+   * either reading on the previous machine, so judge them independently.
    */
   async readRunningActivity(sessionIds?: readonly string[]): Promise<RunningActivity[]> {
     if (sessionIds !== undefined && sessionIds.length === 0) return []
     const rows = await this.deps.repository.runningSessionActivities(
       sessionIds as readonly SessionId[] | undefined,
     )
-    return rows.map(({ sessionId, machineId, saved }) => ({
-      sessionId,
-      machineId,
-      activityAt: saved?.activityAt ?? null,
-      busy: saved?.busy ?? false,
-      live:
-        saved !== undefined &&
-        saved.machineId === machineId &&
-        this.linked(saved.machineId, saved.linkHolder),
-      savedAt: saved?.savedAt,
-    }))
+    return rows.map(({ sessionId, machineId, linkHolder, activity, agent }) => {
+      const activityHere = activity?.machineId === machineId
+      const agentHere = agent?.machineId === machineId
+      const value =
+        activity &&
+        (readsAs(
+          TABLES['session.activity'],
+          activity.value,
+          true,
+          activityHere,
+        ) as typeof activity.value)
+      return {
+        sessionId,
+        machineId,
+        activityAt: value?.activityAt ?? null,
+        busy: value?.busy ?? false,
+        agent: agent
+          ? SessionAgentStateLive.parse(
+              readsAs(TABLES['session.agentState'], agent.value, true, agentHere),
+            )
+          : null,
+        live: (activityHere || agentHere) && this.linked(machineId, linkHolder),
+        savedAt:
+          activity && agent
+            ? Math.max(activity.savedAt, agent.savedAt)
+            : (activity?.savedAt ?? agent?.savedAt),
+      }
+    })
+  }
+
+  /**
+   * What each of these sessions does now, in one statement: the one read of a session's present
+   * for server code. A session that is gone or a tombstone is absent. One that runs and whose
+   * machine reported nothing yet reads `unknown`; one that does not run reads what it still asks
+   * for or failed with, else `idle`. A shell has no agent state and reads `unknown` or `idle` too.
+   */
+  async sessionNow(ids: readonly SessionId[]): Promise<Map<SessionId, SessionNow>> {
+    const out = new Map<SessionId, SessionNow>()
+    if (ids.length === 0) return out
+    for (const row of await this.deps.repository.sessionsPresent(ids)) {
+      const { saved, contextUse, machineId } = row
+      const live = (by: MachineId | undefined): boolean =>
+        running(row.status) && by === machineId && this.linked(machineId, row.linkHolder)
+      out.set(row.sessionId, {
+        state: stateNowOf(row),
+        live: live(saved?.machineId),
+        activityAt: row.activityAt,
+        ownerUserId: row.ownerUserId,
+        ...(contextUse && {
+          contextUse: {
+            state: live(contextUse.machineId) ? ('live' as const) : ('lastKnown' as const),
+            value: contextUse.value,
+            observedAt: contextUse.observedAt,
+          },
+        }),
+      })
+    }
+    return out
   }
 
   /** The topic producer of a saved topic. */
@@ -417,11 +519,11 @@ export class SavedReadings {
         continue
       }
       const runs = running(session.status)
-      const liveOn = runs && session.machineId === row.machineId ? row.machineId : undefined
+      const here = session.machineId === row.machineId
       out.set(id, {
         answer: {
-          state: liveOn !== undefined && linked(row) ? 'live' : 'lastKnown',
-          value: runs ? row.value : table.resting(row.value),
+          state: runs && here && linked(row) ? 'live' : 'lastKnown',
+          value: readsAs(table, row.value, runs, here),
           observedAt: row.observedAt,
         },
         savedBy: row.machineId,

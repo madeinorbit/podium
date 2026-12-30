@@ -187,7 +187,7 @@ it('keeps same-path project bands distinct without inventing one from an unbound
             issueId: null,
             agentKind: 'codex',
             status: 'live',
-            lastActiveAt: at,
+            activityAt: at,
           } as never,
         },
         issue('task-a', a),

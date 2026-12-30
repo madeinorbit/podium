@@ -27,14 +27,14 @@ export function formatElapsed(ms: number): string {
  * When a row's work started: the EARLIEST working-phase change among its
  * currently-working sessions (`agentState.since` — the harness stamps it on
  * every phase transition), so the timer reads "working for N". Sessions with
- * no agentState (busy shells) fall back to lastActiveAt. Null when nothing
+ * no agentState (busy shells) fall back to activityAt. Null when nothing
  * in the set is working.
  */
 export function workingSinceMs(sessions: SessionView[]): number | null {
   let earliest: number | null = null
   for (const s of sessions) {
     if (!isSessionWorking(s)) continue
-    const t = Date.parse(s.agentState?.since ?? s.lastActiveAt)
+    const t = Date.parse(s.agentState?.since ?? s.activityAt ?? '')
     if (!Number.isFinite(t)) continue
     if (earliest === null || t < earliest) earliest = t
   }

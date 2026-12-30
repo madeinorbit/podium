@@ -39,10 +39,10 @@ const session = {
   archived: false,
   createdAt: stamp,
   lastInputAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   transcriptAvailable: true,
-  agentState: { phase: 'idle', since: stamp },
-} as SessionView
+  agentState: { state: 'idle', since: stamp },
+} as unknown as SessionView
 const models = [
   {
     model: 'claude-opus-5',
@@ -242,7 +242,7 @@ const driver = {
   async activity(count: number) {
     for (let step = 1; step <= count; step++)
       fixture.patch('session', `synthetic-session-${step % 12}`, {
-        lastActiveAt: new Date(now + step).toISOString(),
+        activityAt: new Date(now + step).toISOString(),
         agentState: {
           phase: step % 2 ? 'working' : 'idle',
           since: new Date(now + step).toISOString(),

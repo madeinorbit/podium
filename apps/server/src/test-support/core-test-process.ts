@@ -44,6 +44,7 @@ import { currentReaction } from '../modules/reactions/depth'
 import { SessionFactsReader } from '../modules/sessions/facts'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
 import { SessionRecords } from '../modules/sessions/records'
+import { savedReadingName } from '../saved-reading-name'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { startServer } from '../server'
 import {
@@ -58,6 +59,7 @@ import { newCredentialId } from '../store/credentials'
 import { afterCommit } from '../store/executor/executor'
 import { syncChildCommand } from '../sync-child'
 import { WORKSPACE_ID_HEADER } from '../workspace-edge'
+import { agentStateNow, saveAgentState } from './agent-state-body'
 import { storeChatItems } from './chat-items'
 import { coreTestApiAlone } from './core-test-api-alone'
 import { assistantsPlugin } from './core-test-assistants'
@@ -796,10 +798,11 @@ process.on('message', (command: CoreTestCommand) => {
       const sessionId = command.sessionId as SessionId
       const session = await server.registry.live.sessions.sessionById(sessionId)
       const lease = await store.observationCheckpoints.get(sessionId)
+      const agentState = await agentStateNow(store, sessionId)
       return {
         status: session?.status,
-        agentState: session?.agentState ?? null,
-        workingMsTotal: session?.agentState?.workingMsTotal ?? null,
+        agentState: agentState ?? null,
+        workingMsTotal: agentState?.workingMsTotal ?? null,
         lease: lease ?? null,
         // What a device's record reads (POD-7757): bound once the lease names its thread.
         conversationBound: (await store.observationCheckpoints.boundOf([sessionId])).has(sessionId),
@@ -891,10 +894,22 @@ process.on('message', (command: CoreTestCommand) => {
 process.on('message', (command: CoreTestCommand) => {
   if (command.type !== 'sessionRow') return
   const run = async (): Promise<unknown> => {
+    if (command.op === 'agentState') {
+      const id = asSessionId(command.sessionId)
+      const before = await store.sync.maxChangeSeq()
+      await saveAgentState(store, id, command.state)
+      store.database.wakeUps.publishSavedReadings(store.workspaceId, [
+        savedReadingName('session.agentState', id),
+      ])
+      return (await store.sync.maxChangeSeq()) - before
+    }
     if (command.op !== 'seed' && command.op !== 'read')
       return await coreSessionFollowUp(store, command)
-    if (command.op === 'read')
-      return (await store.sessions.getSession(asSessionId(command.sessionId))) ?? null
+    if (command.op === 'read') {
+      const id = asSessionId(command.sessionId)
+      const row = await store.sessions.getSession(id)
+      return row ? { ...row, agentState: await agentStateNow(store, id) } : null
+    }
     const owner = await store.users.earliestAdmin()
     if (!owner) throw new Error('Core fixture has no administrator')
     const { sessionId, machineId, status } = command.row
@@ -913,12 +928,11 @@ process.on('message', (command: CoreTestCommand) => {
       exitCode: null,
       durableLabel: `podium-${sessionId}`,
       createdAt: '2026-12-01T00:00:00.000Z',
-      lastActiveAt: '2026-12-01T00:00:00.000Z',
+      finalActivityAt: '2026-12-01T00:00:00.000Z',
       lastResumedAt: null,
       archived: false,
       workState: null,
       machineId: asMachineId(machineId),
-      ...(command.row.agentState ? { agentState: command.row.agentState } : {}),
       ...(command.row.issueId ? { issueId: asIssueId(command.row.issueId) } : {}),
       ...(command.row.credentialId
         ? { credentialId: asCredentialId(command.row.credentialId) }
@@ -927,6 +941,8 @@ process.on('message', (command: CoreTestCommand) => {
         ? { requestedDriverId: command.row.requestedDriverId }
         : {}),
     })
+    if (command.row.agentState)
+      await saveAgentState(store, asSessionId(sessionId), command.row.agentState)
     return null
   }
   void run().then(

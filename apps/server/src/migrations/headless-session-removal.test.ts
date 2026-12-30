@@ -193,8 +193,23 @@ it('removes retired session rows and linked work in each workspace while preserv
       insert(db, 'sync_kind', { workspace_id: workspace, kind: 'session', generation: 7 })
     }
 
-    const applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)
-    expect(applied.filter((name) => name.endsWith('_remove-headless-sessions'))).toHaveLength(1)
+    const expectSessionGeneration = (generation: number) => {
+      for (const workspace of WORKSPACES) {
+        expect(
+          db
+            .prepare("SELECT generation FROM sync_kind WHERE workspace_id = ? AND kind = 'session'")
+            .get(workspace),
+        ).toEqual({ generation })
+      }
+    }
+    const applied = runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, boundary + 1))
+    expect(applied).toEqual([DRIZZLE_MIGRATIONS[boundary]!.name])
+    expectSessionGeneration(8)
+    // The later migration of final session values advances the same record a second time.
+    expect(runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)).toContainEqual(
+      expect.stringMatching(/_session-final-values$/),
+    )
+    expectSessionGeneration(9)
     expect(
       db
         .prepare('PRAGMA table_info(sessions)')
@@ -250,11 +265,6 @@ it('removes retired session rows and linked work in each workspace while preserv
           ).ids,
         ),
       ).toEqual(['collision', 'retired', 'ordinary'].filter((id) => expected.includes(id)))
-      expect(
-        db
-          .prepare("SELECT generation FROM sync_kind WHERE workspace_id = ? AND kind = 'session'")
-          .get(workspace),
-      ).toEqual({ generation: 8 })
     }
     expect(runDrizzleMigrations(db, DRIZZLE_MIGRATIONS)).toEqual([])
   } finally {

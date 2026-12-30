@@ -6,7 +6,6 @@
 import type {
   AccessRefusal,
   AccountId,
-  AgentRuntimeState,
   Attribution,
   CloudPlace,
   CredentialId,
@@ -153,9 +152,6 @@ export interface SessionRow {
   boundDriverCapabilities?: SessionDriverCapabilities | null
   /** Stored session facts the record projects (POD-6764): the daemon's last
    *  bind report, the transcript tail's last sightings, a move in flight. */
-  agentState?: AgentRuntimeState | null
-  /** The agent state came from a live report, not replayed history (POD-7757). */
-  agentStateLive?: boolean
   agentColor?: string | null
   observedModel?: string | null
   observedEffort?: string | null
@@ -175,9 +171,13 @@ export interface SessionRow {
    * reads always materialize the migration defaults when no valid values exist. */
   geometry?: Geometry
   createdAt: string
-  lastActiveAt: string
-  /** Completed working/compacting time in milliseconds; absent for legacy rows. */
-  workingMsTotal?: number | null
+  /** How the session's activity stood when it last stopped (POD-9451), see `SessionMeta`. The
+   *  repository writes them with the stop; a row literal leaves them out. */
+  finalActivityAt?: string
+  finalTurnFinishedAt?: string | null
+  finalState?: import('@podium/model').SessionFinalState | null
+  /** The last start's run command carried a prompt (POD-9451). Absent: it did not. */
+  startsWithPrompt?: boolean
   /** Last resume/resurrect (ISO); null = never. Hibernation signal only. */
   lastResumedAt: string | null
 
@@ -290,6 +290,16 @@ export interface SessionSeatRow {
   refDraft: number | null
   cwd: string
   machineId: MachineId
+  createdAt: string
+  /** How it stood when it last stopped, as on {@link SessionRow}. */
+  finalActivityAt: string
+  finalTurnFinishedAt: string | null
+  finalState: import('@podium/model').SessionFinalState | null
+  /** Its saved agent state and activity, from the same statement. */
+  present: Pick<
+    import('./saved-readings').SessionPresentRow,
+    'status' | 'machineId' | 'createdAt' | 'saved' | 'activityAt'
+  >
 }
 
 /** One row of the machines table (token_hash is internal — not included here). */

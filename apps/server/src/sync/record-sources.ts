@@ -943,14 +943,13 @@ export const RECORD_SOURCES: RecordSources = {
   session: [
     // Not the terminal size: it is a live topic, not a record field (POD-6764). The terminal
     // activity is the saved reading `session.activity`, in a table of its own outside the change
-    // log (POD-8050). The record carries `last_active_at`, written only on events that matter:
-    // creation, a change of the state word, a submit, a shell's busy edge and the session leaving
-    // the running set; never while an agent works (POD-8055).
+    // log (POD-8050). The record carries the final values, written when the session stops; never
+    // while its agent works (POD-9451, POD-9453).
     // Nor `asks_user`, which the record does not carry: its triggers derive it
     // from the agent state and the offer (POD-7104). Nor
     // `title_locked`, the server's own lock against the prompt-title fallback
-    // (POD-7671), which no published value carries. Nor `agent_state_live`, whether the
-    // stored agent state was reported live, which only the server's boot reads (POD-7757).
+    // (POD-7671), which no published value carries. Nor the four retired columns
+    // (`agent_state_json` in the schema), which this build neither writes nor reads.
     // Nor `has_transcript`, set once by the first stored conversation item (POD-9053): its own
     // source, `SESSION_TRANSCRIPT_FLAG`, reads it (POD-9054).
     byId(sessions, sessions.id, {
@@ -958,7 +957,9 @@ export const RECORD_SOURCES: RecordSources = {
         allBut: [
           sessions.asksUser,
           sessions.hasTranscript,
+          sessions.agentStateJson,
           sessions.agentStateLive,
+          sessions.lastActiveAt,
           sessions.titleLocked,
           sessions.terminalCols,
           sessions.terminalRows,

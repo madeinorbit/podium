@@ -11,11 +11,12 @@ import type { TerminalInputReceipt } from '@podium/protocol'
  */
 
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createLogger } from '@podium/logger'
 import type {
   ActorRef,
   AgentKind,
-  AgentRuntimeState,
+  AgentState,
   AssistantConnectionId,
   Attribution,
   Geometry,
@@ -30,14 +31,14 @@ import {
   actorAgent,
   actorSystem,
   actorUser,
+  agentWorks,
   asAgentIdentityId,
   asMutationId,
   asUserId,
-  isAgentComputing,
   isNotInConversationCause,
   type NotInConversationCause,
 } from '@podium/model'
-import type { AgentObservation, ObservationInputOrigin } from '@podium/protocol'
+import type { ObservationInputOrigin } from '@podium/protocol'
 import { asDelegationRef, type DelegationRef, MESSAGE_WAIT_TTL_MS } from '@podium/protocol'
 import { sessionRunStatus } from '@podium/protocol/command-status'
 import type { MessageFailedCause, RuntimeAttachmentRef } from '@podium/protocol/daemon'
@@ -419,13 +420,6 @@ export interface InboxAuthorizationPort {
 }
 
 export interface InboxAttentionPort {
-  stateChanged(input: {
-    ownerUserId: UserId
-    sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
-    observation?: AgentObservation
-  }): void
   /** A queued input did not land: it failed (`unconfirmed: false`, never
    *  typed), or nobody can say whether it arrived (`unconfirmed: true`).
    *  Called inside the transaction that wrote the row's mark (POD-7911): the
@@ -442,6 +436,8 @@ export interface InboxAttentionPort {
 
 export interface SessionInboxDeps {
   getSession(sessionId: SessionId): Session | undefined
+  /** What the session's agent does now, by its saved reading. */
+  agentStateOf(sessionId: SessionId): Promise<AgentState | undefined>
   queue: InboxQueuePort
   /** Optional only as a fixture affordance: without it an agent's rows stay queued. */
   deliveries?: InboxDeliveriesPort
@@ -471,7 +467,7 @@ export interface SessionInboxDeps {
   persistDraft(writer: SessionWriter, session: Session, draft: SessionDurableState): Promise<void>
   broadcast(): void
   /** Which key aborts this harness's running turn, and whether it is safe to
-   *  press outside one — see {@link SessionInbox.abortKeyFor}. */
+   *  press outside one — see {@link SessionInbox.nativeAbort}. */
   harnessInterrupt(agentKind: AgentKind): HarnessInterrupt
   prepareSend(
     writer: SessionWriter,
@@ -774,6 +770,8 @@ export class SessionInbox {
       return false
     }
     if (markedAt !== undefined && markedAt < head.queuedAt) return false
+    // The marker of the interrupt this very message asked for (POD-9465).
+    if (markedAt !== undefined && head.delivery === 'interrupt') return false
     // The same withdrawal as a message's cancel (`retractTurnOnRows`), so a stop pulls back a
     // queued send only on the daemon's word, or while no daemon has it (POD-4776).
     return (await this.retractRow(session, head)) === 'cancelled'
@@ -806,21 +804,20 @@ export class SessionInbox {
   }
 
   /**
-   * The bytes that abort THIS session's harness, or undefined when sending them
-   * would do more harm than nothing (POD-1214).
+   * The operator pressed this harness's abort key in the native terminal (POD-1214): the row
+   * handed on just ahead of it is taken back.
    *
-   * There is no universal abort key, and providers change their bindings. The
-   * key comes from the harness manifest; `interruptQuitsWhenIdle` turns a stop
-   * into a refusal when that provider's current key would exit an idle CLI.
-   *
-   * The phase read here is the SERVER's `agentState`, the authority the client's
-   * replica is a copy of — which is why the client no longer gates the chord on
-   * its own copy of it (see `use-chat-surface.ts`).
+   * There is no universal abort key, and providers change their bindings; the key comes from the
+   * harness manifest. Where the same key exits an idle CLI (`quitsWhenIdle`), it aborts something
+   * only while the agent works. An offer can own the displayed word while a turn is still
+   * running, so what the agent does is asked and not the word.
    */
-  private abortKeyFor(session: Session): string | undefined {
-    const abort = this.deps.harnessInterrupt(session.agentKind)
-    if (abort.quitsWhenIdle && !isAgentComputing(session)) return undefined
-    return abort.bytes
+  private async nativeAbort(session: Session, abort: HarnessInterrupt): Promise<void> {
+    if (abort.quitsWhenIdle) {
+      const state = await this.deps.agentStateOf(session.sessionId)
+      if (session.status !== 'live' || !state || !agentWorks(state)) return
+    }
+    await this.cancelInterruptedDelivery(session.sessionId, true)
   }
 
   /**
@@ -1370,11 +1367,11 @@ export class SessionInbox {
     // test for the exercised replacement. Offer retirement still gates
     // admission, exactly as it did for typed answers.
     const attribution = input.principal.attribution
-    const answerState = session.agentState
+    const asked = await this.deps.agentStateOf(input.sessionId)
     await this.deps.prepareSend(input.writer, input.sessionId, attribution, 'answer', 'human')
     if (
       this.deps.getSession(input.sessionId) !== session ||
-      session.agentState !== answerState ||
+      !isDeepStrictEqual(await this.deps.agentStateOf(input.sessionId), asked) ||
       (await this.deps.ownerOf(input.sessionId)) !== ownerUserId ||
       (session.status !== 'live' && session.status !== 'starting')
     )
@@ -1386,12 +1383,11 @@ export class SessionInbox {
     return await this.deps.contractAnswer({ ...answer, interactionId: input.interactionId })
   }
 
-  async stateChanged(input: {
+  stateChanged(input: {
     sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    next: AgentRuntimeState
-    observation?: AgentObservation
-  }): Promise<void> {
+    prev: AgentState | undefined
+    next: AgentState
+  }): void {
     // A CLEARED MENU IS A RE-ARM (POD-1703). A send never types into an
     // AskUserQuestion menu — it would answer the wrong question — and the
     // drain then waits for "the next re-arm". That used to mean a daemon bind,
@@ -1399,7 +1395,7 @@ export class SessionInbox {
     // while the agent sat on a permission prompt hung indefinitely. The moment
     // the menu clears is the exact edge that unblocks it, and it costs nothing
     // on a session with an empty queue (a drain over no rows is a no-op).
-    if (input.prev?.phase === 'needs_user' && input.next.phase !== 'needs_user') {
+    if (input.prev?.state === 'blocked' && input.next.state !== 'blocked') {
       // NOT awaited: this is a re-arm on a state edge, and a drain pass that
       // fails loses nothing — the row is durable and the next bind, reconnect,
       // enqueue or queued input retry re-arms a fresh one (rule 57; see `dispose`).
@@ -1408,12 +1404,9 @@ export class SessionInbox {
     // A TURN BOUNDARY (POD-9031): the delivery queue types its next row now, so a row the machine
     // was given and still holds settles soon. Asking which rows it holds finds one it lost: that
     // row goes again. Not awaited, for the same reason as the re-arm above.
-    if (input.next.phase === 'idle' && input.prev?.phase !== 'idle') {
+    if (input.next.state === 'idle' && input.prev?.state !== 'idle') {
       void this.checkCustody(input.sessionId)
     }
-    const ownerUserId = await this.deps.ownerOf(input.sessionId)
-    if (!ownerUserId) return
-    this.deps.attention.stateChanged({ ...input, ownerUserId })
   }
 
   /**
@@ -1466,13 +1459,18 @@ export class SessionInbox {
     // or a row admitted just ahead of the interrupt waits out a drain instead
     // of being pulled back (POD-1733). Compared as bytes: this path no longer
     // carries the base64 the check was first written for.
-    const abort = this.abortKeyFor(session)
-    if (session.terminal.controllerId === client.id && abort && Buffer.from(abort).equals(bytes)) {
+    // The keys are compared first: no other keystroke costs a read.
+    const abort = this.deps.harnessInterrupt(session.agentKind)
+    if (
+      session.terminal.controllerId === client.id &&
+      abort.bytes &&
+      Buffer.from(abort.bytes).equals(bytes)
+    ) {
       // Spec rule 57 (POD-3528): the callee went async and this frame handler cannot
       // yield. Left non-blocking, which is exactly today's behaviour — the
       // retraction above runs before the callee's first await.
       // Report a failed retraction without delaying the terminal input frame.
-      void this.cancelInterruptedDelivery(sessionId, true).catch((error) => {
+      void this.nativeAbort(session, abort).catch((error) => {
         log.warn('native interrupt retraction failed', { err: error, sessionId })
       })
     }

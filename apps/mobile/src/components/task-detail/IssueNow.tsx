@@ -2,7 +2,7 @@ import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
 import { motionPhase, sessionTitle } from '@podium/client-core/values'
 import type { SessionId } from '@podium/model'
-import { isFinished } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import { StyleSheet, View } from 'react-native'
 import { issueObserver as observer } from '../../client/issue-observer'
 import { alpha } from '../../theme/mix'
@@ -72,7 +72,7 @@ export const IssueNow = observer(function IssueNow({
           : motionPhase(session, issue),
     }))
     .sort((a, b) => (PHASE_RANK[a.phase] ?? 9) - (PHASE_RANK[b.phase] ?? 9))
-  const working = ranked.filter((r) => r.phase === 'working').length
+  const working = isFinished(issue) ? 0 : ranked.filter(({ session }) => worksNow(session)).length
   const waiting = ranked.filter((r) => r.phase === 'waiting').length
   // Long fleets fold: a task can carry fifteen sessions of which thirteen are
   // finished. The block promises what is happening NOW; the properties block's

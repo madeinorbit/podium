@@ -60,7 +60,7 @@ await seedSessionRow(store, {
   spawnFailure: null,
   durableLabel: 'bench',
   createdAt: '2026-10-15T00:00:00.000Z',
-  lastActiveAt: '2026-10-15T00:00:00.000Z',
+  finalActivityAt: '2026-10-15T00:00:00.000Z',
   geometry: { cols: 80, rows: 24 },
   archived: false,
   workState: null,

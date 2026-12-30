@@ -19,7 +19,7 @@ const STATUS = {
   sessionId: 's1',
   agentKind: 'claude-code',
   status: 'live',
-  phase: 'working',
+  state: 'working',
   machine: 'buildbox',
   harness: 'claude-code',
   driverId: 'claude-pty',
@@ -30,8 +30,7 @@ const STATUS = {
   account: 'native:claude-code',
   error: null,
   draft: true,
-  nativeSubagentCount: 2,
-  nativeSubagents: [{ id: 'native-1', type: 'Explore' }],
+  waitingOn: { agents: 2, commands: 1, timers: 0 },
   subagents: [
     {
       sessionId: 'child1',
@@ -42,7 +41,7 @@ const STATUS = {
       effort: 'medium',
       contextUsagePercent: 10,
       status: 'live',
-      phase: 'working',
+      state: 'working',
     },
   ],
   issue: { seq: 7, stage: 'in_progress', title: 'T', todos: ['[ ] a'] },
@@ -73,7 +72,7 @@ const ASK = {
   questionId: 'msg_q1',
   answer: 'the port is 18787',
   ackId: 'msg_a1',
-  snapshot: { sessionId: 's1', status: 'live', phase: 'working' },
+  snapshot: { sessionId: 's1', status: 'live', state: 'working' },
 }
 
 function client(
@@ -446,7 +445,7 @@ describe('podium session status/read (#237 read toolkit)', () => {
     )
     expect(out).toContain('issue #7 [cancelled] T')
   })
-  it('status renders phase, issue, commits, files, and the unacked count', async () => {
+  it('status renders state, issue, commits, files, and the unacked count', async () => {
     const c = client()
     const out = await runSessionCli(['status', 's1'], c)
     expect(c.sessions.status.query).toHaveBeenCalledWith({ ref: 's1' })
@@ -455,9 +454,7 @@ describe('podium session status/read (#237 read toolkit)', () => {
       'runtime: driver=claude-pty requested=opencode-server degraded=true harness=claude-code model=claude-opus-4-8 effort=high context=22.3%',
     )
     expect(out).toContain('placement: machine=buildbox account=native:claude-code')
-    expect(out).toContain('nativeSubagentCount=2 draft=yes')
-    expect(out).toContain('native native-1 type=Explore')
-    expect(out).toContain('native 1 active (identity unavailable)')
+    expect(out).toContain('running=2 agents, 1 commands draft=yes')
     expect(out).toContain('session POD-7-B parent=s1 harness=codex')
     expect(out).toContain('issue #7 [in_progress] T')
     expect(out).toContain('abc123 feat: x')
@@ -468,15 +465,15 @@ describe('podium session status/read (#237 read toolkit)', () => {
   it('status visibly renders error state details', async () => {
     const c = client(undefined, undefined, undefined, {
       ...STATUS,
-      phase: 'errored',
+      state: 'error',
       error: { class: 'rate_limit', retryable: true },
       draft: false,
-      nativeSubagentCount: 0,
+      waitingOn: null,
     })
     const out = await runSessionCli(['status', 's1'], c)
-    expect(out).toContain('live/errored')
+    expect(out).toContain('live/error')
     expect(out).toContain('error: rate_limit (retryable)')
-    expect(out).toContain('nativeSubagentCount=0 draft=no')
+    expect(out).toContain('running=none draft=no')
   })
 
   it('status accepts an issue ref and needs exactly one positional', async () => {
@@ -538,7 +535,7 @@ describe('podium session recap/ask (#237 read toolkit tiers 3–4)', () => {
       {
         answered: false,
         questionId: 'msg_q1',
-        snapshot: { sessionId: 's1', status: 'live', phase: 'working' },
+        snapshot: { sessionId: 's1', status: 'live', state: 'working' },
       },
     )
     const out = await runSessionCli(['ask', 's1', '--question', 'q'], c)

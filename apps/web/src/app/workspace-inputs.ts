@@ -4,6 +4,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { allTabIds } from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
 import { omitGone } from '@podium/client-graph/lookup'
+import { sessionRow } from '@podium/client-graph/session-row'
 import { useCallback } from 'react'
 import { usePoolRepositories } from './header-data'
 import { useWorklistPoolProjection } from './store-worklist-pool'
@@ -24,9 +25,8 @@ export function workspaceSessions(
     // Addressed presence excludes file ids without delaying the load request.
     const present = fullIds.has(id) ? omitGone(pool.row('session', id, 'mark')) : undefined
     if (fullIds.has(id) && !present) return []
-    const detail = fullIds.has(id) ? omitGone(pool.row('session', id)) : undefined
-    const row = detail && typeof detail !== 'symbol' ? detail : omitGone(pool.row('session', id))
-    return row && typeof row !== 'symbol' ? [row as unknown as SessionView] : []
+    const row = sessionRow(pool, id)
+    return row && typeof row !== 'symbol' ? [row] : []
   })
 }
 

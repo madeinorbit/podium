@@ -59,7 +59,7 @@ describe('mission membership through the session that started a task', () => {
           issueId: 'R',
           status: 'exited',
           archived: true,
-          lastActiveAt: OLD,
+          finalActivityAt: OLD,
         }) as Record<string, unknown>,
       )
     })

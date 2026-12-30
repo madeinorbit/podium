@@ -36,7 +36,7 @@ it.each([
     status: 'live',
     get agentState() {
       return {
-        phase: state.active ? 'needs_user' : 'working',
+        state: state.active ? ('blocked' as const) : ('working' as const),
         need: state.active ? { kind: 'question' as const, interview: questions } : undefined,
       }
     },
@@ -115,7 +115,7 @@ function fixture(over: Partial<ConversationOptions> = {}) {
     },
   })
   const current = observable.box<ConversationSession>(
-    { status: 'exited', agentState: { phase: 'idle', since: 'initial' } },
+    { status: 'exited', agentState: { state: 'idle', since: 'initial' } },
     { deep: false },
   )
   const read = vi.fn(async () => ({ items: [row('a')], hasMore: false }))
@@ -423,8 +423,8 @@ describe('Conversation real-time intake and ownership', () => {
     runInAction(() =>
       f.current.set({
         status: 'live',
-        lastActiveAt: 'moved',
-        agentState: { phase: 'working', since: 'turn' },
+        activityAt: 'moved',
+        agentState: { state: 'working', since: 'turn' },
       }),
     )
     expect(f.conversation.status).toBe('live')

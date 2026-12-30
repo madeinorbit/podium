@@ -25,7 +25,7 @@ A durable host is what makes a session survive the daemon. On Linux and macOS it
 podium-host, the Rust crate in `vendor/podium-host/` — the only host Podium spawns
 (POD-4986); building or releasing it needs no C compiler. `resolveHostBin()`
 picks the binary for a new spawn: `$PODIUM_HOST_BIN` (must answer `version` at feature
-level `HOST_FEATURES` = 3, else resolution fails), then a release's `podium-host`
+level `HOST_FEATURES` = 4 or higher, else resolution fails), then a release's `podium-host`
 beside `podium-cli`, then — in a source checkout — the crate built with cargo on first
 use and cached by source hash under `~/.cache/podium/podium-host-src`
 (`ensureSourceRustHost()`). With none of these the daemon refuses every spawn
@@ -61,7 +61,20 @@ On Linux each host is additionally wrapped in a transient `systemd-run --user --
 weight sits below the daemon's; `PODIUM_NO_SCOPE=1` turns that off for tests and
 non-systemd hosts.
 
-### Framing, redraw, OSC scan — `src/session.ts`, `src/osc-title.ts`
+### Framing, redraw, OSC scan — `src/session.ts`, `src/osc-title.ts`, `src/osc-status.ts`
+
+The host keeps [OSC 7501 program status](https://www.superlogical.com/rex/docs/build/program-status)
+on every PTY. Set `DurableSpawnOptions.agentStatus` only for a harness with a status
+reducer. It enables the host's fixed feature-detection reply, even with no viewer
+attached. The option defaults to false. A level 3 host already running stays
+attachable and produces no status events.
+
+`createStatusScanner().push(chunk)` returns the complete reports in order.
+`DurableAttachment.onStatus` on a host gives a new subscriber the current records
+(root id `''` first), then changes from live output and pictures. A tail attachment
+can call `requestPicture()` to recover missed reports. Repeated pictures and
+historical `replay()` calls do not repeat known reports. Treat decoded text as
+untrusted plain text.
 
 `wrapPty` turns raw PTY output into sequenced base64 `AgentFrame`s, and forces
 *genuine* repaints: `redraw()` shrinks one row and restores only after the child

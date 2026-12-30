@@ -1,4 +1,5 @@
-import { type SessionView, sessionValues, sessionViews } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { sessionValues, sessionViews } from '@podium/client-core/session-values'
 import { sessionCardModel } from '@podium/client-core/values'
 import { asMachineId, asRepoId, asSessionId, asUserId } from '@podium/model'
 import { formatSessionRef } from '@podium/protocol'
@@ -10,8 +11,8 @@ import {
   stripSessionLegacy,
 } from '../../../../tests/worklist/harness/src/fixture/session-homes'
 import { poolRouteFixture } from '../../test/pool-routes'
-import { useSession } from './hooks'
 import { useSessions } from '../../test/roster-hooks'
+import { useSession } from './hooks'
 import { renderWithMobileStore } from './test-support'
 
 afterEach(cleanup)
@@ -27,7 +28,9 @@ const raw: SessionView = {
   archived: false,
   createdAt: active,
   origin: { kind: 'spawn' },
-  lastActiveAt: active,
+  activityAt: active,
+  finalActivityAt: active,
+  agentState: { state: 'idle', outcome: 'done', since: active, turnFinishedAt: active },
   refRepoId: asRepoId('repo-born'),
   refSeq: 42,
   refLetter: 'B',

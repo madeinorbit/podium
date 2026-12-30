@@ -51,7 +51,7 @@ function sess(
     title: id,
     status: 'live',
     createdAt: '2026-07-06T12:00:00.000Z',
-    lastActiveAt: '2026-07-06T12:00:00.000Z',
+    activityAt: '2026-07-06T12:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     issueId,

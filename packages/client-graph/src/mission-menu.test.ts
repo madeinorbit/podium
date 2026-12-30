@@ -78,7 +78,7 @@ function fixture(scale: number, capable = 2) {
       harnessHandoff: handoff,
       resumable: true,
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       unread: false,
     }) as unknown as SessionView
   const rows = [

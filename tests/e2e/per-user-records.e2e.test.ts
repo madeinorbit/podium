@@ -304,7 +304,7 @@ describe('POD-6673 · my per-user records on my other device (live server)', () 
       exitCode: 0,
       durableLabel: 'podium-e2e-6673',
       createdAt: at,
-      lastActiveAt: at,
+      finalActivityAt: at,
       lastResumedAt: null,
       archived: false,
       workState: null,

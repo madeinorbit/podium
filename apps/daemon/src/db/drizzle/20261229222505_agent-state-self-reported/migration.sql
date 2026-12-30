@@ -1,0 +1,1 @@
+ALTER TABLE `session_agent_state` ADD `self_reported` integer;

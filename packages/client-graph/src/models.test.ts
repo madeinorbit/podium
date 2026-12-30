@@ -7,6 +7,7 @@ import { expect, it, vi } from 'vitest'
 import { headerModel } from './header-companion'
 import { omitGone, requireHere } from './lookup'
 import { MODEL_CLASSES, type ModelHost } from './models'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { displayRefOf } from './views'
 import {
@@ -58,13 +59,14 @@ const issueRow = (id: string, patch: object = {}) => ({
 })
 const sessionRow = (patch: object = {}) => ({
   sessionId: 'seat',
+  machineId: 'host',
   issueId: 'root',
   cwd: '/synthetic',
   agentKind: 'codex',
   status: 'live',
-  lastActiveAt: stamp,
+  activityAt: stamp,
   archived: false,
-  agentState: { phase: 'working', since: stamp },
+  agentState: { state: 'working', since: stamp },
   ...patch,
 })
 function fixture(worklist: 'held' | 'demand' = 'held') {
@@ -75,6 +77,7 @@ function fixture(worklist: 'held' | 'demand' = 'held') {
       ? { worklist, load: () => undefined, schedule: () => () => {} }
       : undefined,
   )
+  reportAgents(pool).online('host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -297,7 +300,7 @@ it.each([
     'parentRef',
     'finishedMs',
     'updatedMs',
-    'lastActivityAt',
+    'replicaTurnFinishedAt',
     'finished',
     'pinned',
   ]
@@ -476,7 +479,7 @@ it('a working reader never demands seat order or sidebar facts', () => {
           {
             kind: 'session',
             id: 'seat',
-            value: sessionRow({ agentState: { phase: 'waiting', since: stamp } }) as never,
+            value: sessionRow({ agentState: { state: 'unknown', since: stamp } }) as never,
           },
         ],
       }),
@@ -555,7 +558,7 @@ it('all demanded attention and progress fields equal the eager parts, including 
           value: sessionRow({
             sessionId: 'leaf-seat',
             issueId: 'leaf',
-            agentState: { phase: 'waiting', since: '1969-12-31T23:59:59Z' },
+            agentState: { state: 'unknown', since: '1969-12-31T23:59:59Z' },
           }) as never,
         },
       ],
@@ -593,6 +596,7 @@ it('a session model answers what the model and mode chips read, and follows a ch
   // field the model has no getter for reads as undefined, so the live web drew
   // neither chip for a session whose row held all of these.
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool).online('host', true)
   const launchPosture = {
     requestedMode: 'auto',
     unmet: [{ requirement: 'workspace-trust', reason: 'no flag on this version' }],

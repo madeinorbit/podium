@@ -20,8 +20,22 @@ const at = '2026-10-30T14:30:56.211Z'
 /** A checkpoint's turn state as the machine stores it: with its observation (POD-8052). */
 const observedTurnState = (state: ObservedAgentState): ObservedAgentState => state
 const record = (value: unknown) => `${JSON.stringify(value)}\n`
-const prompt = (content: string) =>
-  record({ type: 'user', timestamp: at, message: { role: 'user', content } })
+const prompt = (content: string, promptId?: string) =>
+  record({
+    type: 'user',
+    timestamp: at,
+    ...(promptId ? { promptId } : {}),
+    message: { role: 'user', content },
+  })
+const command = record({
+  type: 'assistant',
+  timestamp: at,
+  message: {
+    role: 'assistant',
+    stop_reason: 'tool_use',
+    content: [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: 'sleep 100' } }],
+  },
+})
 const finished = record({
   type: 'assistant',
   timestamp: at,
@@ -32,23 +46,48 @@ const finished = record({
   },
 })
 
-describe('Claude compaction rebuild [POD-2275]', () => {
-  for (const summaryBytes of [200, 150_000]) {
-    it.each([
-      'idle',
-      'working',
-      'waiting',
-      'compacting_working',
-      'compacting_waiting',
-      'late_prompt_compacting',
-      'tool_use',
-      'tool_result',
-      'question',
-      'error',
-      'lost_stop',
-      'interrupt',
-      'next_prompt',
-    ] as const)(`rebuilds %s across a ${summaryBytes}-byte compaction summary`, async (scenario) => {
+const SCENARIOS = [
+  'idle',
+  'working',
+  'waiting',
+  'compacting_working',
+  'compacting_waiting',
+  'late_prompt_compacting',
+  'tool_use',
+  'tool_result',
+  'question',
+  'error',
+  'lost_stop',
+  'interrupt',
+  'next_prompt',
+  'waiting_tool_use',
+  'late_prompt_tool_use',
+  'next_prompt_tool_use',
+  'resumed_tool_use',
+] as const
+/** What Claude can have written while no daemon looked, without a compaction. */
+const WITHOUT_SUMMARY = [
+  'tool_use',
+  'tool_result',
+  'question',
+  'error',
+  'lost_stop',
+  'interrupt',
+  'waiting_tool_use',
+  'late_prompt_tool_use',
+  'next_prompt_tool_use',
+  'resumed_tool_use',
+]
+
+describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
+  for (const summaryBytes of [0, 200, 150_000]) {
+    it.each(
+      SCENARIOS.filter((scenario) =>
+        summaryBytes === 0
+          ? WITHOUT_SUMMARY.includes(scenario)
+          : scenario !== 'waiting_tool_use' && scenario !== 'resumed_tool_use',
+      ),
+    )(`rebuilds %s across a ${summaryBytes}-byte compaction summary`, async (scenario) => {
       const dir = await mkdtemp(join(tmpdir(), 'podium-compaction-rebuild-'))
       const path = join(dir, 'claude-1.jsonl')
       const sessionId = asSessionId('compaction-session')
@@ -65,14 +104,17 @@ describe('Claude compaction rebuild [POD-2275]', () => {
         cwdTracker: { onHookCwd: vi.fn(async () => {}) },
       })
       try {
-        const waiting = scenario === 'waiting' || scenario === 'compacting_waiting'
+        const waiting =
+          scenario === 'waiting' ||
+          scenario === 'compacting_waiting' ||
+          scenario === 'waiting_tool_use'
         const compacting =
           scenario === 'compacting_working' ||
           scenario === 'compacting_waiting' ||
           scenario === 'late_prompt_compacting'
         const need = { kind: 'question' as const, summary: 'Which option?' }
         const accepted =
-          scenario === 'late_prompt_compacting'
+          scenario === 'late_prompt_compacting' || scenario === 'late_prompt_tool_use'
             ? ''
             : prompt('finish the task') + (scenario === 'idle' ? finished : '')
         await writeFile(path, accepted)
@@ -132,15 +174,18 @@ describe('Claude compaction rebuild [POD-2275]', () => {
           lastLiveReceiptAt: at,
           lastTransitionId: scenario === 'idle' ? 'stop-5' : 'working-5',
         }
-        const summary = record({
-          type: 'user',
-          timestamp: '2026-10-30T15:25:42.345Z',
-          isCompactSummary: true,
-          message: {
-            role: 'user',
-            content: 'Summary of earlier work. '.repeat(Math.ceil(summaryBytes / 25)),
-          },
-        })
+        const summary =
+          summaryBytes === 0
+            ? ''
+            : record({
+                type: 'user',
+                timestamp: '2026-10-30T15:25:42.345Z',
+                isCompactSummary: true,
+                message: {
+                  role: 'user',
+                  content: 'Summary of earlier work. '.repeat(Math.ceil(summaryBytes / 25)),
+                },
+              })
         const beforeSummary =
           scenario === 'late_prompt_compacting'
             ? prompt('finish the task')
@@ -148,7 +193,10 @@ describe('Claude compaction rebuild [POD-2275]', () => {
               ? finished
               : scenario === 'interrupt'
                 ? prompt('[Request interrupted by user]')
-                : scenario === 'tool_use' || scenario === 'question'
+                : scenario === 'tool_use' ||
+                    scenario === 'resumed_tool_use' ||
+                    scenario === 'question' ||
+                    scenario === 'waiting_tool_use'
                   ? record({
                       type: 'assistant',
                       timestamp: at,
@@ -192,7 +240,13 @@ describe('Claude compaction rebuild [POD-2275]', () => {
                       : ''
         await appendFile(
           path,
-          beforeSummary + summary + (scenario === 'next_prompt' ? prompt('do the next task') : ''),
+          (scenario === 'late_prompt_tool_use'
+            ? prompt('finish the task', 'prompt-5') + command
+            : scenario === 'next_prompt_tool_use'
+              ? prompt('do the next task', 'prompt-6') + command
+              : beforeSummary) +
+            summary +
+            (scenario === 'next_prompt' ? prompt('do the next task') : ''),
         )
 
         const provider = agentStateProviderFor('claude-code')
@@ -207,14 +261,19 @@ describe('Claude compaction rebuild [POD-2275]', () => {
         })
         observers.initSessionObservers(
           {
-            type: 'reattach',
+            // A new process that resumes the conversation, or the same one after a daemon restart.
+            ...(scenario === 'resumed_tool_use'
+              ? { type: 'spawn' as const, geometry: { cols: 80, rows: 24 } }
+              : {
+                  type: 'reattach' as const,
+                  lastKnownGeometry: { cols: 80, rows: 24 },
+                  pathHint: path,
+                }),
             sessionId,
             durableLabel: 'podium-compaction-session',
             agentKind: 'claude-code',
             cwd: dir,
-            lastKnownGeometry: { cols: 80, rows: 24 },
             resume: { kind: 'claude-session', value: 'claude-1' },
-            pathHint: path,
             observationGeneration: 8,
             observationBindingVersion: 2,
           },
@@ -234,7 +293,10 @@ describe('Claude compaction rebuild [POD-2275]', () => {
           'tool_use',
           'tool_result',
           'next_prompt',
+          'late_prompt_tool_use',
+          'next_prompt_tool_use',
         ].includes(scenario)
+        const next = scenario === 'next_prompt' || scenario === 'next_prompt_tool_use'
         const expectedPhase = working
           ? 'working'
           : waiting || scenario === 'question'
@@ -244,14 +306,14 @@ describe('Claude compaction rebuild [POD-2275]', () => {
               : 'idle'
         expect(bootstrap).toMatchObject({
           provenance: 'bootstrap',
-          turnEpoch: scenario === 'next_prompt' ? 6 : 5,
-          providerPromptId: scenario === 'next_prompt' ? null : checkpoint.providerPromptId,
+          turnEpoch: next ? 6 : 5,
+          providerPromptId: next ? null : checkpoint.providerPromptId,
           nextPhase: expectedPhase,
         })
         expect(bootstrap.state.workingMsTotal).toBeGreaterThanOrEqual(920_171)
         if (!compacting) expect(bootstrap.state.workingMsTotal).toBe(920_171)
         if (expectedPhase === 'needs_user') expect(bootstrap.state.need?.kind).toBe('question')
-        if (expectedPhase === 'idle') {
+        if (expectedPhase === 'idle' && scenario !== 'resumed_tool_use') {
           expect(bootstrap.state.idle?.kind).toBe(scenario === 'interrupt' ? 'interrupted' : 'done')
           expect(bootstrap.state.since).toBe(at)
         }
@@ -263,7 +325,7 @@ describe('Claude compaction rebuild [POD-2275]', () => {
         }
         const result = acceptAgentObservation(checkpoint, lease, bootstrap, at)
         if (result.kind === 'rejected') throw new Error(result.rejectionReason)
-        if (expectedPhase !== 'errored') {
+        if (expectedPhase !== 'errored' && scenario !== 'resumed_tool_use') {
           expect(result.checkpoint.terminalFence?.turnEpoch).toBe(
             expectedPhase === 'idle' ? 5 : undefined,
           )

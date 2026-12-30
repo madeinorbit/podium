@@ -12,7 +12,6 @@ import { cancelMachineCommand } from '../machine-commands'
 import { dropQueuedInput } from './custody-command'
 import { WISH_MOVED, wishStillPending } from './lifecycle-wish'
 import { orderPark } from './park-command'
-import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionRows } from './session-rows'
 
@@ -42,8 +41,6 @@ export interface StopRowsPorts {
     ids: readonly SessionId[],
     opts?: { notifyOwnersPrompt?: boolean },
   ): Promise<void>
-  /** The session's saved activity, in the caller's transaction: the stop rule's input (POD-8055). */
-  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
 }
 export interface StopRowsResult {
   ok: boolean
@@ -151,17 +148,11 @@ export async function stopSessionRows(
             }
           : undefined
         if (running) {
-          // THE STOP RULE (POD-8055): the record ends with the session's final activity time.
-          const lastActiveAt = lastActiveAtStop(
-            row.lastActiveAt,
-            await ports.savedActivity?.(row.id),
-          )
           const written = await store.sessions.updateColumns(
             scope,
             row.id,
             {
               status: row.agentKind === 'shell' || row.resumeValue ? 'hibernated' : 'exited',
-              ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
               ...(!row.resumeValue && row.agentKind !== 'shell'
                 ? { exitCode: row.exitCode ?? 0 }
                 : {}),
@@ -319,14 +310,12 @@ export async function parkArchivedRows(
   const { store } = ports
   if (row.status !== 'live' && row.status !== 'starting') return false
   const resumable = row.agentKind === 'shell' || !!row.resumeValue
-  const lastActiveAt = lastActiveAtStop(row.lastActiveAt, await ports.savedActivity?.(row.id))
   const written = await store.sessions.updateColumns(
     scope,
     row.id,
     {
       status: resumable ? 'hibernated' : 'exited',
       ...(resumable ? {} : { exitCode: row.exitCode ?? 0 }),
-      ...(lastActiveAt !== undefined ? { lastActiveAt } : {}),
       stoppedAt: new Date(ports.now()).toISOString(),
       stopReason: 'parent',
     },

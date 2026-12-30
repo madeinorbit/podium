@@ -1086,7 +1086,7 @@ pub fn run() {
                         // ConPTY emits VT: use exactly the shared emulator and cut clock.
                         #[cfg(feature = "screen")]
                         if !opts.no_pty {
-                            host.keep_screen(opts.screen_scrollback);
+                            host.keep_screen(opts.screen_scrollback, opts.agent_status);
                         }
                         host.run()
                     }

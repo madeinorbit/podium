@@ -1,4 +1,10 @@
-import type { MessageRecordWire, SessionId, SessionOffer, TranscriptTag } from '@podium/model'
+import type {
+  AgentState,
+  MessageRecordWire,
+  SessionId,
+  SessionOffer,
+  TranscriptTag,
+} from '@podium/model'
 import type { RuntimeAttachmentRef } from '@podium/protocol/daemon'
 import type { OutboxChatSend } from '../conversation/sends'
 import type { ConversationPendingTurn } from './projection'
@@ -86,7 +92,8 @@ export interface ConversationFile {
 
 export interface ConversationContext {
   agentSince?: string
-  agentPhase?: string
+  /** What the agent does: `AgentState.state`. */
+  agentStateName?: AgentState['state']
   /** Time of observed activity, so a local Stop refusal cannot outlive continued work. */
   agentActivityAt?: string
   /** A terminal provider failure, when the session reports one. Authoritative

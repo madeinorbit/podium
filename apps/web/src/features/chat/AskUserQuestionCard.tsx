@@ -128,15 +128,17 @@ export type AskUserQuestionAnswer =
     })
   | { reply: { itemId: string; question: string; text: string } }
 
-export function AskUserQuestionCard({
-  block,
-  cls,
-  index,
-  livePending,
-  onAnswer,
-  interactionId,
-  awaitingMenu: menuNotReported = false,
-}: {
+/**
+ * One card per question. While an answer is on its way the question has no id to answer by; the
+ * card stays the same one then, so a refused answer can still say that it was not delivered.
+ */
+export function AskUserQuestionCard(props: AskUserQuestionCardProps): JSX.Element {
+  const held = useRef(props.interactionId)
+  if (props.interactionId !== undefined) held.current = props.interactionId
+  return <QuestionCard key={`${props.block.item.id}:${held.current ?? ''}`} {...props} />
+}
+
+interface AskUserQuestionCardProps {
   block: ChatBlock
   cls: string
   index: number
@@ -146,7 +148,17 @@ export function AskUserQuestionCard({
    *  to answer it by (POD-9065). */
   awaitingMenu?: boolean
   onAnswer: (answer: AskUserQuestionAnswer) => Promise<void>
-}): JSX.Element {
+}
+
+function QuestionCard({
+  block,
+  cls,
+  index,
+  livePending,
+  onAnswer,
+  interactionId,
+  awaitingMenu: menuNotReported = false,
+}: AskUserQuestionCardProps): JSX.Element {
   const { item } = block
   const questions: AskQuestion[] = parseAskQuestions(item.toolInputJson)
   // The answer arrives as: …"<question>"="<chosen label>"… — match per option.
@@ -182,6 +194,13 @@ export function AskUserQuestionCard({
   const [picks, setPicks] = useState<Record<number, Set<number>>>({})
   const [custom, setCustom] = useState<Record<number, string>>({})
   const [submitState, setSubmitState] = useState<'idle' | 'sending' | 'failed'>('idle')
+  // Answered, and open again: that answer did not arrive.
+  const wasAwaiting = useRef(awaitingMenu)
+  useEffect(() => {
+    if (wasAwaiting.current && !awaitingMenu)
+      setSubmitState((state) => (state === 'idle' ? state : 'failed'))
+    wasAwaiting.current = awaitingMenu
+  }, [awaitingMenu])
   const [step, setStep] = useState(0)
   // Which option's preview is showing on the OPEN question, when the pointer or
   // the focus ring is on one. Browsing only — it never becomes an answer.

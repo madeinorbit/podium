@@ -103,14 +103,9 @@ export type ReaderRef = SessionId | 'operator'
 export class SessionReadToolkit {
   constructor(private readonly deps: SessionReadToolkitDeps) {}
 
-  /** The phase a reader is shown; `busy` is the live shell busy (R6), for a session with none. */
-  private phaseOf(
-    session: { agentState?: { phase?: string | undefined } | undefined },
-    busy: boolean,
-  ): string {
-    const phase = session.agentState?.phase
-    if (phase === 'needs_user') return 'blocked'
-    return phase ?? (busy ? 'working' : 'idle')
+  /** The state a reader is shown; `busy` is the live shell busy (R6), for a session with none. */
+  private stateOf(session: Pick<SessionFacts, 'agentState'>, busy: boolean): string {
+    return session.agentState?.state ?? (busy ? 'working' : 'idle')
   }
 
   /**
@@ -195,7 +190,7 @@ export class SessionReadToolkit {
         contextUsagePercent: child.contextUsagePercent ?? null,
         contextUse: child.contextUse ?? null,
         status: this.shownStatus(child, connected),
-        phase: this.phaseOf(child, busy.has(child.sessionId)),
+        state: this.stateOf(child, busy.has(child.sessionId)),
       })
     }
     return result
@@ -306,10 +301,9 @@ export class SessionReadToolkit {
     const members = await this.deps.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
     const live = selectMailNudgeSession(members)
     if (live) return members.find((s) => s.sessionId === live)
-    // Most recent by the record's time (POD-8055): a stopped session's carries its final activity.
     return [...members]
       .filter((s) => s.agentKind !== 'shell')
-      .sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''))
+      .sort((a, b) => b.activityAt.localeCompare(a.activityAt))
       .at(0)
   }
 
@@ -350,12 +344,12 @@ export class SessionReadToolkit {
     const todos = (issue?.panel?.todos ?? []).map(
       (t: { text: string; done: boolean }) => `[${t.done ? 'x' : ' '}] ${t.text}`,
     )
-    const agentPhase = target.agentState?.phase
-    const phase = this.phaseOf(
-      target,
+    const { agentState } = found
+    const state = this.stateOf(
+      found,
       (await this.deps.liveBusy([target.sessionId])).has(target.sessionId),
     )
-    const error = agentPhase === 'errored' ? (target.agentState?.error ?? null) : null
+    const error = agentState?.state === 'error' ? (agentState.error ?? null) : null
     return {
       sessionId: target.sessionId,
       agentKind: target.agentKind,
@@ -363,7 +357,7 @@ export class SessionReadToolkit {
       driverId: target.driverId ?? null,
       requestedDriverId: target.requestedDriverId ?? null,
       status: this.shownStatus(target, await this.deps.connectedMachines()),
-      phase,
+      state,
       machine:
         (target.machineId ? await this.deps.machineName(target.machineId) : null) ||
         target.machineId ||
@@ -395,8 +389,7 @@ export class SessionReadToolkit {
       account: target.credentialId ?? target.accountId ?? null,
       error,
       draft: target.draftUpdatedAt !== undefined,
-      nativeSubagentCount: target.agentState?.nativeSubagentCount ?? 0,
-      nativeSubagents: target.agentState?.nativeSubagents ?? [],
+      waitingOn: agentState?.waitingOn ?? null,
       subagents: await this.subagentsOf(target),
       issue: issue
         ? {

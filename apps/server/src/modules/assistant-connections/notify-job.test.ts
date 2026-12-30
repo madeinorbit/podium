@@ -9,6 +9,7 @@ import { createServer, type IncomingHttpHeaders } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import {
   type AgentRuntimeState,
+  type AgentState,
   firstAdminMemberId,
   type IssueId,
   type SessionId,
@@ -16,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { runJobNow } from '../../test-support/jobs'
 import { reportToServer } from '../../test-support/machine-reports'
+import { storeSql } from '../../test-support/store-sql'
 import { jobKinds } from '../jobs/kinds'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import './notify-job'
@@ -37,7 +39,7 @@ const FINISHED: AgentRuntimeState = {
   ...WORKING,
   phase: 'idle',
   since: '2026-12-29T10:05:00.000Z',
-  idle: { kind: 'done', summary: 'Dark mode is in, see /home/robin/x.' },
+  idle: { kind: 'done', summary: 'Finished.' },
 }
 
 interface Received {
@@ -47,6 +49,7 @@ interface Received {
 }
 
 const received: Received[] = []
+let later = 0
 const answer = { status: 200, headers: {} as Record<string, string> }
 const receiver = createServer((request, response) => {
   let text = ''
@@ -139,6 +142,16 @@ async function setup() {
     } as never)
     expect(refusal).toBeUndefined()
   }
+  /** The same, of a machine that says the state in its new form alone. */
+  const saves = async (sessionId: SessionId, state: AgentState) => {
+    const observedAt = new Date(Date.now() + 1_000 * ++later).toISOString()
+    const refusal = await reportToServer(o.reg, o.machineId, 'sessionAgentState', {
+      sessionId,
+      state,
+      observedAt,
+    } as never)
+    expect(refusal).toBeUndefined()
+  }
   const job = async (key: string) =>
     await store.database.jobs.get(store.workspaceId, ASSISTANT_ALERT.kind, key)
   /** Run the job that is waiting under `key`; false when nothing scheduled one. */
@@ -152,7 +165,7 @@ async function setup() {
     })
     return true
   }
-  return { o, store, services, admin, id, api, net, task, agent, reports, run, job }
+  return { o, store, services, admin, id, api, net, task, agent, reports, saves, run, job }
 }
 
 describe('an assistant’s alerts', () => {
@@ -162,6 +175,15 @@ describe('an assistant’s alerts', () => {
     const agent = await h.agent(task.id)
     await h.reports(agent, WORKING)
     expect(await h.job(agent)).toBeUndefined()
+    // The full answer comes from the conversation. The old report's summary is different.
+    const text = 'Dark mode is in, see /home/person/x.'
+    await storeSql(h.store).transaction(async () => {
+      await h.store.chatItems.append(
+        agent,
+        [{ id: 'answer', cursor: 'native-answer', role: 'assistant', text, ts: FINISHED.since }],
+        { now: Date.parse(FINISHED.since) },
+      )
+    })
     await h.reports(agent, FINISHED)
     expect(await h.run(agent)).toBe(true)
 
@@ -228,6 +250,25 @@ describe('an assistant’s alerts', () => {
       ['task.needs_answer', { question: 'Which database?' }],
       ['task.failed', undefined],
     ])
+  })
+
+  it('is told that the task finished only when nothing of the agent runs any more', async () => {
+    const h = await setup()
+    const agent = await h.agent((await h.task()).id)
+    await h.reports(agent, WORKING)
+    const ended: AgentState = {
+      state: 'idle',
+      since: '2026-12-29T10:05:00.000Z',
+      outcome: 'done',
+      turnStartedAt: T1,
+      turnFinishedAt: '2026-12-29T10:05:00.000Z',
+    }
+    await h.saves(agent, { ...ended, waitingOn: { agents: 0, commands: 1, timers: 0 } })
+    expect(await h.job(agent)).toBeUndefined()
+    // The command ends without a turn: the state's old form did not move.
+    await h.saves(agent, ended)
+    expect(await h.run(agent)).toBe(true)
+    expect(received.map(({ body }) => body.event)).toEqual(['task.finished'])
   })
 
   it('says nothing of tasks it did not start, of a turn the person wrote, or while paused', async () => {

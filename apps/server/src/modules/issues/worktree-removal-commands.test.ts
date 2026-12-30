@@ -98,7 +98,7 @@ async function session(id: SessionId = S, extra: Record<string, unknown> = {}) {
         exitCode: null,
         durableLabel: `label-${id}`,
         createdAt: AT,
-        lastActiveAt: AT,
+        finalActivityAt: AT,
         lastResumedAt: null,
         machineId: M,
         issueId: I,

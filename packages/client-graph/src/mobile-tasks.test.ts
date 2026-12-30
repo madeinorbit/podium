@@ -10,6 +10,7 @@ import { attachMobileScreens } from './mobile-screens'
 import type { MobileTasksOptions } from './mobile-screens-schema'
 import { MOBILE_TASK_WINDOW_SIZE, MobileTasksBoard } from './mobile-tasks'
 import { ProposalScreening } from './mobile-triage'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 import { worklistView } from './worklist/view-model'
@@ -47,8 +48,8 @@ const seat = (id: string, patch: object = {}) => ({
   agentKind: 'codex',
   archived: false,
   createdAt: '2026-01-01T00:00:00Z',
-  lastActiveAt: new Date(now).toISOString(),
-  agentState: { phase: 'working', since: new Date(now).toISOString() },
+  activityAt: new Date(now).toISOString(),
+  agentState: { state: 'working', since: new Date(now).toISOString() },
   ...patch,
 })
 const disposals: (() => void)[] = []
@@ -65,6 +66,8 @@ async function setup(rows: ReturnType<typeof issue>[], seats: ReturnType<typeof 
     load,
     schedule: () => () => {},
   })
+  const link = reportAgents(pool)
+  link.online('worker-host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -74,7 +77,7 @@ async function setup(rows: ReturnType<typeof issue>[], seats: ReturnType<typeof 
   })
   await attachMobileScreens(pool)
   disposals.push(() => pool.dispose())
-  return { pool, load }
+  return { pool, load, link }
 }
 const layout = (board: MobileTasksBoard) => {
   const sections = board.sections
@@ -116,6 +119,7 @@ it('uses Work child-search results to annotate collapsed Tasks matches without c
 
 it('resolves an observed phone board when its screen source attaches after mount', async () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: now })
+  reportAgents(pool)
   pool.apply({ type: 'replace', rows: [{ kind: 'issue', id: 'root', value: issue('root') }] })
   const board = new MobileTasksBoard(pool, options)
   let sections: typeof board.sections = LOADING
@@ -176,10 +180,10 @@ it('keeps list membership, peer rows and proposals quiet when one drawn issue ch
   expect(banner).toBe(before.banner)
 })
 
-it('updates addressed confirmed workers at the inclusive expiry deadline without publishing new membership', async () => {
-  const { pool } = await setup(
+it('counts workers until their machine disconnects without publishing new membership', async () => {
+  const { pool, link } = await setup(
     [issue('root'), issue('child', { parentId: 'root' })],
-    [seat('worker', { issueId: 'child' })],
+    [seat('worker', { issueId: 'child', machineId: 'worker-host' })],
   )
   const board = new MobileTasksBoard(pool, options),
     root = pool.issueObject('root')
@@ -199,11 +203,14 @@ it('updates addressed confirmed workers at the inclusive expiry deadline without
   pool.clock.advance(now + 15 * 60_000)
   expect(live).toBe(1)
   pool.clock.advance(now + 15 * 60_000 + 1)
+  expect(live).toBe(1)
+  link.online('worker-host', false)
   expect(live).toBe(0)
   expect(sections).toBe(before)
-  // Rewinds revive the same per-session fact, with no whole-board clock.
-  pool.clock.advance(now)
+  // Reconnecting revives the same report, even beyond the former expiry.
+  link.online('worker-host', true)
   expect(live).toBe(1)
+  expect(sections).toBe(before)
 })
 
 async function workAt(scale: number, plant = false) {
@@ -250,7 +257,7 @@ async function workAt(scale: number, plant = false) {
           {
             kind: 'session',
             id: 'worker',
-            value: seat('worker', { lastActiveAt: new Date(now + 1000).toISOString() }),
+            value: seat('worker', { activityAt: new Date(now + 1000).toISOString() }),
           },
         ],
       }),
@@ -453,9 +460,9 @@ it('reads glyphs from unarchived seats without reading archived history', async 
   )
   const cold = seat('cold', {
     status: 'exited',
-    lastActiveAt: '2025-01-01T00:00:00Z',
+    activityAt: '2025-01-01T00:00:00Z',
     stoppedAt: '2025-01-01T00:00:00Z',
-    agentState: { phase: 'idle' },
+    agentState: { state: 'idle', outcome: 'done' },
   })
   const { pool, load } = await setup([issue('root', { archived: true })], [...history, cold])
   const board = new MobileTasksBoard(pool, options)

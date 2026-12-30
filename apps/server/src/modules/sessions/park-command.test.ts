@@ -19,6 +19,7 @@ import {
 } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SessionRegistry } from '../../live/relay'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { captureLogs } from '../../test-support/capture-logs'
 import { assignHostMachine, attachHostDaemon } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -446,15 +447,19 @@ describe('the cases the acceptance names (POD-7756)', () => {
     })
 
     const busy = await bound(f)
-    for (const phase of ['working', 'compacting'] as const) {
-      const session = f.reg.live.sessions.sessions.get(busy)!
-      session.agentState = { ...(session.agentState ?? {}), phase } as never
+    const since = '2026-12-10T00:00:00.000Z'
+    for (const waitingOn of [undefined, { agents: 1, commands: 0, timers: 0 }]) {
+      // In a turn, or its own agents still work.
+      await saveAgentState(
+        f.store,
+        busy,
+        waitingOn ? { state: 'idle', since, waitingOn } : { state: 'working', since },
+      )
       expect(await f.reg.live.sessions.hibernateSession({ sessionId: busy })).toMatchObject({
         ok: false,
         reason: expect.stringContaining('agent is working'),
       })
     }
-    f.reg.live.sessions.sessions.get(busy)!.agentState = undefined
 
     const parked = await bound(f)
     expect(await f.reg.live.sessions.hibernateSession({ sessionId: parked })).toEqual({

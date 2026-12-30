@@ -106,7 +106,8 @@ function helpText(): string {
     '      `podium command show <id> --wait`.',
     '  await <sessionId> [--timeout <seconds, default 30, max 300>]',
     '      Bounded wait: returns the child\'s ack or settle state, or "still',
-    '      working" plus a status snapshot at the deadline. Never hangs.',
+    '      working" plus a status snapshot at the deadline. Never hangs. Done means',
+    '      that nothing of the child runs any more, its own commands included.',
     '  status <sessionId|issue-ref>',
     '      Report actual harness/model/effort/context, phase, issue state, and',
     '      every visible native or Podium child subagent.',
@@ -146,6 +147,17 @@ const AGENT_FLAGS = flagTable(MESSAGING_GLOBAL_FLAGS, {
   await: { known: ['timeout'] },
   status: {},
 })
+
+/** What a child left running after its turn, in words; '' for nothing. */
+function leftRunning(
+  left: { agents: number; commands: number; timers: number } | undefined,
+): string {
+  if (!left) return ''
+  return (['agents', 'commands', 'timers'] as const)
+    .filter((kind) => left[kind] > 0)
+    .map((kind) => `${left[kind]} ${left[kind] === 1 ? kind.slice(0, -1) : kind}`)
+    .join(', ')
+}
 
 export async function runAgentCli(argv: string[], client: AgentClient): Promise<string> {
   if (argv.includes('--help') || argv.includes('-h')) return helpText()
@@ -253,13 +265,14 @@ export async function runAgentCli(argv: string[], client: AgentClient): Promise<
         ack?: { id: string; body: string }
         snapshot?: {
           status?: string
-          phase?: string
+          state?: string
+          waitingOn?: { agents: number; commands: number; timers: number }
           need?: { kind?: string; summary?: string }
           error?: { class?: string; retryable?: boolean }
         } | null
       }
       const state = r.snapshot
-        ? `${r.snapshot.status}${r.snapshot.phase ? `/${r.snapshot.phase}` : ''}`
+        ? `${r.snapshot.status}${r.snapshot.state ? `/${r.snapshot.state}` : ''}`
         : ''
       if (r.result === 'acked' && r.ack) {
         return done(`acked (${r.ack.id}): ${r.ack.body}`, r)
@@ -267,8 +280,7 @@ export async function runAgentCli(argv: string[], client: AgentClient): Promise<
       // Actionable terminal states — parent must see blocked vs done vs gone
       // at a glance (docs/agent-comms-target.html §09-D overnight-stall fix).
       if (r.result === 'blocked') {
-        const phase = r.snapshot?.phase
-        if (phase === 'errored') {
+        if (r.snapshot?.state === 'error') {
           const err = r.snapshot?.error
           const detail = err?.class
             ? `${err.class}${err.retryable ? ' (retryable)' : ''}`
@@ -290,7 +302,12 @@ export async function runAgentCli(argv: string[], client: AgentClient): Promise<
         if (!r.snapshot) return done('gone: session no longer exists', r)
         return done(`gone (exited without reporting)${state ? ` [${state}]` : ''}`, r)
       }
-      // working (or unknown) — only "still working" when truly still active
+      if (r.result === 'unknown') {
+        return done(`state unknown (${state}) — nothing heard from it; read status`, r)
+      }
+      const left = leftRunning(r.snapshot?.waitingOn)
+      if (left)
+        return done(`still working: its turn ended and left ${left} running — re-run await`, r)
       return done(`still working (${state}) — re-run await or read status`, r)
     }
     default:

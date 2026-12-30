@@ -1,27 +1,33 @@
 /**
  * The state → ask corpus (POD-2020). Every case here is a claim about what one
- * observed `AgentRuntimeState` MEANS, which is the part of the aggregate that
+ * observed `AgentState` MEANS, which is the part of the aggregate that
  * has to be right before anything durable is worth writing.
  */
 
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import {
+  type AgentRuntimeState,
+  type AgentState,
+  agentStateFromRuntime,
+  asSessionId,
+} from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
   type InteractionAskSpec,
   interactionFingerprint,
   normalizeQuestions,
-  sourceFor,
   synthesizeAsk,
 } from './synthesis'
 
 const S = asSessionId('ses_1')
 
-const state = (partial: Partial<AgentRuntimeState>): AgentRuntimeState => ({
-  phase: 'idle',
-  since: '2026-08-14T00:00:00.000Z',
-  nativeSubagentCount: 0,
-  ...partial,
-})
+/** What today's detection reports, in the form the server saves. */
+const state = (partial: Partial<AgentRuntimeState>): AgentState =>
+  agentStateFromRuntime({
+    phase: 'idle',
+    since: '2026-08-14T00:00:00.000Z',
+    nativeSubagentCount: 0,
+    ...partial,
+  })
 
 describe('synthesizeAsk', () => {
   /**
@@ -160,13 +166,69 @@ describe('synthesizeAsk', () => {
     })
   })
 
-  it('classifies a poll/classifier observation as screen-classifier, not hook', () => {
-    expect(sourceFor(state({ stateSource: 'classifier' }))).toBe('screen-classifier')
-    expect(sourceFor(state({ stateSource: 'poll' }))).toBe('screen-classifier')
-    // "We don't know how we learned this" must never be more trusted than
-    // "we scraped it".
-    expect(sourceFor(state({}))).toBe('screen-classifier')
-    expect(sourceFor(state({ stateSource: 'hook' }))).toBe('hook')
+  it('does not answer a dialog from an earlier question of the transcript', () => {
+    // The last AskUserQuestion was answered long ago; the dialog on the screen is another one.
+    const need = (question: string): AgentState['need'] => ({
+      kind: 'question',
+      interview: { questions: [{ question, options: [{ label: 'Trust' }] }] },
+    })
+    const blocked = (question: string): AgentState => ({
+      state: 'blocked',
+      since: '2026-08-14T00:00:00.000Z',
+      need: need(question),
+    })
+    const questionOptions = [{ question: 'Which database?', options: [{ label: 'Postgres' }] }]
+    const dialog = synthesizeAsk(S, blocked('Trust this folder?'), { questionOptions })
+    expect(dialog?.source).toBe('screen-classifier')
+    expect(dialog?.spec.payload).toMatchObject({ questions: [{ options: [{ label: 'Trust' }] }] })
+    // The state's own copy of the question may be cut.
+    const same = synthesizeAsk(S, blocked('Which data…'), { questionOptions })
+    expect(same?.source).toBe('hook')
+    expect(same?.spec.payload).toMatchObject({ questions: [{ options: [{ label: 'Postgres' }] }] })
+  })
+
+  it('a plan request is a plan card, and signing in is a login card', () => {
+    const blocked = (need: AgentState['need']): AgentState => ({
+      state: 'blocked',
+      since: '2026-08-14T00:00:00.000Z',
+      need,
+    })
+    const plan = '# Proposal\n\n1. Update the parser'
+    expect(
+      synthesizeAsk(
+        S,
+        blocked({
+          kind: 'plan',
+          summary: 'approve plan',
+          ask: { toolName: 'ExitPlanMode', detail: plan },
+        }),
+      )?.spec,
+    ).toMatchObject({
+      kind: 'plan-approval',
+      payload: { plan },
+    })
+    expect(synthesizeAsk(S, blocked({ kind: 'plan', summary: '1. Do it' }))?.spec).toMatchObject({
+      kind: 'plan-approval',
+      payload: { plan: '1. Do it' },
+    })
+    expect(synthesizeAsk(S, blocked({ kind: 'auth' }), { provider: 'Claude' })?.spec).toMatchObject(
+      {
+        kind: 'login',
+        payload: { provider: 'Claude' },
+      },
+    )
+  })
+
+  it('knows a request by when it was asked: the same one twice is one, a later one is another', () => {
+    const permission = (since: string): AgentState => ({
+      state: 'blocked',
+      since,
+      need: { kind: 'permission', ask: { toolName: 'Bash', detail: 'ls', canAlwaysAllow: false } },
+    })
+    const print = (since: string) => synthesizeAsk(S, permission(since))?.fingerprint
+    const first = print('2026-08-14T00:00:00.000Z')
+    expect(print('2026-08-14T00:00:00.000Z')).toBe(first)
+    expect(print('2026-08-14T00:05:00.000Z')).not.toBe(first)
   })
 
   it('turns a plan-mode idle into a plan-approval ask', () => {

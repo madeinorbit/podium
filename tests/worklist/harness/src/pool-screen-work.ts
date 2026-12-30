@@ -98,6 +98,7 @@ import {
   type FixtureScale,
   type ScenarioEngine,
   startScenarioEngine,
+  updateSessionReading,
   upsert,
   upsertIssue,
 } from '../../shared/src/scenarios'
@@ -208,7 +209,7 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       lastInputAt: ctx.stamp(),
       draftUpdatedAt: null,
       unread: false,
-      lastActiveAt: ctx.stamp(),
+      activityAt: ctx.stamp(),
     })
   }
   // Closed historical sessions in the addressed mission expose full-history walks
@@ -224,7 +225,7 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       issueId: ROOT,
       archived: true,
       status: 'exited',
-      lastActiveAt: old,
+      finalActivityAt: old,
       finishedAt: old,
       createdAt: old,
       refRepoId: row.repoId,
@@ -884,15 +885,10 @@ async function measureScreenCells(
         { ...(ctx.cache.read('issueProjection', ROOT)!.value as object), ...patch },
         3,
       )
-    const seatPatch = (patch: Record<string, unknown>) =>
-      upsert(
-        ctx,
-        'session',
-        SESSION,
-        { ...(ctx.cache.read('session', SESSION)!.value as object), ...patch },
-        3,
-      )
+    const referencedId = `guard-history-${32 * scale - 1}`
+    const renamedTitle = 'Updated linked session'
     let pressed: ReturnType<typeof readPoolWorkMenu>
+    let heartbeatAt: string | undefined
     const actions: Record<ScreenAction, () => void | Promise<unknown>> = {
       select: () => referenceState(ctx.engine).setSelectedIssueId(asIssueId(CHILD)),
       'stage-change': () =>
@@ -910,17 +906,15 @@ async function measureScreenCells(
           referenceState(ctx.engine).navigateToSession(asSessionId(ref)),
         )
       },
-      heartbeat: () =>
-        upsert(
-          ctx,
-          'session',
-          heartbeatId,
-          {
-            ...(ctx.cache.read('session', heartbeatId)!.value as object),
-            lastActiveAt: ctx.stamp(),
-          },
-          3,
-        ),
+      'rename-by-ref': () => {
+        const row = ctx.cache.read('session', referencedId)?.value as object | undefined
+        if (!row) throw new Error('Missing referenced session')
+        upsert(ctx, 'session', referencedId, { ...row, title: renamedTitle }, 3)
+      },
+      heartbeat: () => {
+        heartbeatAt = ctx.stamp()
+        updateSessionReading(ctx, heartbeatId, { activityAt: heartbeatAt })
+      },
       'machine-flip': () => {
         const id = ctx.corpus.machines[0]!.id
         const machine = ctx.cache.read('machine', id)!.value as { loggedOutHarnesses: string[] }
@@ -947,8 +941,15 @@ async function measureScreenCells(
         throw new Error('Menu click did not open the palette')
       if (action === 'long-press' && pressed?.target.issue.id !== ROOT)
         throw new Error('Long press did not resolve its pressed row')
-      if (action === 'navigate-by-ref' && state.paneA !== `guard-history-${32 * scale - 1}`)
+      if (action === 'navigate-by-ref' && state.paneA !== referencedId)
         throw new Error('Birth-ref navigation did not open its target')
+      if (action === 'rename-by-ref') {
+        const linked = values.get('navigation.ref') as
+          | { sessionId: string; title: string }
+          | undefined
+        if (linked?.sessionId !== referencedId || linked.title !== renamedTitle)
+          throw new Error('Navigation did not see the updated session by its birth reference')
+      }
       if (action === 'stage-change' || action === 'lane-change') {
         const wanted = action === 'stage-change' ? 'in_progress' : 'review'
         if (!issue || issue === LOADING || Reflect.get(issue, 'stage') !== wanted)
@@ -958,8 +959,8 @@ async function measureScreenCells(
         action === 'heartbeat' &&
         (!session ||
           session === LOADING ||
-          Reflect.get(session, 'lastActiveAt') !==
-            Reflect.get(ctx.cache.read('session', sessionId)!.value as object, 'lastActiveAt'))
+          !heartbeatAt ||
+          pool.sessionObject(sessionId).activityAt !== heartbeatAt)
       )
         throw new Error('Heartbeat did not reach its session')
       if (action === 'machine-flip') {

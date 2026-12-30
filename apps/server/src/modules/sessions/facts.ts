@@ -1,18 +1,19 @@
 import type {
   AccountId,
   AgentKind,
-  AgentRuntimeState,
   CredentialId,
   IssueId,
   MachineId,
   ResumeRef,
   SessionContextUseSaved,
+  SessionFinalState,
   SessionId,
   SessionMeta,
   UserId,
   WorkState,
 } from '@podium/model'
 import type { SavedReading, SavedReadings } from '../live-readings'
+import { presentOf, type SessionPresent } from '../live-readings/session-now'
 import type { SeatFactsQuery, SessionRecordReads } from './records'
 import { Session, type SessionDurableFields } from './session'
 import { isRunningStatus, type SessionIdentity, type SessionRecord } from './session-record'
@@ -77,7 +78,17 @@ import { isRunningStatus, type SessionIdentity, type SessionRecord } from './ses
  * assignable FROM a `Session` and shares field names with `SessionMeta`, but it
  * is not a `SessionMeta` and cannot be passed where one is required.
  */
-export interface SessionFacts {
+export interface SessionFacts extends SessionStoredFacts, SessionPresent {
+  /** The machine's last measurement, with freshness and observation time. */
+  contextUse?: SavedReading<SessionContextUseSaved>
+  contextUsagePercent?: number
+}
+
+/**
+ * The facts of a session's row alone, without what its agent does and when it was last active:
+ * those are saved readings, which only an async read has (POD-9453).
+ */
+export interface SessionStoredFacts {
   sessionId: SessionId
   /** Accountable human owner — the input to every ownership decision. */
   ownerUserId: UserId
@@ -97,10 +108,14 @@ export interface SessionFacts {
   name: string
   spawnedBy?: string
   createdAt: string
-  lastActiveAt: string
+  /** How it stood when it last stopped (POD-9451). */
+  finalActivityAt: string
+  finalTurnFinishedAt?: string
+  finalState?: SessionFinalState
+  /** Its last start's run command carried a prompt (POD-9451). */
+  startsWithPrompt?: true
   stoppedAt?: string
   exitCode?: number
-  agentState?: AgentRuntimeState
   resume?: ResumeRef
   workState?: WorkState
   model?: string
@@ -111,9 +126,6 @@ export interface SessionFacts {
   observedEffort?: string
   requestedModel?: string
   requestedEffort?: string
-  /** The machine's last measurement, with freshness and observation time. */
-  contextUse?: SavedReading<SessionContextUseSaved>
-  contextUsagePercent?: number
   refIssueId: IssueId | null
   refLetter: string | null
   refDraft: number | null
@@ -136,11 +148,12 @@ export type SessionSeatFacts = Pick<
   | 'refDraft'
   | 'cwd'
   | 'machineId'
->
+> &
+  SessionPresent
 
-/** One live session's facts. Pure field copies — see the class doc on why this
+/** One live session's row facts. Pure field copies — see the class doc on why this
  *  may never grow a call into the store or another service. */
-export function sessionFactsOf(session: Session): SessionFacts {
+export function sessionFactsOf(session: Session): SessionStoredFacts {
   session.freshenDurable()
   return factsOf(session)
 }
@@ -149,17 +162,17 @@ export function sessionFactsOf(session: Session): SessionFacts {
  * A durable record's facts (POD-6160). A shell's busy is no fact: it is the saved reading
  * `session.activity` (POD-8050), which a reader that needs it asks for.
  */
-export function recordFactsOf(record: SessionRecord): SessionFacts {
+export function recordFactsOf(record: SessionRecord): SessionStoredFacts {
   return factsOf(record)
 }
 
 /** Either answer's facts: a resident session's or a durable record's. */
-export function subjectFacts(subject: Session | SessionRecord): SessionFacts {
+export function subjectFacts(subject: Session | SessionRecord): SessionStoredFacts {
   return subject instanceof Session ? sessionFactsOf(subject) : recordFactsOf(subject)
 }
 
 /** THE facts projection, over a live session or a durable record. */
-function factsOf(session: SessionIdentity & SessionDurableFields): SessionFacts {
+function factsOf(session: SessionIdentity & SessionDurableFields): SessionStoredFacts {
   return {
     sessionId: session.sessionId,
     ownerUserId: session.ownerUserId,
@@ -173,12 +186,12 @@ function factsOf(session: SessionIdentity & SessionDurableFields): SessionFacts 
     name: session.name,
     ...(session.spawnedBy ? { spawnedBy: session.spawnedBy } : {}),
     createdAt: session.createdAt,
-    // The record's time, on purpose (POD-8055): written on events that matter, so a session in a
-    // long turn shows the turn's start or its last submit, not its last event. No second read.
-    lastActiveAt: session.lastActiveAt,
+    finalActivityAt: session.finalActivityAt,
+    ...(session.finalTurnFinishedAt ? { finalTurnFinishedAt: session.finalTurnFinishedAt } : {}),
+    ...(session.finalState ? { finalState: session.finalState } : {}),
+    ...(session.startsWithPrompt ? { startsWithPrompt: true as const } : {}),
     ...(session.stoppedAt ? { stoppedAt: session.stoppedAt } : {}),
     ...(session.exitCode !== undefined ? { exitCode: session.exitCode } : {}),
-    ...(session.agentState ? { agentState: session.agentState } : {}),
     ...(session.resume ? { resume: session.resume } : {}),
     ...(session.workState ? { workState: session.workState } : {}),
     ...(session.model ? { model: session.model } : {}),
@@ -215,12 +228,12 @@ export class SessionFactsReader {
   constructor(
     private readonly sessions: ReadonlyMap<SessionId, Session>,
     private readonly records?: SessionRecordReads,
-    private readonly readings?: Pick<SavedReadings, 'readSavedReadings'>,
+    private readonly readings?: Pick<SavedReadings, 'sessionNow'>,
   ) {}
 
   /** The resident sessions that run, in insertion order. */
-  running(): SessionFacts[] {
-    const out: SessionFacts[] = []
+  running(): SessionStoredFacts[] {
+    const out: SessionStoredFacts[] = []
     for (const session of this.sessions.values()) {
       if (isRunningStatus(session.status)) out.push(sessionFactsOf(session))
     }
@@ -228,11 +241,11 @@ export class SessionFactsReader {
   }
 
   async readAll(): Promise<SessionFacts[]> {
-    return this.withContext((await this.required().all('facts.all')).map(subjectFacts))
+    return this.enrich((await this.required().all('facts.all')).map(subjectFacts))
   }
 
   async readByIds(sessionIds: Iterable<SessionId>): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       [...(await this.required().resolve(sessionIds, 'facts.byIds')).values()].map(subjectFacts),
     )
   }
@@ -241,7 +254,7 @@ export class SessionFactsReader {
     worktreePath: string | null,
     issueId: IssueId | undefined,
   ): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       (await this.required().issueMembers(worktreePath, issueId, 'facts.byIssue')).map(
         subjectFacts,
       ),
@@ -254,7 +267,7 @@ export class SessionFactsReader {
   ): Promise<Map<IssueId, SessionFacts[]>> {
     const members = await this.required().issueMembersMany(issues, 'facts.byIssues')
     const enriched = new Map(
-      (await this.withContext([...members.values()].flat().map(subjectFacts))).map((facts) => [
+      (await this.enrich([...members.values()].flat().map(subjectFacts))).map((facts) => [
         facts.sessionId,
         facts,
       ]),
@@ -268,21 +281,21 @@ export class SessionFactsReader {
   }
 
   async readByWorktree(worktreePath: string | null): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       (await this.required().underPath(worktreePath, 'facts.byWorktree')).map(subjectFacts),
     )
   }
 
   /** Sessions in one of these statuses. */
   async readWithStatuses(statuses: readonly SessionFacts['status'][]): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       (await this.required().withStatuses(statuses, 'facts.withStatuses')).map(subjectFacts),
     )
   }
 
   /** Sessions whose id starts with a short id. */
   async readByIdPrefix(prefix: string): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       (await this.required().withIdPrefix(prefix, 'facts.byIdPrefix')).map(subjectFacts),
     )
   }
@@ -291,14 +304,14 @@ export class SessionFactsReader {
   async readBirthRefCandidates(
     ref: { seq: number; letter: string } | { draft: number },
   ): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       (await this.required().birthRefCandidates(ref, 'facts.birthRef')).map(subjectFacts),
     )
   }
 
   /** The sessions spawned by any of these sessions. */
   async readChildren(parentIds: readonly SessionId[]): Promise<SessionFacts[]> {
-    return this.withContext(
+    return this.enrich(
       (await this.required().childrenOf(parentIds, 'facts.children')).map(subjectFacts),
     )
   }
@@ -308,18 +321,20 @@ export class SessionFactsReader {
     return await this.required().seatFacts(query)
   }
 
-  /** One batch read for the selected sessions. The resident runtime summary never wins. */
-  private async withContext(facts: SessionFacts[]): Promise<SessionFacts[]> {
-    if (!this.readings || facts.length === 0) return facts
-    const values = await this.readings.readSavedReadings(
-      'session.contextUse',
-      facts.map((s) => s.sessionId),
-    )
+  /** How the selected sessions stand and their context use, in one statement for all of them. */
+  private async enrich(facts: SessionStoredFacts[]): Promise<SessionFacts[]> {
+    const now =
+      this.readings && facts.length > 0
+        ? await this.readings.sessionNow(facts.map((s) => s.sessionId))
+        : undefined
     return facts.map((fact) => {
-      const contextUse = values.get(fact.sessionId)
-      return contextUse
-        ? { ...fact, contextUse, contextUsagePercent: contextUse.value.percent }
-        : fact
+      const reading = now?.get(fact.sessionId)
+      const contextUse = reading?.contextUse
+      return {
+        ...fact,
+        ...presentOf(fact, reading),
+        ...(contextUse && { contextUse, contextUsagePercent: contextUse.value.percent }),
+      }
     })
   }
 

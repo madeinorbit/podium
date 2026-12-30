@@ -334,7 +334,7 @@ async function seedActive(
           exitCode: null,
           durableLabel: `podium-${id}`,
           createdAt: now,
-          lastActiveAt: now,
+          finalActivityAt: now,
           lastResumedAt: null,
           archived: false,
           workState: null,

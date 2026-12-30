@@ -8,8 +8,8 @@ export function noticeFixture(sessionId = 'synthetic-session-0') {
   const sessions = [
     { sessionId: asSessionId(sessionId), name: '  Named agent  ', title: 'Title', cwd: '/synthetic/project', agentKind: DEFAULT_HARNESS_AGENT },
     { sessionId: asSessionId('cold-notice-session'), title: 'Saved agent', cwd: '/synthetic/saved', agentKind: DEFAULT_HARNESS_AGENT,
-      stoppedAt: '2020-01-01T00:00:00Z', lastActiveAt: '2020-01-01T00:00:00Z', agentState: { phase: 'ended' } },
-  ] as SessionView[]
+      stoppedAt: '2020-01-01T00:00:00Z', activityAt: '2020-01-01T00:00:00Z', agentState: { state: 'idle' } },
+  ] as unknown as SessionView[]
   const messages: MessageRecordWire[] = (['failed', 'expired', 'unknown', 'typed', 'confirmed'] as const).map((status, i) => ({
     id: `notice-message-${i}`, sessionId: asSessionId(i === 1 ? 'cold-notice-session' : i === 2 ? 'missing-session' : sessionId),
     senderUserId: 'synthetic-user', body: i === 0 ? `  ${'careful '.repeat(15)}\nsecond line` : `Synthetic ${status} words`,

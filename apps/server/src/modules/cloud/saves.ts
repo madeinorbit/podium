@@ -23,8 +23,9 @@ import {
   type SavedConversation,
   type SavedWork,
 } from '@podium/protocol/daemon'
-import type { SessionStore } from '../../store'
+import type { SessionRow, SessionStore } from '../../store'
 import type { SandboxSaveRow } from '../../store/sandbox-saves'
+import { presentOfAll, readingsOf } from '../live-readings/session-now'
 import { deleteCommandFiles, holdCommandFile, type MachineCommandView } from '../machine-commands'
 
 /** What a save's bytes are held under. */
@@ -64,10 +65,15 @@ export async function saveRequestOf(
   store: SessionStore,
   machineId: MachineId,
 ): Promise<SandboxSaveRequest> {
-  const sessions = (await store.sessions.sessionsOnMachine(machineId)).filter(
+  const rows = (await store.sessions.sessionsOnMachine(machineId)).filter(
     (row) => !row.deletedAt && row.agentKind !== 'shell',
   )
-  sessions.sort((a, b) => b.lastActiveAt.localeCompare(a.lastActiveAt))
+  const present = await presentOfAll(
+    readingsOf(store),
+    rows.map((row) => ({ ...row, sessionId: row.id })),
+  )
+  const activityOf = (row: SessionRow) => present.get(row.id)?.activityAt ?? row.createdAt
+  const sessions = rows.sort((a, b) => activityOf(b).localeCompare(activityOf(a)))
   const repos = [
     ...(await store.repos.listRepos(machineId)).map((repo) => repo.path),
     ...sessions.map((row) => row.cwd),

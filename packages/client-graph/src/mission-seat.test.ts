@@ -12,7 +12,7 @@ const session = (partial: Partial<SessionView> & { id: string }): SessionView =>
     status: 'live',
     archived: false,
     cwd: '/src/podium',
-    lastActiveAt: '2026-08-11T00:00:00.000Z',
+    activityAt: '2026-08-11T00:00:00.000Z',
     ...partial,
   }) as SessionView
 
@@ -38,15 +38,15 @@ function pick(sessions: readonly SessionView[], coordinator: string | null = nul
 }
 
 describe('defaultSeat', () => {
-  const older = session({ id: 'older', lastActiveAt: '2026-08-11T08:00:00.000Z' })
-  const newer = session({ id: 'newer', lastActiveAt: '2026-08-11T10:00:00.000Z' })
+  const older = session({ id: 'older', activityAt: '2026-08-11T08:00:00.000Z' })
+  const newer = session({ id: 'newer', activityAt: '2026-08-11T10:00:00.000Z' })
 
   it('opens on the coordinator even when a helper spoke last', () => {
     expect(pick([newer, older], 'older')).toBe('older')
   })
 
   it('opens on the lone open member', () => {
-    const gone = session({ id: 'gone', status: 'exited', lastActiveAt: '2026-08-11T12:00:00.000Z' })
+    const gone = session({ id: 'gone', status: 'exited', activityAt: '2026-08-11T12:00:00.000Z' })
     expect(pick([gone, older])).toBe('older')
   })
 

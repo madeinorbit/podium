@@ -1107,24 +1107,25 @@ async function attentionSession(cluster: Cluster, via: number) {
   send({ type: 'machineCommandsReceived', databaseId: 'core-test-daemon-db', epoch: 0, mark: 0 })
   send({ type: 'bind', sessionId, ...bind })
   let tick = 0
-  const state = async (phase: 'working' | 'needs_user' | 'errored') => {
-    const value = {
-      phase,
-      since: new Date(Date.parse('2026-12-01T10:00:00.000Z') + tick++ * 1000).toISOString(),
-      nativeSubagentCount: 0,
-    }
+  const nextTime = () =>
+    new Date(Date.parse('2099-01-01T10:00:00.000Z') + tick++ * 1000).toISOString()
+  const state = async (state: 'working' | 'blocked' | 'error', since = nextTime()) => {
     await until('the reported agent state is stored', async () => {
       const answer = await reports.send([
-        { kind: 'sessionAgentState', body: { sessionId, state: value } },
+        {
+          kind: 'sessionAgentState',
+          body: { sessionId, state: { state, since }, observedAt: nextTime() },
+        },
       ])
       expect(answer.refused).toEqual([])
       const row = (await cluster.sessionRow(via, { op: 'read', sessionId })) as {
-        agentState?: { phase?: string }
+        agentState?: { since?: string }
       }
-      if (row.agentState?.phase === phase) return true
+      if (row.agentState?.since === since) return true
       await delay(25)
       return false
     })
+    return since
   }
   await state('working')
   return { sessionId, state }
@@ -1163,10 +1164,12 @@ test.each([
         async () => (await cluster.jobRow(0, ATTENTION_PUSH.kind, session.sessionId)) == null,
       )
 
-    await session.state('needs_user')
+    const request = await session.state('blocked')
     await expectCount(1)
-    await session.state('needs_user') // The unchanged attention phase does not count again.
+    await session.state('blocked', request) // A fresh observation of the same request.
     await expectCount(1)
+    await session.state('blocked') // A second request, even without work between the two.
+    await expectCount(2)
 
     // The device is connected to the OTHER serving process, never the state ingress.
     const other = 3 - via
@@ -1176,9 +1179,9 @@ test.each([
       'the other edge stored visible',
       async () => (await cluster.attentionPush(1, { action: 'visible' })) === true,
     )
-    await session.state('errored')
+    await session.state('error')
     await finished()
-    await expectCount(1)
+    await expectCount(2)
 
     const alsoVisible = await openAttentionDevice(cluster.route(via))
     alsoVisible.socket.send(JSON.stringify({ type: 'presence', visible: true }))
@@ -1187,38 +1190,38 @@ test.each([
     await delay(250)
     device.socket.send(JSON.stringify({ type: 'presence', visible: false }))
     expect(await cluster.attentionPush(1, { action: 'visible' })).toBe(true)
-    await session.state('needs_user')
+    await session.state('blocked')
     await finished()
-    await expectCount(1)
+    await expectCount(2)
     await alsoVisible.close()
     await until(
       'all windows hidden',
       async () => (await cluster.attentionPush(1, { action: 'visible' })) === false,
     )
-    await session.state('errored')
-    await expectCount(2)
+    await session.state('error')
+    await expectCount(3)
 
     device.socket.send(JSON.stringify({ type: 'presence', visible: true }))
     await until(
       'the other edge renewed visible',
       async () => (await cluster.attentionPush(1, { action: 'visible' })) === true,
     )
-    await session.state('needs_user')
+    await session.state('blocked')
     await finished()
-    await expectCount(2)
-    expect(await cluster.attentionPush(other, { action: 'expire' })).toBe(false)
-    await session.state('errored')
     await expectCount(3)
+    expect(await cluster.attentionPush(other, { action: 'expire' })).toBe(false)
+    await session.state('error')
+    await expectCount(4)
 
     // The row is committed while the worker is down, then undone before its first claim.
     await cluster.stop(3)
     await session.state('working')
-    await session.state('needs_user')
+    await session.state('blocked')
     expect(await cluster.jobRow(0, ATTENTION_PUSH.kind, session.sessionId)).not.toBeNull()
     await session.state('working')
     await cluster.start(3)
     await finished()
-    await expectCount(3)
+    await expectCount(4)
     for (const index of [1, 2]) {
       const { runners } = await cluster.jobDiagnostics(index)
       expect(runners).toEqual([])

@@ -29,7 +29,7 @@ import type { SessionView } from '@podium/client-core/session-values'
  */
 import { motionPhase, motionTiming } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
-import { isFinished } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import type { JSX } from 'react'
 import type { IssueViewModel } from '@/app/store'
 import { agentFleetTileTint, agentIconFor } from '@/lib/agent-tone'
@@ -76,7 +76,7 @@ export const IssueNow = observer(function IssueNow({
           : motionPhase(session, issue),
     }))
     .sort((a, b) => (PHASE_RANK[a.phase] ?? 9) - (PHASE_RANK[b.phase] ?? 9))
-  const working = ranked.filter((r) => r.phase === 'working').length
+  const working = isFinished(issue) ? 0 : ranked.filter(({ session }) => worksNow(session)).length
   const waiting = ranked.filter((r) => r.phase === 'waiting').length
   // Long fleets fold: POD-516 carries fifteen sessions and thirteen of them are
   // finished. The block promises what is happening NOW, so it shows the live

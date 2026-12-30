@@ -113,7 +113,7 @@ function sessionRow(id: string, issueId: string, machineId: SessionRow['machineI
     spawnFailure: null,
     durableLabel: `podium-${id}`,
     createdAt: ago(100),
-    lastActiveAt: ago(50),
+    finalActivityAt: ago(50),
     geometry: { cols: 120, rows: 40 },
     archived: true,
     workState: null,

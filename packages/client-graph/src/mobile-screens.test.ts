@@ -88,7 +88,7 @@ function phone(pool: MobxPool) {
 }
 async function setup(
   rows: ReturnType<typeof issue>[],
-  sessions: { sessionId: string; cwd: string; lastActiveAt: string }[] = [],
+  sessions: { sessionId: string; cwd: string; activityAt: string }[] = [],
 ) {
   const load = vi.fn((kind: string, id: string) =>
     kind === 'session'
@@ -126,7 +126,7 @@ it('counts an archived seat of a finished mission without putting it in the phon
     status: 'exited',
     archived: true,
     createdAt: '2026-01-01T00:00:00Z',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
     spawnedBy: 'session:author',
     createdBy: { kind: 'user', id: 'u-fixture' },
     stopReason: 'user',
@@ -162,7 +162,7 @@ it('does not resurrect a collapsed resume twin as a mission author', async () =>
     archived: true,
     resume: { kind: 'codex', value: 'same-conversation' },
     createdAt: '2026-01-01T00:00:00Z',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
   }
   const { pool, reader } = await setup(
     [
@@ -175,7 +175,7 @@ it('does not resurrect a collapsed resume twin as a mission author', async () =>
     ],
     [
       { ...seat, sessionId: 'old' },
-      { ...seat, sessionId: 'new', lastActiveAt: '2026-01-02T00:00:00Z' },
+      { ...seat, sessionId: 'new', activityAt: '2026-01-02T00:00:00Z' },
     ],
   )
   expect(pool.graph.isCollapsed('session', 'old')).toBe(true)
@@ -203,7 +203,7 @@ it('an archived root keeps its full header for the current session without prepa
     cwd: '/fixture',
     status: 'working',
     agentKind: 'codex',
-    lastActiveAt: new Date(now).toISOString(),
+    activityAt: new Date(now).toISOString(),
   }
   const starter = {
     sessionId: 'starter',
@@ -211,7 +211,7 @@ it('an archived root keeps its full header for the current session without prepa
     status: 'exited',
     archived: true,
     agentKind: 'codex',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
   }
   const { reader } = await setup(
     [root, issue('hidden-child', { parentId: 'cold', archived: true, stage: 'done' })],
@@ -255,7 +255,7 @@ it('an archived child keeps its full header when a current mission session belon
     cwd: '/fixture',
     status: 'working',
     agentKind: 'codex',
-    lastActiveAt: new Date(now).toISOString(),
+    activityAt: new Date(now).toISOString(),
   }
   // Archived children stay in this mission through the declared starter
   // provenance, since their formal parent relation is intentionally hidden.
@@ -266,7 +266,7 @@ it('an archived child keeps its full header when a current mission session belon
     status: 'exited',
     archived: true,
     agentKind: 'codex',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
   }
   const { reader } = await setup(
     [
@@ -342,8 +342,8 @@ it('keeps phone mission member visits flat on a seated heartbeat at 1x and 4x', 
       status: 'running',
       archived: false,
       createdAt: '2026-01-01T00:00:00Z',
-      lastActiveAt: '2026-01-01T00:00:00Z',
-      agentState: { phase: 'working' },
+      activityAt: '2026-01-01T00:00:00Z',
+      agentState: { state: 'working' },
     }
     const { pool, reader } = await setup(
       [
@@ -393,7 +393,7 @@ it('keeps phone mission member visits flat on a seated heartbeat at 1x and 4x', 
       const data = reader.mission('root')
       reader.deck('root')
       if (data !== LOADING)
-        activity = data.missionSessions.find((row) => row.sessionId === 'seat')?.lastActiveAt
+        activity = data.missionSessions.find((row) => row.sessionId === 'seat')?.activityAt
     })
     disposals.push(stop)
     while (pool.hydrate()) {}
@@ -407,7 +407,7 @@ it('keeps phone mission member visits flat on a seated heartbeat at 1x and 4x', 
           {
             kind: 'session',
             id: 'seat',
-            value: { ...seat, lastActiveAt: '2026-01-02T00:00:00Z' },
+            value: { ...seat, activityAt: '2026-01-02T00:00:00Z' },
           },
         ],
       }),

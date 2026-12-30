@@ -132,7 +132,8 @@ a request answer when only one open screen needs it.
 | Data | Changes | Needed by | Home |
 |---|---|---|---|
 | Session process status (starting, live, exited) | a few times per session | every session row, attention, whether a message can be delivered | synced status (as today) |
-| Agent state (working, waiting for you, idle) | per turn | sidebar badges, "needs you" for all sessions | synced status: lasting until the turn moves on |
+| Agent state and activity of a running session | during a turn | lists, activity and attention | saved readings on the activity feed |
+| State and activity at a stop | once per stop | offline lists, unread results and unresolved requests | final values in the synced session record |
 | A machine's full process list | every second | a diagnostics screen at most | not synced; LiveStore while that screen is open |
 | Machine online or offline, with since when | on connect or disconnect | spawn picker, session rows, everywhere | LiveStore, subscribed all the time; unknown until the first reading |
 | Machine CPU and memory | every second | the machine panel's gauge | LiveStore |
@@ -180,7 +181,7 @@ Request answers never poll. Memory breakdown and reclaim readings use the demand
      churn fix".
    - For sessions:
      - `stateObservedAt` and `stateConfidence` become server-internal (amended 2026-12-09, see below);
-     - `lastActiveAt` changes only on real transitions;
+     - the activity feed carries current activity, the record carries `finalActivityAt` at a stop (amended 2026-12-30),
      - `contextUsagePercent` is written at turn end (amended 2026-12-09, see below);
      - the draft fields follow the drafts rule below.
 2. **Status fields have one writer**, the server or daemon. Clients act through effects.
@@ -247,14 +248,11 @@ Superseded 2026-12-05: feature removed.
 *Synced records: status fields (only the server or daemon writes them)*
 
 - Session lifecycle: starting, live, hibernated, exited, exit code.
-- Agent state: working, waiting for you, idle. **Edge:** it flips every turn. It is still lasting
-  state: "waiting for you" holds until someone answers, and it drives "needs you" on every
-  device, including a phone that was asleep. Synced, state changes only.
+- A session's final activity and turn finish times, and any request or error still
+  outstanding at the stop (amended 2026-12-30).
 - Context usage. **Edge:** it is a reading, but it only changes when a turn ends and then holds
   until the next turn. Written at turn end. A mid-turn value would be a LiveStore condition.
   (amended 2026-12-09, see below)
-- Last active time. **Edge:** a recency signal used for sorting. It is set only on real events
-  (agent state change, human input), never on activity ticks.
 - Conversation summaries (last message time, message count). **Edge:** they change with every
   message, and today they are hidden from change detection, so devices see them stale. Lasting
   state, written at turn end only.
@@ -359,14 +357,26 @@ the offer row.
 Three applications were decided with this amendment:
 
 - The agent state's observation fields (`stateConfidence`, `stateObservedAt`) stay on the
-  machine. The record's `stateSource` is the source at the last real state change.
-- Last-active time is a record field written only on events that matter, with a fine activity
-  reading beside it for list order and display.
+  machine. The 2026-12-30 amendment below also removes the source from the record.
+- The decision to keep last-active time in the record was superseded on 2026-12-30.
 - Terminal activity and context use are saved readings. Context use keeps its rich live path
   beside the coarse saved measurement (question 5).
 
 The design and its briefing changes are in
 [Records and realtime](../design/POD-7368-records-and-realtime.md).
+
+#### Amendment 2026-12-30 (POD-9385) on running sessions
+
+The daemon reports a running agent's state and activity as saved readings. All viewers
+with session access get the live fields on the activity feed. The server reacts to
+the saved state directly. A request can still produce a durable interaction or a push.
+The private detail line is live only while watched.
+
+At a stop, the status change carries `finalActivityAt`, `finalTurnFinishedAt` and any
+unresolved `finalState`. While the process runs, the record cannot answer what the
+agent is doing. Offline clients keep last-heard readings and mark motion stale.
+This removes per-turn writes to sync while keeping the result and requests available
+to sleeping devices. See [Agent state](../design/POD-9385-agent-state.md).
 
 ### D2. One sync write path
 

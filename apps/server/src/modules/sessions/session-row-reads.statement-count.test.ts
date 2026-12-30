@@ -54,7 +54,7 @@ function sessionRow(owner: UserId, n: number): SessionRow {
     exitCode: null,
     durableLabel: `podium-rows-${n}`,
     createdAt: AT,
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     lastResumedAt: null,
     archived: false,
     workState: null,

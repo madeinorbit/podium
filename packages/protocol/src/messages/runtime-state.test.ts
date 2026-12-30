@@ -91,7 +91,8 @@ describe('causal observation wire compatibility', () => {
   it('round-trips the daemon-owned state, observer identity and rebound reports (POD-7682, POD-7757)', () => {
     const state = {
       sessionId: asSessionId('podium-1'),
-      state: { phase: 'working', since: '2026-05-01T00:00:00.000Z', nativeSubagentCount: 0 },
+      state: { state: 'working', since: '2026-05-01T00:00:00.000Z' },
+      observedAt: '2026-05-01T00:00:01.000Z',
     }
     expect(SessionAgentStateReport.parse(state)).toEqual(state)
     const identity = {

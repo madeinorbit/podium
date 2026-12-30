@@ -212,11 +212,12 @@ export const machineCommandMarks = sqliteTable('machine_command_marks', {
 
 /**
  * THE AGENT STATE THE DAEMON OWNS (POD-7682; ADR 15 D2, D3): one row per session, the whole
- * current `AgentRuntimeState` as JSON, including the working time total and the turn marker.
+ * current `AgentRuntimeState` as JSON, including the working time total and the turn marker, and
+ * the `AgentState` it means (POD-9448).
  *
- * Only the agent-state module writes it. Every changed state is written; a state worth telling
- * the server also queues its `sessionAgentState` report and becomes `reported_state`, in the same
- * transaction, so a kill at any moment loses all of one write or none of it (POD-8033).
+ * Only the agent-state module writes it. Every changed state is written in both forms at once.
+ * What was last reported is the session's `sessionAgentState` row in `report_values`: a state the
+ * send gate still held when the daemon stopped differs from it, and is reported at the next start.
  * After a daemon restart reducing continues from this row; a row is kept after its session ends,
  * so a resume on this machine carries the working time total over.
  */
@@ -225,11 +226,17 @@ export const sessionAgentState = sqliteTable('session_agent_state', {
   /** The whole state as JSON text: the last observation, which the reducer folds from. */
   state: text('state').notNull(),
   /**
-   * The whole state last reported to the server, as JSON text (POD-8033). The next state is
-   * compared with it to decide whether it is worth reporting. NULL on a row written before it
-   * existed: the next state is reported.
+   * The `AgentState` of `state`, as JSON text (POD-9448): the next one is worked out from it (the
+   * turn's start and its last finish). NULL on a row written before it existed.
    */
+  agentState: text('agent_state'),
+  /** Not used since POD-9448, and NULL: `report_values` holds what was last reported. */
   reportedState: text('reported_state'),
+  /**
+   * 1 once the agent process reported its own state (POD-9458): `agent_state` is then what it
+   * said, no longer the form of `state`. Until the next start of a process it stays so.
+   */
+  selfReported: integer('self_reported'),
   /** Milliseconds since the epoch of the last write of this row. */
   updatedAt: integer('updated_at').notNull(),
 })

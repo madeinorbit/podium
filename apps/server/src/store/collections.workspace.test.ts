@@ -8,13 +8,7 @@
  * a tree) never step into the other workspace, though every id they meet exists there.
  */
 
-import {
-  type AgentRuntimeState,
-  asIssueId,
-  asSessionId,
-  asWorkspaceId,
-  type IssueId,
-} from '@podium/model'
+import { asIssueId, asSessionId, asWorkspaceId, type IssueId } from '@podium/model'
 import { sql } from 'drizzle-orm'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import type { SessionStore } from '../store'
@@ -136,18 +130,13 @@ describe('the collection fetch reads one workspace (POD-7118)', () => {
 
   it('keeps asking and its noIssue shape isolated while same-id inputs change in either workspace', async () => {
     const id = asSessionId('asking-shared')
-    const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
-      phase,
-      since: '2026-01-01T00:00:00.000Z',
-      nativeSubagentCount: 0,
-    })
-    const row = (tag: Tag, phase: AgentRuntimeState['phase']) =>
+    const row = (tag: Tag, blocked: boolean) =>
       session(tag, 9, {
         id,
         durableLabel: id,
         status: 'exited',
-        lastActiveAt: '2026-01-01T00:00:00.000Z',
-        agentState: state(phase),
+        finalActivityAt: '2026-01-01T00:00:00.000Z',
+        finalState: blocked ? { state: 'blocked', since: '2026-01-01T00:00:00.000Z' } : null,
       })
     const check = async (expected: Record<Tag, boolean>) => {
       for (const [index, tag] of (['a', 'b'] as const).entries()) {
@@ -165,16 +154,15 @@ describe('the collection fetch reads one workspace (POD-7118)', () => {
       }
     }
     for (const [index, tag] of (['a', 'b'] as const).entries()) {
-      await seedSessionRow(stores[index]!, scope, row(tag, 'working'))
+      await seedSessionRow(stores[index]!, scope, row(tag, false))
     }
     try {
       for (const [index, tag] of (['a', 'b'] as const).entries()) {
         const store = stores[index]!
         const expected = { a: false, b: false, [tag]: true }
-        await seedSessionRow(store, scope, row(tag, 'needs_user'))
+        await seedSessionRow(store, scope, row(tag, true))
         await check(expected)
-        // The daemon reports the session working again (POD-7682: the row holds the value).
-        await seedSessionRow(store, scope, row(tag, 'working'))
+        await seedSessionRow(store, scope, row(tag, false))
         await check({ a: false, b: false })
         await store.sessions.setOffer(scope, id, {
           message: 'Ready',

@@ -1,6 +1,7 @@
 /** Literal board and screening fixtures read through the production pool only. */
 import type { IssueViewModel } from '@podium/client-core/replica'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { omitGone } from '@podium/client-graph/lookup'
 import { createMobileInboxViews } from '@podium/client-graph/mobile-inbox-views'
 import { attachMobileScreens } from '@podium/client-graph/mobile-screens'
@@ -12,6 +13,7 @@ import { readMobileTaskSnapshot } from '../../../tests/worklist/diagnostics/mobi
 const at = '2026-06-01T12:00:00.000Z'
 function fixture(issues: readonly IssueViewModel[], workers: ReadonlyMap<string, number>) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) }))
+  reportAgents(pool).online('host', true)
   const repos = new Map(
     issues.map((issue) => [
       issue.repoPath,
@@ -47,11 +49,12 @@ function fixture(issues: readonly IssueViewModel[], workers: ReadonlyMap<string,
               issueId,
               cwd: issues.find((issue) => issue.id === issueId)?.repoPath,
               agentKind: 'codex',
+              machineId: 'host',
               status: 'live',
               archived: false,
               createdAt: at,
-              lastActiveAt: at,
-              agentState: { phase: 'working', since: at },
+              activityAt: at,
+              agentState: { state: 'working', since: at },
             } as never,
           }
         }),

@@ -1,0 +1,167 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "permission",
+  "entries": [
+    {
+      "at": 1376,
+      "from": "key",
+      "text": "Run exactly this with Bash: touch made.txt"
+    },
+    {
+      "at": 1776,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1805,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1863,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Run exactly this with Bash: touch made.txt"
+      }
+    },
+    {
+      "at": 3706,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "touch made.txt",
+          "description": "Create empty file named made.txt"
+        },
+        "tool_use_id": "id-3"
+      }
+    },
+    {
+      "at": 3738,
+      "from": "osc",
+      "raw": "state=blocked:app=claude-code:kind=permission:msg=YXBwcm92ZSBCYXNoOiB0b3VjaCBtYWRlLnR4dA=="
+    },
+    {
+      "at": 3757,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "touch made.txt",
+          "description": "Create empty file named made.txt"
+        },
+        "permission_suggestions": [
+          {
+            "type": "addDirectories",
+            "directories": [
+              "/tmp/agent-status/project"
+            ],
+            "destination": "session"
+          },
+          {
+            "type": "setMode",
+            "mode": "acceptEdits",
+            "destination": "session"
+          }
+        ]
+      }
+    },
+    {
+      "at": 4294,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 4306,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 4377,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "touch made.txt",
+          "description": "Create empty file named made.txt"
+        },
+        "tool_response": {
+          "stdout": "",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": true
+        },
+        "tool_use_id": "id-3",
+        "duration_ms": 47
+      }
+    },
+    {
+      "at": 5540,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 5556,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    }
+  ]
+}

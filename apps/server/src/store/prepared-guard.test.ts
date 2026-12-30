@@ -101,7 +101,7 @@ const sessionRow = (id: string, owner: UserId, createdAt: string): SessionRow =>
   spawnFailure: null,
   durableLabel: `label-${id}`,
   createdAt,
-  lastActiveAt: createdAt,
+  finalActivityAt: createdAt,
   geometry: { cols: 80, rows: 24 },
   archived: false,
   workState: null,

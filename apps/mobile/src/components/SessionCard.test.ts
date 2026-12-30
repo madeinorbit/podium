@@ -1,4 +1,4 @@
-import type { SessionMeta } from '@podium/model'
+import type { SessionView } from '@podium/client-core/session-values'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it, vi } from 'vitest'
 import { hidesDraftDot } from './SessionCard'
@@ -14,16 +14,16 @@ vi.mock('expo-haptics', () => ({
  * started shows no status dot, while every live state — a running turn, a
  * pending ask, an error, idle-after-a-turn — keeps its dot even on a draft.
  */
-function session(over: Record<string, unknown> = {}): SessionMeta {
+function session(over: Record<string, unknown> = {}): SessionView {
   return {
     sessionId: asSessionId('s1'),
     agentKind: 'claude-code',
     status: 'live',
     archived: false,
     cwd: '/r',
-    lastActiveAt: '2026-08-28T00:00:00.000Z',
+    activityAt: '2026-08-28T00:00:00.000Z',
     ...over,
-  } as unknown as SessionMeta
+  } as unknown as SessionView
 }
 
 const draft = { isDraftVessel: true }
@@ -31,10 +31,10 @@ const promoted = { isDraftVessel: false }
 
 describe('hidesDraftDot', () => {
   it('hides the dot on a draft chat that never started a turn', () => {
-    expect(hidesDraftDot({ dotTone: 'ready' }, draft, session())).toBe(true)
-    // The `unknown` phase is the same fact: nothing observed yet.
+    expect(hidesDraftDot({ dotTone: 'neutral' }, draft, session())).toBe(true)
+    // The `unknown` state is the same fact: nothing observed yet.
     expect(
-      hidesDraftDot({ dotTone: 'ready' }, draft, session({ agentState: { phase: 'unknown' } })),
+      hidesDraftDot({ dotTone: 'neutral' }, draft, session({ agentState: { state: 'unknown' } })),
     ).toBe(true)
   })
 
@@ -44,7 +44,9 @@ describe('hidesDraftDot', () => {
       hidesDraftDot(
         { dotTone: 'ready' },
         draft,
-        session({ agentState: { phase: 'idle', since: '2026-08-28T00:00:00.000Z' } }),
+        session({
+          agentState: { state: 'idle', since: '2026-08-28T00:00:00.000Z', outcome: 'done' },
+        }),
       ),
     ).toBe(false)
     // Attention (an ask, or an offer with no agentState) keeps its amber dot.

@@ -706,6 +706,11 @@ export interface PortRule {
  * share a member name cannot collapse into one answer.
  */
 export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
+  'apps/server/src/modules/sessions/daemon-lifecycle.ts#SessionDaemonLifecyclePorts.moveFinalValues':
+    {
+      kind: 'contained',
+      why: "Writes a stopped session's final values through SessionsRepository.moveFinalValues in the report's commit: one read and one UPDATE of its row, whose change is delivered after the commit.",
+    },
   'apps/server/src/modules/issues/service/workflow.ts#IssueGitWorkflowModule.crud': {
     kind: 'contained',
     why: 'Returns the already-composed CRUD collaborator; calling the accessor writes and publishes nothing, and its methods are walked separately.',
@@ -1730,6 +1735,18 @@ export const PORT_CAPABILITIES: Readonly<Record<string, PortRule>> = {
   },
 
   /* --- pure resolvers and predicates a method hands back ------------------ */
+  'apps/server/src/modules/live-readings/saved-readings.ts#MachineLinks.linkedHere': {
+    kind: 'contained',
+    why: 'Tests membership in the local daemon map, or returns false in a process without links.',
+  },
+  'apps/server/src/modules/live-readings/saved-readings.ts#SavedTable.resting': {
+    kind: 'contained',
+    why: 'Projects the saved value of a stopped session without writing or publishing it.',
+  },
+  'apps/server/src/modules/live-readings/saved-readings.ts#SavedTable.moved': {
+    kind: 'contained',
+    why: 'Returns an unknown state for a reading from the previous machine using only the supplied value.',
+  },
   'apps/server/src/store/issues.ts#IssuesRepository.resolveRepoIdForPath': {
     kind: 'contained',
     why: 'a pure repo-id resolver injected at construction',

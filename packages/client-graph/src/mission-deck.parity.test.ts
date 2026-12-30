@@ -1,20 +1,23 @@
+import { fixtureFeedEntry } from '@podium/client-core/demo'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
-import { sessionViews } from '@podium/client-core/session-values'
+import { type SessionView, sessionViews } from '@podium/client-core/session-values'
 import { missionRootFor } from '@podium/client-core/values'
-import { asIssueId } from '@podium/model/browser'
+import { agentStateOfLive } from '@podium/model'
+import { asIssueId, isFinished, sessionStanding } from '@podium/model/browser'
 import { autorun } from 'mobx'
 import { expect, it } from 'vitest'
 import { checkMissionView } from '../../../tests/worklist/diagnostics/mission-view-check'
 import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { dedupeSessions } from '../../../tests/worklist/diagnostics/reference-state'
-import { buildCorpus } from '../../../tests/worklist/harness/src/fixture/corpus'
+import { connectedCorpus } from '../../../tests/worklist/harness/src/fixture/corpus'
 import { seedCacheFromCorpus } from '../../../tests/worklist/shared/src/scenarios'
 import { fullDevice } from './full-device-fixture'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 
 for (const scale of [1, 4] as const)
   it(`matches the synthetic mission and graft regressions at ${scale}x in every spine mode`, () => {
-    const corpus = buildCorpus(scale)
+    const corpus = connectedCorpus(scale)
     const replica = createKernelReplica({
       cache: seedCacheFromCorpus(corpus),
       side: createSideCache({ storage: memoryStorage(), enumerateKeys: () => [] }),
@@ -28,17 +31,48 @@ for (const scale of [1, 4] as const)
       machines,
       repos,
     })
-    const sessions = dedupeSessions(rawSessions)
-    const paths = issues.flatMap((issue) => (issue.worktreePath ? [issue.worktreePath] : []))
+    // The independent array reader needs the same reports as the live pool.
+    // Collect each side as we prepare the existing fixture rows.
+    const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }))
+    const live = reportAgents(pool, undefined, replica)
+    const online = new Map<string, boolean>()
+    for (const machine of corpus.machines) {
+      live.online(machine.id, machine.online)
+      online.set(machine.id, machine.online)
+    }
+    const closed = new Set<string>()
+    const paths = issues.flatMap((issue) => {
+      if (isFinished(issue)) closed.add(issue.id)
+      return issue.worktreePath ? [issue.worktreePath] : []
+    })
+    const joined: SessionView[] = []
     const rows = [
       ...issues.map((value) => ({ kind: 'issue' as const, id: value.id, value })),
-      ...rawSessions.map((value) => ({ kind: 'session' as const, id: value.sessionId, value })),
+      ...rawSessions.map((value) => {
+        const reading = fixtureFeedEntry(replica.row!('sessions', value.sessionId)!)
+        const session = !reading
+          ? value
+          : {
+              ...value,
+              machineOnline: online.get(value.machineId ?? ''),
+              activityAt: reading.activityAt ?? value.activityAt,
+              agentState: reading.agent ? agentStateOfLive(reading.agent) : undefined,
+              agentStateLive: reading.live,
+            }
+        // A closed task settles every seat, even one with no recorded turn.
+        joined.push(
+          value.issueId && closed.has(value.issueId)
+            ? { ...session, standing: sessionStanding(session, { issueClosed: true }) }
+            : session,
+        )
+        return { kind: 'session' as const, id: value.sessionId, value }
+      }),
       ...repos.map((value) => ({ kind: 'repo' as const, id: value.id, value })),
       ...machines.map((value) => ({ kind: 'machine' as const, id: value.id, value })),
     ]
+    const sessions = dedupeSessions(joined)
     // Direct value parity uses full rows, as the existing rendered-corpus test
     // does. The separate loading test covers cold rows and ancestor rollups.
-    const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }))
     pool.apply({ type: 'replace', rows })
     try {
       // Render the corpus's large mission, then the addressed graft/resume

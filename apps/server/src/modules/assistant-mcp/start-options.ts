@@ -27,7 +27,7 @@ import {
 } from '@podium/harness/browser'
 import {
   type AgentKind,
-  type AgentRuntimeState,
+  type AgentState,
   agentExecutionRejection,
   type IssueDeckNode,
   type IssueReport,
@@ -1076,15 +1076,15 @@ interface LiveSession {
   readonly sessionId: SessionId
   readonly status?: string
   readonly machineId?: MachineId
-  readonly agentState?: AgentRuntimeState
-  readonly lastActiveAt?: string
+  readonly agentState?: AgentState
+  readonly activityAt?: string
 }
 
 /** The agents seated on a task, as their turns are read (`turnOf`). */
 export function turnSeats(
   task: { readonly sessions?: readonly LiveSession[] },
   node: Pick<IssueDeckNode, 'sessions'>,
-): (TurnSeat & { readonly lastActiveAt?: string | undefined })[] {
+): (TurnSeat & { readonly activityAt?: string | undefined })[] {
   const live = new Map((task.sessions ?? []).map((session) => [session.sessionId, session]))
   return node.sessions.map(({ sessionId, word, status }) => {
     const row = live.get(sessionId)
@@ -1094,13 +1094,13 @@ export function turnSeats(
       word,
       status: row?.status ?? status,
       agentState: row?.agentState,
-      lastActiveAt: row?.lastActiveAt,
+      activityAt: row?.activityAt,
     }
   })
 }
 
-/** The phases in which a turn is open. */
-const IN_TURN: ReadonlySet<string> = new Set(['working', 'compacting', 'needs_user'])
+/** The states in which a turn is open. */
+const IN_TURN: ReadonlySet<string> = new Set(['working', 'blocked'])
 
 /** The agents seated on a task (the deck's seats and order) with what each runs on. */
 export async function sessionRuns(
@@ -1122,7 +1122,7 @@ export async function sessionRuns(
     const view = views[index]
     if (!view) return []
     const agent = seat.agentState
-    const openTurn = agent && IN_TURN.has(agent.phase) ? (agent.turnStartedAt ?? null) : null
+    const openTurn = agent && IN_TURN.has(agent.state) ? (agent.turnStartedAt ?? null) : null
     return [
       {
         sessionId: seat.sessionId,
@@ -1190,10 +1190,12 @@ export function agentStateOf(status: string, machineOnline: boolean | null): str
 
 /** The word a text line opens with: Podium's own, unless its agent only waits for a machine. */
 export const stateLabel = (wordLabel: string, agentState: string | null | undefined): string =>
-  wordLabel !== TASK_WORD_LABEL.working
-    ? wordLabel
-    : agentState === 'queued'
-      ? 'Queued'
+  // Queued follows from the start that waits for its machine, not from the word it has meanwhile.
+  agentState === 'queued' &&
+  (wordLabel === TASK_WORD_LABEL.idle || wordLabel === TASK_WORD_LABEL.working)
+    ? 'Queued'
+    : wordLabel !== TASK_WORD_LABEL.working
+      ? wordLabel
       : agentState === 'unreachable'
         ? 'Unreachable'
         : wordLabel

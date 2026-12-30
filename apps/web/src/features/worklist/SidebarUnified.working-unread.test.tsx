@@ -22,18 +22,21 @@ function sess(
     cwd: '/repo',
     title: id,
     status: 'live',
+    machineId: 'host',
     createdAt: '2026-07-06T12:00:00.000Z',
-    lastActiveAt: '2026-07-06T12:00:00.000Z',
+    activityAt: '2026-07-06T12:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     issueId,
     busy: false,
     readAt: null,
     unread: false,
-    agentState:
-      phase === 'working'
-        ? { phase: 'working', since: '2026-07-06T12:00:00.000Z', nativeSubagentCount: 0 }
-        : { phase: 'idle', idle: { kind: 'done' } },
+    agentState: {
+      state: phase,
+      since: '2026-07-06T12:00:00.000Z',
+      ...(phase === 'idle' ? { outcome: 'done' } : {}),
+      ...(over.unread ? { turnFinishedAt: '2026-07-06T11:50:00.000Z' } : {}),
+    },
     ...over,
   }
 }
@@ -97,7 +100,7 @@ vi.mock('@/app/store', () => {
       sess('pin-a', 'pin', 'working', { unread: true }),
       sess('pin-b', 'pin', 'working', { unread: true }),
     ],
-    machines: [],
+    machines: [{ id: 'host', name: 'Host', online: true }],
     pins: { panels: [], worktrees: [], repos: [] },
     setPinned: vi.fn(),
     issues: [

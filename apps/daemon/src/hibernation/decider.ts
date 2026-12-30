@@ -15,12 +15,13 @@
  *   per pass, the longest quiet first.
  * - R4 attach TUIs: the table's warm-park row closes an unwatched client terminal; the session
  *   itself is untouched.
- * - R5 backstop: a session quiet past the policy's backstop is parked (an agent) or goes through
- *   the table's last-resort row (a shell). A session an automation wakes later is spared.
+ * - R5 backstop: a session quiet past the policy's backstop is parked (an idle agent, even with
+ *   work left after its turn) or goes through the table's last-resort row (a shell). A session an
+ *   automation wakes later is spared.
  * - R6 count: while more idle sessions run than the policy's target, the best candidate is parked,
  *   rate-limited by a token bucket (4 at once, then 4 a minute). What cannot be met is the
  *   sample's `idleCapUnmet`.
- * - R7–R13 the candidate rules: phase idle or ended (or unknown and fully quiet past
+ * - R7–R13 the candidate rules: idle with no work left (or unknown and fully quiet past
  *   max(idleMinutes, 4 h)), idle past `idleMinutes`, output quiet a minute for a terminal-backed
  *   session, a resume reference, ready to park (`readiness.ts`, which replaces the server's
  *   terminal proof), ordered closed issue first, then no issue, then open, then the longest idle.
@@ -36,13 +37,14 @@
 import type { DriverFamily } from '@podium/harness'
 import { createLogger } from '@podium/logger'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   buildShellLifetimeInputs,
   decideShellLifetime,
   type HibernationPolicy,
   type SessionId,
   type ShellLifetimeDecision,
   shellQuietMs,
+  stillAtWork,
 } from '@podium/model'
 import { ATTACH_TUI_WARM_TTL_MS } from '@podium/protocol'
 import type { ParkReason } from '@podium/protocol/daemon'
@@ -88,7 +90,7 @@ export interface DeciderSession {
   /** When native view last went away; undefined disables the attach-TUI warm-park row. */
   lastUnwatchedAtMs?: number | undefined
   resume?: { kind: string; value: string } | undefined
-  agentState?: AgentRuntimeState | undefined
+  agentState?: AgentState | undefined
   /** ISO: the last start or wake, or the last agent-state change. */
   lastActiveAt: string
   lastResumedAtMs: number
@@ -118,7 +120,7 @@ export interface DeciderPorts {
   /** The running sessions on this machine. Read again after every action. */
   sessions(): readonly DeciderSession[]
   /** The sessions among these that are ready to park now (`readiness.ts`). */
-  readyToPark(sessionIds: readonly SessionId[]): ReadonlySet<SessionId>
+  readyToPark(sessionIds: readonly SessionId[], backstop: boolean): ReadonlySet<SessionId>
   /** Park the session: end its process, keep its row and conversation. */
   park(sessionId: SessionId, because: ParkReason, detail?: string): Promise<boolean>
   /** Retire a shell: end its process and remove its row. */
@@ -142,6 +144,7 @@ export class HibernationDecider {
   private readonly attachTuiParkOrdered = new Set<SessionId>()
   /** Dedup key for the unobserved-quiet log line (POD-565 step 1). */
   private lastUnobservedCount: number | undefined
+  private waitingLogged = new Set<SessionId>()
   private readonly notReadyLogged = new Set<string>()
 
   constructor(private readonly ports: DeciderPorts) {}
@@ -158,6 +161,7 @@ export class HibernationDecider {
     if (!cfg.enabled) {
       this.lastCapUnmet = undefined
       this.lastUnobservedCount = undefined
+      this.waitingLogged.clear()
       return undefined
     }
     const failed = new Set<string>()
@@ -244,7 +248,7 @@ export class HibernationDecider {
     if (cfg.backstopMinutes !== null) {
       await this.applyIdleBackstop(cfg.backstopMinutes, cfg.idleShellMinutes, now, failed)
     }
-    this.reportUnobservedCounted(cfg.idleMinutes, now, cfg.idleShellMinutes)
+    this.reportQuietSessions(cfg.idleMinutes, now, cfg.idleShellMinutes)
 
     if (cfg.maxIdleSessions === null) {
       this.lastCapUnmet = undefined
@@ -273,7 +277,7 @@ export class HibernationDecider {
       failed.add(target.sessionId)
       return false
     }
-    if (!this.ports.readyToPark([target.sessionId]).has(target.sessionId)) {
+    if (!this.ports.readyToPark([target.sessionId], because === 'backstop').has(target.sessionId)) {
       failed.add(target.sessionId)
       return false
     }
@@ -368,7 +372,7 @@ export class HibernationDecider {
         // The reaper never sees a freed worktree: freeing goes through stop, which parks first.
         worktreeFreed: false,
         quietMs: shellQuietMs(now, {
-          lastActiveAt: session.lastActiveAt,
+          finalActivityAt: session.lastActiveAt,
           lastResumedAtMs: session.lastResumedAtMs,
           lastInputAtMs: session.lastInputAtMs,
           lastOutputAtMs: session.lastOutputAtMs,
@@ -450,10 +454,9 @@ export class HibernationDecider {
       if (session.wakeAtMs !== undefined && session.wakeAtMs > now) return false
       if (session.agentKind === 'shell') return true
       if (!session.resume) return false
-      const phase = session.agentState?.phase
-      if (phase !== 'idle' && phase !== 'ended' && !isUnobservedPhase(session)) return false
+      if (session.agentState?.state !== 'idle' && !isUnobserved(session)) return false
       if (
-        isUnobservedPhase(session) &&
+        isUnobserved(session) &&
         !isFullyQuietFor(session, unknownQuietWindowMs(backstopMinutes), now)
       )
         return false
@@ -461,6 +464,7 @@ export class HibernationDecider {
     })
     const ready = this.ports.readyToPark(
       gated.filter((session) => session.agentKind !== 'shell').map((s) => s.sessionId),
+      true,
     )
     const targets = gated
       .filter((session) => session.agentKind === 'shell' || ready.has(session.sessionId))
@@ -488,7 +492,7 @@ export class HibernationDecider {
   }
 
   /**
-   * Idle-live set for the `maxIdleSessions` target: phase idle, ended or needs_user, and
+   * Idle-live set for the `maxIdleSessions` target: idle with nothing running, blocked, and
    * unobserved sessions fully quiet past max(idleMinutes, 4 h) that some active policy could park.
    */
   private idleLiveSessions(
@@ -498,10 +502,11 @@ export class HibernationDecider {
   ): DeciderSession[] {
     const unknownQuietMs = unknownQuietWindowMs(idleMinutes)
     return this.live().filter((session) => {
-      const phase = session.agentState?.phase
-      // needs_user is idle fleet load too, but deliberately protected from parking.
-      if (phase === 'idle' || phase === 'ended' || phase === 'needs_user') return true
-      if (!isUnobservedPhase(session)) return false
+      const state = session.agentState
+      if (state && stillAtWork(state)) return false
+      // Blocked sessions count toward the cap but are protected from parking.
+      if (state?.state === 'idle' || state?.state === 'blocked') return true
+      if (!isUnobserved(session)) return false
       if (!isFullyQuietFor(session, unknownQuietMs, now)) return false
       return unobservedIsParkable(session, idleShellMinutes)
     })
@@ -523,22 +528,24 @@ export class HibernationDecider {
       if (session.agentKind === 'shell') continue
       if (session.resume === undefined) continue
       if (session.childrenRunning) continue
-      const phase = session.agentState?.phase
-      if (phase === 'idle' || phase === 'ended') {
+      if (session.agentState?.state === 'idle') {
         // THE TERMINAL-QUIET OVERLAY IS A PTY-ONLY RULE: a contract-backed session has no PTY.
-        const phaseEligible =
+        const quiet =
           effectiveIdleSinceMs(session) <= idleCutoff &&
           (isContractBacked(session) || now - session.lastOutputAtMs >= OUTPUT_QUIET_MS)
-        if (!phaseEligible) continue
+        if (!quiet) continue
         gated.push({ session, terminal: true })
         continue
       }
       // The unknown-phase floor is additional policy, never a readiness substitute.
-      if (isUnobservedPhase(session) && isFullyQuietFor(session, unknownQuietMs, now)) {
+      if (isUnobserved(session) && isFullyQuietFor(session, unknownQuietMs, now)) {
         gated.push({ session, terminal: false })
       }
     }
-    const ready = this.ports.readyToPark(gated.map(({ session }) => session.sessionId))
+    const ready = this.ports.readyToPark(
+      gated.map(({ session }) => session.sessionId),
+      false,
+    )
     const eligible: DeciderSession[] = []
     for (const { session, terminal } of gated) {
       if (ready.has(session.sessionId)) {
@@ -586,16 +593,31 @@ export class HibernationDecider {
     })
   }
 
-  /** Name every unobserved quiet session, and say which of them the cap can act on (POD-565). */
-  private reportUnobservedCounted(
+  /** Explain quiet sessions spared for background work, and the unobserved ones the cap counts. */
+  private reportQuietSessions(
     idleMinutes: number,
     now: number,
     idleShellMinutes: number | null,
   ): void {
     const unknownQuietMs = unknownQuietWindowMs(idleMinutes)
-    const quiet = this.live().filter(
-      (session) => isUnobservedPhase(session) && isFullyQuietFor(session, unknownQuietMs, now),
-    )
+    const quiet: DeciderSession[] = []
+    const waiting = new Set<SessionId>()
+    for (const session of this.live()) {
+      if (isUnobserved(session) && isFullyQuietFor(session, unknownQuietMs, now))
+        quiet.push(session)
+      const { sessionId, agentState } = session
+      if (agentState?.state !== 'idle' || !stillAtWork(agentState)) continue
+      if (effectiveIdleSinceMs(session) > now - idleMinutes * 60_000) continue
+      waiting.add(sessionId)
+      if (this.waitingLogged.has(sessionId)) continue
+      log.info('not parking a session: work remains after the turn', {
+        sessionId,
+        agents: agentState.waitingOn?.agents,
+        commands: agentState.waitingOn?.commands,
+        timers: agentState.waitingOn?.timers,
+      })
+    }
+    this.waitingLogged = waiting
     const counted = quiet.filter((session) =>
       unobservedIsParkable(session, idleShellMinutes),
     ).length
@@ -673,9 +695,9 @@ function effectiveIdleSinceMs(session: DeciderSession): number {
   return timestamps.every(Number.isFinite) ? Math.max(...timestamps) : Number.POSITIVE_INFINITY
 }
 
-function isUnobservedPhase(session: DeciderSession): boolean {
-  const phase = session.agentState?.phase
-  return phase === undefined || phase === 'unknown'
+function isUnobserved(session: DeciderSession): boolean {
+  const state = session.agentState?.state
+  return state === undefined || state === 'unknown'
 }
 
 /** A session behind the driver contract with no PTY; unknown reads as PTY-backed. */

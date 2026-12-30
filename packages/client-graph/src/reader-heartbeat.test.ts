@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { autorun } from 'mobx'
 import { expect, it, vi } from 'vitest'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { createReaderIndex, questionEntity, type ReaderQuestion } from './shared/reader-questions'
 import { createSessionQuestions } from './shared/session-questions'
@@ -11,6 +12,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
     load: () => undefined,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   const row = {
     sessionId: 'active',
     cwd: '/repo/nested',
@@ -23,7 +25,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
     refSeq: 1,
     refLetter: 'a',
     createdAt: '2026-10-01',
-    lastActiveAt: '2026-10-01',
+    activityAt: '2026-10-01',
   }
   const apply = (value: object) => {
     const event: RowSourceEvent = {
@@ -35,7 +37,7 @@ it('evaluates only activity-reading resident questions on a heartbeat', () => {
   try {
     apply(row)
     const before = pool.queries.residentUpdates
-    apply({ ...row, lastActiveAt: '2026-10-09' })
+    apply({ ...row, activityAt: '2026-10-09' })
     const delta = Object.fromEntries(
       Object.entries(pool.queries.residentUpdates).map(([key, count]) => [
         key,
@@ -79,9 +81,9 @@ it('matches complete question rebuilds across individual field edits, visibility
     refSeq: 1,
     refLetter: 'a',
     createdAt: '2026-10-01',
-    lastActiveAt: '2026-10-01',
+    activityAt: '2026-10-01',
   }
-  const other = { ...row, sessionId: 'other', lastActiveAt: '2026-10-02' }
+  const other = { ...row, sessionId: 'other', activityAt: '2026-10-02' }
   const read = (index: ReturnType<typeof createSessionQuestions>) => ({
     facts: index.fact('active'),
     recent: index.recent(),
@@ -111,14 +113,14 @@ it('matches complete question rebuilds across individual field edits, visibility
   }
   check(row)
   for (const patch of [
-    { lastActiveAt: '2026-10-09' },
+    { activityAt: '2026-10-09' },
     { draftUpdatedAt: '2026-10-10' },
     { title: 'Renamed' },
     { archived: true },
     { agentKind: 'shell', busy: true },
     { agentKind: 'claude-code' },
     { status: 'exited' },
-    { agentState: { phase: 'needs_user' } },
+    { agentState: { state: 'blocked' } },
     { offer: { message: 'Decide' } },
     { cwd: '/elsewhere' },
     { issueId: 'two' },
@@ -189,7 +191,7 @@ it('matches full facet filing through resident field edits and reused addresses'
   check(row)
   expect(index.ids({ kind: 'sessionReference', ref: 'POD-1-A' })).toEqual(['active'])
   for (const patch of [
-    { lastActiveAt: '2026-10-09' },
+    { activityAt: '2026-10-09' },
     { title: 'Renamed' },
     { archived: true },
     { agentKind: 'shell' },
@@ -240,7 +242,7 @@ it.each([
         agentKind: 'codex',
         status: 'live',
         archived: false,
-        lastActiveAt: '2026-10-01',
+        activityAt: '2026-10-01',
         createdAt: '2026-10-01',
         machineId: 'machine',
         ...patch,
@@ -266,6 +268,7 @@ it.each([
       schedule: () => () => {},
     },
   )
+  const feed = reportAgents(pool)
   const questions: ReaderQuestion[] = [
     { kind: 'commandSessions' },
     { kind: 'pausedSessions' },
@@ -290,7 +293,7 @@ it.each([
     count = 0,
     setup = 0,
     machine: unknown
-  const apply = (event: RowSourceEvent) => {
+  const apply = (event: RowSourceEvent, publish = () => pool.apply(event)) => {
     for (const row of event.rows) {
       if (row.value === undefined) rows.delete(`${row.kind}:${row.id}`)
       else rows.set(`${row.kind}:${row.id}`, row)
@@ -310,7 +313,7 @@ it.each([
         }
       if (questionEntity(question) === 'session') expected[at]!.sort()
     }
-    pool.apply(event)
+    publish()
     if (stops.length) {
       expect(seen).toEqual(expected)
       expect(recent).toEqual(rebuilt.ids({ kind: 'headerRecentSession' }))
@@ -351,7 +354,17 @@ it.each([
       membership = vi.spyOn(source, 'readerContains')
     const checks = pool.queries.counts.revisionChecks
     const probes = pool.queries.counts.membershipChecks
-    apply({ type: 'update', rows: [session('active', { lastActiveAt: '2026-10-09' })] })
+    // Publish the heartbeat once on the feed. Keep the corresponding row
+    // change in the independent rebuilt index only.
+    apply({ type: 'update', rows: [session('active', { activityAt: '2026-10-09' })] }, () =>
+      feed.sessionActivity('active', {
+        active: true,
+        lastInputAt: null,
+        lastOutputAt: '2026-10-09',
+        activityAt: '2026-10-09',
+        busy: false,
+      }),
+    )
     console.info(
       '[query heartbeat]',
       JSON.stringify({
@@ -385,6 +398,7 @@ it.each([
 
 it('routes projected membership once per changed key and retains both projections on replacement', () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  reportAgents(pool)
   const session = (patch: object = {}): RowRecord =>
     ({
       kind: 'session',
@@ -413,7 +427,7 @@ it('routes projected membership once per changed key and retains both projection
     expect(first).toEqual(['a'])
     expect(second).toEqual(['a'])
     let before = pool.queries.counts.membershipChecks
-    pool.apply({ type: 'update', rows: [session({ lastActiveAt: '2026-10-09' })] })
+    pool.apply({ type: 'update', rows: [session({ activityAt: '2026-10-09' })] })
     expect(pool.queries.counts.membershipChecks - before).toBe(0)
     before = pool.queries.counts.membershipChecks
     pool.apply({ type: 'update', rows: [session({ status: 'live' })] })

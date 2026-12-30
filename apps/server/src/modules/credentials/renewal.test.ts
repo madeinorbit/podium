@@ -95,14 +95,13 @@ async function session(
     spawnFailure: null,
     durableLabel: `label-${id}`,
     createdAt: '2026-12-11T00:00:00.000Z',
-    lastActiveAt: '2026-12-11T00:00:00.000Z',
+    finalActivityAt: '2026-12-11T00:00:00.000Z',
     geometry: { cols: 80, rows: 24 },
     archived: false,
     workState: null,
     machineId: asMachineId(store.hostMachine!.id),
     lastResumedAt: null,
     spawnedBy: null,
-    ...(opts.phase ? { agentState: { phase: opts.phase } as SessionRow['agentState'] } : {}),
     ...(credentialId ? { credentialId } : {}),
   })
   return sessionId

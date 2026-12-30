@@ -47,7 +47,7 @@ it.each(
                       title: 'Agent',
                       status,
                       archived,
-                      lastActiveAt: stamp,
+                      activityAt: stamp,
                     } as never,
                   },
                 ]
@@ -110,7 +110,7 @@ it('follows attachment and process state while ignoring archived, moved and shel
               title: 'Agent',
               status: 'live',
               archived: false,
-              lastActiveAt: stamp,
+              activityAt: stamp,
               ...patch,
             } as never,
           },

@@ -74,7 +74,7 @@ describe('shared schemas', () => {
       cwd: '/home/u/proj',
       status: 'live' as const,
       createdAt: '2026-06-03T00:00:00.000Z',
-      lastActiveAt: '2026-06-03T00:00:00.000Z',
+      finalActivityAt: '2026-06-03T00:00:00.000Z',
       origin: { kind: 'spawn' as const },
       archived: false,
     }
@@ -101,7 +101,7 @@ describe('shared schemas', () => {
       cwd: '/w',
       status: 'live' as const,
       createdAt: '2026-06-03T00:00:00.000Z',
-      lastActiveAt: '2026-06-03T00:00:00.000Z',
+      finalActivityAt: '2026-06-03T00:00:00.000Z',
       origin: { kind: 'spawn' as const },
       archived: false,
       spawnedBy: 'issue:iss_abc',
@@ -119,7 +119,7 @@ describe('shared schemas', () => {
       status: 'exited' as const,
       exitCode: 0,
       createdAt: '2026-06-03T00:00:00.000Z',
-      lastActiveAt: '2026-06-03T00:00:00.000Z',
+      finalActivityAt: '2026-06-03T00:00:00.000Z',
       origin: { kind: 'resume' as const, conversationId: 'conv-9' },
       archived: true,
       workState: 'done' as const,
@@ -135,7 +135,7 @@ describe('shared schemas', () => {
       cwd: '/w',
       status: 'starting' as const,
       createdAt: '2026-06-03T00:00:00.000Z',
-      lastActiveAt: '2026-06-03T00:00:00.000Z',
+      finalActivityAt: '2026-06-03T00:00:00.000Z',
       origin: { kind: 'spawn' as const },
       archived: false,
       name: 'soft keyboard work',
@@ -151,7 +151,7 @@ describe('shared schemas', () => {
     cwd: '/w',
     status: 'live' as const,
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    finalActivityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' as const },
     archived: false,
   }
@@ -299,7 +299,7 @@ describe('ServerMessage', () => {
     controllerId: 'c0',
     geometry,
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    finalActivityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' as const },
     archived: false,
   }
@@ -352,7 +352,7 @@ describe('parseServerMessageLenient (per-element quarantine)', () => {
     controllerId: 'c0',
     geometry,
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    finalActivityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
   })
@@ -962,35 +962,29 @@ describe('agent runtime state', () => {
     error: { class: 'rate_limit', retryable: true },
   }
 
+  const report = {
+    sessionId: asSessionId('s1'),
+    state: {
+      state: 'error',
+      since: state.since,
+      workingMsTotal: state.workingMsTotal,
+      error: state.error,
+    },
+    observedAt: '2026-06-12T10:00:01.000Z',
+  }
+
   it('round-trips a sessionAgentState report body', () => {
-    const body = { sessionId: asSessionId('s1'), state }
-    expect(SessionAgentStateReport.parse(body)).toEqual(body)
+    expect(SessionAgentStateReport.parse(report)).toEqual(report)
   })
 
-  it('rejects an unknown phase', () => {
-    const bad = { sessionId: asSessionId('s1'), state: { ...state, phase: 'napping' } }
+  it('refuses a state it does not know, and the old form in its place (POD-9448)', () => {
+    const bad = { ...report, state: { ...report.state, state: 'napping' } }
     expect(SessionAgentStateReport.safeParse(bad).success).toBe(false)
+    expect(SessionAgentStateReport.safeParse({ ...report, state }).success).toBe(false)
   })
 
-  it('SessionMeta accepts an optional agentState', () => {
-    const meta = SessionMeta.parse({
-      sessionId: asSessionId('s1'),
-      agentKind: 'claude-code',
-      title: 't',
-      cwd: '/tmp',
-      status: 'live',
-      createdAt: '2026-06-12T10:00:00.000Z',
-      lastActiveAt: '2026-06-12T10:00:00.000Z',
-      origin: { kind: 'spawn' },
-      archived: false,
-      agentState: {
-        phase: 'idle',
-        since: '2026-06-12T10:00:00.000Z',
-        nativeSubagentCount: 0,
-        idle: { kind: 'question', summary: 'Should I migrate?' },
-      },
-    })
-    expect(meta.agentState?.phase).toBe('idle')
+  it('drops the old form a daemon from before POD-9453 still sends beside the state', () => {
+    expect(SessionAgentStateReport.parse({ ...report, runtime: state })).toEqual(report)
   })
 
   it('AgentRuntimeState accepts optional nativeSubagents identity list', () => {
@@ -1019,7 +1013,7 @@ describe('agent runtime state', () => {
       cwd: '/w',
       status: 'live',
       createdAt: '2026-06-19T00:00:00.000Z',
-      lastActiveAt: '2026-06-19T00:00:00.000Z',
+      finalActivityAt: '2026-06-19T00:00:00.000Z',
       origin: { kind: 'spawn' },
       archived: false,
     } as const
@@ -1038,7 +1032,7 @@ describe('agent runtime state', () => {
       cwd: '/w',
       status: 'live',
       createdAt: '2026-07-01T00:00:00.000Z',
-      lastActiveAt: '2026-07-01T00:00:00.000Z',
+      finalActivityAt: '2026-07-01T00:00:00.000Z',
       origin: { kind: 'spawn' },
       archived: false,
     } as const

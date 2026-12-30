@@ -19,7 +19,7 @@ const session = (id: string, patch: object = {}): RowRecord => {
   return { kind: 'session', id, value: {
     sessionId: id, refRepoId: 'repo', refSeq: ref.seq, refLetter: ref.letter, refDraft: ref.draft,
     title: id, cwd: '/fixture', agentKind: 'codex', status: 'exited', archived: true,
-    createdAt: old, lastActiveAt: old, ...own,
+    createdAt: old, activityAt: old, ...own,
   } } as RowRecord
 }
 
@@ -109,7 +109,7 @@ it('composes prefix swaps and holder takeover without making a surviving repo pr
 
 it('uses maintained session-ref winners across cold collapse/order flips and resident ref edits', () => {
   const resume = { kind: 'codex-thread', value: 'twins' }
-  const f = fixture([session('a', { resume }), session('z', { resume, status: 'hibernated', lastActiveAt: '2020-01-02' })])
+  const f = fixture([session('a', { resume }), session('z', { resume, status: 'hibernated', activityAt: '2020-01-02' })])
   let value: string | undefined, runs = 0
   const stop = autorun(() => { runs++; value = f.pool.queries.linkedSessionId('POD-1-A') })
   try {
@@ -146,7 +146,7 @@ it('keeps fresh link reads, unrelated publications and nonempty prefix renames f
       stops.push(autorun(() => { targetRuns++; f.pool.queries.linkedIssueId('POD-1'); f.pool.queries.linkedSessionId('POD-1-A') }))
       for (let n = 0; n < 128 * scale; n++) stops.push(autorun(() => { f.pool.queries.linkedIssueId(`POD-${n + 2}`); f.pool.queries.linkedSessionId(`POD-${n + 2}-A`) }))
       const unrelated = await measureWork(async () => insideReader('unrelated linked publication', () => {
-        f.publish({ type: 'update', rows: [issue('foreign-0', 2, { title: 'Renamed' }), session('history-0', { displayRef: 'POD-2-A', lastActiveAt: '2026-10-05' })] })
+        f.publish({ type: 'update', rows: [issue('foreign-0', 2, { title: 'Renamed' }), session('history-0', { displayRef: 'POD-2-A', activityAt: '2026-10-05' })] })
       }), { pool: f.pool })
       expect(targetRuns).toBe(1)
       // Release data-sized independent ref demand before the rename; renaming

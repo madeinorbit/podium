@@ -129,6 +129,7 @@ import type {
   MessageHeld,
   MutationId,
   RepoId,
+  SessionAgentStateSaved,
   SessionId,
   SubtaskSandbox,
   ThreadId,
@@ -259,13 +260,13 @@ export const sessions = sqliteTable(
      * is going to. NULL = not reported, or a row from before these columns.
      */
     agentColor: text('agent_color'),
-    // The daemon's agent state report (POD-7682), whole.
+    // LEGACY(remove-after: 2027-02): agent_state_json, agent_state_live, last_active_at and
+    // working_ms_total are RETIRED (POD-9453). This build reads none of them and writes only the
+    // NOT NULL last_active_at of a new row, its creation time. They stay for one release, because
+    // the build before this one still runs on the database during a roll and after a rollback;
+    // the next release drops them with idx_sessions_last_active and fills the final values of the
+    // sessions that build stopped meanwhile.
     agentStateJson: text('agent_state_json'),
-    /**
-     * The stored agent state came from a live report, not from history the daemon folded again
-     * (its `replayed` mark): boot restores an auto-continue loop only for a live state
-     * (POD-7757). 0 for a row from before it, so an upgrade restores none.
-     */
     agentStateLive: integer('agent_state_live', { mode: 'boolean' }).default(sql`0`).notNull(),
     observedModel: text('observed_model'),
     observedEffort: text('observed_effort'),
@@ -303,6 +304,7 @@ export const sessions = sqliteTable(
     spawnFailure: text('spawn_failure'),
     durableLabel: text('durable_label').notNull(),
     createdAt: text('created_at').notNull(),
+    // Retired, see agent_state_json.
     lastActiveAt: text('last_active_at').notNull(),
     name: text(),
     archived: integer({ mode: 'boolean' }).default(sql`0`).notNull(),
@@ -345,6 +347,7 @@ export const sessions = sqliteTable(
     refDraft: integer('ref_draft'),
     terminalCols: integer('terminal_cols').notNull().default(80),
     terminalRows: integer('terminal_rows').notNull().default(24),
+    // Retired, see agent_state_json.
     workingMsTotal: integer('working_ms_total'),
     // WHO CREATED THIS SESSION, AND FOR WHOM — ADR 9 D5 A3's pair (POD-1516).
     // All three NULLABLE with no backfill: a row written before these columns
@@ -382,13 +385,12 @@ export const sessions = sqliteTable(
     /**
      * WHETHER THE SESSION WAITS FOR THE USER (POD-7104), derived and never
      * written by the application: 1 when the session is neither archived nor
-     * deleted and the agent state its record carries asks (a phase of
-     * `needs_user` or `errored`, or `idle` on a question or an approval), or
-     * it holds an offer no input followed (`offers.input_seen_at` is null,
-     * POD-8050). The agent state is the row's `agent_state_json`. The view
+     * deleted and it stopped while its agent was blocked or had failed
+     * (`final_state_json`, POD-9451), or it holds an offer no input followed
+     * (`offers.input_seen_at` is null, POD-8050). The view
      * `session_asks_user` computes it, and the triggers declared in
      * `migrations/session-asks-user.ts` write it in the same statement as every
-     * write of an input: this row's agent state, archived and deleted columns,
+     * write of an input: this row's final state, archived and deleted columns,
      * and its offer.
      * `session.asking` seeks it (`collection-sql.ts`).
      */
@@ -421,6 +423,22 @@ export const sessions = sqliteTable(
      * on trying, and the state it reports in the end clears this. Additive.
      */
     historyProblem: text('history_problem').$type<'unreadable' | 'not-sent'>(),
+    /**
+     * THE FINAL VALUES (POD-9451): a session's last activity, its last finished turn and, when
+     * its agent was blocked or had failed, that state (`SessionFinalState`, JSON). Written by
+     * `SessionsRepository` in the write that takes the session out of the running set, from its
+     * saved readings, and moved forward by a report that arrives later; never while it runs.
+     * `final_activity_at` is the creation time before the first stop. NULL: a row the build
+     * before this column wrote; it reads as the creation time.
+     */
+    finalActivityAt: text('final_activity_at'),
+    finalTurnFinishedAt: text('final_turn_finished_at'),
+    finalStateJson: text('final_state_json'),
+    /**
+     * THE LAST START CARRIED A PROMPT (POD-9451) inside its run command, where no queued message
+     * shows it: the starting session has work. Every start and wake writes it, with `starting`.
+     */
+    startsWithPrompt: integer('starts_with_prompt', { mode: 'boolean' }).default(sql`0`).notNull(),
     /**
      * THE TITLE IS LOCKED (POD-7671): the agent set a specific title, or the first prompt
      * named the session, so the prompt-title fallback no longer renames it. Stored because
@@ -545,9 +563,14 @@ export const sessions = sqliteTable(
       ),
     // Sessions by status (POD-6160): the running ones a boot restores.
     index('idx_sessions_status').on(table.workspaceId, table.status),
-    // The collection fetch (POD-7085): recent sessions by the activity time the
-    // record carries (the exact one since POD-7678), and sessions with no issue
-    // that are not archived.
+    // The collection fetch (POD-7085): recent sessions by the final activity time the record
+    // carries (POD-9453), by the expression a rule reads it as (`sync/collection-sql.ts`), and
+    // sessions with no issue that are not archived.
+    index('idx_sessions_final_activity').on(
+      table.workspaceId,
+      sql`coalesce(${table.finalActivityAt}, ${table.createdAt})`,
+    ),
+    // Retired with its column: the build before this one still seeks by it.
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
     // The sessions that wait for the user (POD-7104): what the first download's
@@ -1712,6 +1735,42 @@ export const sessionContextUse = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_context_use_pk' }),
+  ],
+)
+
+/**
+ * WHAT A SESSION'S AGENT DOES, THE SAVED READING `session.agentState` (POD-9448): the daemon's last
+ * `sessionAgentState` report, one row per session, overwritten in place and outside the change log
+ * like `session_activity` above. A table of its own: the two reports have their own order, and a
+ * column on `sessions` would be captured for sync. `content_json` is what the request asks and what
+ * the error says; only the server reads it. A start sets the row to `unknown`
+ * (`store/saved-readings.ts`, `startAgentState`).
+ */
+export const sessionAgentState = sqliteTable(
+  'session_agent_state',
+  {
+    sessionId: text('session_id').$type<SessionId>().notNull(),
+    state: text('state').$type<SessionAgentStateSaved['state']>().notNull(),
+    since: text('since').notNull(),
+    needKind: text('need_kind').$type<SessionAgentStateSaved['needKind']>(),
+    outcome: text('outcome').$type<SessionAgentStateSaved['outcome']>(),
+    errorClass: text('error_class'),
+    errorRetryable: integer('error_retryable', { mode: 'boolean' }),
+    errorDetail: text('error_detail'),
+    waitingAgents: integer('waiting_agents').notNull(),
+    waitingCommands: integer('waiting_commands').notNull(),
+    waitingTimers: integer('waiting_timers').notNull(),
+    turnStartedAt: text('turn_started_at'),
+    turnFinishedAt: text('turn_finished_at'),
+    workingMsTotal: integer('working_ms_total'),
+    contentJson: text('content_json'),
+    observedAt: text('observed_at').notNull(),
+    machineId: text('machine_id').$type<MachineId>().notNull(),
+    savedAt: integer('saved_at').notNull(),
+    ...workspaceColumn(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.workspaceId, table.sessionId], name: 'session_agent_state_pk' }),
   ],
 )
 

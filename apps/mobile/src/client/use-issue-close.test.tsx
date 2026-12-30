@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import type { RowRecord, RowSourceEvent } from '@podium/client-graph/shared/source'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
@@ -27,7 +28,7 @@ const issue = (id: string, patch: object = {}): RowRecord => ({ kind: 'issue', i
 } } as RowRecord)
 const session = (id: string, patch: object = {}): RowRecord => ({ kind: 'session', id, value: {
   sessionId: id, issueId: 'target', title: id, agentKind: 'codex', status: 'live', cwd: '/fixture',
-  createdAt: stamp, lastActiveAt: stamp, archived: false, agentState: { phase: 'working', since: stamp }, ...patch,
+  machineId: 'host', createdAt: stamp, activityAt: stamp, archived: false, agentState: { state: 'working', since: stamp }, ...patch,
 } } as RowRecord)
 function fixture(scale: 1 | 4) {
   const rows = [issue('target'), session('target-seat'),
@@ -37,6 +38,7 @@ function fixture(scale: 1 | 4) {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse('2026-10-05') }, undefined, {
     load: () => undefined, worklist: 'demand', schedule: () => () => {},
   })
+  reportAgents(pool).online('host', true)
   pool.apply({ type: 'replace', rows }); state.pool = pool
   return { pool, publish(event: RowSourceEvent) { pool.apply(event) } }
 }
@@ -60,9 +62,19 @@ it('mounts the action guard without row demand and reads current counts on each 
     expect(row).not.toHaveBeenCalled(); expect(ids).not.toHaveBeenCalled()
     const press = await measureWork(async () => insideReader('phone close press', () => fireEvent.click(screen.getByText('Close check'))), { pool: f.pool })
     expect(result).toBe(true)
-    act(() => f.publish({ type: 'update', rows: [session('target-seat', { agentState: { phase: 'idle', since: stamp } })] }))
-    fireEvent.click(screen.getByText('Close check')); expect(result).toBe(false)
-    expect(row.mock.calls.every(([kind, id]) => kind === 'issue' ? id === 'target' : kind === 'session' && id === 'target-seat')).toBe(true)
+    act(() =>
+      f.publish({
+        type: 'update',
+        rows: [session('target-seat', { agentState: { state: 'idle', since: stamp } })],
+      }),
+    )
+    fireEvent.click(screen.getByText('Close check'))
+    expect(result).toBe(false)
+    expect(
+      row.mock.calls.every(([kind, id]) =>
+        kind === 'issue' ? id === 'target' : kind === 'session' && id === 'target-seat',
+      ),
+    ).toBe(true)
     expect(ids).not.toHaveBeenCalled()
     cleanup(); f.pool.dispose(); state.pool = null
     return press.work
@@ -86,8 +98,15 @@ it('observes only the open task and releases its scalar demand on unmount at 1x/
       f.publish({ type: 'update', rows: [session('foreign-seat-0', { issueId: 'foreign-0', archived: true, status: 'exited', title: 'Rename' })] })
     })), { pool: f.pool })
     expect(read).not.toHaveBeenCalled()
-    expect(row.mock.calls.every(([kind, id]) => kind === 'session' && id === 'foreign-seat-0')).toBe(true)
-    act(() => f.publish({ type: 'update', rows: [session('target-seat', { agentState: { phase: 'idle', since: stamp } })] }))
+    expect(
+      row.mock.calls.every(([kind, id]) => kind === 'session' && id === 'foreign-seat-0'),
+    ).toBe(true)
+    act(() =>
+      f.publish({
+        type: 'update',
+        rows: [session('target-seat', { agentState: { state: 'idle', since: stamp } })],
+      }),
+    )
     expect(read).toHaveBeenCalledTimes(1)
     view.unmount(); read.mockClear()
     act(() => f.publish({ type: 'update', rows: [session('target-seat')] }))

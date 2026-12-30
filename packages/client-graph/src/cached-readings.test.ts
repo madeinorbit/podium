@@ -49,9 +49,9 @@ const session = (id: Id) => ({
   status: 'live',
   archived: false,
   createdAt: RECORD[id],
-  lastActiveAt: RECORD[id],
+  activityAt: RECORD[id],
   readAt: iso(T0 + 3_000),
-  agentState: { phase: 'working', since: RECORD[id] },
+  agentState: { state: 'working', since: RECORD[id] },
 })
 
 /** A cached `session.activity` value at `ms`, every flag set to `flag`. */
@@ -180,7 +180,9 @@ describe('live always wins', () => {
         live.live.applyActivityFeed([
           {
             kind: 'snapshot',
-            entries: [{ id: 'A', activityAt: iso(T0 + 10 * 60_000), busy: true, live: true }],
+            entries: [
+              { id: 'A', activityAt: iso(T0 + 10 * 60_000), busy: true, live: true, agent: null },
+            ],
           },
         ]),
       )

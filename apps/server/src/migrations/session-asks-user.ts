@@ -6,7 +6,8 @@
  * 20261202022625_session-asks-user-row-only (POD-7682: the session row holds the one agent state the
  * daemon reported, so no checkpoint overrides it), and the saved-readings migration (POD-8050: an
  * offer is hidden by `offers.input_seen_at`, not by the session's last input, which left the
- * session row). This declaration renders that
+ * session row), and the final values' migration (POD-9451: the agent asks through the final state of
+ * a stopped session, not through the state the row held while it ran). This declaration renders that
  * complete view and trigger set; the census compares it with the installed schema.
  * Postgres uses the same inputs and expression in captureWrite, without triggers.
  */
@@ -18,7 +19,7 @@ export const ASKING_INPUTS = [
     table: 'sessions',
     trigger: 'sessions',
     sessionKey: 'id',
-    columns: ['agent_state_json', 'archived', 'deleted_at'],
+    columns: ['final_state_json', 'archived', 'deleted_at'],
     delete: false,
   },
   {
@@ -60,7 +61,7 @@ export const askingRef =
  * The migration's view, over a session relation and its offers.
  * On Postgres a written satellite is its post-write image (RETURNING overlaid on the
  * statement snapshot), and a session write supplies its proposed column values.
- * The agent state is the row's own when it is a JSON object (SQL NULL, JSON null and
+ * The final state is the row's own when it is a JSON object (SQL NULL, JSON null and
  * scalars read as none). An empty offer timestamp is never an offer in the published
  * record.
  */
@@ -72,19 +73,17 @@ export function askingSelect(
 ): SQL {
   const same = (alias: string) =>
     `${alias}.workspace_id = ${row('workspace_id')} AND ${alias}.session_id = ${row('id')}`
-  const phase = d.jsonTextPath('agent_state', ['phase'])
-  const idle = d.jsonTextPath('agent_state', ['idle', 'kind'])
+  const state = d.jsonTextPath('final_state', ['state'])
   return sql`${sql.raw(`SELECT workspace_id, session_id,
     CASE WHEN deleted_at IS NULL AND archived = ${d.bool(false)} AND (
-      offered OR ${phase} IN ('needs_user', 'errored')
-      OR (${phase} = 'idle' AND ${idle} IN ('question', 'approval'))
+      offered OR ${state} IN ('blocked', 'error')
     ) THEN ${d.bool(true)} ELSE ${d.bool(false)} END AS asks
     FROM (
       SELECT ${row('workspace_id')}, ${row('id')} AS session_id, ${row('deleted_at')}, ${row('archived')},
         EXISTS (SELECT 1 FROM ${relation('offers')} AS o
           WHERE ${same('o')} AND o.created_at <> ${d.timestampFloor}
             AND o.input_seen_at IS NULL) AS offered,
-        ${d.jsonObject(row('agent_state_json'))} AS agent_state
+        ${d.jsonObject(row('final_state_json'))} AS final_state
       FROM `)}${from}${sql.raw(d.name === 'pg' ? ') AS __asks_state' : ')')}`
 }
 

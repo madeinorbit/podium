@@ -16,6 +16,7 @@ import { MESSAGE_PENDING } from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MessageRow } from '../../store/types'
+import { agentStateNow } from '../../test-support/agent-state-body'
 import { reportToServer } from '../../test-support/machine-reports'
 import {
   type DeliveredTurn,
@@ -211,7 +212,7 @@ describe('pod-4802: queued-during-turn send settles delivered', () => {
       },
     } as never)
     await waitFor(
-      async () => (await o.meta(sessionId)).agentState?.phase === 'idle',
+      async () => (await agentStateNow(o.store, sessionId))?.state === 'idle',
       'the session to read idle',
     )
     // The idle edge confirms nothing on dev/mw (POD-4661, POD-4775): the row

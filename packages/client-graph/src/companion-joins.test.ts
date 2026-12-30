@@ -1,12 +1,15 @@
-import { repositoryCheckouts } from '@podium/client-core/test-support/machine-records'
-import { here, omitGone } from './lookup'
-import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { sessionValues } from '@podium/client-core/session-values'
+import { feedAgent } from '@podium/client-core/demo'
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
-import { autorun, observe } from 'mobx'
+import { sessionValues } from '@podium/client-core/session-values'
+import { repositoryCheckouts } from '@podium/client-core/test-support/machine-records'
+import { autorun, observe, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
+import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import { createWorklistPool } from './create'
+import { liveFixture } from './live-fixture'
+import { here, omitGone } from './lookup'
+import { sessionRow } from './session-row'
 import { fixedLocals } from './shared/locals-source'
 import { createRowSource } from './shared/row-source'
 import type { RowSourceEvent } from './shared/source'
@@ -30,11 +33,22 @@ function fixture(scale: 1 | 4) {
     stage: 'done', archived: true, createdAt: stamp, updatedAt: stamp, closedAt: stamp })
   for (let n = 0; n < 32 * scale; n++) {
     const id = `session-${n}`
-    put('sessions', id, { sessionId: id, title: `Synthetic session ${n}`, createdAt: stamp, lastActiveAt: stamp,
-      machineId: 'host', handoffTargetMachineId: n % 3 ? 'target' : 'missing', agentKind: n % 2 ? 'codex' : 'claude-code',
-      refRepoId: n % 5 ? 'project' : 'other', ...(n % 4 ? { refSeq: n + 1, refLetter: 'A' } : { refDraft: n }),
-      issueId: n ? 'history' : undefined, status: n ? 'exited' : 'live', archived: !!n,
-      stoppedAt: n ? stamp : undefined, agentState: { phase: n ? 'ended' : 'working' } })
+    put('sessions', id, {
+      sessionId: id,
+      title: `Synthetic session ${n}`,
+      createdAt: stamp,
+      activityAt: stamp,
+      machineId: 'host',
+      handoffTargetMachineId: n % 3 ? 'target' : 'missing',
+      agentKind: n % 2 ? 'codex' : 'claude-code',
+      refRepoId: n % 5 ? 'project' : 'other',
+      ...(n % 4 ? { refSeq: n + 1, refLetter: 'A' } : { refDraft: n }),
+      issueId: n ? 'history' : undefined,
+      status: n ? 'exited' : 'live',
+      archived: !!n,
+      stoppedAt: n ? stamp : undefined,
+      finalTurnFinishedAt: n ? stamp : undefined,
+    })
   }
   // The registered repository and its worktree: checkout records (POD-6644).
   for (const record of repositoryCheckouts({ path: '/synthetic/project', repoId: 'project' as never, kind: 'repository',
@@ -70,12 +84,41 @@ function values(row: Row) { return Object.fromEntries(displayed.map(key => [key,
 it('preserves display parity against the frozen base synthetic corpus', () => {
   const f = fixture(4)
   try {
-    const actual = Array.from({ length: 128 }, (_, n) => values(omitGone(f.pool.row('session', `session-${n}`)) as Row))
+    const feed = liveFixture(f.pool)
+    feed.online('host', true)
+    runInAction(() => feed.live.applyActivityFeed([{
+      kind: 'update',
+      removed: [],
+      changed: [{
+        id: 'session-0', live: true, busy: false, activityAt: stamp,
+        agent: feedAgent({ state: 'working', since: stamp, turnFinishedAt: stamp }),
+      }],
+    }]))
+    const actual = Array.from({ length: 128 }, (_, n) => values(sessionRow(f.pool, `session-${n}`) as unknown as Row))
     const path = new URL('./__fixtures__/companion-joins.json', import.meta.url)
     if (process.env.PODIUM_JOIN_ORACLE === 'write') writeFileSync(path, JSON.stringify(actual, null, 2) + '\n')
     expect(actual).toEqual(JSON.parse(readFileSync(path, 'utf8')))
     expect(omitGone(f.pool.row('issue', 'history'))).toMatchObject({ repoPath: '/synthetic/project' })
   } finally { f.dispose() }
+})
+
+it('leaves machine and repository fields live on an already joined session', () => {
+  const f = fixture(1)
+  const reads = vi.spyOn(f.pool, 'row')
+  try {
+    const row = sessionRow(f.pool, 'session-1')
+    if (!row || typeof row === 'symbol') throw new Error('Missing resident session')
+    expect(reads.mock.calls.every(([kind]) => kind === 'session')).toBe(true)
+    expect(row.machineName).toBe('Workstation')
+    expect(row.displayRef).toBe('POD-2-A')
+    f.change('machines', 'host', { name: 'Updated machine' })
+    f.change('repos', 'project', { prefix: 'NEXT' })
+    expect(row.machineName).toBe('Updated machine')
+    expect(row.displayRef).toBe('NEXT-2-A')
+  } finally {
+    reads.mockRestore()
+    f.dispose()
+  }
 })
 
 it('shares the repo facade across cold joins while path and prefix stay independent', () => {

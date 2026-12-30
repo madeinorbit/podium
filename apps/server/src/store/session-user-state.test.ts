@@ -45,8 +45,8 @@ afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 /** The request's clock: every mark "now" is this time. */
 const NOW = '2026-12-10T12:00:00.000Z'
-/** The session's `last_active_at`, in its row. */
-const LAST_ACTIVE = '2026-12-10T10:00:00.000Z'
+/** When the session's last turn finished, in its row. */
+const LAST_FINISHED = '2026-12-10T10:00:00.000Z'
 const BOB = asUserId('user:bob')
 
 /** The api process: a store over the same database, its own ledger, no registry. */
@@ -92,7 +92,10 @@ async function world(options: { machine?: boolean } = {}) {
   }
   const owner = firstAdminMemberId()
   /** A session row only: no process holds it (parked). */
-  const seed = async (who: UserId = owner, lastActiveAt = LAST_ACTIVE): Promise<SessionId> => {
+  const seed = async (
+    who: UserId = owner,
+    finalTurnFinishedAt = LAST_FINISHED,
+  ): Promise<SessionId> => {
     const id = asSessionId(`sess-user-state-${++seeded}`)
     await a.writer.commit({
       write: async (scope) =>
@@ -111,7 +114,8 @@ async function world(options: { machine?: boolean } = {}) {
           exitCode: null,
           durableLabel: `podium-${id}`,
           createdAt: '2026-12-01T00:00:00.000Z',
-          lastActiveAt,
+          finalActivityAt: finalTurnFinishedAt,
+          finalTurnFinishedAt,
           lastResumedAt: null,
           archived: false,
           workState: null,
@@ -127,10 +131,9 @@ async function world(options: { machine?: boolean } = {}) {
 
 /**
  * THE MARK-READ RULE, CASE BY CASE (acceptance 2). The same table ran against the code on the
- * base (e09ae9d290), the session resident with this `lastActiveAt` and the old
- * `SessionStateService.markRead` (report.md): it answered every `expected` below. The new
- * statement reads the activity time from the row's `last_active_at`, which is the value a
- * resident session holds (a durable field, written through its row: POD-7678, POD-8055).
+ * base (e09ae9d290) with the last activity in place of the last finished turn, and answered every
+ * `expected` below. Since POD-9453 the time compared is the end of the last turn, as the clients
+ * read unread: of a stopped session its row's, of a running one its saved state's.
  */
 const MARK_READ_RULE: readonly {
   readonly name: string
@@ -140,19 +143,19 @@ const MARK_READ_RULE: readonly {
 }[] = [
   { name: 'no receipt time, never read: now', previous: null, expected: NOW },
   {
-    name: 'a receipt observed before the last activity (the row is newer): the receipt',
+    name: 'a receipt observed before the last result (the row is newer): the receipt',
     previous: null,
     observedAt: '2026-12-10T09:00:00.000Z',
     expected: '2026-12-10T09:00:00.000Z',
   },
   {
-    name: 'a receipt observed at the last activity: now (post-read grace)',
+    name: 'a receipt observed at the last result: now (post-read grace)',
     previous: null,
-    observedAt: LAST_ACTIVE,
+    observedAt: LAST_FINISHED,
     expected: NOW,
   },
   {
-    name: 'a receipt observed after the last activity: now (post-read grace)',
+    name: 'a receipt observed after the last result: now (post-read grace)',
     previous: null,
     observedAt: '2026-12-10T11:00:00.000Z',
     expected: NOW,
@@ -177,7 +180,7 @@ const MARK_READ_RULE: readonly {
   { name: 'the same mark again keeps it', previous: NOW, expected: NOW },
 ]
 
-describe('the mark-read rule reads the activity time from the row (2)', () => {
+describe('the mark-read rule reads the last finished turn from the row (2)', () => {
   it.each(MARK_READ_RULE)('$name', async ({ previous, observedAt, expected }) => {
     const w = await world()
     const id = await w.seed()

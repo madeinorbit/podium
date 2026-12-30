@@ -13,7 +13,7 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { motionPhase } from '@podium/client-core/values'
 import type { SessionModel } from '@podium/client-graph/models'
 import type { IssueId } from '@podium/model/browser'
-import { isFinished } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
 import { ArrowLeft, ChevronDown, ChevronUp, MoreHorizontal } from 'lucide-react'
 import { Fragment, type JSX, useState } from 'react'
@@ -84,7 +84,7 @@ export const IssueDetailHeader = observer(function IssueDetailHeader({
         : (session as SessionModel).motion
       : motionPhase(session, issue),
   )
-  const working = phases.filter((phase) => phase === 'working').length
+  const working = isFinished(issue) ? 0 : (members ?? []).filter(worksNow).length
   const needsYou = issue.needsHuman || phases.includes('waiting')
   return (
     <header className="flex h-10 flex-none items-center gap-2 border-hairline-bar border-b bg-bar px-3">

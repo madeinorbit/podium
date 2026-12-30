@@ -9,11 +9,11 @@
  *  - a session's `offer` is its `offers` row, dropped when the session's saved
  *    last input is newer than the offer (the boot install's staleness rule,
  *    `SessionRecords.fromRows`);
- *  - a session's `agentState` is its runtime turn state when one is recorded,
- *    else its observation checkpoint's turn state, else the row's
- *    `agent_state_json` (the order `SessionRecords.fromRows` applies them);
- *  - a session's `lastActiveAt` is the published activity time, which the
- *    synced record carries;
+ *  - a session's `finalState` is the row's `final_state_json`, written when the
+ *    session stops (POD-9451);
+ *  - a session's `finalActivityAt` is the row's `final_activity_at`; a row the build
+ *    before that column wrote has none and reads as its creation time, as its
+ *    record does;
  *  - a deleted session has no record.
  *
  * Those three-table reads serve no index, so a rule that asks whether a
@@ -119,14 +119,6 @@ export const workspaceScope = (alias: string): RuleSql => ({
 const sameWorkspaceAs = (alias: string): string => `${alias}.workspace_id = ${ROW}.workspace_id`
 
 /**
- * A session's agent state as its record carries it: JSON text, or NULL. Since POD-7682 the
- * session row holds the one stored value, the state the daemon reported.
- */
-function sessionAgentState(d: RuleSqlDialect): string {
-  return d.jsonObject(col(sessions.agentStateJson))
-}
-
-/**
  * A session's offer as its record carries it: the offer's time, or NULL. An offer input followed
  * (`input_seen_at` set by the activity report, POD-8050) is absent.
  */
@@ -165,9 +157,14 @@ const SESSION_FIELDS: Fields = {
   issueId: plain(sessions, sessions.issueId),
   refIssueId: plain(sessions, sessions.refIssueId),
   agentKind: plain(sessions, sessions.agentKind),
-  lastActiveAt: plain(sessions, sessions.lastActiveAt),
+  // The expression `idx_sessions_final_activity` indexes; repeat it exactly.
+  finalActivityAt: () => ({
+    sql: `coalesce(${col(sessions.finalActivityAt)}, ${col(sessions.createdAt)})`,
+    type: 'timestamp',
+    notNull: true,
+  }),
   offer: () => ({ sql: sessionOffer(), type: 'timestamp' }),
-  agentState: (d) => ({ sql: sessionAgentState(d), type: 'json' }),
+  finalState: (d) => ({ sql: d.jsonObject(col(sessions.finalStateJson)), type: 'json' }),
 }
 
 /**
@@ -191,12 +188,7 @@ interface DerivedColumn {
  */
 export const ASKS_USER_CLAUSES: readonly Clause[] = [
   { archived: false, offer: { not: { empty: true } } },
-  { archived: false, 'agentState.phase': { in: ['needs_user', 'errored'] } },
-  {
-    archived: false,
-    'agentState.phase': 'idle',
-    'agentState.idle.kind': { in: ['question', 'approval'] },
-  },
+  { archived: false, 'finalState.state': { in: ['blocked', 'error'] } },
 ]
 
 const ISSUE_FIELDS: Fields = {

@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import {
   createMemoryTranscriptBackend,
   createStoreTranscriptCache,
@@ -118,7 +118,7 @@ describe('native lifecycle footer first layout', () => {
     writer.flush()
     await earlier.settled()
     const replica = createMobileTestReplica({ transcripts: writer })
-    replica.applySnapshot('sessions', [session])
+    replica.applySnapshot('sessions', [storedSession(session)])
     replica.finishBootstrap()
     await renderWithMobileStore(<SessionConversation session={session} issue={undefined} />, {
       replica,
@@ -256,13 +256,13 @@ describe('native lifecycle footer first layout', () => {
 
     const list = screen.getByTestId('transcript-list')
     await act(async () =>
-      view.replica.applyChanges('sessions', [{ ...session, status: 'live' }], []),
+      view.replica.applyChanges('sessions', [storedSession({ ...session, status: 'live' })], []),
     )
     expect(screen.queryByTestId('hibernated-notice')).toBeNull()
     expect(screen.getByTestId('transcript-list')).toBe(list)
     expect(layout.insets.at(-1)).toBe(148)
     await act(async () =>
-      view.replica.applyChanges('sessions', [{ ...session, status: 'exited', exitCode: 1 }], []),
+      view.replica.applyChanges('sessions', [storedSession({ ...session, status: 'exited', exitCode: 1 })], []),
     )
     expect(screen.getByTestId('transcript-list')).toBe(list)
     expect(list.contains(screen.getByTestId('exited-notice'))).toBe(true)
@@ -300,7 +300,7 @@ describe('native lifecycle footer first layout', () => {
     expect(layout.insets[0]).toBe(0)
     const list = screen.getByTestId('transcript-list')
     await act(async () =>
-      view.replica.applyChanges('sessions', [{ ...exited, status: 'live' }], []),
+      view.replica.applyChanges('sessions', [storedSession({ ...exited, status: 'live' })], []),
     )
     expect(screen.getByTestId('transcript-list')).toBe(list)
     expect(screen.getByTestId('measuring-composer')).toBeTruthy()

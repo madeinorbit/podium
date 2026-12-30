@@ -1,5 +1,5 @@
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import {
   deckDestinationFor,
   issueDisplayTitle,
@@ -9,12 +9,19 @@ import {
 import { LOADING, type RowRecord } from '@podium/client-graph'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { issuePages } from '@podium/client-graph/issue-page'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { NOT_VISIBLE, omitGone, requireHere } from '@podium/client-graph/lookup'
 import { MobxPool } from '@podium/client-graph/pool'
 import { relationLinks } from '@podium/client-graph/shared/links'
 import type { SliceIssue, SliceSession } from '@podium/client-graph/shared/slice-types'
 import { asUserId, type IssueProjection, pinRowId } from '@podium/model'
-import { asIssueId, asSessionId } from '@podium/model/browser'
+import {
+  asIssueId,
+  asSessionId,
+  countedWord,
+  type SeatSessionFacts,
+  sessionStanding,
+} from '@podium/model/browser'
 import { reaction, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -24,11 +31,7 @@ import {
   poolIssuePageFields,
 } from '../../diagnostics/issue-page-check'
 import type { IssueViewInput } from '../../diagnostics/reference/issue-views'
-import {
-  deriveIssueRollups,
-  deriveIssueViews,
-  sessionRollupPhase,
-} from '../../diagnostics/reference/issue-views'
+import { deriveIssueRollups, deriveIssueViews } from '../../diagnostics/reference/issue-views'
 import { dedupeSessions } from '../../diagnostics/reference-state'
 import { tracked } from './adapters/mobx-pool'
 import { diffRelations } from './adapters/mobx-rebuild'
@@ -66,13 +69,16 @@ const seat = (
   sessionId: string,
   issueId: string | null,
   patch: Partial<SliceSession & { refIssueId: string }> = {},
-): SliceSession => ({
+): SliceSession & { machineId: string } => ({
   sessionId,
+  machineId: 'host',
+  unread: false,
+  turnFinishedAt: null,
   issueId,
   status: 'live',
   cwd: '/synthetic',
   createdAt: STAMP,
-  lastActiveAt: STAMP,
+  activityAt: STAMP,
   agentKind: 'codex',
   ...patch,
 })
@@ -118,6 +124,7 @@ function open(issues: PageInput[], seats: SliceSession[] = [], lazy = false) {
     ),
   )
   pools.push(pool)
+  runInAction(() => reportAgents(pool).online('host', true))
   pool.apply({
     type: 'replace',
     rows: [
@@ -143,7 +150,7 @@ function open(issues: PageInput[], seats: SliceSession[] = [], lazy = false) {
       ...row,
       sessionId: asSessionId(row.sessionId),
       issueId: row.issueId ? asIssueId(row.issueId) : null,
-      phase: sessionRollupPhase(row),
+      phase: countedWord(sessionStanding({ ...row, machineOnline: true } as SeatSessionFacts)),
     }))
     const views = deriveIssueViews(inputs as unknown as IssueViewInput[], raw, { now: () => NOW })
     const index = new Map(raw.map((row) => [row.sessionId, row]))
@@ -306,7 +313,12 @@ describe('declared issue page', () => {
         task('tip', { seq: 3, deps: [{ id: 'hop', type: 'discovered-from' }] }),
         task('unrelated'),
       ],
-      [seat('worker', 'tip', { agentState: { phase: 'working' } }), seat('elsewhere', 'unrelated')],
+      [
+        seat('worker', 'tip', {
+          agentState: { state: 'working', since: new Date(STAMP).toISOString() },
+        }),
+        seat('elsewhere', 'unrelated'),
+      ],
     )
     const page = ctx.views.row('root')
     const world = ctx.world(),
@@ -460,9 +472,18 @@ describe('declared issue page', () => {
       }),
     ]
     const ctx = open(rows, [
-      seat('worker', 'root', { name: 'Visible name', agentState: { phase: 'working' } }),
+      seat('worker', 'root', {
+        name: 'Visible name',
+        agentState: { state: 'working', since: new Date(STAMP).toISOString() },
+      }),
       seat('shell', 'root', { agentKind: 'shell' }),
-      seat('waiting', 'root', { agentState: { phase: 'waiting' } }),
+      seat('waiting', 'root', {
+        agentState: {
+          state: 'idle',
+          since: new Date(STAMP).toISOString(),
+          waitingOn: { agents: 0, commands: 1, timers: 0 },
+        },
+      }),
       seat('twin-a', 'root', {
         status: 'hibernated',
         resume: { kind: 'codex-thread', value: 'same' },
@@ -474,7 +495,7 @@ describe('declared issue page', () => {
     const page = ctx.views.row('root')
     expect(tracked(() => page.issue.sessionSummary)).toEqual({
       total: 4,
-      byPhase: { waiting: 1, unknown: 2, working: 1 },
+      byPhase: { waiting: 1, idle: 1, done: 1, working: 1 },
     })
     expect(
       tracked(() => (page.children !== LOADING ? page.children.map((row) => row.id) : LOADING)),
@@ -611,7 +632,17 @@ describe('declared issue page', () => {
       )
       ctx.patch('issue', 'child', task('child', { parentId: 'root', stage: 'done' }))
       ctx.patch('issue', 'other', task('other', { deps: [{ id: 'root', type: 'relates' }] }))
-      ctx.patch('session', 'worker', seat('worker', 'other', { agentState: { phase: 'waiting' } }))
+      ctx.patch(
+        'session',
+        'worker',
+        seat('worker', 'other', {
+          agentState: {
+            state: 'idle',
+            since: new Date(STAMP).toISOString(),
+            waitingOn: { agents: 0, commands: 1, timers: 0 },
+          },
+        }),
+      )
       expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
       const value = tracked(() => poolIssuePageFields(ctx.pool, 'root'))
       expect(value).toMatchObject({

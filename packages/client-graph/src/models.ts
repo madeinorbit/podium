@@ -1,11 +1,12 @@
-import type { Reading, SessionCondition, SessionFeedActivity } from '@podium/client-core/live'
-import { type LiveStore, lastObservedAt, lastValue } from '@podium/client-core/live'
+import type { AgentNow, Reading, SessionCondition } from '@podium/client-core/live'
+import { agentNowOf, type LiveStore, lastObservedAt, lastValue } from '@podium/client-core/live'
 import {
   type IssueNavigationModel,
   issuePendingDecision,
   type MissionTaskBucket,
   missionTaskBucket,
   type SessionOlderMessages,
+  sessionUnread,
 } from '@podium/client-core/values'
 import { canonicalDriverIdOf } from '@podium/harness/browser'
 import type {
@@ -30,6 +31,7 @@ import type {
   PersonalPreferences,
   PinKind,
   PinWire,
+  SessionAgentDetail,
   TabOrderWire,
 } from '@podium/model'
 import { isBuiltinHarnessKind } from '@podium/model'
@@ -68,7 +70,7 @@ import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
 import type { CredentialModel, DeviceModel, MemberModel, RepositoryModel } from './requested-models'
-import { sessionActivityAtOf, sessionActivityTimeMs } from './shared/session-activity'
+import { type SessionActivityTime, sessionActivityAtOf } from './shared/session-activity'
 import type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
 
 export type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
@@ -81,7 +83,7 @@ export type {
   WorkflowRunModel,
 } from './workflow-models'
 
-import { attentionGroup, effectiveRecency } from '@podium/client-core/focus'
+import { effectiveRecency } from '@podium/client-core/focus'
 import type { SessionLiveFields, SessionView } from '@podium/client-core/session-values'
 import {
   ISSUE_ADD_SESSION_KIND,
@@ -96,8 +98,8 @@ import {
   groupRelations,
   type IssueCloseMemberCounts,
   type IssueCloseScalarSubject,
+  type MotionPhase,
   type ReferentExit,
-  motionPhase as sessionMotion,
   type TaskProgress,
 } from '@podium/client-core/values'
 import {
@@ -106,23 +108,30 @@ import {
   asSessionId,
   type CoordinatedSeat,
   coordinatedSeat,
+  countedWord,
+  countsAsWorking,
   credentialRefusalOfCode,
   inPersonalSet,
   isExcluded,
   isFinished,
   isSessionReconnecting,
-  isTurnOpen,
+  messageWaiting,
   NO_INTERACTIONS,
   readEffectStatus,
   SESSION_INTERRUPT_KIND,
   type SeatInteractions,
   type SeatRole,
-  type SeatSessionFacts,
+  type SessionStanding,
   type SessionWord,
-  type SessionWordFacts,
-  sessionWord,
-  sessionWorkingFact,
+  seatErrorClass,
+  sessionStanding,
+  sessionTurnFinished,
+  standingGroup,
+  standingMotion,
+  standingText,
+  turnOpen,
   wordWantsAttention,
+  worksNow,
 } from '@podium/model/browser'
 import type { ReaderQueries } from './reader-queries'
 import type { IssueSessionFactReader } from './shared/issue-session-facts'
@@ -150,11 +159,9 @@ import { modelRelationRead } from './shared/model-relation-read'
 import type { RelationReader } from './shared/relation-reader'
 import { FEED_SPELLING } from './shared/repo-from-lane'
 import { awaitingMergeOf, type EntityName, type ModelSchema, SCHEMA } from './shared/schema'
-import { computingDeadlineOf } from './shared/session-facts'
 import type { SliceIssue, SliceSession, SliceWorktree } from './shared/slice-types'
 import type { StoredRow } from './tables'
 import {
-  activityMsOf,
   DEFER_NEXT_MESSAGE,
   displayRefOf,
   originRefPartOf,
@@ -165,7 +172,6 @@ import {
   type ViewInputs,
 } from './views'
 import {
-  isSessionWorking,
   LOADING,
   type Loaded as LoadedRow,
   type OwnFacts,
@@ -227,7 +233,8 @@ export interface ModelHost {
   /** The pool's shared session object, including an addressed absent session. */
   sessionObject(id: string): SessionModel
   issueObject(id: string): IssueModel
-  /** Addressed raw archived field, independent of payload/residency. */
+  /** Addressed session fields, independent of payload/residency. */
+  sessionAgentKind(id: string): string | undefined
   sessionArchiveField(id: string): boolean | undefined
   /** Open pending interactions addressed to a session (`MobxPool.sessionOpenInteractions`). */
   sessionOpenInteractions(id: string): SeatInteractions
@@ -782,14 +789,12 @@ export class IssueModel extends EntityModel {
 
   // Activity: raw ownership maxima from the
   // feed's session facts; they never replace the stored issue record.
-  @lazy get lastActivityAt(): string | undefined {
-    return this.host.issueSessionFact(this.id, 'replicaActivityAt')
+  @lazy get replicaTurnFinishedAt(): string | undefined {
+    return this.host.issueSessionFact(this.id, 'replicaTurnFinishedAt')
   }
   /**
    * The latest ACTIVITY time of its unarchived sessions (POD-8048): what picks the most recent
-   * spin-off tip. The feed's maximum of their records, raised by the activity time of each one in
-   * memory: only a running session has a reading that can be newer, and the policy holds every
-   * live one (as `missionWorking` reads them).
+   * spin-off tip. The replica covers stopped sessions. The policy keeps running ones in memory.
    */
   @lazy get tipActivityAt(): string | undefined {
     let latest = this.host.issueSessionFact(this.id, 'tipActivityAt')
@@ -1140,8 +1145,19 @@ export class IssueModel extends EntityModel {
     return present
   }
 
-  // Read state: the replica rollup. Updated, or a non-shell member (archived
-  // included) active, after this user's read cursor; a deleted issue reads as read.
+  // Read state includes archived sessions. The replica covers stored history,
+  // even collapsed twins. The seat summary follows the live feed without a fetch.
+  @lazy get latestTurnFinishedMs(): number | null {
+    const stored = parseMs(this.replicaTurnFinishedAt)
+    const inputs = this.host.visibleInputs
+    const latest = inputs.seatSummary
+      ? inputs.seatList(this.id).length === 0
+        ? null
+        : inputs.seatSummary(this.id).turnFinishedMs
+      : this.memberLatestTurnMs
+    return latest === null ? stored : stored === null ? latest : Math.max(stored, latest)
+  }
+
   @lazy get unread(): boolean {
     const row = this.readFacts()
     if (row === undefined || row.deletedAt) return false
@@ -1151,24 +1167,16 @@ export class IssueModel extends EntityModel {
     const seen = this.readObservation.seenAt
     const read = parseMs(seen && (!durable || seen > durable) ? seen : durable)
     if (read === null) return true
-    const updated = this.updatedMs,
-      active = parseMs(this.lastActivityAt)
-    if ((updated !== null && updated > read) || (active !== null && active > read)) return true
-    // Standalone row feeds can omit replica metadata. Borrow the maintained
-    // non-shell member activity, as the old raw unread answer did.
-    const inputs = this.host.visibleInputs
-    const memberActivity = inputs.seatSummary
-      ? inputs.seatList(this.id).length === 0
-        ? null
-        : inputs.seatSummary(this.id).activity
-      : this.memberLatestActivity
-    return memberActivity !== null && memberActivity > read
+    const updated = this.updatedMs
+    if (updated !== null && updated > read) return true
+    const finished = this.latestTurnFinishedMs
+    return finished !== null && finished > read
   }
 
   @lazy
-  get memberLatestActivity(): number {
-    const present = this.presentMemberActivity,
-      archived = this.archivedMemberActivity
+  get memberLatestTurnMs(): number {
+    const present = this.presentMemberTurnMs,
+      archived = this.archivedMemberTurnMs
     if (present === LOADING || archived === LOADING) throw LOADING
     return Math.max(present, archived)
   }
@@ -1181,11 +1189,11 @@ export class IssueModel extends EntityModel {
   @lazy private get archivedMemberPhases() {
     return this.readMemberPhases(true)
   }
-  @lazy private get presentMemberActivity() {
-    return this.readMemberActivity(false)
+  @lazy private get presentMemberTurnMs() {
+    return this.readMemberTurnMs(false)
   }
-  @lazy private get archivedMemberActivity() {
-    return this.readMemberActivity(true)
+  @lazy private get archivedMemberTurnMs() {
+    return this.readMemberTurnMs(true)
   }
 
   private readMemberPhases(
@@ -1199,7 +1207,7 @@ export class IssueModel extends EntityModel {
       const session = this.host.sessionObject(id)
       try {
         if (!session.exists) continue
-        const phase = session.phase
+        const phase = countedWord(session.standing)
         const previous = phases.get(phase)
         phases.set(
           phase,
@@ -1215,14 +1223,14 @@ export class IssueModel extends EntityModel {
     return pending ? LOADING : phases
   }
 
-  private readMemberActivity(archived: boolean): number | typeof LOADING {
+  private readMemberTurnMs(archived: boolean): number | typeof LOADING {
     const ids = this.host.sessionSeatIds('pageSessions', this.id, archived)
     if (ids === LOADING) return LOADING
     let latest = -Infinity,
       pending = false
     for (const id of ids) {
       try {
-        const at = this.host.sessionObject(id).activityMs
+        const at = this.host.sessionObject(id).turnFinishedMs
         if (at !== null && at > latest) latest = at
       } catch (error) {
         if (error !== LOADING) throw error
@@ -1237,7 +1245,7 @@ export class IssueModel extends EntityModel {
    * policy (`session.live`) holds every live one, so the sessions in memory
    * (`ready`) answer it without holding the issue's history (POD-7580). */
   @lazy get missionWorking(): boolean {
-    for (const session of this.sessions.ready) if (session.workingFact) return true
+    for (const session of this.sessions.ready) if (session.executing) return true
     return false
   }
 
@@ -1449,6 +1457,7 @@ export class SessionModel extends EntityModel {
   // side-state: declaration: a fixed table, never written after module initialization
   static override readonly answers = new Set([
     'archived',
+    'agentKind',
     'unread',
     'cwd',
     'issueId',
@@ -1457,6 +1466,9 @@ export class SessionModel extends EntityModel {
     'messageDraft',
     'concertmasterAskedAt',
     'concertmasterAskCount',
+    'agentState',
+    'activityAt',
+    'turnFinishedAt',
   ])
 
   constructor(id: string, host: ModelHost) {
@@ -1519,8 +1531,34 @@ export class SessionModel extends EntityModel {
     if (!machine.onlineKnown) return undefined
     return isMachineOfflineForLiveTerminal(machine) ? 'machine-offline' : 'loading'
   }
-  @lazy get agentPhase() {
-    return this.agentState?.phase
+  /**
+   * WHAT ITS AGENT DOES NOW (POD-9450): the activity feed's entry while the session runs, live or
+   * as last heard, and its record once it stopped (`agentNowOf`). With {@link standing} and
+   * {@link turnFinishedAt}, the only answers taken from the feed's state; every other field and
+   * screen reads one of them. A tracked read holds the feed, one subscription for every session.
+   */
+  @lazy({ equals: compareStructural }) get agentNow(): AgentNow {
+    const { status } = this
+    const runs = status === 'live' || status === 'starting'
+    return agentNowOf(
+      { status, agentState: this.storedField('agentState') as SessionView['agentState'] },
+      runs ? this.liveReadings?.sessionActivityOf(this.id) : undefined,
+    )
+  }
+  /** {@link agentNow}'s state, under the name the shared rules read it by. */
+  get agentState(): SessionView['agentState'] {
+    return this.agentNow.state
+  }
+  /** Whether {@link agentState} is current, or only the last thing heard. */
+  @lazy get agentStateLive(): boolean {
+    return this.agentNow.live
+  }
+  /** When its last turn ended by itself or failed (ISO 8601); never one the person stopped. */
+  @lazy get turnFinishedAt(): string | null {
+    return this.agentNow.state?.turnFinishedAt ?? null
+  }
+  @lazy get agentStateName() {
+    return this.agentState?.state
   }
   @lazy get agentSince(): string | undefined {
     return this.agentState?.since
@@ -1531,8 +1569,9 @@ export class SessionModel extends EntityModel {
   @lazy({ equals: compareStructural }) get agentNeed() {
     return this.agentState?.need
   }
-  @lazy get agentNativeSubagentCount(): number {
-    return this.agentState?.nativeSubagentCount ?? this.agentState?.nativeSubagents?.length ?? 1
+  /** The agents of its own that still work after its turn ended; 0 while a turn runs. */
+  @lazy get agentHelperCount(): number {
+    return this.agentState?.waitingOn?.agents ?? 0
   }
   /** The turn the agent state belongs to, as the daemon marked it (POD-6397). */
   @lazy get turnStartedAt(): string | undefined {
@@ -1572,7 +1611,7 @@ export class SessionModel extends EntityModel {
       stop === undefined ||
       !stop.unsuccessful ||
       (this.status !== 'live' && this.status !== 'starting') ||
-      !isTurnOpen(this.agentState)
+      !turnOpen(this.agentState)
     )
       return false
     const turn = (stop.input as { turn?: unknown } | null | undefined)?.turn
@@ -1581,7 +1620,7 @@ export class SessionModel extends EntityModel {
     // These are times of observed work, including last-known activity: losing
     // the connection does not make an older failure relevant again.
     if (
-      (this.agentPhase === 'working' && Date.parse(this.agentSince ?? '') > outcomeAt) ||
+      (this.agentStateName === 'working' && Date.parse(this.agentSince ?? '') > outcomeAt) ||
       (this.activityTimeMs ?? 0) > outcomeAt
     )
       return false
@@ -1696,16 +1735,35 @@ export class SessionModel extends EntityModel {
    * Running, and its machine is known to be offline right now (ADR 12 D1,
    * POD-6646): a condition read from this user's LiveStore, never a stored
    * status. Before the machine's first reading it is unknown, and unknown is
-   * not reconnecting, so an app started offline never shows a stale answer.
+   * not reconnecting. The standing still needs a known live link to count work.
    */
   @lazy get reconnecting(): boolean {
-    const machineId = this.machineId
-    return (
-      isSessionReconnecting(
-        this.status,
-        machineId ? this.host.live?.onlineOf(machineId) : undefined,
-      ) && !this.cloudSleepState
+    return isSessionReconnecting(this.status, this.machineOnline) && !this.cloudSleepState
+  }
+
+  @lazy get machineOnline(): boolean | undefined {
+    return this.machineId ? this.host.live?.onlineOf(this.machineId) : undefined
+  }
+
+  /**
+   * When the machine was last heard from: the moment the server lost it. Without that (the server
+   * started later, or this app lost its own connection) the newest sign of it: its last connect, this
+   * session's last activity, or the start of the state it reported last.
+   */
+  @lazy get machineLastSeenAt(): string {
+    const reading = this.machineId
+      ? this.host.live?.machineConditions.get(this.machineId)
+      : undefined
+    const condition = reading && lastValue(reading)
+    if (condition?.online === false && condition.since) return condition.since
+    return [condition?.lastSeenAt, this.agentSince].reduce<string>(
+      (newest, at) => (at && at > newest ? at : newest),
+      this.activityAt,
     )
+  }
+
+  @lazy get messageWaiting(): boolean {
+    return messageWaiting(this)
   }
 
   // Live readings (POD-6764): conditions from this user's LiveStore, never
@@ -1729,35 +1787,30 @@ export class SessionModel extends EntityModel {
    * `session.activity` reading when something else watches it (read without adding demand). A
    * known one wins over an unknown one. Undefined while nothing has arrived.
    */
-  @lazy get activityReading(): Reading<SessionFeedActivity> | undefined {
+  @lazy get activityReading(): Reading<SessionActivityTime> | undefined {
     const live = this.liveReadings
     if (!live) return undefined
     const feed = live.sessionActivityOf(this.id)
     if (feed?.known) return feed
-    const topic: Reading<SessionFeedActivity> | undefined = live
+    const topic: Reading<SessionActivityTime> | undefined = live
       .readingsOf('session.activity')
       .get(this.id)
     if (topic?.known) return topic
     return feed ?? topic
   }
-  /**
-   * When this session was last active (epoch ms): the newer of the record's `lastActiveAt` and
-   * the activity reading's time, live or last known, so it never goes back because a reading
-   * went unknown. A newer live value replaces an older last one, so it may step back once, never
-   * below the record's time. Null when neither parses.
-   */
-  @lazy get activityTimeMs(): number | null {
-    return sessionActivityTimeMs(this.lastActiveAt, this.activityReading)
-  }
-  /**
-   * {@link activityTimeMs} as ISO 8601 (POD-8048): what every list order, "most recent" pick and
-   * shown age reads (`sessionActivityAt`). The record's own string while it is the newer, so a
-   * reading at or behind it changes nothing; else the reading's time, written as `toISOString`
-   * so it compares as a string with every other session's. `''` when neither parses. The record's
-   * time alone (`lastActiveAt`, {@link activityMs}) stays what unread, markRead and retention read.
-   */
+  /** List order and shown ages use the feed while running and the record after a stop. */
   @lazy get activityAt(): string {
-    return sessionActivityAtOf(this.lastActiveAt, this.activityReading)
+    const { status } = this
+    return sessionActivityAtOf(
+      status,
+      this.storedField('activityAt') as string | undefined,
+      status === 'live' || status === 'starting'
+        ? this.liveReadings?.sessionActivityOf(this.id)
+        : undefined,
+    )
+  }
+  @lazy get activityTimeMs(): number | null {
+    return parseMs(this.activityAt)
   }
   /** Writing to its terminal now. Only a running session is asked: a stopped
    *  one is not busy. Busy only from a KNOWN activity reading (POD-8049: the
@@ -1963,7 +2016,7 @@ export class SessionModel extends EntityModel {
   }
   /** A turn is open: compacting now would race it, so the driver refuses. */
   @lazy get compactWaitsForTurn(): boolean {
-    return isTurnOpen(this.agentState)
+    return turnOpen(this.agentState)
   }
   @lazy get contextDetailLevel(): ContextCapability['detail'] {
     return this.contextProvenance === 'normalized' &&
@@ -1989,6 +2042,23 @@ export class SessionModel extends EntityModel {
     return lastValue(this.liveReadings?.sessionMurmurLabelOf(this.id)) ?? undefined
   }
 
+  // Private live detail. Only an open pane or a hover should hold this session key.
+  @lazy get agentDetail(): SessionAgentDetail | undefined {
+    if ((this.status !== 'live' && this.status !== 'starting') || this.agentKind === 'shell')
+      return undefined
+    const reading = this.liveReadings?.recordReading('session.agentDetail', this.id)
+    return reading?.known && this.machineOnline !== false ? reading.value : undefined
+  }
+  @lazy get agentDetailText(): string | undefined {
+    const detail = this.agentDetail
+    if (!detail) return undefined
+    const tasks = detail.tasks
+      .map((task) => task.title)
+      .filter(Boolean)
+      .join(' · ')
+    return this.agentState?.waitingOn && tasks ? tasks : detail.line || tasks || undefined
+  }
+
   // Stored fields
   @lazy private get residentRow(): StoredRow | typeof LOADING | undefined {
     return omitGone(this.host.row('session', this.id, 'mark')) as
@@ -1997,12 +2067,11 @@ export class SessionModel extends EntityModel {
       | undefined
   }
 
-  /** The row as the pool holds it, or its load started when the feed is about to bring it. */
-  @lazy
-  private get declaredRow(): StoredRow | typeof LOADING | undefined {
-    return this.residentRow === LOADING
-      ? (omitGone(this.host.row('session', this.id)) as StoredRow | typeof LOADING | undefined)
-      : this.residentRow
+  /** The standing distinguishes shells from agents. Observe just the filed kind
+   * so renewing a working session never prepares its display fields. */
+  @lazy get agentKind(): SessionView['agentKind'] {
+    return (this.host.sessionAgentKind(this.id) ||
+      this.storedField('agentKind')) as SessionView['agentKind']
   }
 
   /** The pool holds the session's record (without asking for an absent one). */
@@ -2052,18 +2121,15 @@ export class SessionModel extends EntityModel {
   }
 
   @lazy get workingFact(): boolean {
-    return this.exists && !this.archived && sessionWorkingFact(this)
+    return countsAsWorking(this.standing)
   }
 
-  // Unlike verdict.working, atWork includes starting/reconnecting before motion.
-  @lazy
-  get atWork(): boolean {
-    return this.open && (this.status === 'starting' || this.reconnecting || this.workingMotion)
+  @lazy get atWork(): boolean {
+    return this.workingFact
   }
 
-  @lazy // Motion lets an offer/question override execution; verdict.working reports execution alone.
-  get motion(): ReturnType<typeof sessionMotion> {
-    return this.exists ? sessionMotion(this as SessionView) : 'queued'
+  @lazy get motion(): MotionPhase {
+    return standingMotion(this.standing, this.exists && sessionTurnFinished(this))
   }
 
   @lazy
@@ -2076,19 +2142,19 @@ export class SessionModel extends EntityModel {
     return !this.open || this.motion === 'done'
   }
 
-  @lazy // Execution alone; the sidebar verdict reads more.
+  @lazy
   get executing(): boolean {
-    return this.exists && isSessionWorking(this as unknown as SliceSession)
+    return worksNow(this)
   }
 
   @lazy
   get stateSinceMs(): number {
-    return Date.parse(this.agentState?.since ?? this.lastActivity)
+    return Date.parse(this.agentState?.since ?? this.activityAt)
   }
 
   @lazy
-  get executionSinceMs(): number | null {
-    return this.executing && Number.isFinite(this.stateSinceMs) ? this.stateSinceMs : null
+  get workingSinceMs(): number | null {
+    return this.workingFact && Number.isFinite(this.stateSinceMs) ? this.stateSinceMs : null
   }
 
   // Timing and fleet: one session's contribution, shared by every owner row.
@@ -2101,17 +2167,27 @@ export class SessionModel extends EntityModel {
     return this.agentState?.workingMsTotal
   }
 
-  @lazy get unread(): SessionView['unread'] {
+  /** A foreground visit can hide the dot before its read mark has been saved. */
+  @lazy get needsReadMark(): boolean {
+    return sessionUnread({
+      readAt: this.readAt,
+      readPending: this.storedField('readPending') === true,
+      turnFinishedAt: this.turnFinishedAt,
+    })
+  }
+  @lazy get unread(): boolean {
     if (this.readObservation.blocked) return true
     if (this.readObservation.viewing) return false
     const seen = this.readObservation.seenAt
-    if (seen && this.lastActiveAt <= seen) return false
-    return this.storedField('unread') as SessionView['unread']
+    return (
+      this.needsReadMark &&
+      (!seen || sessionUnread({ readAt: seen, turnFinishedAt: this.turnFinishedAt }))
+    )
   }
 
   @lazy({ equals: compareStructural })
   get workingTimer(): SidebarSessionFacts['working'] {
-    if (!this.executing) return undefined
+    if (!this.workingFact) return undefined
     return {
       stateSince: this.stateSinceMs,
       sinceMs: this.stateSinceMs,
@@ -2158,31 +2234,32 @@ export class SessionModel extends EntityModel {
   }
 
   private roleSeat(role: SeatRole): CoordinatedSeat {
-    return coordinatedSeat(
-      this as unknown as SeatSessionFacts,
-      role,
-      this.openInteractions,
-      this.taskOpen,
-    )
+    return coordinatedSeat(this, role, this.openInteractions, this.taskOpen)
   }
 
   @lazy get errorClass(): string | null {
-    return this.open && this.phase === 'errored'
-      ? (this.agentState?.error?.class ?? 'unknown')
-      : null
+    return this.word === 'error' ? seatErrorClass(this) : null
   }
 
   @lazy get unstarted(): boolean {
     return unstarted(this as unknown as SliceSession)
   }
 
-  // State word (D5): the one answer the deck, the phone and the CLI give.
-  @lazy
-  get word(): SessionWord {
-    if (!this.exists) return 'done'
-    const issueId = this.issueId
-    const issueClosed = issueId ? this.host.issueObject(issueId).finished === true : false
-    return sessionWord(this as unknown as SessionWordFacts, { issueClosed })
+  /** The shared session answer, including a lost or not yet known link. */
+  @lazy({ equals: compareStructural }) get standing(): SessionStanding {
+    return sessionStanding(this, {
+      issueClosed: !this.exists || !this.taskOpen,
+      pendingInteractions: this.openInteractions.count,
+    })
+  }
+
+  @lazy get word(): SessionWord {
+    return this.standing.word
+  }
+
+  @lazy get standingLabel(): string {
+    const heard = this.standing.stale ? this.machineLastSeenAt : undefined
+    return standingText(this.standing, heard, heard ? now(60_000) : 0)
   }
 
   /** Error or Needs you: the two words that carry the colour and the dot. */
@@ -2190,44 +2267,16 @@ export class SessionModel extends EntityModel {
     return wordWantsAttention(this.word)
   }
 
-  /** Fresh execution evidence is a session fact; views decide which agents to show.
-   *  A reconnecting session has none: its machine's link is down, so its preserved
-   *  phase no longer confirms work now. */
-  @lazy
-  get computingDeadline(): number | undefined {
-    if (this.reconnecting) return undefined
-    const row = this.declaredRow
-    return computingDeadlineOf(
-      row === LOADING ? undefined : (row as SessionView | undefined),
-      lastValue(this.activityReading)?.activityAt,
-    )
-  }
-
-  @lazy
-  get computingFresh(): boolean {
-    return this.computingDeadline !== undefined && !this.host.inputs.passed(this.computingDeadline)
-  }
-
   /** Formal task progress counts confirmed non-shell agents. */
   @lazy
   get confirmedWorking(): boolean {
-    return this.agentKind !== 'shell' && this.computingFresh
+    return this.agentKind !== 'shell' && this.executing
   }
 
   // History: one scalar per question, shared by navigation and every mission.
   @lazy
-  get phase(): string {
-    return this.exists ? (this.agentState?.phase ?? 'unknown') : 'unknown'
-  }
-
-  @lazy
   get moved(): boolean {
     return Boolean(this.handoffTarget)
-  }
-
-  @lazy
-  get lastActivity(): string {
-    return this.lastActiveAt ?? ''
   }
 
   @lazy
@@ -2258,7 +2307,7 @@ export class SessionModel extends EntityModel {
 
   // Attention and ordering are session facts shared by the phone inbox and roster.
   @lazy get attentionGroup() {
-    return attentionGroup(this as SessionView)
+    return standingGroup(this.standing)
   }
 
   @lazy get recency(): string {
@@ -2269,12 +2318,8 @@ export class SessionModel extends EntityModel {
     )
   }
 
-  // Activity: the RECORD's time (`lastActiveAt`), epoch ms: what unread, the read cursor's
-  // cover and retention compare (POD-8048). An order or a "most recent" pick reads
-  // `activityTimeMs` / `activityAt` instead, which a running session's reading moves.
-  @lazy
-  get activityMs(): number | null {
-    return activityMsOf({ lastActiveAt: this.lastActivity } as SliceSession)
+  @lazy get turnFinishedMs(): number | null {
+    return parseMs(this.turnFinishedAt)
   }
 
   // Links

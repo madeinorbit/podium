@@ -24,10 +24,10 @@ function fixture(scale: number) {
     worktrees: Array.from({ length: 64 * scale }, (_, i) => ({ path: `${path}/tree-${i}` })),
   }))
   const sessions = [
-    { sessionId: 'zeta', cwd: '/zeta', lastActiveAt: '2026-01-02T00:00:00Z' },
-    { sessionId: 'alpha', cwd: '/alpha/deeper', lastActiveAt: '2026-01-03T00:00:00Z' },
-    { sessionId: 'one', cwd: '/one/Twin', lastActiveAt: '2026-01-01T00:00:00Z' },
-    { sessionId: 'two', cwd: '/two/Twin', lastActiveAt: '2026-01-01T00:00:00Z' },
+    { sessionId: 'zeta', cwd: '/zeta', activityAt: '2026-01-02T00:00:00Z' },
+    { sessionId: 'alpha', cwd: '/alpha/deeper', activityAt: '2026-01-03T00:00:00Z' },
+    { sessionId: 'one', cwd: '/one/Twin', activityAt: '2026-01-01T00:00:00Z' },
+    { sessionId: 'two', cwd: '/two/Twin', activityAt: '2026-01-01T00:00:00Z' },
   ]
   pool.apply({
     type: 'replace',
@@ -36,7 +36,7 @@ function fixture(scale: number) {
       id: value.sessionId,
       value: {
         ...value,
-        createdAt: value.lastActiveAt,
+        createdAt: value.activityAt,
         agentKind: 'codex',
         status: 'live',
         archived: false,
@@ -105,7 +105,7 @@ function legacyOrder(f: ReturnType<typeof fixture>) {
             machinePathsEqual(path, session.cwd),
           ),
         )
-        .map((session) => Date.parse(session.lastActiveAt) || 0),
+        .map((session) => Date.parse(session.activityAt ?? '') || 0),
     )
   const pinOrder = new Map(f.pins.repos.map((path, i) => [machinePathKey(path), i]))
   projects.sort(
@@ -173,7 +173,7 @@ for (const scale of [1, 4])
     ).toBeGreaterThan(0)
     expect(scalarVisits()).toBeGreaterThan(beforeProbe)
     try {
-      for (const lastActiveAt of ['2026-01-04T00:00:00Z', '2026-01-05T00:00:00Z']) {
+      for (const activityAt of ['2026-01-04T00:00:00Z', '2026-01-05T00:00:00Z']) {
         const visitsBefore = scalarVisits()
         const cell = await measureWork(
           async () =>
@@ -183,7 +183,7 @@ for (const scale of [1, 4])
                 {
                   kind: 'session',
                   id: 'two',
-                  value: { ...f.sessions[3], lastActiveAt, agentKind: 'codex', status: 'live' },
+                  value: { ...f.sessions[3], activityAt, agentKind: 'codex', status: 'live' },
                 },
               ] as RowRecord[],
             }),
@@ -202,7 +202,7 @@ for (const scale of [1, 4])
           '[launcher frozen usage]',
           JSON.stringify({
             scale,
-            lastActiveAt,
+            activityAt,
             activityVisits: scalarVisits() - visitsBefore,
             elementsBy: cell.work.elementsBy,
           }),

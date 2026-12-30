@@ -325,6 +325,14 @@ export class TopicRouting {
   publish(kind: TopicKind, id: string, payload: unknown): void {
     const state = this.states.get(topicRoutingKey({ kind, id }))
     if (!state) return
+    // A session's link or run ended. Drop even a queued command immediately and let the next
+    // run send its first value at once.
+    if (kind === 'session.agentDetail' && payload === undefined) {
+      state.pending = undefined
+      this.sendUpdate(state, undefined)
+      state.gate.dispose()
+      return
+    }
     // While a coalesced update waits for its interval, a newer value only
     // replaces it: the release is the one send.
     if (!state.gate.admit()) {
@@ -735,5 +743,64 @@ export function daemonTopicProducer(input: {
     stop: (id) => watch(id, false),
     machineOf: input.machineOf,
     ...(input.snapshot ? { snapshot: input.snapshot } : {}),
+  }
+}
+
+/** Like session.desktop, only the held key has a snapshot. A session can change machines
+ * while held, so send "off" to the old machine before asking its new one for a reading. */
+export function agentDetailProducer(
+  input: Omit<Parameters<typeof daemonTopicProducer>[0], 'kind' | 'snapshot'> & {
+    publish(id: string, value: unknown): void
+  },
+) {
+  const held = new Map<string, { machine?: MachineId; value?: unknown }>()
+  const watch = daemonTopicProducer({
+    ...input,
+    kind: 'session.agentDetail',
+    machineOf: (id) => held.get(id)?.machine,
+  })
+  const start = (id: string) => {
+    const previous = held.get(id)
+    const machine = input.machineOf(id)
+    if (previous?.machine && previous.machine !== machine) watch.stop?.(id)
+    held.set(id, { machine })
+    if (previous?.value !== undefined) input.publish(id, undefined)
+    watch.start?.(id)
+  }
+  const changed = (id: string) => {
+    const entry = held.get(id)
+    if (entry && entry.machine !== input.machineOf(id)) start(id)
+  }
+  return {
+    machineOf: input.machineOf,
+    start,
+    stop(id: string) {
+      try {
+        watch.stop?.(id)
+      } finally {
+        held.delete(id)
+      }
+    },
+    snapshot(id: string) {
+      changed(id)
+      return held.get(id)?.value
+    },
+    receive(id: string, value: unknown) {
+      const entry = held.get(id)
+      if (!entry?.machine || entry.machine !== input.machineOf(id)) return
+      entry.value = value
+      input.publish(id, value)
+    },
+    changed,
+    recheck() {
+      for (const id of held.keys()) changed(id)
+    },
+    disconnected(machine: MachineId) {
+      for (const [id, entry] of held) {
+        if (entry.machine !== machine) continue
+        held.set(id, { machine })
+        if (entry.value !== undefined) input.publish(id, undefined)
+      }
+    },
   }
 }

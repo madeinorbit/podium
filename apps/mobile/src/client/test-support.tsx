@@ -17,6 +17,7 @@ import { omitGone } from '@podium/client-graph/lookup'
  *               moves them after mount).
  */
 
+import type { SessionFixture } from '@podium/client-core/demo'
 import { knownReading } from '@podium/client-core/live'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import {
@@ -30,6 +31,7 @@ import { createMemoryRouterWindow } from '@podium/client-core/router'
 import type { ClientRuntime, VisibilitySource } from '@podium/client-core/runtime-root'
 import { machineAndRepoRecords } from '@podium/client-core/test-support/machine-records'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { liveFixture, reportAgents } from '@podium/client-graph/live-fixture'
 import type { MobxPool } from '@podium/client-graph/pool'
 import {
   asUserId,
@@ -74,7 +76,7 @@ export interface MobileStoreFixture {
    * collection loader answers LOADING otherwise.
    */
   fullDevice?: boolean
-  sessions?: SessionMeta[]
+  sessions?: (SessionMeta | SessionFixture)[]
   sessionUserStates?: SessionUserStateWire[]
   machineProjections?: MachineProjection[]
   issues?: IssueViewModel[]
@@ -93,6 +95,9 @@ export interface MobileStoreFixture {
   inboxNotices?: NoticeWire[]
   repos?: GitRepositoryWire[]
   machines?: MachineWire[]
+  /** Machines there is a live link to, for a test that needs no record of them: only then does
+   *  an agent there read Working and not "was working". */
+  linkedMachines?: readonly string[]
   principal?: string
   error?: string | null
   notice?: string | null
@@ -209,7 +214,7 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
   const seededReplica = fixture.replica ? undefined : createMobileTestReplica()
   const replica = fixture.replica ?? seededReplica!
   if (seededReplica) {
-    replica.applySnapshot('sessions', fixture.sessions ?? [])
+    replica.applySnapshot('sessions', (fixture.sessions ?? []) as SessionMeta[])
     if (fixture.sessionUserStates)
       replica.applySnapshot('sessionUserStates', fixture.sessionUserStates)
     if (fixture.machineProjections) replica.applySnapshot('machines', fixture.machineProjections)
@@ -350,6 +355,15 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
       },
       { timeout: 5000 },
     )
+    // What each running agent does arrives on the activity feed, not on its record.
+    await act(async () => {
+      if (!pool) return
+      const reported = liveFixture(pool)
+      if ('bindAgentFeed' in replica && typeof replica.bindAgentFeed === 'function')
+        replica.bindAgentFeed(reported.live)
+      else reportAgents(pool, undefined, fixture.replica)
+      for (const id of fixture.linkedMachines ?? []) reported.online(id, true)
+    })
     // Paint may ask for cold inputs after source attachment. Settle the production
     // batched loader; custom counter fixtures retain control of their own windows.
     for (let turn = 0; turn < 100; turn++) {

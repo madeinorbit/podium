@@ -216,7 +216,7 @@ it('a refused session history: no queued claim, no Run now or Answer (POD-7595)'
         session('live-agent', {
           status: 'live',
           issueId: 'sheet',
-          lastActiveAt: '2026-11-17T12:00:00.000Z',
+          finalActivityAt: '2026-11-17T12:00:00.000Z',
         }) as Record<string, unknown>,
       )
       refuseCollections(server, (instance) => instance.collection === 'session.ofIssue')

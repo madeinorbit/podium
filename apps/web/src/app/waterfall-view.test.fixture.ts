@@ -1,4 +1,5 @@
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
 import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
 import { MobxPool } from '@podium/client-graph/pool'
@@ -8,6 +9,7 @@ import { WaterfallView } from './waterfall-view'
 export const NOW = Date.parse('2026-10-07T12:00:00Z')
 export async function waterfallFixture(count = 12) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: 'root', coarseNow: NOW }))
+  reportAgents(pool).online('host', true)
   attachMissionTestPreferences(pool)
   const rows = []
   for (let i = 0; i < count; i++) {
@@ -40,13 +42,14 @@ export async function waterfallFixture(count = 12) {
           cwd: '/synthetic',
           agentKind: 'codex',
           title: `Agent ${seat}`,
-          status: seat < 2 ? 'running' : 'exited',
+          machineId: 'host',
+          status: seat < 2 ? 'live' : 'exited',
           archived: false,
           createdAt: new Date(NOW - (60 + seat) * 60000).toISOString(),
-          lastActiveAt: new Date(NOW - (seat < 2 ? 0 : 10) * 60000).toISOString(),
+          activityAt: new Date(NOW - (seat < 2 ? 0 : 10) * 60000).toISOString(),
           stoppedAt: seat < 2 ? null : new Date(NOW - 10 * 60000).toISOString(),
           agentState: {
-            phase: seat < 2 ? 'working' : 'ended',
+            state: seat < 2 ? 'working' : 'idle',
             since: new Date(NOW - 60000).toISOString(),
           },
         },

@@ -100,7 +100,7 @@ export function session(
     issueId: null,
     archived: false,
     agentKind: 'claude',
-    lastActiveAt: LONG_AGO,
+    finalActivityAt: LONG_AGO,
     offer: null,
     ...fields,
   }

@@ -12,7 +12,7 @@ it('preserves the opening member order for every addressed issue, then renews it
     repoPath: '/checkout', createdAt: stamp, updatedAt: stamp }))
   const sessions = ['z', 'a', 'Å', 'A', 'z', 'aa', 'a', '', 'z'].map((issueId, index) => ({
     sessionId: `session-${index}`, issueId, agentKind: index === 8 ? 'shell' : 'codex',
-    status: 'live', cwd: '/checkout', archived: false, lastActiveAt: stamp,
+    status: 'live', cwd: '/checkout', archived: false, activityAt: stamp,
   }))
   // Independent old filter: input order, membership, and shell exclusion.
   const oldMembers = (issueId: string | null) => sessions

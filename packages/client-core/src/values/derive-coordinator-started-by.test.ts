@@ -12,7 +12,7 @@ function sess(id: string, over: Partial<SessionViewInput> = {}): SessionView {
     sessionId: id,
     cwd: '/r/a',
     createdAt: new Date(NOW - 24 * HOUR).toISOString(),
-    lastActiveAt: new Date(NOW - HOUR).toISOString(),
+    activityAt: new Date(NOW - HOUR).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
     busy: false,

@@ -110,7 +110,7 @@ const agentSession = (
     cwd: `/repo/.worktrees/${sessionId}`,
     status: 'live',
     createdAt: '2026-08-08T00:00:00.000Z',
-    lastActiveAt: '2026-08-08T00:00:00.000Z',
+    activityAt: '2026-08-08T00:00:00.000Z',
     origin: { kind: 'user' },
     agentState: { phase, since: '2026-08-08T00:00:00.000Z', nativeSubagentCount: 0 },
     archived: false,

@@ -33,6 +33,7 @@ vi.mock('../client/use-pool-notices', async () => {
 })
 
 const { PendingInteractionBand } = await import('./PendingInteractionBand')
+const { OpenTerminalContext } = await import('./open-terminal')
 
 const recovery = (): Record<string, unknown> => ({
   id: 'ixn_1',
@@ -116,6 +117,25 @@ describe('PendingInteractionBand', () => {
     render(<PendingInteractionBand sessionId={'ses_1' as never} />)
     fireEvent.click(screen.getByTestId('pending-interaction-action-full-resume'))
     await waitFor(() => expect(screen.getByText('already-answered')).toBeTruthy())
+  })
+
+  it('a plan in a terminal: readable, no verdict to press, and the way to the terminal', () => {
+    rows.push({
+      ...recovery(),
+      kind: 'plan-approval',
+      payload: { v: 1, plan: '1. Add a.txt', autoAcceptOffered: false },
+    })
+    const open = vi.fn()
+    render(
+      <OpenTerminalContext.Provider value={open}>
+        <PendingInteractionBand sessionId={'ses_1' as never} />
+      </OpenTerminalContext.Provider>,
+    )
+    expect(screen.getByText('1. Add a.txt')).toBeTruthy()
+    expect(screen.queryByTestId('pending-interaction-action-approve')).toBeNull()
+    fireEvent.click(screen.getByTestId('pending-interaction-open-terminal'))
+    expect(open).toHaveBeenCalledTimes(1)
+    expect(answer).not.toHaveBeenCalled()
   })
 
   it('ignores another session’s ask', () => {

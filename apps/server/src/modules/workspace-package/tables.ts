@@ -146,6 +146,7 @@ export const EXPORT_RULES: Readonly<Record<WorkspaceTableName, ExportRule>> = {
   runtime_event_checkpoints: ROWS,
   runtime_event_projection_cursors: ROWS,
   session_activity: ROWS,
+  session_agent_state: ROWS,
   session_context_use: ROWS,
   session_drafts: ROWS,
   session_message_hops: ROWS,

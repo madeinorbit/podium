@@ -1,11 +1,20 @@
-import type { SessionId, TranscriptItem } from '@podium/model'
+import type { AgentState, SessionId, TranscriptItem } from '@podium/model'
 import { type MessageDeliveryService, senderFromInboxPrincipal } from '../messages/service'
 import type { MessageWriter } from '../messages/writer'
 import type { AnswerChoice, InboxPrincipalReference } from '../sessions/inbox'
 
-/** The session shape the delivery gate reads (SessionMeta subset). */
+/** The session as the delivery gate reads it: what it does now (`SessionNow`). */
 export interface AnswerTargetSession {
-  agentState?: { phase?: string; need?: { kind?: string } } | null
+  readonly state: AgentState
+}
+
+/**
+ * Its question stands on the screen: the one state in which digits may be typed. An agent that ended
+ * its turn with a question in plain text is idle, and a working one must never get a stray digit
+ * from a menu that has already closed.
+ */
+export function asksQuestion(state: AgentState | undefined): boolean {
+  return state?.state === 'blocked' && state.need?.kind === 'question'
 }
 
 export interface AnswerDeliveryDeps {
@@ -60,23 +69,16 @@ export async function deliverAnswerToSession(
   const { sessionId, answer } = input
   const session = await deps.getSession(sessionId)
   if (!session) return { ok: false, message: 'unknown session' }
-  // Gate on a LIVE pending menu before touching the PTY: the claude-code
-  // classifier resolves an unresolved AskUserQuestion as needs_user with
-  // need.kind 'question' (agent-bridge ask_user_tool label) — the ONLY
-  // shape a real on-screen menu produces. idle+idle.kind 'question' is a
-  // textual question (no menu; digits would land as message text), and a
-  // working agent must never get stray digits/Enter mid-turn from a stale
-  // menu still sitting in the transcript tail.
-  const state = session.agentState
-  if (!(state?.phase === 'needs_user' && state.need?.kind === 'question')) {
+  // Gate on a LIVE pending menu before touching the PTY.
+  if (!asksQuestion(session.state)) {
     if (!input.textFallback) {
-      return { ok: false, message: `no pending question (phase=${state?.phase ?? 'unknown'})` }
+      return { ok: false, message: `no pending question (state=${session.state.state})` }
     }
     // No live menu → the answer is an ordinary message from whoever answered
     // (POD-4846): a person's words unwrapped, an agent's as its mail. `wake`, so
     // a parked session is resumed and a starting one gets it once it is up.
     //
-    // NOTE THE PHASE READ ABOVE STAYS (POD-1761 W4, C4). It asks whether there
+    // NOTE THE STATE READ ABOVE STAYS (POD-1761 W4, C4). It asks whether there
     // is a QUESTION ON SCREEN to answer natively — a question about what the
     // agent is showing, which no send receipt can answer and which decides
     // between two different actions, not two deliveries.

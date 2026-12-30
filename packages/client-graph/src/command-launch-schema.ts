@@ -109,7 +109,7 @@ export const COMMAND_SUMMARIES = {
     'machineId',
     'issueId',
     'agentKind',
-    'lastActiveAt',
+    'activityAt',
     'archived',
     'status',
     'name',

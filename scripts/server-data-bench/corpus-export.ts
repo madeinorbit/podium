@@ -50,7 +50,7 @@ export interface BenchCorpus {
     status: string
     archived: boolean
     createdAt: string
-    lastActiveAt: string
+    finalActivityAt: string
     issueId: string | null
     resumeKind: string | null
     resumeValue: string | null
@@ -113,7 +113,7 @@ export async function exportCorpus(cellLabel: string, seed: number): Promise<Ben
       status: session.status,
       archived: session.archived ?? false,
       createdAt: session.createdAt,
-      lastActiveAt: session.lastActiveAt,
+      finalActivityAt: session.finalActivityAt,
       issueId: session.issueId ?? null,
       resumeKind: session.resume?.kind ?? null,
       resumeValue: session.resume?.value ?? null,

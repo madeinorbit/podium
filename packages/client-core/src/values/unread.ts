@@ -8,9 +8,8 @@ import type { SessionView } from '../session-values'
  * issues, child sessions). Children's own cursors stay independent so an
  * expanded Flight Deck strip can keep showing which session is still new.
  *
- * Session unread is the session's own cursor. Working sessions suppress
- * emphasis: lastActiveAt ticks every token, and the spinner already says
- * "something is happening".
+ * A session has a result only when its agent finished a turn or failed.
+ * Sending input, stopping a turn and activity during a turn leave that time alone.
  */
 
 import { isSessionWorking } from './session-status'
@@ -21,14 +20,26 @@ export function parseStamp(value: string | null | undefined): number | null {
   return Number.isFinite(at) ? at : null
 }
 
-/** Latest ISO stamp among an issue's own updatedAt and the given sessions. */
-export function latestActivityAt(
-  updatedAt: string,
-  sessions: readonly { lastActiveAt?: string }[],
-): string {
+interface TurnResult {
+  readonly turnFinishedAt?: string | null
+}
+
+/** A missing cursor leaves a result unread. A missing result never lights a dot. */
+export function sessionUnread({
+  readAt,
+  turnFinishedAt,
+  readPending,
+}: TurnResult & { readonly readAt?: string | null; readonly readPending?: boolean }): boolean {
+  const finished = parseStamp(turnFinishedAt)
+  const read = parseStamp(readAt)
+  return !readPending && finished !== null && (read === null || finished > read)
+}
+
+/** What an issue's read mark must cover, including every member's last result. */
+export function latestActivityAt(updatedAt: string, sessions: readonly TurnResult[]): string {
   let latest = updatedAt
-  for (const session of sessions) {
-    if (session.lastActiveAt && session.lastActiveAt > latest) latest = session.lastActiveAt
+  for (const { turnFinishedAt } of sessions) {
+    if (turnFinishedAt && Date.parse(turnFinishedAt) > Date.parse(latest)) latest = turnFinishedAt
   }
   return latest
 }
@@ -50,11 +61,11 @@ export function subtreeUnread(args: {
   readAt: string | null | undefined
   updatedAt: string
   descendantUpdatedAts?: readonly string[]
-  sessions: readonly { lastActiveAt?: string }[]
+  sessions: readonly TurnResult[]
 }): boolean {
   let latest = args.updatedAt
   for (const stamp of args.descendantUpdatedAts ?? []) {
-    if (stamp > latest) latest = stamp
+    if (Date.parse(stamp) > Date.parse(latest)) latest = stamp
   }
   return activityAfterRead(args.readAt, latestActivityAt(latest, args.sessions))
 }

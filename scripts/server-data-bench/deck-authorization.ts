@@ -93,7 +93,7 @@ async function seed(store: SessionStore, issues: number) {
         exitCode: null,
         durableLabel: `podium-${id}`,
         createdAt: AT,
-        lastActiveAt: AT,
+        finalActivityAt: AT,
         lastResumedAt: null,
         archived: false,
         workState: null,

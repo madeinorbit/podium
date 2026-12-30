@@ -1848,14 +1848,21 @@ export class MessageDeliveryService {
       if (coordinator) {
         target = coordinator
       } else {
-        const live = selectMailNudgeSession(members)
-        target = live
-          ? members.find((s) => s.sessionId === live)
-          : // No live member: a wake picks the most recent parked agent to resurrect.
-            [...members]
-              .filter((s) => s.agentKind !== 'shell')
-              .sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''))
-              .at(0)
+        const agents = members.filter((s) => s.agentKind !== 'shell')
+        const live = agents.filter((s) => s.status === 'live')
+        // Only a choice between live agents asks when each was last active: a parked one's record
+        // says it. No live member: a wake picks the most recent parked agent to resurrect.
+        const chosen =
+          live.length > 1
+            ? selectMailNudgeSession(
+                (
+                  await sessions.readSessionFactsByIssue(issue.worktreePath ?? null, issue.id)
+                ).filter((s) => live.some((each) => each.sessionId === s.sessionId)),
+              )
+            : live[0]?.sessionId
+        target = chosen
+          ? members.find((s) => s.sessionId === chosen)
+          : agents.sort((a, b) => b.finalActivityAt.localeCompare(a.finalActivityAt)).at(0)
       }
       if (!target && members.length < others.length) {
         // Only other people's sessions work this task (POD-6296): the mail is

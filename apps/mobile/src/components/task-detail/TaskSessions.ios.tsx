@@ -17,7 +17,6 @@ import type { SessionView } from '@podium/client-core/session-values'
 import { readoutModel, sessionTitle } from '@podium/client-core/values'
 import { here } from '@podium/client-graph/lookup'
 import type { SessionId } from '@podium/model'
-import { SESSION_WORD_LABEL } from '@podium/model/browser'
 import { useWindowDimensions } from 'react-native'
 import { issueObserver as observer } from '../../client/issue-observer'
 import { useMobilePool } from '../../client/mobile-pool'
@@ -71,7 +70,7 @@ const TaskSessionRow = observer(function TaskSessionRow({
   const role = session.sessionId === issue.coordinatorSessionId ? 'Coordinator' : 'Agent'
   const agent = `${issueAgentLabel(session.agentKind)} · ${role}`
   const model = modelName(session.agentKind, readoutModel(view))
-  const word = session.word
+  const word = session.standing.stale ? 'unknown' : session.word
   return (
     <HStack
       alignment="center"
@@ -80,7 +79,7 @@ const TaskSessionRow = observer(function TaskSessionRow({
         padding({ vertical: 12 }),
         frame({ minHeight: 44, maxWidth: Infinity, alignment: 'leading' }),
         accessibilityElement('ignore'),
-        accessibilityLabel(`${name}, ${agent}, ${model} · ${SESSION_WORD_LABEL[word]}`),
+        accessibilityLabel(`${name}, ${agent}, ${model} · ${session.standingLabel}`),
         accessibilityIdentifier('issue-active-session'),
         listRowPress(() => onOpenSession(sessionId)),
         // After the press Button, or the List never sees the row's insets.
@@ -114,13 +113,13 @@ const TaskSessionRow = observer(function TaskSessionRow({
             modifiers={[
               ...meta(deckWordColor(word)),
               ...(word === 'working'
-                ? [workingWordGlint(sessionId, visible, SESSION_WORD_LABEL[word])]
+                ? [workingWordGlint(sessionId, visible, session.standingLabel)]
                 : []),
               fixedSize({ horizontal: true, vertical: false }),
               layoutPriority(1),
             ]}
           >
-            {SESSION_WORD_LABEL[word]}
+            {session.standingLabel}
           </Text>
           <Text modifiers={[...meta(color.textDim), ...intrinsic, layoutPriority(-1)]}>
             {` · ${model === 'Auto' ? '' : `${model} · `}${role}`}

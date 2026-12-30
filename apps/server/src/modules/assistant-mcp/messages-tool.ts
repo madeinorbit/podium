@@ -43,7 +43,7 @@ interface TaskSession {
   readonly title?: string
   readonly name?: string
   readonly createdAt?: string
-  readonly lastActiveAt?: string
+  readonly activityAt?: string
 }
 
 type Said =
@@ -100,7 +100,7 @@ function shortened(message: Message): Message {
   return { ...message, cut: true, agentText: { ...message.agentText, text: cut } }
 }
 
-const activity = (session: TaskSession): string => session.lastActiveAt ?? session.createdAt ?? ''
+const activity = (session: TaskSession): string => session.activityAt ?? session.createdAt ?? ''
 
 function sessionsOf(report: TaskReport): TaskSession[] {
   const sessions = (report.sessions ?? []) as readonly TaskSession[]
@@ -332,7 +332,7 @@ export const READ_MESSAGES_TOOL: AssistantTool = {
       conversations: sessions.slice(0, CONVERSATIONS_MAX).map((each) => ({
         id: each.sessionId,
         agent: each.agentKind ?? null,
-        lastActiveAt: each.lastActiveAt ?? null,
+        lastActiveAt: each.activityAt ?? null,
         url: linkOf(each.sessionId),
         agentText: { title: shown(each.name ?? each.title ?? '') },
       })),

@@ -13,7 +13,8 @@ import type { SessionId } from '@podium/model/browser'
 // @vitest-environment happy-dom
 
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
-import { type SessionView, sessionViews } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { sessionViews } from '@podium/client-core/session-values'
 import type { NavigationProvider } from '@podium/client-core/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
 import { missionIndexStats, sessionOwnershipStats } from '@podium/client-core/values'

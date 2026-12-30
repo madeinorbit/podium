@@ -138,7 +138,7 @@ async function world(
         durableLabel: `podium-${id}`,
         // Later ids are older, and every third pair shares a timestamp.
         createdAt: `2026-09-01T00:${String(Math.floor((size - i) / 3) % 60).padStart(2, '0')}:00.000Z`,
-        lastActiveAt: '2026-09-02T00:00:00.000Z',
+        finalActivityAt: '2026-09-02T00:00:00.000Z',
         lastResumedAt: null,
         archived: false,
         workState: null,

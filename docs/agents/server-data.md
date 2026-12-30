@@ -201,7 +201,7 @@ Each rule has the reason for it and an example from this repository.
    - Why: without an index, a lookup reads the whole table; without statistics, the planner guesses.
    - Example: `messages.from_issue` had no index and `listLedger` asked `from_issue = ? OR (to_kind, to_id) = (...)`, so it scanned the whole `messages` table and sorted it in a temporary table. POD-6148 added `idx_messages_from_issue` and wrote the read as a `UNION` of one SELECT per arm, each reading its own index newest first, merged without a sort. `ANALYZE` had never run on the live database (research §3); the store now runs it at boot and `PRAGMA optimize` hourly (`refreshPlannerStatistics` in `apps/server/src/migrations/store-lifecycle.ts`). A table analysed while it held a few rows kept those statistics as it grew, and the planner scanned it as if it were still tiny (POD-6223: the runtime-event drain read all of `podium_events`); each refresh now drops the statistics of every table analysed below `PLANNER_STATISTICS_ROW_FLOOR` rows, so the planner treats it as large and takes its indexes.
    - Mostly-NULL columns: a column that is NULL in most rows (a soft-delete `deleted_at`, `issues.parent_id`) is indexed only over its other rows (`WHERE col IS NOT NULL`). ANALYZE counts each NULL as its own value, so a full index reads as a few rows per key, and `col IS NULL` seeks it and walks every live row (POD-7034: 36 statements on the operator's database). An IN list multiplies the per-key estimate by its length, so at a few hundred keys on such a column the planner prefers a scan; name the index with `INDEXED BY`. The audit plans every query again under a stored copy of the operator's `sqlite_stat1` (`test-support/operator-planner-statistics.ts`, refreshed at each release), each IN-list family at every padded size up to the largest its callers pass, and fails on an `IS NULL` walk, or on a scan or sort that its statement does not have in the modelled picture and no list explains.
-   - Derived values: when a lookup needs a value derived from several tables, store it as one column on the row and index it. On SQLite, keep it with triggers created by the same migration, which also backfills it. On Postgres, fold maintenance into the input write through `captureWrite`, from the same declaration; never add an application read/repair after each input. Every writer of an input, including dynamic SQL and later migrations, then keeps it in the same transaction, and no operation's statement count changes. The first is `sessions.asks_user` (POD-7104): whether a session waits for the user, from its agent state, its offer and both checkpoints, computed by the view `session_asks_user` and sought by the "asking" collection through `idx_sessions_asking`, a partial index on the column itself, so the literal `asks_user = 1` is an equality seek and needs no `INDEXED BY`. `migrations/session-asks-user.ts` declares its inputs and expression and renders the complete SQLite view and triggers; `store/session-asks-user.test.ts` compares those with the installed schema and holds the column to the JavaScript rule on both engines. On Postgres, `sync/asking-pg.ts` folds the value into session VALUES/SET and updates sessions in a sibling CTE for offer/checkpoint writes, overlaying RETURNING on the statement snapshot (including removed and moved keys). This adds no statement or round trip. The write census refuses a trigger input without maintenance, and the capture corpus compares every session flag after each write, including deletes and cascades. `collection-sql.ts` reads the indexed column on both engines, frozen to the migration's clauses.
+   - Derived values: when a lookup needs a value derived from several tables, store it as one column on the row and index it. On SQLite, keep it with triggers created by the same migration, which also backfills it. On Postgres, fold maintenance into the input write through `captureWrite`, from the same declaration; never add an application read/repair after each input. Every writer of an input, including dynamic SQL and later migrations, then keeps it in the same transaction, and no operation's statement count changes. The first is `sessions.asks_user` (POD-7104): whether a session waits for the user, from the state it stopped in and its offer, computed by the view `session_asks_user` and sought by the "asking" collection through `idx_sessions_asking`, a partial index on the column itself, so the literal `asks_user = 1` is an equality seek and needs no `INDEXED BY`. `migrations/session-asks-user.ts` declares its inputs and expression and renders the complete SQLite view and triggers; `store/session-asks-user.test.ts` compares those with the installed schema and holds the column to the JavaScript rule on both engines. On Postgres, `sync/asking-pg.ts` folds the value into session VALUES/SET and updates sessions in a sibling CTE for offer/checkpoint writes, overlaying RETURNING on the statement snapshot (including removed and moved keys). This adds no statement or round trip. The write census refuses a trigger input without maintenance, and the capture corpus compares every session flag after each write, including deletes and cascades. `collection-sql.ts` reads the indexed column on both engines, frozen to the migration's clauses.
    - How: `apps/server/src/store/query-plan-audit.test.ts` runs `EXPLAIN QUERY PLAN` on every repository query and fails on a table scan or a temporary B-tree sort that is not explained. It also plans every query under statistics from one-row tables (dropped by the refresh) and from tables at the floor and at a million rows, which must plan no query worse than the defaults: a read ordered by `id` needs an index whose order after its equality columns is `id`, because real statistics prefer the index with more equality columns and then sort (POD-6224: the runtime replay went through `(kind, subject, ts)`, whose `ts` is the agent's clock, and sorted the session's whole history; `(kind, subject, id)` serves it). An OR across different columns defeats an index; write one SELECT per arm. A literal in a partial index's condition must stay a literal in the query (a bound parameter cannot prove the condition), and the query must name the index with `INDEXED BY`: SQLite costs a walk of a partial index as a walk of the whole table, so it prefers any seek on another index (POD-6173, `openChat` in `store/messages.ts`). A key prefix is a range, `key >= prefix AND key < prefixUpperBound(prefix)` (`store/prefix-range.ts`), never `LIKE ?`, which reads every row. A new allowlist entry needs a reason that is bounded by something other than the amount of work. SQL handed straight to a database handle (`db.prepare(sql)`, the sync worker's `iterate(db, sql)`) is no repository query, so the same test censuses it in the server's and the sync package's source (`rawSqlSites` in `test-support/prepared-census.ts`, POD-6227): each raw statement is either planned like a repository query (`RAW_SQL_PLANNED`, with why it is raw) or exempt with a reason (`RAW_SQL_EXEMPT`: the drivers, migrations, the phone replica's own database). New SQL belongs in a repository; a raw statement fails the census until it is listed.
 4. **Work in SQL.** Filtering, sorting, joining and counting happen in SQL, never by loading rows into JavaScript and working on them there.
    - Why: rows loaded into JavaScript cost memory and main-thread time for every row, needed or not.
@@ -604,19 +604,21 @@ whatever happens to the process, is a reaction (above), not a local refresh.
 
 ## Saved readings
 
-A live reading whose last value must outlive the process is declared `saved` (POD-8050; design
-"Records and realtime", POD-7368). Terminal activity is the first:
+Declare a reading whose last value must outlive a process as `saved` in
+`@podium/model` (`records/declarations.ts`). The session has three such readings.
 
-```ts
-// @podium/model records/declarations.ts, on the session record
-liveReadings: {
-  'session.activity': {
-    schema: SessionActivityLive, // what a client app receives on the topic
-    saved: { table: 'session_activity', schema: SessionActivitySaved },
-    source: { report: 'sessionActivity' }, // the machine report kind that carries it
-  },
-},
-```
+| Topic | Table | Machine report |
+|---|---|---|
+| `session.activity` | `session_activity` | `sessionActivity` |
+| `session.contextUse` | `session_context_use` | `sessionContextUse` |
+| `session.agentState` | `session_agent_state` | `sessionAgentState` |
+
+For `session.agentState`, the saved shape (`SessionAgentStateSaved`) includes private
+request and error content. The live shape (`SessionAgentStateLive`) carries the kind of
+request and the error fields including `errorDetail`. Only the saved shape has `contentJson`. Use `presentOf` or `presentOfAll` in `modules/live-readings/session-now.ts` to read
+the state, activity time and last completed turn together. Read the stored request
+through its interaction. A changing detail line (`session.agentDetail`) is a private,
+watched topic only. It has no saved table.
 
 1. **Storage.** One typed table per reading, written by hand in `migrations/schema.ts` and
    `migrations/pg/schema.ts`: the saved schema's fields, the record key, `observed_at` (the
@@ -642,7 +644,7 @@ liveReadings: {
    `live`) on the machine that reported the value and that machine is linked: its row names a
    holder, or, when the row names this process, this process holds the daemon link now (its
    own row is written a moment after the link changes). Otherwise it is `lastKnown`. A session that does not run reads its resting value (`session.activity`:
-   not busy, not active, its times kept). Server code reads only through these two methods.
+   busy and active cleared, its times kept). Use the helpers above to read a session across a stop.
 4. **Delivery.** `savedReadings.producer(topic)` is the topic producer. The subscribes that
    arrive in one turn are answered with one read, and each value frame carries `state` and
    `observedAt`. After a commit that saved a value, `changed(topic, id)` announces it on the
@@ -667,15 +669,18 @@ liveReadings: {
    refuses an unknown, deleted or other-machine record before `apply`, and the kind drops a
    report for a session that is not `starting` or `live`. A reading with its own merge or
    more duties writes the long form with the same drops (`session.activity`:
-   `reportActivity` in `modules/sessions/daemon-lifecycle.ts`).
+   `reportActivity` in `modules/sessions/daemon-lifecycle.ts`). An agent state reported
+   late can advance final values after a stop. Its save triggers `session.agentStateSaved`
+   inside the transaction and `session.agentStateChanged` after commit. React there instead
+   of waiting for a change of the session record.
 
 7. **The activity feed (POD-8049).** One feed per workspace tells every open client app the
-   activity time and busy flag of every running session it may see, without one topic key per
+   activity time, busy flag, agent state and liveness of each visible running session, without one topic key per
    session (`gateway/activity-feed.ts`; frames `activityFeed*` in `@podium/protocol`). Each
    process that holds a subscriber runs batches through the topics' rate gate
    (`gateway/rate-gate.ts`, trailing, one per second). A batch reads the named sessions, or
    the whole running set, in ONE statement (`readRunningActivity`: `sessions` with
-   `session_activity` and `machine_links`), prepares ONE visibility batch, and sends each
+   `session_activity`, `session_agent_state` and `machine_links`), prepares ONE visibility batch, and sends each
    subscriber one frame with its changed entries and explicit removals. Its inputs
    (`gateway/activity-feed-sources.ts`) are the `saved-reading`, `machine-link`, `visibility`
    and `member-access` signals, and local refresh `session`. A lost `saved-reading` signal is
@@ -683,6 +688,12 @@ liveReadings: {
    `observed_at`), with a 10 s overlap. Nothing polls. Its memory is delivery state, not a
    table copy: per subscriber the ids it was sent and owes, and per process the ids of the last
    120 batches, for a resume. All of it goes with the last subscriber.
+
+8. **Sync cost.** A state or activity report for a running session creates no session
+   change-log entry. The stop writes the final values in the same change as the status.
+   Other facts such as a new offer or an interaction still have their own effects. Keep
+   `store/session-change-log.test.ts` green on both engines. See the
+   [state design](../design/POD-9385-agent-state.md#7-sync-cost).
 
 ## Caching
 
@@ -725,7 +736,11 @@ A session row is written by an api process (a request: rename, archive, move to 
 | `both` | either, each with a condition (`BOTH_COLUMN_CONDITIONS`) | machine id and cwd (moved together, on the machine the writer knows), handoff target, credential, birth ref (issue, letter, draft), the stop request (`stopping_json`), a login switch the next start places (`pending_conversation_move_json`, POD-8118) |
 | `tombstone` | the delete and restore statements | deleted at, deleted by issue, deletion source |
 
-**The rule.** A request statement never names a `machine` column, except the two named exceptions in `REQUEST_STATEMENT_EXCEPTIONS` (stopping running sessions for a tombstone; restoring an issue's sessions), each with its condition; a test reads every `UPDATE` of `sessions` in the store and fails on any other. A machine write that changed a `request` column is not written: it is logged as an error once per session and column, and the object keeps the row's value.
+**The rule.** A request statement never names a `machine` column, except the one named exception in `REQUEST_STATEMENT_EXCEPTIONS` (restoring an issue's sessions), with its condition; a test reads every `UPDATE` of `sessions` in the store and fails on any other. A machine write that changed a `request` column is not written: it is logged as an error once per session and column, and the object keeps the row's value.
+
+**The final values** (POD-9451). `final_activity_at`, `final_turn_finished_at` and `final_state_json` say how a session's activity stood when it last stopped. While it runs they say nothing about now: the activity feed does. `SessionsRepository.updateColumns` adds them itself, from the saved readings, to every write that takes `status` from `starting` or `live` to `hibernated` or `exited`, so a stop sets the status through it and through nothing else (`store/sessions.final-values.test.ts` scans for any other). A report that arrives after the stop moves them forward (`moveFinalValues`). The rule is `finalValuesAfter` in `@podium/model`. The same write clears the state when a session goes `live`, and sets `starts_with_prompt` with every `starting`.
+
+**What a session does now** (POD-9453). The session's row and record say nothing of a running agent, and a report of it writes no change-log entry. Server code asks `presentOf` (`modules/live-readings/session-now.ts`): the saved readings of a session that runs, the final values of one that stopped, as `agentState`, `activityAt` and `turnFinishedAt`. For many sessions it is `presentOfAll` or `withPresent`, one statement for all of them; session facts (`SessionFacts`) carry the answer already. A reaction to a change of the state subscribes to `session.agentStateSaved` (in the report's transaction) or `session.agentStateChanged` (after the commit), never to the session's record. `sessions.agent_state_json`, `agent_state_live`, `last_active_at` and `working_ms_total` are retired columns of the release before: nothing reads them.
 
 **The machine side** (`SessionRepository.writeColumns`) diffs what it commits against the **committed baseline** (what the row held after this process's last commit or install), never against the draft's origin, and writes only the columns that differ. A `both` group goes in its own statement with a compare-and-set condition; a failed condition installs the row's value into the object and the baseline. A new session is `insertSession`; an existing row given to `insertSession` is an error.
 

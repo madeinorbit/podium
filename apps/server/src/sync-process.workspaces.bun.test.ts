@@ -202,7 +202,7 @@ describe.each(['sqlite', 'pg'] as const)('workspace host in Sync (%s)', (engine)
       exitCode: null,
       durableLabel: `podium-${sessionId}`,
       createdAt: '2026-12-03T00:00:00.000Z',
-      lastActiveAt: '2026-12-03T00:00:00.000Z',
+      finalActivityAt: '2026-12-03T00:00:00.000Z',
       lastResumedAt: null,
       archived: false,
       workState: null,

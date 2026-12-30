@@ -192,7 +192,9 @@ const OFFER = {
   createdAt: '2026-06-03T00:01:00.000Z',
 }
 
-function meta(over: Partial<SessionViewInput>): SessionView {
+/** The record as the server stores it, `agentState` in its old form (POD-9453). */
+type Stored = Omit<Partial<SessionViewInput>, 'agentState'> & { agentState?: unknown }
+function meta(over: Stored): SessionView {
   return {
     sessionId: asSessionId('s1'),
     agentKind: 'claude-code',
@@ -200,7 +202,7 @@ function meta(over: Partial<SessionViewInput>): SessionView {
     cwd: '/w',
     status: 'live',
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    activityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,

@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 /** The composer owns draft observation. Keys must leave the screen, transcript
  * and composer-state derivation asleep; same-row streamed tokens must leave
  * the composer asleep while the addressed transcript leaf updates. */

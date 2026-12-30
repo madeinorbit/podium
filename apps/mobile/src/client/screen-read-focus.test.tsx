@@ -1,4 +1,5 @@
-import { asRepoId, asSessionId, asUserId, type SessionMeta } from '@podium/model'
+import { feedAgent, storedSession } from '@podium/client-core/demo'
+import { asIssueId, asRepoId, asSessionId, asUserId, type SessionMeta } from '@podium/model'
 import { act, cleanup } from '@testing-library/react'
 import { NavigationContext } from 'expo-router/build/react-navigation/core/NavigationContext'
 import { IsFocusedContext } from 'expo-router/build/react-navigation/core/useIsFocused'
@@ -27,16 +28,18 @@ const issue = {
   updatedAt: stamp(),
   readAt: stamp(),
 }
-const session = {
+const session: SessionMeta = storedSession({
   sessionId,
-  issueId,
+  issueId: asIssueId(issueId),
+  title: 'Resume seat',
+  origin: { kind: 'spawn' },
   cwd: '/synthetic',
   agentKind: 'codex',
   status: 'live',
-  lastActiveAt: stamp(),
+  activityAt: stamp(),
   createdAt: stamp(),
   archived: false,
-} as SessionMeta
+})
 
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
 afterEach(() => {
@@ -145,7 +148,14 @@ async function fixture({
         [{ ...issue, updatedAt: stamp(offset) } as never],
         [],
       )
-      view.replica.applyChanges('sessions', [{ ...session, lastActiveAt: stamp(offset) }], [])
+      view.runtime.live.applyActivityFeed([{
+        kind: 'update',
+        changed: [{
+          id: sessionId, activityAt: stamp(offset), live: true, busy: false,
+          agent: feedAgent({ state: 'idle', outcome: 'done', turnFinishedAt: stamp(offset), since: stamp(offset) }),
+        }],
+        removed: [],
+      }])
     })
   const advance = async (ms: number) =>
     act(async () => {

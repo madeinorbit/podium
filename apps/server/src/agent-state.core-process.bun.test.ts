@@ -10,7 +10,8 @@
  */
 import { expect, test } from 'bun:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, asSessionId } from '@podium/model'
+import { CAP_TOPICS_V1, topicKey } from '@podium/protocol'
 import {
   CAP_MACHINE_COMMANDS_V1,
   CAP_MACHINE_REPORTS_V1,
@@ -21,7 +22,7 @@ import {
 } from '@podium/protocol/daemon'
 import type WebSocket from 'ws'
 import { startCoreSession } from './test-support/core-session-start'
-import { startCoreTestCluster } from './test-support/core-test-cluster'
+import { openFeedClient, startCoreTestCluster } from './test-support/core-test-cluster'
 import { fixtureInventory } from './test-support/daemon-inventory'
 import { daemonReportHistory, inventoryValueItems } from './test-support/machine-reports'
 
@@ -72,7 +73,7 @@ const CAPS = [
 
 interface StoredSession {
   status?: string
-  agentState: AgentRuntimeState | null
+  agentState: AgentState | null
   workingMsTotal: number | null
   lease: { observationGeneration: number; providerSessionId: string | null } | null
   conversationBound: boolean
@@ -85,6 +86,14 @@ const working: AgentRuntimeState = {
   workingMsTotal: 61_000,
   nativeSubagentCount: 1,
   turnStartedAt: '2026-12-01T10:00:00.000Z',
+}
+
+/** The same, as the server saves it. */
+const stored: Partial<AgentState> = {
+  state: 'working',
+  since: working.since,
+  workingMsTotal: 61_000,
+  turnStartedAt: working.turnStartedAt!,
 }
 
 /** The daemon's observer identity report (POD-7757). */
@@ -103,12 +112,14 @@ test.each([
   'sqlite',
   'pg',
 ] as const)('%s: the state value and the observer identity are applied once by whichever process holds the daemon', async (engine) => {
-  const cluster = await startCoreTestCluster(engine)
+  // Hosted routing sends the daemon and the viewer to one machine process even when
+  // a different process authenticated the viewer. The first holder serves only that role.
+  const cluster = await startCoreTestCluster(engine, { roles: { 1: 'machine' } })
   try {
     const holder = cluster.size - 1
     const daemon = await cluster.enrollDaemon(0)
     const reports = daemonReportHistory(`database-${daemon.machineId}`)
-    let socket = await cluster.connectDaemon(holder, daemon, CAPS)
+    let socket = await cluster.connectDaemon(holder, daemon, [...CAPS, CAP_TOPICS_V1])
     let link = daemonOn(socket)
     await reports.attach(link)
     // As a real daemon does right after its hello: what it can run.
@@ -161,6 +172,29 @@ test.each([
     const generation = spawn.observationGeneration ?? (await read(0)).lease?.observationGeneration
     expect(generation).toEqual(expect.any(Number))
 
+    const route = cluster.route(holder)
+    const viewer = await openFeedClient(route.clientSocketUrl, route.clientHeaders, {
+      caps: [CAP_TOPICS_V1],
+    })
+    try {
+      await viewer.frame('welcome')
+      const key = topicKey('session.agentDetail', sessionId)
+      const watch = (on: boolean) =>
+        link.waitFor(
+          (frame): frame is Extract<ControlMessage, { type: 'topicWatch' }> =>
+            frame.type === 'topicWatch' && frame.key === key && frame.on === on,
+        )
+      viewer.socket.send(JSON.stringify({ type: 'topicSubscribe', key }))
+      await watch(true)
+      const payload = { line: 'Running checks', tasks: [] }
+      link.send({ type: 'topicPublish', key, payload })
+      expect(await viewer.frame('topicUpdate')).toMatchObject({ key, payload })
+      viewer.socket.send(JSON.stringify({ type: 'topicUnsubscribe', key }))
+      await watch(false)
+    } finally {
+      await viewer.close()
+    }
+
     // The process holding the socket dies; the daemon reconnects to another one.
     await cluster.kill(holder)
     socket.terminate()
@@ -199,11 +233,11 @@ test.each([
     const stateReport = { kind: 'sessionAgentState', body: { sessionId, state: working } }
     const first = await reports.send([stateReport])
     expect(first.refused).toEqual([])
-    expect(await read(next)).toMatchObject({ agentState: working, workingMsTotal: 61_000 })
+    expect(await read(next)).toMatchObject({ agentState: stored, workingMsTotal: 61_000 })
     const again = await reports.sendNumbered([{ seq: first.through, ...stateReport }])
     expect(again.through).toBe(first.through)
     expect((await reports.send([stateReport])).refused).toEqual([])
-    expect((await read(next)).agentState).toEqual(working)
+    expect((await read(next)).agentState).toMatchObject(stored)
 
     // The observer identity: before it the conversation is not bound; it binds the lease of the
     // current generation. An older generation's is saved and changes nothing.
@@ -229,7 +263,7 @@ test.each([
     // Every process reads the same rows: nothing about either report lives in one process.
     await cluster.start(holder)
     expect(await read(holder)).toMatchObject({
-      agentState: working,
+      agentState: stored,
       lease: { providerSessionId: 'thread-1' },
       conversationBound: true,
       neverBound: false,
@@ -308,7 +342,7 @@ test.each([
     ])
     expect(saved.refused).toEqual([])
     expect(await read(next)).toMatchObject({
-      agentState: working,
+      agentState: stored,
       workingMsTotal: 61_000,
       lease: { providerSessionId: 'thread-1' },
       conversationBound: true,

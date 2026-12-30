@@ -110,7 +110,7 @@ export function sessionContextFixture(lazy?: PoolLazyOptions) {
     driverId: 'generic-pty',
     requestedModel: 'requested-model',
     createdAt: contextStamp,
-    lastActiveAt: contextStamp,
+    activityAt: contextStamp,
   }
   const machine = { id: 'm1', name: 'Synthetic machine', inventory: contextInventory }
   pool.apply({

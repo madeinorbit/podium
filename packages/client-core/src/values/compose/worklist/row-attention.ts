@@ -1,4 +1,4 @@
-import { isFinished } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import type { SessionView } from '../../../session-values'
 import type { IssueNavigationModel } from '../issues'
 /**
@@ -273,7 +273,7 @@ export function rowStatusLine(
     // The head-count is "how many sessions", but the word is "working". A
     // parked or finished teammate is present (the fleet stack already says so)
     // and must not inflate "2 agents · working" when only one is computing.
-    const computing = sessions.filter(isSessionWorking).length
+    const computing = sessions.filter(worksNow).length
     const workingHead = computing > 1 ? `${computing} agents · ` : ''
     return workingHead + 'working'
   }
@@ -292,7 +292,7 @@ export function rowStatusLine(
 export function rowMotionTiming(row: UnifiedWorkRow): MotionTiming {
   const sessions = rowSessions(row)
   const phase = rowMotionPhase(row)
-  const since = (s: SessionView): number => Date.parse(s.agentState?.since ?? s.lastActiveAt)
+  const since = (s: SessionView): number => Date.parse(s.agentState?.since ?? s.activityAt ?? '')
   const earliest = (list: SessionView[]): SessionView | undefined =>
     list.reduce<SessionView | undefined>(
       (best, s) => (best === undefined || since(s) < since(best) ? s : best),

@@ -18,6 +18,11 @@ interface RingLine {
 export interface RingReplay {
   /** The whole lines that ended before `seq`, once all of them were read. */
   past(seq: bigint): Promise<string[]>
+  /** The lines of the past that ended after `seq`: what a daemon that handled the output up to there
+   *  has not seen. `undefined` when the ring no longer has all of them, or before the past is read. */
+  since(seq: bigint): string[] | undefined
+  /** The output up to here was the past, or went to the handler. */
+  readonly handled: bigint | undefined
   /** Where the live lines go once {@link start} ran. */
   onLine(handler: (line: string) => void): () => void
   /** Deliver `first`, then every line after the past, in order. */
@@ -28,6 +33,10 @@ export interface RingReplay {
 export function replayRing(attachment: EngineAttachment): RingReplay {
   let partial = Buffer.alloc(0)
   let end: bigint | undefined
+  /** Where the output read here begins, without a gap up to `end`. */
+  let begins: bigint | undefined
+  let before: RingLine[] | undefined
+  let handled: bigint | undefined
   let lines: RingLine[] = []
   let started = false
   let handler: ((line: string) => void) | undefined
@@ -35,11 +44,15 @@ export function replayRing(attachment: EngineAttachment): RingReplay {
 
   const flush = (): void => {
     if (!started) return
-    for (const line of lines.splice(0)) handler?.(line.text)
+    for (const line of lines.splice(0)) {
+      handler?.(line.text)
+      handled = line.end
+    }
   }
 
   attachment.connection.onData((seq, data) => {
     // Bytes the ring dropped took the rest of this line with them.
+    if (seq !== end) begins = seq
     partial = seq === end ? Buffer.concat([partial, data]) : Buffer.from(data)
     end = seq + BigInt(data.length)
     const begin = end - BigInt(partial.length)
@@ -65,9 +78,18 @@ export function replayRing(attachment: EngineAttachment): RingReplay {
         waiting.add(check)
         check()
       })
-      const before = lines.filter((line) => line.end <= seq)
+      before = lines.filter((line) => line.end <= seq)
+      handled = seq
       lines = lines.filter((line) => line.end > seq)
       return before.map((line) => line.text)
+    },
+    since(seq) {
+      // An engine that has said nothing yet lost nothing.
+      if (!before || (begins !== undefined ? begins > seq : seq > 0n)) return undefined
+      return before.filter((line) => line.end > seq).map((line) => line.text)
+    },
+    get handled() {
+      return handled
     },
     onLine(cb) {
       handler = cb
@@ -99,6 +121,7 @@ type PastLine = {
   state?: unknown
   request_id?: unknown
   request?: { tool_use_id?: unknown }
+  subtype?: unknown
   response?: { request_id?: unknown }
   message?: { content?: unknown }
 }
@@ -114,7 +137,8 @@ type PastLine = {
  * The CLI does not ask an open question again on a new handshake, but under
  * `--replay-user-messages` it echoes each answer it gets (both measured on
  * 2.1.358). So a request without its echo is one it still waits for. A tool
- * that has returned settles its question too, whatever was echoed.
+ * that has returned settles its question too, whatever was echoed, and a CLI
+ * that says it is idle waits for none.
  */
 export function turnInPast(lines: readonly string[], opener: string): TurnInPast {
   const own = opener.toLowerCase()
@@ -122,7 +146,10 @@ export function turnInPast(lines: readonly string[], opener: string): TurnInPast
   const waiting = new Map<unknown, { text: string; toolUseId: unknown }>()
   let result: string | undefined
   for (const text of lines) {
-    if (!/"(command_lifecycle|result|tool_result|control_[a-z_]+)"/.test(text)) continue
+    if (
+      !/"(command_lifecycle|result|tool_result|session_state_changed|control_[a-z_]+)"/.test(text)
+    )
+      continue
     let line: PastLine
     try {
       line = JSON.parse(text)
@@ -132,6 +159,9 @@ export function turnInPast(lines: readonly string[], opener: string): TurnInPast
     switch (line.type) {
       case 'result':
         result = queued.size === 0 ? text : undefined
+        break
+      case 'system':
+        if (line.subtype === 'session_state_changed' && line.state === 'idle') waiting.clear()
         break
       case 'control_request':
         waiting.set(line.request_id, { text, toolUseId: line.request?.tool_use_id })
@@ -167,49 +197,4 @@ export function turnInPast(lines: readonly string[], opener: string): TurnInPast
     queued: [...queued],
     unanswered: [...waiting.values()].map((asked) => asked.text),
   }
-}
-
-/**
- * Whether the CLI is at work although no turn of ours is open (POD-9322).
- *
- * A `result` ends the turn, not the work: a command or subagent started in the background runs
- * on, and when one ends the CLI opens a turn of its own to tell the model (measured on 2.1.358).
- * `background_tasks_changed` always carries the whole list, so the last one is what runs now. A
- * run of the CLI's own begins with an `init` or a message and ends with a `result`; a message
- * that names a parent tool call is a subagent's, whose task is on that list.
- *
- * `output` starts wherever the ring does. A task announced before that and still running is not
- * seen, as a terminal session's background command is not.
- */
-export function worksBeyondTurn(output: Buffer): boolean {
-  let tasks = 0
-  let running = false
-  for (const text of output.toString('utf8').split('\n')) {
-    if (!/"(background_tasks_changed|init|assistant|stream_event|result)"/.test(text)) continue
-    let line: {
-      type?: unknown
-      subtype?: unknown
-      tasks?: unknown
-      parent_tool_use_id?: unknown
-    }
-    try {
-      line = JSON.parse(text)
-    } catch {
-      continue // the ring began in the middle of this line, or it is not the CLI's
-    }
-    if (line.type === 'system' && line.subtype === 'background_tasks_changed') {
-      tasks = Array.isArray(line.tasks) ? line.tasks.length : 0
-    } else if (line.parent_tool_use_id) {
-      // A subagent's own message.
-    } else if (line.type === 'result') {
-      running = false
-    } else if (
-      line.type === 'assistant' ||
-      line.type === 'stream_event' ||
-      (line.type === 'system' && line.subtype === 'init')
-    ) {
-      running = true
-    }
-  }
-  return running || tasks > 0
 }

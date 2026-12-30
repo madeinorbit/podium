@@ -10,7 +10,7 @@ it('reads folded progress without the sidebar presentation and updates its forma
     repoPath: '/mission', createdAt: stamp, updatedAt: stamp }
   const child = { ...root, id: 'child', seq: 2, parentId: 'root', stage: 'review' }
   const seat = { sessionId: 'seat', issueId: 'root', cwd: '/mission', title: 'Crew', agentKind: 'codex',
-    status: 'live', archived: false, lastActiveAt: stamp }
+    status: 'live', archived: false, activityAt: stamp }
   pool.apply({ type: 'replace', rows: [
     { kind: 'issue', id: 'root', value: root }, { kind: 'issue', id: 'child', value: child },
     { kind: 'session', id: 'seat', value: seat },

@@ -7,6 +7,7 @@ import {
   READ_SETTLE_MS,
 } from '../../client-core/src/runtime-root/services/read-acknowledgements'
 import type { ScreenState } from '../../client-core/src/ui/state'
+import { liveFixture, reportAgents } from './live-fixture'
 import { createPoolNavigationProvider } from './navigation-provider'
 import { MobxPool } from './pool'
 import { worklistView } from './worklist/view-model'
@@ -20,6 +21,7 @@ function fixture() {
   vi.useFakeTimers()
   vi.setSystemTime(base)
   const pool = new MobxPool({ selectedIssueId: 'root', coarseNow: base })
+  reportAgents(pool).online('host', true)
   let activity = stamp()
   let issueReadAt: string | null = null
   let sessionReadAt: string | null = null
@@ -41,11 +43,12 @@ function fixture() {
     cwd: '/synthetic',
     agentKind: 'codex',
     status: 'live',
-    lastActiveAt: activity,
+    activityAt: activity,
     archived: false,
     unread: id === 'seat' ? !sessionReadAt || sessionReadAt < activity : true,
     readAt: id === 'seat' ? sessionReadAt : null,
-    agentState: { phase: 'working', since: stamp() },
+    machineId: 'host',
+    agentState: { state: 'working', since: activity, turnFinishedAt: activity },
   })
   const paint = () =>
     pool.apply({
@@ -170,6 +173,32 @@ it('cancels a pending receipt when manual unread arrives without another activit
     f.reactions.leaveReadVisits()
     expect(f.markIssueRead).toHaveBeenCalledTimes(1)
     expect(f.pool.issueObject('root').readObservation.viewing).toBe(false)
+  } finally {
+    f.close()
+  }
+})
+
+it('does not acknowledge fresh terminal activity as another finished turn', () => {
+  const f = fixture()
+  try {
+    f.update()
+    vi.advanceTimersByTime(READ_SETTLE_MS)
+    expect(f.markSessionRead).toHaveBeenCalledTimes(1)
+    const output = stamp(100)
+    liveFixture(f.pool).sessionActivity('seat', {
+      busy: false,
+      active: true,
+      lastInputAt: null,
+      lastOutputAt: output,
+      activityAt: output,
+    })
+    f.update()
+    vi.advanceTimersByTime(READ_CHECKPOINT_MS)
+    const seat = f.pool.sessionObject('seat')
+    expect(seat.activityAt).toBe(output)
+    expect(seat.turnFinishedAt).toBe(stamp())
+    expect(seat.unread).toBe(false)
+    expect(f.markSessionRead).toHaveBeenCalledTimes(1)
   } finally {
     f.close()
   }

@@ -71,7 +71,7 @@ async function fixture(size: number, quiet: boolean): Promise<Fixture> {
   }
   const sessions = (
     reg.live.sessions as unknown as {
-      sessions: Map<SessionId, { lastActiveAt: string; terminal: Record<string, number> }>
+      sessions: Map<SessionId, { finalActivityAt: string; terminal: Record<string, number> }>
     }
   ).sessions
   const stampMs = quiet ? Date.now() - 61 * 60_000 : Date.now()
@@ -80,7 +80,7 @@ async function fixture(size: number, quiet: boolean): Promise<Fixture> {
     if (!live) throw new Error('live session missing from map')
     // Distinct ages so the backstop's oldest-first choice is deterministic.
     const at = stampMs - index * 1000
-    live.lastActiveAt = new Date(at).toISOString()
+    live.finalActivityAt = new Date(at).toISOString()
     live.terminal.resumedAtMs_ = at
     live.terminal.inputAtMs_ = at
     live.terminal.outputAtMs_ = at

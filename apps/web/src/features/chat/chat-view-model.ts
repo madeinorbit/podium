@@ -16,7 +16,7 @@ import { here, omitGone } from '@podium/client-graph/lookup'
 import { currentMessageRecord } from '@podium/client-graph/message-models'
 import type { SessionModel } from '@podium/client-graph/models'
 import { lazy } from '@podium/mobx-helpers'
-import { isAgentComputing, isMachineOfflineForLiveTerminal } from '@podium/model/browser'
+import { isMachineOfflineForLiveTerminal, sessionDoing } from '@podium/model/browser'
 import { actionBound, compareShallow, compareStructural, observable, observableRef } from 'mobx'
 import type { PendingItem } from './chat'
 import { ConversationPresentation } from './conversation-presentation'
@@ -185,7 +185,6 @@ export class ChatViewModel {
     return pendingAskFromState(
       this.session?.agentNeed,
       this.session?.status,
-      this.session?.agentPhase,
       this.livePendingAskIndex >= 0,
       this.question,
     )
@@ -212,8 +211,9 @@ export class ChatViewModel {
     return this.conversation.sends.wakeSince
   }
   @lazy get turnActive(): boolean {
+    const session = this.session
     return (
-      (this.session !== undefined && isAgentComputing(this.session)) ||
+      (session !== undefined && sessionDoing(session).doing === 'working') ||
       this.conversation.sends.justSent
     )
   }

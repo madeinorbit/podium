@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { mobileWorkView } from '@podium/client-graph/worklist/mobile'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { referenceState } from '../../../../tests/worklist/diagnostics/reference-state'
@@ -350,6 +351,12 @@ async function mount(prepare?: (fixture: Fixture) => void, probeId?: string) {
     () => expect(view.container.querySelector('[data-resolved="true"]')).not.toBeNull(),
     { timeout: 30_000 },
   )
+  await act(async () => {
+    reportAgents(pool(), undefined, fixture.replica, [
+      'synthetic-session-1',
+      'synthetic-session-3',
+    ]).online('host', true)
+  })
   runtime.subscribeOutboxOutcomes((outcome) => outcomes.push(outcome))
   await settled()
   return fixture
@@ -482,7 +489,8 @@ describe('mobile pool work-list actions', () => {
         if (unread)
           f.patch('session', 'synthetic-session-3', {
             busy: true,
-            agentState: { phase: 'working', since: iso(-60_000) },
+            machineId: 'host',
+            agentState: { state: 'working', since: iso(-60_000) },
           })
       })
       const before = value().issue.unread
@@ -643,7 +651,8 @@ describe('mobile pool work-list actions', () => {
       f.patchIssue('synthetic-4', { parentId: TARGET })
       f.patch('session', 'synthetic-session-3', {
         busy: true,
-        agentState: { phase: 'working', since: iso(-60_000) },
+        machineId: 'host',
+        agentState: { state: 'working', since: iso(-60_000) },
       })
     })
     await openMenu()
@@ -736,7 +745,8 @@ describe('mobile pool work-list actions', () => {
               pinned: scope === 'pinned',
             })
           f.patch('session', 'synthetic-session-1', {
-            agentState: { phase: 'needs_user', since: iso(-60_000), need: { kind: 'permission' } },
+            machineId: 'host',
+            agentState: { state: 'blocked', since: iso(-60_000), need: { kind: 'permission' } },
           })
         })
         const split = mobileWorkView(pool()).mobileSections()

@@ -12,7 +12,7 @@ import { memberFacts } from '../../store/fixtures/test-support'
  */
 
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asSessionId,
   asUserId,
   firstAdminMemberId,
@@ -32,11 +32,7 @@ import { NotifyService, type SessionNoticeInfo } from './service'
 const BOB = asUserId('mem_bob_notify')
 const AT = '2026-11-04T09:00:00.000Z'
 
-const blocked = (): AgentRuntimeState => ({
-  phase: 'needs_user',
-  since: AT,
-  nativeSubagentCount: 0,
-})
+const blocked = (): AgentState => ({ state: 'blocked', since: AT })
 const info = (sessionId: SessionId, name: string): SessionNoticeInfo => ({
   sessionId,
   status: 'live',
@@ -63,7 +59,7 @@ let h: Harness
  *  reads them from the database for a replay. */
 let sessionStates: Array<{
   info: SessionNoticeInfo
-  state: AgentRuntimeState
+  state: AgentState
   ownerUserId: UserId
 }> = []
 

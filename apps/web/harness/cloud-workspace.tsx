@@ -4,7 +4,7 @@ import '@fontsource-variable/geist'
 import '@fontsource-variable/geist-mono'
 import { buildDemoEntityRecords, DEMO_PRINCIPAL, DEMO_TRANSCRIPTS } from '@podium/client-core/demo'
 import { useRequestClient, useUi } from '@podium/client-core/react'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asMachineId, asSessionId, machineAccessRowId } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -114,7 +114,7 @@ function seed() {
     title: 'Invoice export',
     agentKind: 'codex',
     machineId: boxId,
-    agentState: asleep ? { phase: 'idle', since: createdAt, idle: { kind: 'done' } } : undefined,
+    agentState: asleep ? { state: 'idle', since: createdAt, outcome: 'done' } : undefined,
     offer: undefined,
     status: asleep || deleted ? 'hibernated' : restored ? 'live' : failed ? 'exited' : 'starting',
     desired: asleep || deleted ? 'hibernated' : 'running',
@@ -123,7 +123,7 @@ function seed() {
     resumable: asleep || deleted,
     transcriptAvailable: true,
     createdAt,
-    lastActiveAt: createdAt,
+    activityAt: createdAt,
   })
   put('session', 'demo-auth', { machineId: 'demo-machine' })
   put('issueProjection', 'demo-issue-auth', { machineId: 'demo-machine' })
@@ -161,7 +161,7 @@ function seed() {
     put('session', 'demo-auth', {
       machineId: 'cloud-auth',
       status: 'live',
-      agentState: { phase: 'working', since: createdAt },
+      agentState: { state: 'working', since: createdAt },
     })
     put('issueProjection', 'demo-issue-auth', { machineId: 'cloud-auth' })
   }
@@ -189,10 +189,10 @@ function Workspace() {
   const [ready, setReady] = useState(false)
   useEffect(() => {
     if (!pool) return
-    if (restored) liveFixture(pool).online(boxId, true)
-    if (queued) for (const id of awakeBoxes) liveFixture(pool).online(id, true)
+    if (restored) reportAgents(pool).online(boxId, true)
+    if (queued) for (const id of awakeBoxes) reportAgents(pool).online(id, true)
     if (login) {
-      liveFixture(pool).online(boxId, true)
+      reportAgents(pool).online(boxId, true)
       Object.assign(api, {
         credentials: {
           login: {

@@ -35,7 +35,7 @@
 import { createHash } from 'node:crypto'
 import type { CallToolResult, JsonSchemaType, ToolAnnotations } from '@modelcontextprotocol/server'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asIssueId,
   asSessionId,
   awaitingMergeOf,
@@ -163,8 +163,8 @@ export type TaskReport = IssueReport & {
     headless?: boolean
     agentKind?: string
     status?: string
-    lastActiveAt?: string
-    agentState?: AgentRuntimeState
+    activityAt?: string
+    agentState?: AgentState
     offer?: SessionOffer | null
   }>
 }

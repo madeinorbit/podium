@@ -40,6 +40,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
       },
     ],
   })
+  const running = new Set<string>()
   for (const [key, record] of base.records) {
     if (record.entity !== 'session') continue
     const value = record.value as Record<string, unknown>
@@ -48,6 +49,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
       base.records.delete(key)
       continue
     }
+    if (value.status === 'live' || value.status === 'starting') running.add(record.entityId)
     base.records.set(key, { ...record, value: { ...value, machineId: machineIds[index % 3] } })
   }
   const quota = [
@@ -219,6 +221,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
   }
   return {
     ...base,
+    running,
     get replica() {
       return base.replica
     },
@@ -267,7 +270,7 @@ export function createHeaderFixture(count: number, sessionCount = count, userId 
     activity(step: number) {
       const index = step % Math.min(12, sessionCount)
       base.patch('session', `synthetic-session-${index}`, {
-        lastActiveAt: new Date().toISOString(),
+        activityAt: new Date().toISOString(),
         agentState: { phase: step % 2 ? 'working' : 'idle', since: new Date().toISOString() },
       })
     },

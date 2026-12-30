@@ -10,13 +10,51 @@ How client code (web, desktop, phone) holds, derives and shows data. The data la
 | A rule of one view about a record | that view's **companion** (`WorklistIssue` wraps an `IssueModel`), made by `companion()` on the view model |
 | A view's UI state (tab, folds, selection, form input) | the **view model**, or the one component that uses it |
 | App-wide screen state saved on this device (open view, panes, tabs, focus) | the **UiStore** |
-| Live server values that are not records (connection, quota, usage; a record's busy, last input, context use and terminal size) | the **LiveStore**: pushed by the server, each value replaces the old, never shown as current from a previous run (saved readings are cached on disk as last known, below). A record's live parts are declared in `@podium/model` `records/declarations.ts` as `liveReadings: { topic: payloadSchema }`. Their fields and protocol payloads share that schema; the LiveStore creates their maps and demand hooks generically. A live value is a `@lazy` field on its model that reads the LiveStore (`session.busy`, `session.geometry`); a stored row never carries it. A **saved** live reading (`session.activity`, POD-8050) is kept by the server and arrives `live` or `lastKnown`. A `lastKnown` value makes the reading unknown, with `last` and `lastAt` (the machine's time of the value). A field that must be current reads `undefined` then (`session.busy`), and a time of the past reads `lastValue(reading)` (`session.lastInputAt`). A list reads a running session's activity from the **activity feed** (POD-8049): one subscription for every running session the person may see, held while anything reads `live.sessionActivityOf(id)`. `session.activityReading` is the feed's entry, else a watched `session.activity` reading (a known one wins). `session.busy` and `session.activityTimeMs` (the newer of the record's `lastActiveAt` and the reading's time) read it, and rows show the time through `sessionActiveAgo`. A list holds no per-session `session.activity` key. |
+| Live server values that are not records (connection, quota, usage; a record's busy, last input, context use and terminal size) | the **LiveStore**: pushed by the server, each value replaces the old, never shown as current from a previous run (saved readings are cached on disk as last known, below). A record's live parts are declared in `@podium/model` `records/declarations.ts` as `liveReadings: { topic: payloadSchema }`. Their fields and protocol payloads share that schema; the LiveStore creates their maps and demand hooks generically. A live value is a `@lazy` field on its model that reads the LiveStore (`session.busy`, `session.geometry`); a stored row never carries it. A **saved** live reading (`session.activity`, POD-8050) is kept by the server and arrives `live` or `lastKnown`. A `lastKnown` value makes the reading unknown, with `last` and `lastAt` (the machine's time of the value). A field that must be current reads `undefined` then (`session.busy`), and a time of the past reads `lastValue(reading)` (`session.lastInputAt`). A list reads a running session's activity from the **activity feed** (POD-8049): one subscription for every running session the person may see, held while anything reads `live.sessionActivityOf(id)`. `session.activityReading` is the feed's entry, else a watched `session.activity` reading (a known one wins). `session.busy` and `session.activityTimeMs` (the newer of the record's `lastActiveAt` and the reading's time) read it, and rows show the time through `sessionActiveAgo`. A list holds no per-session `session.activity` key. **What an agent does** (POD-9450) comes from the same entry while the session runs and from the record's final values once it stopped (`agentStateAtStop`); the record says nothing of a running session. `agentNowOf` (`client-core/live/agent-now.ts`) is the one join. Read `session.standing` (the word, its stale mark, `standingLabel`), `session.turnFinishedAt`, or `session.agentNow` for the state itself (`session.agentState` is its `state`). `scripts/lint-agent-state-reads.ts` lists the only files that may touch what the join is made of. Whoever acts on a change (a sound) reads `live.sessionAgentChanges()`, which a snapshot never fills. |
 | A one-off server answer (search hits, file tree, git diff, receipt) | the view model that asked (a **request answer**), with loading and error fields; dropped when the view closes |
 | Machinery: connection, outbox, a conversation's transcript window, streaming and send queue | a **service**. It owns its reactions; screens never read it. |
 | A form's unsaved changes to an existing record | an **edit draft** (How to) |
 | Chat text being typed to an agent (message draft) | a stored field of the session, synced to other devices; never an edit draft |
 
-**The reading cache** (POD-8047). The client apps with a replica (web, desktop, phone; not the command line) keep the last value they received of every SAVED reading (`session.activity`, `session.contextUse`) in the replica's own database, so a cold start or an offline app shows lists in the right order with honest "last seen" times before the server answers. The `ReadingCacheService` fills the LiveStore from it when the runtime is built and writes behind at most every 30 seconds, when the app goes to the background and at a clean stop; a row leaves with its record in the same store transaction and with every whole-cache replacement. It is sparse by design: it holds only what this client app received, so a session it never received a reading for has no entry and orders by its record's time, and no screen may assume it is complete. Three rules: **never known** (a cached value is an unknown reading with `last` and `lastAt`, so it is never shown as current); **times, not flags** (times, orders and "active x ago" read `lastValue`, while `busy` and every other flag read only a known reading, so yesterday's `busy: true` never shows); **live always wins** (the first value from the server replaces the cached one, even when it is older, and a feed snapshot without a session clears its cached reading; nothing takes the maximum of the two).
+### Session state and the reading cache
+
+Use `pool.sessionObject(id)` for a session's current values. `agentNow` joins the state
+and its liveness. `activityAt` orders rows and `turnFinishedAt` drives unread status.
+The plain value for a component or menu is `sessionRow(pool, id)`. A raw session record
+has no running agent state. Readers of a maintained index use `withAgentNow` and update
+the affected entries when the activity feed changes.
+
+- A `starting` session ignores cached values from the previous run. Its prompt or a
+  queued message makes it Working. Once `live`, only the queue can extend that startup
+  indication. With a missing or `unknown` report, show Working while the machine is
+  online and a message waits. Otherwise show Unknown. A usable report wins over the queue.
+- Show a last known Working or Waiting report as stale if the machine or feed is
+  offline. Use `machineLastSeenAt` for the time. It prefers the recorded disconnect,
+  then the most recent of the last connection, activity and reported state start.
+- Once the session stops, use `finalState`, `finalActivityAt` and `finalTurnFinishedAt`
+  through the shared model. An unread result follows a finished turn. Input, output
+  and an interrupted turn do not create a new unread result.
+- Use `sessionStanding` and `taskStanding` for the word. Count execution with `worksNow`.
+  A current worker with an open offer counts even while the word says Needs you.
+  A stale worker never counts. The private command or task description belongs to
+  the watched `session.agentDetail` topic. Keep it out of records and disk caches.
+- In a pool fixture, attach `reportAgents(pool, undefined, replica)` before loading
+  records and report the machine online. A test of a heartbeat must check the joined
+  time after the report. See [agent state](agent-state-classification.md).
+
+`ReadingCacheService` keeps `session.activity`, `session.agentState` and `session.contextUse`
+in the replica database on web, desktop and phone. It splits a feed entry into activity
+and the live fields of the state. It keeps the error classification and `errorDetail`,
+with no request body or saved `contentJson`.
+A value must parse under the current schema and its record must still be held.
+A cold start seeds an unknown reading with `last` and `lastAt`. Use `lastValue` for a
+time or a last-heard state. Only a known reading can say that the terminal is busy.
+
+The cache is sparse. The first server value replaces a cached one even if its timestamp
+is earlier. Removal or omission from the next feed snapshot clears that entry. A deleted
+record takes its cache rows with it, and replacement of the replica clears the cache.
+Writes are batched at most once per 30 seconds as values arrive, and flushed on background
+and clean shutdown. Losing the latest batch is harmless.
 
 A **view** is a feature the user sees: the worklist, mission, issue detail, launcher, settings. Several screens can draw one view (the desktop sidebar and the phone Work tab both draw the worklist). They share its view model and companions and differ only in components. The root component creates the view model, or gets it from the app, and passes it down through React context.
 

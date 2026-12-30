@@ -1,10 +1,10 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import { asIssueId, asSessionId } from '@podium/model'
 import { expect, it } from 'vitest'
 import { type DeckSeats, deckTaskOpen } from './mission-deck-targets'
 
-const session = (id: string, issueId: string, lastActiveAt = '2026-11-13T07:00:00Z') =>
+const session = (id: string, issueId: string, activityAt = '2026-11-13T07:00:00Z') =>
   ({
     sessionId: asSessionId(id),
     issueId: asIssueId(issueId),
@@ -16,8 +16,8 @@ const session = (id: string, issueId: string, lastActiveAt = '2026-11-13T07:00:0
     archived: false,
     origin: { kind: 'spawn' },
     createdAt: '2026-11-13T07:00:00Z',
-    lastActiveAt,
-    agentState: { phase: 'working', since: lastActiveAt },
+    activityAt,
+    agentState: { phase: 'working', since: activityAt },
   }) as SessionView
 
 const task = (id: string, fields: Partial<IssueNavigationModel> = {}) =>

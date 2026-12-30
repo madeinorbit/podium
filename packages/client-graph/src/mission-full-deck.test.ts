@@ -1,8 +1,10 @@
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import type { RoutedUiState } from '@podium/client-core/ui-state'
-import { autorun } from 'mobx'
+import { type AgentRuntimeState, agentStateFromRuntime } from '@podium/model'
+import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
+import { liveFixture, reportAgents } from './live-fixture'
 import type { FullDeck } from './mission-full-deck'
 import { MissionScreen } from './mission-screen'
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
@@ -39,9 +41,13 @@ const issue = (id: string, seq: number, parentId: string | null, patch: Row = {}
   readAt: stamp,
   ...patch,
 })
+/** The machine every agent runs on. */
+const HOST = 'host'
+/** `phase` is what the old detection stored, read as the row source reads it. */
 const session = (sessionId: string, issueId: string, phase: string, patch: Row = {}): Row => ({
   sessionId,
   issueId,
+  machineId: HOST,
   cwd: '/synthetic',
   title: `Agent ${sessionId}`,
   name: `Agent ${sessionId}`,
@@ -49,10 +55,12 @@ const session = (sessionId: string, issueId: string, phase: string, patch: Row =
   status: 'live',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   readAt: stamp,
   unread: false,
-  agentState: { phase },
+  agentState: phase
+    ? agentStateFromRuntime({ phase, since: stamp } as AgentRuntimeState)
+    : undefined,
   ...patch,
 })
 
@@ -153,6 +161,7 @@ async function open(fixture = mission(), lazy?: PoolLazyOptions) {
     new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) }, undefined, lazy),
   )
   pools.push(pool)
+  reportAgents(pool).online(HOST, true)
   // The product's device preferences are observable (UiStore); so is this port.
   attachPreferenceSource(pool, observableFixtureKeys(ui))
   pool.apply({
@@ -263,6 +272,8 @@ describe('counting', () => {
       error: 1,
       'needs-you': 1,
       working: 1,
+      waiting: 0,
+      unknown: 0,
       idle: 0,
       blocked: 1,
       'not-started': 4,
@@ -809,17 +820,27 @@ describe('execution buckets', () => {
   })
 
   it('includes shell and ordinary agent sessions in the raw execution fact', async () => {
-    const { full } = await open({
+    const { full, pool } = await open({
       issues: [
         issue('root', 1, null),
         issue('shell-task', 2, 'root', { stage: 'backlog' }),
         issue('agent-task', 3, 'root', { stage: 'backlog' }),
       ],
       sessions: [
-        session('shell', 'shell-task', 'working', { agentKind: 'shell' }),
+        // A shell has no agent state: it is read from `busy` (POD-9385).
+        session('shell', 'shell-task', '', { agentKind: 'shell', agentState: undefined }),
         session('agent', 'agent-task', 'working'),
       ],
     })
+    runInAction(() =>
+      liveFixture(pool).live.applyActivityFeed([
+        {
+          kind: 'update',
+          removed: [],
+          changed: [{ id: 'shell', activityAt: stamp, busy: true, live: true, agent: null }],
+        },
+      ]),
+    )
     expect(tracked(() => full.buckets)).toEqual({
       total: 2,
       done: 0,
@@ -851,7 +872,10 @@ describe('execution buckets', () => {
     }
     const { full, pool } = await open(fixture)
     const rebuilt = rollupInputsOf({ ...pool.visibleInputs, missionBucket: undefined })
+    // The offer changes the word. The running agent still contributes to the gauge.
+    expect(tracked(() => full.task('work').standing.word)).toBe('needs-you')
     expect(rebuilt.missionBucket?.('work')).toBe('working')
+    expect(rebuilt.missionBucket?.('design')).toBe('working')
     expect(rebuilt.missionBucket?.('history')).toBe('waiting')
     expect(tracked(() => full.buckets)).toEqual({
       total: 6,
@@ -893,7 +917,7 @@ it('keeps shared launch defaults while Full uses only each member’s private ro
       sessions: [
         session('alice-run', 'root', 'working', {
           ownerUserId: 'mem-alice',
-          agentState: { phase: 'working', nativeSubagentCount: 1 },
+          agentState: { state: 'working' },
         }),
       ],
     },

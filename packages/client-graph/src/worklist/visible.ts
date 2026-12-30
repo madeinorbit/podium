@@ -1,7 +1,9 @@
+import type { AgentNow } from '@podium/client-core/live'
 import { type MissionTaskBucket, missionTaskBucket } from '@podium/client-core/values'
 import { LOADING } from '../loading'
 import type { IssueSessionFactReader } from '../shared/issue-session-facts'
 import { isExcluded, isFinished } from '../shared/predicates'
+import { currentAgentFields } from '../shared/session-activity'
 
 /**
  * The worklist's visible collection and its order, over the pool's graph.
@@ -91,8 +93,10 @@ import { matchesWhere, SIDEBAR_STAGES, type Where } from '@podium/model'
 import {
   type SeatInteractions,
   type SeatSessionFacts,
+  sessionDoing,
   sessionErrorFact,
-  sessionWorkingFact,
+  sessionTurnFinished,
+  worksNow,
 } from '@podium/model/browser'
 import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
 import { compareStructural, createAtom, reaction, runInAction } from 'mobx'
@@ -165,9 +169,10 @@ export interface VisibleInputs {
   loadedIssue(id: string): Loaded<SliceIssue>
   /** A RESIDENT session row; `LOADING` while it is on its way. */
   loadedSession(id: string): Loaded<SliceSession>
-  /** Whether a session reads as reconnecting: its model's derived condition
-   *  (ADR 12 D1). Rows never carry it. Absent: not known, so not reconnecting. */
-  sessionReconnecting?(id: string): boolean
+  /** Only a positive machine reading can confirm work. */
+  sessionMachineOnline?(id:string):boolean|undefined
+  /** What its agent does now (`SessionModel.agentNow`); absent, the row's own state stands. */
+  sessionAgentNow?(id: string): AgentNow
   /** Whether a session is writing to its terminal now: its model's live reading
    *  (POD-6764). Rows never carry it. Absent or unknown: not busy. */
   sessionBusy?(id: string): boolean
@@ -222,7 +227,7 @@ export interface Standing {
   /** `issueFinishedAt` (`issues.ts:310`): `closedAt ?? updatedAt`, epoch ms. */
   readonly finishedMs: number
   readonly updatedMs: number | null
-  readonly replicaActivityMs?: number | null
+  readonly replicaTurnFinishedMs?: number | null
   readonly deleted: boolean
   readonly pinned: boolean
   /**
@@ -244,7 +249,7 @@ export function standingOf(
     | 'finishedMs'
     | 'updatedMs'
     | 'formalParent'
-    | 'replicaActivityMs'
+    | 'replicaTurnFinishedMs'
     | 'pinned'
   >,
   sessionFact?: IssueSessionFactReader,
@@ -295,8 +300,8 @@ export function standingOf(
     get updatedMs() {
       return facts ? facts.updatedMs : parseMs(issue.updatedAt)
     },
-    get replicaActivityMs() {
-      return facts ? facts.replicaActivityMs : parseMs(sessionFact?.(issue.id, 'replicaActivityAt'))
+    get replicaTurnFinishedMs() {
+      return facts ? facts.replicaTurnFinishedMs : parseMs(sessionFact?.(issue.id, 'replicaTurnFinishedAt'))
     },
     get deleted() {
       return issue.deletedAt != null
@@ -386,19 +391,12 @@ export interface Retention {
   readonly readMs: number | null
 }
 
-/** `idleVerdictFinishedTurn` (`model/src/predicates/idle-verdict.ts:37-55`). */
-function finishedTurn(kind: unknown): boolean {
-  return kind === 'done' || kind === 'open_todos'
-}
-
 export function retentionOf(session: SliceSession | undefined): Retention | null {
   if (session === undefined) return null
-  const state = session.agentState as
-    | (SliceSession['agentState'] & { idle?: { kind?: unknown } })
-    | undefined
-  const phase = state?.phase
-  const idleDone = phase === 'idle' && finishedTurn(state?.idle?.kind)
-  const finishedRaw = session.stoppedAt ?? (phase === 'ended' ? state?.since : undefined)
+  const state = session.agentState
+  const facts = session as SeatSessionFacts
+  const idleDone = sessionTurnFinished(facts)
+  const finishedRaw = session.stoppedAt ?? (sessionDoing(facts).doing === 'ended' ? state?.since : undefined)
   return {
     issueId: session.issueId,
     archived: session.archived === true,
@@ -455,13 +453,8 @@ export function parkedOnFinishedIssue(
   return issueFinished === true && (status === 'hibernated' || status === 'exited')
 }
 
-/**
- * A row's `lastActiveAt`, epoch ms. The record's time: what the unread roll-up and retention
- * compare. A stored row carries no reading, so it is also a row's activity time where only rows
- * are held (the rebuild); the live pool reads the order stamp from the session model.
- */
-export function activityMsOf(session: SliceSession | undefined): number | null {
-  return parseMs(session?.lastActiveAt)
+export function turnFinishedMsOf(session: SliceSession | undefined): number | null {
+  return parseMs(session?.turnFinishedAt)
 }
 
 // ------------------------------------------------------------------ parts
@@ -469,59 +462,54 @@ export function activityMsOf(session: SliceSession | undefined): number | null {
 /** One session's cached parts. */
 export interface SessionVisibility {
   readonly retention: Retention | null
-  /**
-   * The RECORD's time (`lastActiveAt`), epoch ms: the unread roll-up compares it with the read
-   * cursor, the same on every client app and offline (POD-8048). Never an order.
-   */
-  readonly recordActivityMs: number | null
-  /**
-   * The ACTIVITY time, epoch ms: the newer of the record's time and the activity reading. The
-   * roll-up's latest seat (`seatActivity`), so the row's order and its recency anchor. Never
-   * unread.
-   */
+  /** Last result compared with the read cursor. */
+  readonly turnFinishedMs: number | null
+  /** The time used for order and recency. */
   readonly activityTimeMs: number | null
   /** The seat's roll-up verdict, from the RESIDENT row; `LOADING` while it is on its way. */
   readonly verdict: Loaded<SeatVerdict>
 }
 
 /**
- * THE ROW AS A ROLL-UP READS IT, WITH ITS ONE LIVE READING (POD-6764).
+ * THE ROW AS A ROLL-UP READS IT, WITH ITS LIVE READINGS (POD-6764).
  *
- * `busy` left the synced record: it is a condition in the LiveStore, answered by
- * the session model. A roll-up reads rows, and the only thing it asks `busy` for
- * is a session with no agent phase to go by (a shell, or a harness that reports
- * none), so only such a running session is asked, and only then is its topic
- * held. The stored row is never written: a busy session is read through a
- * shallow copy that lives for this one computation.
+ * A running session's row has neither the link, nor what its agent does, nor the shell's live
+ * busy flag. Join them only for this read. No agent needs a per-session busy subscription.
  */
-export function withLiveBusy<T extends SliceSession>(
-  input: Pick<VisibleInputs, 'sessionBusy'>,
+export function withLiveReadings<T extends SliceSession>(
+  input: Pick<VisibleInputs, 'sessionBusy'|'sessionMachineOnline'|'sessionAgentNow'>,
   id: string,
   row: T,
 ): T {
   if (row.status !== 'live' && row.status !== 'starting') return row
-  const phase = (row.agentState as { phase?: unknown } | null | undefined)?.phase
-  if (row.agentKind !== 'shell' && phase != null && phase !== 'unknown') return row
-  return input.sessionBusy?.(id) === true ? { ...row, busy: true } : row
+  const machineOnline=input.sessionMachineOnline?.(id)
+  const busy = row.agentKind === 'shell' && input.sessionBusy?.(id)
+  const now = input.sessionAgentNow?.(id)
+  if (machineOnline === undefined && !busy && now === undefined) return row
+  return {
+    ...row,
+    machineOnline,
+    ...(now && currentAgentFields(row, now)),
+    ...(busy && { busy: true }),
+  }
 }
 
 /** A seat's verdict from the resident row. */
 export function verdictPartOf(
   input: Pick<
     VisibleInputs,
-    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionReconnecting' | 'sessionBusy'
+    'loadedSession' | 'openInteractions' | 'issueRow' | 'sessionMachineOnline' | 'sessionAgentNow' | 'sessionBusy'
   >,
   id: string,
 ): Loaded<SeatVerdict> {
   const stored = input.loadedSession(id)
   if (stored === undefined || typeof stored === 'symbol') return stored
-  const row = withLiveBusy(input, id, stored)
+  const row = withLiveReadings(input, id, stored)
   const task = row.issueId ? input.issueRow(row.issueId) : undefined
   return seatVerdictOf(
     row,
     input.openInteractions?.(id),
     task === undefined || !isFinished(task),
-    input.sessionReconnecting?.(id) === true,
   )
 }
 
@@ -533,17 +521,18 @@ export function directSessionVisibility(
     | 'loadedSession'
     | 'openInteractions'
     | 'issueRow'
-    | 'sessionReconnecting'
+    | 'sessionMachineOnline'
+    | 'sessionAgentNow'
     | 'sessionBusy'
   >,
   id: string,
 ): SessionVisibility {
-  const row = input.sessionRow(id)
+  const stored = input.sessionRow(id)
+  const row = stored && withLiveReadings(input, id, stored)
   return {
     retention: retentionOf(row),
-    // A row holds no reading: its activity time is its record's time.
-    recordActivityMs: activityMsOf(row),
-    activityTimeMs: activityMsOf(row),
+    turnFinishedMs: turnFinishedMsOf(row),
+    activityTimeMs: parseMs(row?.activityAt),
     verdict: verdictPartOf(input, id),
   }
 }
@@ -612,14 +601,8 @@ export function rollupInputsOf(input: VisibleInputs): RollupInputs {
         for (const sessionId of ids) {
           const session = input.loadedSession(sessionId)
           if (session === LOADING) throw LOADING
-          working ||= Boolean(
-            session &&
-              !session.archived &&
-              sessionWorkingFact(
-                withLiveBusy(input, sessionId, session) as SeatSessionFacts,
-                input.sessionReconnecting?.(sessionId) === true,
-              ),
-          )
+          if (session)
+            working ||= worksNow(withLiveReadings(input, sessionId, session) as SeatSessionFacts)
         }
         return missionTaskBucket(
           issue,
@@ -875,7 +858,7 @@ export function membersOf(
 
 /**
  * The replica's unread rollup (`issue-views.ts:391-410`): never read, updated
- * past the cursor, or an explicit non-shell seat (archived included) active
+ * past the cursor, or an explicit non-shell seat (archived included) finished a turn
  * past it; a deleted issue reads as read.
  */
 export function unreadPartOf(
@@ -888,17 +871,17 @@ export function unreadPartOf(
   const { readMs } = readCursorOf(input.issueRead(id))
   if (readMs === null) return true
   if (standing.updatedMs !== null && standing.updatedMs > readMs) return true
-  if (standing.replicaActivityMs != null && standing.replicaActivityMs > readMs) return true
-  // The live pool keeps the seats' latest activity in the issue's seat
+  if (standing.replicaTurnFinishedMs != null && standing.replicaTurnFinishedMs > readMs) return true
+  // The live pool keeps the latest finished turn in the issue's seat
   // summary (POD-5423): one number, never a walk of the seat history.
   if (input.seatSummary !== undefined) {
-    const activity = seatIds.length === 0 ? null : input.seatSummary(id).activity
+    const activity = seatIds.length === 0 ? null : input.seatSummary(id).turnFinishedMs
     return activity !== null && activity > readMs
   }
   for (const sessionId of seatIds) {
     const session = input.session(sessionId)
     if (session.retention === null || session.retention.shell) continue
-    const at = session.recordActivityMs
+    const at = session.turnFinishedMs
     if (at !== null && at > readMs) return true
   }
   return false

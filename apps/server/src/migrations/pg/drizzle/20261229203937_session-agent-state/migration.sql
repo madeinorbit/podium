@@ -1,0 +1,20 @@
+CREATE TABLE "session_agent_state" (
+	"session_id" text COLLATE "C",
+	"state" text COLLATE "C" NOT NULL,
+	"since" timestamp(3) with time zone NOT NULL,
+	"need_kind" text COLLATE "C",
+	"outcome" text COLLATE "C",
+	"error_class" text COLLATE "C",
+	"waiting_agents" bigint NOT NULL,
+	"waiting_commands" bigint NOT NULL,
+	"waiting_timers" bigint NOT NULL,
+	"turn_started_at" timestamp(3) with time zone,
+	"turn_finished_at" timestamp(3) with time zone,
+	"working_ms_total" bigint,
+	"content_json" json,
+	"observed_at" timestamp(3) with time zone NOT NULL,
+	"machine_id" text COLLATE "C" NOT NULL,
+	"saved_at" bigint NOT NULL,
+	"workspace_id" text COLLATE "C",
+	CONSTRAINT "session_agent_state_pk" PRIMARY KEY("workspace_id","session_id")
+);

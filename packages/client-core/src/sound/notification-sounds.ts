@@ -1,16 +1,17 @@
 /**
  * Notification sound cues [POD-78]: a short synthesized cue when an agent's
- * runtime state crosses into something the human should hear about — finished
- * a turn, asked a question, wants an approval, or errored.
+ * state crosses into something the human should hear about — finished a turn,
+ * asked a question, wants an approval, or errored.
  *
- * Sourced from the pool's addressed session phase changes
- * rather than the server's `attentionEvent`: the attention broadcast is gated
- * on the web-notification setting and deliberately never fires for a clean
- * "done", while sounds want both. All triage happens client-side here.
+ * Sourced from the activity feed's changes (`LiveStore.sessionAgentChanges`,
+ * POD-9450) rather than the server's `attentionEvent`: the attention broadcast
+ * is gated on the web-notification setting and deliberately never fires for a
+ * clean "done", while sounds want both. All triage happens client-side here.
  *
  * Policy (per POD-78 discussion):
  *  - a cue fires only on a *transition* observed live — a session first seen
- *    already-blocked stays silent (reload/reconnect must not replay a chorus);
+ *    already-blocked stays silent, and the snapshot after a reload or a lost
+ *    connection makes no change (it must not replay a chorus);
  *  - no cue for the session you are looking at in a focused window — the
  *    screen is the notification there;
  *  - across same-origin windows only the most recently focused one plays
@@ -20,8 +21,9 @@
  *    highest-priority cue.
  */
 
-import type { SessionId, SessionMeta } from '@podium/model'
+import { asSessionId, type SessionAgentStateLive, type SessionId } from '@podium/model'
 import { reaction } from 'mobx'
+import type { SessionAgentChange } from '../live/live-store'
 import { hasDomWindow } from '../platform-globals'
 import type { UiState } from '../replica/contract'
 import { SOUND_OWNER_KEY, SOUNDS_ENABLED_KEY } from '../ui-state'
@@ -48,46 +50,41 @@ export const CUE_SOUNDS: Record<NotificationCue, SoundName> = {
   error: 'error',
 }
 
-/** A session's audible condition, folded from its runtime state. A cue fires
- *  when this value *changes to* a non-null one — so a question refined while
- *  already blocked, or a re-broadcast of the same state, stays silent. */
-export function audibleCondition(s: NotificationSession): NotificationCue | null {
-  if (s.agentKind === 'shell' || s.archived) return null
-  const state = s.agentState
-  if (!state) return null
-  if (state.phase === 'errored') return 'error'
-  if (state.phase === 'needs_user') {
-    return state.need?.kind === 'permission' ? 'approval' : 'question'
-  }
-  if (state.phase === 'idle') {
-    switch (state.idle?.kind) {
-      case 'done':
-        return 'done'
-      case 'question':
-        return 'question'
-      case 'approval':
-        return 'approval'
-      default:
-        // 'interrupted' (the human did it), 'open_todos' (the turn ended, the
-        // list didn't — ordinary, and nothing to page a human over: POD-415)
-        // and bare idle all stay silent.
-        return null
+/** What a blocked agent sounds like: something to approve, or something to answer. */
+const requestCue = (state: SessionAgentStateLive): NotificationCue =>
+  state.needKind === 'permission' || state.needKind === 'plan' ? 'approval' : 'question'
+
+/**
+ * The cue of one change, or null. A turn that ended by itself or failed moves `turnFinishedAt`; a
+ * turn the human stopped does not, so it stays silent. A request refined while already asked, and
+ * an error or a finished turn said again (after the machine lost sight of the agent), are no news.
+ */
+export function cueOfChange({ previous, current }: SessionAgentChange): NotificationCue | null {
+  if (current === null) return null
+  // The first report of an agent names a turn that may be long over: nothing to compare it with.
+  const finished =
+    previous !== null &&
+    current.turnFinishedAt !== null &&
+    current.turnFinishedAt !== previous.turnFinishedAt
+  switch (current.state) {
+    case 'error':
+      return finished || (previous?.state !== 'error' && previous?.state !== 'unknown')
+        ? 'error'
+        : null
+    case 'blocked': {
+      const cue = requestCue(current)
+      return previous?.state === 'blocked' && requestCue(previous) === cue ? null : cue
     }
+    default:
+      return finished ? 'done' : null
   }
-  return null
-}
-
-export type NotificationSession = Pick<SessionMeta, 'agentState' | 'agentKind' | 'archived'>
-
-/** Borrowed before/after rows for one addressed phase change, never a session list. */
-export interface SessionPhaseChange {
-  sessionId: SessionId
-  previous?: NotificationSession
-  current?: NotificationSession
 }
 
 export interface NotificationSounderDeps {
-  phases: () => readonly SessionPhaseChange[]
+  /** The agents the feed's last batch moved; reading it holds the feed. */
+  changes: () => readonly SessionAgentChange[]
+  /** An archived session makes no sound. */
+  archived: (sessionId: SessionId) => boolean
   ui: UiState
   /** Session ids currently on screen in this window (both split panes). */
   visibleSessionIds: () => string[]
@@ -98,6 +95,9 @@ export interface NotificationSounderDeps {
   readOwner?: () => string | null
   writeOwner?: (id: string) => void
 }
+
+/** What the pool supplies: which agents moved, and which sessions are archived. */
+export type AgentChangeSource = Pick<NotificationSounderDeps, 'changes' | 'archived'>
 
 /** One runtime-owned sound service; one reaction, with no per-session cache. */
 export function createNotificationSounds(options: NotificationSounderDeps) {
@@ -151,18 +151,17 @@ export function createNotificationSounds(options: NotificationSounderDeps) {
       if (stopReaction) return
       // No fireImmediately: attaching or restarting never replays a prior edge.
       stopReaction = reaction(
-        deps.phases,
+        deps.changes,
         (changes) => {
           for (const change of changes) {
-            if (!change.previous || !change.current) continue
-            const next = audibleCondition(change.current)
-            if (next === null || next === audibleCondition(change.previous)) continue
-            if (!suppressed(change.sessionId)) request(next)
+            const cue = cueOfChange(change)
+            const sessionId = asSessionId(change.sessionId)
+            if (cue !== null && !deps.archived(sessionId) && !suppressed(sessionId)) request(cue)
           }
         },
         { name: 'notification sounds' },
       )
-      // React Native has a window but no DOM; phase observation still works.
+      // React Native has a window but no DOM; the reaction above still works.
       if (!hasDomWindow()) return
       // AudioContext construction can take >150 ms. Prepare it away from input
       // dispatch, but keep resume() directly in the gesture for Safari/WKWebView.

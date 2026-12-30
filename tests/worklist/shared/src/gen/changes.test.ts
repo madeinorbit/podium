@@ -215,7 +215,30 @@ describe('gen through the engine', () => {
     'COVERAGE: 2,000 steps at seed 1 apply every change kind at least 10 times, with every audit shape and every L1c write-path event',
     async () => {
       const changes = gen(1, 2000)
-      const { steps, run } = await runChanges(changes)
+      const liveUpdates = new Map<number, Set<string>>()
+      const { steps, run } = await runChanges(changes, {
+        onStep(step, { ctx }) {
+          if (step.skipped) return
+          const skipped = (step.detail?.['skippedMembers'] as number[] | undefined) ?? []
+          const members = step.change.kind === 'batch' ? step.change.changes : [step.change]
+          members.forEach((m, member) => {
+            if (skipped.includes(member) || (m.kind !== 'heartbeat' && m.kind !== 'phaseChange'))
+              return
+            const row = ctx.cache.read('session', m.sessionId)?.value as
+              | { status: string; activityAt: string; agentKind: string }
+              | undefined
+            if (row?.status !== 'live' && row?.status !== 'starting') return
+            const reading = ctx.engine.live.sessionActivityFeed.get(m.sessionId)
+            expect(reading?.known, `step ${step.index} live ${m.sessionId}`).toBe(true)
+            expect(reading?.known && reading.value.activityAt).toBe(row.activityAt)
+            if (m.kind === 'phaseChange' && row.agentKind !== 'shell')
+              expect(reading?.known && reading.value.agent?.state).toBe(m.phase)
+            const ids = liveUpdates.get(step.index) ?? new Set<string>()
+            ids.add(m.sessionId)
+            liveUpdates.set(step.index, ids)
+          })
+        },
+      })
       try {
         const applied = steps.filter((s) => !s.skipped)
         const generated = countKinds(changes)
@@ -237,7 +260,15 @@ describe('gen through the engine', () => {
         const lanes = new Set(
           referenceState(run.ctx.engine).repos.flatMap((r) => (r.worktrees ?? []).map((w) => w.path)),
         )
-        const reach = (m: RowChange, ids: Set<string>, where: string): void => {
+        const reach = (m: RowChange, ids: Set<string>, step: number, where: string): void => {
+          // A running agent changes the activity feed alone, verified at the step above.
+          if (
+            (m.kind === 'heartbeat' || m.kind === 'phaseChange') &&
+            liveUpdates.get(step)?.has(m.sessionId)
+          ) {
+            if (changes[step]?.kind !== 'batch') expect(ids.has(m.sessionId)).toBe(false)
+            return
+          }
           if (m.kind === 'newWorktree') {
             expect(lanes.has(m.path), `${where} worktree ${m.path} missing from the engine`).toBe(true)
           }
@@ -248,10 +279,10 @@ describe('gen through the engine', () => {
             const skippedMembers = (s.detail?.['skippedMembers'] as number[] | undefined) ?? []
             const ids = rowIds(s.events)
             s.change.changes.forEach((m, member) => {
-              if (!skippedMembers.includes(member)) reach(m, ids, `step ${s.index} batch`)
+              if (!skippedMembers.includes(member)) reach(m, ids, s.index, `step ${s.index} batch`)
             })
           } else if ((ROW_KINDS as readonly string[]).includes(s.change.kind)) {
-            reach(s.change as RowChange, rowIds(s.events), `step ${s.index}`)
+            reach(s.change as RowChange, rowIds(s.events), s.index, `step ${s.index}`)
           }
         }
 

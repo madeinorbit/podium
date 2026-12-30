@@ -1,7 +1,8 @@
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
+import { knownReading } from '@podium/client-core/live'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { asIssueId, asSessionId } from '@podium/model'
-import { cleanup, screen } from '@testing-library/react'
+import { act, cleanup, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { renderWithMobileStore } from '../client/test-support'
 
@@ -52,7 +53,7 @@ afterEach(cleanup)
 
 it('puts session provenance in the native subtitle and leaves the transcript under the scroll edge', async () => {
   const issueId = asIssueId('header-task')
-  await renderWithMobileStore(<SessionScreen />, {
+  const view = await renderWithMobileStore(<SessionScreen />, {
     sessions: [
       {
         sessionId: asSessionId('native-header'),
@@ -88,4 +89,13 @@ it('puts session provenance in the native subtitle and leaves the transcript und
   expect(header.options.unstable_nativeProps?.headerConfig.subtitle).toMatch(/PDM-148.*Claude Code/)
   expect(screen.queryByText(/PDM-148/)).toBeNull()
   expect(header.transcriptInset).toBe(103)
+  const { live } = view.runtime
+  expect(live.watchedIds('session.agentDetail')).toEqual(['native-header'])
+  const value = { line: 'Read package.json', tasks: [] }
+  act(() => live.applyTopic('session.agentDetail', 'native-header', knownReading(value, 1)))
+  expect(header.options.unstable_nativeProps?.headerConfig.subtitle).toBe(value.line)
+  act(() => live.applyTopic('session.agentDetail', 'native-header', undefined))
+  expect(header.options.unstable_nativeProps?.headerConfig.subtitle).toMatch(/PDM-148.*Claude Code/)
+  view.unmount()
+  expect(live.watchedIds('session.agentDetail')).toEqual([])
 })

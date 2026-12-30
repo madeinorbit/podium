@@ -1,0 +1,1 @@
+CREATE INDEX `idx_sessions_final_activity` ON `sessions` (`workspace_id`,coalesce("final_activity_at", "created_at"));

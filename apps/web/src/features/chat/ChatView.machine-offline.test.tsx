@@ -125,7 +125,7 @@ function meta(over: Partial<SessionViewInput>): SessionView {
     cwd: '/w',
     status: 'live',
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    activityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -280,11 +280,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
         machineId: asMachineId('m1'),
         machineName: 'desk',
         historyState: 'done',
-        agentState: {
-          phase: 'working',
-          since: new Date(Date.now() - 149_380).toISOString(),
-          nativeSubagentCount: 0,
-        },
+        agentState: { state: 'working', since: new Date(Date.now() - 149_380).toISOString() },
       }),
     ]
     storeMachines = [{ id: 'm1', name: 'desk', online: false }]
@@ -314,7 +310,9 @@ describe('ChatView machine-offline history (POD-4808)', () => {
       })
     })
     await flush()
-    await waitFor(() => expect(container.textContent).toContain('Waiting on shell'))
+    await waitFor(() => expect(container.textContent).toContain('1 command'))
+    // What was last heard of the turn is no claim that it still waits (POD-9385).
+    expect(container.textContent).not.toContain('Waiting on shell')
     const marker = container.querySelector('[data-testid="transcript-machine-offline"]')
     expect(marker).not.toBeNull()
     expect(marker?.textContent).toContain('desk')
@@ -340,11 +338,7 @@ describe('ChatView machine-offline history (POD-4808)', () => {
         machineId: asMachineId('m1'),
         machineName: 'desk',
         historyState: 'done',
-        agentState: {
-          phase: 'working',
-          since: new Date(Date.now() - 149_380).toISOString(),
-          nativeSubagentCount: 0,
-        },
+        agentState: { state: 'working', since: new Date(Date.now() - 149_380).toISOString() },
       }),
     ]
     // The server keeps `online` true (degraded) while the daemon is gone —
@@ -434,11 +428,7 @@ it('the live offline banner reads the machine record name beside its live condit
     machineId: asMachineId('m1'),
     machineName: 'Old session name',
     historyState: 'done',
-    agentState: {
-      phase: 'working',
-      since: new Date(Date.now() - 149_380).toISOString(),
-      nativeSubagentCount: 0,
-    },
+    agentState: { state: 'working', since: new Date(Date.now() - 149_380).toISOString() },
   })
   storeSessions = [raw]
   // Listing-shaped fixtures publish name as a durable machine record and

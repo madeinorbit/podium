@@ -13,7 +13,7 @@ import {
   workspaceKeyFor,
 } from '@podium/client-core/values'
 import { headerEntities } from '@podium/client-graph/header-entities'
-import { liveFixture, seedFixtureMachines } from '@podium/client-graph/live-fixture'
+import { reportAgents, seedFixtureMachines } from '@podium/client-graph/live-fixture'
 import { createPoolNavigationProvider } from '@podium/client-graph/navigation-provider'
 import { MobxPool } from '@podium/client-graph/pool'
 import { SHELL_ENTITIES } from '@podium/client-graph/shell-schema'
@@ -86,9 +86,9 @@ export function shellFixture(count = 40) {
     status: index >= 20 ? 'exited' : 'live',
     agentKind: DEFAULT_HARNESS_AGENT,
     createdAt: stamp,
-    lastActiveAt: index < 2 ? '2026-10-01T12:00:00Z' : stamp,
+    activityAt: index < 2 ? '2026-10-01T12:00:00Z' : stamp,
     displayRef: `SYN-${index + 1}-A`,
-    agentState: { phase: 'idle', since: stamp },
+    agentState: { state: 'idle', since: stamp },
   })) as unknown as SessionView[]
   const fileTabs: Store['fileTabs'] = [
     {
@@ -191,6 +191,7 @@ export function shellFixture(count = 40) {
       },
     },
   )
+  const live = reportAgents(pool, () => SHELL_NOW)
   pool.apply({
     type: 'replace',
     rows: [
@@ -250,7 +251,6 @@ export function shellFixture(count = 40) {
   syncHeader()
   // Online and presence are a LiveStore condition (ADR 12 D1, POD-5798), not
   // record fields: syncHeader wrote the reference machine's facts there.
-  const live = liveFixture(pool, () => SHELL_NOW)
   const source = new ShellSource(runtime)
   pool.sources.register(SHELL_ENTITIES, source)
   return {

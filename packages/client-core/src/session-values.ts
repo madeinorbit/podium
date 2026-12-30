@@ -1,8 +1,16 @@
 /** Session display joins (POD-4974 S2). The replica keeps only server truth.
  * A present companion wins even when its cell is null, empty or absent. */
-import type { Geometry, SessionMeta, SessionMetaInput } from '@podium/model'
+import {
+  type AgentState,
+  agentStateAtStop,
+  type Geometry,
+  type SessionFinalFacts,
+  type SessionMeta,
+  type SessionMetaInput,
+  type SessionStanding,
+} from '@podium/model'
 import { formatSessionRef } from '@podium/protocol'
-import { activityAfterRead } from './values/unread'
+import { sessionUnread } from './values/unread'
 
 export interface SessionValues {
   readAt: string | null
@@ -22,6 +30,14 @@ export interface SessionValues {
  * Absent means unknown (no reading yet), not "false".
  */
 export interface SessionLiveFields {
+  /** Live facts on the shared model. A row without a link cannot confirm work. */
+  readonly machineOnline?: boolean | undefined
+  /** Whether a running session's `agentState` is current; the model's (`agentNow`). */
+  readonly agentStateLive?: boolean | undefined
+  readonly machineLastSeenAt?: string | undefined
+  readonly messageWaiting?: boolean | undefined
+  readonly standing?: SessionStanding | undefined
+  readonly standingLabel?: string | undefined
   /** The session is writing to its terminal now. */
   readonly busy?: boolean | undefined
   /** The last human input into the session (ISO 8601). */
@@ -30,46 +46,57 @@ export interface SessionLiveFields {
   readonly geometry?: Geometry | undefined
   /** The harness's latest exact context-window use. */
   readonly contextUsagePercent?: number | undefined
-  /**
-   * When the session was last active (epoch ms): the newer of the record's `lastActiveAt` and
-   * its activity reading's time (POD-8049). Null when neither parses.
-   */
+  /** Last activity, from the running session's feed or its record after a stop. */
   readonly activityTimeMs?: number | null | undefined
-  /**
-   * The same activity time as ISO 8601 (POD-8048): what an order, a "most recent" pick or a
-   * shown age reads, beside the record's `lastActiveAt`, which every decision keeps reading
-   * (unread, markRead, retention, the stale rule). Absent on a stored row: read it through
-   * {@link sessionActivityAt}, which falls back to the record's time.
-   */
-  readonly activityAt?: string | undefined
+  readonly activityAt: string
+  /** Last turn that ended by itself or failed, even while a later turn is running. */
+  readonly turnFinishedAt?: string | null | undefined
 }
-export type SessionView = SessionMeta & SessionValues & SessionLiveFields
+/**
+ * What a reader may read of the agent: {@link AgentState}. The shared model answers what it does
+ * now (`SessionModel.agentNow`); a row joined here says what its record does, which is the answer
+ * for a stopped session only.
+ */
+export interface SessionAgentField {
+  readonly agentState?: AgentState | undefined
+}
+/** A row's own fields: how its agent stands comes from the join. */
+type SessionFields<T> = Omit<T, 'agentState'>
+
+export type SessionView = SessionMeta & SessionAgentField & SessionValues & SessionLiveFields
 /**
  * A session as a reader may hold it: a stored row, or the shared session model,
  * which also answers whether it is reconnecting (its machine known offline right
  * now, ADR 12 D1). A row never carries that; read it, never write it.
  */
 export type SessionViewWithLink = SessionView & { readonly reconnecting?: boolean }
-export type SessionViewInput = SessionMetaInput & Partial<SessionValues> & SessionLiveFields
+export type SessionViewInput = SessionFields<SessionMetaInput> &
+  SessionAgentField &
+  Partial<SessionValues> &
+  SessionLiveFields
 
-/**
- * WHEN A SESSION WAS LAST ACTIVE, FOR AN ORDER, A PICK OR A SHOWN AGE (POD-8048): the shared
- * model's activity time (the newer of the record's `lastActiveAt` and its activity reading), or
- * the record's time for a stored row that has no model. ISO 8601, comparable as a string; `''`
- * when neither is known. Never for a decision: unread, markRead and retention read
- * `lastActiveAt`.
- */
-export function sessionActivityAt(session: {
-  readonly lastActiveAt?: string | null
-  readonly activityAt?: string | undefined
-}): string {
-  return session.activityAt ?? session.lastActiveAt ?? ''
+export function sessionActivityAt(session: { readonly activityAt?: string | null }): string {
+  return session.activityAt ?? ''
+}
+
+/** The record half of the join, shared by snapshots and the row source. A running
+ * session starts in creation order until the activity feed (or its cache) answers. */
+export function sessionRecordValues(session: SessionValueInput) {
+  const agentState = agentStateAtStop(session)
+  const running = session.status === 'live' || session.status === 'starting'
+  return {
+    agentState,
+    activityAt: (!running ? session.finalActivityAt : undefined) ?? session.createdAt ?? '',
+    turnFinishedAt: agentState?.turnFinishedAt ?? null,
+  }
 }
 
 /** Structural inputs also admit cold summaries and unparsed offline rows. */
-export type SessionValueInput = {
+export type SessionValueInput = SessionFinalFacts & {
   sessionId?: string
-  lastActiveAt?: string
+  createdAt?: string
+  finalActivityAt?: string
+  turnFinishedAt?: string | null
   agentKind?: string | null
   machineId?: string
   refRepoId?: string
@@ -114,12 +141,18 @@ export interface SessionHomes {
 }
 
 /** Companions are authoritative, including on old, unparsed offline rows. */
-export function sessionValues(session: SessionValueInput, homes: SessionHomes = {}): SessionValues {
+export function sessionValues(
+  session: SessionValueInput,
+  homes: SessionHomes = {},
+  turnFinishedAt = session.turnFinishedAt === undefined
+    ? sessionRecordValues(session).turnFinishedAt
+    : session.turnFinishedAt,
+): SessionValues {
   if (arguments.length === 1) {
     const joined = session as SessionValueInput & Partial<SessionValues>
     return {
       readAt: joined.readAt ?? null,
-      unread: joined.unread ?? activityAfterRead(joined.readAt ?? null, session.lastActiveAt ?? ''),
+      unread: joined.unread ?? sessionUnread({ readAt: joined.readAt, turnFinishedAt }),
       snoozedUntil: joined.snoozedUntil,
       displayRef: joined.displayRef,
       machineName: joined.machineName ?? '',
@@ -149,7 +182,7 @@ export function sessionValues(session: SessionValueInput, homes: SessionHomes = 
     // No personal source row means no read cursor, just as an explicit null does.
     unread:
       (userState !== undefined || homes.userStatesLoaded !== false) &&
-      activityAfterRead(readAt, session.lastActiveAt ?? ''),
+      sessionUnread({ readAt, turnFinishedAt }),
     snoozedUntil: Object.hasOwn(homes, 'userState') ? userState?.snoozedUntil : joined.snoozedUntil,
     displayRef: Object.hasOwn(homes, 'repo') ? displayRef : joined.displayRef,
     machineName: Object.hasOwn(homes, 'machine')
@@ -171,12 +204,18 @@ interface Memo {
 const views: Memo = { next: new WeakMap() }
 const MISSING = Object.freeze({})
 const LOADING = Object.freeze({})
+/** A row as {@link sessionView} joins it: `agentState` is how its agent stood at the stop. */
+export type JoinedSession<T> = SessionFields<T> &
+  SessionAgentField &
+  SessionValues &
+  Pick<SessionLiveFields, 'turnFinishedAt' | 'activityAt'>
+
 /** One frozen shallow read view per row and companion identity.
  * Personal companions include the optimistic paint before this join. */
 export function sessionView<T extends SessionValueInput>(
   session: T,
   homes: SessionHomes = {},
-): T & SessionValues {
+): JoinedSession<T> {
   let memo = views
   for (const key of [
     session,
@@ -193,15 +232,17 @@ export function sessionView<T extends SessionValueInput>(
     }
     memo = next
   }
-  if (memo.value) return memo.value as T & SessionValues
-  const values = sessionValues(session, homes)
+  if (memo.value) return memo.value as JoinedSession<T>
+  const record = sessionRecordValues(session)
+  const values = sessionValues(session, homes, record.turnFinishedAt)
   // Reads stay ordinary data-property reads; unchanged inputs reuse this copy.
   // Spread before restoring the prototype so inherited setters cannot intercept
   // the copied cells. Preserve null prototypes as well as custom prototypes.
-  const value = { ...session, ...values }
+  const value = { ...session, ...values, ...record }
+  if (record.agentState === undefined) Reflect.deleteProperty(value, 'agentState')
   Object.setPrototypeOf(value, Object.getPrototypeOf(session))
   memo.value = Object.freeze(value)
-  return memo.value as T & SessionValues
+  return memo.value as JoinedSession<T>
 }
 
 /** Snapshot adapter: rows stay raw in storage; only the client's read view joins. */
@@ -219,7 +260,7 @@ export function sessionViews<T extends SessionValueInput>(
     repos: readonly { id: string; prefix?: string | null }[]
     machines: readonly { id: string; name: string; loggedOutHarnesses: readonly string[] }[]
   },
-): (T & SessionValues)[] {
+): JoinedSession<T>[] {
   const users = new Map(
     homes.userStates
       .filter((row) => row.userId === homes.userId)

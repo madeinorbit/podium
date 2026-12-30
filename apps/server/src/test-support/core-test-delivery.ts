@@ -144,7 +144,7 @@ async function seedParkedMail(
         exitCode: null,
         durableLabel: 'podium-parked-mail',
         createdAt: '2026-12-01T00:00:00.000Z',
-        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        finalActivityAt: '2026-12-01T00:00:00.000Z',
         lastResumedAt: null,
         archived: false,
         workState: null,
@@ -217,7 +217,7 @@ export function coreTestDelivery(store: SessionStore) {
             if (!row) throw new Error(`no session ${id}`)
             await seedSessionRow(store, scope, {
               ...row,
-              lastActiveAt: new Date().toISOString(),
+              finalActivityAt: new Date().toISOString(),
             })
           }
         },

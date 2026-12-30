@@ -236,7 +236,7 @@ export async function provisionWorkspaces(
         exitCode: null,
         durableLabel: `podium-${sessionId}`,
         createdAt: new Date().toISOString(),
-        lastActiveAt: new Date().toISOString(),
+        finalActivityAt: new Date().toISOString(),
         lastResumedAt: null,
         archived: false,
         workState: null,

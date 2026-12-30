@@ -65,7 +65,7 @@ export interface HeldRequestSince {
 /** What the reconciler reads of a session row before it restores one. */
 export type RowOnMachine = Pick<
   Session,
-  'sessionId' | 'machineId' | 'status' | 'archived' | 'durableLabel' | 'lastActiveAt'
+  'sessionId' | 'machineId' | 'status' | 'archived' | 'durableLabel'
 >
 
 /**
@@ -693,7 +693,7 @@ export class SessionMachineReconciler {
       status: session.status,
       reason,
     })
-    // `lastActiveAt` is deliberately NOT stamped. The session is alive but it has
+    // No activity time is stamped. The session is alive but it has
     // not done anything, and pretending otherwise would both reorder the board on
     // a bookkeeping repair and hide the row from the idle governor. If the park
     // was right, the governor takes it again on its next tick — and now the kill

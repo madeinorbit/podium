@@ -22,12 +22,12 @@ import {
   tallyMissionBuckets,
 } from '@podium/client-core/values'
 import { companion, keyedComputed, lazy } from '@podium/mobx-helpers'
-import {
-  coordinatorLive,
+import { coordinatedStanding,
+  coordinatorLive, countsAsWorking,
   machinePathsEqual,
   type SeatRole,
+  type TaskStandings,
   type TaskWord,
-  type TaskWords,
 } from '@podium/model'
 import type { GitRepositoryWire, MachineFacts } from '@podium/model/browser'
 import {
@@ -49,6 +49,7 @@ import { machineFacts } from './machine-facts'
 import { missions } from './mission'
 import type { IssueModel, MachineModel, ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
+import { sessionRow } from './session-row'
 import type { SeatRelation } from './session-seats'
 import { holdingCheckFor } from './shared/holding-relations'
 import { createRowOverlay } from './shared/overlay-row'
@@ -350,11 +351,10 @@ const ownCount = (name: Count) => (row: MissionDeckIssueModel) => {
   const crew = requireLoaded(row.view.roster(row.id))
   if (name === 'live')
     return crew.filter((session) => row.view.pool.sessionObject(session.sessionId).open).length
-  if (name === 'working') return crew.filter((session) => row.works(session.sessionId)).length
+  // Coordination can change who receives a request, never whether an agent runs.
+  if (name === 'working' || name === 'workingDelegated')
+    return crew.filter((session) => row.view.pool.sessionObject(session.sessionId).executing).length
   if (name === 'waiting') return crew.filter((session) => row.asks(session)).length
-  // As a delegate to a coordinated ancestor: its work and exceptions, none of the row's own requests.
-  if (name === 'workingDelegated')
-    return crew.filter((session) => row.works(session.sessionId, 'delegate')).length
   if (name === 'waitingDelegated')
     return crew.filter((session) => row.asks(session, 'delegate')).length
   if (name === 'needsYouDelegated')
@@ -449,9 +449,9 @@ const hasPayload = (row: MissionDeckIssueModel) =>
 // child row's own lazy state, so a change re-derives one path upward and never
 // reads a child's note or presence.
 const rowState = (row: MissionDeckIssueModel): DeckIssueState => {
-  const words = settledAll(requireLoaded(row.deckChildren), (id): TaskWords => {
+  const words = settledAll(requireLoaded(row.deckChildren), (id): TaskStandings => {
     const state = row.deck.model(id).state
-    return { word: state.state, delegated: state.delegated }
+    return state.standings
   })
   // The state reads the issue's own fields (stage, close, blocked, deps, its
   // coordinator): the catalog row has them, without the drawn row's member,
@@ -469,7 +469,7 @@ const crewOf = (row: MissionDeckIssueModel) =>
   deckSessionOrder(row.facts, requireLoaded(row.view.roster(row.id)))
 const matchedWorking = (row: MissionDeckIssueModel) =>
   row.sessions.some((session) =>
-    row.works(session.sessionId, row.roleOf(session.sessionId), 'atWork'),
+    row.works(session.sessionId, row.roleOf(session.sessionId)),
   )
 const matchedNeedsYou = (row: MissionDeckIssueModel) => own.needsYou(row) > 0
 const collapsedCrew: (row: MissionDeckIssueModel) => SessionView[] = (
@@ -841,18 +841,13 @@ export class MissionDeckIssueModel implements FlightDeckRow {
     if (role === null) return model.attention && !this.entity.finished
     return (role === 'coordinator' ? model.coordinatorSeat : model.delegateSeat).asks
   }
-  /** The session works on this row: in a role, its `coordinatedSeat` work (an offer never hides it);
-   * else the count's motion or the filter's `atWork`, as before. */
-  works(sessionId: string, role = this.roleOf(sessionId), legacy: 'motion' | 'atWork' = 'motion') {
+  /** Coordinated rows read the seat in its role, including the stale mark. */
+  works(sessionId: string, role = this.roleOf(sessionId)) {
     const model = this.view.pool.sessionObject(sessionId)
-    if (role !== null)
-      return (
-        model.open && (role === 'coordinator' ? model.coordinatorSeat : model.delegateSeat).working
-      )
-    return legacy === 'atWork' ? model.atWork : model.open && model.workingMotion
+    return role === null ? model.workingFact : countsAsWorking(coordinatedStanding(role === 'coordinator' ? model.coordinatorSeat : model.delegateSeat))
   }
   @lazy({ equals: compareShallow }) get workingSessionIds() {
-    return this.crewIds.filter((id) => this.works(id, this.roleOf(id), 'atWork'))
+    return this.crewIds.filter((id) => this.works(id, this.roleOf(id)))
   }
   @lazy({ equals: compareShallow }) get askingSessionIds() {
     return this.matches('needs-you')
@@ -1418,7 +1413,7 @@ export class MissionViewReader {
           !row.deletedAt &&
           (!Number.isFinite(readTime) ||
             Date.parse(row.updatedAt) > readTime ||
-            (this.pool.visibleInputs.seatSummary?.(id).activity ?? 0) > readTime),
+            (this.facts(id).latestTurnFinishedMs ?? 0) > readTime),
         ...children,
         sessionSummary: { total: this.facts(id).memberCount, byPhase: {} },
       },
@@ -1558,7 +1553,7 @@ export class MissionViewReader {
   menuSession(id: string): Loaded<SessionView> {
     // Menus borrow a row projection so omissions and serialization keep their
     // wire shape; session facts everywhere else come from the shared model.
-    const row = omitGone(this.pool.row('session', id)) as Loaded<SessionView>
+    const row = sessionRow(this.pool, id)
     return !row || row === LOADING
       ? row
       : menuSessionOverlay(row, MENU_SESSION_OVERRIDES, MENU_SESSION_OMISSIONS)
@@ -1660,7 +1655,7 @@ export class MissionViewReader {
     const issue = this.facts(id)
     return settled(() => ({
       ids: issue.memberSessionIds,
-      latest: issue.memberLatestActivity,
+      latest: issue.memberLatestTurnMs,
       summary: issue.memberSummary,
     }))
   }
@@ -1929,7 +1924,7 @@ export class MissionViewReader {
   deckState(
     issue: IssueNavigationModel,
     sessions: readonly SessionView[],
-    children: readonly TaskWords[] = [],
+    children: readonly TaskStandings[] = [],
   ): DeckIssueState {
     return deckIssueState(issue, sessions, {
       children,

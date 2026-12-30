@@ -16,20 +16,20 @@
  * in the tail of a transcript whose menu has since been replaced.
  *
  * WHAT THIS DOES NOT RELAX. The menu gate still decides whether any digit may
- * touch the PTY — {@link isNativeMenuLive}, the contract's own predicate — and
+ * touch the PTY — {@link asksQuestion}, the delivery gate's own predicate — and
  * a choice this cannot express in full is a refusal, never a partial script.
  * Both rules are the delivery gate's, restated against a different option
  * source rather than loosened.
  */
 
-import type { AgentRuntimeState, SessionId } from '@podium/model'
-import { isNativeMenuLive } from '@podium/model'
+import type { AgentState, SessionId } from '@podium/model'
 import type { QuestionPrompt, QuestionSelection } from '@podium/protocol'
 import type { AnswerChoice, InboxPrincipalReference } from '../sessions/inbox'
+import { asksQuestion } from './answer-delivery'
 
 export interface NativeMenuDeliveryDeps {
-  /** The session's live observed state, for the menu gate. */
-  getState(sessionId: SessionId): AgentRuntimeState | null | undefined
+  /** What the session does now, for the menu gate. */
+  getState(sessionId: SessionId): AgentState | undefined
   /** The existing keystroke path. Refuses BEFORE typing anything. */
   answer(input: {
     sessionId: SessionId
@@ -121,11 +121,11 @@ export async function deliverToNativeMenu(
 ): Promise<{ ok: boolean; reason?: string }> {
   // THE GATE FIRST, and it is about the SCREEN, not about the session's
   // lifecycle status: a session still `starting` with its onboarding dialog up
-  // is exactly the case this route exists for, and it is the phase that says
+  // is exactly the case this route exists for, and it is the state that says
   // whether a menu is drawn.
   const state = deps.getState(input.sessionId)
-  if (!isNativeMenuLive(state)) {
-    return { ok: false, reason: `no menu on screen (phase=${state?.phase ?? 'unknown'})` }
+  if (!asksQuestion(state)) {
+    return { ok: false, reason: `no menu on screen (state=${state?.state ?? 'unknown'})` }
   }
   const mapped = nativeMenuChoices(input.questions, input.selections)
   if (!mapped.ok) return { ok: false, reason: mapped.reason }

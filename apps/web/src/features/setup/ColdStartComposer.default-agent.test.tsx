@@ -28,7 +28,7 @@ function inventoryFor(kinds: readonly string[]) {
   }
 }
 
-function session(kind: string, lastActiveAt: string) {
+function session(kind: string, activityAt: string) {
   return {
     sessionId: `s-${kind}`,
     agentKind: kind,
@@ -36,7 +36,7 @@ function session(kind: string, lastActiveAt: string) {
     title: kind,
     status: 'live',
     createdAt: '2026-08-01T00:00:00.000Z',
-    lastActiveAt,
+    activityAt,
     origin: { kind: 'spawn' },
     archived: false,
   }

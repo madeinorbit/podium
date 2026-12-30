@@ -1056,9 +1056,14 @@ describe('IssueService event emission', () => {
 
 describe('SessionRegistry session.phase events', () => {
   const st = (phase: string, idle?: { kind: string }) =>
-    ({ phase, since: 't', nativeSubagentCount: 0, ...(idle ? { idle } : {}) }) as never
+    ({
+      phase,
+      since: '2026-07-01T00:00:00.000Z',
+      nativeSubagentCount: 0,
+      ...(idle ? { idle } : {}),
+    }) as never
 
-  it('skips the prev-undefined seed and logs only real phase transitions', async () => {
+  it('logs each fact once, and a restated state never', async () => {
     const store = await openTestStore(':memory:', TEST_MACHINE_ID)
     const reg = await SessionRegistry.create(store, undefined, { instanceId: 'default' })
     try {
@@ -1067,14 +1072,25 @@ describe('SessionRegistry session.phase events', () => {
         agentKind: 'claude-code',
         cwd: '/proj',
       })
-      // First state after boot/spawn: prev is undefined → no phantom row.
+      // The first state of a session, once (POD-9454): a restart reads the state before from its
+      // row, so it logs none of its own.
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: st('working'),
       })
       // The phase rows are written in a group after the frame (POD-6233).
       await store.events.settleGroupedAppends()
-      expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
+      const phases = async () =>
+        (await store.events.listEventsSince(0, { kinds: ['session.phase'] })).map(
+          (event) => (event.payload as { phase: string }).phase,
+        )
+      expect(await phases()).toEqual(['working'])
+      await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
+        sessionId,
+        state: st('working'),
+      })
+      await store.events.settleGroupedAppends()
+      expect(await phases()).toEqual(['working'])
       await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
         sessionId,
         state: st('idle', { kind: 'question' }),
@@ -1086,10 +1102,11 @@ describe('SessionRegistry session.phase events', () => {
       })
       await store.events.settleGroupedAppends()
       const evs = await store.events.listEventsSince(0, { kinds: ['session.phase'] })
-      expect(evs.length).toBe(1)
-      expect(evs[0]).toMatchObject({
+      expect(evs.length).toBe(2)
+      // A question in plain text is a turn that ended, like any other.
+      expect(evs[1]).toMatchObject({
         subject: sessionId,
-        payload: { phase: 'idle', verdict: 'question', agentKind: 'claude-code', cwd: '/proj' },
+        payload: { phase: 'idle', verdict: 'done', agentKind: 'claude-code', cwd: '/proj' },
       })
     } finally {
       await reg.dispose()

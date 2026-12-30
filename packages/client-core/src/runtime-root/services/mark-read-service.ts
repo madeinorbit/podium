@@ -82,7 +82,7 @@ export class MarkReadService {
             state.view,
             focused,
             session && typeof session !== 'symbol'
-              ? [session.sessionId, session.lastActiveAt, session.unread]
+              ? [session.sessionId, session.turnFinishedAt, session.unread]
               : session,
             issue
               ? [
@@ -155,7 +155,7 @@ export class MarkReadService {
     const session = focusedId ? navigationSession(st, focusedId) : undefined
     this.sessionReads.update(
       session?.sessionId ?? null,
-      session?.lastActiveAt,
+      session?.turnFinishedAt ?? undefined,
       session?.unread === true,
     )
   }

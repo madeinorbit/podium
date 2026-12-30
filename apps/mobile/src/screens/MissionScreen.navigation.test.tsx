@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { asIssueId, asSessionId } from '@podium/model'
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
@@ -260,6 +260,7 @@ const agent = (id: string, issueId: string) =>
   ({
     sessionId: asSessionId(id),
     issueId: asIssueId(issueId),
+    machineId: 'desk',
     name: id,
     title: id,
     cwd: '/src/podium',
@@ -268,7 +269,7 @@ const agent = (id: string, issueId: string) =>
     archived: false,
     origin: { kind: 'spawn' },
     createdAt: '2026-11-13T07:00:00Z',
-    lastActiveAt: '2026-11-13T07:00:00Z',
+    activityAt: '2026-11-13T07:00:00Z',
     agentState: { phase: 'working', since: '2026-11-13T07:00:00Z' },
   }) as SessionView
 
@@ -412,6 +413,7 @@ it('pages from the chat to its deck and swaps the chat to a seat or task picked 
       }),
     ],
     sessions: [agent('root-lead', 'root'), agent('child-lead', 'child')],
+    linkedMachines: ['desk'],
   })
   await waitFor(() => expect(screen.getByTestId('chat').textContent).toBe('child-lead'))
   // The deck is a page of this screen, not a screen underneath it: Back is Work.

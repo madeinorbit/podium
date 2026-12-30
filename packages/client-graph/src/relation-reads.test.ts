@@ -47,7 +47,7 @@ function putTargets(server: Server): void {
   server.put(
     'session',
     OLD_SESSION,
-    session(OLD_SESSION, { status: 'exited', lastActiveAt: OLD }) as Record<string, unknown>,
+    session(OLD_SESSION, { status: 'exited', finalActivityAt: OLD }) as Record<string, unknown>,
   )
 }
 
@@ -161,7 +161,7 @@ const LOOKUPS: Readonly<Record<string, LookupCase>> = {
       server.put(
         'session',
         's1',
-        session('s1', { status: 'live', lastActiveAt: RECENT, refIssueId: OLD_ISSUE }) as Record<
+        session('s1', { status: 'live', finalActivityAt: RECENT, refIssueId: OLD_ISSUE }) as Record<
           string,
           unknown
         >,
@@ -279,7 +279,7 @@ it.each([
           `s${i}`,
           session(`s${i}`, {
             status: 'exited',
-            lastActiveAt: OLD,
+            finalActivityAt: OLD,
             issueId: id,
           }) as Record<string, unknown>,
         )
@@ -318,7 +318,7 @@ describe('a to-many relation held through session.ofIssue', () => {
       'past',
       session('past', {
         status: 'exited',
-        lastActiveAt: OLD,
+        finalActivityAt: OLD,
         issueId: 'c1',
         harnessHandoff: true,
       }) as Record<string, unknown>,
@@ -390,7 +390,7 @@ describe('a to-many relation held through a collection of its own', () => {
     server.put(
       'session',
       id,
-      session(id, { status: 'live', lastActiveAt: RECENT }) as Record<string, unknown>,
+      session(id, { status: 'live', finalActivityAt: RECENT }) as Record<string, unknown>,
     )
 
   const CASES: Readonly<Record<string, HoldCase>> = {
@@ -427,7 +427,7 @@ describe('a to-many relation held through a collection of its own', () => {
           OLD_SESSION,
           session(OLD_SESSION, {
             status: 'exited',
-            lastActiveAt: OLD,
+            finalActivityAt: OLD,
             refIssueId: 'i1',
           }) as Record<string, unknown>,
         )

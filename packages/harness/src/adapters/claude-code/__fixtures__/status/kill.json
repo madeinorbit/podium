@@ -1,0 +1,37 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "kill",
+  "entries": [
+    {
+      "at": 1295,
+      "from": "key",
+      "text": "Reply only: ok."
+    },
+    {
+      "at": 1695,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1721,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1761,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Reply only: ok."
+      }
+    }
+  ]
+}

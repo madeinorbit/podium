@@ -12,6 +12,7 @@ import { systemPrincipal, userCommandPrincipal } from '../../command-principal'
 import { SessionRegistry } from '../../live/relay'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { RUNTIME_EVENT_LOG_KIND } from '../../store/events'
+import { agentStateNow } from '../../test-support/agent-state-body'
 import { attachHostDaemon } from '../../test-support/host-daemon'
 import { endCommandAsMachine, openFreeCommands } from '../../test-support/machine-command-end'
 import { reportToServer } from '../../test-support/machine-reports'
@@ -244,7 +245,7 @@ describe('stopSession', () => {
         state: { since: at, workingMsTotal: 0, nativeSubagentCount: 0, ...state } as never,
       })
     await report({ phase: 'working', turnStartedAt: at })
-    expect((await reg.live.sessions.sessionById(sessionId))?.agentState?.phase).toBe('working')
+    expect((await agentStateNow(reg.sessionStore, sessionId))?.state).toBe('working')
     clock = Date.parse('2026-09-30T02:30:00.000Z')
     expect((await reg.live.issueSessionLifecycle.stopSession({ sessionId })).ok).toBe(true)
     await reg.sessionFollower.catchUp(sessionId)
@@ -253,7 +254,7 @@ describe('stopSession', () => {
     expect(parked?.stoppedAt).toBeTruthy()
     const phases = await reg.sessionStore.events.listEventsSince(0, { kinds: ['session.phase'] })
     const effects = vi.fn()
-    reg.bus.on('session.stateChanged', effects)
+    reg.bus.on('session.agentStateChanged', effects)
 
     reg.live.sessions.residency.sweep()
     expect(reg.live.sessions.sessions.has(sessionId)).toBe(false)
@@ -269,7 +270,9 @@ describe('stopSession', () => {
     // Repeated late reports stay on the cheap path: no session is restored for them.
     for (let i = 0; i < 20; i++) await report(idle)
     expect(materialize).not.toHaveBeenCalled()
-    expect(readOffers).not.toHaveBeenCalled()
+    // The first moves the time of the last finished turn, one change of the record and one build
+    // of it (POD-9451); the repeats build none.
+    expect(readOffers).toHaveBeenCalledTimes(1)
     expect(reg.live.sessions.sessions.has(sessionId)).toBe(false)
     expect(effects).not.toHaveBeenCalled()
     expect(await reg.sessionStore.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual(
@@ -278,8 +281,8 @@ describe('stopSession', () => {
     expect(await reg.live.sessions.sessionById(sessionId)).toMatchObject({
       status,
       stoppedAt: parked?.stoppedAt,
-      agentState: parked?.agentState,
     })
+    expect((await reg.live.sessions.sessionById(sessionId))?.finalState).toBeUndefined()
     // Saved, so the daemon's report store does not send them again forever.
     expect(saved() - savedBefore).toBe(21)
   })
@@ -546,6 +549,12 @@ describe('stopSession', () => {
     await runStarted(reg, sessionId)
     await bindLive(reg, sessionId, '/r/.worktrees/issue-1-stop-target')
     expect((await clientSessionViews(reg))[0]?.status).toBe('live')
+    const finishedAt = '2026-09-30T01:40:00.000Z'
+    await reportToServer(reg, reg.sessionStore.hostMachine!.id, 'sessionAgentState', {
+      sessionId,
+      state: { state: 'idle', since: finishedAt, outcome: 'done', turnFinishedAt: finishedAt },
+      observedAt: finishedAt,
+    })
     await reg.live.sessions.markSessionRead(
       reg.live.sessions.serverWriter,
       firstAdminMemberId(),

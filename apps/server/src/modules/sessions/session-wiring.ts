@@ -29,7 +29,7 @@ import { RUNTIME_EVENT_LOG_KIND } from '../../store/runtime-event-kind'
 import { wakeForRead } from '../cloud/power'
 import { SessionActivityHistory } from './activity-history'
 import { SessionClientControl } from './client-control'
-import { AgentConcurrencyHistory } from './concurrency-history'
+import { AgentConcurrencyHistory, countedSessions } from './concurrency-history'
 import { transcriptContext } from './context-reads'
 import { askCustody, registerSessionCustodyHandlers } from './custody-command'
 import { SessionDaemonLifecycle } from './daemon-lifecycle'
@@ -71,6 +71,7 @@ function failMessagesToRemovedSessions(
 const log = createLogger('server:session-wiring')
 
 import { freeAfterSessionGone } from '../issues/worktree-free-command'
+import { tellAgentState } from '../notify/tell-agent-state'
 import { SessionLiveTopics } from './live-topics'
 import { SessionMachineReconciler } from './machine-reconciler'
 import { SessionObserverIdentity } from './observer-identity'
@@ -81,7 +82,7 @@ import { ReceiptSender } from './receipt-send'
 import { SessionRecords } from './records'
 import { SessionRepository } from './repository'
 import { SessionResidency } from './residency'
-import { SESSION_RUN_KIND, sessionPartition } from './run-command'
+import { runCommandId, SESSION_RUN_KIND, sessionPartition } from './run-command'
 import { RuntimeEventGate } from './runtime-event-gate'
 import type { RuntimeDurableQueuePort, RuntimeEventBatchListener } from './runtime-gateway'
 import { SessionRuntimeGateway } from './runtime-gateway'
@@ -133,15 +134,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   bag.activityFlushTimer?.unref?.()
   bag.funnel = deps.funnel
   bag.concurrencyHistory = new AgentConcurrencyHistory({
-    sessions: () => bag.sessions.values(),
+    sessions: async () => await countedSessions(deps.savedReadings, bag.sessions.values()),
     machineConnected: (machineId) => machines.linkedHere(machineId),
-    // POD-8049: one statement per sample, for the sessions it may count.
-    readActivityAt: async (sessionIds) =>
-      new Map(
-        [...(await deps.savedReadings.readSavedReadings('session.activity', sessionIds))].map(
-          ([id, reading]) => [id, reading.value.activityAt],
-        ),
-      ),
     events: store.events,
     bus: bag.bus,
     now: () => bag.now(),
@@ -401,9 +395,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sessionLiveChanged: (sessionId) => bag.liveTopics.changed(sessionId),
     now: () => bag.now(),
     onStatusChanged: (sessionId) => bag.bus.emit('session.statusChanged', { sessionId }),
-    // The stop rule's input (POD-8055): the saved activity, read in the stop's transaction.
-    savedActivity: async (sessionId) =>
-      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
     records: bag.records,
     withSession: (sessionId, reason, fn) => bag.residency.withSession(sessionId, reason, fn),
   })
@@ -518,6 +509,8 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
   }
   const inbox = new SessionInbox({
     getSession: (sessionId) => bag.sessions.get(sessionId),
+    agentStateOf: async (sessionId) =>
+      (await deps.savedReadings.sessionNow([sessionId])).get(sessionId)?.state,
     queue: {
       enqueue,
       count: async (sessionId) =>
@@ -666,7 +659,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       },
     },
     attention: {
-      stateChanged: (input) => bag.bus.emit('session.stateChanged', input),
       promptFailed: async ({
         ownerUserId,
         sessionId,
@@ -911,12 +903,11 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     sendContinue: (sessionId) => {
       void bag.continueSession(bag.deps.writers.lifecycle, { sessionId })
     },
-    getSession: (sessionId) => {
-      // The controller re-arms off fresh agentState events, so overnight recovery
-      // after a daemon reattach relies on reattach re-seeding agentState (seedBootState).
+    getSession: async (sessionId) => {
       const s = bag.sessions.get(sessionId)
       if (!s) return undefined
-      return { live: s.status === 'live' || s.status === 'starting', state: s.agentState }
+      const now = (await deps.savedReadings.sessionNow([sessionId])).get(sessionId)
+      return { live: s.status === 'live' || s.status === 'starting', state: now?.state }
     },
   })
   bag.autoContinueSettings = new AutoContinueSettingsRefresh(store, bag.sessions, bag.autoContinue)
@@ -1263,6 +1254,13 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       return issueId ? await deps.chatUploads?.owner(issueId, uploadId) : undefined
     },
   })
+  const runNotStarted = async (sessionId: SessionId) => {
+    const run = await store.machineCommands.openOfKindInPartition(
+      sessionPartition(sessionId),
+      SESSION_RUN_KIND,
+    )
+    return run?.state === 'running' ? undefined : run
+  }
   bag.daemonLifecycle = new SessionDaemonLifecycle({
     endReported: (machineId, sessionId) => bag.machines.sessionEndReported(machineId, sessionId),
     recoverUnstartedSandbox: async (session) => {
@@ -1281,17 +1279,18 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
       })
       return (await bag.sessionRevival.resurrectSession({ sessionId })).ok
     },
-    runNotStarted: async (sessionId) => {
-      const run = await store.machineCommands.openOfKindInPartition(
-        sessionPartition(sessionId),
-        SESSION_RUN_KIND,
-      )
-      return run !== undefined && run.state !== 'running'
+    runNotStarted: async (sessionId) => (await runNotStarted(sessionId)) !== undefined,
+    laterRunNotStarted: async (sessionId) => {
+      const run = await runNotStarted(sessionId)
+      return run !== undefined && run.id !== runCommandId.forFirstStart(sessionId)
     },
     transcriptFollows: bag.transcriptFollows,
     savedReadings: deps.savedReadings,
+    tellAgentState: async (session, prev, next) => await tellAgentState(store, session, prev, next),
     markOfferInputSeen: async (sessionId, at) =>
       await store.sessions.markOfferInputSeen(bag.deps.writers.daemon, sessionId, at),
+    moveFinalValues: async (sessionId, reported) =>
+      await store.sessions.moveFinalValues(bag.deps.writers.daemon, sessionId, reported),
     readSession: async (sessionId) => {
       const row = await store.sessions.loadSession(sessionId)
       return row && !row.deletedAt
@@ -1390,9 +1389,6 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     rearmUnread: (sessionId) => bag.rearmUnread(bag.deps.writers.lifecycle, sessionId),
     broadcastSessions: () => bag.broadcastSessions(),
     failMessagesToRemovedSessions: failMessagesToRemovedSessions(bag.deps),
-    // The stop rule's input (POD-8055), read in the stop's transaction.
-    savedActivity: async (sessionId) =>
-      (await bag.deps.savedReadings.readSavedReading('session.activity', sessionId))?.value,
   })
   bag.sessionKill = new SessionKill({
     store,
@@ -1415,6 +1411,7 @@ export function wireSessionLifecycle(life: SessionLifecycle, deps: SessionLifecy
     memory: bag.deps.memory,
     state: bag.state,
     observerIdentity: bag.observerIdentity,
+    savedReadings: deps.savedReadings,
   })
   bag.sessionClientPlane = sessionClientPlane
   bag.sessionAuthz = new SessionAuthz({

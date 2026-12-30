@@ -1,6 +1,7 @@
 import { modelName } from '@podium/client-core/agent-models'
 import type { IssueViewModel } from '@podium/client-core/replica'
 import type { SessionView } from '@podium/client-core/session-values'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { TaskCostModel } from '@podium/client-graph/task-cost-model'
 import type { TaskCostComparisonWire } from '@podium/model'
@@ -177,6 +178,7 @@ function issue(id = 'task', extra = {}) {
 }
 function attach(record: IssueViewModel, sessions: SessionView[] = []) {
   host.pool = new MobxPool({ selectedIssueId: record.id, coarseNow: Date.parse(stamp) })
+  reportAgents(host.pool).online('desk', true)
   host.pool.apply({
     type: 'replace',
     rows: [
@@ -199,11 +201,12 @@ it.each([
     sessionId: `seat-${index}`,
     issueId: record.id,
     title: `Session ${index + 1}`,
+    machineId: 'desk',
     agentKind: 'codex',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
-    agentState: { phase: index === 0 ? 'working' : 'idle', since: stamp },
+    activityAt: stamp,
+    agentState: { state: index === 0 ? 'working' : 'idle', since: stamp },
     ...(index === 0 ? { requestedModel: 'gpt-6.1-sol' } : {}),
     ...(index === 1
       ? {
@@ -254,7 +257,7 @@ it.each([
           id: 'seat-0',
           value: {
             ...sessions[0],
-            agentState: { phase: 'idle', since: stamp },
+            agentState: { state: 'idle', since: stamp },
             offer: {
               createdAt: stamp,
               message: 'Ready',
@@ -414,8 +417,8 @@ it('applies row insets outside the native row Button so the List honours them', 
     agentKind: 'claude',
     status: 'live',
     createdAt: stamp,
-    lastActiveAt: stamp,
-    agentState: { phase: 'idle', since: stamp },
+    activityAt: stamp,
+    agentState: { state: 'idle', since: stamp },
   } as unknown as SessionView
   attach(record, [session])
   render(

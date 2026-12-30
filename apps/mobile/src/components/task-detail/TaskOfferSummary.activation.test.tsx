@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import { here } from '@podium/client-graph/lookup'
 import { asSessionId } from '@podium/model'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
@@ -52,7 +52,7 @@ const lead = {
   status: 'live',
   title: 'Lead',
   createdAt: '2026-11-01T00:00:00Z',
-  lastActiveAt: '2026-11-01T00:00:00Z',
+  activityAt: '2026-11-01T00:00:00Z',
   agentState: { phase: 'idle', since: '2026-11-01T00:00:00Z' },
 } as SessionView
 function Chat({ session }: { session: SessionView }) {

@@ -103,7 +103,7 @@ const sessionOn = (issueId: string, cwd: string): SessionMeta =>
     status: 'running',
     title: 'worker',
     createdAt: '2026-10-14T00:00:00.000Z',
-    lastActiveAt: '2026-10-14T00:00:00.000Z',
+    finalActivityAt: '2026-10-14T00:00:00.000Z',
   }) as unknown as SessionMeta
 
 describe('issues with agent profiles', () => {

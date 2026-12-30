@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { issueBoardStats } from '../../../tests/worklist/harness/src/perf/issue-board'
 import { boardCards } from './issue-board-cards'
 import { createIssueBoardSource } from './issue-board-source'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import { LOADING } from './worklist/rollup'
 
@@ -41,6 +42,7 @@ function setup(rows = [row('hot'), row('cold', { archived: true, stage: 'done' }
     load,
     schedule: () => () => {},
   })
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: rows.map((value) => ({ kind: 'issue' as const, id: value.id, value })),
@@ -210,8 +212,8 @@ it('orders a virtual fleet by declared member IDs after resume collapse', () => 
     status,
     resume,
     archived: false,
-    agentState: { phase: status === 'live' ? 'working' : 'ended' },
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    agentState: { state: status === 'live' ? 'working' : 'idle' },
+    activityAt: '2026-01-01T00:00:00Z',
   })
   pool.apply({
     type: 'update',
@@ -220,7 +222,7 @@ it('orders a virtual fleet by declared member IDs after resume collapse', () => 
       seat('m', 'live'),
       {
         ...seat('z', 'exited', { kind: 'codex', value: 'same' }),
-        lastActiveAt: '2026-02-01T00:00:00Z',
+        activityAt: '2026-02-01T00:00:00Z',
       },
     ].map((value) => ({ kind: 'session' as const, id: value.sessionId, value })),
   })
@@ -307,6 +309,7 @@ it('updates painted changes, parent scope, archive and replacement without a col
 
 it('reads the open issue directly from UiStore', () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: now })
+  reportAgents(pool)
   const ui = { openIssueId: null as import('@podium/model').IssueId | null }
   const source = createIssueBoardSource(pool, { ui })
   try {
@@ -320,6 +323,7 @@ it('reads the open issue directly from UiStore', () => {
 })
 it('releases the board owner and refuses reads after disposal', () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: now })
+  reportAgents(pool)
   const source = createIssueBoardSource(pool, { ui: { openIssueId: null } })
   try {
     expect(source.read('issueBoardWindow', 'current')).toEqual({ openIssueId: null })

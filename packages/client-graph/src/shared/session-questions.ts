@@ -1,7 +1,7 @@
 import { attentionGroup } from '@podium/client-core/focus'
 import type { SessionView } from '@podium/client-core/session-values'
-import { type IssueCloseMemberCounts, isSessionWorking } from '@podium/client-core/values'
-import { machinePathAncestors, machinePathKey } from '@podium/model/browser'
+import type { IssueCloseMemberCounts } from '@podium/client-core/values'
+import { machinePathAncestors, machinePathKey, worksNow } from '@podium/model/browser'
 import {
   createBucketWriter,
   createKeyedAnswer,
@@ -648,7 +648,7 @@ export function createSessionQuestions(
       const group = attentionGroup(row as unknown as SessionView)
       // A resident row comes filed with its activity time (`ReaderQueries.filedSession`,
       // POD-8048): every order and pick below ranks it, never unread.
-      const activity = String(row.lastActiveAt ?? ''),
+      const activity = String(row.activityAt ?? ''),
         draft = String(row.draftUpdatedAt ?? '')
       setFacts(id, {
         id,
@@ -672,9 +672,7 @@ export function createSessionQuestions(
         issueId: typeof row.issueId === 'string' ? row.issueId : undefined,
         closeOffers: !row.archived && row.agentKind !== 'shell' && !!row.offer,
         closeWorking:
-          !row.archived &&
-          row.agentKind !== 'shell' &&
-          isSessionWorking(row as unknown as SessionView),
+          !row.archived && row.agentKind !== 'shell' && worksNow(row as unknown as SessionView),
         referenceKey: sessionReferenceKey(row),
         agentKind: String(row.agentKind ?? ''),
         setupOrder: setupOrder(id),

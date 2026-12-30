@@ -639,7 +639,7 @@ describe('subscriptions store (Phase B)', () => {
         exitCode: 0,
         durableLabel: `podium-${id}`,
         createdAt: T1,
-        lastActiveAt: T1,
+        finalActivityAt: T1,
         lastResumedAt: null,
         archived: false,
         workState: null,

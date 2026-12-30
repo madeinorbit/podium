@@ -72,8 +72,10 @@ export function deckWordColor(word: TaskWord | SessionWord): string {
     case 'done':
       return deckColor.done
     case 'idle':
+    case 'waiting':
       return deckColor.idle
     case 'not-started':
+    case 'unknown':
       return deckColor.notStarted
   }
 }

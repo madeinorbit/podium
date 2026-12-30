@@ -269,8 +269,8 @@ export function latestPendingQuestion(items: TranscriptItem[]): TranscriptItem |
  * shape that does not exist while the question is actually live. Claude Code
  * writes a tool call into its transcript only once the call resolves, so for the
  * whole time the agent is waiting, the feed has nothing: the sidebar says
- * blocked, the chat is empty, and the composer is closed because the session is
- * `needs_user`.
+ * blocked, the chat is empty, and the composer is closed because the agent is
+ * `blocked`.
  *
  * The hook channel announced the ask when it opened, and the harness now carries
  * it on `agentState.need.interview`. This synthesizes the block the card already
@@ -281,13 +281,12 @@ export function latestPendingQuestion(items: TranscriptItem[]): TranscriptItem |
  * richer (it has an id, a cursor, a result to reconcile against), so callers
  * pass what {@link latestPendingQuestion} found and this yields nothing when
  * there is one. The hand-back needs no matching: answering moves the session out
- * of `needs_user`, this returns null, and the transcript item arrives on its own
+ * of `blocked`, this returns null, and the transcript item arrives on its own
  * clock to stand as history.
  */
 export function pendingAskFromState(
-  need: { kind: 'question' | 'permission'; interview?: AgentInterview } | undefined,
+  need: { kind: string; interview?: AgentInterview } | undefined,
   status: SessionView['status'] | undefined,
-  phase: string | undefined,
   transcriptHasPending: boolean,
   interaction?: PendingInteractionWire,
 ): { item: TranscriptItem } | null {
@@ -301,7 +300,7 @@ export function pendingAskFromState(
       : undefined
   const questions = native?.length
     ? native
-    : phase === 'needs_user' && need?.kind === 'question'
+    : need?.kind === 'question'
       ? (need.interview?.questions ?? [])
       : []
   if (questions.length === 0) return null

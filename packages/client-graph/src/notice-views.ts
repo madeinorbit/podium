@@ -85,6 +85,9 @@ export class NoticeInteraction implements PendingInteractionCard {
   @lazy get actions() {
     return this.card.actions
   }
+  @lazy get inTerminal() {
+    return this.card.inTerminal
+  }
   @lazy get note() {
     // An answer on its way (POD-8064) waits for the session's machine while that machine is known
     // to be offline; the session is read once it is here.

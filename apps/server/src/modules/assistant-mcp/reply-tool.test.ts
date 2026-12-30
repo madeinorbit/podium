@@ -413,23 +413,46 @@ describe('an answer to a pending question', () => {
     expect((await h.o.store.interactions.get('ixn-trust'))?.status).toBe('asked')
   })
 
-  it('a plan verdict goes out as a message that names the connection', async () => {
+  const PLAN = { v: 1, plan: 'A toggle in settings.', autoAcceptOffered: false }
+
+  it('a plan verdict in a chat goes out through the connection, to the machine', async () => {
+    const h = await setup()
+    const sid = await h.seat(h.task.id)
+    const askId = await h.ask(sid, 'ixn-plan', { kind: 'plan-approval', payload: PLAN })
+    // The driver confirms it, as its machine's report would.
+    vi.spyOn(h.services.effects, 'awaitSettled').mockImplementation(async (id) => {
+      await vi.waitFor(async () =>
+        expect((await h.o.store.interactions.get('ixn-plan'))?.status).toBe('answered'),
+      )
+      return { ...(await h.o.store.effects.get(id)), result: { ok: true, ordered: true } } as never
+    })
+    const submitted = vi.spyOn(h.services.syncWrite, 'submitDetailed')
+    expect((await h.ok({ task: h.task.ref, choice: { askId, option: 'yes' } })).outcome).toBe(
+      'delivered',
+    )
+    expect(submitted.mock.calls[0]?.[1]).toMatchObject({ connectionId: h.connection.id })
+    expect((await h.o.store.interactions.get('ixn-plan'))?.answer).toEqual({
+      kind: 'plan-approval',
+      decision: 'approve',
+    })
+    expect(await h.o.store.machineCommands.get(answerCommandId('ixn-plan'))).toBeDefined()
+  })
+
+  it('a plan in a terminal is refused with the reason: nothing is sent and it stays open', async () => {
     const h = await setup()
     const sid = await h.seat(h.task.id)
     const askId = await h.ask(sid, 'ixn-plan', {
       kind: 'plan-approval',
       answerable: 'keystroke-emulated',
-      payload: { v: 1, plan: 'A toggle in settings.', autoAcceptOffered: false },
+      payload: PLAN,
     })
-    expect((await h.ok({ task: h.task.ref, choice: { askId, option: 'yes' } })).outcome).toBe(
-      'delivered',
+    const submitted = vi.spyOn(h.services.syncWrite, 'submitDetailed')
+    expect(await h.refused({ task: h.task.ref, choice: { askId, option: 'yes' } })).toMatch(
+      /plan waiting in a terminal.*Answer it at the terminal.*Nothing was sent/s,
     )
-    const command = await nextDeliverCommand(h.o.daemon, sid)
-    const { rowId } = command.body as { rowId: string }
-    expect(await h.message(rowId)).toMatchObject({
-      delegationRef: `connection:${h.connection.id}`,
-    })
-    expect((await h.typed(sid))[0]).toContain('Approved')
+    expect(submitted).not.toHaveBeenCalled()
+    expect(await h.typed(sid)).toEqual([])
+    expect((await h.o.store.interactions.get('ixn-plan'))?.status).toBe('asked')
   })
 
   /** The connection's answer to `ixn-late`, ordered while the machine is offline. */

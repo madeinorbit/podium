@@ -41,7 +41,7 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
   const router = useRouter()
   const answerSession = useAnswerSession()
   const continueSession = useCommands<MobileTrpc>().sessions.continueSession
-  const needsQuestion = session.agentState?.phase === 'needs_user'
+  const needsQuestion = session.agentState?.state === 'blocked'
   // The driver reports the menu and the id required to answer it (POD-9065).
   // Include that id in the revision (POD-9056) so we refetch when the stored
   // question arrives after the state change and the server replaces the row.
@@ -61,12 +61,11 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
   const fromState = pendingAskFromState(
     session.agentState?.need,
     session.status,
-    session.agentState?.phase,
     fromTranscript !== null,
     question,
   )
   const pending = fromTranscript ?? fromState?.item ?? null
-  const retryable = session.agentState?.phase === 'errored' && session.agentState.error?.retryable
+  const retryable = session.agentState?.state === 'error' && session.agentState.error?.retryable
   const base = sessionCardModel(session, issue, now)
   // The inline question card repeats the summary verbatim — drop the quote then.
   const model = pending ? { ...base, summary: null } : base
@@ -89,7 +88,7 @@ const NeedsYouCard = issueObserver(function NeedsYouCard({
             }
           >
             <AskQuestionCard
-              key={question?.id}
+              key={pending.id}
               item={pending}
               live
               interactionId={question?.id}

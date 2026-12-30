@@ -36,6 +36,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import type { MachineId, SessionId } from '@podium/model'
 import { CAP_TERMINAL_INPUT_BINARY_V1 } from '@podium/protocol'
 import type { SigningKeyPair } from '@podium/runtime/signing'
+import { agentStateBody } from '../agent-state-body'
 import { callerAddressOf, FakeClient, FakeDaemon, type Isolation } from './driver'
 import { LoadWrites } from './load-writes'
 import { LedgerFeed } from './pools'
@@ -822,7 +823,7 @@ class ActiveWorkspace {
     const reporter = this.reporters[this.daemons.indexOf(session.daemon)] as Reporter
     reporter.offer(`state:${session.id}`, {
       kind: 'sessionAgentState',
-      body: {
+      body: agentStateBody({
         sessionId: session.id,
         state: {
           phase: busy ? 'working' : 'idle',
@@ -830,7 +831,7 @@ class ActiveWorkspace {
           workingMsTotal: session.workingMsTotal,
           nativeSubagentCount: 0,
         },
-      },
+      }),
     })
     this.reportActivity(session, now)
   }

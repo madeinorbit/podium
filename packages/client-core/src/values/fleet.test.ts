@@ -9,7 +9,7 @@ function sess(over: Partial<SessionView> = {}): SessionView {
   return {
     sessionId: asSessionId(`s${seq}`),
     cwd: '/r/acme',
-    lastActiveAt: '2026-08-12T12:00:00.000Z',
+    activityAt: '2026-08-12T12:00:00.000Z',
     agentKind: 'claude-code',
     status: 'live' as SessionStatus,
     busy: false,
@@ -67,9 +67,17 @@ describe('deriveFleetPresence', () => {
     expect(m.present).toHaveLength(5)
   })
 
+  /** Its turn is over and this many agents of its own still work. */
+  const helpers = (agents: number): SessionView['agentState'] => ({
+    state: 'idle',
+    since: '2026-07-01T00:00:00.000Z',
+    outcome: 'done',
+    waitingOn: { agents, commands: 0, timers: 0 },
+  })
+
   test('native children are counted on awake sessions only', () => {
     const withKids = (n: number, over: Partial<SessionView> = {}) =>
-      sess({ ...over, agentState: { nativeSubagentCount: n } } as Partial<SessionView>)
+      sess({ ...over, agentState: helpers(n) })
     const m = deriveFleetPresence([withKids(3), withKids(4, { status: 'hibernated' })])
     // A parked process is not running four subagents; its last agentState says so
     // only because it was frozen mid-turn.
@@ -83,7 +91,7 @@ describe('deriveFleetPresence', () => {
     ).toBe('2 agents · 1 parked')
     expect(
       deriveFleetPresence([
-        sess({ agentState: { nativeSubagentCount: 2 } } as Partial<SessionView>),
+        sess({ agentState: helpers(2) }),
         sess({ status: 'hibernated' }),
       ]).label,
     ).toBe('2 agents · 1 parked · 2 native children')

@@ -6,6 +6,7 @@ import { referenceState } from '../../../../tests/worklist/diagnostics/reference
  * production hooks and projections run unchanged beneath the counters. */
 
 import { createHash } from 'node:crypto'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import {
   createKernelReplica,
   createSideCache,
@@ -16,9 +17,9 @@ import {
   rowKey,
 } from '@podium/client-core/replica'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
-import type { SessionView } from '@podium/client-core/session-values'
 import { missionLegacyStats } from '@podium/client-core/values'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { LOADING } from '@podium/client-graph/loading'
 import { MissionScreen as MissionScreenModel } from '@podium/client-graph/mission-screen'
 import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
@@ -32,14 +33,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { autorun } from 'mobx'
 import { type ReactNode, useCallback } from 'react'
 import { afterAll, afterEach, expect, it, vi } from 'vitest'
-import { buildCorpus } from '../../../../tests/worklist/harness/src/fixture'
+import { connectedCorpus } from '../../../../tests/worklist/harness/src/fixture/corpus'
 import { measureWork } from '../../../../tests/worklist/harness/src/work-meter'
 import type { MobilePool } from '../client/mobile-pool'
 import {
   ServerProfileContext,
   type ServerProfileContextValue,
 } from '../client/server-profile-context'
-import { renderWithMobileStore } from '../client/test-support'
+import { renderWithMobileStore, SilentSocket } from '../client/test-support'
 import type { MobileTrpc } from '../client/trpc'
 
 const state = vi.hoisted(() => ({
@@ -304,14 +305,19 @@ const { MissionDetailsScreen } = await import('./MissionDetailsScreen')
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-function kernelFixture(corpus: ReturnType<typeof buildCorpus>) {
+function kernelFixture(corpus: ReturnType<typeof connectedCorpus>) {
   const records = new Map<string, EntityRecord>()
+  const running = new Set<string>()
   let seq = 1
   const key = (entity: string, id: string) => `${entity}:${id}`
   const install = <K extends ReplicaKind>(kind: K, rows: ReplicaRows[K][]) => {
     const entity = entityForKind(kind)
     for (const value of rows) {
       const entityId = rowKey(kind, value)
+      if (kind === 'sessions') {
+        const { status } = value as ReplicaRows['sessions']
+        if (status === 'live' || status === 'starting') running.add(entityId)
+      }
       records.set(key(entity, entityId), { entity, entityId, value, provenance: { seq } })
     }
   }
@@ -336,6 +342,7 @@ function kernelFixture(corpus: ReturnType<typeof buildCorpus>) {
   })
   return {
     replica,
+    running,
     publish<K extends ReplicaKind>(kind: K, rows: ReplicaRows[K][]) {
       const entity = entityForKind(kind),
         keep = new Set(rows.map((row) => rowKey(kind, row)))
@@ -403,7 +410,7 @@ afterAll(() => vi.unstubAllEnvs())
 it('three mounted phone screens keep cumulative legacy derivations at zero (ON=true)', async () => {
   missionLegacyStats.enable()
   missionLegacyStats.reset()
-  const corpus = buildCorpus(1)
+  const corpus = connectedCorpus(1)
   const root = corpus.issueProjections
     .filter(
       (issue) =>
@@ -450,7 +457,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     status: 'exited',
     archived: true,
     createdAt: '2026-01-01T00:00:00Z',
-    lastActiveAt: '2026-01-01T00:00:00Z',
+    activityAt: '2026-01-01T00:00:00Z',
     stoppedAt: '2026-01-01T00:00:00Z',
     agentState: undefined,
     offer: undefined,
@@ -464,6 +471,14 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
   state.missionId = root.id
   state.host = createMobilePool(false)
 
+  // The fake server stays connected through all the checkpoints, including
+  // the minute advanced by the label-clock check. Answer both sockets' pings.
+  const send = SilentSocket.prototype.send
+  vi.spyOn(SilentSocket.prototype, 'send').mockImplementation(function (this: SilentSocket, data) {
+    send.call(this, data)
+    if (JSON.parse(data).type === 'ping')
+      queueMicrotask(() => this.recv(JSON.stringify({ type: 'pong' })))
+  })
   const now = vi.spyOn(Date, 'now').mockReturnValue(corpus.fixedNow)
   const phases: { phase: string; publications: number; derivations: number; rows: number }[] = []
   let release!: () => void
@@ -516,6 +531,10 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
       })
       throw error
     })
+    // This test owns the runtime attachment and its load windows.
+    await act(async () => {
+      reportAgents(state.pool!, undefined, feed.replica, feed.running)
+    })
     return { view, feed }
   }
   async function checkpoint(phase: string, parity = true) {
@@ -559,7 +578,8 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
       // The redesigned deck replaced the literal summaries upstream pinned
       // here; the settled outputs are pinned by the digests below.
       // D3 seats, D5/D6 words, FullDeck buckets and the observed label clock
-      // each have exact old/new text proofs attached to this issue. Tasks is unchanged.
+      // each have exact old/new text proofs attached to this issue. A live agent
+      // now counts past 15 quiet minutes. Open offers read "Needs you".
       // Exact settled outputs include the intended initial list window.
       for (const [index, id] of ids.entries()) {
         expect(
@@ -611,7 +631,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
       ? {
           ...session,
           title: 'Phone feed seat',
-          lastActiveAt: new Date(corpus.fixedNow + 1_000).toISOString(),
+          activityAt: new Date(corpus.fixedNow + 1_000).toISOString(),
         }
       : session,
   )

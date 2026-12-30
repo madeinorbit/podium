@@ -3,26 +3,16 @@
  * spec §4 "Where they come from", terminal row).
  *
  * ---------------------------------------------------------------------------
- * THE INPUT IS `AgentRuntimeState`, NOT THE HOOK CHANNEL
+ * THE INPUT IS `AgentState`, NOT THE HOOK CHANNEL
  * ---------------------------------------------------------------------------
- * The spec names two terminal sources: the Claude hook channel
- * (`PermissionRequest`, Stop-with-question verdicts) and the screen classifier.
- * Both of them ALREADY converge, on the daemon, into one normalized value —
- * `AgentRuntimeState`, whose `stateSource` field says which of them won. So this
- * module reads the convergence rather than the two tributaries:
+ * The daemon turns everything it hears of an agent into one `AgentState`, from
+ * one source per session. So this module reads that value rather than hooks or
+ * screens:
  *
  *  - it cannot drift from what the rest of Podium believes about the session,
  *    because it is reading the same value the badge and the inbox read;
- *  - it needs no second hook subscription, no second classifier invocation, and
- *    no change to the observation path — which is what makes "existing UI
- *    behavior unchanged; the aggregate observes" true by construction;
- *  - `stateSource` maps 1:1 onto the spec's `source` vocabulary, so provenance
- *    is carried rather than guessed.
- *
- * What this costs, stated plainly: the aggregate sees the WINNER of the
- * daemon's source arbitration, not every observation. If a hook and the
- * classifier disagree, the aggregate hears the hook — which is the right answer
- * and also the only one the rest of the app acts on.
+ *  - one request is one `blocked` with one `since`, however often it is
+ *    reported, so `since` is its identity.
  *
  * ---------------------------------------------------------------------------
  * EVERY FUNCTION HERE IS PURE
@@ -34,7 +24,7 @@
  */
 
 import { createHash } from 'node:crypto'
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { AgentInterview, AgentState, SessionId } from '@podium/model'
 import type {
   InteractionAnswerability,
   InteractionAskSpec,
@@ -66,16 +56,42 @@ export interface SynthesizedAsk {
 }
 
 /**
- * `stateSource` → the spec's provenance vocabulary.
+ * Whether the ask has an item in the transcript, as the row's `source` says it
+ * (`hasTranscriptCard`): a dialog the CLI draws itself has none, and its answer
+ * is typed against the options that were read off the screen.
  *
- * `poll` maps to `screen-classifier` rather than getting an arm of its own: a
- * polled observation is a read of the SCREEN, and what the consumer obligation
- * turns on is whether identity is reliable — which for anything scraped it is
- * not. An absent source is treated the same way, because "we don't know how we
- * learned this" must never be more trusted than "we scraped it".
+ * The transcript's last question can be an EARLIER one, long answered. It is
+ * this ask's only when it asks the same thing; a state that says nothing of
+ * what is asked leaves nothing to compare.
  */
-export function sourceFor(state: AgentRuntimeState): InteractionSource {
-  return state.stateSource === 'hook' ? 'hook' : 'screen-classifier'
+export function transcriptAsks(
+  transcript: readonly QuestionPromptInput[] | undefined,
+  interview: AgentInterview | undefined,
+): transcript is readonly QuestionPromptInput[] {
+  if (transcript === undefined) return false
+  const onScreen = interview?.questions[0]?.question
+  const written = transcript[0]?.question
+  if (onScreen === undefined || written === undefined) return true
+  // The state's copy is cut at the machine and ends in an ellipsis.
+  return (
+    written === onScreen || (onScreen.endsWith('…') && written.startsWith(onScreen.slice(0, -1)))
+  )
+}
+
+/** The tool Claude asks to use when its plan is ready. */
+const PLAN_TOOL = 'ExitPlanMode'
+
+/**
+ * A plan that waits for approval. It arrives on two channels: as the agent's own word for it, and as
+ * a permission request of {@link PLAN_TOOL}. Either way it is one plan card, raised from the state;
+ * {@link isPlanPermission} is the driver's copy of the same request.
+ */
+export function asksForPlan(need: AgentState['need']): boolean {
+  return need?.kind === 'plan' || (need?.kind === 'permission' && need.ask?.toolName === PLAN_TOOL)
+}
+
+export function isPlanPermission(ask: InteractionAskSpec): boolean {
+  return ask.kind === 'permission' && ask.payload.toolName === PLAN_TOOL
 }
 
 /**
@@ -115,11 +131,8 @@ export function hasReliableIdentity(source: InteractionSource): boolean {
  * person would use to decide the two asks are the same question.
  *
  * `occurrence` is what stops that same reasoning from merging two GENUINELY
- * distinct asks. It is supplied only when {@link hasReliableIdentity}, and it is
- * the one place a timestamp legitimately enters the hash — the plan's pitfall
- * ("timestamps in the hash ⇒ duplicates") is about the classifier path, where
- * duplicates are the thing being suppressed. Here duplicates are the thing being
- * PRESERVED, so the discriminator is the point.
+ * distinct asks. An agent's state supplies the moment it was asked, which a
+ * restatement keeps; a caller of `ask()` only when {@link hasReliableIdentity}.
  */
 export function interactionFingerprint(
   sessionId: SessionId,
@@ -157,8 +170,7 @@ export function interactionFingerprint(
  * The one entry point: what ask, if any, does this state represent?
  *
  * Returns null for every state that is not a blocking ask — which is most of
- * them, and deliberately includes `idle` with an `open_todos` or `question`
- * verdict. An agent that STOPPED with a question in its last message is not
+ * them, and deliberately includes every `idle`. An agent that STOPPED with a question in its last message is not
  * blocked on a menu; it is done, and the existing nudge/inbox machinery already
  * owns that case. Minting interactions for it would flood the aggregate with
  * rows nothing can answer structurally, and dilute the property §4 is for: an
@@ -166,7 +178,7 @@ export function interactionFingerprint(
  */
 export function synthesizeAsk(
   sessionId: SessionId,
-  state: AgentRuntimeState,
+  state: AgentState,
   options: {
     readonly questionOptions?: QuestionPromptInput[]
     /** Who a `login` ask names: the session's credential, when it has one. */
@@ -175,18 +187,18 @@ export function synthesizeAsk(
 ): SynthesizedAsk | null {
   const spec = specFor(state, options.questionOptions, options.provider)
   if (!spec) return null
-  const source = sourceFor(state)
-  // THE OCCURRENCE DISCRIMINATOR, for a source whose asks are real events.
-  // `since` is the instant of the phase change that reported this ask, so two
-  // sequential `Bash: ls` prompts — two `needs_user` transitions — hash apart
-  // and stay two enumerable asks. A classifier observation gets none, so its
-  // re-renders collapse.
-  const occurrence = hasReliableIdentity(source) ? state.since : undefined
+  const drawn =
+    spec.kind === 'question' && !transcriptAsks(options.questionOptions, state.need?.interview)
+  const source: InteractionSource = drawn ? 'screen-classifier' : 'hook'
   return {
     spec,
     source,
     answerable: TERMINAL_ANSWERABILITY,
-    fingerprint: interactionFingerprint(sessionId, spec, occurrence),
+    // THE OCCURRENCE is when it was asked: two sequential `Bash: ls` prompts stay
+    // two asks, and one prompt reported twice stays one. The source is in it
+    // because a question whose transcript item is stored a moment later is
+    // answered another way: that row replaces the first.
+    fingerprint: interactionFingerprint(sessionId, spec, `${state.since} ${source}`),
   }
 }
 
@@ -217,19 +229,18 @@ export interface QuestionPromptInput {
  */
 
 function specFor(
-  state: AgentRuntimeState,
+  state: AgentState,
   questionOptions: QuestionPromptInput[] | undefined,
   provider?: string,
 ): InteractionAskSpec | null {
-  if (state.phase === 'needs_user') {
+  if (state.state === 'blocked') {
     // AN UNREADABLE PROMPT IS STILL A BLOCKED SESSION (POD-2414).
     //
-    // `needs_user` with no classified `need` is what an older daemon reports,
-    // and what the observation path reports when it can see the session is
-    // waiting and cannot say what for. Returning null here — which is what this
-    // did — meant the ONE phase that literally means "a person has to do
-    // something" produced nothing to do it from, and `onStateChanged` then
-    // superseded whatever row was open. A question with no options is the
+    // `blocked` with no `need` is what the daemon reports when the agent says it
+    // waits and its request did not follow in time, or never does. Returning
+    // null here would leave the ONE state that literally means "a person has to
+    // do something" with nothing to do it from, and `onStateChanged` would then
+    // supersede whatever row was open. A question with no options is the
     // honest rendering: the aggregate says the session is blocked, the delivery
     // gate refuses to type digits at a menu it never read, and the card reads
     // "go look" rather than not existing.
@@ -239,7 +250,20 @@ function specFor(
         payload: { v: 1, questions: normalizeQuestions(undefined, UNREADABLE_PROMPT) },
       }
     }
-    if (state.need?.kind === 'permission') {
+    if (asksForPlan(state.need)) {
+      return {
+        kind: 'plan-approval',
+        payload: {
+          v: 1,
+          plan: state.need.ask?.detail ?? state.need.summary ?? '',
+          // The plan menu's auto-accept row exists on Claude, but nothing in the
+          // observed state proves it was drawn. Claiming it was would invite an
+          // answer the digit path cannot deliver.
+          autoAcceptOffered: false,
+        },
+      }
+    }
+    if (state.need.kind === 'permission') {
       return {
         kind: 'permission',
         payload: {
@@ -253,7 +277,7 @@ function specFor(
         },
       }
     }
-    if (state.need?.kind === 'question') {
+    if (state.need.kind === 'question') {
       // THE SCREEN'S OWN OPTIONS, WHEN THE TRANSCRIPT HAS NONE (POD-2414).
       //
       // `questionOptions` is read out of the transcript's last AskUserQuestion,
@@ -276,28 +300,18 @@ function specFor(
         payload: {
           v: 1,
           questions: normalizeQuestions(
-            questionOptions ?? state.need.interview?.questions,
+            transcriptAsks(questionOptions, state.need.interview)
+              ? questionOptions
+              : state.need.interview?.questions,
             state.need.summary,
           ),
         },
       }
     }
-    return null
-  }
-  // Plan mode: the agent stopped for a verdict on a plan it wrote. This is the
-  // one `idle` verdict that IS a blocking ask — the session will not proceed
-  // until somebody approves or redirects.
-  if (state.phase === 'idle' && state.idle?.kind === 'approval') {
+    // Signed out in the middle of its work: the ask a sign-in failure opens too.
     return {
-      kind: 'plan-approval',
-      payload: {
-        v: 1,
-        plan: state.idle.summary ?? '',
-        // The plan menu's auto-accept row exists on Claude, but nothing in the
-        // observed state proves it was drawn. Claiming it was would invite an
-        // answer the digit path cannot deliver.
-        autoAcceptOffered: false,
-      },
+      kind: 'login',
+      payload: { v: 1, provider: provider ?? 'unknown', reason: 'auth-expired' },
     }
   }
   // THE ROUTING RULE (contract `FailureDisposition`), through the ONE gate:
@@ -309,7 +323,7 @@ function specFor(
   // causal `TurnFailed` path reaches the same table, and a second copy of
   // "which failures need a human" is how one family's blocked sessions become
   // invisible again.
-  if (state.phase === 'errored' && state.error) {
+  if (state.state === 'error' && state.error) {
     return materializeFailure({
       evidence: 'agent-state',
       errorClass: state.error.class,
@@ -331,7 +345,7 @@ function specFor(
  * that never touches the PTY still know the ask's shape.
  */
 export function normalizeQuestions(
-  raw: QuestionPromptInput[] | undefined,
+  raw: readonly QuestionPromptInput[] | undefined,
   fallbackSummary: string | undefined,
 ): QuestionPrompt[] {
   const source = raw && raw.length > 0 ? raw : []

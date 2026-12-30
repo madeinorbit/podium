@@ -1,18 +1,12 @@
-/**
- * LISTS ORDER BY THE ACTIVITY TIME; DECISIONS KEEP THE RECORD'S TIME (POD-8048).
- *
- * A session's activity time is the newer of its record's `lastActiveAt` and its activity
- * reading (the activity feed, POD-8049). Every list order, "most recent" pick and shown age
- * reads it, so a session in a long turn stays at the top while it works. Unread, markRead and
- * retention keep the record's time: the same on every client app and offline.
- *
- * The world: one task with three working sessions A, B and C whose records stand at their turn
- * starts (A oldest). Their readings then say otherwise.
- */
-
+/** Running sessions order by the activity feed, stopped ones by the last stop.
+ * A feed tick can reorder a list without lighting the dot or moving a read mark. */
 import '@podium/client-graph/synced-models'
 import { compareRecency } from '@podium/client-core/focus'
-import { type SessionView, sessionActivityAt } from '@podium/client-core/session-values'
+import {
+  type SessionView,
+  sessionActivityAt,
+  sessionView,
+} from '@podium/client-core/session-values'
 import { pickPaneSession, repoUsageAt } from '@podium/client-core/values'
 import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
@@ -24,6 +18,7 @@ import { missionView } from './mission-view'
 import type { SessionModel } from './models'
 import { navigationActivity } from './navigation-activity'
 import { MobxPool } from './pool'
+import { sessionRow } from './session-row'
 import { worklistView } from './worklist/view-model'
 
 const T0 = Date.parse('2026-12-11T09:00:00.000Z')
@@ -55,17 +50,17 @@ const session = (id: keyof typeof RECORD) => ({
   status: 'live',
   archived: false,
   createdAt: RECORD[id],
-  lastActiveAt: RECORD[id],
+  activityAt: RECORD[id],
   readAt: iso(T0 + 3_000),
-  agentState: { phase: 'working', since: RECORD[id] },
+  agentState: { state: 'working', since: RECORD[id] },
 })
 
-type Entry = { id: string; activityAt: string; busy: boolean; live: boolean }
-const entry = (id: string, ms: number, live = true): Entry => ({
+const entry = (id: string, ms: number, live = true) => ({
   id,
   activityAt: iso(ms),
   busy: true,
   live,
+  agent: null,
 })
 
 function world(options: { loader?: boolean } = {}) {
@@ -237,7 +232,7 @@ describe('M1: most recent picks read the activity time', () => {
 })
 
 describe('M3, M4: usage and shown ages read the activity time', () => {
-  it("repository usage and a row's age take the reading; a row without a model takes its record", () => {
+  it("repository usage and a row's age take the reading; an older live reading wins too", () => {
     const { pool, feed, models } = world()
     try {
       const repo = { path: '/repo', worktrees: [] }
@@ -248,10 +243,15 @@ describe('M3, M4: usage and shown ages read the activity time', () => {
       expect(seen.get()).toEqual({ usage: T0 + 2_000, age: RECORD.A })
       feed({ kind: 'snapshot', entries: [entry('A', T0 + 9 * 60_000)] })
       expect(seen.get()).toEqual({ usage: T0 + 9 * 60_000, age: iso(T0 + 9 * 60_000) })
-      // A reading behind the record leaves the record's own string.
-      feed({ kind: 'update', changed: [entry('A', T0 - 60_000)], removed: [] })
-      expect(seen.get().age).toBe(RECORD.A)
-      expect(sessionActivityAt({ lastActiveAt: RECORD.B })).toBe(RECORD.B)
+      // The machine clock can be behind. Its reading still wins.
+      feed({
+        kind: 'update',
+        changed: [entry('A', T0 - 60_000), entry('B', T0 - 65_000), entry('C', T0 - 70_000)],
+        removed: [],
+      })
+      expect(seen.get().age).toBe(iso(T0 - 60_000))
+      expect(pool.issueObject('task').tipActivityAt).toBe(iso(T0 - 60_000))
+      expect(sessionActivityAt({ activityAt: RECORD.B })).toBe(RECORD.B)
       seen.stop()
     } finally {
       pool.dispose()
@@ -259,14 +259,14 @@ describe('M3, M4: usage and shown ages read the activity time', () => {
   })
 })
 
-describe('K1 to K3: decisions read the record time, reading or none (4)', () => {
+describe('unread and the read mark follow the last finished turn', () => {
   /** Every decision this task keeps on the record, read as a screen would. */
   const decisions = (pool: MobxPool, models: () => SessionModel[]) => ({
     issueUnread: pool.issueObject('task').unread,
     sessionUnread: models().map((s) => s.unread),
     rowUnread: worklistView(pool).row(pool.issueObject('task')).emphasizeUnread,
     retained: worklistView(pool).row(pool.issueObject('task')).retained,
-    recordTimes: models().map((s) => s.activityMs),
+    finishes: models().map((s) => s.turnFinishedAt),
     // markRead's cover for an issue (`coveringReadAt`, the navigation activity).
     cover: navigationActivity(pool).activityAt('task'),
   })
@@ -277,7 +277,7 @@ describe('K1 to K3: decisions read the record time, reading or none (4)', () => 
       const seen = watch(() => decisions(pool, models))
       const without = seen.get()
       expect(without.issueUnread).toBe(false)
-      expect(without.cover).toBe(RECORD.C)
+      expect(without.cover).toBe(issue.updatedAt)
       // Every reading is newer than the read cursor.
       feed({
         kind: 'snapshot',
@@ -294,4 +294,63 @@ describe('K1 to K3: decisions read the record time, reading or none (4)', () => 
       pool.dispose()
     }
   })
+})
+
+it('a cold offline list uses cached activity for a running session and final values after a stop', () => {
+  const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: NOW }))
+  const { live } = liveFixture(pool, () => NOW)
+  const active = iso(T0 + 8_000)
+  const finished = iso(T0 + 7_000)
+  const older = iso(T0 + 4_000)
+  // The cache predates the stop of A and C, and the record of B still has an older run.
+  live.seedCachedReadings(
+    (['A', 'B', 'C'] as const).map((id) => ({
+      topic: 'session.activity',
+      id,
+      observedAt: NOW,
+      value: {
+        activityAt: id === 'B' ? iso(T0 + 6_000) : iso(NOW),
+        active: false,
+        busy: false,
+        lastInputAt: null,
+        lastOutputAt: null,
+      },
+    })),
+  )
+  pool.apply({
+    type: 'replace',
+    rows: [
+      { kind: 'issue', id: 'task', value: issue as never },
+      ...(['A', 'B', 'C'] as const).map((id) => ({
+        kind: 'session' as const,
+        id,
+        value: sessionView({
+          ...session(id),
+          status: id === 'B' ? 'live' : id === 'A' ? 'hibernated' : 'exited',
+          finalActivityAt: id === 'A' ? active : id === 'B' ? iso(NOW) : older,
+          finalTurnFinishedAt: id === 'C' ? RECORD.C : finished,
+        }) as never,
+      })),
+    ],
+  })
+  try {
+    const models = (['A', 'B', 'C'] as const).map((id) => pool.sessionObject(id))
+    const rows = models.map((model) => {
+      const row = sessionRow(pool, model.id)
+      if (!row || typeof row === 'symbol') throw new Error('Missing offline session')
+      return row
+    })
+    expect(rows.sort((a, b) => compareRecency(a, b, NOW)).map((s) => s.sessionId)).toEqual([
+      'A',
+      'B',
+      'C',
+    ])
+    expect(pool.queries.ids({ kind: 'headerRecentSession' })).toEqual(['A'])
+    expect(models.map((s) => s.activityAt)).toEqual([active, iso(T0 + 6_000), older])
+    expect(models.map((s) => s.turnFinishedAt)).toEqual([finished, null, RECORD.C])
+    expect(models.map((s) => s.unread)).toEqual([true, false, false])
+    expect(pool.issueObject('task').unread).toBe(true)
+  } finally {
+    pool.dispose()
+  }
 })

@@ -1,7 +1,7 @@
-import type { AgentRuntimeState } from '@podium/model'
+import { type AgentRuntimeState, type AgentState, agentStateFromRuntime } from '@podium/model'
 import { describe, expect, it } from 'vitest'
-import type { IssueViewModel } from '../values/issue-type'
 import type { SessionView, SessionViewInput } from '../session-values'
+import type { IssueViewModel } from '../values/issue-type'
 import { formatClock, motionPhase, motionTiming } from './index'
 
 const NOW = Date.parse('2026-07-06T12:00:00.000Z')
@@ -10,9 +10,10 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
   return {
     sessionId: 's1',
     cwd: '/r/acme',
-    lastActiveAt: new Date(NOW - 3_600_000).toISOString(),
+    activityAt: new Date(NOW - 3_600_000).toISOString(),
     agentKind: 'claude-code',
     status: 'live',
+    machineOnline: true,
     busy: false,
     archived: false,
     title: 'some title',
@@ -20,13 +21,14 @@ function sess(over: Partial<SessionViewInput> = {}): SessionView {
   } as unknown as SessionView
 }
 
-function agentState(over: Partial<AgentRuntimeState>): AgentRuntimeState {
-  return {
+/** What the old detection reported, read as every client reads a record. */
+function agentState(over: Partial<AgentRuntimeState>): AgentState | undefined {
+  return agentStateFromRuntime({
     phase: 'unknown',
     since: new Date(NOW - 60_000).toISOString(),
     nativeSubagentCount: 0,
     ...over,
-  } as AgentRuntimeState
+  } as AgentRuntimeState)
 }
 
 describe('motionPhase — the four phases of the motion grammar', () => {
@@ -40,12 +42,11 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     expect(motionPhase(sess({ agentState: agentState({ phase: 'errored' }) }))).toBe('waiting')
   })
 
-  it('idle with a pending verdict (question/approval) is waiting', () => {
-    for (const kind of ['question', 'approval'] as const) {
-      expect(motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind } }) }))).toBe(
-        'waiting',
-      )
-    }
+  it('a turn that ends on a question in plain text is finished; a plan to approve waits', () => {
+    const ended = (kind: 'question' | 'approval') =>
+      motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind } }) }))
+    expect(ended('question')).toBe('done')
+    expect(ended('approval')).toBe('waiting')
   })
 
   it('a turn that ended with open todos is done, not waiting (POD-415)', () => {
@@ -88,11 +89,10 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     )
   })
 
-  it('a finished run (idle done / ended) is done', () => {
+  it('a finished turn is done', () => {
     expect(
       motionPhase(sess({ agentState: agentState({ phase: 'idle', idle: { kind: 'done' } }) })),
     ).toBe('done')
-    expect(motionPhase(sess({ agentState: agentState({ phase: 'ended' }) }))).toBe('done')
   })
 
   it('a hibernated session keeps its last phase (parked needs-input stays waiting)', () => {
@@ -106,9 +106,9 @@ describe('motionPhase — the four phases of the motion grammar', () => {
     expect(motionPhase(sess({ agentKind: 'shell', busy: false }))).toBe('queued')
   })
 
-  it('booting / exited / uninstrumented-quiet sessions are queued (dim stillness)', () => {
+  it('an empty start and an unknown session are quiet, an exit is done', () => {
     expect(motionPhase(sess({ status: 'starting' }))).toBe('queued')
-    expect(motionPhase(sess({ status: 'exited' }))).toBe('queued')
+    expect(motionPhase(sess({ status: 'exited' }))).toBe('done')
     expect(motionPhase(sess())).toBe('queued') // live but no agentState yet
   })
 })

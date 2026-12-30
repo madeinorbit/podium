@@ -151,7 +151,7 @@ async function world(history: number): Promise<World> {
           exitCode: null,
           durableLabel: `podium-${s.id}`,
           createdAt: s.createdAt,
-          lastActiveAt: s.lastActiveAt,
+          finalActivityAt: s.finalActivityAt,
           lastResumedAt: null,
           archived: s.archived,
           workState: null,
@@ -166,7 +166,7 @@ async function world(history: number): Promise<World> {
   ;(store as unknown as { db: SqlDatabase }).db.exec('ANALYZE')
   const now = Math.max(
     ...corpus.issues.map((issue) => Date.parse(issue.updatedAt)),
-    ...corpus.sessions.map((session) => Date.parse(session.lastActiveAt)),
+    ...corpus.sessions.map((session) => Date.parse(session.finalActivityAt)),
   )
   const made: World = {
     dir,

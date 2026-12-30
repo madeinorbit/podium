@@ -27,14 +27,15 @@ describe('wire protocol version', () => {
 })
 
 describe('version support classification', () => {
-  it('requires clients to update to read the transcript set (wire 8)', () => {
-    expect([MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]).toEqual([8, 8])
+  it('requires clients to update to read agent state from the activity feed (wire 9)', () => {
+    expect([MIN_CLIENT_WIRE_VERSION, CLIENT_WIRE_VERSION]).toEqual([9, 9])
     expect(versionSupport(7)).toBe('too-old')
     expect(versionSupport({ min: 6, max: 7 })).toBe('too-old')
-    expect(versionSupport(8)).toBe('ok')
+    expect(versionSupport(8)).toBe('too-old')
+    expect(versionSupport(9)).toBe('ok')
   })
   it('admits an older daemon, so it can link and be updated', () => {
-    expect([MIN_ADMITTED_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION]).toEqual([3, 6])
+    expect([MIN_ADMITTED_DAEMON_WIRE_VERSION, DAEMON_WIRE_VERSION]).toEqual([3, 7])
     const deployed = { min: 3, max: 4 }
     expect(versionSupport(deployed, DAEMON_WIRE_VERSION, MIN_ADMITTED_DAEMON_WIRE_VERSION)).toBe(
       'ok',

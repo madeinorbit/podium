@@ -77,7 +77,7 @@ const session = (id: string, seq: number): RowRecord =>
       status: 'exited',
       archived: true,
       createdAt: old,
-      lastActiveAt: old,
+      activityAt: old,
     },
   }) as RowRecord
 // The target's artifact is a record of its own (POD-6764): the link opens it.

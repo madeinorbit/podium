@@ -14,6 +14,10 @@ mod common;
 mod screen;
 
 #[allow(dead_code)]
+#[path = "../src/status.rs"]
+mod status;
+
+#[allow(dead_code)]
 #[path = "../src/args.rs"]
 mod args;
 
@@ -399,14 +403,14 @@ fn a_resize_sends_a_reset_picture_to_every_opted_in_connection() {
     );
 }
 
-/// WELCOME ends with a features byte (bit 0 = screen), and `version` says
-/// features=3 (the screen, then `--pipe-env`, POD-7378). A host without a pty keeps no screen: it says so, and answers
+/// WELCOME ends with a features byte (bit 0 = screen, bit 1 = status), and `version` says
+/// features=4 (OSC 7501). A host without a pty keeps no screen: it says so, and answers
 /// PICTURE as any host answers an unknown frame.
 #[test]
 fn the_welcome_announces_the_screen() {
     let out = Command::new(BIN).arg("version").output().unwrap();
     let v = String::from_utf8_lossy(&out.stdout);
-    assert!(v.trim_end().ends_with(" features=3"), "{v}");
+    assert!(v.trim_end().ends_with(" features=4"), "{v}");
 
     let dir = Scratch::new("pic-welcome");
     let (pty, nopty) = (dir.path("a.sock"), dir.path("b.sock"));
@@ -425,7 +429,7 @@ fn the_welcome_announces_the_screen() {
     hosts.track(&a);
     let (mut b, _) = Conn::open(&nopty, READER, u64::MAX);
     hosts.track(&b);
-    assert_eq!((a.welcome.len(), a.welcome[32]), (33, 1));
+    assert_eq!((a.welcome.len(), a.welcome[32]), (33, 3));
     assert_eq!((b.welcome.len(), b.welcome[32]), (33, 0));
 
     b.send(&frame(C_PICTURE, &[]));

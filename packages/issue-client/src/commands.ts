@@ -415,8 +415,8 @@ type ShowWire = IssueShowWire<ShowSession>
  * `@podium/model` and are not repeated here (POD-366).
  *
  * The three extra keys are kept deliberately rather than deleted with the copy.
- * The current server collapses `name`/`title` into `label` and `agentState.phase`
- * into `phase` before sending (modules/issues/service/reads.ts), so a
+ * The current server collapses `name`/`title` into `label` and what the agent does
+ * into `state` before sending (modules/issues/service/reads.ts), so a
  * same-version server never populates them. But this client also runs against a
  * REMOTE relay, so it can meet an older server that still sends the unflattened
  * shape. Tightening the read here would be a behaviour change dressed as a
@@ -435,7 +435,6 @@ type ShowSession = IssueTreeSession & {
   title?: string
   observedModel?: string
   observedEffort?: string
-  agentState?: { phase?: string }
 }
 
 /** One comment as the show renderer prints it (issues.comments payload, #175). */
@@ -458,12 +457,12 @@ async function fetchComments(c: IssueTrpc, id: string): Promise<ShowComment[]> {
 
 /**
  * Actionable session state for managers: process status when not live, else
- * agent phase. `needs_user` → `blocked` (the spawn-check vocabulary).
+ * what its agent does (`AgentState.state`, whose `blocked` is the spawn-check's word).
  */
 export function sessionStateLabel(s: {
   status: string
-  phase?: string
-  agentState?: { phase?: string }
+  state?: string
+  agentState?: { state?: string }
 }): string {
   if (s.status === 'exited') return 'exited'
   if (s.status === 'hibernated') return 'hibernated'
@@ -471,9 +470,9 @@ export function sessionStateLabel(s: {
   // The server sends the shown status: `reconnecting` over a running session
   // whose machine it has no daemon link to (`shownSessionStatus`, ADR 12 D1).
   if (s.status === 'reconnecting') return 'reconnecting'
-  const phase = s.phase ?? s.agentState?.phase
-  if (phase === 'needs_user') return 'blocked'
-  if (phase) return phase
+  // `issues.get` hands the session with its whole agent state, the tree with the word alone.
+  const state = s.state ?? s.agentState?.state
+  if (state) return state
   return s.status === 'live' ? 'unknown' : s.status
 }
 

@@ -31,7 +31,6 @@ import {
   coordinatedSeat,
   coordinatorLive,
   leafTasks,
-  sessionWorkingFact,
 } from '@podium/model/browser'
 import { expect } from 'vitest'
 import type { MobileScreenInput } from './mobile-screens-snapshot'
@@ -154,7 +153,7 @@ function referenceProgress(source: ReferenceState, rootId?: string) {
       own.length > 0 ||
         Boolean(issue.memberSessionIds?.length) ||
         sessions.some((session) => session.refIssueId === id),
-      [...own, ...members].some((session) => !session.archived && sessionWorkingFact(session)),
+      [...own, ...members].some((session) => isSessionWorking(session)),
     )
   })
   facts.progress.set(rootId ?? '', progress)
@@ -500,7 +499,7 @@ export function expectMobileScreens(
       crew: row.sessions.map((session) => ({
         id: session.sessionId,
         home: session.issueId,
-        phase: session.agentState?.phase,
+        agentState: session.agentState?.state,
         status: session.status,
         archived: session.archived,
         offer: Boolean(session.offer),
@@ -534,7 +533,7 @@ export function expectMobileScreens(
               crew: child.sessions.map((session) => ({
                 id: session.sessionId,
                 issueId: session.issueId,
-                phase: session.agentState?.phase,
+                agentState: session.agentState?.state,
                 status: session.status,
                 archived: session.archived,
               })),

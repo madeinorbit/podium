@@ -46,7 +46,7 @@ it('a session follows its sleeping guest through a wake without an outage alert'
           cwd: '/repo',
           title: 'Agent',
           archived: false,
-          lastActiveAt: at,
+          activityAt: at,
         },
       },
     ],

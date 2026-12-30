@@ -555,7 +555,7 @@ describe('POD-6155 — feed passes read grants in one grouped query', () => {
                     exitCode: 0,
                     durableLabel: id,
                     createdAt: '2026-11-11T00:00:00.000Z',
-                    lastActiveAt: '2026-11-11T00:00:00.000Z',
+                    finalActivityAt: '2026-11-11T00:00:00.000Z',
                     lastResumedAt: null,
                     machineId: store.hostMachine!.id,
                     issueId: null,

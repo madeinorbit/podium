@@ -38,7 +38,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { S3Fake } from '@podium/blob-store/s3-fake'
-import { asWorkspaceId } from '@podium/model'
+import { asSessionId, asWorkspaceId } from '@podium/model'
 import { WORKSPACE_DELETED_CLOSE, WORKSPACE_SUSPENDED_CLOSE } from '@podium/protocol'
 import { getTableName, type Table } from 'drizzle-orm'
 import * as pgOnlyTables from '../../migrations/pg/pg-only-tables'
@@ -49,6 +49,7 @@ import { TABLE_MANIFEST } from '../../store/workspace-manifest'
 import { PURGE_KEEP } from '../../store/workspace-purge'
 import { JOB_CHANNEL } from '../../store/workspace-wake-up-pg'
 import { LifecycleRefusal } from '../../workspace-lifecycle'
+import { agentStateBody, savedWorkingTimes } from '../agent-state-body'
 import type { CloseRecord, WorkspaceDriver } from './driver'
 import { check, number, round, waitUntil, writeResult } from './figures'
 import { operatorFetch } from './operator-fetch'
@@ -382,32 +383,16 @@ async function commandState(query: Query, workspaceId: string, id: string) {
 function agentStateReport(driver: WorkspaceDriver, workingMsTotal: number) {
   return {
     kind: 'sessionAgentState',
-    body: {
-      sessionId: driver.workspace.sessionId,
+    body: agentStateBody({
+      sessionId: asSessionId(driver.workspace.sessionId),
       state: {
         phase: 'idle',
         since: new Date().toISOString(),
         workingMsTotal,
         nativeSubagentCount: 0,
       },
-    },
+    }),
   }
-}
-
-async function workingMsOf(query: Query, driver: WorkspaceDriver): Promise<number | undefined> {
-  const row = (
-    await query<Record<string, unknown>>(
-      'SELECT * FROM sessions WHERE workspace_id = $1 AND id = $2',
-      [driver.workspace.id, driver.workspace.sessionId],
-    )
-  )[0]
-  if (!row) return undefined
-  const raw = row.agent_state_json
-  const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
-    workingMsTotal?: number
-  } | null
-  const total = row.working_ms_total ?? state?.workingMsTotal
-  return total === undefined || total === null ? undefined : Number(total)
 }
 
 async function savedThrough(query: Query, driver: WorkspaceDriver): Promise<number> {
@@ -866,8 +851,12 @@ async function run(life: LifeRig): Promise<void> {
     !Number.isNaN(jobRan),
     `A's due job ran ${timings.lift_to_job_ms} ms after the lift`,
   )
+  const workingMs = async () => {
+    const id = a.workspace.sessionId
+    return (await savedWorkingTimes(rig.database.url, A, [id])).get(id)
+  }
   const applied = await waitUntil(
-    async () => (await workingMsOf(query, a)) === 4_243_000,
+    async () => (await workingMs()) === 4_243_000,
     "A's saved reports applied",
     10_000,
     100,
@@ -877,7 +866,7 @@ async function run(life: LifeRig): Promise<void> {
     !Number.isNaN(applied) &&
       a.daemon.reportsWaiting === 0 &&
       (await savedThrough(query, a)) >= savedA.through,
-    `A's session working time ${await workingMsOf(query, a)} (the last saved report: 4243000); ` +
+    `A's session working time ${await workingMs()} (the last saved report: 4243000); ` +
       `saved through ${await savedThrough(query, a)} (the daemon saved through ${savedA.through})`,
   )
   const expired = await waitUntil(

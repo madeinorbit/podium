@@ -1,5 +1,5 @@
 /** One route, another session (POD-9240): what one chat holds never shows in the next. */
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import { asSessionId } from '@podium/model'
 import { act, cleanup, screen } from '@testing-library/react'
 import { type ReactNode, useState } from 'react'

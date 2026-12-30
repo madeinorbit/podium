@@ -51,6 +51,7 @@ import {
   sameWorkspace,
 } from './executor/sync-drizzle'
 import { throughIndex } from './index-hints'
+import { lastActivityOf, runningAgentAsks } from './saved-readings'
 
 /** Board stages a ready queue may hold (`isReadyIssueStage` over the enum). */
 const READY_STAGES = ['backlog', 'planning', 'in_progress', 'review', 'done'] as const
@@ -490,12 +491,12 @@ export const taskListing = preparedFamily((db, t, key: string) => {
   const sessionOn = (is: SQL) =>
     sql`EXISTS (SELECT 1 FROM ${sessions} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')} AND ${is})`
   const running = sessionOn(sql`${sessions.status} IN ('starting', 'live')`)
-  const waits = sql`(${issues.needsHuman} OR ${sessionOn(sql`${sessions.asksUser}`)})`
+  const waits = sql`(${issues.needsHuman} OR ${sessionOn(sql`(${sessions.asksUser} OR ${runningAgentAsks(t)})`)})`
   const rank = sql<number>`CASE WHEN ${waits} THEN 0 WHEN ${running} THEN 1 ELSE 2 END`
+  const later = dialectOf(db) === 'pg' ? sql.raw('GREATEST') : sql.raw('max')
   // Through the task's own sessions by name: for a `max` SQLite would rather walk the
   // workspace's sessions by their last activity until one is this task's.
-  const agentsAt = sql`(SELECT max(${sessions.lastActiveAt}) FROM ${throughIndex(db, sessions, 'idx_sessions_issue_archived')} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')})`
-  const later = dialectOf(db) === 'pg' ? sql.raw('GREATEST') : sql.raw('max')
+  const agentsAt = sql`(SELECT max(${lastActivityOf(t, later)}) FROM ${throughIndex(db, sessions, 'idx_sessions_issue_archived')} WHERE ${sessions.workspaceId} = ${issues.workspaceId} AND ${sessions.issueId} = ${issues.id} AND ${sessions.deletedAt} IS NULL AND ${sessions.ownerUserId} = ${sql.placeholder('member')})`
   const activeAt = sql<string>`${later}(${issues.updatedAt}, coalesce(${agentsAt}, ${issues.updatedAt}))`
   const afterActiveAt = param(issues.updatedAt, 'afterActiveAt')
   return db

@@ -8,7 +8,14 @@ function sessionRow(id: string, issueId = 'i1'): RowRecord {
   return {
     kind: 'session',
     id,
-    value: { sessionId: id, issueId, lastActiveAt: '2026-09-22T00:00:00Z' } as never,
+    // The copy sweep needs two fields outside the row-view vocabulary. Activity
+    // is a legitimate view field, so keep both the issue and the directory.
+    value: {
+      sessionId: id,
+      issueId,
+      cwd: '/synthetic',
+      activityAt: '2026-09-22T00:00:00Z',
+    } as never,
   }
 }
 
@@ -43,9 +50,9 @@ describe('feed door', () => {
   it('counts a field read on a borrowed row, once per distinct row', () => {
     const fence = createReadFence({ enabled: true })
     const table = borrowedSessions(fence, 3)
-    const row = table.get('s1') as { issueId: string; lastActiveAt: string }
+    const row = table.get('s1') as { issueId: string; activityAt: string }
     void row.issueId
-    void row.lastActiveAt
+    void row.activityAt
     expect(fence.stats().rows).toBe(1)
     expect(fence.stats().accesses.field).toBe(2)
     expect(fence.stats().byEntity).toEqual({ session: 1 })

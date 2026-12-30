@@ -155,7 +155,7 @@ async function seedSession(id: SessionId = S, extra: Record<string, unknown> = {
     exitCode: null,
     durableLabel: `${id}-label`,
     createdAt: '2026-12-11T00:00:00.000Z',
-    lastActiveAt: '2026-12-11T00:00:00.000Z',
+    finalActivityAt: '2026-12-11T00:00:00.000Z',
     lastResumedAt: null,
     machineId: M,
     archived: false,
@@ -433,6 +433,42 @@ describe('the end writes the row (1, 6, 8, A)', () => {
       status: 'answered',
       deliveredVia: 'unverified',
     })
+  })
+
+  // A restarted driver gives the menu that stands a new id: it typed nothing.
+  const lostMenu = async (id: string) => {
+    await ask(id, 'keystroke-emulated', 'question')
+    await answer(id, PICK)
+    await connect()
+    return async () => {
+      await result(answerCommandId(id), { state: 'failed', reason: 'unknown-interaction' })
+      return await row(id)
+    }
+  }
+
+  it('failed `unknown-interaction` of a terminal menu: the ask is open again', async () => {
+    const end = await lostMenu('ixn-lost')
+    expect(await end()).toMatchObject({ status: 'asked' })
+    await nothingParked()
+  })
+
+  it('an answer to a reopened question is sent as a command of its own', async () => {
+    const end = await lostMenu('ixn-twice')
+    await end()
+    expect(await answer('ixn-twice', PICK)).toMatchObject({ ok: true })
+    await flush()
+    expect(handed().map((m) => m.id)).toEqual([
+      answerCommandId('ixn-twice'),
+      answerCommandId('ixn-twice', 2),
+    ])
+    await result(answerCommandId('ixn-twice', 2), { state: 'succeeded' })
+    expect(await row('ixn-twice')).toMatchObject({ status: 'answered', deliveredVia: 'menu' })
+  })
+
+  it('failed `unknown-interaction` of a menu the session is past: it stays gone', async () => {
+    const end = await lostMenu('ixn-past')
+    await h.store.interactions.overtake('ixn-past', new Date().toISOString())
+    expect(await end()).toMatchObject({ status: 'answered', deliveredVia: 'unverified' })
   })
 
   it('failed `partial-delivery`: answered, unverified', async () => {

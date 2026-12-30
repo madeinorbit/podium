@@ -1,7 +1,6 @@
 import {
   ISSUE_BOARD_STAGES,
   type IssueId,
-  type IssueSessionSummary,
   type IssueStage,
   isMachinePathWithinRoot,
   type MachineId,
@@ -97,19 +96,6 @@ export function liveSessionsUsingWorktree<
   )
 }
 
-/** The wire's `sessionSummary` (#175): counts by agent phase, so a client can
- *  render "3 working" without the session list. Shells count under 'shell'. */
-export function summarizeSessions(
-  sessions: readonly { agentState?: { phase?: string | undefined } | undefined }[],
-): IssueSessionSummary {
-  const byPhase: Record<string, number> = {}
-  for (const s of sessions) {
-    const key = s.agentState?.phase ?? 'shell'
-    byPhase[key] = (byPhase[key] ?? 0) + 1
-  }
-  return { total: sessions.length, byPhase }
-}
-
 /** Send-time mail nudge target (issue #103): the issue's coordinator when it is
  *  live, else the most recently active live agent session; null when none is
  *  live (mail waits for prime / the stop-hook). Shells never get nudged. The
@@ -122,8 +108,7 @@ export function selectMailNudgeSession(
   const live = sessions.filter((s) => s.agentKind !== 'shell' && s.status === 'live')
   if (live.length === 0) return null
   const preferred = preferIssueCoordinator(live, coordinatorSessionId)
-  return [...preferred].sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? ''))[0]!
-    .sessionId
+  return [...preferred].sort((a, b) => b.activityAt.localeCompare(a.activityAt))[0]!.sessionId
 }
 
 /** Prefer an issue's designated coordinator within an already-eligible target
@@ -146,7 +131,7 @@ export interface NudgeCandidate {
   sessionId: SessionId
   agentKind: SessionMeta['agentKind']
   status: SessionMeta['status']
-  lastActiveAt: string
+  activityAt: string
 }
 
 export function stageIndex(stage: IssueStage): number {

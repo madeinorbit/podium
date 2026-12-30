@@ -1,0 +1,170 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "sdk",
+  "scenario": "permission",
+  "entries": [
+    {
+      "at": 5,
+      "from": "key",
+      "text": "{\"type\":\"control_request\",\"request_id\":\"id-1\",\"request\":{\"subtype\":\"initialize\"}}"
+    },
+    {
+      "at": 324,
+      "from": "stream",
+      "line": {
+        "type": "control_response",
+        "response": {
+          "subtype": "success",
+          "request_id": "id-1"
+        }
+      }
+    },
+    {
+      "at": 327,
+      "from": "key",
+      "text": "{\"type\":\"user\",\"session_id\":\"\",\"parent_tool_use_id\":null,\"message\":{\"role\":\"user\",\"content\":\"Run exactly this with Bash: touch made.txt\"}}"
+    },
+    {
+      "at": 331,
+      "from": "stream",
+      "line": {
+        "type": "system",
+        "subtype": "session_state_changed",
+        "state": "running",
+        "uuid": "id-2",
+        "session_id": "id-3",
+        "written_at": "2026-12-29T20:27:21.268Z"
+      }
+    },
+    {
+      "at": 1929,
+      "from": "stream",
+      "line": {
+        "type": "assistant",
+        "session_id": "id-3",
+        "uuid": "id-4",
+        "parent_tool_use_id": null,
+        "message": {
+          "id": "id-5",
+          "model": "claude-haiku-4-5-20251001",
+          "role": "assistant",
+          "content": [
+            {
+              "type": "tool_use",
+              "id": "id-6",
+              "name": "Bash",
+              "input": {
+                "command": "touch made.txt",
+                "description": "Create an empty file called made.txt"
+              },
+              "caller": {
+                "type": "direct"
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "at": 1943,
+      "from": "stream",
+      "line": {
+        "type": "system",
+        "subtype": "session_state_changed",
+        "state": "requires_action",
+        "uuid": "id-7",
+        "session_id": "id-3",
+        "written_at": "2026-12-29T20:27:22.880Z"
+      }
+    },
+    {
+      "at": 1943,
+      "from": "stream",
+      "line": {
+        "type": "control_request",
+        "request_id": "id-8",
+        "request": {
+          "subtype": "can_use_tool",
+          "tool_name": "Bash",
+          "display_name": "Bash",
+          "input": {
+            "command": "touch made.txt",
+            "description": "Create an empty file called made.txt"
+          },
+          "description": "Create an empty file called made.txt",
+          "permission_suggestions": [
+            {
+              "type": "addRules",
+              "rules": [
+                {
+                  "toolName": "Bash",
+                  "ruleContent": "touch made.txt"
+                }
+              ],
+              "behavior": "allow",
+              "destination": "localSettings"
+            },
+            {
+              "type": "addDirectories",
+              "directories": [
+                "/tmp/agent-status/project"
+              ],
+              "destination": "session"
+            },
+            {
+              "type": "setMode",
+              "mode": "acceptEdits",
+              "destination": "session"
+            }
+          ],
+          "blocked_path": "/tmp/agent-status/project/made.txt",
+          "tool_use_id": "id-6"
+        }
+      }
+    },
+    {
+      "at": 2386,
+      "from": "key",
+      "text": "{\"type\":\"control_response\",\"response\":{\"subtype\":\"success\",\"request_id\":\"id-8\",\"response\":{\"behavior\":\"allow\",\"updatedInput\":{\"command\":\"touch made.txt\",\"description\":\"Create an empty file called made.txt\"}}}}"
+    },
+    {
+      "at": 2388,
+      "from": "stream",
+      "line": {
+        "type": "system",
+        "subtype": "session_state_changed",
+        "state": "running",
+        "uuid": "id-9",
+        "session_id": "id-3",
+        "written_at": "2026-12-29T20:27:23.325Z"
+      }
+    },
+    {
+      "at": 3838,
+      "from": "stream",
+      "line": {
+        "type": "result",
+        "session_id": "id-3",
+        "uuid": "id-10",
+        "subtype": "success",
+        "is_error": false,
+        "terminal_reason": "completed",
+        "stop_reason": "end_turn",
+        "result": "Done. Created `made.txt` in the current directory."
+      }
+    },
+    {
+      "at": 3839,
+      "from": "stream",
+      "line": {
+        "type": "system",
+        "subtype": "session_state_changed",
+        "state": "idle",
+        "uuid": "id-11",
+        "session_id": "id-3",
+        "written_at": "2026-12-29T20:27:24.776Z"
+      }
+    }
+  ]
+}

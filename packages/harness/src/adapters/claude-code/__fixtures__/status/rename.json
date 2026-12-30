@@ -1,0 +1,82 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "rename",
+  "entries": [
+    {
+      "at": 1383,
+      "from": "key",
+      "text": "Reply only: ok."
+    },
+    {
+      "at": 1783,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1821,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1878,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Reply only: ok."
+      }
+    },
+    {
+      "at": 3199,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 3219,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    },
+    {
+      "at": 7746,
+      "from": "key",
+      "text": "/rename apple basket"
+    },
+    {
+      "at": 8148,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 8170,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 8192,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    }
+  ]
+}

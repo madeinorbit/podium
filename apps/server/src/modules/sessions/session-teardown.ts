@@ -39,7 +39,13 @@
  * are stored rows; bus emits are fire-and-forget through ports.
  */
 
-import type { IssueId, SessionId, SessionMeta, UserId } from '@podium/model'
+import {
+  agentWorks,
+  type IssueId,
+  type SessionId,
+  type SessionMeta,
+  type UserId,
+} from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import type { AutoContinueController } from '../../auto-continue'
 import { type CommandPrincipal, systemPrincipal } from '../../command-principal'
@@ -48,6 +54,7 @@ import { sessionsForIssue } from '../../issue-util'
 import type { SessionStore } from '../../store'
 import type { EventBus } from '../bus'
 import type { DurableIssueAccessIndex } from '../issues/access-index'
+import { sessionNowOf } from '../live-readings/session-now'
 import type { MachinesService } from '../machines/service'
 import { dropQueuedInput } from './custody-command'
 import type { SessionFacts } from './facts'
@@ -58,7 +65,6 @@ import { orderPark, type ParkTarget } from './park-command'
 import type { SessionRepository } from './repository'
 import type { SessionResidency } from './residency'
 import type { Session } from './session'
-import type { SessionActivity } from './session-activity'
 import type { SessionWriter } from './session-lifecycle-types'
 import type { SessionStateService } from './session-state/service'
 import {
@@ -95,12 +101,6 @@ export interface SessionTeardownPorts {
     sessionIds: readonly SessionId[],
     opts?: { endedIssueId?: IssueId; notifyOwnersPrompt?: boolean },
   ) => Promise<void>
-  /**
-   * The saved reading `session.activity`'s value, whatever its state (POD-8050), read in the
-   * caller's transaction: the stop rule's input (POD-8055). Absent (fixtures): a stop moves no
-   * last-active time.
-   */
-  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
 }
 
 export class SessionTeardown {
@@ -291,8 +291,8 @@ export class SessionTeardown {
     // working/compacting agent would lose its in-flight turn. Enforcing it here
     // makes the primitive (and the manual hibernate button) safe regardless of
     // caller.
-    const phase = session.agentState?.phase
-    if (phase === 'working' || phase === 'compacting') {
+    const now = (await sessionNowOf(this.ports.store, sessionId))?.state
+    if (now && agentWorks(now)) {
       return { ok: false, reason: 'agent is working — let it reach idle first' }
     }
     // THE PARK IS THE DRAFT'S [POD-3330]: a failed commit leaves a session that

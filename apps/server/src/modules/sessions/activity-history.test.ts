@@ -1,4 +1,4 @@
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import { type AgentState, asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { PodiumEventRecord } from '../../store/events'
 import { openTestStore } from '../../test-support/open-test-store'
@@ -10,12 +10,17 @@ import {
   SessionActivityHistory,
 } from './activity-history'
 
-const RECORDED = { status: 'live' as const, agentKind: 'codex', cwd: '/repo' }
+const RECORDED = {
+  status: 'live' as const,
+  agentKind: 'codex',
+  cwd: '/repo',
+  news: undefined,
+}
 
 const NOW = Date.parse('2026-08-31T12:00:00.000Z')
 
-function state(phase: AgentRuntimeState['phase']): AgentRuntimeState {
-  return { phase, since: new Date(NOW).toISOString(), nativeSubagentCount: 0 }
+function state(state: AgentState['state']): AgentState {
+  return { state, since: new Date(NOW).toISOString() }
 }
 
 function rig(clock: { now: number } = { now: NOW }): {
@@ -59,11 +64,8 @@ describe('SessionActivityHistory', () => {
     const bus = new EventBus()
     const history = new SessionActivityHistory({ events: store.events, bus, now: () => NOW })
     const sessionId = asSessionId('s1')
-    const record = (
-      prev: AgentRuntimeState['phase'] | undefined,
-      next: AgentRuntimeState['phase'],
-    ) =>
-      bus.emitDurable('session.stateRecorded', {
+    const record = (prev: AgentState['state'] | undefined, next: AgentState['state']) =>
+      bus.emitDurable('session.agentStateSaved', {
         ...RECORDED,
         sessionId,
         prev: prev ? state(prev) : undefined,
@@ -75,7 +77,7 @@ describe('SessionActivityHistory', () => {
         await record('idle', 'working')
         await expect(
           store.transact(async () => {
-            await record('working', 'needs_user')
+            await record('working', 'blocked')
             throw new Error('abort savepoint')
           }),
         ).rejects.toThrow('abort savepoint')
@@ -105,29 +107,29 @@ describe('SessionActivityHistory', () => {
     const { bus, rows, history } = rig()
     const sessionId = asSessionId('s1')
 
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: undefined,
       next: state('working'),
     })
     // A poll re-asserting the current phase is not a transition.
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: state('working'),
       next: state('working'),
     })
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: state('working'),
-      next: state('needs_user'),
+      next: state('blocked'),
     })
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
-      prev: state('needs_user'),
+      prev: state('blocked'),
       next: state('working'),
     })
 
@@ -135,7 +137,7 @@ describe('SessionActivityHistory', () => {
       rows.map((row) => [row.kind, row.subject, (row.payload as { phase: string }).phase]),
     ).toEqual([
       [SESSION_PHASE_EVENT, 's1', 'working'],
-      [SESSION_PHASE_EVENT, 's1', 'needs_user'],
+      [SESSION_PHASE_EVENT, 's1', 'blocked'],
       [SESSION_PHASE_EVENT, 's1', 'working'],
     ])
     history.dispose()
@@ -143,7 +145,7 @@ describe('SessionActivityHistory', () => {
 
   it('answers per session, omitting sessions with no recorded history', async () => {
     const { bus, history, read } = rig()
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId: asSessionId('s1'),
       prev: undefined,
@@ -161,14 +163,14 @@ describe('SessionActivityHistory', () => {
     const clock = { now: NOW - SESSION_ACTIVITY_WINDOW_MS - 60_000 }
     const { bus, history, read } = rig(clock)
     const sessionId = asSessionId('s1')
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: undefined,
       next: state('working'),
     })
     clock.now = NOW
-    bus.emit('session.stateRecorded', {
+    bus.emit('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: state('working'),

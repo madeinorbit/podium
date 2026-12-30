@@ -22,6 +22,7 @@ import { SESSION_COLUMN_OWNER, type SessionsColumn } from '../modules/sessions/s
 import { SessionRows } from '../modules/sessions/session-rows'
 import { stopSessionRows } from '../modules/sessions/stop-rows'
 import type { SessionStore } from '../store'
+import { agentStateNow } from '../test-support/agent-state-body'
 import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
@@ -143,7 +144,7 @@ describe('a rename by an api process and a machine write of the same row (1)', (
     const row = await t.a.store.sessions.getSession(t.id)
     expect(row?.name).toBe('renamed by A')
     expect(row?.nameSource).toBe('user')
-    expect(row?.agentState).toMatchObject({ phase: 'working' })
+    expect(await agentStateNow(t.a.store, t.id)).toMatchObject({ state: 'working' })
   })
 
   it('keeps exited when A renames after M saved the exit', async () => {
@@ -182,7 +183,8 @@ describe('the machine side writes its own columns only (2)', () => {
       named.filter((key) => SESSION_COLUMN_OWNER[key as SessionsColumn] === 'request'),
     ).toEqual([])
     const row = await t.a.store.sessions.getSession(t.id)
-    expect(row?.agentState).toMatchObject({ phase: 'working' })
+    // A session that stopped in its turn does nothing any more.
+    expect(await agentStateNow(t.a.store, t.id)).toMatchObject({ state: 'idle' })
     expect(row?.title).toBe('Fixing the parser')
   })
 
@@ -521,7 +523,7 @@ describe("a session's columns by row (POD-8156)", () => {
     await reportToServer(t.m.reg, MACHINE, 'sessionAgentState', working(t.id))
     const row = await t.a.store.sessions.getSession(t.id)
     expect(row).toMatchObject({ workState: 'testing', concertmaster: true })
-    expect(row?.agentState).toMatchObject({ phase: 'working' })
+    expect(await agentStateNow(t.a.store, t.id)).toMatchObject({ state: 'working' })
     expect((await t.a.store.sessions.offersOf([t.id]))[t.id]).toEqual(OFFER)
   })
 

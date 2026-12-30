@@ -1,14 +1,14 @@
+import type { Replica } from '@podium/client-core/replica'
 import { isFinished } from '@podium/client-graph/shared/predicates'
 /** Independent, stateless fixture oracle for pool parity. */
 import {
   asIssueId,
   type IssueId,
-  type SlimIssueProjection,
   type IssueUserStateWire,
   type SessionId,
   type SessionMeta,
+  type SlimIssueProjection,
 } from '@podium/model'
-import type { Replica } from '@podium/client-core/replica'
 
 export interface IssueView {
   id: string
@@ -55,17 +55,21 @@ export interface SessionViewInput {
   issueId?: IssueId | null
   agentKind?: string | null
   phase?: string | null
-  lastActiveAt?: string | null
+  turnFinishedAt?: string | null
 }
 
 export function sessionRollupPhase(
-  row: { agentState?: { phase?: string | null } | undefined; phase?: string | null } | undefined,
+  row:
+    | { agentState?: { phase?: string | null; state?: string | null }; phase?: string | null }
+    | undefined,
 ): string | null {
   if (!row) return null
-  return row.agentState?.phase ?? row.phase ?? null
+  return row.agentState?.phase ?? row.agentState?.state ?? row.phase ?? null
 }
 
-function toSessionViewInput(row: SessionMeta): SessionViewInput {
+function toSessionViewInput(
+  row: SessionMeta & { agentState?: { state?: string | null } },
+): SessionViewInput {
   // Explicit object rather than a spread so the return is CHECKED against
   // `SessionViewInput` field by field — the same posture as
   // `projectionToViewInput` below. If a field the views read leaves
@@ -75,7 +79,7 @@ function toSessionViewInput(row: SessionMeta): SessionViewInput {
     issueId: row.issueId,
     agentKind: row.agentKind,
     phase: sessionRollupPhase(row),
-    lastActiveAt: row.lastActiveAt,
+    turnFinishedAt: row.finalTurnFinishedAt,
   }
   return next
 }
@@ -190,7 +194,9 @@ export function deriveIssueViews(
     const blocked = (issue.deps ?? []).some((dep) => {
       const stage = opts.dependencyStage?.(dep.id)
       const finished = opts.dependencyStage
-        ? stage === undefined ? undefined : isFinished({ stage })
+        ? stage === undefined
+          ? undefined
+          : isFinished({ stage })
         : finishedById.get(dep.id)
       return dep.type === 'blocked-by' && finished === false
     })
@@ -236,8 +242,8 @@ export function deriveIssueRollups(
     total++
     const phase = session.phase ?? 'unknown'
     byPhase[phase] = (byPhase[phase] ?? 0) + 1
-    if (!unread && session.lastActiveAt) {
-      const activeAt = Date.parse(session.lastActiveAt)
+    if (!unread && session.turnFinishedAt) {
+      const activeAt = Date.parse(session.turnFinishedAt)
       if (Number.isFinite(activeAt) && (readAt === null || activeAt > readAt)) unread = true
     }
   }

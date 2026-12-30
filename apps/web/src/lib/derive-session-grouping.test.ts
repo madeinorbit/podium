@@ -15,7 +15,7 @@ function sess(id: string, over: Partial<SessionViewInput> = {}): SessionView {
     sessionId: id,
     cwd: '/repo',
     createdAt: '2026-07-13T00:00:00.000Z',
-    lastActiveAt: '2026-07-13T01:00:00.000Z',
+    activityAt: '2026-07-13T01:00:00.000Z',
     agentKind: 'claude-code',
     status: 'live',
     busy: false,

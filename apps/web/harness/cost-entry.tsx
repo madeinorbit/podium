@@ -255,7 +255,7 @@ state.sessions = [
     cwd: '/r',
     archived: false,
     status: 'working',
-    lastActiveAt: '2026-09-01T09:12:00.000Z',
+    activityAt: '2026-09-01T09:12:00.000Z',
   },
   {
     sessionId: 's-live-2',
@@ -266,7 +266,7 @@ state.sessions = [
     cwd: '/r',
     archived: false,
     status: 'working',
-    lastActiveAt: '2026-09-01T09:10:00.000Z',
+    activityAt: '2026-09-01T09:10:00.000Z',
   },
 ]
 

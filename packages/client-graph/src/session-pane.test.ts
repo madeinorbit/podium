@@ -1,7 +1,9 @@
+import { feedAgent } from '@podium/client-core/demo'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 import type { SessionView } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { disposeFixtureUi } from '@podium/client-core/test-support/ui'
+import { agentStateOfLive } from '@podium/model'
 import type { MachineWire } from '@podium/model/browser'
 import { autorun, observable, runInAction } from 'mobx'
 import { beforeAll, expect, it, vi } from 'vitest'
@@ -12,7 +14,7 @@ import {
   sessionPaneFixture,
 } from '../../../tests/worklist/diagnostics/session-pane-fixture'
 import { headerEntities } from './header-entities'
-import { liveFixture, seedFixtureMachines } from './live-fixture'
+import { liveFixture, reportAgents, seedFixtureMachines } from './live-fixture'
 import { omitGone } from './lookup'
 import { loadSyncedModels } from './models'
 import { MobxPool } from './pool'
@@ -26,11 +28,20 @@ import { LOADING } from './worklist/rollup'
 beforeAll(() => loadSyncedModels())
 
 function fixture(attachLog = true) {
-  const sessions = sessionPaneFixture()
+  // What runs says its state on the feed, in the feed's exact form.
   const machines = [
     { id: 'machine-a', name: 'Host', online: true },
     { id: 'machine-b', name: 'Offline host', online: false, loggedOutHarnesses: ['codex'] },
   ] as MachineWire[]
+  const sessions = sessionPaneFixture().map((row) =>
+    row.status === 'live' || row.status === 'starting'
+      ? {
+          ...row,
+          machineOnline: machines.find((machine) => machine.id === row.machineId)?.online,
+          ...(row.agentState && { agentState: agentStateOfLive(feedAgent(row.agentState)) }),
+        }
+      : row,
+  )
   let state = {
     sessions,
     machines,
@@ -56,6 +67,7 @@ function fixture(attachLog = true) {
   })
   const spawnPrompts = observable.map<string, string | null>([['pane-11', null]])
   if (attachLog) pool.attachTransactions({ mutate: vi.fn(), spawnPrompts } as never)
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: sessions.map((row) => ({
@@ -151,9 +163,10 @@ it('reports a wrong status, model, queued wake, host and mode by position withou
       type: 'update',
       rows: [{ kind: 'session', id: row.sessionId, value: row as never }],
     })
-    // A machine going offline is its live condition (POD-6644).
+    // A machine going offline is its live condition (POD-6644). What its agents do is then only
+    // what was last heard (POD-9385), so their panes differ first.
     liveFixture(f.pool).online('machine-a', false)
-    expect(checkSessionPanes(f.pool, f.state()).first?.section).toBe(2)
+    expect(checkSessionPanes(f.pool, f.state()).first?.section).toBe(0)
     liveFixture(f.pool).online('machine-a', true)
     const changed = { ...f.state(), panelMode: { [row.sessionId]: 'native' as const } }
     expect(checkSessionPanes(f.pool, changed).first?.section).toBe(1)

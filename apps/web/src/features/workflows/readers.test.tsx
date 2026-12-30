@@ -117,7 +117,7 @@ it('matches scoped placement and cold issue/session targets through the one read
   fixture.patch('session', 'synthetic-session-5', {
     status: 'hibernated',
     archived: true,
-    lastActiveAt: old,
+    finalActivityAt: old,
   })
   const { result } = renderHook(
     () => ({
@@ -169,7 +169,7 @@ it('preserves resume twins and reacts to addressed removals and replacement', as
     fixture.patch('session', `synthetic-session-${index}`, {
       status: 'hibernated',
       archived: true,
-      lastActiveAt: new Date(Date.now() + time).toISOString(),
+      finalActivityAt: new Date(Date.now() + time).toISOString(),
       resume: { kind: 'codex', value: 'synthetic-twin' },
     })
   const twins = [6, 7].map((index) => ({
@@ -307,7 +307,7 @@ it('executes zero legacy readers after feed activity and preserves one denied-wr
   await act(async () => {
     for (let step = 1; step <= 20; step++)
       fixture.patch('session', 'synthetic-session-0', {
-        lastActiveAt: new Date(Date.now() + step).toISOString(),
+        activityAt: new Date(Date.now() + step).toISOString(),
       })
   })
   expect(

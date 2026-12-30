@@ -504,7 +504,7 @@ function clickCorpus(scale: 1 | 4) {
         headless: index === 1,
         status: 'live' as const,
         resume: undefined,
-        lastActiveAt: new Date(base.fixedNow).toISOString(),
+        activityAt: new Date(base.fixedNow).toISOString(),
       })),
     ],
   }
@@ -584,7 +584,7 @@ describe('mobile WorkScreen pool consumer', () => {
         archived: true,
         status: 'exited' as const,
         stoppedAt: '2020-01-01T00:00:00Z',
-        lastActiveAt: '2020-01-01T00:00:00Z',
+        activityAt: '2020-01-01T00:00:00Z',
       }))
       const { view } = await mount(scale, {
         ...corpus,

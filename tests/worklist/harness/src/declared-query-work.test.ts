@@ -5,14 +5,16 @@ import { residentIds } from '@podium/client-graph/enumerate'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
 import { issuePages } from '@podium/client-graph/issue-page'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { omitGone } from '@podium/client-graph/lookup'
 import { MissionViewReader } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
 import * as runtimePool from '@podium/client-graph/runtime-pool'
+import { sessionRow } from '@podium/client-graph/session-row'
 import type { ReaderQuestion } from '@podium/client-graph/shared/reader-questions'
 import type { RowRecord } from '@podium/client-graph/shared/source'
 import { LOADING, type Loaded } from '@podium/client-graph/worklist/rollup'
-import { autorun, compareStructural, getDependencyTree, untracked } from 'mobx'
+import { autorun, compareStructural, getDependencyTree, runInAction, untracked } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import { poolScreenCellsAt } from './pool-screen-work'
 import {
@@ -74,11 +76,12 @@ function fixture(scale: number) {
         sessionId: id,
         issueId: 'root',
         cwd: '/query',
+        machineId: 'host',
         agentKind: 'codex',
         title: id,
         archived: index !== 0,
         status: index === 0 ? 'live' : 'exited',
-        lastActiveAt: old,
+        activityAt: old,
         stoppedAt: index === 0 ? undefined : old,
         createdAt: old,
       },
@@ -92,11 +95,12 @@ function fixture(scale: number) {
       value: {
         sessionId: id,
         cwd: '/elsewhere',
+        machineId: 'host',
         agentKind: 'codex',
         title: id,
         archived: false,
         status: 'live',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
       },
     })
@@ -120,6 +124,7 @@ function fixture(scale: number) {
       schedule: () => () => {},
     }),
   )
+  runInAction(() => reportAgents(pool).online('host', true))
   pool.apply({ type: 'replace', rows })
   const patch = (kind: 'issue' | 'session', id: string, value: object) => {
     values.set(`${kind}:${id}`, value as RowRecord['value'])
@@ -147,7 +152,7 @@ async function measured(
           a.localeCompare(b),
       )
       .filter((id) => !f.pool.graph.isCollapsed('session', id))
-      .map((id) => omitGone(f.pool.row('session', id)))
+      .map((id) => sessionRow(f.pool, id))
       .filter((value) => value !== undefined)
   try {
     if (mechanism === 'identity' && plant) {
@@ -280,7 +285,7 @@ async function boardWorkerWork(scale: number, scan = false) {
   const f = fixture(scale)
   f.patch('session', 'live-seat', {
     ...(f.values.get('session:live-seat') as object),
-    agentState: { phase: 'working', since: new Date(now).toISOString() },
+    agentState: { state: 'working', since: new Date(now).toISOString() },
   })
   f.pool.row('session', 'live-seat')
   f.pool.hydrate()
@@ -409,8 +414,13 @@ describe('pool screens work ratios: declared query incrementality', () => {
     const scanOne = await menuCountWork(1, true),
       scanFour = await menuCountWork(4, true)
     const scan = screenWorkVerdicts(scanOne, scanFour, ['navigate-by-ref'])
-    expect(() => assertScreenWork(scan)).toThrow(/elements consumer:mission\.menu\/Members\.loading/)
-    console.info('[menu count work]', JSON.stringify({ verdicts, scan: scan.filter((v) => !v.passed) }))
+    expect(() => assertScreenWork(scan)).toThrow(
+      /elements consumer:mission\.menu\/Members\.loading/,
+    )
+    console.info(
+      '[menu count work]',
+      JSON.stringify({ verdicts, scan: scan.filter((v) => !v.passed) }),
+    )
   })
 
   it.each([1, 4])('identity observes only its declared membership at %ix', (scale) => {

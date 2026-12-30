@@ -56,7 +56,7 @@ const AGENT = {
   cwd: '/r',
   archived: false,
   status: 'hibernated',
-  lastActiveAt: '2026-08-24T22:05:00.000Z',
+  activityAt: '2026-08-24T22:05:00.000Z',
 } as unknown as SessionMeta
 
 state.issues = [

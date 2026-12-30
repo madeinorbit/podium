@@ -1,6 +1,7 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import type { SessionModel } from '@podium/client-graph/models'
 import { motionPhase, sessionNeedsHuman, sessionSettled } from '@podium/client-core/values'
+import type { SessionModel } from '@podium/client-graph/models'
+import type { ActivitySampleKind } from '@podium/model/browser'
 
 /**
  * WATERFALL GEOMETRY v2 (POD-1854).
@@ -59,7 +60,7 @@ export interface WaterfallSegment {
 
 export interface WaterfallActivitySample {
   at: number
-  phase: string
+  kind: ActivitySampleKind
 }
 
 export interface WaterfallTick {
@@ -81,24 +82,24 @@ export function waterfallSessionState(session: SessionView): WaterfallSessionSta
 }
 
 export function waterfallSessionStart(
-  session: Pick<SessionView, 'createdAt' | 'lastActiveAt'>,
+  session: Pick<SessionView, 'createdAt' | 'activityAt'>,
   fallback: number,
 ): number {
-  return time(session.createdAt) ?? time(session.lastActiveAt) ?? fallback
+  return time(session.createdAt) ?? time(session.activityAt) ?? fallback
 }
 
 export function waterfallSessionEnd(session: SessionView | SessionModel, now: number): number {
   if (!('settled' in session ? session.settled : sessionSettled(session))) return now
-  return time(session.stoppedAt) ?? time(session.lastActiveAt) ?? time(session.createdAt) ?? now
+  return time(session.stoppedAt) ?? time(session.activityAt) ?? time(session.createdAt) ?? now
 }
 
 /** Earliest known start across the crew — null when nothing has a timestamp. */
 export function waterfallTimelineStart(
-  sessions: readonly Pick<SessionView, 'createdAt' | 'lastActiveAt'>[],
+  sessions: readonly Pick<SessionView, 'createdAt' | 'activityAt'>[],
 ): number | null {
   let earliest: number | null = null
   for (const session of sessions) {
-    const candidate = time(session.createdAt) ?? time(session.lastActiveAt)
+    const candidate = time(session.createdAt) ?? time(session.activityAt)
     if (candidate !== null) earliest = earliest === null ? candidate : Math.min(earliest, candidate)
   }
   return earliest
@@ -268,24 +269,9 @@ export function waterfallTicks(
   return ticks
 }
 
-function segmentKind(phase: string): WaterfallSegmentKind | 'off' {
-  switch (phase) {
-    case 'working':
-    case 'compacting':
-      return 'working'
-    case 'needs_user':
-    case 'errored':
-      return 'attention'
-    case 'ended':
-      return 'off'
-    default:
-      return 'idle'
-  }
-}
-
 /**
- * Fold phase samples into contiguous bar segments over [startMs, endMs].
- * Samples before the interval carry their phase in; the final sample extends
+ * Fold activity samples into contiguous bar segments over [startMs, endMs].
+ * Samples before the interval carry their kind in; the final sample extends
  * to the interval end (Now for a live session). An empty sample list returns
  * [] — the caller renders the undifferentiated solid bar instead of guessing.
  */
@@ -312,7 +298,7 @@ export function waterfallSegments(
   for (const sample of sorted) {
     if (sample.at > cursor) push(sample.at)
     else cursor = Math.max(cursor, Math.min(sample.at, endMs))
-    kind = segmentKind(sample.phase)
+    kind = sample.kind
     cursor = Math.max(startMs, Math.min(endMs, sample.at))
   }
   push(endMs)

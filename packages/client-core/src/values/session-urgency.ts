@@ -85,7 +85,7 @@ export function sortSessionsForSidebar(
 export function sessionUrgencyRank(s: SessionView, now: number): number {
   const group = attentionGroup(s)
   if (group === 'working') return 1
-  const recent = now - Date.parse(s.lastActiveAt) <= STALE_INACTIVE_MS
+  const recent = now - Date.parse(s.activityAt ?? '') <= STALE_INACTIVE_MS
   // Anything non-working that classic counted as attention — a blocked agent OR
   // a just-FINISHED one (idle/done) — floats above working, exactly like the old
   // NEEDS YOUR ATTENTION section did. Snoozed sessions are muted to rank 2; only

@@ -10,7 +10,8 @@ import {
 } from '@podium/model'
 import { isIssueMember, isMemberCwd } from '../../issue-util'
 import type { SessionRow, SessionSeatRow, SessionStore } from '../../store'
-import { type SessionSeatFacts, subjectFacts } from './facts'
+import { presentOf, presentOfSeat } from '../live-readings/session-now'
+import { type SessionSeatFacts, type SessionStoredFacts, subjectFacts } from './facts'
 import { Session } from './session'
 import {
   isRunningStatus,
@@ -394,10 +395,7 @@ export class SessionRecords {
       (!!s.resume && resumes.has(resumeMatchKey(s.resume.kind, s.resume.value)))
     // Resident sessions as they stand when asked, before any await (see resolve).
     const residentIds = new Set(this.ports.sessions.keys())
-    const out = new Map<SessionId, SessionSeatFacts>()
-    for (const session of this.ports.sessions.values()) {
-      if (matches(session)) out.set(session.sessionId, seatFactsOf(subjectFacts(session)))
-    }
+    const resident = [...this.ports.sessions.values()].filter(matches).map(subjectFacts)
     const store = this.ports.store.sessions
     const rows = [
       ...(issueIds.size ? await store.seatFacts('issue', [...issueIds]) : []),
@@ -409,6 +407,10 @@ export class SessionRecords {
           )
         : []),
     ]
+    const rowsById = new Map(rows.map((row) => [row.id, row]))
+    const out = new Map<SessionId, SessionSeatFacts>(
+      resident.map((facts) => [facts.sessionId, seatFactsOf(facts, rowsById.get(facts.sessionId))]),
+    )
     for (const row of rows) {
       if (residentIds.has(row.id) || out.has(row.id)) continue
       // A row the boot restore cannot read is no session (`storedSessionInit`).
@@ -618,20 +620,11 @@ function rowFields(row: SessionRow): SelectionFields {
 /**
  * What a session's record and the session must agree on: its WHOLE wire
  * projection, which reads only stored state since POD-6764 (the live plane left
- * the record for the session topics), and its facts without the reading only a
- * running process has (context use).
+ * the record for the session topics), and its row facts.
  */
-export function durableView(
-  subject: SessionSubject,
-  options: { agentState?: boolean } = {},
-): unknown {
+export function durableView(subject: SessionSubject): unknown {
   const meta: Record<string, unknown> = { ...subjectMeta(subject) }
-  const { contextUsagePercent: _context, ...facts } = subjectFacts(subject)
-  if (options.agentState === false) {
-    delete meta.agentState
-    delete (facts as Record<string, unknown>).agentState
-  }
-  return { meta, facts }
+  return { meta, facts: subjectFacts(subject) }
 }
 
 /** What {@link SessionRecords.seatFacts} is asked for. */
@@ -649,8 +642,8 @@ interface SeatMatchFields {
 
 const resumeMatchKey = (kind: string, value: string) => `${kind}\u0000${value}`
 
-/** The seat fields of a session's facts. */
-function seatFactsOf(f: SessionSeatFacts): SessionSeatFacts {
+/** The seat fields of a resident session's facts, with its present from its row. */
+function seatFactsOf(f: SessionStoredFacts, row: SessionSeatRow | undefined): SessionSeatFacts {
   return {
     sessionId: f.sessionId,
     agentKind: f.agentKind,
@@ -663,6 +656,7 @@ function seatFactsOf(f: SessionSeatFacts): SessionSeatFacts {
     refDraft: f.refDraft,
     cwd: f.cwd,
     machineId: f.machineId,
+    ...(row ? presentOfSeat(row) : presentOf(f, undefined)),
   }
 }
 
@@ -682,5 +676,6 @@ function seatRowFacts(row: SessionSeatRow): SessionSeatFacts {
     refDraft: row.refDraft,
     cwd: row.cwd,
     machineId: row.machineId,
+    ...presentOfSeat(row),
   }
 }

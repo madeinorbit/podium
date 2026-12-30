@@ -1,6 +1,5 @@
-import type { AgentRuntimeState, SessionId, UserId } from '@podium/model'
+import type { SessionId, UserId } from '@podium/model'
 import { z } from 'zod'
-import { attentionNotice } from '../../notify'
 import type { SessionStore } from '../../store'
 import type { JobKindRef } from '../jobs/kinds'
 import { scheduleJob } from '../jobs/schedule'
@@ -15,15 +14,12 @@ export const ATTENTION_PUSH: JobKindRef<z.infer<typeof AttentionPushPayload>> = 
   payload: AttentionPushPayload,
 }
 
-/** Before-value reaction: the session repository calls this inside its state write. */
+/** An agent newly asks for its person or failed (`tell-agent-state.ts`), in the report's transaction. */
 export async function scheduleAttentionPush(
   store: SessionStore,
   sessionId: SessionId,
-  ownerUserId: UserId | undefined,
-  prev: AgentRuntimeState | undefined,
-  next: AgentRuntimeState | undefined,
+  ownerUserId: UserId,
 ): Promise<void> {
-  if (!ownerUserId || !next || !attentionNotice('', prev, next)) return
   await scheduleJob(store.database, ATTENTION_PUSH, {
     workspaceId: store.workspaceId,
     key: sessionId,

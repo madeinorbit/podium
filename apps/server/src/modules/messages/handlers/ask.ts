@@ -20,6 +20,7 @@
 
 import type { ContractInput, mailAskContract } from '@podium/commands'
 import { shownSessionStatus } from '@podium/model'
+import { stateOfSession } from '../../live-readings/session-now'
 import { senderFromPrincipal } from '../service'
 import { type MailHandlerContext, mailWriter } from './context'
 
@@ -78,6 +79,7 @@ export async function askAnswer(
     ...(sleep ? { sleep } : {}),
   })
   const target = await deps.sessionById(input.sessionId)
+  const state = target && stateOfSession(target, (await deps.sessionNow(input.sessionId))?.state)
   const connected = target?.machineId ? await deps.connectedMachines?.() : undefined
   const snapshot = target
     ? {
@@ -87,7 +89,7 @@ export async function askAnswer(
           target.status,
           target.machineId ? connected?.has(target.machineId) : undefined,
         ),
-        ...(target.agentState?.phase ? { phase: target.agentState.phase } : {}),
+        ...(state ? { phase: state.state } : {}),
         ...(target.issueId ? { issueId: target.issueId } : {}),
       }
     : null

@@ -1,5 +1,6 @@
 import {
   coordinatorLive,
+  countedWord,
   counterChildren,
   dedupeSessionsByResume,
   type IssueDeck,
@@ -7,21 +8,22 @@ import {
   type IssueDeckProposal,
   type IssueDeckSession,
   type IssueId,
-  isSessionReconnecting,
   leafTasks,
+  messageWaiting,
   resumeKey,
-  rollUpTaskWords,
-  type SeatWords,
+  rollUpTaskStandings,
+  type SeatStandings,
   type SessionId,
   type SessionMeta,
-  seatWords,
-  type TaskWord,
+  seatStandings,
+  type TaskStanding,
   tallyTaskWords,
   taskHidden,
   toIssueTreeSession,
   type UserId,
 } from '@podium/model'
 import type { IssueRow } from '../../../store'
+import { presentOf, type SessionPresent } from '../../live-readings/session-now'
 import type { SessionSeatFacts } from '../../sessions/facts'
 import { readSessionRefs } from '../../sessions/refs'
 import type { IssueStore } from './core'
@@ -39,6 +41,15 @@ function deckEntry<K, V>(values: ReadonlyMap<K, V>, key: K, kind: string): V {
 function byPathSeq(a: IssueRow, b: IssueRow): number {
   const text = (x: string, y: string) => (x < y ? -1 : x > y ? 1 : 0)
   return text(a.repoPath, b.repoPath) || a.seq - b.seq || text(a.id, b.id)
+}
+
+/** The newest sign of a session on a machine that is gone: activity, or the state it reported last. */
+function lastHeard(session: {
+  readonly activityAt: string
+  readonly agentState?: { readonly since: string } | undefined
+}): string {
+  const since = session.agentState?.since
+  return since && since > session.activityAt ? since : session.activityAt
 }
 
 /** The full, unfolded deck, independent of a device's fold/filter preferences.
@@ -156,7 +167,8 @@ export async function readDecks(
   const factsOfIssues = new Set<IssueId>()
   const factsOfIds = new Set<SessionId>()
   const factsOfResumes = new Set<string>()
-  const projected = new Map<SessionId, SessionMeta>()
+  // The record as the reader may see it, with what the seat facts read of its present.
+  const projected = new Map<SessionId, SessionMeta & SessionPresent>()
   const requested = new Set<SessionId>()
   // The pool breaks exact parked-resume ties by stable session id.
   const senders = () =>
@@ -214,8 +226,16 @@ export async function readDecks(
     const ids = [...candidates].filter((id) => !requested.has(id))
     for (const id of ids) requested.add(id)
     if (ids.length > 0) {
-      for (const session of await store.deps.sessionsById(ids, forUser))
-        projected.set(session.sessionId, session)
+      for (const session of await store.deps.sessionsById(ids, forUser)) {
+        const { agentState, activityAt, turnFinishedAt } =
+          facts.get(session.sessionId) ?? presentOf(session, undefined)
+        projected.set(session.sessionId, {
+          ...session,
+          ...(agentState && { agentState }),
+          activityAt,
+          turnFinishedAt,
+        })
+      }
     }
     const authors = new Map(senders().map((s) => [s.sessionId, s]))
     const ask = [...projected.keys()].filter((id) => !startedAsked.has(id))
@@ -319,7 +339,7 @@ export async function readDecks(
   )
   const kept = new Map(senders().map((s) => [s.sessionId, s]))
   const seats = new Map<IssueId, IssueDeckSession[]>()
-  const seatWordsOf = new Map<SessionId, SeatWords>()
+  const standingsOf = new Map<SessionId, SeatStandings>()
   const connected = await store.deps.connectedMachines?.()
   for (const s of kept.values()) {
     if (!s.issueId || !admitted.has(s.issueId) || s.archived || s.agentKind === 'shell') continue
@@ -327,12 +347,16 @@ export async function readDecks(
     if (!row) continue
     const coordinator = row.coordinatorSessionId === s.sessionId
     const machineOnline = s.machineId ? connected?.has(s.machineId) : undefined
-    const words = seatWords(
-      { ...s, reconnecting: isSessionReconnecting(s.status, machineOnline) },
+    const standings = seatStandings(
+      {
+        ...s,
+        machineOnline,
+        messageWaiting: messageWaiting(s),
+      },
       { issueClosed: store.isClosed(row), pendingInteractions: pending.get(s.sessionId) ?? 0 },
       coordinator,
     )
-    seatWordsOf.set(s.sessionId, words)
+    standingsOf.set(s.sessionId, standings)
     const session: IssueDeckSession = {
       ...toIssueTreeSession({
         ...s,
@@ -351,7 +375,8 @@ export async function readDecks(
           : row.type === 'phase'
             ? 'phase-lead'
             : 'worker',
-      word: words.word,
+      word: standings.own.word,
+      ...(standings.own.stale ? { stale: true, heardAt: lastHeard(s) } : {}),
     }
     const list = seats.get(row.id) ?? []
     list.push(session)
@@ -373,7 +398,7 @@ export async function readDecks(
     },
     children: workChildren,
     sessions: (id: IssueId) =>
-      (seats.get(id) ?? []).map((s) => deckEntry(seatWordsOf, s.sessionId, 'seat words')),
+      (seats.get(id) ?? []).map((s) => deckEntry(standingsOf, s.sessionId, 'seat standings')),
     // POD-2171: the coordinator may sit on an ancestor, so its liveness is read
     // from every session's facts, not this row's seats. Only a boolean leaves.
     coordinated: (id: IssueId) => {
@@ -381,11 +406,13 @@ export async function readDecks(
       return coordinator != null && coordinatorLive(facts.get(coordinator))
     },
   }
-  const words = new Map<IssueId, TaskWord>()
+  const standings = new Map<IssueId, TaskStanding>()
   for (const id of [...rootIds, ...proposalIds]) {
-    for (const [child, word] of rollUpTaskWords(id, tree)) words.set(child, word)
+    for (const [child, standing] of rollUpTaskStandings(id, tree)) standings.set(child, standing)
   }
-  const wordOf = (id: IssueId) => words.get(id) ?? 'not-started'
+  const standingOf = (id: IssueId): TaskStanding =>
+    standings.get(id) ?? { word: 'not-started', stale: false }
+  const wordOf = (id: IssueId) => countedWord(standingOf(id))
   const names =
     (await assignees?.names?.(
       [...admitted]
@@ -406,7 +433,8 @@ export async function readDecks(
       type: row.type,
       stage: row.stage,
       ...(name ? { assignee: row.ownerUserId, assigneeName: name } : {}),
-      word: wordOf(id),
+      word: standingOf(id).word,
+      ...(standingOf(id).stale ? { stale: true } : {}),
       hidden: taskHidden(row),
       counter: { done: tally.done, total: tally.total },
       sessions: seats.get(id) ?? [],

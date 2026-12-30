@@ -21,7 +21,7 @@ const pick = (row: unknown, fields: readonly string[]): Record<string, unknown> 
  * whose formatting remains in those components. */
 const SESSION_CONTENT_FIELDS = [
   'sessionId', 'issueId', 'displayRef', 'name', 'title', 'createdAt', 'agentKind',
-  'agentColor', 'status', 'archived', 'lastActiveAt', 'readAt', 'unread',
+  'agentColor', 'status', 'archived', 'activityAt', 'turnFinishedAt', 'readAt', 'unread',
   'agentState', 'offer', 'snoozedUntil', 'draftUpdatedAt', 'createdBy',
   'stoppedAt', 'stopReason', 'busy',
 ] as const

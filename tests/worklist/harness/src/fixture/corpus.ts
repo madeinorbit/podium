@@ -4,7 +4,11 @@ import type { IssueBodyValues, IssueViewModel } from '@podium/client-core/replic
  *  synced record carries none; the fixtures keep them for the oracle inputs. */
 export type FixtureIssue = IssueViewModel & IssueBodyValues
 
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture } from '@podium/client-core/demo'
+
+// The corpus seeds both replica records and plain views from the same fixtures.
+type SessionView = SessionFixture
+
 import {
   SYNTHETIC_CLAUDE_KIND,
   SYNTHETIC_CODEX_KIND,
@@ -47,6 +51,7 @@ import { fixtureGitStates, fixtureMarkers, fixtureProjection } from './normalize
  * active work leaves every history row as it was (`cells.test.ts`).
  */
 
+import { storedSession } from '@podium/client-core/demo'
 import type { PinState } from '@podium/client-core/values'
 import type {
   SliceIssue,
@@ -60,7 +65,7 @@ import type {
   MachineWire,
   RepoProjection,
 } from '@podium/model'
-import { spreadSortKeys } from '@podium/model'
+import { agentStateAtStop, spreadSortKeys } from '@podium/model'
 import {
   deriveIssueRollups,
   indexSessionsByIssue,
@@ -886,9 +891,17 @@ function fail(message: string): never {
 
 const pad = (n: number, width: number): string => String(n).padStart(width, '0')
 
-export function buildCorpus(scale: CorpusScale, seed = 4443): FixtureCorpus {
+const DEFAULT_SEED = 4443
+
+export function buildCorpus(scale: CorpusScale, seed = DEFAULT_SEED): FixtureCorpus {
   if (scale !== 1 && scale !== 2 && scale !== 4) fail(`unsupported scale ${scale}`)
   return build(seed, scale, null)
+}
+
+// Screen fixtures run every active session on a connected machine. The
+// original corpus deliberately has no session-to-machine assignments.
+export function connectedCorpus(scale: CorpusScale): FixtureCorpus {
+  return build(DEFAULT_SEED, scale, null, true)
 }
 
 /** POD-4747: the corpus at one cell of the two-axis grid (see the header). */
@@ -896,7 +909,12 @@ export function buildCorpusCell(cell: CorpusCell, seed = 4443): FixtureCorpus {
   return build(seed, cell.active, parseCell(cellLabel(cell)))
 }
 
-function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): FixtureCorpus {
+function build(
+  seed: number,
+  scale: CorpusScale,
+  cell: CorpusCell | null,
+  connected = false,
+): FixtureCorpus {
   // A legacy build draws everything from one stream. A cell's unit 0 draws
   // from `buildCorpus(1)`'s stream and every added unit from its own, and
   // each pass that touches a unit's rows first `enter`s that unit (its stream
@@ -1460,7 +1478,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
         cwd,
         status: 'hibernated',
         createdAt: ago(10 * DAY_MS, 90 * DAY_MS),
-        lastActiveAt: ago(1 * HOUR_MS, 20 * DAY_MS),
+        activityAt: ago(1 * HOUR_MS, 20 * DAY_MS),
         origin: { kind: 'spawn' },
         archived: false,
         readAt: null,
@@ -1497,7 +1515,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
         : variant === 'exitedRecent'
           ? ago(2 * HOUR_MS, 20 * HOUR_MS)
           : ago(1 * HOUR_MS, 14 * DAY_MS)
-      s['lastActiveAt'] = activeAt
+      s['activityAt'] = activeAt
       s['readAt'] = iso(Date.parse(activeAt) + 5 * MIN_MS)
       if (live) {
         s['status'] = 'live'
@@ -1535,7 +1553,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
     const history = (i: number | null, cwd: string, kind = agentKind()): SessionRecord => {
       const s = base(cwd, kind)
       const stoppedAt = ago(3 * DAY_MS, 200 * DAY_MS)
-      s['lastActiveAt'] = stoppedAt
+      s['activityAt'] = stoppedAt
       s['stoppedAt'] = stoppedAt
       s['readAt'] = iso(Date.parse(stoppedAt) + HOUR_MS)
       const r = rng()
@@ -1757,7 +1775,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
       const activeAt = ago(2 * MIN_MS, 90 * MIN_MS)
       s['status'] = 'live'
       s['clientCount'] = 1
-      s['lastActiveAt'] = activeAt
+      s['activityAt'] = activeAt
       s['readAt'] = iso(Date.parse(activeAt) + 5 * MIN_MS)
       s['agentState'] = {
         phase: k % 4 === 3 ? 'idle' : 'working',
@@ -1905,7 +1923,7 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
       s['cwd'] = cwdOfIssue(issueIdx)
       s['status'] = fields.status
       s['archived'] = false
-      s['lastActiveAt'] = activeAt
+      s['activityAt'] = activeAt
       s['readAt'] = iso(FIXED_NOW - fields.activeAgoMs + 5 * MIN_MS)
       s['unread'] = false
       s['agentState'] = { phase: fields.phase, since: activeAt, nativeSubagentCount: 0 }
@@ -2455,9 +2473,11 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
   // within two days.
   const lastActivity = new Map<string, number>()
   for (const s of sessions) {
+    if (connected && (s['status'] === 'live' || s['status'] === 'starting'))
+      s['machineId'] ??= machines[0]!.id
     const id = s['issueId']
     if (typeof id !== 'string') continue
-    const at = Date.parse(s['lastActiveAt'] as string)
+    const at = Date.parse(s['activityAt'] as string)
     if (at > (lastActivity.get(id) ?? 0)) lastActivity.set(id, at)
   }
   mints.forEach((m, i) => {
@@ -2476,13 +2496,18 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
   })
 
   // -- unread rollups (same derivation the replica runs) -------------------------
-  const typedSessions = sessions as unknown as SessionView[]
+  // A stopped session carries its final values, as the server writes them at the stop.
+  const typedSessions = sessions.map((s) => ({
+    ...storedSession(s),
+    activityAt: s['activityAt'],
+    ...(s['agentState'] ? { agentState: s['agentState'] } : {}),
+  })) as unknown as SessionView[]
   const sessionInputs = typedSessions.map((s) => ({
     sessionId: s.sessionId,
     issueId: s.issueId,
     agentKind: s.agentKind,
     phase: s.agentState?.phase ?? null,
-    lastActiveAt: s.lastActiveAt,
+    turnFinishedAt: s.finalTurnFinishedAt,
   }))
   const memberIndex = indexSessionsByIssue(sessionInputs as never)
   const sessionById = new Map(sessionInputs.map((s) => [s.sessionId, s] as const))
@@ -2555,17 +2580,11 @@ function build(seed: number, scale: CorpusScale, cell: CorpusCell | null): Fixtu
     agentKind: s.agentKind ?? null,
     status: s.status ?? null,
     archived: s.archived ?? false,
-    lastActiveAt: s.lastActiveAt,
+    activityAt: s.activityAt,
     stoppedAt: s.stoppedAt ?? null,
     readAt: s.readAt ?? null,
     unread: s.unread ?? false,
-    agentState: s.agentState
-      ? {
-          phase: s.agentState.phase ?? null,
-          since: s.agentState.since,
-          workingMsTotal: s.agentState.workingMsTotal,
-        }
-      : undefined,
+    agentState: agentStateAtStop(s),
     offer: s.offer ? { createdAt: s.offer.createdAt } : undefined,
     ...(s.resume ? { resume: { kind: s.resume.kind, value: s.resume.value } } : {}),
   }))

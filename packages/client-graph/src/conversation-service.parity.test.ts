@@ -1,8 +1,10 @@
 import { ConversationService, DraftStore } from '@podium/client-core/conversation'
-import { asSessionId, type SessionMeta, type TranscriptItem } from '@podium/model'
+import type { SessionFixture } from '@podium/client-core/demo'
+import { asSessionId, type TranscriptItem } from '@podium/model'
 import { autorun, observable, runInAction } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
 import { Conversation as Before } from '../../client-core/src/conversation/service.before.test.fixture'
+import { reportAgents } from './live-fixture'
 import { here } from './lookup'
 import { MobxPool } from './pool'
 
@@ -33,14 +35,15 @@ function fixture() {
     title: 'Chat title',
     cwd: '/repo',
     status: 'live',
-    lastActiveAt: '2026-10-10T10:00:00Z',
+    activityAt: '2026-10-10T10:00:00.000Z',
     agentKind: 'codex',
-    agentState: { phase: 'working', since: '2026-10-10T10:00:00Z' },
-  } as SessionMeta
+    agentState: { state: 'working', since: '2026-10-10T10:00:00.000Z' },
+  } as SessionFixture
   const previous = observable.box(row, { deep: false })
   const pool = new MobxPool({ selectedIssueId: null })
   pool.bindSessionDrafts(drafts)
-  const publish = (patch: Partial<SessionMeta>) => {
+  reportAgents(pool)
+  const publish = (patch: Partial<SessionFixture>) => {
     row = { ...row, ...patch }
     runInAction(() => {
       previous.set(row)
@@ -91,27 +94,24 @@ it('matches the previous answers for every moved session fact and synced message
   const oldFacts = () => ({
     title: f.previous.get().title,
     status: f.before.status,
-    phase: f.before.context.agentPhase,
+    state: f.before.context.agentStateName,
     since: f.before.context.agentSince,
     error: f.before.context.agentError,
     offer: f.before.sends.offer,
     draft: f.before.draft,
     canInterrupt: f.before.context.canInterrupt,
-    subagents:
-      f.previous.get().agentState?.nativeSubagentCount ??
-      f.previous.get().agentState?.nativeSubagents?.length ??
-      1,
+    helpers: f.previous.get().agentState?.waitingOn?.agents ?? 0,
   })
   const newFacts = () => ({
     title: f.session.title,
     status: f.session.status,
-    phase: f.session.agentPhase,
+    state: f.session.agentStateName,
     since: f.session.agentSince,
     error: f.session.agentError,
     offer: f.after.sends.offer,
     draft: f.session.messageDraft,
     canInterrupt: f.after.canInterrupt,
-    subagents: f.session.agentNativeSubagentCount,
+    helpers: f.session.agentHelperCount,
   })
   const parity = () => {
     expect(newFacts()).toEqual(oldFacts())
@@ -121,7 +121,14 @@ it('matches the previous answers for every moved session fact and synced message
     }
   }
   parity()
-  f.publish({ agentState: { ...f.previous.get().agentState, nativeSubagentCount: 2 } as never })
+  f.publish({
+    agentState: {
+      state: 'idle',
+      since: '2026-10-10T10:00:30.000Z',
+      outcome: 'done',
+      waitingOn: { agents: 2, commands: 0, timers: 0 },
+    },
+  })
   parity()
   f.drafts.adoptRemote(sid, { text: 'typed on the phone', rev: 2 })
   parity()
@@ -133,11 +140,11 @@ it('matches the previous answers for every moved session fact and synced message
     title: 'Renamed',
     status: 'hibernated',
     agentState: {
-      phase: 'errored',
-      since: '2026-10-10T10:01:00Z',
+      state: 'error',
+      since: '2026-10-10T10:01:00.000Z',
       error: { class: 'provider', retryable: false, detail: 'refused' },
-    } as never,
-    offer: { createdAt: '2026-10-10T10:01:00Z', message: 'Ready', actions: [] } as never,
+    },
+    offer: { createdAt: '2026-10-10T10:01:00.000Z', message: 'Ready', actions: [] } as never,
   })
   parity()
   await Promise.all([
@@ -146,7 +153,7 @@ it('matches the previous answers for every moved session fact and synced message
   ])
   parity()
   expect(f.after.sends.bubbles).toEqual(f.before.sends.bubbles)
-  f.publish({ offer: null, agentState: { phase: 'idle', since: '2026-10-10T10:02:00Z' } as never })
+  f.publish({ offer: null, agentState: { state: 'idle', since: '2026-10-10T10:02:00.000Z' } })
   parity()
 })
 
@@ -156,10 +163,10 @@ it('does not redraw chat chrome for an unrelated session field or a streamed tok
   const chrome = vi.fn(() => [
     f.session.title,
     f.session.status,
-    f.session.agentPhase,
+    f.session.agentStateName,
     f.session.agentSince,
     f.session.agentError,
-    f.session.agentNativeSubagentCount,
+    f.session.agentHelperCount,
     f.after.sends.offer,
     f.after.canInterrupt,
   ])
@@ -169,9 +176,9 @@ it('does not redraw chat chrome for an unrelated session field or a streamed tok
   stops.push(autorun(chrome), autorun(first), autorun(streaming), autorun(order))
   for (const read of [chrome, first, streaming, order]) read.mockClear()
   f.publish({
-    lastActiveAt: '2026-10-10T10:01:00Z',
+    activityAt: '2026-10-10T10:01:00.000Z',
     observedModel: 'another-model',
-    agentState: { ...f.previous.get().agentState, workingMsTotal: 1000 } as never,
+    agentState: { ...f.previous.get().agentState, workingMsTotal: 1000 },
   })
   expect(chrome).not.toHaveBeenCalled()
   f.after.transcript.merge([item('b', 'first token and second token')])

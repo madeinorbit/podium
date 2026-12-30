@@ -1,10 +1,12 @@
 import { expect, it, vi } from 'vitest'
 import { costRefresh } from './cost-refresh'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import type { RowRecord } from './shared/source'
 
 it('refreshes related task and mission costs on turn end or stage change, without scans or a timer', () => {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  reportAgents(pool)
   const issues = ['root', 'child', 'unrelated'].map(
     (id): RowRecord => ({
       kind: 'issue',
@@ -21,7 +23,7 @@ it('refreshes related task and mission costs on turn end or stage change, withou
       } as RowRecord['value'],
     }),
   )
-  const session = (id: string, issueId: string, phase: string): RowRecord => ({
+  const session = (id: string, issueId: string, state: string): RowRecord => ({
     kind: 'session',
     id,
     value: {
@@ -31,8 +33,8 @@ it('refreshes related task and mission costs on turn end or stage change, withou
       agentKind: 'codex',
       cwd: '/repo',
       archived: false,
-      agentState: { phase, since: '2026-11-08T00:00:00Z' },
-      lastActiveAt: '2026-11-08T00:00:00Z',
+      agentState: { state, since: '2026-11-08T00:00:00Z' },
+      activityAt: '2026-11-08T00:00:00Z',
     } as RowRecord['value'],
   })
   pool.apply({

@@ -1,6 +1,7 @@
 import type { SessionView } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { MobxPool } from '@podium/client-graph'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asSessionId, type IssueCloseReason } from '@podium/model/browser'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
@@ -70,7 +71,8 @@ const working = (): SessionView =>
     title: 'POD-1113-A',
     cwd: '/r/wt',
     status: 'live',
-    agentState: { phase: 'working' },
+    machineId: 'host',
+    agentState: { state: 'working' },
     createdAt: 't',
     updatedAt: 't',
     unread: false,
@@ -83,6 +85,7 @@ function open(over: { onRequestClose?: (reason: IssueCloseReason) => void } = {}
   const onClose = vi.fn()
   const issue = makeIssue({ memberSessionIds: state.sessions.map((session) => session.sessionId) })
   pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.now() })
+  reportAgents(pool).online('host', true)
   pool.apply({
     type: 'replace',
     rows: [

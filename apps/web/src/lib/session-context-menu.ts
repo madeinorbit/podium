@@ -6,6 +6,7 @@ import {
   type HandoffBlocker,
   type HandoffRejection,
   type MachineFacts,
+  sessionDoing,
 } from '@podium/model/browser'
 
 /**
@@ -47,8 +48,7 @@ export function sessionMenuEligibility(session: SessionView): {
   canMarkRead: boolean
   canMarkUnread: boolean
 } {
-  const phase = session.agentState?.phase
-  const working = phase === 'working' || phase === 'compacting'
+  const working = sessionDoing(session).doing === 'working'
   const status = session.status
   const running = status === 'live' || status === 'starting'
   return {

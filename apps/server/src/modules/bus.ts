@@ -1,7 +1,7 @@
 import { createLogger } from '@podium/logger'
 import type {
   AgentKind,
-  AgentRuntimeState,
+  AgentState,
   ConversationSummaryWire,
   HarnessAgent,
   HostMetricsWire,
@@ -13,16 +13,12 @@ import type {
   TranscriptItem,
   UserId,
 } from '@podium/model'
-import type {
-  AgentObservation,
-  MachineConditionPayload,
-  SessionOpenUrlMessage,
-  TopicPayload,
-} from '@podium/protocol'
+import type { MachineConditionPayload, SessionOpenUrlMessage, TopicPayload } from '@podium/protocol'
 import type { SessionCwdReport } from '@podium/protocol/daemon'
 import { runAtRoot } from '../store/executor/context'
 import { afterCommit } from '../store/executor/executor'
 import { holdOperation } from '../store/executor/operation-scope'
+import type { AgentNews } from './notify/agent-news'
 
 const log = createLogger('server:bus')
 
@@ -40,22 +36,20 @@ const log = createLogger('server:bus')
  *   down the mutation path that emitted).
  */
 export interface EventMap {
-  /** Database-only phase observations, awaited in the report's transaction. External
-   *  reactions use `session.stateChanged` after the report commits. */
-  'session.stateRecorded': EventMap['session.stateChanged'] & {
+  /** A live report saved a session's agent state (POD-9454), awaited in the report's transaction:
+   *  rows only. `news` is what it says that was not told before (`notify/agent-news.ts`). */
+  'session.agentStateSaved': EventMap['session.agentStateChanged'] & {
     status: SessionMeta['status']
     agentKind: string
     cwd: string
   }
-  /** A session's agent runtime state changed (daemon agentState message). */
-  'session.stateChanged': {
+  /** The same, after the commit: what reaches people and machines. A replayed report has neither. */
+  'session.agentStateChanged': {
     sessionId: SessionId
-    prev: AgentRuntimeState | undefined
-    /** Owning human for per-user attention routing; absent events fail closed. */
     ownerUserId?: UserId
-    next: AgentRuntimeState
-    /** Present only for a v1 accepted causal live transition. */
-    observation?: AgentObservation
+    prev: AgentState | undefined
+    next: AgentState
+    news: AgentNews | undefined
   }
   /** A new session's first run was handed to its machine (POD-8068), in the machine process,
    *  after the hand-over's commit. Resumes and reattaches do not fire it. */

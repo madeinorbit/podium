@@ -14,9 +14,8 @@
 import type { MetadataEntityKind } from '@podium/protocol'
 
 export const KIND_SALTS: Partial<Record<MetadataEntityKind, string>> = {
-  // POD-7682: the session record reads its agent state from the row alone, which the daemon's
-  // report writes; it no longer lays the runtime or observation checkpoint's turn state over
-  // it. A device's saved session records may still carry that merged state (working, or
-  // waiting for its user, on an idle session) until the row next changes: reload them.
-  session: 'agent state from the session row only (POD-7682)',
+  // POD-9453: the session record says nothing of a running session's state or activity, only
+  // what a stop left (its final values). A device's saved session records may still carry the
+  // state and the time an older server wrote into them until the row next changes: reload them.
+  session: 'final values only (POD-9453)',
 }

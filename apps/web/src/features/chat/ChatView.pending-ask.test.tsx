@@ -1,11 +1,6 @@
+import type { SessionView } from '@podium/client-core/session-values'
 import { transcriptRecordMapperFor } from '@podium/harness/metadata'
-import {
-  asSessionId,
-  type SessionId,
-  type SessionMeta,
-  type SessionMetaInput,
-  type TranscriptItem,
-} from '@podium/model'
+import { asSessionId, type SessionId, type TranscriptItem } from '@podium/model'
 import { PendingInteractionWire } from '@podium/protocol'
 import { fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -25,11 +20,11 @@ import { outboxChatSendActions } from './test-support/outbox-chat-send'
 // RESOLVES, so for the whole time an AskUserQuestion is waiting there is no item
 // for the chat's transcript-derived card to render: the sidebar said blocked,
 // the feed showed nothing, and the composer was closed because the session is
-// `needs_user` — no way to answer from the web at all.
+// `blocked` — no way to answer from the web at all.
 //
-// The hook channel announced the ask when it opened and the harness carries it
-// on `agentState.need.interview`. These cover the round trip: state draws the
-// card, the card answers through the same server route a transcript one does,
+// The activity feed carries only the request kind. The hook's synced
+// interaction supplies the questions. Its card uses the same answer route
+// as one drawn from the transcript,
 // and the transcript takes the question back the moment it can speak for itself.
 // ---------------------------------------------------------------------------
 
@@ -78,7 +73,7 @@ const fakeReplica = {
   setCursor: () => {},
 }
 
-let storeSessions: SessionMeta[] = []
+let storeSessions: SessionView[] = []
 let storeInteractions: import('@podium/protocol').PendingInteractionWire[] = []
 
 // Every chat send runs the REAL outbox, draining into `fakeTrpc` (POD-4762).
@@ -137,32 +132,33 @@ const INTERVIEW = {
   ],
 }
 
-function meta(over: Partial<SessionMetaInput>): SessionMeta {
+function meta(over: Partial<SessionView>): SessionView {
   return {
     sessionId: asSessionId('s1'),
     agentKind: 'claude-code',
     title: 't',
     cwd: '/w',
     status: 'live',
+    machineOnline: true,
+    agentStateLive: true,
     createdAt: '2026-06-03T00:00:00.000Z',
-    lastActiveAt: '2026-06-03T00:00:00.000Z',
+    activityAt: '2026-06-03T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
     unread: false,
     ...over,
-  } as unknown as SessionMeta
+  } as unknown as SessionView
 }
 
-const waiting = (): SessionMeta =>
+const waiting = (): SessionView =>
   meta({
     agentState: {
-      phase: 'needs_user',
+      state: 'blocked',
       since: '2026-06-03T00:00:00.000Z',
-      nativeSubagentCount: 0,
-      need: { kind: 'question', summary: INTERVIEW.questions[0]?.question, interview: INTERVIEW },
+      need: { kind: 'question' },
     },
-  } as unknown as Partial<SessionMetaInput>)
+  })
 
 /** The transcript's own copy of the same ask, once Claude Code writes it down. */
 const askItem = (over: Partial<TranscriptItem> = {}): TranscriptItem =>
@@ -204,7 +200,7 @@ async function flush(): Promise<void> {
 }
 
 /** Render the view and settle the transcript read with `items`. */
-async function show(session: SessionMeta, items: TranscriptItem[]): Promise<void> {
+async function show(session: SessionView, items: TranscriptItem[]): Promise<void> {
   storeSessions = [session]
   act(() => {
     root.render(<ChatView sessionId={asSessionId('s1')} />)
@@ -262,9 +258,8 @@ it('answers a headless Codex tool confirmation in chat without a transcript ques
       agentKind: 'codex',
       driverId: 'codex-app-server',
       agentState: {
-        phase: 'needs_user',
+        state: 'blocked',
         since: ask.askedAt,
-        nativeSubagentCount: 0,
         need: { kind: 'question' },
       },
     }),
@@ -344,34 +339,32 @@ describe('a pending question the transcript does not carry', () => {
       })
       .acquire(asSessionId('s1'), { activateTranscript: false })
     try {
+      const call = claudeRecordToItems({
+        type: 'assistant',
+        uuid: 'new-call',
+        message: {
+          content: [{ type: 'tool_use', id: 'new-use', name: 'AskUserQuestion', input: INTERVIEW }],
+        },
+      })
       const publication = held.conversation.graph.rowPublication
       storeSessions = [authority === 'need' ? waiting() : meta({})]
-      storeInteractions =
-        authority === 'interaction'
-          ? [
-              PendingInteractionWire.parse({
-                id: 'new-live',
-                sessionId: 's1',
-                askedAt: '2026-11-13T12:00:00Z',
-                source: 'hook',
-                answerable: 'keystroke-emulated',
-                fingerprint: 'new-live',
-                kind: 'question',
-                status: 'asked',
-                payload: {
-                  v: 1,
-                  questions: INTERVIEW.questions.map((question) => ({
-                    ...question,
-                    multiSelect: false,
-                    previewLayout: false,
-                  })),
-                },
-              }),
-            ]
-          : []
+      storeInteractions = authority === 'interaction' ? [reportedAsk('new-live')] : []
       act(() => publishScreenPoolFixture())
       await flush()
       expect(held.conversation.graph.rowPublication).toBe(publication)
+      if (authority === 'need') {
+        // A kind alone must not make the old question answerable. A pending
+        // transcript item can supply the new text before its menu is reported.
+        expect(container.querySelector('[data-testid="ask-live"]')).toBeNull()
+        expect(container.querySelector('[data-testid="ask-readonly"]')?.textContent).toContain(
+          'Old question?',
+        )
+        expect(optionButtons().every((button) => button.disabled)).toBe(true)
+        act(() => {
+          held.conversation.transcript.merge(call)
+        })
+        await flush()
+      }
       expect(container.textContent).toContain(result || 'No answer was recorded.')
       expect(container.querySelectorAll('[data-testid="ask-live"]')).toHaveLength(1)
       const oldHistory = container.querySelector('[data-testid="ask-readonly"]')
@@ -394,15 +387,7 @@ describe('a pending question the transcript does not carry', () => {
       }
       act(() => {
         held.conversation.transcript.merge([
-          ...claudeRecordToItems({
-            type: 'assistant',
-            uuid: 'new-call',
-            message: {
-              content: [
-                { type: 'tool_use', id: 'new-use', name: 'AskUserQuestion', input: INTERVIEW },
-              ],
-            },
-          }),
+          ...call,
           ...claudeRecordToItems({
             type: 'user',
             uuid: 'new-result',
@@ -498,8 +483,14 @@ describe('a pending question the transcript does not carry', () => {
       choices: [{ optionIndices: [1] }],
     })
   })
-  it('draws the card from agent state when the feed has nothing', async () => {
+  it('draws the reported card after a blocked state with an empty transcript', async () => {
     await show(waiting(), [])
+    expect(container.querySelector('[data-testid="ask-live"]')).toBeNull()
+    expect(optionButtons()).toHaveLength(0)
+    storeInteractions = [reportedAsk('without-transcript')]
+    act(() => publishScreenPoolFixture())
+    await flush()
+    expect(container.querySelectorAll('[data-testid="ask-live"]')).toHaveLength(1)
     expect(container.textContent).toContain('Where should the clickable status icon land?')
     // The native menu's option digits ride the label, as on a transcript card.
     expect(optionButtons().map((b) => b.textContent)).toEqual([
@@ -529,7 +520,8 @@ describe('a pending question the transcript does not carry', () => {
   it('waits for the reported ask instead of sending an answer that cannot land', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {
-      await show(waiting(), [])
+      await show(waiting(), [askItem()])
+      expect(optionButtons()).toHaveLength(2)
       expect(container.querySelector('[data-testid="ask-awaiting-menu"]')).not.toBeNull()
       expect(optionButtons().every((button) => button.disabled)).toBe(true)
       await act(async () => optionButtons()[0]?.click())
@@ -569,11 +561,10 @@ describe('a pending question the transcript does not carry', () => {
     await show(
       meta({
         agentState: {
-          phase: 'working',
+          state: 'working',
           since: '2026-06-03T00:00:00.000Z',
-          nativeSubagentCount: 0,
         },
-      } as unknown as Partial<SessionMetaInput>),
+      }),
       [askItem({ toolResult: 'User selected "The issue row"' })],
     )
     expect(occurrences('Where should the clickable status icon land?')).toBe(1)
@@ -585,12 +576,11 @@ describe('a pending question the transcript does not carry', () => {
     await show(
       meta({
         agentState: {
-          phase: 'needs_user',
+          state: 'blocked',
           since: '2026-06-03T00:00:00.000Z',
-          nativeSubagentCount: 0,
           need: { kind: 'permission', summary: 'Bash', ask: { toolName: 'Bash' } },
         },
-      } as unknown as Partial<SessionMetaInput>),
+      }),
       [],
     )
     expect(optionButtons()).toHaveLength(0)

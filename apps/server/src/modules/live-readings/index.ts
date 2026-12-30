@@ -11,4 +11,6 @@ export {
   type SavedReadingsDeps,
   type SavedReadingsPort,
   type SavedValues,
+  type SessionNow,
+  stateNowOf,
 } from './saved-readings'

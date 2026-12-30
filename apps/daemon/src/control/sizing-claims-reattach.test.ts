@@ -51,6 +51,8 @@ const stub = vi.hoisted(() => {
     size: undefined as { cols: number; rows: number } | undefined,
     /** Which kind holds the label: a podium-host, or an abduco master an older Podium started. */
     holder: 'host' as 'host' | 'abduco',
+    /** How often the host was asked for a picture. */
+    pictures: 0,
   }
   const session = {
     pid: 4321,
@@ -79,7 +81,16 @@ const stub = vi.hoisted(() => {
     listLiveHostLabels: async () => [],
     attachHostAgent: (opts: unknown) => {
       state.attachedAt.push(opts)
-      return { ...session, ready: Promise.resolve(4242) }
+      return {
+        ...session,
+        ready: Promise.resolve(4242),
+        attachedAtTail: true,
+        keepsScreen: () => true,
+        requestPicture: () => {
+          state.pictures += 1
+          return true
+        },
+      }
     },
     killHostSession: async () => {},
     spawnHostAgent: async () => session,
@@ -148,6 +159,7 @@ function reset(): void {
   stub.state.attachedAt.length = 0
   stub.state.size = undefined
   stub.state.holder = 'host'
+  stub.state.pictures = 0
 }
 
 function reattachMessage() {
@@ -298,6 +310,23 @@ describe('C16 (rev 3): a reattach binds the connection size and never touches th
 
     expect(sent.some((m) => m.type === 'bind')).toBe(true)
     expect(stub.state.resizes).toEqual([])
+  })
+})
+
+describe("a reattached agent's own status (POD-9458)", () => {
+  it.each([
+    ['without a picture link', false, false],
+    ['while a device watches', true, true],
+    ['while nobody watches', true, false],
+  ])('is read again from one picture %s', async (_, accepted, watched) => {
+    reset()
+    const sent: Array<{ type: string; resizesBefore: number }> = []
+    const ctx = ctxFor(sent)
+    ctx.picturesAccepted = () => accepted
+    ctx.outputScheduler.isWatched = () => watched
+    sessionHandlers.reattach(ctx, reattachMessage())
+    await vi.waitFor(() => expect(sent.some((m) => m.type === 'bind')).toBe(true))
+    expect(stub.state.pictures).toBe(1)
   })
 })
 

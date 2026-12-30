@@ -70,7 +70,7 @@ function session(id: string, over: Partial<SessionView> = {}): SessionView {
     cwd: '/repo/podium',
     status: 'live',
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     busy: false,
@@ -271,8 +271,8 @@ describe('issue nav list', () => {
     // updatedAt would sort these two the other way round, which is the whole
     // point of ordering on live activity.
     const sessions = [
-      session('s-old', { cwd: '/repo/a', lastActiveAt: '2026-07-08T00:00:00.000Z' }),
-      session('s-new', { cwd: '/repo/b', lastActiveAt: '2026-07-03T00:00:00.000Z' }),
+      session('s-old', { cwd: '/repo/a', activityAt: '2026-07-08T00:00:00.000Z' }),
+      session('s-new', { cwd: '/repo/b', activityAt: '2026-07-03T00:00:00.000Z' }),
     ]
     const list = issueNavList(issues, sessions, now)
     expect(list.map((v) => v.issue.id)).toEqual(['POD-42', 'POD-40', 'POD-41'])

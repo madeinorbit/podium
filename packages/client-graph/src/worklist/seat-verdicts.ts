@@ -28,7 +28,7 @@ import { observableRef, runInAction } from 'mobx'
 import { nextUp } from '../clock'
 import { isFinished } from '../shared/predicates'
 import type { SliceIssue, SliceSession } from '../shared/slice-types'
-import { activityMsOf, retains, retentionOf } from './visible'
+import { retains, retentionOf, turnFinishedMsOf } from './visible'
 
 /** What the members group reads of an issue's explicit seats. */
 export interface SeatSummary {
@@ -41,11 +41,11 @@ export interface SeatSummary {
   /** Seats of its own (`issueId` is this issue) neither archived nor exited. */
   readonly present: number
   /**
-   * The latest `lastActiveAt` (epoch ms) among its non-shell seats, archived
+   * The latest finished turn (epoch ms) among its non-shell seats, archived
    * included: what the unread roll-up compares with the read cursor
    * (`unreadPartOf`). Null with none.
    */
-  readonly activity: number | null
+  readonly turnFinishedMs: number | null
 }
 
 /** What the index reads from the pool. */
@@ -65,20 +65,20 @@ interface Verdict {
   readonly roster: boolean
   readonly present: boolean
   readonly crashed: boolean
-  /** Its `lastActiveAt` when it counts toward unread (a non-shell seat), else null. */
-  readonly activity: number | null
+  /** The finished turn of a non-shell seat, else null. */
+  readonly turnFinishedMs: number | null
   /** Its finish waits on the issue's finish stamps (`idleDone`). */
   readonly idle: boolean
 }
 
-const OUT: Verdict = { retained: false, roster: false, present: false, crashed: false, activity: null, idle: false }
+const OUT: Verdict = { retained: false, roster: false, present: false, crashed: false, turnFinishedMs: null, idle: false }
 const NO_IDS: readonly string[] = Object.freeze([])
 export const NO_SEATS: SeatSummary = Object.freeze({
   retained: NO_IDS,
   roster: NO_IDS,
   crashed: NO_IDS,
   present: 0,
-  activity: null,
+  turnFinishedMs: null,
 })
 
 /** Insert or remove `id` in a sorted copy (UTF-16 order, as the seat list). */
@@ -265,7 +265,8 @@ export class SeatVerdicts {
   /** `retainedSeatIdsPartOf` / `rosterIdsPartOf` / `openOwnPartOf` for one seat, at the clock. */
   private judge(seat: string, issueId: string, known: SliceIssue | undefined): Verdict {
     this.now = this.host.now()
-    const retention = retentionOf(this.host.session(seat))
+    const session = this.host.session(seat)
+    const retention = retentionOf(session)
     let deadline = Number.POSITIVE_INFINITY
     let verdict = OUT
     if (retention !== null) {
@@ -289,7 +290,7 @@ export class SeatVerdicts {
         roster: retained && !retention.exited,
         present: retention.issueId === issueId && !retention.archived && !retention.exited,
         crashed: retention.seat && retention.crashed,
-        activity: retention.shell ? null : activityMsOf(this.host.session(seat)),
+        turnFinishedMs: retention.shell ? null : turnFinishedMsOf(session),
         idle,
       }
     }
@@ -320,26 +321,26 @@ export class SeatVerdicts {
     after: Verdict,
     verdicts: ReadonlyMap<string, Verdict>,
   ): SeatSummary {
-    let activity = summary.activity
-    if (after.activity !== null && (activity === null || after.activity > activity))
-      activity = after.activity
+    let turnFinishedMs = summary.turnFinishedMs
+    if (after.turnFinishedMs !== null && (turnFinishedMs === null || after.turnFinishedMs > turnFinishedMs))
+      turnFinishedMs = after.turnFinishedMs
     else if (
-      before.activity !== null &&
-      before.activity === activity &&
-      after.activity !== activity
+      before.turnFinishedMs !== null &&
+      before.turnFinishedMs === turnFinishedMs &&
+      after.turnFinishedMs !== turnFinishedMs
     ) {
       // The latest seat fell back or left: the next latest, over this issue's seats.
-      activity = null
+      turnFinishedMs = null
       for (const other of verdicts.values())
-        if (other.activity !== null && (activity === null || other.activity > activity))
-          activity = other.activity
+        if (other.turnFinishedMs !== null && (turnFinishedMs === null || other.turnFinishedMs > turnFinishedMs))
+          turnFinishedMs = other.turnFinishedMs
     }
     if (
       before.retained === after.retained &&
       before.roster === after.roster &&
       before.present === after.present &&
       before.crashed === after.crashed &&
-      activity === summary.activity
+      turnFinishedMs === summary.turnFinishedMs
     )
       return summary
     return {
@@ -347,7 +348,7 @@ export class SeatVerdicts {
       roster: withId(summary.roster, seat, after.roster),
       crashed: withId(summary.crashed, seat, after.crashed),
       present: summary.present + Number(after.present) - Number(before.present),
-      activity,
+      turnFinishedMs,
     }
   }
 

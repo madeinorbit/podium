@@ -22,7 +22,12 @@ export interface GitResult {
   readonly timedOut?: true
 }
 
-export type GitRunner = (argv: readonly string[], cwd: string) => Promise<GitResult>
+export type GitRunner = (
+  argv: readonly string[],
+  cwd: string,
+  /** Variables for this step, over the daemon's own. */
+  env?: Readonly<Record<string, string>>,
+) => Promise<GitResult>
 
 /** Killed by its time limit: killed, and not for printing past the buffer. */
 const timedOut = (error: Error): boolean => {
@@ -30,7 +35,7 @@ const timedOut = (error: Error): boolean => {
   return failure.killed === true && failure.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER'
 }
 
-export const runGit: GitRunner = (argv, cwd) =>
+export const runGit: GitRunner = (argv, cwd, env) =>
   new Promise((resolve) => {
     execFile(
       'git',
@@ -38,7 +43,7 @@ export const runGit: GitRunner = (argv, cwd) =>
       {
         timeout: GIT_TIMEOUT_MS,
         maxBuffer: GIT_MAX_BUFFER_BYTES,
-        env: { ...process.env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' },
+        env: { ...process.env, ...env, GIT_TERMINAL_PROMPT: '0', LC_ALL: 'C', LANG: 'C' },
       },
       (error, stdout, stderr) => {
         const out = String(stdout)

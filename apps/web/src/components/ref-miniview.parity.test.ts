@@ -50,7 +50,7 @@ const seat = (sessionId: string, issueId: string | undefined, patch: Row = {}): 
     status: 'live',
     title: sessionId,
     createdAt: stamp(0),
-    lastActiveAt: stamp(1),
+    activityAt: stamp(1),
     ...patch,
   }
 }
@@ -130,7 +130,7 @@ const SCENARIOS: { name: string; issues: Row[]; sessions: Row[]; ref: string }[]
     name: 'own seat beats the parent',
     issues: tree,
     ref: 'POD-3',
-    sessions: [seat('own', 'leaf'), seat('up', 'mid', { lastActiveAt: stamp(9) })],
+    sessions: [seat('own', 'leaf'), seat('up', 'mid', { activityAt: stamp(9) })],
   },
   {
     name: 'a sessionless subtask inherits its parent',
@@ -149,8 +149,8 @@ const SCENARIOS: { name: string; issues: Row[]; sessions: Row[]; ref: string }[]
     issues: [issue('one', 1, { coordinatorSessionId: 'lead' })],
     ref: 'POD-1',
     sessions: [
-      seat('lead', 'one', { lastActiveAt: stamp(1) }),
-      seat('late', 'one', { lastActiveAt: stamp(5) }),
+      seat('lead', 'one', { activityAt: stamp(1) }),
+      seat('late', 'one', { activityAt: stamp(5) }),
     ],
   },
   {
@@ -159,8 +159,8 @@ const SCENARIOS: { name: string; issues: Row[]; sessions: Row[]; ref: string }[]
     ref: 'POD-1',
     sessions: [
       seat('lead', 'one', { status: 'exited' }),
-      seat('a', 'one', { lastActiveAt: stamp(3) }),
-      seat('b', 'one', { lastActiveAt: stamp(4) }),
+      seat('a', 'one', { activityAt: stamp(3) }),
+      seat('b', 'one', { activityAt: stamp(4) }),
     ],
   },
   {
@@ -188,12 +188,12 @@ const SCENARIOS: { name: string; issues: Row[]; sessions: Row[]; ref: string }[]
       seat('twin-old', 'one', {
         status: 'hibernated',
         resume: { kind: 'claude', value: 'r' },
-        lastActiveAt: stamp(9),
+        activityAt: stamp(9),
       }),
       seat('twin-new', 'one', {
         status: 'hibernated',
         resume: { kind: 'claude', value: 'r' },
-        lastActiveAt: stamp(2),
+        activityAt: stamp(2),
       }),
     ],
   },
@@ -371,7 +371,7 @@ describe('reference card updates (POD-5831)', () => {
                 id: `busy-${n}`,
                 value: seat(`busy-${n}`, `other-${n}`, {
                   title: 'Renamed',
-                  lastActiveAt: stamp(30),
+                  activityAt: stamp(30),
                   status: n % 2 ? 'exited' : 'live',
                 }),
               },
@@ -386,7 +386,7 @@ describe('reference card updates (POD-5831)', () => {
             {
               kind: 'session',
               id: 'moved',
-              value: seat('moved', 'leaf', { displayRef: 'POD-1-A', lastActiveAt: stamp(40) }),
+              value: seat('moved', 'leaf', { displayRef: 'POD-1-A', activityAt: stamp(40) }),
             },
           ] as never,
         })
@@ -401,7 +401,7 @@ describe('reference card updates (POD-5831)', () => {
               value: seat('moved', 'leaf', {
                 displayRef: 'POD-1-A',
                 title: 'Renamed session',
-                lastActiveAt: stamp(40),
+                activityAt: stamp(40),
               }),
             },
           ] as never,
@@ -427,7 +427,7 @@ describe('reference card updates (POD-5831)', () => {
             {
               kind: 'session',
               id: 'moved',
-              value: seat('moved', 'root', { displayRef: 'POD-1-A', lastActiveAt: stamp(40) }),
+              value: seat('moved', 'root', { displayRef: 'POD-1-A', activityAt: stamp(40) }),
             },
           ] as never,
         })

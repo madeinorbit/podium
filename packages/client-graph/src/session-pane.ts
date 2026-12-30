@@ -4,10 +4,11 @@ import { headerView } from './header-views'
 import { here, omitGone } from './lookup'
 import type { MobxPool } from './pool'
 import type { SessionPaneRows } from './session-pane-schema'
+import { sessionRow } from './session-row'
 import { LOADING, type Loaded } from './worklist/rollup'
 
 export function paneSession(pool: MobxPool, id: string | undefined): Loaded<SessionView> {
-  return id === undefined ? undefined : (omitGone(pool.row('session', id)) as Loaded<SessionView>)
+  return id === undefined ? undefined : sessionRow(pool, id)
 }
 export function paneWindow(pool: MobxPool): Loaded<SessionPaneRows['sessionPaneWindow']> {
   return omitGone(pool.row('sessionPaneWindow', 'window'))

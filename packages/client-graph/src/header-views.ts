@@ -21,7 +21,7 @@ import { createQueryResult } from './query-result'
 import { sessionSeats } from './session-seats'
 import { isFinished } from './shared/predicates'
 import type { SliceIssue, SliceSession } from './shared/slice-types'
-import { isSessionWorking, LOADING } from './worklist/rollup'
+import { LOADING } from './worklist/rollup'
 import { sidebarIssueProgress } from './worklist/sidebar'
 
 export { EMPTY_HOST_AGGREGATE, type HeaderAggregate } from './header-session'

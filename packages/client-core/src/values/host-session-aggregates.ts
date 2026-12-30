@@ -1,12 +1,12 @@
-import type { SessionView } from '../session-values'
-import type { MachineId} from '@podium/model'
+import type { MachineId } from '@podium/model'
 import { recordSliceDerivation } from '../perf/store-stats'
-import { occupiedRootKey } from './compose/machines/facts'
+import type { SessionView } from '../session-values'
+import { hostSessionWord, occupiedRootKey, residencyBucket } from './compose/machines/facts'
 
 type Material = Pick<SessionView, 'machineId' | 'status' | 'cwd'> & {
   archived: boolean
   resumable: boolean
-  phase: string | undefined
+  word: ReturnType<typeof hostSessionWord>
 }
 const empty = () => ({
   count: 0,
@@ -24,16 +24,17 @@ function build(material: readonly Material[]) {
     cwds.push(occupiedRootKey(s))
     if (!s.machineId || s.archived) continue
     let aggregate = machines.get(s.machineId)
-    if (!aggregate) { aggregate = empty(); machines.set(s.machineId, aggregate) }
+    if (!aggregate) {
+      aggregate = empty()
+      machines.set(s.machineId, aggregate)
+    }
     aggregate.count++
-    const { phase } = s
-    if (phase === 'working' || phase === 'compacting') aggregate.phases.working++
-    else if (phase === 'idle' || phase === 'ended') aggregate.phases.idle++
-    else if (phase === 'needs_user') aggregate.phases.waiting++
-    else aggregate.phases.other++
-    if (s.status !== 'live' || (phase !== 'idle' && phase !== 'ended' && phase !== 'needs_user')) continue
+    const { word } = s
+    aggregate.phases[residencyBucket[word]]++
+    if (s.status !== 'live' || (word !== 'idle' && word !== 'done' && word !== 'needs-you'))
+      continue
     aggregate.idleSplit.idle++
-    if (phase === 'needs_user' || !s.resumable) aggregate.idleSplit.protected++
+    if (word === 'needs-you' || !s.resumable) aggregate.idleSplit.protected++
     else aggregate.idleSplit.parkable++
   }
   return {
@@ -56,12 +57,25 @@ export function createHostSessionAggregatesSelector() {
     const next: Material[] = []
     let changed = source === undefined || sessions.length !== material.length
     for (const s of sessions) {
-      const row: Material = { machineId: s.machineId, status: s.status, cwd: s.cwd,
-        archived: !!s.archived, resumable: !!s.resumable, phase: s.agentState?.phase }
+      const row: Material = {
+        machineId: s.machineId,
+        status: s.status,
+        cwd: s.cwd,
+        archived: !!s.archived,
+        resumable: !!s.resumable,
+        word: hostSessionWord(s),
+      }
       const previous = material[next.length]
-      if (!previous || previous.machineId !== row.machineId || previous.status !== row.status ||
-        previous.cwd !== row.cwd || previous.archived !== row.archived ||
-        previous.resumable !== row.resumable || previous.phase !== row.phase) changed = true
+      if (
+        !previous ||
+        previous.machineId !== row.machineId ||
+        previous.status !== row.status ||
+        previous.cwd !== row.cwd ||
+        previous.archived !== row.archived ||
+        previous.resumable !== row.resumable ||
+        previous.word !== row.word
+      )
+        changed = true
       next.push(row)
     }
     source = sessions

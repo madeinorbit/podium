@@ -6,7 +6,8 @@
  * `structured` ask, or a menu the driver presses), the hop is ONE `session.answer` command,
  * created by `InteractionService.answer` in the transaction that claims the question row. The
  * claim writes `deliveredVia: 'ordered'`; the command id is `answer:<row id>`, so a second create
- * for the same claim is a no-op. Nothing about it is held in a server process: no promise, no
+ * for the same claim is a no-op. An answer to a REOPENED question is a command of its own
+ * (`answer:<row id>:2`, ...): the ended one is never sent again. Nothing about it is held in a server process: no promise, no
  * timer, no map. The daemon's half is `apps/daemon/src/runtime/answer-command.ts`.
  *
  * - PARTITION `session:<session id>`: the answer must run after the session's start and must not
@@ -39,9 +40,14 @@
  * | assistant refused), `prepare-failed`             |                                          |
  * | failed `already-answered`                        | superseded                               |
  * | failed `expired`                                 | expired                                  |
+ * | failed `unknown-interaction` of a terminal menu  | reopened, unless the session is past it  |
  * | failed `unknown-interaction`, `partial-delivery` | answered, `unverified`                   |
  * | unknown, expired, cancelled, any other failure   | answered, `unverified`; a default answer |
  * |                                                  | is reopened, unless the session is past it |
+ *
+ * A TERMINAL MENU ITS DRIVER DOES NOT KNOW: a restarted driver gives the menu that stands a new id,
+ * so it typed nothing and the agent may still ask. The card must not disappear with it; the next
+ * state that asks nothing closes it.
  *
  * "The session is past it": a closer passed the row while its answer was out (`expired_at` set,
  * `InteractionsRepository.overtake`), the session ended or was deleted, or a fresh ask with the
@@ -81,8 +87,23 @@ export const SESSION_ANSWER_COMMAND_KIND = 'session.answer' as const
 /** How long a menu answer may wait for its hand-over; later it would land on a later menu. */
 export const MENU_ANSWER_START_MS = 60_000
 
-/** The one command of a claim of the question row `rowId`. */
-export const answerCommandId = (rowId: string): string => `answer:${rowId}`
+/** The command of the `attempt`th answer to the question row `rowId`; reopened, it takes another. */
+export const answerCommandId = (rowId: string, attempt = 1): string =>
+  attempt === 1 ? `answer:${rowId}` : `answer:${rowId}:${attempt}`
+
+/** The latest answer command of the question row, and the id the next answer takes. */
+async function latestAnswerCommand(
+  store: SessionStore,
+  rowId: string,
+): Promise<{ command: MachineCommandView | undefined; nextId: string }> {
+  let command: MachineCommandView | undefined
+  for (let attempt = 1; ; attempt++) {
+    const id = answerCommandId(rowId, attempt)
+    const found = await getMachineCommand(store, id)
+    if (!found) return { command, nextId: id }
+    command = found
+  }
+}
 
 /** The driver refusals that prove the answer did not land and the ask is still open. */
 const KEEPS_ASK_OPEN: ReadonlySet<string> = new Set(['delivery-failed', 'not-yet-supported'])
@@ -184,10 +205,11 @@ export async function orderAnswerCommand(
     attribution: principal.attribution,
     ...(principal.viaConnection ? { connection: principal.viaConnection } : {}),
   }
+  const { command: latest, nextId } = await latestAnswerCommand(store, row.id)
   const created = await createMachineCommand(
     store,
     {
-      id: answerCommandId(row.id),
+      id: latest && !latest.endedAt ? latest.id : nextId,
       machineId: input.machineId,
       kind: SESSION_ANSWER_COMMAND_KIND,
       partition: sessionPartition(row.sessionId),
@@ -272,7 +294,8 @@ export async function settleAnswer(
     return
   }
   const refusal = command.state === 'failed' ? (command.reason ?? '') : ''
-  if (KEEPS_ASK_OPEN.has(refusal) || neverHandedOver(command, refusal)) {
+  const menuNotKnown = refusal === 'unknown-interaction' && row.answerable === 'keystroke-emulated'
+  if (KEEPS_ASK_OPEN.has(refusal) || menuNotKnown || neverHandedOver(command, refusal)) {
     if (!(await reopenUnlessPast(store, row, body))) await unverified()
     return
   }
@@ -319,7 +342,7 @@ const REFUSAL_SENTENCES: Readonly<Record<string, string>> = {
   'already-answered': 'The question was already answered.',
   expired: 'The question is no longer open.',
   'unknown-interaction':
-    "The agent's program no longer has this question; check the session before answering again.",
+    'Podium lost track of this question, for example in a restart. If the agent still asks, answer it in the terminal.',
   'partial-delivery': 'Only part of the answer reached the agent; check the session.',
 }
 
@@ -403,7 +426,7 @@ export async function awaitAnswerSettled(
     }
     return {
       row: await store.interactions.get(rowId),
-      command: await getMachineCommand(store, answerCommandId(rowId)),
+      command: (await latestAnswerCommand(store, rowId)).command,
     }
   } finally {
     unsubscribe()

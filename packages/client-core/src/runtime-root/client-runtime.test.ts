@@ -1,6 +1,7 @@
 import { observable, observe, runInAction } from 'mobx'
 import { fixtureNavigation } from '../../test-support/navigation'
-import type { SessionView } from '../session-values'
+import { feedAgent, type SessionFixture as SessionView, storedSession } from '../demo'
+import type { SessionAgentChange } from '../live/live-store'
 
 // @vitest-environment happy-dom
 // (terminal-client's index pulls xterm addons that need a browser-ish global
@@ -15,7 +16,7 @@ import type { SessionView } from '../session-values'
 
 import { repositoryCheckouts } from '@podium/client-core/test-support/machine-records'
 import { createReplicaFixture } from '@podium/client-core/test-support/replica'
-import type { GitRepositoryWire } from '@podium/model'
+import type { AgentState, GitRepositoryWire } from '@podium/model'
 import {
   asArtifactId,
   asIssueId,
@@ -40,7 +41,6 @@ import { loadRecordDeclarations } from '../records'
 import { memoryStorage, type Replica, type StorageApi } from '../replica/contract'
 import type { SocketHub } from '../socket-transport'
 import * as notificationAudio from '../sound/cuelume'
-import type { NotificationSession, SessionPhaseChange } from '../sound/notification-sounds'
 import type { RouterWindow } from '../ui-state'
 import { allTabIds, emptyWorkspace, openTab, splitPane } from '../values'
 import { createClientRuntime } from './root'
@@ -154,20 +154,20 @@ function knownRepoReplica(storage: StorageApi) {
   return replica
 }
 
-function session(id: string, cwd: string): SessionView {
-  return {
+function session(id: string, cwd: string) {
+  return storedSession({
     sessionId: id,
     agentKind: 'claude-code',
     title: id,
     cwd,
     status: 'live',
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
     unread: false,
-  } as unknown as SessionView
+  } as unknown as SessionView)
 }
 
 // biome-ignore lint/suspicious/noExplicitAny: test fixture — shaped per-test, cast once at the boundary
@@ -775,16 +775,17 @@ describe('engine lifecycle', () => {
   it.each([
     'before',
     'after',
-  ] as const)('plays a newly synced completion with the pool attached %s runtime start', async (attachment) => {
+  ] as const)('plays a newly finished turn with the pool attached %s runtime start', async (attachment) => {
     const replica = createReplicaFixture()
-    const working = {
-      ...session('sound-session', '/tmp/known-repo/.worktrees/wt1'),
-      agentState: {
-        phase: 'working' as const,
-        since: '2026-07-01T00:00:00.000Z',
-        nativeSubagentCount: 0,
-      },
-    }
+    const minute = (n: number) => `2026-07-01T00:0${n}:00.000Z`
+    const entry = (state: AgentState) => ({
+      id: 'sound-session',
+      activityAt: null,
+      busy: false,
+      live: true,
+      agent: feedAgent(state),
+    })
+    const working = session('sound-session', '/tmp/known-repo/.worktrees/wt1')
     replica.applySnapshot('sessions', [working])
     const { engine, hub } = makeEngine({ replica, networkEnabled: false })
     const play = vi.spyOn(notificationAudio, 'play').mockImplementation(() => {})
@@ -798,42 +799,28 @@ describe('engine lifecycle', () => {
       expect(play).not.toHaveBeenCalled()
       expect(hub.onCalls).not.toContain('sessions')
 
-      // Exercise the real replica address channel, pool attachment and
-      // runtime-owned reaction. Only the final audio output is stubbed.
-      replica.applyChanges(
-        'sessions',
-        [
-          {
-            ...working,
-            agentState: {
-              phase: 'idle',
-              since: '2026-07-01T00:01:00.000Z',
-              nativeSubagentCount: 0,
-              idle: { kind: 'done' },
-            },
-          },
-        ],
-        [],
-      )
+      // Exercise the real LiveStore, pool attachment and runtime-owned
+      // reaction. Only the final audio output is stubbed.
+      engine.live.applyActivityFeed([
+        { kind: 'snapshot', entries: [entry({ state: 'working', since: minute(0) })] },
+      ])
+      await settle()
+      expect(play).not.toHaveBeenCalled()
+      const finished = { since: minute(1), outcome: 'done', turnFinishedAt: minute(1) } as const
+      engine.live.applyActivityFeed([
+        { kind: 'update', changed: [entry({ state: 'idle', ...finished })], removed: [] },
+      ])
       await settle()
       expect(play).toHaveBeenCalledExactlyOnceWith('success')
 
       engine.stop()
-      replica.applyChanges(
-        'sessions',
-        [
-          {
-            ...working,
-            agentState: {
-              phase: 'needs_user',
-              since: '2026-07-01T00:02:00.000Z',
-              nativeSubagentCount: 0,
-              need: { kind: 'question', summary: 'One more question' },
-            },
-          },
-        ],
-        [],
-      )
+      engine.live.applyActivityFeed([
+        {
+          kind: 'update',
+          changed: [entry({ state: 'blocked', since: minute(2), need: { kind: 'question' } })],
+          removed: [],
+        },
+      ])
       await settle()
       expect(play).toHaveBeenCalledTimes(1)
     } finally {
@@ -1092,7 +1079,7 @@ describe('file-tab issue ownership + recent files (POD-149)', () => {
       {
         ...session('s1', '/tmp/known-repo/.worktrees/wt1'),
         issueId: asIssueId('iss_own'),
-      } as SessionView,
+      },
     ])
     await settle()
     engine.ui.setSelectedIssueId(asIssueId('iss_other'))
@@ -1660,48 +1647,32 @@ describe('notification sound phase-source lifecycle', () => {
     const { engine } = makeEngine({ networkEnabled: false })
     const play = vi.spyOn(notificationAudio, 'play').mockImplementation(() => {})
     vi.spyOn(document, 'hasFocus').mockReturnValue(false)
-    const working: NotificationSession = {
-      agentKind: 'claude-code',
-      archived: false,
-      agentState: {
-        phase: 'working',
-        since: '2026-07-01T00:00:00.000Z',
-        nativeSubagentCount: 0,
-      },
-    }
-    const done: NotificationSession = {
-      ...working,
-      agentState: {
-        phase: 'idle',
-        since: '2026-07-01T00:01:00.000Z',
-        nativeSubagentCount: 0,
-        idle: { kind: 'done' },
-      },
-    }
-    const errored: NotificationSession = {
-      ...working,
-      agentState: {
-        phase: 'errored',
-        since: '2026-07-01T00:02:00.000Z',
-        nativeSubagentCount: 0,
-        error: { class: 'api', retryable: true },
-      },
-    }
-    const edge = (current: NotificationSession): SessionPhaseChange[] => [
-      {
-        sessionId: asSessionId('sound-session'),
-        previous: working,
-        current,
-      },
+    const minute = (n: number) => `2026-07-01T00:0${n}:00.000Z`
+    const working = feedAgent({ state: 'working', since: minute(0) })
+    const done = feedAgent({
+      state: 'idle',
+      since: minute(1),
+      outcome: 'done',
+      turnFinishedAt: minute(1),
+    })
+    const errored = feedAgent({
+      state: 'error',
+      since: minute(2),
+      error: { class: 'api', retryable: true },
+      turnFinishedAt: minute(2),
+    })
+    const edge = (current: typeof done): SessionAgentChange[] => [
+      { sessionId: 'sound-session', previous: working, current },
     ]
-    const phases = observable({ changes: edge(done) }, {}, { deep: false })
-    const read = vi.fn(() => phases.changes)
+    const agents = observable({ changes: edge(done) }, {}, { deep: false })
+    const read = vi.fn(() => agents.changes)
+    const archived = () => false
     let detach: (() => void) | undefined
     let detachReplacement: (() => void) | undefined
     try {
       if (attachment === 'after') engine.start()
       expect(read).not.toHaveBeenCalled()
-      detach = engine.attachSessionPhases(read)
+      detach = engine.attachAgentChanges({ changes: read, archived })
       if (attachment === 'before') expect(read).not.toHaveBeenCalled()
       engine.start()
       engine.start()
@@ -1709,7 +1680,7 @@ describe('notification sound phase-source lifecycle', () => {
       expect(play).not.toHaveBeenCalled()
 
       runInAction(() => {
-        phases.changes = edge(done)
+        agents.changes = edge(done)
       })
       expect(play).toHaveBeenCalledExactlyOnceWith('success')
       expect(read).toHaveBeenCalledTimes(2)
@@ -1720,7 +1691,7 @@ describe('notification sound phase-source lifecycle', () => {
         engine.stop()
       }
       runInAction(() => {
-        phases.changes = edge(errored)
+        agents.changes = edge(errored)
       })
       expect(read).toHaveBeenCalledTimes(2)
       expect(play).toHaveBeenCalledTimes(1)
@@ -1728,7 +1699,7 @@ describe('notification sound phase-source lifecycle', () => {
       else detach()
       detach()
       runInAction(() => {
-        phases.changes = edge(errored)
+        agents.changes = edge(errored)
       })
       expect(read).toHaveBeenCalledTimes(2)
       expect(play).toHaveBeenCalledTimes(1)
@@ -1736,13 +1707,13 @@ describe('notification sound phase-source lifecycle', () => {
       // Restarting without a source must still wait; reattachment seeds the
       // current edge without replaying it, even after a stale detach callback.
       engine.start()
-      const replacement = vi.fn(() => phases.changes)
-      detachReplacement = engine.attachSessionPhases(replacement)
+      const replacement = vi.fn(() => agents.changes)
+      detachReplacement = engine.attachAgentChanges({ changes: replacement, archived })
       expect(replacement).toHaveBeenCalledTimes(1)
       expect(play).toHaveBeenCalledTimes(1)
       detach()
       runInAction(() => {
-        phases.changes = edge(errored)
+        agents.changes = edge(errored)
       })
       expect(play).toHaveBeenNthCalledWith(2, 'error')
 
@@ -1750,20 +1721,20 @@ describe('notification sound phase-source lifecycle', () => {
       // while stopped and resumes only for new edges after the next start.
       engine.stop()
       runInAction(() => {
-        phases.changes = edge(done)
+        agents.changes = edge(done)
       })
       expect(replacement).toHaveBeenCalledTimes(2)
       engine.start()
       expect(replacement).toHaveBeenCalledTimes(3)
       expect(play).toHaveBeenCalledTimes(2)
       runInAction(() => {
-        phases.changes = edge(done)
+        agents.changes = edge(done)
       })
       expect(play).toHaveBeenNthCalledWith(3, 'success')
       engine.dispose()
       engine.start()
       runInAction(() => {
-        phases.changes = edge(errored)
+        agents.changes = edge(errored)
       })
       expect(replacement).toHaveBeenCalledTimes(4)
       expect(play).toHaveBeenCalledTimes(3)

@@ -11,14 +11,17 @@ import {
 
 const since = '2026-12-02T11:00:00.000Z'
 const session = (patch: Partial<ConcertmasterRowSession> = {}): ConcertmasterRowSession =>
-  ({ status: 'live', ...patch }) as ConcertmasterRowSession
+  ({
+    status: 'live',
+    machineOnline: true,
+    agentStateLive: true,
+    ...patch,
+  }) as ConcertmasterRowSession
 
 describe('concertmasterRowMurmur', () => {
   it('says it is working, without naming a call it cannot see', () => {
     expect(
-      concertmasterRowMurmur(
-        session({ agentState: { phase: 'working', since, nativeSubagentCount: 0 } as never }),
-      ),
+      concertmasterRowMurmur(session({ agentState: { state: 'working', since } })),
     ).toMatchObject({ phrase: 'Working on it', tone: 'live', gesture: 'think' })
   })
 
@@ -27,12 +30,11 @@ describe('concertmasterRowMurmur', () => {
       concertmasterRowMurmur(
         session({
           agentState: {
-            phase: 'idle',
+            state: 'idle',
             since,
-            idle: { kind: 'done' },
-            awaitingSubagents: true,
-            nativeSubagentCount: 1,
-          } as never,
+            outcome: 'done',
+            waitingOn: { agents: 1, commands: 0, timers: 0 },
+          },
         }),
       ),
     ).toMatchObject({ phrase: 'Waiting on my helpers', tone: 'live' })
@@ -48,11 +50,10 @@ describe('concertmasterRowMurmur', () => {
       concertmasterRowMurmur(
         session({
           agentState: {
-            phase: 'idle',
+            state: 'idle',
             since,
-            idle: { kind: 'done' },
-            nativeSubagentCount: 0,
-          } as never,
+            outcome: 'done',
+          },
         }),
       ),
     ).toBeNull()
@@ -61,7 +62,7 @@ describe('concertmasterRowMurmur', () => {
   it('waits for its person on a question', () => {
     expect(
       concertmasterRowMurmur(
-        session({ agentState: { phase: 'needs_user', since, nativeSubagentCount: 0 } as never }),
+        session({ agentState: { state: 'blocked', since, need: { kind: 'question' } } }),
       ),
     ).toMatchObject({ tone: 'waiting', gesture: 'wait' })
   })

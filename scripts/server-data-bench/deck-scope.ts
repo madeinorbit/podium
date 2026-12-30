@@ -158,7 +158,7 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
     exitCode: null,
     durableLabel: `podium-${name}`,
     createdAt: AT,
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     lastResumedAt: null,
     archived: false,
     workState: null,
@@ -214,7 +214,7 @@ async function seed(store: SessionStore, scale: number) {
           issueId: other(10 * t + 1),
           resumeKind: CODEX_HARNESS_KIND,
           resumeValue: `m-p1t${t}`,
-          lastActiveAt: '2026-11-22T00:00:00.000Z',
+          finalActivityAt: '2026-11-22T00:00:00.000Z',
         }),
       )
     }

@@ -74,7 +74,7 @@ export interface RefSessionLike {
    *  resolves. */
   archived?: boolean
   status?: string
-  lastActiveAt?: string
+  activityAt?: string
   agentKind?: string
 }
 

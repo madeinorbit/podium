@@ -13,14 +13,16 @@
  * and the observation time as `lastAt`, never known (`LiveStore.seedCachedReadings`).
  *
  * WRITING BEHIND: the newest value per (topic, record) the LiveStore received, a feed entry
- * merged into its session's `session.activity` value. Written in one transaction at most once
+ * merged into its session's `session.activity` value and its agent's state kept as the
+ * session's `session.agentState` value. Written in one transaction at most once
  * every {@link WRITE_INTERVAL_MS}: a value arriving that long after the last write writes
  * everything waiting (no timer: a quiet stretch writes nothing until the next value). Once more
  * when the client goes to the background, and once at a clean stop; never per frame. Only records the replica holds at that moment are
  * written: a feed entry that came before its record waits in memory. A feed `removed`, or a
- * snapshot without the session, deletes its row at the next write. A value no newer than the
- * one this client last read or wrote for its key is not written again. Losing the last
- * seconds is harmless: it is a cache.
+ * snapshot without the session, deletes its rows at the next write. A value no newer than the
+ * one this client last read or wrote for its key is not written again; the feed's agent state has
+ * no time of its own, so it counts as observed when it arrived and is new when it differs. Losing
+ * the last seconds is harmless: it is a cache.
  *
  * The seal is the replica's (`ReadingCache.write`): after a sign-out erase began, nothing is
  * written. Nothing here decides anything; every reader keeps the rules "never known", "times,
@@ -30,7 +32,7 @@
 import { createLogger } from '@podium/logger'
 import { SAVED_LIVE_PARTS, type SavedLiveTopic } from '@podium/model'
 import type { CachedReading, CachedReadingKey } from '@podium/sync/replica'
-import { type ObservableMap, observe } from 'mobx'
+import { compareStructural, type ObservableMap, observe } from 'mobx'
 import {
   type CachedLiveReading,
   type LiveStore,
@@ -49,6 +51,7 @@ const log = createLogger('client-core:reading-cache')
 export const WRITE_INTERVAL_MS = 30_000
 
 const ACTIVITY: SavedLiveTopic = 'session.activity'
+const AGENT: SavedLiveTopic = 'session.agentState'
 
 /** What a cache row that does not stand becomes: deleted at this load. */
 export interface CachedReadingPlan {
@@ -111,6 +114,8 @@ export class ReadingCacheService {
   private readonly removed = new Map<string, CachedReadingKey>()
   /** The observation time this client last read or wrote per key: what is not new. */
   private readonly stored = new Map<string, number>()
+  /** The agent state this client last read or queued per session: what is not new. */
+  private readonly agents = new Map<string, SessionFeedActivity['agent']>()
   private lastWriteAt: number
   private writing: Promise<void> = Promise.resolve()
 
@@ -125,7 +130,11 @@ export class ReadingCacheService {
       this.cache ? this.cache.holds(entity, id) : false,
     )
     this.live.seedCachedReadings(plan.seed)
-    for (const row of plan.seed) this.stored.set(keyOf(row.topic, row.id), row.observedAt)
+    for (const row of plan.seed) {
+      this.stored.set(keyOf(row.topic, row.id), row.observedAt)
+      if (row.topic === AGENT)
+        this.agents.set(row.id, row.value as NonNullable<SessionFeedActivity['agent']>)
+    }
     if (plan.drop.length > 0) this.write([], plan.drop)
   }
 
@@ -217,11 +226,14 @@ export class ReadingCacheService {
     this.queue({ entity, entityId: id, topic, value, observedAt })
   }
 
-  /** A feed entry: its time and busy flag, over the session's newest full activity value. */
+  /** A feed entry: its agent's state, and its time and busy flag over the session's newest full
+   *  activity value. */
   private noteFeedEntry(id: string, reading: Reading<SessionFeedActivity> | undefined): void {
     const entry = lastValue(reading)
+    if (entry === undefined) return
+    this.noteAgent(id, entry.agent)
     const observedAt = lastObservedAt(reading)
-    if (entry === undefined || observedAt === undefined) return
+    if (observedAt === undefined) return
     const key = keyOf(ACTIVITY, id)
     const base =
       (this.pending.get(key)?.value as Record<string, unknown> | undefined) ??
@@ -242,13 +254,36 @@ export class ReadingCacheService {
     })
   }
 
-  /** The feed says the session has no entry: its cached activity goes at the next write. */
+  private noteAgent(id: string, agent: SessionFeedActivity['agent']): void {
+    if (agent === null) {
+      this.forget(AGENT, id)
+      return
+    }
+    if (compareStructural(this.agents.get(id), agent)) return
+    this.queue({
+      entity: 'session',
+      entityId: id,
+      topic: AGENT,
+      value: agent,
+      // Never before the row it replaces: the store keeps the newer of the two.
+      observedAt: Math.max(this.now(), (this.stored.get(keyOf(AGENT, id)) ?? 0) + 1),
+    })
+    this.agents.set(id, agent)
+  }
+
+  /** The feed says the session has no entry: its cached parts go at the next write. */
   private noteFeedGone(id: string): void {
-    const key = keyOf(ACTIVITY, id)
+    this.forget(ACTIVITY, id)
+    this.forget(AGENT, id)
+  }
+
+  private forget(topic: SavedLiveTopic, id: string): void {
+    const key = keyOf(topic, id)
     this.pending.delete(key)
+    if (topic === AGENT) this.agents.delete(id)
     // Only a row this client read or wrote: a session it never cached needs no delete.
     if (!this.stored.delete(key)) return
-    this.removed.set(key, { entity: 'session', entityId: id, topic: ACTIVITY })
+    this.removed.set(key, { entity: 'session', entityId: id, topic })
     this.writeWhenDue()
   }
 

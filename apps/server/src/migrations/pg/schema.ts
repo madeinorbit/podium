@@ -3363,6 +3363,48 @@ export const sessionActivity = pgTable(
   ],
 )
 
+export const sessionAgentState = pgTable(
+  'session_agent_state',
+  {
+    sessionId: textC('session_id').notNull().$type<SqliteRow<'sessionAgentState'>['sessionId']>(),
+    state: textC('state').notNull().$type<SqliteRow<'sessionAgentState'>['state']>(),
+    since: isoTimestamp('since').notNull().$type<SqliteRow<'sessionAgentState'>['since']>(),
+    needKind: textC('need_kind').$type<SqliteRow<'sessionAgentState'>['needKind']>(),
+    outcome: textC('outcome').$type<SqliteRow<'sessionAgentState'>['outcome']>(),
+    errorClass: textC('error_class').$type<SqliteRow<'sessionAgentState'>['errorClass']>(),
+    errorRetryable:
+      boolean('error_retryable').$type<SqliteRow<'sessionAgentState'>['errorRetryable']>(),
+    errorDetail: textC('error_detail').$type<SqliteRow<'sessionAgentState'>['errorDetail']>(),
+    waitingAgents: int8('waiting_agents')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['waitingAgents']>(),
+    waitingCommands: int8('waiting_commands')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['waitingCommands']>(),
+    waitingTimers: int8('waiting_timers')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['waitingTimers']>(),
+    turnStartedAt:
+      isoTimestamp('turn_started_at').$type<SqliteRow<'sessionAgentState'>['turnStartedAt']>(),
+    turnFinishedAt:
+      isoTimestamp('turn_finished_at').$type<SqliteRow<'sessionAgentState'>['turnFinishedAt']>(),
+    workingMsTotal:
+      int8('working_ms_total').$type<SqliteRow<'sessionAgentState'>['workingMsTotal']>(),
+    contentJson: jsonText('content_json').$type<SqliteRow<'sessionAgentState'>['contentJson']>(),
+    observedAt: isoTimestamp('observed_at')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['observedAt']>(),
+    machineId: textC('machine_id').notNull().$type<SqliteRow<'sessionAgentState'>['machineId']>(),
+    savedAt: int8('saved_at').notNull().$type<SqliteRow<'sessionAgentState'>['savedAt']>(),
+    workspaceId: textC('workspace_id')
+      .notNull()
+      .$type<SqliteRow<'sessionAgentState'>['workspaceId']>(),
+  },
+  (table) => [
+    primaryKey({ name: 'session_agent_state_pk', columns: [table.workspaceId, table.sessionId] }),
+  ],
+)
+
 export const sessionContextUse = pgTable(
   'session_context_use',
   {
@@ -3691,6 +3733,15 @@ export const sessions = pgTable(
       .$type<SqliteRow<'sessions'>['hasTranscript']>(),
     historyState: textC('history_state').$type<SqliteRow<'sessions'>['historyState']>(),
     historyProblem: textC('history_problem').$type<SqliteRow<'sessions'>['historyProblem']>(),
+    finalActivityAt:
+      isoTimestamp('final_activity_at').$type<SqliteRow<'sessions'>['finalActivityAt']>(),
+    finalTurnFinishedAt:
+      isoTimestamp('final_turn_finished_at').$type<SqliteRow<'sessions'>['finalTurnFinishedAt']>(),
+    finalStateJson: jsonText('final_state_json').$type<SqliteRow<'sessions'>['finalStateJson']>(),
+    startsWithPrompt: boolean('starts_with_prompt')
+      .notNull()
+      .default(false)
+      .$type<SqliteRow<'sessions'>['startsWithPrompt']>(),
     titleLocked: boolean('title_locked')
       .notNull()
       .default(false)
@@ -3735,6 +3786,10 @@ export const sessions = pgTable(
         sql`"ref_issue_id" IS NULL AND "ref_draft" IS NULL AND "deleted_at" IS NULL AND "issue_id" IS NOT NULL`,
       ),
     index('idx_sessions_status').on(table.workspaceId, table.status),
+    index('idx_sessions_final_activity').on(
+      table.workspaceId,
+      sql`coalesce("final_activity_at", "created_at")`,
+    ),
     index('idx_sessions_last_active').on(table.workspaceId, table.lastActiveAt),
     index('idx_sessions_issue_archived').on(table.workspaceId, table.issueId, table.archived),
     index('idx_sessions_asking')

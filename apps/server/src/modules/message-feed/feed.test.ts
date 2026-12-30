@@ -164,7 +164,7 @@ function session(id: string, over: Partial<SessionRow> = {}): SessionRow {
     spawnFailure: null,
     durableLabel: id,
     createdAt: T0,
-    lastActiveAt: T0,
+    finalActivityAt: T0,
     geometry: { cols: 80, rows: 24 },
     archived: false,
     workState: null,

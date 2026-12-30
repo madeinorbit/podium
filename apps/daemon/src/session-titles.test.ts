@@ -138,6 +138,19 @@ describe('session titles on the daemon (POD-7671)', () => {
     expect(d.store.waiting().count).toBe(0)
   })
 
+  it('keeps the title of a Claude that no longer draws its symbol there (POD-9458)', async () => {
+    const d = daemon()
+    d.setLinked(true)
+    await d.flush()
+    for (const title of ['Claude Code', 'Fix the parser', '✳ Fix the parser', 'My own name'])
+      d.titles.seen(SESSION, 'claude-code', title, 'osc')
+    await d.flush()
+    expect(d.received().at(-1)?.title).toBe('My own name')
+    d.titles.seen(SESSION, 'claude-code', 'Fix the parser', 'osc')
+    await d.flush()
+    expect(d.received().at(-1)?.title).toBe('Fix the parser')
+  })
+
   it('never reports command-wrapper text, transient titles, or an osc title of a harness with oscTitle: false (2)', async () => {
     const d = daemon()
     d.setLinked(true)

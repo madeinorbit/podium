@@ -22,24 +22,24 @@ export const SESSION_PANE_NOW = Date.parse('2026-10-02T00:00:00Z')
 export function sessionPaneFixture(): SessionView[] {
   const variants = [
     {},
-    { agentState: { phase: 'working' }, resumable: true },
-    { agentState: { phase: 'compacting' }, resumable: true },
+    { agentState: { state: 'working' }, resumable: true },
+    { agentState: { state: 'working' }, resumable: true },
     {
-      agentState: { phase: 'needs_user', since: '2026-10-01T23:30:00Z' },
+      agentState: { state: 'blocked', since: '2026-10-01T23:30:00Z' },
       offer: {
         message: 'Review ready',
         actions: [{ label: 'Continue', prompt: 'continue' }],
         createdAt: '2026-10-01T23:40:00Z',
       },
     },
-    { agentState: { phase: 'errored', error: 'synthetic failure' } },
+    { agentState: { state: 'error', error: { class: 'synthetic failure', retryable: true } } },
     { status: 'hibernated', resumable: true },
-    { status: 'hibernated', agentState: { phase: 'idle' }, queuedMessageCount: 2, resumable: true },
+    { status: 'hibernated', agentState: { state: 'idle' }, queuedMessageCount: 2, resumable: true },
     { status: 'exited', exitCode: 2, resumable: true },
     { status: 'exited', agentKind: 'shell', exitCode: 0 },
     { status: 'exited', neverBound: true, spawnFailure: 'synthetic spawn refusal' },
     { status: 'exited', resumable: false },
-    { status: 'starting' },
+    { status: 'starting', agentState: undefined, unread: false },
     {
       condition: 'logged-out',
       agentKind: SYNTHETIC_CODEX_KIND,
@@ -61,7 +61,7 @@ export function sessionPaneFixture(): SessionView[] {
     {
       archived: true,
       status: 'exited',
-      lastActiveAt: '2020-01-01T00:00:00Z',
+      activityAt: '2020-01-01T00:00:00Z',
       stoppedAt: '2020-01-01T00:00:00Z',
       readAt: '2020-01-02T00:00:00Z',
       unread: false,
@@ -72,7 +72,7 @@ export function sessionPaneFixture(): SessionView[] {
     // Keep the remaining corpus identities; offline live sessions below
     // exercise the machine-derived condition instead.
     const i = index < 12 ? index : index + 1
-    return {
+    const row = {
       sessionId: asSessionId(`pane-${i}`),
       agentKind: DEFAULT_HARNESS_AGENT,
       title: `Synthetic pane ${i}`,
@@ -83,17 +83,21 @@ export function sessionPaneFixture(): SessionView[] {
       machineName: 'Host',
       displayRef: `POD-${i}.a`,
       createdAt: '2026-10-01T00:00:00Z',
-      lastActiveAt: '2026-10-01T23:50:00Z',
+      activityAt: '2026-10-01T23:50:00Z',
       origin: { kind: 'spawn' },
       archived: false,
+      turnFinishedAt: null,
       readAt: null,
       unread: true,
-      agentState: { phase: 'idle' },
+      agentState: { state: 'idle' },
       driverFamily: 'terminal',
       attachKinds: ['client'],
       model: 'auto',
       effort: 'auto',
       ...patch,
-    } as SessionView
+    } as unknown as SessionView
+    if (!row.unread) return row
+    const turnFinishedAt = '2026-10-01T22:00:00.000Z'
+    return { ...row, turnFinishedAt, agentState: { ...row.agentState!, turnFinishedAt } }
   })
 }

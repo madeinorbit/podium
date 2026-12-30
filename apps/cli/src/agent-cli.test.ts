@@ -35,7 +35,7 @@ function client(over?: Partial<Record<'spawnAgent' | 'awaitAgent', unknown>>) {
         over?.awaitAgent ?? {
           done: false,
           result: 'working',
-          snapshot: { sessionId: 'child1', status: 'live', phase: 'working' },
+          snapshot: { sessionId: 'child1', status: 'live', state: 'working' },
         },
       ),
     },
@@ -46,7 +46,7 @@ function client(over?: Partial<Record<'spawnAgent' | 'awaitAgent', unknown>>) {
           agentKind: 'codex',
           harness: 'codex',
           status: 'live',
-          phase: 'working',
+          state: 'working',
           machine: 'buildbox',
           driverId: 'generic-pty',
           model: 'gpt-5.7',
@@ -55,8 +55,7 @@ function client(over?: Partial<Record<'spawnAgent' | 'awaitAgent', unknown>>) {
           account: 'openai:team',
           error: null,
           draft: false,
-          nativeSubagentCount: 0,
-          nativeSubagents: [],
+          waitingOn: null,
           subagents: [],
           issue: null,
           commits: [],
@@ -360,20 +359,20 @@ describe('podium agent await (bounded)', () => {
     expect(await runAgentCli(['await', 'child1'], acked)).toContain('acked (msg_a): done: merged')
   })
 
-  it('renders blocked (needs_user / errored) distinctly', async () => {
+  it('renders blocked (a request / an error) distinctly', async () => {
     const needsUser = client({
       awaitAgent: {
         done: true,
         result: 'blocked',
         snapshot: {
           status: 'live',
-          phase: 'needs_user',
+          state: 'blocked',
           need: { kind: 'question', summary: 'which model?' },
         },
       },
     })
     expect(await runAgentCli(['await', 'child1'], needsUser)).toContain(
-      'blocked: which model? [live/needs_user]',
+      'blocked: which model? [live/blocked]',
     )
     const errored = client({
       awaitAgent: {
@@ -381,13 +380,25 @@ describe('podium agent await (bounded)', () => {
         result: 'blocked',
         snapshot: {
           status: 'live',
-          phase: 'errored',
+          state: 'error',
           error: { class: 'rate_limit', retryable: true },
         },
       },
     })
     expect(await runAgentCli(['await', 'child1'], errored)).toContain(
-      'blocked: child errored — rate_limit (retryable) [live/errored]',
+      'blocked: child errored — rate_limit (retryable) [live/error]',
+    )
+  })
+
+  it('never calls a child it knows nothing of done, and says what a waiting one left running', async () => {
+    const answers = (result: string, snapshot: object) =>
+      runAgentCli(['await', 'child1'], client({ awaitAgent: { done: false, result, snapshot } }))
+    expect(await answers('unknown', { status: 'live', state: 'unknown' })).toContain(
+      'state unknown (live/unknown)',
+    )
+    const waitingOn = { agents: 0, commands: 2, timers: 1 }
+    expect(await answers('working', { status: 'live', state: 'idle', waitingOn })).toContain(
+      'still working: its turn ended and left 2 commands, 1 timer running',
     )
   })
 
@@ -396,7 +407,7 @@ describe('podium agent await (bounded)', () => {
       awaitAgent: {
         done: true,
         result: 'done',
-        snapshot: { status: 'live', phase: 'idle' },
+        snapshot: { status: 'live', state: 'idle' },
       },
     })
     expect(await runAgentCli(['await', 'child1'], finished)).toContain('done (live/idle)')

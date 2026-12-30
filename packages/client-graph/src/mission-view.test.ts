@@ -3,6 +3,7 @@ import type { IssueNavigationModel } from '@podium/client-core/values'
 import { autorun, runInAction } from 'mobx'
 import { afterEach, expect, it, vi } from 'vitest'
 import { fullDevice } from './full-device-fixture'
+import { reportAgents } from './live-fixture'
 import { MissionScreen, missionRootId } from './mission-screen'
 import { attachMissionTestPreferences } from './mission-screen.test.fixture'
 import { missionView, settled } from './mission-view'
@@ -42,6 +43,7 @@ const issue = (id: string, patch: Record<string, unknown> = {}) =>
 const session = (sessionId: string, issueId: string, patch: Record<string, unknown> = {}) =>
   ({
     sessionId,
+    machineId: 'host',
     issueId,
     cwd: '/synthetic',
     title: 'Agent',
@@ -50,7 +52,7 @@ const session = (sessionId: string, issueId: string, patch: Record<string, unkno
     status: 'exited',
     archived: true,
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
     readAt: stamp,
     unread: false,
     ...patch,
@@ -106,6 +108,7 @@ function open(rows: IssueNavigationModel[], seats: SessionView[]) {
       schedule: () => () => {},
     }),
   )
+  reportAgents(pool).online('host', true)
   attachMissionTestPreferences(pool)
   pools.push(pool)
   pool.apply({
@@ -330,13 +333,13 @@ it('keeps raw issue member IDs and the collapsed winner in its original roster p
         archived: false,
         status: 'hibernated',
         resume,
-        lastActiveAt: '2026-10-01T12:01:00Z',
+        activityAt: '2026-10-01T12:01:00Z',
       }),
     ],
   )
   expect(tracked(() => reader.issue('root'))).toMatchObject({
     memberSessionIds: ['a-old', 'm-other', 'z-winner'],
-    sessionSummary: { total: 3, byPhase: { unknown: 3 } },
+    sessionSummary: { total: 3, byPhase: { idle: 3 } },
   })
   expect(tracked(() => reader.attached('root'))).not.toBe(LOADING)
   const attached = tracked(() => reader.attached('root'))
@@ -502,12 +505,17 @@ it('R2-1/R2-2: a coordinated deck row counts the coordinator by the shared seat 
     waiting: 1,
     matches: true,
   })
-  // The coordinator ended its turn with a question.
+  // The coordinator ended its turn with a question in plain text: no ask (POD-9385).
   const question = {
     ...idleDone,
     agentState: { phase: 'idle', since: stamp, idle: { kind: 'question' } },
   }
   expect(facts([session('coord', 'root', question)])).toMatchObject({
+    word: 'idle',
+    actionable: 0,
+    matches: false,
+  })
+  expect(facts([session('coord', 'root', { ...question, ...offered })])).toMatchObject({
     word: 'needs-you',
     actionable: 1,
     matches: true,
@@ -525,15 +533,18 @@ it('R2-1/R2-2: a coordinated deck row counts the coordinator by the shared seat 
     matchesWorking: true,
     workingIds: ['helper'],
   })
-  // Uncoordinated rows read exactly as before: no interaction input, offers mask work.
+  // An open interaction asks on an uncoordinated task too.
   expect(facts([session('coord', 'root', idleDone)], { coord: 1 }, false)).toMatchObject({
-    word: 'idle',
-    actionable: 0,
-    waiting: 0,
+    word: 'needs-you',
+    actionable: 1,
+    waiting: 1,
   })
+  // An offer wins the word and filter while the execution total still includes the worker.
   expect(facts([session('helper', 'root', { ...working, ...offered })], {}, false)).toMatchObject({
-    working: 0,
+    word: 'needs-you',
+    working: 1,
     matchesWorking: false,
+    workingIds: [],
   })
 })
 

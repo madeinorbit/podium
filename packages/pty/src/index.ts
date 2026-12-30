@@ -50,6 +50,7 @@ export {
   type DurableAttachment,
   wrapPty,
 } from './session.js'
+export { createStatusScanner, type StatusRecord } from './osc-status.js'
 export { type TitleScanner, createTitleScanner } from './osc-title.js'
 export {
   cgroupRoot,

@@ -4,7 +4,7 @@ import { observable, runInAction } from 'mobx'
 /** Raw ownership summaries include archived sessions, independently
  * of residency and resume collapse. Each answer has its own observable key. */
 export interface IssueSessionFacts {
-  replicaActivityAt?: string
+  replicaTurnFinishedAt?: string
   tipActivityAt?: string
 }
 export type IssueSessionFact = keyof IssueSessionFacts
@@ -13,7 +13,7 @@ export type IssueSessionFactReader = <K extends IssueSessionFact>(
   field: K,
 ) => IssueSessionFacts[K]
 type Contribution = IssueSessionFacts & { owner: string }
-type Totals = { replicaActivityAt?: string; tipActivityAt?: string }
+type Totals = { replicaTurnFinishedAt?: string; tipActivityAt?: string }
 const EMPTY: IssueSessionFacts = {}
 
 export class IssueSessionFactsIndex {
@@ -23,7 +23,7 @@ export class IssueSessionFactsIndex {
   )
   private readonly totals = new SideMap<string, Totals>('issueSessionFacts.totals')
   private readonly values = {
-    replicaActivityAt: observable.map<string, string | undefined>(undefined, { deep: false }),
+    replicaTurnFinishedAt: observable.map<string, string | undefined>(undefined, { deep: false }),
     tipActivityAt: observable.map<string, string | undefined>(undefined, { deep: false }),
   }
   readonly stats = { contributions: 0, rescanned: 0 }
@@ -40,19 +40,25 @@ export class IssueSessionFactsIndex {
     runInAction(() => {
       this.stats.contributions++
       const before = this.sessions.get(id)
+      // Running members are resident. Their feed can predate the creation clock.
+      const running = row?.status === 'live' || row?.status === 'starting'
       const after: Contribution | undefined =
         row && typeof row.issueId === 'string'
           ? {
               owner: row.issueId,
-              replicaActivityAt:
-                row.agentKind === 'shell' ? undefined : (row.lastActiveAt as string | undefined),
+              replicaTurnFinishedAt:
+                !running && row.agentKind !== 'shell' && typeof row.turnFinishedAt === 'string'
+                  ? row.turnFinishedAt
+                  : undefined,
               tipActivityAt:
-                row.archived === true ? undefined : (row.lastActiveAt as string | undefined),
+                !running && row.archived !== true && typeof row.activityAt === 'string'
+                  ? row.activityAt
+                  : undefined,
             }
           : undefined
       if (
         before?.owner === after?.owner &&
-        before?.replicaActivityAt === after?.replicaActivityAt &&
+        before?.replicaTurnFinishedAt === after?.replicaTurnFinishedAt &&
         before?.tipActivityAt === after?.tipActivityAt
       )
         return
@@ -82,24 +88,26 @@ export class IssueSessionFactsIndex {
       this.totals.set(owner, total)
     }
     const replicaReduced =
-      before?.replicaActivityAt !== undefined &&
-      before.replicaActivityAt === total.replicaActivityAt &&
-      (after?.replicaActivityAt === undefined || after.replicaActivityAt < before.replicaActivityAt)
+      before?.replicaTurnFinishedAt !== undefined &&
+      before.replicaTurnFinishedAt === total.replicaTurnFinishedAt &&
+      (after?.replicaTurnFinishedAt === undefined ||
+        after.replicaTurnFinishedAt < before.replicaTurnFinishedAt)
     const tipReduced =
       before?.tipActivityAt !== undefined &&
       before.tipActivityAt === total.tipActivityAt &&
       (after?.tipActivityAt === undefined || after.tipActivityAt < before.tipActivityAt)
-    if (replicaReduced) total.replicaActivityAt = undefined
+    if (replicaReduced) total.replicaTurnFinishedAt = undefined
     if (tipReduced) total.tipActivityAt = undefined
     if (replicaReduced || tipReduced) {
       for (const member of this.owners.get(owner)?.values() ?? []) {
         this.stats.rescanned++
         if (
           replicaReduced &&
-          member.replicaActivityAt &&
-          (!total.replicaActivityAt || member.replicaActivityAt > total.replicaActivityAt)
+          member.replicaTurnFinishedAt &&
+          (!total.replicaTurnFinishedAt ||
+            member.replicaTurnFinishedAt > total.replicaTurnFinishedAt)
         )
-          total.replicaActivityAt = member.replicaActivityAt
+          total.replicaTurnFinishedAt = member.replicaTurnFinishedAt
         if (
           tipReduced &&
           member.tipActivityAt &&
@@ -109,13 +117,13 @@ export class IssueSessionFactsIndex {
       }
     }
     if (
-      after?.replicaActivityAt &&
-      (!total.replicaActivityAt || after.replicaActivityAt > total.replicaActivityAt)
+      after?.replicaTurnFinishedAt &&
+      (!total.replicaTurnFinishedAt || after.replicaTurnFinishedAt > total.replicaTurnFinishedAt)
     )
-      total.replicaActivityAt = after.replicaActivityAt
+      total.replicaTurnFinishedAt = after.replicaTurnFinishedAt
     if (after?.tipActivityAt && (!total.tipActivityAt || after.tipActivityAt > total.tipActivityAt))
       total.tipActivityAt = after.tipActivityAt
-    this.values.replicaActivityAt.set(owner, total.replicaActivityAt)
+    this.values.replicaTurnFinishedAt.set(owner, total.replicaTurnFinishedAt)
     this.values.tipActivityAt.set(owner, total.tipActivityAt)
     if (this.owners.get(owner)?.size === 0) {
       this.owners.delete(owner)

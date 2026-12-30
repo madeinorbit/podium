@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { fireEvent, screen } from '@testing-library/react'
 import { observer } from 'mobx-react-lite'
 import { act } from 'react'
@@ -26,7 +27,8 @@ const session = {
   cwd: '/project',
   agentKind: 'claude-code',
   createdAt: at,
-  lastActiveAt: at,
+  machineId: 'host',
+  finalActivityAt: at,
   agentState: { phase: 'working', since: at, turnStartedAt: at, nativeSubagentCount: 0 },
 }
 const record = (status: string) => ({
@@ -68,6 +70,8 @@ it.each([
       server.put('effect', 'eff_stop', record('running'))
     },
   })
+  const live = reportAgents(mounted.pool, undefined, mounted.device.facade, [session.sessionId])
+  act(() => live.online('host', true))
   const pending = await screen.findByRole('status')
   expect(pending.textContent).toContain('Interrupting')
   const seat = screen.getByTestId('input-seat')
@@ -88,19 +92,14 @@ it.each([
   expect(screen.queryByTestId('command-status-strip')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
   expect(mounted.commands.dismissEffect).toHaveBeenCalledWith('eff_stop')
+  const later = '2026-12-14T06:01:00.000Z'
   act(() =>
-    mounted.pool.apply({
-      type: 'update',
-      rows: [
-        {
-          kind: 'session',
-          id: session.sessionId,
-          value: {
-            ...session,
-            lastActiveAt: '2026-12-14T06:01:00.000Z',
-          },
-        },
-      ],
+    live.sessionActivity(session.sessionId, {
+      active: true,
+      busy: true,
+      lastInputAt: null,
+      lastOutputAt: later,
+      activityAt: later,
     }),
   )
   expect(screen.queryByRole('alert')).toBeNull()

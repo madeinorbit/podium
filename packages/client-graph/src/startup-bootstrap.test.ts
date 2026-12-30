@@ -160,7 +160,7 @@ it('preserves initial session arrival order when later sessions update during in
       status: 'exited',
       archived: false,
       cwd: '/synthetic',
-      lastActiveAt: stamp,
+      activityAt: stamp,
     } as never,
   })
   const f = fixture([
@@ -210,7 +210,7 @@ it('honors a scope replacement while the final queued sessions are being drained
       agentKind: 'codex',
       status: 'exited',
       cwd: '/synthetic',
-      lastActiveAt: stamp,
+      activityAt: stamp,
     } as never,
   }
   const f = fixture()
@@ -477,7 +477,7 @@ it('admits an addressed pane before completion without changing initial session 
       agentKind: 'codex',
       status: 'exited',
       cwd: '/synthetic',
-      lastActiveAt: stamp,
+      activityAt: stamp,
     } as never,
   })
   const initial = [

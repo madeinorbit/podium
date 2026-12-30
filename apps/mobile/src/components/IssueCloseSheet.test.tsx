@@ -75,7 +75,7 @@ const session = (partial: Partial<SessionViewInput> = {}): SessionView =>
     cwd: '/r/wt',
     status: 'live',
     createdAt: '2026-07-22T10:00:00.000Z',
-    lastActiveAt: '2026-07-22T10:00:00.000Z',
+    activityAt: '2026-07-22T10:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -185,7 +185,7 @@ describe('IssueCloseSheet', () => {
     // so the sheet falls back to the plain close it would never have raised.
     open({
       issue: issue(),
-      sessions: [session({ agentState: { phase: 'idle', since: 'now', nativeSubagentCount: 0 } })],
+      sessions: [session({ agentState: { phase: 'idle', since: 'now', nativeSubagentCount: 0 } as never })],
     })
 
     expect(screen.getByText('Close this task?')).toBeTruthy()

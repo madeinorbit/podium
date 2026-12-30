@@ -21,6 +21,7 @@ import {
   type IssueId,
   matchesWhere,
   type RuleArgs,
+  type SessionFinalState,
   type SessionId,
 } from '@podium/model'
 import { collectRecords } from '@podium/sync/record-builders'
@@ -52,6 +53,12 @@ const state = (
   ...(idle ? { idle: { kind: idle } } : {}),
 })
 
+/** A session that stopped while its agent asked for something or had failed (POD-9451). */
+const stopped = (state: SessionFinalState['state']): Partial<SessionRow> => ({
+  status: 'exited',
+  finalState: { state, since: ago(1) },
+})
+
 interface Planted {
   readonly id: string
   readonly row?: Partial<SessionRow>
@@ -74,33 +81,24 @@ const PLANTED: readonly Planted[] = [
       { suffix: 'coarse', lag: 5 * 60_000 },
     ].map(({ suffix, lag }) => ({
       id: `s-recency-${name}-${suffix}`,
-      row: { status: 'exited' as const, lastActiveAt: new Date(eventAt - lag).toISOString() },
+      row: { status: 'exited' as const, finalActivityAt: new Date(eventAt - lag).toISOString() },
     })),
   ),
-  { id: 's-row-asks', row: { agentState: state('needs_user'), issueId: 'iss_a' as IssueId } },
-  // The checkpoint's turn state asks, the row does not: the row wins (POD-7682).
-  {
-    id: 's-checkpoint-asks',
-    row: { agentState: state('working') },
-    checkpoint: state('needs_user'),
-  },
-  // The row asks, the checkpoint's turn state does not: the row wins (POD-7682).
-  {
-    id: 's-checkpoint-done',
-    row: { agentState: state('needs_user') },
-    checkpoint: state('idle', 'done'),
-  },
-  { id: 's-idle-question', row: { agentState: state('idle', 'question'), status: 'starting' } },
+  { id: 's-row-asks', row: { ...stopped('blocked'), issueId: 'iss_a' as IssueId } },
+  { id: 's-row-failed', row: stopped('error') },
+  // A checkpoint's turn state says nothing (POD-7682).
+  { id: 's-checkpoint-asks', checkpoint: state('needs_user') },
+  { id: 's-checkpoint-done', row: stopped('blocked'), checkpoint: state('idle', 'done') },
   { id: 's-offer', row: { issueId: 'iss_a' as IssueId }, offerAt: ago(2), inputAt: ago(3) },
   // A later input makes the offer stale: the record carries none.
   { id: 's-stale-offer', offerAt: ago(2), inputAt: ago(1) },
   {
     id: 's-archived',
-    row: { agentState: state('needs_user'), archived: true, issueId: 'iss_a' as IssueId },
+    row: { ...stopped('blocked'), archived: true, issueId: 'iss_a' as IssueId },
   },
   {
     id: 's-deleted',
-    row: { agentState: state('needs_user'), deletedAt: ago(1), deletionSource: 'standalone' },
+    row: { ...stopped('blocked'), deletedAt: ago(1), deletionSource: 'standalone' },
   },
   {
     id: 's-shell',
@@ -190,7 +188,7 @@ function sessionRow(
     spawnFailure: null,
     durableLabel: `podium-${planted.id}`,
     createdAt: ago(50),
-    lastActiveAt: ago(1),
+    finalActivityAt: ago(1),
     geometry: { cols: 120, rows: 40 },
     archived: false,
     workState: null,
@@ -328,7 +326,7 @@ describe('collection rules over the server tables', () => {
         rule.id,
       ).not.toThrow()
     }
-    expect(collectionFields('session')).toContain('agentState')
+    expect(collectionFields('session')).toContain('finalState')
   })
 
   for (const id of ['session.recent', 'session.noIssue']) {
@@ -360,26 +358,25 @@ describe('collection rules over the server tables', () => {
     }
   }
 
-  it("reads asking from the row's agent state, not a checkpoint's, and drops a stale offer", async () => {
+  it('reads asking from the final state and the offer, and drops a stale offer', async () => {
     const asking = declaredRules().find((rule) => rule.id === 'session.asking')!
-    const want = ['s-checkpoint-done', 's-idle-question', 's-offer', 's-row-asks']
+    const want = ['s-checkpoint-done', 's-offer', 's-row-asks', 's-row-failed']
     expect(jsAnswer('session', asking.where, {})).toEqual(want)
     expect(await sqlAnswer('session', asking.where, {})).toEqual(want)
   })
 
-  it("answers needs_user exactly as the row's own agent state says", async () => {
-    // Since POD-7682 no satellite overrides the row: the raw column gives the same sessions.
+  it("answers blocked exactly as the row's own final state says", async () => {
     const raw = storeSql(store)
-    const phase =
+    const state =
       raw.engine === 'pg'
-        ? sql`(${sql.identifier(sessions.agentStateJson.name)} ->> 'phase')`
-        : sql`json_extract(${sql.identifier(sessions.agentStateJson.name)}, '$.phase')`
+        ? sql`(${sql.identifier(sessions.finalStateJson.name)} ->> 'state')`
+        : sql`json_extract(${sql.identifier(sessions.finalStateJson.name)}, '$.state')`
     const notArchived =
       raw.engine === 'pg'
         ? sql`NOT ${sql.identifier(sessions.archived.name)}`
         : sql`${sql.identifier(sessions.archived.name)} = 0`
     const rowOnly = await raw.all<{ id: SessionId }>(
-      sql`SELECT ${sql.identifier(sessions.id.name)} AS id FROM ${sql.identifier(getTableName(sessions))} WHERE ${phase} = 'needs_user' AND ${sql.identifier(sessions.deletedAt.name)} IS NULL AND ${notArchived}`,
+      sql`SELECT ${sql.identifier(sessions.id.name)} AS id FROM ${sql.identifier(getTableName(sessions))} WHERE ${state} = 'blocked' AND ${sql.identifier(sessions.deletedAt.name)} IS NULL AND ${notArchived}`,
     )
     expect(rowOnly.map((r) => r.id).sort()).toEqual(['s-checkpoint-done', 's-row-asks'])
   })

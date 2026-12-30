@@ -79,7 +79,7 @@ type HandoffResult = { ok: boolean; newCwd?: string; notice?: string; reason?: s
  * runtime-status keys POD-1262 added on main were briefly re-declared here as
  * optional extras; that widening has now collapsed, exactly as it said it would,
  * because the projection carries them (`harness`, `contextUsagePercent`,
- * `nativeSubagents`, `subagents`). The name survives only as the local spelling
+ * `subagents`). The name survives only as the local spelling
  * this file's renderers already use.
  */
 export type StatusWire = SessionStatusResult
@@ -92,7 +92,7 @@ interface AskWire {
   ackId?: string
   reason?: string
   clamped?: boolean
-  snapshot: { sessionId: SessionId; status: string; phase?: string; issueId?: IssueId } | null
+  snapshot: { sessionId: SessionId; status: string; state?: string; issueId?: IssueId } | null
 }
 
 function contextLabel(
@@ -105,25 +105,22 @@ function contextLabel(
     : `${percent}%`
 }
 
-/**
- * The subagent fan-out under a session (POD-1262). Native subagents the harness
- * reports by identity are named; the ones it only counts are reported as counted,
- * because "3 active" and "3 active, unnamed" are different facts about the harness.
- */
+/** What the agent left running after its turn: `running=2 agents, 1 commands`; `none` without. */
+const leftRunning = (left: StatusWire['waitingOn']): string =>
+  Object.entries(left ?? {})
+    .filter(([, count]) => count > 0)
+    .map(([what, count]) => `${count} ${what}`)
+    .join(', ') || 'none'
+
+/** The sessions under a session (POD-1262). */
 function renderSubagents(s: StatusWire): string | null {
   const lines: string[] = []
-  const native = s.nativeSubagents ?? []
-  for (const child of native) {
-    lines.push(`  native ${child.id}${child.type ? ` type=${child.type}` : ''}`)
-  }
-  const unseenNative = s.nativeSubagentCount - native.length
-  if (unseenNative > 0) lines.push(`  native ${unseenNative} active (identity unavailable)`)
   for (const child of s.subagents ?? []) {
     lines.push(
       `  session ${child.displayRef ?? child.sessionId} parent=${child.parentSessionId} ` +
         `harness=${child.harness} model=${child.model ?? 'default'} ` +
         `effort=${child.effort ?? 'default'} context=${contextLabel(child.contextUsagePercent, child.contextUse)} ` +
-        `${child.status}/${child.phase}`,
+        `${child.status}/${child.state}`,
     )
   }
   return lines.length ? `subagents:\n${lines.join('\n')}` : null
@@ -135,10 +132,10 @@ export function renderStatus(s: StatusWire): string {
       ? `${s.driverId ?? 'unknown'} requested=${s.requestedDriverId} degraded=true`
       : (s.driverId ?? 'unknown')
   return [
-    `${s.sessionId} ${s.status}/${s.phase}`,
+    `${s.sessionId} ${s.status}/${s.state}`,
     `runtime: driver=${driverSelection} harness=${s.harness ?? s.agentKind} model=${s.model ?? 'default'} effort=${s.effort ?? 'default'} context=${contextLabel(s.contextUsagePercent, s.contextUse)}`,
     `placement: machine=${s.machine ?? 'unknown'} account=${s.account ?? 'default'}`,
-    `state: nativeSubagentCount=${s.nativeSubagentCount} draft=${s.draft ? 'yes' : 'no'}`,
+    `state: running=${leftRunning(s.waitingOn)} draft=${s.draft ? 'yes' : 'no'}`,
     renderSubagents(s),
     s.error
       ? `error: ${s.error.class} (${s.error.retryable ? 'retryable' : 'not retryable'})`
@@ -190,7 +187,7 @@ function renderRecap(r: SessionRecapResult): string {
 function renderAsk(a: AskWire): string {
   if (a.answered) return a.answer ?? '(empty answer)'
   const snap = a.snapshot
-    ? ` — session ${a.snapshot.sessionId} is ${a.snapshot.status}${a.snapshot.phase ? `/${a.snapshot.phase}` : ''}`
+    ? ` — session ${a.snapshot.sessionId} is ${a.snapshot.status}${a.snapshot.state ? `/${a.snapshot.state}` : ''}`
     : ''
   return `no answer yet (question ${a.questionId} sent${a.clamped ? ', clamped' : ''})${snap}`
 }

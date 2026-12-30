@@ -3,7 +3,7 @@ import { resumeKey } from '../ids/keys'
 export interface ResumableSession {
   sessionId: SessionId
   status: string
-  lastActiveAt: string
+  activityAt?: string | null
   resume?: { kind: string; value: string }
 }
 
@@ -31,7 +31,7 @@ export function dedupeSessionsByResume<S extends ResumableSession>(sessions: S[]
   }
   const better = (a: S, b: S): S => {
     if (rank(a) !== rank(b)) return rank(a) > rank(b) ? a : b
-    return a.lastActiveAt >= b.lastActiveAt ? a : b
+    return (a.activityAt ?? '') >= (b.activityAt ?? '') ? a : b
   }
   // A live row is identified only by its Podium session id. If
   // ANY active row shares a native ref with another row, keep the whole group

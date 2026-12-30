@@ -120,7 +120,7 @@ export function createSidebarFixture(
       title: `Synthetic agent ${i}`,
       status: 'live',
       createdAt: iso(-86400000),
-      lastActiveAt: iso(-3600000),
+      activityAt: iso(-3600000),
       origin: { kind: 'spawn' },
       archived: false,
       busy: false,

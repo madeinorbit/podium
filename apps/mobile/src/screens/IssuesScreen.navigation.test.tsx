@@ -183,7 +183,7 @@ it.each([
           status: 'live',
           archived: false,
           createdAt: stamp,
-          lastActiveAt: `2026-11-13T1${index + 2}:00:00.000Z`,
+          activityAt: `2026-11-13T1${index + 2}:00:00.000Z`,
         },
       })),
     ],

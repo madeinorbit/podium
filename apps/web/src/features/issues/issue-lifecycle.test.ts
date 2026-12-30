@@ -18,8 +18,9 @@ const session = (over: Partial<SessionViewInput>): SessionView =>
     title: 'Agent',
     cwd: '/r/wt',
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-07-22T10:00:00.000Z',
-    lastActiveAt: '2026-07-22T10:00:00.000Z',
+    activityAt: '2026-07-22T10:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -32,7 +33,7 @@ describe('issue bulk close summary', () => {
     const sessions = [
       session({
         sessionId: 'busy',
-        agentState: { phase: 'working', since: 'now', nativeSubagentCount: 0 },
+        agentState: { state: 'working', since: 'now' },
       }),
     ]
     const summary = issueBulkCloseSummary(
@@ -56,7 +57,7 @@ describe('issue bulk close summary', () => {
     // every issue — one busy agent would flag all twelve rows of a selection.
     const busy = session({
       sessionId: 'busy',
-      agentState: { phase: 'working', since: 'now', nativeSubagentCount: 0 },
+      agentState: { state: 'working', since: 'now' },
     })
     const summary = issueBulkCloseSummary(
       [

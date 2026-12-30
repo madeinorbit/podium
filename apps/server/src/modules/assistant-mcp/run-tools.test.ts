@@ -6,7 +6,7 @@
 
 import { randomUUID } from 'node:crypto'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asSessionId,
   firstAdminMemberId,
   type IssueId,
@@ -15,7 +15,9 @@ import {
 import type { MachineCommandMessage } from '@podium/protocol/daemon'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { MODEL_CATALOG_VERSION } from '../../model-catalog'
+import { savedReadingName } from '../../saved-reading-name'
 import type { EffectRow } from '../../store/effects'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { reportToServer } from '../../test-support/machine-reports'
 import { runDeliveryJobs } from '../../test-support/message-delivery-jobs'
@@ -28,6 +30,7 @@ import {
 } from '../../test-support/session-deliver'
 import { seedSessionRow } from '../../test-support/session-row-seed'
 import { nextRunCommand, runCommandsSent } from '../../test-support/session-run'
+import { storeSql } from '../../test-support/store-sql'
 import { disposeOracles, makeOracle } from '../sessions/oracle-support'
 import { assistantReads } from './reads'
 import { REPLY_TOOL } from './reply-tool'
@@ -42,13 +45,9 @@ afterEach(async () => await disposeOracles())
 const TOOLS = [...RUN_TOOLS, WAIT_FOR_TASKS_TOOL, REPLY_TOOL]
 const OPUS = 'claude-opus-5-6'
 const T1 = '2026-12-28T10:00:00.000Z'
-const WORKING: AgentRuntimeState = {
-  phase: 'working',
-  since: T1,
-  nativeSubagentCount: 0,
-  turnStartedAt: T1,
-}
-const IDLE: AgentRuntimeState = { ...WORKING, phase: 'idle' }
+const WORKING: AgentState = { state: 'working', since: T1, turnStartedAt: T1 }
+const FAILED: AgentState = { ...WORKING, state: 'error', turnFinishedAt: T1 }
+const IDLE: AgentState = { ...WORKING, state: 'idle', outcome: 'done', turnFinishedAt: T1 }
 
 // biome-ignore lint/suspicious/noExplicitAny: each tool answers its own shape, checked by the test
 type Structured = any
@@ -153,9 +152,18 @@ async function setup() {
     return { id: row.id as IssueId, ref: report.displayRef }
   }
   /** What a session's row holds from now on, as the machine's reports would write it. */
-  const patch = async (id: SessionId, over: object) => {
+  const patch = async (
+    id: SessionId,
+    { agentState, ...over }: { agentState?: AgentState; [column: string]: unknown },
+  ) => {
     const row = await store.sessions.getSession(id)
     if (!row) throw new Error('no session')
+    if (agentState) {
+      await saveAgentState(store, id, agentState)
+      store.database.wakeUps.publishSavedReadings(store.workspaceId, [
+        savedReadingName('session.agentState', id),
+      ])
+    }
     await o.reg.live.sessions.serverWriter.commit({
       write: async (scope) => await seedSessionRow(store, scope, { ...row, ...over } as never),
     })
@@ -215,6 +223,17 @@ async function setup() {
     } as never)
     return command
   }
+  /** The agent's answer, as its machine sent it to the stored conversation. */
+  const says = async (sessionId: SessionId, text: string) => {
+    await storeSql(store).transaction(
+      async () =>
+        await store.chatItems.append(
+          sessionId,
+          [{ id: 'answer', cursor: 'native-answer', role: 'assistant', text, ts: T1 }],
+          { now: Date.parse(T1) },
+        ),
+    )
+  }
   const textOf = async (sessionId: SessionId) =>
     (await deliveredTurn(o.reg, o.machineId, await nextDeliverCommand(o.daemon, sessionId))).text
   /** The starts asked for, whatever became of them. */
@@ -239,6 +258,7 @@ async function setup() {
     agent,
     machineAnswers,
     textOf,
+    says,
   }
 }
 
@@ -308,7 +328,7 @@ describe('continue_task', () => {
   it("sends a resting or failed agent the person's words, naming the connection", async () => {
     const h = await setup()
     const task = await h.task()
-    const sid = await h.agent(task.id, { agentState: { ...IDLE, phase: 'errored' } })
+    const sid = await h.agent(task.id, { agentState: FAILED })
     const answer = await h.call('continue_task', { task: task.ref, text: 'Try the other API.' })
     expect(answer).toMatchObject({ outcome: 'continued', agent: { sessionId: sid } })
     expect(await h.textOf(sid)).toBe('Try the other API.\n\n(via Grok)')
@@ -489,7 +509,7 @@ describe('wait_for_tasks', () => {
       const answer = h.call('wait_for_tasks', { tasks: [task.ref, other.ref], seconds: 20 })
       await new Promise((resolve) => setTimeout(resolve, 300))
       const failedAt = performance.now()
-      await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
+      await h.patch(sid, { agentState: FAILED })
       expect(await answer).toMatchObject({
         stillWaiting: false,
         tasks: [
@@ -516,7 +536,7 @@ describe('wait_for_tasks', () => {
         stillWaiting: true,
         tasks: [{ word: 'working', news: null }],
       })
-      await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
+      await h.patch(sid, { agentState: FAILED })
       const startedAt = performance.now()
       const failed = await h.call('wait_for_tasks', { tasks: [task.ref] })
       expect(failed).toMatchObject({ stillWaiting: false, tasks: [{ news: 'error' }] })
@@ -566,8 +586,8 @@ describe('wait_for_tasks', () => {
       const first = await wait()
       expect(first.stillWaiting).toBe(true)
       // It finished while nobody waited: the answer comes with the news, once.
-      const done = { kind: 'done' as const, summary: 'All tests pass.' }
-      await h.patch(sid, { agentState: { ...IDLE, idle: done } })
+      await h.says(sid, 'All tests pass.')
+      await h.patch(sid, { agentState: IDLE })
       const finished = await wait(first.cursor)
       expect(finished.tasks[0]).toMatchObject({
         word: 'idle',
@@ -591,15 +611,21 @@ describe('wait_for_tasks', () => {
       })
       expect(late.next).toMatch(/stop waiting.*was over before this call/)
       // Another whole turn went by, under the same word.
-      await h.patch(sid, { agentState: { ...IDLE, turnStartedAt: '2026-12-28T11:00:00.000Z' } })
+      await h.patch(sid, {
+        agentState: {
+          ...IDLE,
+          turnStartedAt: '2026-12-28T11:00:00.000Z',
+          turnFinishedAt: '2026-12-28T11:05:00.000Z',
+        },
+      })
       const again = await wait(finished.cursor)
       expect(again.tasks[0]).toMatchObject({ word: 'idle', news: 'turn-ended' })
-      await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
+      await h.patch(sid, { agentState: FAILED })
       const failed = await wait(again.cursor)
       expect(failed.tasks[0]).toMatchObject({ news: 'error', turn: { state: 'failed' } })
       expect((await wait(failed.cursor)).tasks[0].news).toBe(null)
       // One that began to work again is no news.
-      await h.patch(sid, { agentState: { ...IDLE, idle: done } })
+      await h.patch(sid, { agentState: IDLE })
       const idle = await wait(failed.cursor)
       await h.patch(sid, { agentState: WORKING })
       expect(await wait(idle.cursor)).toMatchObject({
@@ -612,7 +638,7 @@ describe('wait_for_tasks', () => {
         message: 'Postgres or SQLite?',
         actions: [],
       })
-      await h.patch(sid, { agentState: { ...IDLE, idle: done } })
+      await h.patch(sid, { agentState: IDLE })
       const asked = await wait(failed.cursor)
       expect(asked.tasks[0]).toMatchObject({
         news: 'needs-you',
@@ -637,7 +663,7 @@ describe('wait_for_tasks', () => {
       )
       await new Promise((resolve) => setTimeout(resolve, 300))
       await h.services.assistantConnections.revoke(h.admin, h.connection.id)
-      await h.patch(sid, { agentState: { ...WORKING, phase: 'errored' } })
+      await h.patch(sid, { agentState: FAILED })
       expect(await answer).not.toBe('answered')
     },
     HOURS,

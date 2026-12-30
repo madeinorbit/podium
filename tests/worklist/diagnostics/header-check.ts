@@ -11,9 +11,9 @@ import type { HostLifecycle } from '@podium/client-graph/instance-preferences'
 import type { MobxPool } from '@podium/client-graph/pool'
 import {
   type HostMetricsWire,
-  isAgentConfirmedComputing,
   isMachineOfflineForLiveTerminal,
   type MachineQuotaWire,
+  worksNow,
 } from '@podium/model/browser'
 import { allIssueViewModels } from './reference/issue-view-models'
 /** Diagnostic-only side-by-side value check. Values stay in this process;
@@ -120,11 +120,14 @@ export function legacyHeaderSnapshot(
       store.issueProjections ?? [],
       store.issueUserStates,
     ),
-    sessions = store.sessions
+    sessions = store.sessions.map((session) => ({
+      ...session,
+      machineOnline: session.machineId ? inputs.liveOnline?.includes(session.machineId) : undefined,
+    }))
   const root = selectedMissionRoot(issues, sessions, store.selectedIssueId)
   const first = root ? buildFlightDeckRows(issues, sessions, root.id)[0] : undefined
   const aggregates = createHostSessionAggregatesSelector()(sessions)
-  const working = sessions.filter((session) => isAgentConfirmedComputing(session, now))
+  const working = sessions.filter((session) => session.agentKind !== 'shell' && worksNow(session))
   const history = inputs.history
     ? {
         ...inputs.history,
@@ -139,7 +142,7 @@ export function legacyHeaderSnapshot(
     : null
   return sections({
     view: store.view ?? 'workspace',
-    working: roster(sessions.filter((session) => isAgentConfirmedComputing(session, now))),
+    working: roster(working),
     selected: selected(
       issues.find((issue) => issue.id === store.selectedIssueId && !issue.deletedAt),
     ),

@@ -262,7 +262,7 @@ describe('chat upload thumbnails on an empty device', () => {
       status: 'running',
       archived: false,
       createdAt: '2026-11-17T12:00:00.000Z',
-      lastActiveAt: '2026-11-17T12:00:00.000Z',
+      finalActivityAt: '2026-11-17T12:00:00.000Z',
     })
     server.put('issuePanelArtifact', 'saved-upload', {
       id: 'saved-upload',

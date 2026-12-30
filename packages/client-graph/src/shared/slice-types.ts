@@ -1,5 +1,5 @@
 import type { SessionValues } from '@podium/client-core/session-values'
-import type { IssueType } from '@podium/model/browser'
+import type { AgentState, IssueType } from '@podium/model/browser'
 /**
  * POD-4442 — the frozen worklist slice all three round-two arms build.
  *
@@ -82,14 +82,9 @@ export interface SliceIssue {
   duplicateOf?: string | null
 }
 
-export interface SliceAgentState {
-  phase?: string | null
-  since?: string
-  workingMsTotal?: number
-  nativeSubagentCount?: number
-  idle?: { kind?: string; summary?: string }
-  error?: { class?: string; retryable?: boolean }
-}
+/** How its agent stood at the stop, as the row source joined it (`agentStateAtStop`). A
+ *  running one is judged from the feed (`withAgentNow`). */
+export type SliceAgentState = Pick<AgentState, 'state'> & Partial<AgentState>
 
 /**
  * One session (spec §1). A session with a `worktreePath`-resolvable `cwd` but
@@ -109,8 +104,12 @@ export interface SliceSession
   status?: string | null
   /** Runtime activity, independent of the per-user SessionValues companion. */
   busy?: boolean
+  /** Whether a running session's `agentState` is current (`withAgentNow`); never stored. */
+  agentStateLive?: boolean
   archived?: boolean
-  lastActiveAt: string
+  activityAt: string
+  turnFinishedAt?: string | null
+  readPending?: boolean
   stoppedAt?: string | null
   agentState?: SliceAgentState
   /** Standing offer; only its `createdAt` participates in the slice (waiting-age anchor). */

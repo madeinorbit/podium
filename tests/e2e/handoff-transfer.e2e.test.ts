@@ -14,6 +14,7 @@ import {
 } from '@podium/runtime/machine-supervisor'
 import { afterAll, expect, it } from 'vitest'
 import { userCommandPrincipal } from '../../apps/server/src/command-principal'
+import { sessionNowOf } from '../../apps/server/src/modules/live-readings/session-now'
 import { moveLegId } from '../../apps/server/src/modules/sessions/handoff/move'
 import { runCommandId } from '../../apps/server/src/modules/sessions/run-command'
 import { handoffThroughEffect } from '../../apps/server/src/modules/sessions/session-handoff-effect'
@@ -293,7 +294,7 @@ it('hands a live worktree session back and forth between independent daemons', a
         return (
           current?.status === 'live' &&
           current.resume?.kind === 'claude-session' &&
-          current.agentState?.phase === 'idle' &&
+          (await sessionNowOf(store, current.sessionId))?.state.state === 'idle' &&
           records(sourceHome).some((entry) => entry.t === 'submit')
         )
       },

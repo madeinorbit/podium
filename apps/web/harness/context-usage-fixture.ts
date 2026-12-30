@@ -1,7 +1,7 @@
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 /** Invented normalized observations. No native telemetry or provider calls. */
 import '@podium/client-graph/synced-models'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { ContextDetailResult, ContextSummary, HarnessId, Inventory } from '@podium/model/browser'
 
@@ -288,14 +288,14 @@ export function createContextFixture(
     machineId: 'context-machine',
     cwd: '/synthetic/project',
     createdAt: sample.at,
-    lastActiveAt: sample.at,
+    activityAt: sample.at,
     observedModel: 'demo-pro',
     observedEffort: 'high',
     requestedModel: 'demo-pro',
     requestedEffort: 'high',
     configureFields: readonly ? [] : ['model', 'effort'],
     observedMode: 'default',
-    agentState: { phase: 'idle', since: sample.at, nativeSubagentCount: 0 },
+    agentState: { state: 'idle', since: sample.at, outcome: 'done' },
   }
   const inventory = Inventory.parse({
     os: 'linux',
@@ -314,6 +314,7 @@ export function createContextFixture(
       },
     },
   })
+  const live = reportAgents(pool, () => Date.parse(sample.at))
   pool.apply({
     type: 'replace',
     rows: [
@@ -330,7 +331,6 @@ export function createContextFixture(
       },
     ],
   })
-  const live = liveFixture(pool, () => Date.parse(sample.at))
   live.online(row.machineId, true)
   const publish = (
     context: ContextSummary | undefined,
@@ -360,7 +360,7 @@ export function createContextFixture(
             value: {
               ...row,
               agentState: {
-                phase: busy ? 'working' : 'idle',
+                state: busy ? 'working' : 'idle',
                 since: sample.at,
                 nativeSubagentCount: 0,
               },

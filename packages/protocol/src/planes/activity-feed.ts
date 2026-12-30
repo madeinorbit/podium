@@ -1,7 +1,7 @@
 /**
  * THE ACTIVITY FEED (POD-8049; design "Records and realtime", POD-7368, part B).
  *
- * One feed per connection's workspace: the fine activity time and the busy flag of EVERY
+ * One feed per connection's workspace: the activity time, busy flag and agent state of EVERY
  * running session (`starting` or `live`, not deleted) the connection may see, so a list can
  * order and mark sessions that are not on screen. It is no topic kind: a topic is one value per
  * key shared by every holder, and this map differs per viewer, needs entries to leave, and needs
@@ -18,6 +18,7 @@
  * A subscribe `from` a position the server still has answers with one update of what changed
  * since; anything else is answered with a snapshot.
  */
+import { SessionAgentStateLive } from '@podium/model'
 import { z } from 'zod'
 import { TopicPosition } from './topics'
 
@@ -27,14 +28,16 @@ export type ActivityFeedPosition = z.infer<typeof ActivityFeedPosition>
 
 /**
  * One running session's entry. `activityAt` is the saved fine activity time (ISO 8601, the
- * reporting machine's clock) or null before the first; `live` false means the value is last
- * known: the session's machine is not connected now.
+ * reporting machine's clock) or null before the first. `live` requires a link to the current
+ * machine and at least one reading from it.
  */
 export const ActivityFeedEntry = z.object({
   id: z.string().min(1).max(128),
   activityAt: z.string().nullable(),
   busy: z.boolean(),
   live: z.boolean(),
+  /** Null without an agent row (including shells). Request content stays off the feed. */
+  agent: SessionAgentStateLive.nullable(),
 })
 export type ActivityFeedEntry = z.infer<typeof ActivityFeedEntry>
 

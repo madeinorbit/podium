@@ -50,7 +50,6 @@ import type { z } from 'zod'
 import { Attribution } from '../fields/attribution'
 import { Ownership } from '../fields/ownership'
 import {
-  AgentRuntimeState,
   SessionActivity,
   SessionHistory,
   SessionIdentity,
@@ -96,11 +95,6 @@ export const SessionAggregate = SessionIdentity.extend(SessionPlacement.shape)
   .extend(SessionTombstone.shape)
   .extend(Ownership.shape)
   .extend({
-    /** Harness-observed agent phase. A shared session fact, distinct from
-     *  `status`: `status` says whether the PROCESS is alive, this says what the
-     *  agent inside it is doing. Optional because an uninstrumented harness
-     *  never reports one. */
-    agentState: AgentRuntimeState.optional(),
     /** WHICH PRINCIPAL created this session (ADR 9 D5 A3). Under D5 A4 the
      *  `owner` above is this pair's `onBehalfOf` and never the agent — otherwise
      *  the personal sidebar would not show work your own agent did for you, and

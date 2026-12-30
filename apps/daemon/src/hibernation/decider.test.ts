@@ -37,10 +37,9 @@ function session(sessionId: SessionId, overrides: Partial<TestSession> = {}): Te
     agentKind: 'claude-code',
     resume: { kind: 'claude-session', value: sessionId },
     agentState: {
-      phase: 'idle',
+      state: 'idle',
       since: new Date(NOW - HOUR).toISOString(),
-      nativeSubagentCount: 0,
-      idle: { kind: 'done' },
+      outcome: 'done',
     },
     lastActiveAt: new Date(NOW - HOUR).toISOString(),
     lastResumedAtMs: 0,
@@ -61,9 +60,8 @@ function session(sessionId: SessionId, overrides: Partial<TestSession> = {}): Te
 function unobserved(sessionId: SessionId, overrides: Partial<TestSession> = {}): TestSession {
   return session(sessionId, {
     agentState: {
-      phase: 'unknown',
+      state: 'unknown',
       since: new Date(NOW - 5 * HOUR).toISOString(),
-      nativeSubagentCount: 0,
     },
     lastActiveAt: new Date(NOW - 5 * HOUR).toISOString(),
     lastInputAtMs: NOW - 5 * HOUR,
@@ -550,9 +548,8 @@ describe('idle-session cap', () => {
       session(asSessionId('recent'), { lastActiveAt: new Date(NOW - 5 * 60_000).toISOString() }),
       session(asSessionId('question'), {
         agentState: {
-          phase: 'needs_user',
+          state: 'blocked',
           since: new Date(NOW - HOUR).toISOString(),
-          nativeSubagentCount: 0,
         },
       }),
     ]
@@ -1283,7 +1280,7 @@ describe('idle-session cap', () => {
       const target = ancient(asSessionId('unsafe'))
       if (missing === 'resume') target.resume = undefined
       if (missing === 'working')
-        target.agentState = { phase: 'working', since: target.lastActiveAt, nativeSubagentCount: 0 }
+        target.agentState = { state: 'working', since: target.lastActiveAt }
       if (missing === 'unknown floor') {
         target.lastActiveAt = new Date(NOW - 2 * HOUR).toISOString()
         target.lastInputAtMs = target.lastOutputAtMs = NOW - 2 * HOUR
@@ -1402,9 +1399,8 @@ describe('contract sessions', () => {
   const unobservedContract = (sessionId: SessionId, overrides: Partial<TestSession> = {}) =>
     contractSession(sessionId, {
       agentState: {
-        phase: 'unknown',
+        state: 'unknown',
         since: new Date(NOW - 5 * HOUR).toISOString(),
-        nativeSubagentCount: 0,
       },
       lastActiveAt: new Date(NOW - 5 * HOUR).toISOString(),
       ...overrides,

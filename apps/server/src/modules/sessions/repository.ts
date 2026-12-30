@@ -23,7 +23,7 @@ import type { DaemonPtyInputBatch, MetadataChange } from '@podium/protocol'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
 import { type BaselineFoldPort, StagedOverlay } from '@podium/sync'
-import type { AutoContinueController } from '../../auto-continue'
+import { type AutoContinueController, isRetryableErrored } from '../../auto-continue'
 import type { SessionRow, SessionStore } from '../../store'
 import { withOwnOperation } from '../../store/executor/operation-scope'
 import {
@@ -32,10 +32,12 @@ import {
   type SessionColumnValues,
   sessionColumnValues,
 } from '../../store/sessions'
+import type { AlertFacts } from '../assistant-connections/notify-event'
 import { scheduleAssistantAlert } from '../assistant-connections/notify-refs'
 import type { WriteFunnel } from '../funnel'
+import { readingsOf } from '../live-readings/session-now'
 import type { MemoryService } from '../memory/service'
-import { scheduleAttentionPush } from '../notify/attention-push'
+import { errorWasTold } from '../notify/agent-news'
 import { DEPLOYMENT, perf } from '../perf/registry'
 import type { SessionLedger, SessionWriter } from './lifecycle'
 
@@ -52,7 +54,6 @@ import { createLogger } from '@podium/logger'
 import type { SessionRecordReads } from './records'
 import { storedRuntimeTranscript } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
-import { lastActiveAtStop, type SessionActivity } from './session-activity'
 import { type BothColumn, SESSION_COLUMN_OWNER, type SessionsColumn } from './session-columns'
 import { markConversationBound, storedSessionInit } from './session-record'
 import {
@@ -61,6 +62,7 @@ import {
   rowDurableState,
   sameColumns,
   withColumnsOf,
+  withStatusValues,
 } from './session-row-fields'
 import type { SessionStatePrincipal, SessionStateService } from './session-state/service'
 import { WorkspaceTranscriptBudget } from './transcript-buffer'
@@ -72,10 +74,18 @@ const STOP_FIELDS = [
   'exitCode',
   'stoppedAt',
   'stopReason',
-  'lastActiveAt',
 ] as const satisfies readonly (keyof SessionDurableState & SessionsColumn)[]
 
 const log = createLogger('server:sessions')
+
+/** How a session ended, as a bot's alert reads it. */
+const exitFacts = (session: Omit<AlertFacts, 'agentState'>): AlertFacts => ({
+  status: session.status,
+  exitCode: session.exitCode ?? null,
+  spawnFailure: session.spawnFailure ?? null,
+  stopReason: session.stopReason ?? null,
+  stoppedAt: session.stoppedAt ?? null,
+})
 
 /** Whether two offers are the same one: its stamp and its content. */
 function sameOffer(
@@ -94,7 +104,7 @@ function sameOffer(
  * it did not touch. After the previous persist has installed, unchanged fields
  * are taken from live so a stale draft cannot clobber them.
  *
- * Nested object fields (offer, agentState, resume) are compared by reference
+ * Nested object fields (offer, resume) are compared by reference
  * against the shallow origin `draft()` recorded. Writers replace those values
  * rather than mutating them in place.
  */
@@ -170,12 +180,6 @@ export interface SessionRepositoryPorts {
    * worked out again (`ParkingFacts.statusChanged`), after the outermost commit.
    */
   onStatusChanged?(sessionId: SessionId): void
-  /**
-   * The session's saved activity (the saved reading `session.activity`, POD-8050), read in the
-   * caller's transaction: the stop rule's input (POD-8055, `lastActiveAtStop`). Absent (unit
-   * tests without saved readings): a stop moves no last-active time.
-   */
-  savedActivity?(sessionId: SessionId): Promise<Pick<SessionActivity, 'activityAt'> | undefined>
   /** Sessions read by a durable key, parked ones from the database (POD-6160). */
   records?: Pick<SessionRecordReads, 'referencingIssues'>
   /** A resident session left this process (`evictResident`): what it held here goes. */
@@ -835,7 +839,7 @@ export class SessionRepository {
    * row write and its declared session change through the write-seam Ledger —
    * one transact span, so "the row changed" and "the change log says so"
    * commit or roll back together. All ~15 persisting handlers inherit this,
-   * including the ones that persist WITHOUT a session broadcast (agentState,
+   * including the ones that persist WITHOUT a session broadcast (geometry,
    * title, derived-title): their persisted truth reaches the change log at
    * write time instead of leaking until the next full broadcast.
    *
@@ -1049,6 +1053,8 @@ export class SessionRepository {
       log.debug('a session write found no live row', { sessionId: id })
       return { state }
     }
+    if (plain.status !== undefined && result.kind === 'updated')
+      state = withStatusValues(state, result.row)
     return { state, terminal: terminalColumnsOf(next) }
   }
 
@@ -1107,7 +1113,7 @@ export class SessionRepository {
     const install = (state: SessionDurableState): SessionDurableState => {
       const next = { ...state } as Record<string, unknown>
       for (const field of STOP_FIELDS) next[field] = from[field]
-      return next as unknown as SessionDurableState
+      return withStatusValues(next as unknown as SessionDurableState, row)
     }
     session.installDurableState(install(session.captureDurableState()))
     const committed = this.capturedSessionStates.get(id)
@@ -1229,20 +1235,6 @@ export class SessionRepository {
           toPersist = entries.map(({ session, draft }) =>
             this.resolvePersistedDraft(session, draft),
           )
-          // THE STOP RULE (POD-8055): a write that takes a session out of the running set moves
-          // its last-active time forward to its saved activity time, read here, in this
-          // transaction. Every stop passes this seam; nothing is held in memory for it.
-          for (const [index, { session }] of entries.entries()) {
-            const draft = toPersist[index]!
-            const before = this.durableBaselineFor(session.sessionId)?.status
-            if (!this.ports.savedActivity || !runningStatus(before) || runningStatus(draft.status))
-              continue
-            const at = lastActiveAtStop(
-              draft.lastActiveAt,
-              await this.ports.savedActivity(session.sessionId),
-            )
-            if (at !== undefined) toPersist[index] = { ...draft, lastActiveAt: at }
-          }
           // COLUMN BY COLUMN (POD-8153): each session's row gets the columns its draft changed
           // against the committed baseline, never the whole row, so a column another process
           // wrote is not put back. A session with no baseline is new: its row is inserted.
@@ -1252,26 +1244,17 @@ export class SessionRepository {
             toPersist[index] = written.state
             if (written.terminal) terminals.set(session.sessionId, written.terminal)
           }
-          // This reaction needs the previous value. Save its job in the state write's
-          // transaction; the deferred in-app event must never be the push's source.
+          // The bot that started the task is told of a crash (POD-9406), in the write that ends the
+          // session. What an agent's state tells is saved with its report (`tell-agent-state.ts`).
           for (const [index, { session }] of entries.entries()) {
             const draft = toPersist[index]!
-            if (
-              draft.agentState !== session.agentState &&
-              draft.agentStateLive &&
-              (draft.status === 'starting' || draft.status === 'live')
-            ) {
-              await scheduleAttentionPush(
+            if (draft.status === 'exited')
+              await scheduleAssistantAlert(
                 this.store,
                 session.sessionId,
-                session.ownerUserId,
-                session.agentState,
-                draft.agentState,
+                exitFacts(session),
+                exitFacts(draft),
               )
-            }
-            // The bot that started the task is told too, also of a crash (POD-9406).
-            if (draft.status === 'exited' || draft.agentStateLive)
-              await scheduleAssistantAlert(this.store, session.sessionId, session, draft)
           }
         },
       })
@@ -1586,6 +1569,7 @@ export class SessionRepository {
     )
     const ids = storedRows.map((r) => r.id)
     const bound = await this.store.observationCheckpoints.boundOf(ids)
+    const present = await readingsOf(this.store).sessionNow(ids)
 
     // Shared draft documents hydrate here; viewer rows remain lazy per principal.
     bootStage('sessions draft hydration', recoveryStarted)
@@ -1610,13 +1594,16 @@ export class SessionRepository {
       installMs += performance.now() - rowStarted
       // The observer lease names a provider session: a conversation (POD-7757).
       if (bound.has(r.id)) markConversationBound(session)
-      // A retryable error the daemon reported LIVE restores its retry loop; the loop
-      // sends nothing until the session binds again (`onSessionLive`). A state that
-      // came only from replayed history stays visible but causes nothing because the
-      // server restarted. The state and its mark are the session row's (POD-7682,
-      // POD-7757): the server keeps no copy of the observer checkpoint to judge them.
-      if (session.agentState && session.agentStateLive)
-        this.autoContinue.onSessionRestored(session.sessionId, session.agentState)
+      // A retryable error it stands on by its saved state restores its retry loop (POD-9453); the
+      // loop sends nothing until the session binds again (`onSessionLive`). An error that came only
+      // from replayed history restores none: nothing starts because the server restarted.
+      const state = present.get(r.id)?.state
+      if (
+        state &&
+        isRetryableErrored(state) &&
+        (await errorWasTold(this.store.events, r.id, state))
+      )
+        this.autoContinue.onSessionRestored(session.sessionId, state)
       if (r.status !== session.status) await this.persist(this.ports.writers.boot, session)
     }
     log.info('boot session recovery breakdown', {

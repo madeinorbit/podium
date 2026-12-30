@@ -22,9 +22,9 @@ const session = (id: string, agent: string, cold = false): SliceSession => ({
   sessionId: id,
   agentKind: agent,
   cwd: '/project/subdir',
-  lastActiveAt: stamp,
+  activityAt: stamp,
   status: cold ? 'exited' : 'live',
-  ...(cold ? { stoppedAt: stamp, agentState: { phase: 'ended', since: stamp } } : {}),
+  ...(cold ? { stoppedAt: stamp, agentState: { state: 'idle', since: stamp } } : {}),
 })
 function fixture(sessions: SliceSession[] = []) {
   const values = new Map<string, string>()
@@ -199,7 +199,7 @@ describe('declared settings readers', () => {
 
   it('compares catalog, tab, resume twins, usage, agent and demanded preferences with no differences', async () => {
     const a = session('older', 'codex', true),
-      b = { ...session('newer', 'claude-code', true), lastActiveAt: '2021-01-01T00:00:00.000Z' }
+      b = { ...session('newer', 'claude-code', true), activityAt: '2021-01-01T00:00:00.000Z' }
     a.resume = b.resume = { kind: 'codex.thread', value: 'synthetic-twin' }
     const f = fixture([a, b, session('shell', 'shell')])
     const requested = createPoolProjection(f.pool, (pool) => checkSettings(pool, f.owner as never))

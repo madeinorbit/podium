@@ -4,6 +4,7 @@ import type { ClientRuntime } from '@podium/client-core/runtime-root'
 // @vitest-environment happy-dom
 import * as values from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { requireHere } from '@podium/client-graph/lookup'
 import { asIssueId, asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
@@ -52,6 +53,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
     const current = useWorklistPool(),
       owner = useClientRuntime() as ClientRuntime
     useEffect(() => {
+      if (current) reportAgents(current, undefined, fixture.replica, fixture.running)
       pool = current
       runtime = owner
     }, [current, owner])
@@ -90,7 +92,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
       fixture.patch('session', id, {
         status: 'live',
         name: id,
-        lastActiveAt: new Date(observedAt).toISOString(),
+        activityAt: new Date(observedAt).toISOString(),
         agentState: { phase: 'working', since: new Date(observedAt).toISOString() },
       })
   })
@@ -109,7 +111,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
   const labelPreparations = vi.spyOn(values, 'panelLabel')
   await act(async () => {
     fixture.patch('session', 'synthetic-session-0', {
-      lastActiveAt: new Date(observedAt + 1000).toISOString(),
+      activityAt: new Date(observedAt + 1000).toISOString(),
       agentState: {
         phase: 'working',
         since: new Date(observedAt).toISOString(),

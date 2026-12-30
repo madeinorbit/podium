@@ -6,7 +6,7 @@ import { sessionSeats } from './session-seats'
 import { LOADING, type Loaded } from './worklist/rollup'
 
 /** Latest activity in an issue's raw formal subtree: every issue's
- * `updatedAt` and every explicit mission sender's `lastActiveAt`, hidden
+ * `updatedAt` and every explicit mission sender's `turnFinishedAt`, hidden
  * children and archived sessions included (legacy `issueActivityAt`). */
 export interface NavigationActivity {
   activityAt(id: string): Loaded<string>
@@ -28,14 +28,8 @@ const later = (a: string | undefined, b: string | undefined) =>
  */
 export function createNavigationActivity(pool: MobxPool): NavigationActivity {
   const seats = sessionSeats(pool)
-  /** A session's stamp read from its row: the declared summary, else the row. */
   const rowStamp = (sessionId: string): Loaded<string> => {
-    try { return pool.sessionObject(sessionId).lastActivity || undefined }
-    catch (error) { if (error === LOADING) return LOADING; throw error }
-  }
-  /** The shared scalar stamp ignores a read marker on an archived sender. */
-  const retiredStamp = (sessionId: string): Loaded<string> => {
-    try { return pool.sessionObject(sessionId).lastActivity || undefined }
+    try { return pool.sessionObject(sessionId).turnFinishedAt ?? undefined }
     catch (error) { if (error === LOADING) return LOADING; throw error }
   }
   const history = cachedKey('NavigationActivity', 'history', (id): Loaded<string> => {
@@ -44,7 +38,7 @@ export function createNavigationActivity(pool: MobxPool): NavigationActivity {
     let latest: string | undefined
     // Cold sessions without a declared flag cannot heartbeat: aggregate them here.
     for (const sessionId of [...partition.archived, ...partition.unknown]) {
-      const stamp = retiredStamp(sessionId)
+      const stamp = rowStamp(sessionId)
       if (stamp === LOADING) return LOADING
       latest = later(latest, stamp)
     }

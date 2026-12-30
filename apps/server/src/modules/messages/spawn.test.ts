@@ -260,7 +260,7 @@ describe('wake → spawn → first prompt (service integration)', () => {
             agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
             spawnedBy: i.spawnedBy,
             issueId: i.issueId,
-          } as SessionMeta)
+          } as unknown as SessionMeta)
           return { sessionId: asSessionId('child1') }
         },
       }),

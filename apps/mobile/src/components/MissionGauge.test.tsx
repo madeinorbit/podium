@@ -1,4 +1,5 @@
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
 import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
 import { MobxPool } from '@podium/client-graph/pool'
@@ -43,12 +44,14 @@ const session = (sessionId: string, issueId: string, phase: string) => ({
   agentKind: 'codex',
   cwd: '/mission',
   createdAt: stamp,
-  lastActiveAt: stamp,
-  agentState: { phase },
+  activityAt: stamp,
+  machineId: 'host',
+  agentState: { state: phase, since: stamp },
 })
 
 function open(issues: Record<string, unknown>[], sessions: Record<string, unknown>[] = []) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(stamp) }))
+  reportAgents(pool).online('host', true)
   attachMissionTestPreferences(pool)
   pool.apply({
     type: 'replace',
@@ -163,7 +166,7 @@ it('uses the same bucket reading for the mobile work-row meter', () => {
     <RowProgressMeter progress={{ total: 4, done: 1, working: 1, waiting: 1, todo: 1 }} working />,
   )
   expect(screen.getByRole('progressbar').getAttribute('aria-label')).toBe(
-    '1 of 4 tasks done, 1 working, 1 waiting, 1 to do',
+    '1 of 4 tasks done, 1 working, 1 not working, 1 to do',
   )
 })
 

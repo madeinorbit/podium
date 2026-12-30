@@ -59,7 +59,7 @@ function fixture(extra = 0) {
       status: archived ? 'exited' : 'running',
       archived,
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       readAt: stamp,
       unread: false,
     },

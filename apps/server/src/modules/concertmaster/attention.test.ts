@@ -1,4 +1,4 @@
-import type { AgentRuntimeState, SessionId, UserId } from '@podium/model'
+import type { AgentState, SessionId, UserId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import type { ConcertmasterEntryRow } from '../../store/concertmaster'
 import {
@@ -14,13 +14,11 @@ const SESSION = 'ses_cm' as SessionId
 const OWNER = 'usr_owner' as UserId
 const NOW = Date.parse('2026-12-02T12:00:00.000Z')
 
-const state = (phase: AgentRuntimeState['phase'], idle?: AgentRuntimeState['idle']) =>
-  ({
-    phase,
-    since: new Date(NOW).toISOString(),
-    nativeSubagentCount: 0,
-    ...(idle ? { idle } : {}),
-  }) as AgentRuntimeState
+const state = (state: AgentState['state'], outcome?: AgentState['outcome']): AgentState => ({
+  state,
+  since: new Date(NOW).toISOString(),
+  ...(outcome ? { outcome } : {}),
+})
 
 const say = (id: string, body: string, ageMs = 1000): ConcertmasterEntryRow => ({
   id,
@@ -68,8 +66,8 @@ function rig(options: { concertmaster?: boolean; latest?: ConcertmasterEntryRow 
 
 const turnEnd = (
   attention: ConcertmasterAttention,
-  next: AgentRuntimeState = state('idle', { kind: 'done' }),
-  prev: AgentRuntimeState | undefined = state('working'),
+  next: AgentState = state('idle', 'done'),
+  prev: AgentState | undefined = state('working'),
 ) => attention.stateChanged({ sessionId: SESSION, ownerUserId: OWNER, prev, next })
 
 describe('ConcertmasterAttention', () => {
@@ -110,15 +108,20 @@ describe('ConcertmasterAttention', () => {
     expect(r.raised).toEqual([])
   })
 
-  it('leaves a turn end the agent-state path already notified, and an interrupt, alone', async () => {
+  it('leaves a request the agent-state path already notified, and an interrupt, alone', async () => {
     const r = rig({ latest: say('e1', 'Result') })
-    await turnEnd(r.attention, state('idle', { kind: 'question' }))
-    await turnEnd(r.attention, state('idle', { kind: 'approval' }))
-    await turnEnd(r.attention, state('idle', { kind: 'interrupted' }))
+    await turnEnd(r.attention, state('blocked'))
+    await turnEnd(r.attention, state('idle', 'interrupted'))
     expect(r.raised).toEqual([])
     // Still unclaimed: the next real turn end notifies it.
     await turnEnd(r.attention)
     expect(r.raised).toHaveLength(1)
+  })
+
+  it('speaks of a turn that ended with a question in plain text, an ordinary end: nothing else does', async () => {
+    const r = rig({ latest: say('e1', 'Which one?') })
+    await turnEnd(r.attention, state('idle', 'done'))
+    expect(r.raised).toMatchObject([{ body: 'Which one?' }])
   })
 
   it('needs an owner to notify', async () => {
@@ -126,7 +129,7 @@ describe('ConcertmasterAttention', () => {
     await r.attention.stateChanged({
       sessionId: SESSION,
       prev: state('working'),
-      next: state('idle', { kind: 'done' }),
+      next: state('idle', 'done'),
     })
     expect(r.raised).toEqual([])
   })
@@ -134,12 +137,16 @@ describe('ConcertmasterAttention', () => {
 
 describe('endsTurn', () => {
   it('is a move into idle from anything else, never the first report', () => {
-    expect(endsTurn(state('working'), state('idle', { kind: 'done' }))).toBe(true)
-    expect(endsTurn(state('needs_user'), state('idle', { kind: 'open_todos' }))).toBe(true)
-    expect(endsTurn(undefined, state('idle', { kind: 'done' }))).toBe(false)
-    expect(endsTurn(state('idle'), state('idle', { kind: 'done' }))).toBe(false)
+    expect(endsTurn(state('working'), state('idle', 'done'))).toBe(true)
+    expect(endsTurn(state('blocked'), state('idle', 'done'))).toBe(true)
+    expect(endsTurn(undefined, state('idle', 'done'))).toBe(false)
+    expect(endsTurn(state('idle'), state('idle', 'done'))).toBe(false)
     expect(endsTurn(state('idle'), state('working'))).toBe(false)
-    expect(endsTurn(state('working'), state('idle', { kind: 'interrupted' }))).toBe(false)
+    // A session's first report finds an unknown state: idle at its prompt, or a turn it names.
+    const idle = state('idle', 'done')
+    expect(endsTurn(state('unknown'), idle)).toBe(false)
+    expect(endsTurn(state('unknown'), { ...idle, turnFinishedAt: idle.since })).toBe(true)
+    expect(endsTurn(state('working'), state('idle', 'interrupted'))).toBe(false)
   })
 })
 

@@ -57,14 +57,14 @@ interface Members {
 /** A recent closed issue the first download holds, its live session, and one that ended long ago. */
 function sessionsWorld(server: CollectionServer): void {
   server.put(ISSUE, 'c1', closedValue('c1', { seq: 7, updatedAt: RECENT }))
-  for (const [id, status, lastActiveAt] of [
+  for (const [id, status, finalActivityAt] of [
     ['past', 'exited', OLD],
     ['now', 'live', RECENT],
   ] as const)
     server.put(
       'session',
       id,
-      session(id, { status, lastActiveAt, issueId: 'c1' }) as Record<string, unknown>,
+      session(id, { status, finalActivityAt, issueId: 'c1' }) as Record<string, unknown>,
     )
 }
 

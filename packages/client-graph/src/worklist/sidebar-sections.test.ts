@@ -2,6 +2,7 @@
  * are labelled and ordered, and which task rows they hold, on web and phone. */
 import { autorun, runInAction } from 'mobx'
 import { afterEach, describe, expect, it } from 'vitest'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import { type SidebarState, sidebarNested, sidebarView } from './sidebar'
 import { worklistView } from './view-model'
@@ -54,14 +55,15 @@ const session = (id: string, issueId: string, patch: object = {}): Row => ({
     agentKind: 'codex',
     status: 'live',
     archived: false,
-    lastActiveAt: stamp,
-    agentState: { phase: 'working', since: stamp },
+    activityAt: stamp,
+    agentState: { state: 'working', since: stamp },
     ...patch,
   },
 })
 
 function poolWith(rows: Row[]): MobxPool {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool)
   pools.push(pool)
   pool.apply({ type: 'replace', rows: rows as never })
   return pool

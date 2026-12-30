@@ -91,7 +91,12 @@ import type { FeedPosition } from '../gateway/feed-position'
 import { MemberAccessFollower } from '../gateway/member-access-follower'
 import { PresenceRouting } from '../gateway/presence-routing'
 import { createDaemonTopicIngress } from '../gateway/topic-ingress'
-import { daemonTopicProducer, type TopicProducers, TopicRouting } from '../gateway/topic-routing'
+import {
+  agentDetailProducer,
+  daemonTopicProducer,
+  type TopicProducers,
+  TopicRouting,
+} from '../gateway/topic-routing'
 import type { MemberCredentials } from '../identity/member-credentials'
 import { type BuildInstallationServices, buildInstallationServices } from '../installation-services'
 import { composeWorkspaceLedger, type WorkspaceLedger } from '../ledger-composition'
@@ -121,12 +126,12 @@ import {
 import { DurableStops } from '../modules/credentials/durable-stops'
 import { recordFoundLogins } from '../modules/credentials/found-logins'
 import {
-  CREDENTIAL_TURN_BOUNDARY,
+  betweenTurns,
   type FetchLike as CredentialFetch,
   CredentialHealth,
   classifyCredentialFailure,
   standingOf,
-  TURN_RAN,
+  turnRan,
 } from '../modules/credentials/health'
 import {
   NATIVE_LOGIN_REPORT_NUDGE,
@@ -198,6 +203,7 @@ import { seatText } from '../modules/issues/service/seat'
 import { finishSelfStop } from '../modules/issues/work-effects'
 import type { LayoutService } from '../modules/layout/service'
 import { SavedReadings } from '../modules/live-readings'
+import { stateOfSession } from '../modules/live-readings/session-now'
 import { localRefreshOf } from '../modules/local-refresh'
 import type { LockCommandDispatcher } from '../modules/lock/registry'
 import type { LockService } from '../modules/lock/service'
@@ -1550,6 +1556,17 @@ export class SessionRegistry {
       },
     })
     this.offMemoryRefreshes.push(() => savedReadings.dispose())
+    const agentDetail = agentDetailProducer({
+      machineOf: (id) => {
+        const session = liveSessions.get(asSessionId(id))
+        return session?.status === 'live' || session?.status === 'starting'
+          ? session.machineId
+          : undefined
+      },
+      supportsTopics: (machineId) => machines.daemonSupports(machineId, CAP_TOPICS_V1),
+      send: (machineId, frame) => machines.toMachine(machineId, frame),
+      publish: (id, value) => topicPublish.read().publish('session.agentDetail', id, value),
+    })
     const desktopTopic = new DesktopTopic({
       machineOf: (id) => liveSessions.get(asSessionId(id))?.machineId,
       online: (machineId) => machines.linkedHere(machineId),
@@ -1616,6 +1633,8 @@ export class SessionRegistry {
       // A saved reading (POD-8050): its last-known value, live or last known.
       'session.activity': savedReadings.producer('session.activity'),
       'session.contextUse': savedReadings.producer('session.contextUse'),
+      'session.agentState': savedReadings.producer('session.agentState'),
+      'session.agentDetail': agentDetail,
       // A Concertmaster's desktop (POD-7526): produced by the live session's
       // machine while someone watches.
       'session.desktop': desktopTopic,
@@ -1705,8 +1724,17 @@ export class SessionRegistry {
     })
     this.bus.on('machine.disconnected', ({ machineId }) => {
       machineConditions.changed(machineId)
+      agentDetail.disconnected(machineId)
       processTopic.unavailable(machineId)
     })
+    this.bus.on('session.statusChanged', ({ sessionId }) => agentDetail.changed(sessionId))
+    this.bus.on('session.exited', ({ sessionId }) => agentDetail.changed(sessionId))
+    this.offMemoryRefreshes.push(
+      localRefreshOf(this.store).on(['session'], (change) => {
+        if ('all' in change) agentDetail.recheck()
+        else for (const id of change.ids) agentDetail.changed(id)
+      }),
+    )
     // WHERE THE FEED STANDS, WITHOUT A SOCKET (POD-7766, design 9): the HTTP catch-up, the
     // write receipt and the live feed answer identity, floor and access moves from one unit.
     const feedPosition = data.serving
@@ -2293,14 +2321,21 @@ export class SessionRegistry {
         // The not-exited sessions, running or hibernated (POD-6160): a stopped
         // session's last state is not replayed, as the live path above already
         // suppresses notices for stopped sessions.
-        sessionStates: async () =>
-          (await sessionsSvc.readSessionFactsWithStatuses(['starting', 'live', 'hibernated'])).map(
-            (s) => ({
-              info: noticeInfo(s),
-              state: s.agentState,
-              ownerUserId: s.ownerUserId,
-            }),
-          ),
+        sessionStates: async () => {
+          const facts = await sessionsSvc.readSessionFactsWithStatuses([
+            'starting',
+            'live',
+            'hibernated',
+          ])
+          const ids = facts.map((s) => s.sessionId)
+          const now = await savedReadings.sessionNow(ids)
+          const rows = await this.store.sessions.getSessions(ids)
+          return facts.map((s) => ({
+            info: noticeInfo(s),
+            state: stateOfSession(rows.get(s.sessionId) ?? s, now.get(s.sessionId)?.state),
+            ownerUserId: s.ownerUserId,
+          }))
+        },
       },
       notificationPushers,
       this.bus,
@@ -2569,8 +2604,8 @@ export class SessionRegistry {
       sessions: {
         liveSessionIds: (credentialId) =>
           this.store.sessions.liveSessionIdsOnCredential(credentialId),
-        // From the session's facts, not the projected view: the status and phase
-        // are all this needs. (The view once answered nothing with no active
+        // From the session's facts, not the projected view: the status and the agent's
+        // state are all this needs. (The view once answered nothing with no active
         // admin, so with the only admin disabled none was stopped: POD-7594's
         // sole-admin trace, fixed in the view by POD-7597.)
         standing: async (sessionId) => {
@@ -2966,7 +3001,7 @@ export class SessionRegistry {
     })
     concertmasterMark.install(concertmaster)
     this.bus.on(
-      'session.stateChanged',
+      'session.agentStateChanged',
       async (event) => await concertmasterAttention.stateChanged(event),
     )
     // A Concertmaster's desktop (POD-7526): the api services' own, from rows; its actions are
@@ -3324,13 +3359,22 @@ export class SessionRegistry {
      * module exists, which is what makes "the aggregate observes; existing UI
      * behavior is unchanged" structural rather than careful.
      */
+    const agentStateOf = async (id: SessionId) => {
+      const session = await sessionsSvc.sessionById(id)
+      const now = (await savedReadings.sessionNow([id])).get(id)?.state
+      return session && stateOfSession(session, now)
+    }
+    const answerTarget = async (id: SessionId) => {
+      const state = await agentStateOf(id)
+      return state && { state }
+    }
     // AN ANSWER TYPED INTO A RESIDENT SESSION (POD-8167, `LiveAnswers`): passed to the api
     // services' calls that type one, never bound into them.
     const liveAnswers: LiveAnswers = {
       deliver: async (input) =>
         await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
+            getSession: answerTarget,
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
@@ -3344,7 +3388,7 @@ export class SessionRegistry {
       // THE SCREEN-READ MENU'S ANSWER ROUTE (POD-2414): a dialog the CLI draws itself has no
       // AskUserQuestion in the transcript; the keystroke path is the same.
       deliverNativeMenu: async (input) => {
-        const state = (await sessionsSvc.sessionById(input.sessionId))?.agentState
+        const state = await agentStateOf(input.sessionId)
         return deliverToNativeMenu(
           {
             getState: () => state,
@@ -3367,7 +3411,7 @@ export class SessionRegistry {
       answerSessionQuestion: async (writer, sessionId, answer, caller) => {
         const r = await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
+            getSession: answerTarget,
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer,
@@ -3485,21 +3529,16 @@ export class SessionRegistry {
       )
     }
     // Retain the interaction reaction in the frame's operation, including its async reads and writes.
-    this.bus.on('session.stateChanged', async (e) => {
-      await interactions.onStateChanged(
-        { sessionId: e.sessionId, prev: e.prev, next: e.next },
-        liveAnswers,
-      )
+    this.bus.on('session.agentStateChanged', async ({ sessionId, next }) => {
+      await interactions.onStateChanged({ sessionId, next }, liveAnswers)
     })
     // CREDENTIAL HEALTH ON THE SESSION STREAM (§7, §8). An error that names the
     // credential (a rejection, a limit) is noted; a turn boundary runs a restart
     // or stop that was waiting for it.
-    this.bus.on('session.stateChanged', ({ sessionId, prev, next, ownerUserId }) => {
-      const boundary = CREDENTIAL_TURN_BOUNDARY.has(next.phase)
-      const enteredError = next.phase === 'errored' && next.error && prev?.phase !== 'errored'
-      if (!(boundary && !CREDENTIAL_TURN_BOUNDARY.has(prev?.phase ?? 'unknown')) && !enteredError) {
-        return
-      }
+    this.bus.on('session.agentStateChanged', ({ sessionId, prev, next, ownerUserId }) => {
+      const boundary = betweenTurns(next)
+      const enteredError = next.state === 'error' && next.error && prev?.state !== 'error'
+      if (!(boundary && !betweenTurns(prev)) && !enteredError) return
       void (async () => {
         // Facts, not the projected view: the credential is all this needs.
         const session = await sessionsSvc.readSessionFactsById(sessionId)
@@ -3517,7 +3556,7 @@ export class SessionRegistry {
           }
         }
         // A turn that worked to its end proves a login on the machine works again (POD-8420).
-        if (credentialId && prev?.phase === 'working' && TURN_RAN.has(next.phase)) {
+        if (credentialId && turnRan(prev, next)) {
           await credentialHealth.noteTurnRan({
             credentialId,
             ...(ownerUserId ? { actorUserId: ownerUserId } : {}),
@@ -3631,7 +3670,7 @@ export class SessionRegistry {
       deliverMenuText: async ({ sessionId, answer, principal }) => {
         const r = await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionsSvc.sessionById(id),
+            getSession: answerTarget,
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
@@ -4093,6 +4132,7 @@ export class SessionRegistry {
               processTopic.receive(id, payload as HostMemoryBreakdown),
             'session.desktop': (_machine, payload, id) =>
               desktopTopic.receive(id, payload as DesktopTopicPublish),
+            'session.agentDetail': (_machine, payload, id) => agentDetail.receive(id, payload),
             'machine.metrics': (machineId, payload) => {
               const sample = payload as import('@podium/model').HostMetricsWire
               void Promise.resolve(hostMetrics.onHostMetrics(machineId, sample)).catch(

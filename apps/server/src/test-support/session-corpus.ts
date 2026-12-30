@@ -25,7 +25,7 @@ export interface CorpusSession {
   status: string
   archived: boolean
   createdAt: string
-  lastActiveAt: string
+  finalActivityAt: string
   issueId: string | null
   resumeKind: string | null
   resumeValue: string | null
@@ -184,7 +184,7 @@ export async function seedCorpusSessions(store: SessionStore) {
         exitCode: s.status === 'exited' ? index % 3 : null,
         durableLabel: `podium-${s.id}`,
         createdAt: s.createdAt,
-        lastActiveAt: s.lastActiveAt,
+        finalActivityAt: s.finalActivityAt,
         lastResumedAt: null,
         archived: s.archived,
         workState: index % 9 === 0 ? 'done' : null,

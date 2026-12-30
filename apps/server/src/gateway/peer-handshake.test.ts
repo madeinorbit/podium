@@ -1202,7 +1202,7 @@ describe('legacy binding ownership handoff', () => {
         exitCode: null,
         durableLabel: `podium-legacy-${machineId}`,
         createdAt: '2026-07-01T00:00:00.000Z',
-        lastActiveAt: '2026-07-01T00:00:00.000Z',
+        finalActivityAt: '2026-07-01T00:00:00.000Z',
         lastResumedAt: null,
         spawnedBy: null,
         machineId: asMachineId(machineId),

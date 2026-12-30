@@ -1,6 +1,7 @@
 import { parseUserPreferencesRowId, type SessionId, type UserId } from '@podium/model'
 import type { AutoContinueController } from '../../auto-continue'
 import type { SessionStore } from '../../store'
+import { readingsOf } from '../live-readings/session-now'
 import { type LocalRefreshChange, localRefreshOf } from '../local-refresh'
 import type { Session } from './session'
 
@@ -53,16 +54,21 @@ export class AutoContinueSettingsRefresh {
       const previous = this.applied.get(member)
       this.applied.set(member, enabled)
       if (previous === undefined || previous === enabled) continue
+      const now = enabled
+        ? await readingsOf(this.store).sessionNow(sessions.map((session) => session.sessionId))
+        : undefined
       await this.controller.onSettingsChanged(
         enabled,
         enabled
           ? sessions
-              .filter(
-                (session) =>
+              .filter((session) => {
+                const agent = now?.get(session.sessionId)?.state
+                return (
                   (session.status === 'live' || session.status === 'starting') &&
-                  session.agentState?.phase === 'errored' &&
-                  session.agentState.error?.retryable === true,
-              )
+                  agent?.state === 'error' &&
+                  agent.error?.retryable === true
+                )
+              })
               .map((session) => session.sessionId)
           : [],
         sessions.map((session) => session.sessionId),

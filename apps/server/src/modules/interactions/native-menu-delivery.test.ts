@@ -6,7 +6,7 @@
  * actually drawn, and nothing types at all unless EVERY choice is expressible.
  */
 
-import { type AgentRuntimeState, asSessionId } from '@podium/model'
+import { type AgentState, asSessionId } from '@podium/model'
 import type { QuestionPrompt } from '@podium/protocol'
 import { describe, expect, it } from 'vitest'
 import type { AnswerChoice, InboxPrincipalReference } from '../sessions/inbox'
@@ -30,10 +30,9 @@ const prompt = (partial: Partial<QuestionPrompt> = {}): QuestionPrompt => ({
   ...partial,
 })
 
-const menuUp = (partial: Partial<AgentRuntimeState> = {}): AgentRuntimeState => ({
-  phase: 'needs_user',
+const menuUp = (partial: Partial<AgentState> = {}): AgentState => ({
+  state: 'blocked',
   since: '2026-08-14T00:00:00.000Z',
-  nativeSubagentCount: 0,
   need: { kind: 'question' },
   ...partial,
 })
@@ -117,7 +116,7 @@ describe('deliverToNativeMenu', () => {
   it('types NOTHING when no menu is drawn', async () => {
     const rec = recorder()
     const out = await deliverToNativeMenu(
-      { getState: () => menuUp({ phase: 'working', need: undefined }), answer: rec.answer },
+      { getState: () => menuUp({ state: 'working', need: undefined }), answer: rec.answer },
       {
         sessionId: S,
         questions: [prompt()],
@@ -125,7 +124,7 @@ describe('deliverToNativeMenu', () => {
         principal: PRINCIPAL,
       },
     )
-    expect(out).toEqual({ ok: false, reason: 'no menu on screen (phase=working)' })
+    expect(out).toEqual({ ok: false, reason: 'no menu on screen (state=working)' })
     expect(rec.typed).toEqual([])
   })
 
@@ -133,7 +132,7 @@ describe('deliverToNativeMenu', () => {
     const rec = recorder()
     const out = await deliverToNativeMenu(
       {
-        getState: () => menuUp({ phase: 'idle', need: undefined, idle: { kind: 'question' } }),
+        getState: () => menuUp({ state: 'idle', need: undefined, outcome: 'done' }),
         answer: rec.answer,
       },
       {

@@ -1,5 +1,5 @@
 /** `/session/<id>/terminal`: the same addresses the chat answers. */
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 import { asSessionId } from '@podium/model'
 import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
@@ -35,7 +35,7 @@ const agent = {
   status: 'live',
   archived: false,
   createdAt: '2026-12-24T10:00:00Z',
-  lastActiveAt: '2026-12-24T10:00:00Z',
+  activityAt: '2026-12-24T10:00:00Z',
   origin: { kind: 'spawn' },
 } as SessionView
 const query = vi.fn()

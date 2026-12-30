@@ -11,6 +11,7 @@ import type { ObservationInputOrigin } from '@podium/protocol'
 import type { MutationLedgerPort } from '@podium/sync'
 import type { SessionStore } from '../../store'
 import { afterCommit } from '../../store/executor/executor'
+import { sessionNowOf } from '../live-readings/session-now'
 import type { MachinesService } from '../machines/service'
 import type { MessageWriter } from '../messages/writer'
 import type { SessionRepository } from './repository'
@@ -206,11 +207,12 @@ export class SessionMetaOps {
   ): Promise<{ ok: boolean; reason?: string }> {
     const session = this.ports.sessions.get(sessionId)
     if (!session) return { ok: false }
-    // Status gate as well as phase: a session can read 'errored' while its
+    // Status gate as well as state: a session can stand on an error while its
     // process is already gone (hibernated/exited), where typing 'continue' would
     // vanish into a dead PTY yet still report ok. Only a running session can retry.
     if (session.status !== 'live' && session.status !== 'starting') return { ok: false }
-    if (session.agentState?.phase !== 'errored') return { ok: false }
+    const now = (await sessionNowOf(this.ports.store, sessionId))?.state
+    if (now?.state !== 'error') return { ok: false }
     // An agent's continue is a message (POD-4846; the contract send it
     // replaces was POD-4279's): stored, one per errored turn, delivered like
     // every other send. A raw 'continue\r' typed at a session with no PTY
@@ -222,11 +224,9 @@ export class SessionMetaOps {
       const send = this.ports.sendContinue
       if (!send) return { ok: false }
       // The errored turn: the runtime gate's turn epoch when the session has
-      // one, else the moment it entered the errored phase.
+      // one, else the moment it began to stand on the error.
       const checkpoint = await this.ports.store.events.runtimeEventCheckpoint(sessionId)
-      const erroredTurn = checkpoint
-        ? `epoch:${checkpoint.turnEpoch}`
-        : `since:${session.agentState.since}`
+      const erroredTurn = checkpoint ? `epoch:${checkpoint.turnEpoch}` : `since:${now.since}`
       const result = await send(writer, { sessionId, erroredTurn })
       if (result.ok) return { ok: true }
       return { ok: false, ...(result.reason !== undefined ? { reason: result.reason } : {}) }

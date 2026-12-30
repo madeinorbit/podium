@@ -39,7 +39,7 @@ export async function seedQueuedWake(registry: SessionRegistry, machineId: Machi
         exitCode: null,
         durableLabel: `podium-${QUEUED_WAKE_SESSION}`,
         createdAt: '2026-12-01T00:00:00.000Z',
-        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        finalActivityAt: '2026-12-01T00:00:00.000Z',
         lastResumedAt: null,
         archived: false,
         workState: null,

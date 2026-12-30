@@ -13,6 +13,7 @@ import type {
   IssueSessionSummaryEntry,
   MutationId,
   SessionId,
+  SessionMeta,
   UserId,
 } from '@podium/model'
 import {
@@ -23,13 +24,15 @@ import {
   asIssueId,
   asUserId,
   authorize,
-  isAgentComputing,
   isDecisionIssue,
   isIssueClosed,
   isPersonCapability,
   issueAllowedActions,
+  messageWaiting,
   placeFields,
   SHARED_MACHINE_ACCOUNT_WARNING,
+  sessionDoing,
+  worksNow,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { z } from 'zod'
@@ -39,6 +42,8 @@ import type { IssueMessageRow } from '../../store'
 import { withReadScope } from '../../store/executor/read-scope'
 import { guardConnectionCommand } from '../assistant-connections/guard'
 import { CONCERTMASTER_ASK_USER_REFUSAL } from '../concertmaster/briefing'
+import type { SessionNow } from '../live-readings'
+import { presentOf, readingsOf, withPresent } from '../live-readings/session-now'
 import { artifactEffectCommitOf } from './artifact-effect-record'
 import type { IssueCaller, IssueCommandAccess, IssueCommandCtx } from './command-ctx'
 import { eventsForMember } from './event-visibility'
@@ -130,19 +135,22 @@ function placeOf(input: Parameters<typeof placeFields>[0]): ReturnType<typeof pl
  */
 async function sessionSummaries(
   ctx: IssueCommandCtx,
-  issue: { id: IssueId; worktreePath: string | null },
+  all: readonly SessionMeta[],
+  now: ReadonlyMap<SessionId, SessionNow>,
 ): Promise<IssueSessionSummaryEntry[]> {
-  const all = (await ctx.deps.listSessionsForIssue(issue.worktreePath, issue.id)).filter(
-    (session) => session.agentKind !== 'shell',
-  )
   if (all.length === 0) return []
-  const rows = await ctx.deps.executionFacts.store.sessions.getSessions(
-    all.map((session) => session.sessionId),
-  )
+  const connected = await ctx.deps.connectedMachines?.()
   return all.map((session) => ({
-    owner: rows.get(session.sessionId)?.ownerUserId ?? null,
+    owner: now.get(session.sessionId)?.ownerUserId ?? null,
     title: session.name ?? session.title,
-    state: isAgentComputing(session) ? 'live' : 'idle',
+    state: worksNow({
+      ...session,
+      ...presentOf(session, now.get(session.sessionId)),
+      machineOnline: session.machineId ? connected?.has(session.machineId) : undefined,
+      messageWaiting: messageWaiting(session),
+    })
+      ? 'live'
+      : 'idle',
   }))
 }
 
@@ -459,9 +467,10 @@ async function assertNoWorkingSessionsForAgentClose(
   if (isPersonCapability(ctx.caller.capability) || confirmInterrupt) return
   const issue = await ctx.reports.get(id)
   if (!issue) return
-  const working = (
-    await ctx.deps.listSessionsForIssue(issue.worktreePath ?? null, issue.id)
-  ).filter((session) => isAgentComputing(session))
+  const sessions = await ctx.deps.listSessionsForIssue(issue.worktreePath ?? null, issue.id)
+  const working = (await withPresent(readingsOf(ctx.deps.executionFacts.store), sessions)).filter(
+    (session) => sessionDoing(session).doing === 'working',
+  )
   if (working.length === 0) return
   const self = ctx.caller.capability.actorSessionId
   const ownIncluded = working.some((session) => session.sessionId === self)
@@ -821,9 +830,20 @@ const defs = {
         // not agents on the issue, so they are not listed as such.
         // Only the sessions this reader may read (POD-6285): sessions are private.
         const reader = ctx.issueReader().viewer() ?? undefined
-        const sessions = (
-          await ctx.deps.listSessionsForIssue(issue.worktreePath, issue.id, reader)
-        ).filter((session) => session.agentKind !== 'shell')
+        const agentsOf = async (forUser?: UserId) =>
+          (await ctx.deps.listSessionsForIssue(issue.worktreePath, issue.id, forUser)).filter(
+            (session) => session.agentKind !== 'shell',
+          )
+        const own = await agentsOf(reader)
+        const all = await agentsOf()
+        // One read for both: what each agent does now, and whose it is.
+        const now = await readingsOf(ctx.deps.executionFacts.store).sessionNow(
+          all.map((session) => session.sessionId),
+        )
+        const sessions = own.map((session) => ({
+          ...session,
+          ...presentOf(session, now.get(session.sessionId)),
+        }))
         // The human the caller acts for (an agent's, or the person themself):
         // the CLI names that person's own records with it, such as the pin
         // record `update --pinned` creates (POD-6692).
@@ -831,7 +851,7 @@ const defs = {
         return {
           ...issue,
           sessions,
-          sessionSummaries: await sessionSummaries(ctx, issue),
+          sessionSummaries: await sessionSummaries(ctx, all, now),
           allowed: await allowedActions(ctx, issue.id),
           ...(viewerUserId !== undefined ? { viewerUserId } : {}),
         }

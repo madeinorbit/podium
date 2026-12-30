@@ -15,11 +15,12 @@ import { autorun } from 'mobx'
 import { expect, it } from 'vitest'
 import { allIssueViewModels } from '../../../tests/worklist/diagnostics/reference/issue-view-models'
 import { dedupeSessions } from '../../../tests/worklist/diagnostics/reference-state'
-import { buildCorpus } from '../../../tests/worklist/harness/src/fixture/corpus'
+import { connectedCorpus } from '../../../tests/worklist/harness/src/fixture/corpus'
 import { expectPoolOutput } from '../../../tests/worklist/harness/src/oracle/pool-output'
 import { seedCacheFromCorpus } from '../../../tests/worklist/shared/src/scenarios'
 import { fullDevice } from './full-device-fixture'
 import { headerView } from './header-views'
+import { reportAgents } from './live-fixture'
 import { MissionScreen, missionRootId } from './mission-screen'
 import { requireLoaded, settled } from './mission-view'
 import { attachMobileScreens } from './mobile-screens'
@@ -131,7 +132,7 @@ async function settle(pool: MobxPool) {
 /** The corpus in a pool. `cold` keeps only declared summaries in memory and
  * loads full issue and session rows when a reader asks, as the runtime does. */
 function corpusPool(scale: 1 | 4, cold = false) {
-  const corpus = buildCorpus(scale)
+  const corpus = connectedCorpus(scale)
   const replica = createKernelReplica({
     cache: seedCacheFromCorpus(corpus),
     side: createSideCache({ storage: memoryStorage(), enumerateKeys: () => [] }),
@@ -158,6 +159,8 @@ function corpusPool(scale: 1 | 4, cold = false) {
         }),
       )
     : fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: corpus.fixedNow }))
+  const live = reportAgents(pool, undefined, replica)
+  for (const machine of corpus.machines) live.online(machine.id, machine.online)
   const ui = observableFixtureKeys(memoryUi())
   attachPreferenceSource(pool, ui)
   pool.sources.view('test.missionPreferences', () => ui)

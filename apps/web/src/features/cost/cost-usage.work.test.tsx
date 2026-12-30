@@ -195,7 +195,7 @@ function setup(history: number) {
       Array.from({ length: history }, (_, i) => ({
         sessionId: asSessionId(`resident-${i}`),
         archived: true,
-        lastActiveAt: '2026-01-01T00:00:00Z',
+        activityAt: '2026-01-01T00:00:00Z',
       })),
     ),
   }
@@ -238,7 +238,7 @@ function setup(history: number) {
           {
             sessionId: asSessionId('incoming-session'),
             archived: false,
-            lastActiveAt: new Date(NOW).toISOString(),
+            activityAt: new Date(NOW).toISOString(),
           },
         ]),
       }

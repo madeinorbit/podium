@@ -9,7 +9,7 @@
 
 import { readFileSync } from 'node:fs'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asSessionId,
   firstAdminMemberId,
   type IssueDeck,
@@ -22,6 +22,7 @@ import {
 import type { PendingInteractionWire } from '@podium/protocol'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { clientRefusalCode } from '../../client-refusal'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { fixtureInventory } from '../../test-support/daemon-inventory'
 import { sessionColumns } from '../../test-support/session-columns'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -174,15 +175,17 @@ async function setup() {
     /** What the machine reported of the agent, and the conversation it sent. */
     reported: async (
       id: SessionId,
-      row: { agentState: AgentRuntimeState; lastActiveAt: string },
+      row: { agentState: AgentState; finalActivityAt: string },
       items: readonly Partial<TranscriptItem>[],
     ) => {
+      const { agentState, ...columns } = row
       const before = await o.store.sessions.getSession(id)
       if (!before) throw new Error('no session')
       await o.reg.live.sessions.serverWriter.commit({
         write: async (scope) =>
-          await seedSessionRow(o.store, scope, { ...before, status: 'live', ...row } as never),
+          await seedSessionRow(o.store, scope, { ...before, status: 'live', ...columns } as never),
       })
+      await saveAgentState(o.store, id, agentState)
       await storeSql(o.store).transaction(
         async () =>
           await o.store.chatItems.append(
@@ -192,10 +195,10 @@ async function setup() {
               cursor: `native-${at}`,
               role: 'assistant' as const,
               text: '',
-              ts: row.lastActiveAt,
+              ts: row.finalActivityAt,
               ...item,
             })),
-            { now: Date.parse(row.lastActiveAt) },
+            { now: Date.parse(row.finalActivityAt) },
           ),
       )
     },
@@ -543,10 +546,9 @@ describe('list_tasks', () => {
 describe('a finished turn (POD-9404)', () => {
   const AT = '2099-01-01T10:00:00.000Z'
   const ENDED = '2099-01-01T10:09:50.000Z'
-  const state = (over: Partial<AgentRuntimeState>): AgentRuntimeState => ({
-    phase: 'idle',
+  const state = (over: Partial<AgentState>): AgentState => ({
+    state: 'idle',
     since: ENDED,
-    nativeSubagentCount: 0,
     turnStartedAt: AT,
     ...over,
   })
@@ -558,9 +560,9 @@ describe('a finished turn (POD-9404)', () => {
     await h.reported(
       task.sessionId,
       {
-        agentState: state({ idle: { kind: 'done', summary: 'See /home/robin/notes.' } }),
+        agentState: state({ outcome: 'done', turnFinishedAt: ENDED }),
         // Its process was drawn anew an hour later: nobody worked then.
-        lastActiveAt: '2099-01-01T11:18:11.000Z',
+        finalActivityAt: '2099-01-01T11:18:11.000Z',
       },
       [
         { role: 'user', text: 'finishes' },
@@ -603,62 +605,63 @@ describe('a finished turn (POD-9404)', () => {
     expect(await words('idle', 'error')).toEqual(['finishes'])
   })
 
-  it.each<[string, string, Partial<AgentRuntimeState>, string | undefined]>([
-    ['works', 'live', { phase: 'working' }, 'working'],
-    ['asks inside its turn', 'live', { phase: 'needs_user' }, 'asked-you'],
-    ['ended on a question', 'live', { idle: { kind: 'question' } }, 'asked-you'],
-    ['left to-dos', 'live', { idle: { kind: 'open_todos' } }, 'waiting-for-open-todos'],
-    ['was stopped by a person', 'live', { idle: { kind: 'interrupted' } }, 'interrupted'],
-    ['was put to sleep at work', 'hibernated', { phase: 'working' }, 'interrupted'],
-    ['finished and sleeps', 'hibernated', { idle: { kind: 'done' } }, 'finished'],
+  it.each<[string, string, Partial<AgentState>, string | undefined]>([
+    ['works', 'live', { state: 'working' }, 'working'],
+    ['asks inside its turn', 'live', { state: 'blocked' }, 'asked-you'],
+    ['finished', 'live', { outcome: 'done' }, 'finished'],
     [
-      'compacts after it finished',
+      'waits for its own command',
       'live',
-      { phase: 'compacting', compactingFrom: { phase: 'idle', idle: { kind: 'done' } } },
-      'finished',
+      { outcome: 'done', waitingOn: { agents: 0, commands: 1, timers: 0 } },
+      'working',
     ],
-    ['has had no turn', 'live', { idle: { kind: 'done' }, turnStartedAt: undefined }, undefined],
+    ['was stopped by a person', 'live', { outcome: 'interrupted' }, 'interrupted'],
+    ['was put to sleep at work', 'hibernated', { state: 'working' }, 'interrupted'],
+    ['finished and sleeps', 'hibernated', { outcome: 'done' }, 'finished'],
+    ['compacts after it finished', 'live', { turnFinishedAt: ENDED }, 'finished'],
+    ['has had no turn', 'live', { outcome: 'done', turnStartedAt: undefined }, undefined],
     ['stopped, nobody knows why', 'live', {}, undefined],
+    ['nobody knows anything of', 'live', { state: 'unknown' }, undefined],
   ])('an agent that %s', (_what, status, over, expected) => {
     const seat = { sessionId: asSessionId(derivedUuid('s')), word: 'idle' as const, status }
-    expect(turnOf({ ...seat, agentState: state(over) })?.state).toBe(expected)
+    const agentState: AgentState = { state: 'idle', since: ENDED, turnStartedAt: AT, ...over }
+    expect(turnOf({ ...seat, agentState })?.state).toBe(expected)
   })
 
   it('a crash after the turn counts as activity, a sleep does not', () => {
     const seat = {
       sessionId: asSessionId(derivedUuid('s')),
-      agentState: state({ idle: { kind: 'done' as const } }),
-      lastActiveAt: '2099-01-01T12:00:00.000Z',
+      agentState: state({ outcome: 'done', turnFinishedAt: ENDED }),
+      activityAt: '2099-01-01T12:00:00.000Z',
     }
     const at = (word: 'idle' | 'error', status: string) =>
       lastActivityOf(AT, [{ ...seat, word, status }])
     expect(at('idle', 'hibernated')).toBe(ENDED)
-    expect(at('error', 'exited')).toBe(seat.lastActiveAt)
+    expect(at('error', 'exited')).toBe(seat.activityAt)
   })
 
-  it('an earlier message never stands in for an answer that is not stored yet', async () => {
+  it('the answer is the last thing the stored conversation holds of the turn', async () => {
     const sessionId = asSessionId(derivedUuid('s'))
-    const turn = (summary?: string) =>
-      turnOf({
-        sessionId,
-        word: 'idle',
-        status: 'live',
-        agentState: state({ idle: { kind: 'done', ...(summary ? { summary } : {}) } }),
-      })
-    const answer = async (items: object[], summary?: string) =>
+    const turn = turnOf({
+      sessionId,
+      word: 'idle',
+      status: 'live',
+      agentState: { state: 'idle', since: ENDED, outcome: 'done', turnStartedAt: AT },
+    })
+    const answer = async (items: object[]) =>
       await lastAnswer(
         {
           transcripts: { read: async () => ({ items }) as never },
           member: firstAdminMemberId(),
           shown: (text) => text,
         },
-        turn(summary),
+        turn,
         20,
       )
     const said = { role: 'assistant', text: 'I look at it first.' }
-    expect(await answer([said], 'It is fixed.')).toMatchObject({
-      cut: true,
-      agentText: { text: 'It is fixed.' },
+    expect(await answer([said])).toMatchObject({
+      cut: false,
+      agentText: { text: 'I look at it first.' },
     })
     expect(await answer([said, { role: 'user', text: 'Go on' }])).toBeNull()
     expect(await answer([{ role: 'assistant', text: 'One line.\nAnother long line.' }])).toEqual({

@@ -250,7 +250,7 @@ export class Sends {
    */
   private applyTerminalAgentError(context: ConversationContext): void {
     const error =
-      context.agentPhase === 'errored' && context.agentError?.retryable === false
+      context.agentStateName === 'error' && context.agentError?.retryable === false
         ? context.agentError
         : undefined
     if (!error) return
@@ -914,8 +914,7 @@ export class Sends {
     this.openSend = {
       seq,
       since: this.context.agentSince ?? null,
-      queuedBehindTurn:
-        this.context.agentPhase === 'working' || this.context.agentPhase === 'compacting',
+      queuedBehindTurn: this.context.agentStateName === 'working',
     }
     this.patch({ justSent: true })
     this.armSendTimer()
@@ -926,7 +925,7 @@ export class Sends {
     const open = this.openSend
     if (!open) return
     if ((this.context.agentSince ?? null) !== open.since) {
-      if (open.queuedBehindTurn && this.context.agentPhase === 'idle') {
+      if (open.queuedBehindTurn && this.context.agentStateName === 'idle') {
         this.openSend = {
           ...open,
           since: this.context.agentSince ?? null,
@@ -961,10 +960,7 @@ export class Sends {
     this.clearSendTimer()
     const open = this.openSend
     if (!open) return
-    if (
-      open.queuedBehindTurn &&
-      (this.context.agentPhase === 'working' || this.context.agentPhase === 'compacting')
-    ) {
+    if (open.queuedBehindTurn && this.context.agentStateName === 'working') {
       return
     }
     const seq = open.seq

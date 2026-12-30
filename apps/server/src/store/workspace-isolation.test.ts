@@ -28,7 +28,14 @@
  */
 
 import { blobKey } from '@podium/blob-store'
-import { asIssueId, asMachineId, asSessionId, asUserId, type MutationId } from '@podium/model'
+import {
+  asIssueId,
+  asMachineId,
+  asSessionId,
+  asUserId,
+  type MutationId,
+  savedOfAgentState,
+} from '@podium/model'
 import { normalizeSettings } from '@podium/runtime'
 import { type SQL, sql } from 'drizzle-orm'
 import { describe, expect, it } from 'vitest'
@@ -319,6 +326,10 @@ const sessionsGroup: Group = {
             sessions.sid(4),
           ])),
         ],
+        agentState: [
+          ...(await store.savedReadings.sessionAgentStates([sessions.sid(1), sessions.sid(2)])),
+        ],
+        present: await store.savedReadings.sessionsPresent([sessions.sid(1), sessions.sid(2)]),
         // Entries, not the Map: the answers are compared as JSON.
         activity: [
           ...(await store.savedReadings.sessionActivities([
@@ -333,6 +344,12 @@ const sessionsGroup: Group = {
         await store.savedReadings.saveSessionContextUse(
           sessions.sid(1),
           { usedTokens: 5, capacityTokens: 100, percent: 5, measuredAt: LATER },
+          LATER,
+          sessions.MACHINE,
+        )
+        await store.savedReadings.saveSessionAgentState(
+          sessions.sid(1),
+          savedOfAgentState({ state: 'idle', since: LATER }, LATER),
           LATER,
           sessions.MACHINE,
         )

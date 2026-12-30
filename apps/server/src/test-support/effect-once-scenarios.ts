@@ -143,7 +143,7 @@ export async function seedQueuedFailure(store: SessionStore, machineId: MachineI
         exitCode: null,
         durableLabel: 'podium-effect-once',
         createdAt: '2026-12-01T00:00:00.000Z',
-        lastActiveAt: '2026-12-01T00:00:00.000Z',
+        finalActivityAt: '2026-12-01T00:00:00.000Z',
         lastResumedAt: null,
         archived: false,
         workState: null,

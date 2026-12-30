@@ -1,11 +1,12 @@
-import { omitGone } from '@podium/client-graph/lookup'
-import { headerEntities } from '@podium/client-graph/header-entities'
-import { headerModel } from '@podium/client-graph/header-companion'
 /** Capture-only control: the pre-delta header algorithms, with their original
  * memo boundaries. Injected by header-session-speed.ts; never app-imported. */
 import type { SessionView } from '@podium/client-core/session-values'
+import { residencyBucket } from '@podium/client-core/values'
 import { LOADING, type MobxPool } from '@podium/client-graph'
+import { headerModel } from '@podium/client-graph/header-companion'
+import { headerEntities } from '@podium/client-graph/header-entities'
 import { EMPTY_HOST_AGGREGATE, headerHostSession, headerWorkingSession } from '@podium/client-graph/header-session'
+import { omitGone } from '@podium/client-graph/lookup'
 import type { MachineId } from '@podium/model/browser'
 
 type Memo = <T>(key: string, read: () => T) => T
@@ -16,13 +17,13 @@ export function createScanningHeaderSessions(pool: MobxPool, memo: Memo) {
   const coldSummary = (id: string) => {
     if (omitGone(pool.row('session', id, 'mark')) !== LOADING) return undefined
     const value = omitGone(pool.row('session', id)) as SessionView | typeof LOADING | undefined
-    return value === LOADING ? undefined : value
+    return value === LOADING || !value ? undefined : { ...value, machineOnline: pool.sessionObject(id).machineOnline }
   }
   return {
     working: () => memo('sessionKeys', () => knownSessionIds(pool)).flatMap(id => {
       const cold = coldSummary(id)
-      const member = cold ? (cold.status === 'live' && cold.archived !== true
-        ? memo(`coldWorking:${id}`, () => headerWorkingSession(coldSummary(id), at => pool.clock.passed(at))) : null)
+      const member = cold ? (cold.archived !== true
+        ? memo(`coldWorking:${id}`, () => headerWorkingSession(coldSummary(id))) : null)
         : headerModel(pool).session(pool.sessionObject(id)).headerWorking
       return member ? [member] : []
     }),
@@ -37,14 +38,11 @@ export function createScanningHeaderSessions(pool: MobxPool, memo: Memo) {
       for (const member of members) {
         if (!member || member.archived) continue
         result.count++
-        const phase = member.phase
-        if (phase === 'working' || phase === 'compacting') result.phases.working++
-        else if (phase === 'idle' || phase === 'ended') result.phases.idle++
-        else if (phase === 'needs_user') result.phases.waiting++
-        else result.phases.other++
-        if (member.status !== 'live' || !['idle', 'ended', 'needs_user'].includes(phase ?? '')) continue
+        const word = member.word
+        result.phases[residencyBucket[word]]++
+        if (member.status !== 'live' || !['idle', 'done', 'needs-you'].includes(word)) continue
         result.idleSplit.idle++
-        if (phase === 'needs_user' || !member.resumable) result.idleSplit.protected++
+        if (word === 'needs-you' || !member.resumable) result.idleSplit.protected++
         else result.idleSplit.parkable++
       }
       return result

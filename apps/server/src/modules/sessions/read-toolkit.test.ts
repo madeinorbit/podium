@@ -2,7 +2,13 @@
 // resolution and the per-read event log. Tiers 2 and 3, the transcript's read and recap,
 // are `transcript-reads.test.ts`.
 
-import { asRepoId, asSessionId, type SessionMeta, type SessionMetaInput } from '@podium/model'
+import {
+  type AgentState,
+  asRepoId,
+  asSessionId,
+  type SessionMeta,
+  type SessionMetaInput,
+} from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import { sessionReadPorts } from '../../test-support/session-facts'
 import type { IssueService } from '../issues/service'
@@ -14,6 +20,7 @@ function session(
   // `contextUsagePercent` is a live reading (POD-6764): a fact of the running
   // session, which the fixture's facts read, never a record field.
   over: Partial<SessionMetaInput> & {
+    agentState?: AgentState
     displayRef?: string
     machineName?: string
     contextUsagePercent?: number
@@ -26,9 +33,9 @@ function session(
     status: 'live',
     createdAt: 't',
     machineId: 'm1',
-    agentState: { phase: 'working', since: 't', nativeSubagentCount: 0 },
+    agentState: { state: 'working', since: 't' },
     ...over,
-  } as SessionMeta
+  } as unknown as SessionMeta
 }
 
 const ISSUE = {
@@ -137,7 +144,7 @@ describe('session status (tier 1)', () => {
     const status = await toolkit.status('s1', 'operator')
     expect(status.issue).toMatchObject({ stage: 'done', closedReason })
   })
-  it('returns phase, issue stage/todos, ≤5 commits, files, unacked count — no transcript', async () => {
+  it('returns state, issue stage/todos, ≤5 commits, files, unacked count — no transcript', async () => {
     const { toolkit, events } = harness({
       sessions: [
         session({
@@ -153,10 +160,9 @@ describe('session status (tier 1)', () => {
           requestedDriverId: 'opencode-server',
           draftUpdatedAt: '2026-07-17T20:00:00.000Z',
           agentState: {
-            phase: 'working',
+            state: 'idle',
             since: 't',
-            nativeSubagentCount: 2,
-            nativeSubagents: [{ id: 'native-1', type: 'Explore' }],
+            waitingOn: { agents: 2, commands: 1, timers: 0 },
           },
         }),
         session({
@@ -175,18 +181,17 @@ describe('session status (tier 1)', () => {
       harness: 'claude-code',
       driverId: 'claude-pty',
       requestedDriverId: 'opencode-server',
-      phase: 'working',
+      state: 'idle',
       machine: 'buildbox',
       model: 'claude-opus-4-8',
       contextUsagePercent: 22.3,
-      nativeSubagents: [{ id: 'native-1', type: 'Explore' }],
       subagents: [
         expect.objectContaining({ sessionId: 'child1', harness: 'codex', model: 'gpt-5.7' }),
       ],
       effort: 'high',
       account: 'native:claude-code',
       draft: true,
-      nativeSubagentCount: 2,
+      waitingOn: { agents: 2, commands: 1, timers: 0 },
       error: null,
       issue: { seq: 228, stage: 'in_progress', todos: ['[ ] a'] },
       unackedMessages: 2,
@@ -199,39 +204,33 @@ describe('session status (tier 1)', () => {
     ])
   })
 
-  it('reports needs_user as blocked and includes errored details only for errors', async () => {
+  it('reports a request as blocked and includes the details of an error only for errors', async () => {
     const blocked = harness({
       sessions: [
         session({
-          agentState: {
-            phase: 'needs_user',
-            since: 't',
-            nativeSubagentCount: 1,
-            need: { kind: 'question' },
-          },
+          agentState: { state: 'blocked', since: 't', need: { kind: 'question' } },
         }),
       ],
     })
     expect(await blocked.toolkit.status('s1', 'operator')).toMatchObject({
-      phase: 'blocked',
+      state: 'blocked',
       error: null,
-      nativeSubagentCount: 1,
+      waitingOn: null,
     })
 
     const errored = harness({
       sessions: [
         session({
           agentState: {
-            phase: 'errored',
+            state: 'error',
             since: 't',
-            nativeSubagentCount: 0,
             error: { class: 'rate_limit', retryable: true },
           },
         }),
       ],
     })
     expect(await errored.toolkit.status('s1', 'operator')).toMatchObject({
-      phase: 'errored',
+      state: 'error',
       error: { class: 'rate_limit', retryable: true },
     })
   })

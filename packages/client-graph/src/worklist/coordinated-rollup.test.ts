@@ -1,7 +1,7 @@
 import '@podium/client-graph/synced-models'
 import { autorun } from 'mobx'
 import { describe, expect, it } from 'vitest'
-import { liveFixture } from '../live-fixture'
+import { reportAgents } from '../live-fixture'
 import { MobxPool } from '../pool'
 import { aggregatePartOf, ownAttentionPartOf } from './rollup'
 import { worklistView } from './view-model'
@@ -23,19 +23,22 @@ const issue = (id: string, patch: object = {}) => ({
   updatedAt: stamp,
   ...patch,
 })
+/** The machine every agent runs on, unless it says another. */
+const HOST = 'host'
 const session = (id: string, owner: string, patch: object = {}) => ({
+  machineId: HOST,
   sessionId: id,
   issueId: owner,
   cwd: '/synthetic',
   agentKind: 'claude-code',
   status: 'live',
   archived: false,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   createdAt: stamp,
-  agentState: { phase: 'working', since: stamp },
+  agentState: { state: 'working', since: stamp },
   ...patch,
 })
-const idleDone = { agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' } } }
+const idleDone = { agentState: { state: 'idle', since: stamp, outcome: 'done' } }
 const offer = { offer: { message: 'Ready', createdAt: stamp, actions: [] } }
 
 interface Shape {
@@ -55,6 +58,7 @@ interface Shape {
  */
 function fixture(shape: Shape = {}) {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool).online(HOST, true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -146,7 +150,7 @@ describe('a row with a live coordinator', () => {
   it('reads Working when the child in review still has a working agent', () => {
     const pool = fixture({
       coordinator: 'coord',
-      reviewed: { agentState: { phase: 'working', since: stamp } },
+      reviewed: { agentState: { state: 'working', since: stamp } },
     })
     try {
       expectRow(pool, 'epic', { phase: 'working', asking: false })
@@ -192,11 +196,7 @@ describe('a row with a live coordinator', () => {
     const pool = fixture({
       coordinator: 'coord',
       busy: {
-        agentState: {
-          phase: 'errored',
-          since: stamp,
-          error: { class: 'rate_limit', retryable: true },
-        },
+        agentState: { state: 'error', since: stamp, error: { class: 'rate_limit', retryable: true } },
       },
     })
     try {
@@ -215,11 +215,7 @@ describe('a row with a live coordinator', () => {
     const pool = fixture({
       coordinator: 'coord',
       busy: {
-        agentState: {
-          phase: 'needs_user',
-          since: stamp,
-          need: { kind: 'permission', summary: 'Bash' },
-        },
+        agentState: { state: 'blocked', since: stamp, need: { kind: 'permission', summary: 'Bash' } },
       },
     })
     try {
@@ -236,7 +232,7 @@ describe('a row with a live coordinator', () => {
 
   it('does not escalate a delegate that ended its turn with a question or an offer', () => {
     for (const busy of [
-      { agentState: { phase: 'idle', since: stamp, idle: { kind: 'question' } } },
+      { agentState: { state: 'idle', since: stamp, outcome: 'done' } },
       { ...idleDone, ...offer },
     ]) {
       const pool = fixture({ coordinator: 'coord', busy })
@@ -257,7 +253,7 @@ describe('a row with a live coordinator', () => {
           kind: 'session',
           id: 'helper',
           value: session('helper', 'epic', {
-            agentState: { phase: 'idle', since: stamp, idle: { kind: 'question' } },
+            agentState: { state: 'idle', since: stamp, outcome: 'done' },
           }),
         },
       ],
@@ -296,7 +292,7 @@ describe('a row with a live coordinator', () => {
       pool.dispose()
     }
     pool = nested({
-      agentState: { phase: 'needs_user', since: stamp, need: { kind: 'permission' } },
+      agentState: { state: 'blocked', since: stamp, need: { kind: 'permission' } },
     })
     try {
       expectRow(pool, 'epic', { phase: 'waiting', asking: true, waitingCount: 1 })
@@ -312,7 +308,7 @@ describe('the seat facts under a live coordinator (review round 1)', () => {
   it('a delegate\u2019s suppressed offer does not hide its work or its working timer', () => {
     const pool = fixture({
       coordinator: 'coord',
-      busy: { ...offer, agentState: { phase: 'working', since: '2026-10-26T11:00:00Z' } },
+      busy: { ...offer, agentState: { state: 'working', since: '2026-10-26T11:00:00Z' } },
     })
     try {
       expectRow(pool, 'epic', {
@@ -342,11 +338,7 @@ describe('the seat facts under a live coordinator (review round 1)', () => {
       coordinator: 'coord',
       busy: {
         offer: { message: 'Ready', createdAt: '2026-10-26T09:00:00Z', actions: [] },
-        agentState: {
-          phase: 'needs_user',
-          since: '2026-10-26T12:00:00Z',
-          need: { kind: 'permission' },
-        },
+        agentState: { state: 'blocked', since: '2026-10-26T12:00:00Z', need: { kind: 'permission' } },
       },
     })
     try {
@@ -412,7 +404,7 @@ describe('the seat facts under a live coordinator (review round 1)', () => {
     const shape = {
       coordinator: 'coord',
       busy: idleDone,
-      reviewed: { agentState: { phase: 'working', since: stamp } },
+      reviewed: { agentState: { state: 'working', since: stamp } },
     }
     const quiet = fixture(shape)
     try {
@@ -444,7 +436,7 @@ describe('one derivation per seat (review round 2)', () => {
   const quiet = {
     coordinator: 'coord',
     busy: idleDone,
-    reviewed: { agentState: { phase: 'working', since: stamp } },
+    reviewed: { agentState: { state: 'working', since: stamp } },
   }
   const interactions = (pool: MobxPool, of: Record<string, { count: number; since: number }>) =>
     Object.defineProperty(pool, 'sessionOpenInteractions', {
@@ -538,7 +530,7 @@ describe('one derivation per seat (review round 2)', () => {
     const pool = fixture({
       ...quiet,
       busy: {
-        agentState: { phase: 'idle', since: '2026-10-26T09:00:00Z', idle: { kind: 'done' } },
+        agentState: { state: 'idle', since: '2026-10-26T09:00:00Z', outcome: 'done' },
       },
     })
     interactions(pool, { busy: { count: 1, since: at('2026-10-26T11:45:00Z') } })
@@ -604,7 +596,7 @@ describe('one derivation per seat (review round 2)', () => {
 const AWAY = 'machine-away'
 /** The pool with {@link AWAY} read offline in its LiveStore. */
 function away(pool: MobxPool): MobxPool {
-  liveFixture(pool).online(AWAY, false)
+  reportAgents(pool).online(AWAY, false)
   return pool
 }
 
@@ -612,28 +604,30 @@ describe('review round 3', () => {
   const quiet = {
     coordinator: 'coord',
     busy: idleDone,
-    reviewed: { agentState: { phase: 'working', since: stamp } },
+    reviewed: { agentState: { state: 'working', since: stamp } },
   }
   const stale = [
     // Reconnecting: live on a machine the LiveStore reads as offline (ADR 12 D1).
     {
       status: 'live',
       machineId: AWAY,
-      agentState: { phase: 'idle', since: stamp, idle: { kind: 'done' } },
+      agentState: { state: 'idle', since: stamp, outcome: 'done' },
     },
     {
       status: 'starting',
-      agentState: { phase: 'idle', since: stamp, idle: { kind: 'open_todos' } },
+      agentState: { state: 'idle', since: stamp, outcome: 'done' },
     },
-    { status: 'starting', agentState: { phase: 'ended', since: stamp } },
+    { status: 'starting', agentState: { state: 'idle', since: stamp } },
   ]
 
-  it('R3-1: a starting or reconnecting child delegate with a stale finished phase reads Working', () => {
+  // Turned round by POD-9385: neither a lost link nor a start without a waiting
+  // message is work. The start with one is in the model's state-word.test.ts.
+  it('R3-1: a starting or reconnecting child delegate with a stale finished phase does not work', () => {
     for (const helper of stale) {
       // The child in review is idle too, so only the stale helper can make the epic work.
       const pool = away(fixture({ ...quiet, reviewed: idleDone, busy: helper }))
       try {
-        expectRow(pool, 'epic', { phase: 'working', asking: false })
+        expectRow(pool, 'epic', { phase: 'queued', asking: false })
       } finally {
         pool.dispose()
       }
@@ -651,13 +645,13 @@ describe('review round 3', () => {
         }),
       )
       try {
-        expectRow(pool, 'epic', { phase: 'working' })
-        let working = false
+        expectRow(pool, 'epic', { phase: 'queued' })
+        let working = true
         const stop = autorun(() => {
           working = worklistView(pool).row(pool.issueObject('epic')).visibleWorking
         })
         stop()
-        expect(working).toBe(true)
+        expect(working).toBe(false)
       } finally {
         pool.dispose()
       }
@@ -701,7 +695,7 @@ describe('review round 4', () => {
   const quiet = {
     coordinator: 'coord',
     busy: idleDone,
-    reviewed: { agentState: { phase: 'working', since: stamp } },
+    reviewed: { agentState: { state: 'working', since: stamp } },
   }
   const interactions = (pool: MobxPool, ids: string[]) => {
     Object.defineProperty(pool, 'sessionOpenInteractions', {
@@ -735,7 +729,7 @@ describe('review round 4', () => {
             kind: 'session',
             id: 'impl',
             value: session('impl', 'reviewed', {
-              agentState: { phase: 'working', since: '2026-10-26T12:30:00Z' },
+              agentState: { state: 'working', since: '2026-10-26T12:30:00Z' },
             }) as never,
           },
         ],
@@ -772,7 +766,7 @@ describe('without a live coordinator, the old roll-up', () => {
   it('a delegate question still asks on an uncoordinated parent', () => {
     const pool = fixture({
       reviewed: { status: 'exited' },
-      busy: { agentState: { phase: 'idle', since: stamp, idle: { kind: 'question' } } },
+      busy: { agentState: { state: 'blocked', since: stamp, need: { kind: 'question' } } },
     })
     pool.apply({
       type: 'update',
@@ -800,7 +794,7 @@ it('the live attention fields equal the eager parts on coordinated rows', () => 
       {
         kind: 'session',
         id: 'helper',
-        value: session('helper', 'epic', { agentState: { phase: 'needs_user', since: stamp } }),
+        value: session('helper', 'epic', { agentState: { state: 'blocked', since: stamp } }),
       },
       {
         kind: 'issue',

@@ -26,6 +26,7 @@ export {
   sliceChainPath,
   userManagerCgroupBase,
 } from './cgroup.js'
+export { createStatusScanner, type StatusRecord } from './osc-status.js'
 export { createTitleScanner, type TitleScanner } from './osc-title.js'
 export {
   decideReopenScreen,

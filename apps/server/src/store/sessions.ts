@@ -5,10 +5,10 @@
  * deletion preserves them; explicit internal purge removes them.
  */
 
+import { isDeepStrictEqual } from 'node:util'
 import {
   type ActorKind,
   AgentKind,
-  AgentRuntimeState,
   actorColumns,
   actorFromColumns,
   asSessionId,
@@ -16,12 +16,14 @@ import {
   CredentialMismatch,
   DRAFT_LISTED_AT_MIN_GAP_MS,
   EffectiveAuth,
+  finalValuesAfter,
   type IssueId,
   LaunchPostureReport,
   type MachineId,
   machinePathSeparator,
   type PinWire,
   SessionDesired,
+  SessionFinalState,
   type SessionId,
   SessionLifecycleFailure,
   SessionMeta,
@@ -32,6 +34,7 @@ import {
 } from '@podium/model'
 import type { WriteScope } from '@podium/sync'
 import {
+  type AnyColumn,
   and,
   asc,
   eq,
@@ -55,7 +58,7 @@ import { captureWrite } from '../sync/capture-pg'
 import { type ChangeLogCommit, throughChangeLog } from './change-log-commit'
 import { deleteChatItemsOfSession } from './chat-items'
 import { dialectOf, dialectPrepared } from './executor/dialect-prepared'
-import { applyAfterCommit, spanOpen } from './executor/executor'
+import { afterCommit, applyAfterCommit, spanOpen } from './executor/executor'
 import { operationLoader } from './executor/operation-loader'
 import type {
   StoreDrizzle,
@@ -77,11 +80,18 @@ import {
   WORKSPACE,
 } from './executor/sync-drizzle'
 import { requireUserId } from './helpers'
-import { bareColumns, throughIndex } from './index-hints'
+import { aliased, bareColumns, throughIndex } from './index-hints'
 import { jobDatabaseNow } from './job-clock'
 import { prefixUpperBound } from './prefix-range'
 import type { RepoPlaces } from './repos'
-import { deleteSavedReadingsOfSession } from './saved-readings'
+import {
+  deleteSavedReadingsOfSession,
+  finalReadingsOf,
+  joinedPresent,
+  savedStateOf,
+  startAgentState,
+  turnFinishedAfter,
+} from './saved-readings'
 import type {
   OfferMap,
   OfferRecord,
@@ -267,13 +277,38 @@ const liveSessionsOfIssueIdsForOwner = preparedFamily((db, t, size: number) =>
     .prepare(),
 )
 
+/** The sessions columns beside joined tables: by table and name, aliased for the row's key. */
+const seatColumns = (t: StoreTables) => {
+  const seat = <C extends AnyColumn>(column: C) => aliased(column, `seat_${column.name}`)
+  const s = t.sessions
+  return {
+    id: seat(s.id),
+    agentKind: seat(s.agentKind),
+    issueId: seat(s.issueId),
+    resumeKind: seat(s.resumeKind),
+    resumeValue: seat(s.resumeValue),
+    archived: seat(s.archived),
+    status: seat(s.status),
+    refIssueId: seat(s.refIssueId),
+    refLetter: seat(s.refLetter),
+    refDraft: seat(s.refDraft),
+    cwd: seat(s.cwd),
+    machineId: seat(s.machineId),
+    createdAt: seat(s.createdAt),
+    finalActivityAt: seat(s.finalActivityAt),
+    finalTurnFinishedAt: seat(s.finalTurnFinishedAt),
+    finalStateJson: seat(s.finalStateJson),
+  }
+}
+
 /**
  * THE COLUMNS A FLIGHT DECK PICKS ITS SEATS BY (POD-7431): mission membership,
- * resume identity, liveness and the birth ref. No payload column and no
- * satellite: the deck projects only the sessions it selects.
+ * resume identity, liveness and the birth ref, with what each session's agent does (POD-9453). No
+ * payload column and no satellite: the deck projects only the sessions it selects.
  */
 function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: string) {
-  const c = bareColumns(t.sessions)
+  const c = seatColumns(t)
+  const present = joinedPresent(db, t)
   return db
     .select({
       id: c.id,
@@ -288,8 +323,13 @@ function seatFactsWhere(db: StoreDrizzle, t: StoreTables, where: SQL, index?: st
       refDraft: c.refDraft,
       cwd: c.cwd,
       machineId: c.machineId,
+      createdAt: c.createdAt,
+      finalActivityAt: c.finalActivityAt,
+      finalTurnFinishedAt: c.finalTurnFinishedAt,
+      finalStateJson: c.finalStateJson,
+      ...present.columns,
     })
-    .from(index ? throughIndex(db, t.sessions, index) : sql`${t.sessions}`)
+    .from(sql`${index ? throughIndex(db, t.sessions, index) : sql`${t.sessions}`}${present.from}`)
     .where(inWorkspace(t.sessions, where, isNull(t.sessions.deletedAt)))
     .prepare()
 }
@@ -311,19 +351,6 @@ const SEAT_FACTS = {
   id: seatFactsOfIds,
   resume: seatFactsOfResumeValues,
 } as const
-
-/** What these sessions' agents do and when they last did, for an assistant's list (POD-9404). */
-const agentActivityOfIds = preparedFamily((db, t, size: number) =>
-  db
-    .select({
-      id: t.sessions.id,
-      agentStateJson: t.sessions.agentStateJson,
-      lastActiveAt: t.sessions.lastActiveAt,
-    })
-    .from(t.sessions)
-    .where(inWorkspace(t.sessions, inListOf(t.sessions.id, size), isNull(t.sessions.deletedAt)))
-    .prepare(),
-)
 
 /** The folded cwd `idx_sessions_cwd_folded` indexes; repeat it exactly. */
 const foldedCwd = (t: StoreTables) => sql`lower(replace(${t.sessions.cwd}, '/', '\\'))`
@@ -918,8 +945,6 @@ export function sessionColumnValues(row: SessionRow) {
     boundDriverId: row.boundDriverId ?? null,
     boundDriverCapabilities:
       row.boundDriverCapabilities == null ? null : JSON.stringify(row.boundDriverCapabilities),
-    agentStateJson: row.agentState ? JSON.stringify(row.agentState) : null,
-    agentStateLive: row.agentStateLive === true,
     agentColor: row.agentColor ?? null,
     observedModel: row.observedModel ?? null,
     observedEffort: row.observedEffort ?? null,
@@ -932,10 +957,12 @@ export function sessionColumnValues(row: SessionRow) {
     spawnFailure: row.spawnFailure ?? null,
     durableLabel: row.durableLabel,
     createdAt: row.createdAt,
-    lastActiveAt: row.lastActiveAt,
+    finalActivityAt: row.finalActivityAt ?? row.createdAt,
+    finalTurnFinishedAt: row.finalTurnFinishedAt ?? null,
+    finalStateJson: row.finalState ? JSON.stringify(row.finalState) : null,
+    startsWithPrompt: row.startsWithPrompt === true,
     terminalCols: row.geometry?.cols ?? 80,
     terminalRows: row.geometry?.rows ?? 24,
-    workingMsTotal: row.workingMsTotal ?? null,
     archived: row.archived,
     concertmaster: row.concertmaster ?? false,
     titleLocked: row.titleLocked ?? false,
@@ -989,6 +1016,40 @@ export function sessionColumnValues(row: SessionRow) {
 /** Every column a session row's write sets, by its schema key (see {@link sessionColumnValues}). */
 export type SessionColumnValues = ReturnType<typeof sessionColumnValues>
 
+/**
+ * THE STOP RULE (POD-9451): the final values of a session that runs until this write, from what its
+ * machine last reported. While it runs the activity feed says everything about its activity and
+ * the record nothing; these are written nowhere else, so the one write that stops it carries
+ * them. Undefined for a session that does not run.
+ */
+function finalValuesAtStop(
+  now: Awaited<ReturnType<typeof finalReadingsOf>>,
+): SessionColumnPatch | undefined {
+  if (now?.status !== 'starting' && now?.status !== 'live') return undefined
+  return finalColumns(now, now.reported, 'at-stop')
+}
+
+/** The final values' columns that `reported` changes ({@link finalValuesAfter}). */
+function finalColumns(
+  { final }: Pick<NonNullable<Awaited<ReturnType<typeof finalReadingsOf>>>, 'final'>,
+  reported: Parameters<typeof finalValuesAfter>[1],
+  when: Parameters<typeof finalValuesAfter>[2],
+): SessionColumnPatch {
+  const before = { ...final, finalState: parseFinalState(final.finalStateJson) }
+  const after = finalValuesAfter(before, reported, when)
+  return {
+    ...(after.finalActivityAt !== before.finalActivityAt && {
+      finalActivityAt: after.finalActivityAt,
+    }),
+    ...(after.finalTurnFinishedAt !== before.finalTurnFinishedAt && {
+      finalTurnFinishedAt: after.finalTurnFinishedAt,
+    }),
+    ...(!isDeepStrictEqual(after.finalState, before.finalState) && {
+      finalStateJson: after.finalState ? JSON.stringify(after.finalState) : null,
+    }),
+  }
+}
+
 const untombstonedById = (t: StoreTables): SQL | undefined =>
   inWorkspace(
     t.sessions,
@@ -1001,17 +1062,6 @@ const untombstonedById = (t: StoreTables): SQL | undefined =>
  * the move owns it until it ends (POD-8066 point 10). Decided in the statements themselves.
  */
 const notMoving = (t: StoreTables): SQL => isNull(t.sessions.handoffTargetMachineId)
-
-const stopRunningForTombstone = prepared((db, t) =>
-  captureWrite(
-    db
-      .update(t.sessions)
-      .set({ status: 'exited', stoppedAt: sql.placeholder('deletedAt'), stopReason: 'forced' })
-      .where(
-        and(untombstonedById(t), notMoving(t), inArray(t.sessions.status, ['starting', 'live'])),
-      ),
-  ).prepare(),
-)
 
 const tombstoneSession = prepared((db, t) =>
   captureWrite(
@@ -1454,8 +1504,8 @@ const liveSessionOwner = prepared((db, t) =>
 
 /**
  * THE READ MARK BY THE MARK-READ RULE, IN ONE STATEMENT (POD-8157). The value is
- * `graceAt` when it is bound and the session's `last_active_at` (the row's) is at or before
- * `observedAt`, else `observedAt`; the caller decides the rest of the rule from the request
+ * `graceAt` when it is bound and no turn of the session finished after `observedAt` (its final
+ * values and its saved agent state, POD-9453), else `observedAt`; the caller decides the rest of the rule from the request
  * alone (`SessionUserState.markRead`). A mark already at or past the value is kept: the
  * update's condition, so a delayed receipt never moves a mark back.
  */
@@ -1472,7 +1522,7 @@ const upsertReadAtByRule = prepared((db, t) => {
             userId: sql`${sql.placeholder('userId')}`.as('user_id'),
             sessionId: t.sessions.id,
             readAt:
-              sql`case when ${grace} is not null and ${t.sessions.lastActiveAt} <= ${observed} then ${grace} else ${observed} end`.as(
+              sql`case when ${grace} is not null and not coalesce(${t.sessions.finalTurnFinishedAt} > ${observed}, false) and not ${turnFinishedAfter(t, observed)} then ${grace} else ${observed} end`.as(
                 'read_at',
               ),
           })
@@ -2011,6 +2061,8 @@ export class SessionsRepository {
      * to deferred blob deletion, in the purge's transaction.
      */
     private readonly purgeChatPacks: (sessionId: SessionId) => void | Promise<void> = () => {},
+    /** After the commit of a start: its saved agent state changed (POD-9448). */
+    private readonly agentStateStarted: (sessionId: SessionId) => void = () => {},
   ) {
     this.scope = queries.db
     this.createOrJoinTransaction = queries.createOrJoinTransaction
@@ -2298,22 +2350,18 @@ export class SessionsRepository {
           refDraft: r.refDraft ?? null,
           cwd: r.cwd,
           machineId: r.machineId,
+          createdAt: r.createdAt,
+          finalActivityAt: r.finalActivityAt ?? r.createdAt,
+          finalTurnFinishedAt: r.finalTurnFinishedAt ?? null,
+          finalState: parseFinalState(r.finalStateJson),
+          present: {
+            status: r.status as SessionStatusPersisted,
+            machineId: r.machineId,
+            createdAt: r.createdAt,
+            activityAt: r.activityAt,
+            saved: savedStateOf(r),
+          },
         })
-      }
-    }
-    return out
-  }
-
-  /** The agent state and last activity of the live sessions with these ids. */
-  async agentActivity(
-    sessionIds: readonly SessionId[],
-  ): Promise<Map<SessionId, Pick<SessionRow, 'agentState' | 'lastActiveAt'>>> {
-    const out = new Map<SessionId, Pick<SessionRow, 'agentState' | 'lastActiveAt'>>()
-    for (const chunk of chunked([...new Set(sessionIds)])) {
-      const size = inListSize(chunk.length)
-      for (const row of await agentActivityOfIds(this.db, size).all(inListValues(chunk, size))) {
-        const agentState = parseAgentState(row.agentStateJson)
-        out.set(row.id, { lastActiveAt: row.lastActiveAt, ...(agentState ? { agentState } : {}) })
       }
     }
     return out
@@ -2507,10 +2555,26 @@ export class SessionsRepository {
       const values = {
         ...sessionColumnValues(row),
         ...(row.historyState ? { historyState: row.historyState } : {}),
+        // Retired and NOT NULL (POD-9453): written here once, read by nothing of this build.
+        lastActiveAt: row.createdAt,
       }
       await insertSessionOfShape(this.db, shapeOf(values)).run(values)
+      if (row.status === 'starting') await this.agentStarts(row)
       this.rowsWritten()
     })
+  }
+
+  /**
+   * A START SETS THE AGENT STATE TO `unknown` (POD-9448), in the write that sets `starting`: what
+   * the process before it did is never read as what the new one does. Here, so no start misses it.
+   * A shell has no agent state.
+   */
+  private async agentStarts(
+    row: Pick<SessionRow, 'id' | 'agentKind'> & { readonly machineId: MachineId },
+  ): Promise<void> {
+    if (row.agentKind === 'shell') return
+    await startAgentState(this.db, row.id, row.machineId)
+    afterCommit(() => this.agentStateStarted(row.id), 'sessions:agent-state-started')
   }
 
   /** {@link insertSession} for each of `rows`, in order; every row is checked before the first is written. */
@@ -2533,12 +2597,54 @@ export class SessionsRepository {
    *
    * Reachable from every composition: the machine process's session writes, a machine
    * command's end handler in an api process, the background worker.
+   *
+   * What a change of `status` brings with it is added here, in the same statement, so no writer
+   * can miss it (POD-9451):
+   * - A STOP (`starting` or `live` to `hibernated` or `exited`) writes the final values, see
+   *   {@link finalValuesAtStop}. A session that stopped before keeps the ones it has.
+   * - `live`: the process runs, so the state it stopped in before is over. Not at `starting`: a
+   *   wake that never ran leaves the session as it was.
+   * - `starting`: whether the run carries a prompt, false unless the caller says so.
    */
   async updateColumns(
     _scope: WriteScope,
     id: SessionId,
     columns: SessionColumnPatch,
     condition: SessionColumnCondition = {},
+  ): Promise<SessionColumnsWrite> {
+    let written = columns
+    if (columns.status === 'starting') {
+      written = { ...columns, startsWithPrompt: columns.startsWithPrompt ?? false }
+    } else if (columns.status === 'live') {
+      written = { ...columns, finalStateJson: null }
+    } else if (columns.status !== undefined) {
+      written = { ...columns, ...finalValuesAtStop(await finalReadingsOf(this.db, id)) }
+    }
+    return await this.writeColumns(id, written, condition)
+  }
+
+  /**
+   * MOVE A STOPPED SESSION'S FINAL VALUES FORWARD (POD-9451) by what its machine reported after the
+   * stop: its link was down when a person stopped it, or the report was on its way. Nothing for a
+   * session that runs (its stop writes them) and nothing when no value changes.
+   */
+  async moveFinalValues(
+    _scope: WriteScope,
+    id: SessionId,
+    reported: Parameters<typeof finalValuesAfter>[1],
+  ): Promise<void> {
+    const now = await finalReadingsOf(this.db, id)
+    if (now === undefined || now.status === 'starting' || now.status === 'live') return
+    const columns = finalColumns(now, reported, 'after-stop')
+    if (Object.keys(columns).length === 0) return
+    await this.writeColumns(id, columns, { status: now.status })
+  }
+
+  /** The one statement of {@link updateColumns}. */
+  private async writeColumns(
+    id: SessionId,
+    columns: SessionColumnPatch,
+    condition: SessionColumnCondition,
   ): Promise<SessionColumnsWrite> {
     const setKeys = (Object.keys(columns) as (keyof SessionColumnValues)[])
       .filter((key) => columns[key] !== undefined)
@@ -2561,7 +2667,9 @@ export class SessionsRepository {
       saved = await updateSessionColumns(this.db, `${setKeys.join(',')}|${shapes.join(',')}`).all(
         params,
       )
-      if (saved.length > 0) this.rowsWritten()
+      if (saved[0] === undefined) return
+      this.rowsWritten()
+      if (columns.status === 'starting') await this.agentStarts(saved[0])
     })
     const row = saved[0]
     if (row !== undefined) return { kind: 'updated', row: mapSession(row) }
@@ -2619,6 +2727,7 @@ export class SessionsRepository {
    *  commit, so the daemon's `agentExit` finds no session to stamp, and the row
    *  kept `status='live'` with no stop reason for as long as it existed. Only a
    *  RUNNING row changes; a hibernated or exited one already says how it stopped.
+   *  It is a stop like any other, so a restored session has its final values (POD-9451).
    *
    *  Answers the ids it tombstoned. A row that is gone, already a tombstone, or
    *  under an open move (POD-8066 point 10) is not among them. */
@@ -2632,7 +2741,15 @@ export class SessionsRepository {
     const tombstoned: SessionId[] = []
     await this.writeSessionRows(async () => {
       for (const id of ids) {
-        await stopRunningForTombstone(this.db).run({ id, deletedAt })
+        const now = await finalReadingsOf(this.db, id as SessionId)
+        const final = finalValuesAtStop(now)
+        if (now && final && now.handoffTargetMachineId === null) {
+          await this.writeColumns(
+            id as SessionId,
+            { ...final, status: 'exited', stoppedAt: deletedAt, stopReason: 'forced' },
+            { status: now.status, handoffTargetMachineId: null },
+          )
+        }
         const [row] = await tombstoneSession(this.db).all({
           id,
           deletedAt,
@@ -3065,7 +3182,7 @@ export class SessionsRepository {
 
   /**
    * A person reads a live session, by the mark-read rule (`SessionUserState.markRead`): the
-   * mark is `graceAt` when it is set and the row's `last_active_at` is at or before
+   * mark is `graceAt` when it is set and no turn of the session finished after
    * `observedAt`, else `observedAt`, and it never moves back. Answers the mark written, or
    * `undefined` when nothing was written (no live session, or the mark already at or past it).
    */
@@ -3581,8 +3698,6 @@ function mapSession(r: SessionSelect): SessionRow {
     requestedDriverId: r.requestedDriverId ?? null,
     boundDriverId: r.boundDriverId ?? null,
     boundDriverCapabilities: decodeDriverCapabilities(r.boundDriverCapabilities),
-    agentState: parseAgentState(r.agentStateJson),
-    agentStateLive: r.agentStateLive === true,
     agentColor: r.agentColor ?? null,
     observedModel: r.observedModel ?? null,
     observedEffort: r.observedEffort ?? null,
@@ -3602,12 +3717,14 @@ function mapSession(r: SessionSelect): SessionRow {
     spawnFailure: r.spawnFailure ?? null,
     durableLabel: r.durableLabel,
     createdAt: r.createdAt,
-    lastActiveAt: r.lastActiveAt,
+    finalActivityAt: r.finalActivityAt ?? r.createdAt,
+    finalTurnFinishedAt: r.finalTurnFinishedAt ?? null,
+    finalState: parseFinalState(r.finalStateJson),
+    ...(r.startsWithPrompt ? { startsWithPrompt: true } : {}),
     geometry: {
       cols: Number.isInteger(r.terminalCols) && r.terminalCols > 0 ? r.terminalCols : 80,
       rows: Number.isInteger(r.terminalRows) && r.terminalRows > 0 ? r.terminalRows : 24,
     },
-    ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
     archived: r.archived,
     hasTranscript: r.hasTranscript === true,
     ...(r.historyState ? { historyState: r.historyState } : {}),
@@ -3720,11 +3837,11 @@ function parseLaunchPosture(value: string | null): SessionRow['launchPosture'] {
   }
 }
 
-/** A corrupt legacy report is absent, as a corrupt runtime checkpoint is. */
-function parseAgentState(value: string | null): SessionRow['agentState'] {
+/** A final state that does not parse is absent. */
+function parseFinalState(value: string | null): SessionFinalState | null {
   if (value === null) return null
   try {
-    const parsed = AgentRuntimeState.safeParse(JSON.parse(value))
+    const parsed = SessionFinalState.safeParse(JSON.parse(value))
     return parsed.success ? parsed.data : null
   } catch {
     return null

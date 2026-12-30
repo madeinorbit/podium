@@ -18,6 +18,7 @@ import { userCommandPrincipal } from '../command-principal'
 import { SessionRegistry } from '../live/relay'
 import { sessionCommandCtx } from '../live/session-command-ctx'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
+import { sessionNowOf } from '../modules/live-readings/session-now'
 import { dispatchSessionCommand } from '../modules/sessions/command-plane'
 import { inboxPrincipalFromCommand } from '../modules/sessions/inbox'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
@@ -42,15 +43,19 @@ describe('production terminal answer identity', () => {
     const reports = testReportStore(dir)
     // Each stored state goes to the server as its machine report would (POD-7725).
     const states = openAgentStateStore(reports.db, reports)
+    let observed = Date.now()
     const owner = createAgentStateOwner({
       store: {
-        read: (sessionId) => states.read(sessionId),
-        write: (sessionId, state, replayed) => {
-          const body = states.write(sessionId, state, replayed)
+        ...states,
+        report: (...args) => {
+          const body = states.report(...args)
           // A state that only observed the same thing again is stored, not reported (POD-8033).
           if (body) {
             ingress = ingress.then(async () => {
-              await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', body)
+              await reportToServer(registry, store.hostMachine!.id, 'sessionAgentState', {
+                ...body,
+                observedAt: new Date(++observed).toISOString(),
+              })
             })
           }
           return body
@@ -260,7 +265,7 @@ describe('production terminal answer identity', () => {
 
       const result = await deliverAnswerToSession(
         {
-          getSession: (id) => registry.live.sessions.sessionById(id),
+          getSession: async (id) => await sessionNowOf(store, id),
           sessions: registry.live.sessions,
           messages: registry.services.messages,
           writer: messageTestWriter(),

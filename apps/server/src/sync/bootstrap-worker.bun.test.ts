@@ -513,7 +513,11 @@ it(
         hostname: '127.0.0.1',
         port: 0,
         fetch(request, instance) {
-          if (new URL(request.url).pathname === '/ping' && instance.upgrade(request, { data: undefined })) return
+          if (
+            new URL(request.url).pathname === '/ping' &&
+            instance.upgrade(request, { data: undefined })
+          )
+            return
           return f.app.fetch(request)
         },
         websocket: { message() {} },
@@ -605,15 +609,14 @@ it(
   PG ? 300_000 : 60_000,
 )
 
-// POD-7682: the session record reads its agent state from the row alone. A device that saved
-// its session records before the upgrade may hold the checkpoint's merged state (working, on
-// an idle session) under the old session token. The new server's token differs (its salt), so
-// the device reloads its session records once and shows the row's state.
-it('a device holding a session record from before the row-only agent state gets the row value', async () => {
+// POD-9453: the session record holds only what a stop left. A device that saved its session
+// records before the upgrade may hold the state an older server wrote into them, under the old
+// session token. The new server's token differs, so the device reloads its session records once.
+it('a device holding a session record from before the final values gets them', async () => {
   const f = await fixture()
   try {
     const sessionId = asSessionId('kept-idle')
-    const idle = { phase: 'idle', since: '2026-12-01T00:00:00.000Z', nativeSubagentCount: 0 }
+    const failed = { state: 'error', since: '2026-12-01T00:00:00.000Z' }
     await seedSessionRow(f.store, fixtureWriteScope(), {
       id: sessionId,
       ownerUserId: principal.user,
@@ -625,11 +628,11 @@ it('a device holding a session record from before the row-only agent state gets 
       conversationId: null,
       resumeKind: null,
       resumeValue: null,
-      status: 'live',
+      status: 'exited',
       exitCode: null,
       durableLabel: `podium-${sessionId}`,
       createdAt: '2026-12-01T00:00:00.000Z',
-      lastActiveAt: '2026-12-01T00:00:00.000Z',
+      finalActivityAt: '2026-12-01T00:00:00.000Z',
       lastResumedAt: null,
       archived: false,
       workState: null,
@@ -637,7 +640,7 @@ it('a device holding a session record from before the row-only agent state gets 
       issueId: null,
       stoppedAt: null,
       spawnedBy: null,
-      agentState: idle,
+      finalState: failed,
     } as never)
     await f.moveHead()
     const deps = {
@@ -663,17 +666,19 @@ it('a device holding a session record from before the row-only agent state gets 
         },
       })
     }
-    const agentState = () =>
-      (device.cache.read('session', sessionId)?.value as { agentState?: unknown } | undefined)
-        ?.agentState
+    const saved = () =>
+      device.cache.read('session', sessionId)?.value as {
+        agentState?: unknown
+        finalState?: unknown
+      }
     const first = replicaOver()
     first.connect()
     await first.settled()
     first.transportDisconnected()
-    expect(agentState()).toMatchObject({ phase: 'idle' })
+    expect(saved().finalState).toMatchObject(failed)
     const current = device.cache.readKindTokens()!
     // The session token the old release published: the same schema and code inputs, without
-    // the salt of the row-only agent state.
+    // the salt of the final values.
     const { KIND_SALTS } = await import('./kind-salts')
     const { kindDigestWithSalts } = await import('./kind-tokens')
     const { session: _salt, ...oldSalts } = KIND_SALTS
@@ -682,7 +687,8 @@ it('a device holding a session record from before the row-only agent state gets 
 
     // The saved copy as the old release left it, in one write: the record carrying the merged
     // state the old server published, under the old session token, at the same cursor.
-    const saved = device.cache.read('session', sessionId)!
+    const held = device.cache.read('session', sessionId)!
+    const { finalState: _gone, ...older } = held.value as unknown as Record<string, unknown>
     device.cache.applyAtomic({
       operations: [
         {
@@ -690,24 +696,26 @@ it('a device holding a session record from before the row-only agent state gets 
           entity: 'session',
           entityId: sessionId,
           value: {
-            ...(saved.value as object),
-            agentState: { phase: 'working', since: idle.since, nativeSubagentCount: 0 },
+            ...older,
+            agentState: { phase: 'working', since: failed.since, nativeSubagentCount: 0 },
           },
-          provenance: saved.provenance,
-          asOf: saved.asOf ?? saved.provenance.seq,
+          provenance: held.provenance,
+          asOf: held.asOf ?? held.provenance.seq,
           force: true,
         },
       ],
       cursor: device.cache.readCursor()!,
       kindTokens: { ...current, session: oldToken },
     })
-    expect(agentState()).toMatchObject({ phase: 'working' })
+    expect(saved()).toMatchObject({ agentState: { phase: 'working' } })
+    expect(saved().finalState).toBeUndefined()
 
     // The upgraded server: no row changed, but the session token did, so the device reloads.
     const upgraded = replicaOver()
     upgraded.connect()
     await upgraded.settled()
-    expect(agentState()).toMatchObject({ phase: 'idle' })
+    expect(saved().finalState).toMatchObject(failed)
+    expect(saved().agentState).toBeUndefined()
     expect(device.cache.readKindTokens()?.session).toBe(current.session)
     upgraded.transportDisconnected()
   } finally {

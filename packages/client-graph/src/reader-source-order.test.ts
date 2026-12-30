@@ -21,7 +21,7 @@ const session = (id: string, group?: string, patch: object = {}): RowRecord =>
       archived: false,
       machineId: 'machine',
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
       refRepoId: 'repo',
       refSeq: 1,
       refLetter: 'A',
@@ -77,7 +77,7 @@ it('counts order-only incidence and family work before equality barriers', () =>
           type: 'update',
           rows: [
             session('z', 'primary', {
-              lastActiveAt: new Date(
+              activityAt: new Date(
                 Date.parse(stamp) + (turn * 32 + heartbeat + 1) * 1000,
               ).toISOString(),
             }),
@@ -281,7 +281,7 @@ it.each([
     update(session('a', 'primary', { status: 'exited' }))
     expect(pool.queries.sessionReferenceId('POD-1-A')).toBe('z')
     // z loses both visibility and its borrowed order key in the same delta.
-    const combined = update(session('a', 'primary', { lastActiveAt: '2026-10-02' }))
+    const combined = update(session('a', 'primary', { activityAt: '2026-10-02' }))
     expect(combined.flips).toContainEqual(['session', 'z'])
     expect(combined.orders).toContainEqual(['session', 'z'])
     update(session('a', 'primary', { status: 'live' }))
@@ -297,7 +297,7 @@ it.each([
     )
     update({ kind: 'session', id: 'a', value: undefined })
     update(session('a', 'primary', { status: 'exited' }))
-    update(session('late', 'primary', { lastActiveAt: '2026-10-03', agentKind: 'claude-code' }))
+    update(session('late', 'primary', { activityAt: '2026-10-03', agentKind: 'claude-code' }))
     apply({ type: 'replace', rows: [...rows.values()].reverse() })
     apply({ type: 'replace', rows: [] })
     apply({ type: 'replace', rows: seed() })
@@ -475,7 +475,7 @@ it('files a simultaneous visibility and order change once in each index', () => 
     }
     const event: RowSourceEvent = {
       type: 'update',
-      rows: [session('a', 'primary', { lastActiveAt: '2026-10-02' })],
+      rows: [session('a', 'primary', { activityAt: '2026-10-02' })],
     }
     pool.apply(event)
     const delta = pool.deviceIndex().changes(event)

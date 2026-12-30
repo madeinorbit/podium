@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import {
   createMemoryTranscriptBackend,
   createStoreTranscriptCache,
@@ -104,7 +104,7 @@ const working = {
   cwd: '/repo',
   status: 'live',
   title: 'Agent',
-  lastActiveAt: '2026-09-23T07:47:56.000Z',
+  activityAt: '2026-09-23T07:47:56.000Z',
   agentState: { phase: 'working', since: '2026-09-23T07:47:56.000Z' },
 } as unknown as SessionView
 
@@ -157,7 +157,7 @@ async function mount(initial?: TranscriptItem[]) {
     },
   })
   moveRow = (next) => {
-    view.replica.applyChanges('sessions', [next], [])
+    view.replica.applyChanges('sessions', [storedSession(next)], [])
     setViewSession(next)
   }
   await screen.findByText(initial?.at(-1)?.text ?? 'What is 7 times 7?')
@@ -175,7 +175,7 @@ describe('phone transcript over a live stream that went quiet', () => {
     transcripts.flush()
     await store.settled()
     const replica = createMobileTestReplica({ transcripts })
-    replica.applySnapshot('sessions', [session])
+    replica.applySnapshot('sessions', [storedSession(session)])
     replica.finishBootstrap()
     type Page = Awaited<ReturnType<typeof io.transcriptRead>>
     // Every read the window issues waits for the authority's one answer.
@@ -220,7 +220,7 @@ describe('phone transcript over a live stream that went quiet', () => {
       act(() =>
         moveRow({
           ...working,
-          lastActiveAt: '2026-09-23T07:47:58.313Z',
+          activityAt: '2026-09-23T07:47:58.313Z',
           agentState: { phase: 'idle', since: '2026-09-23T07:47:58.313Z' },
         } as unknown as SessionView),
       )

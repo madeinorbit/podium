@@ -32,9 +32,9 @@ export function coldMissionRowFixture() {
     status: 'exited',
     archived: false,
     createdAt: at,
-    lastActiveAt: at,
+    activityAt: at,
     stoppedAt: at,
-    agentState: { phase: 'needs_user', since: at },
+    agentState: { state: 'blocked', since: at },
   }))
   const pool = new MobxPool({ selectedIssueId: 'root', coarseNow: now }, undefined, {
     schedule: () => () => {},

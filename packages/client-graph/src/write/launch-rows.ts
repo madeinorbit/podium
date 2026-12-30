@@ -5,7 +5,6 @@ import type { IssueViewModel } from '@podium/client-core/replica'
  *  records arrive (POD-6921). */
 export type LaunchIssueRow = IssueViewModel & { description: string; brief?: string }
 
-import type { SessionValues, SessionView } from '@podium/client-core/session-values'
 import {
   type AgentKind,
   actorUser,
@@ -18,6 +17,7 @@ import {
   machinePathBasename,
   type RepoId,
   type SessionId,
+  type SessionMeta,
   type SessionUserStateWire,
   sortKeyBetween,
   spawnedByTag,
@@ -53,7 +53,7 @@ export interface LaunchRowArgs {
 /** The placeholder session's own facts. Its per-user cells are not among them:
  *  they are {@link starterUserState}, joined in by the reader
  *  (POD-4974 S3c). */
-export type StartingSessionRow = Omit<SessionView, keyof Pick<SessionValues, 'readAt' | 'unread'>>
+export type StartingSessionRow = Omit<SessionMeta, 'agentState'>
 
 /** A just-clicked, not-yet-booted session: `status: 'starting'`, no controller. */
 export function startingSessionRow(args: LaunchRowArgs): StartingSessionRow {
@@ -66,7 +66,7 @@ export function startingSessionRow(args: LaunchRowArgs): StartingSessionRow {
     ...(args.credentialId !== undefined ? { credentialId: args.credentialId } : {}),
     status: 'starting',
     createdAt: args.nowIso,
-    lastActiveAt: args.nowIso,
+    finalActivityAt: args.nowIso,
     origin: { kind: 'spawn' },
     archived: false,
     issueId: args.issueId,

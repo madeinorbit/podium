@@ -67,7 +67,12 @@ import { resolveShellOwningIssue } from '../shells/service'
 import type { SessionClientControl } from './client-control'
 import type { ReportAfterCommit, SessionDaemonLifecycle } from './daemon-lifecycle'
 import type { SessionDaemonProjection } from './daemon-projection'
-import { type SessionFacts, SessionFactsReader, type SessionSeatFacts } from './facts'
+import {
+  type SessionFacts,
+  SessionFactsReader,
+  type SessionSeatFacts,
+  type SessionStoredFacts,
+} from './facts'
 import type { AnswerChoice, InboxPrincipalReference, SessionInbox } from './inbox'
 import type { SessionIssueWorkflowPort } from './issue-workflow-port'
 import { type LifecycleSnapshot, snapshotOf } from './lifecycle-wish'
@@ -167,9 +172,11 @@ export interface SessionMachineReports {
   ): Promise<void>
   /** Put back on these live sessions what a rolled-back transaction installed. */
   freshen(sessionIds: readonly SessionId[]): void
+  /** `rowStatus`: as {@link activity}'s. */
   agentState(
     machineId: MachineId,
     body: MachineReportBody<'sessionAgentState'>,
+    rowStatus?: Session['status'],
   ): Promise<ReportAfterCommit | undefined>
   observerIdentity(
     machineId: MachineId,
@@ -528,7 +535,7 @@ export class SessionLifecycle {
    * always resident. For the readers that only ever act on running sessions
    * (nudge targets, worktree guards, live counts).
    */
-  residentRunningFacts(): SessionFacts[] {
+  residentRunningFacts(): SessionStoredFacts[] {
     return this.facts.running()
   }
 
@@ -1109,7 +1116,8 @@ export class SessionLifecycle {
     freshen: (sessionIds) => {
       for (const sessionId of sessionIds) this.sessions.get(sessionId)?.freshenDurable()
     },
-    agentState: (machineId, body) => this.daemonLifecycle.reportAgentState(machineId, body),
+    agentState: (machineId, body, rowStatus) =>
+      this.daemonLifecycle.reportAgentState(machineId, body, rowStatus),
     observerIdentity: (machineId, body) =>
       this.daemonLifecycle.reportObserverIdentity(machineId, body),
     providerRebound: (machineId, body) =>

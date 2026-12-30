@@ -196,7 +196,7 @@ export interface RowView extends Readonly<SliceRow> {
 
   /**
    * Epoch ms of the earliest working-phase change among own working sessions
-   * (`agentState.since`, falling back to `lastActiveAt`), or null when none
+   * (`agentState.since`, falling back to `activityAt`), or null when none
    * works (spec R-BAND, `workingSinceMs`, `time-indicators.tsx:34-43`). The
    * ticking elapsed display is the row's own component-local timer over this
    * fact. Inputs: own sessions.

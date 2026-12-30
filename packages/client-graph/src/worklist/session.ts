@@ -1,18 +1,18 @@
-import { compareStructural } from 'mobx'
+import { isOfferOnlyAttention, motionPhase } from '@podium/client-core/values'
 import { lazy } from '@podium/mobx-helpers'
+import { coordinatorLive, type SeatSessionFacts, sessionErrorFact } from '@podium/model/browser'
+import { compareStructural } from 'mobx'
 import { hostOf, type SessionModel } from '../models'
 import type { SliceSession } from '../shared/slice-types'
-import { coordinatorLive, type SeatSessionFacts, sessionErrorFact } from '@podium/model/browser'
-import { attentionGroup, isOfferOnlyAttention, LOADING, type Loaded as LoadedRow, motionPhase, type RoleVerdict, roleVerdictOf, type SeatVerdict } from './rollup'
+import { LOADING, type Loaded as LoadedRow, type RoleVerdict, roleVerdictOf, type SeatVerdict } from './rollup'
 import { roleWaiting, roleWorking, type SidebarSessionFacts, type SidebarSessionOrder } from './sidebar-row'
-import { type Retention, retentionOf, type SessionVisibility, withLiveBusy } from './visible'
+import { type Retention, retentionOf, type SessionVisibility, withLiveReadings } from './visible'
 
 /** Retention and display contributions of a session in the worklist. */
 export class WorklistSession implements SessionVisibility {
   constructor(readonly session: SessionModel) {}
   get id() { return this.session.id }
-  /** The record's time: unread and retention (POD-8048). */
-  get recordActivityMs() { return this.session.activityMs }
+  get turnFinishedMs() { return this.session.turnFinishedMs }
   /** The activity time, record or reading: the row's order and recency anchor (POD-8048). */
   get activityTimeMs() { return this.session.activityTimeMs }
   private get host() { return hostOf(this.session) }
@@ -22,7 +22,8 @@ export class WorklistSession implements SessionVisibility {
   }
 
   private readRetention(): Retention | null {
-    return retentionOf(this.host.visibleInputs.sessionRow(this.id))
+    const row = this.host.visibleInputs.sessionRow(this.id)
+    return retentionOf(row && withLiveReadings(this.host.visibleInputs, this.id, row))
   }
 
   get phase() { return this.session.motion }
@@ -98,8 +99,8 @@ export class WorklistSession implements SessionVisibility {
   }
 
   private get verdictRow(): SliceSession {
-    // Joined with the session's live busy reading where a roll-up asks for it.
-    return withLiveBusy(
+    // Joined with the session's live readings where a roll-up asks for it.
+    return withLiveReadings(
       this.host.visibleInputs,
       this.id,
       this.host.visibleInputs.loadedSession(this.id) as SliceSession,
@@ -117,7 +118,7 @@ export class WorklistSession implements SessionVisibility {
       get finished() { return model.verdictFinished },
       get roles() { return model.verdictRoles },
       get present() { return model.verdictPresent },
-      get working() { return model.session.executing },
+      get working() { return model.session.workingFact },
       get workingSinceMs() { return model.verdictWorkingSinceMs },
       get id() { return model.verdictId },
       get sidebarFacts() { return model.verdictSidebarFacts },
@@ -133,7 +134,7 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictFinished(): SeatVerdict['finished'] {
-    return motionPhase(this.verdictRow, true, () => this.session.executing)
+    return motionPhase(this.session, true)
   }
 
   private get verdictRoles(): SeatVerdict['roles'] {
@@ -161,7 +162,7 @@ export class WorklistSession implements SessionVisibility {
   }
 
   private get verdictWorkingSinceMs(): SeatVerdict['workingSinceMs'] {
-    return this.session.executionSinceMs
+    return this.session.workingSinceMs
   }
 
   private get verdictId(): SeatVerdict['id'] {
@@ -234,7 +235,7 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictSidebarOrderWorking(): SidebarSessionOrder['working'] {
-    return attentionGroup(this.verdictRow) === 'working'
+    return this.session.workingFact
   }
 
   @lazy
@@ -257,7 +258,7 @@ export class WorklistSession implements SessionVisibility {
 
   @lazy
   private get verdictSidebarOrderOfferOnly(): SidebarSessionOrder['offerOnly'] {
-    return isOfferOnlyAttention(this.verdictRow)
+    return isOfferOnlyAttention(this.session)
   }
 
 }

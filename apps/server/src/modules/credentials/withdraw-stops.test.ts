@@ -27,6 +27,7 @@ import { withPlainCommand } from '../../plain-command-scope'
 import type { SessionStore } from '../../store'
 import { memberFacts } from '../../store/fixtures/test-support'
 import type { SessionRow } from '../../store/types'
+import { saveAgentState } from '../../test-support/agent-state-body'
 import { assignHostMachine } from '../../test-support/host-daemon'
 import { openTestStore } from '../../test-support/open-test-store'
 import { seedSessionRow } from '../../test-support/session-row-seed'
@@ -144,7 +145,7 @@ async function session(
     spawnFailure: null,
     durableLabel: `label-${id}`,
     createdAt: AT,
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     geometry: { cols: 80, rows: 24 },
     archived: false,
     workState: null,
@@ -152,8 +153,8 @@ async function session(
     lastResumedAt: null,
     spawnedBy: null,
     credentialId,
-    agentState: { phase, since: AT, nativeSubagentCount: 0 },
   })
+  await saveAgentState(store, sessionId, { phase, since: AT, nativeSubagentCount: 0 })
   return sessionId
 }
 
@@ -176,7 +177,9 @@ describe('credentials.unshare: the sessions a taken-back grant stops', () => {
       ['ses_bob_working', BOB, key, 'working', 'now'],
       ['ses_bob_starting', BOB, key, 'starting', 'now'],
       ['ses_bob_hibernated', BOB, key, 'hibernated', 'none'],
-      ['ses_bob_ended', BOB, key, 'ended', 'none'],
+      // Its process ended and its exit is not reported yet: the row still says it runs, and the
+      // stop finds nothing left to stop.
+      ['ses_bob_ended', BOB, key, 'ended', 'now'],
       ['ses_bob_other_key', BOB, other, 'live', 'none'],
       ['ses_owner', owner, key, 'working', 'none'],
       ['ses_carol', CAROL, key, 'live', 'none'],

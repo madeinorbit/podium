@@ -275,6 +275,30 @@ describe('refusals', () => {
     })
   })
 
+  it('reports a value the server refused as invalid again after the next handshake (POD-9448)', async () => {
+    // A fleet update moves the server last: the old one knows the kind, not the new body.
+    const h = harness()
+    h.sender.linkUp()
+    resume(h, 1, 0)
+    h.setting.set({ key: 'a', v: 1 } as never)
+    await flush(h)
+    const first = batches(h)[0]!
+    save(h, first, [{ seq: first.items[0]!.seq, reason: 'invalid' }])
+    expect(h.store.waiting().count).toBe(0)
+    h.sender.linkDown()
+    h.sender.linkUp()
+    resume(h, 1, first.items[0]!.seq)
+    await flush(h)
+    const again = batches(h)[1]!
+    expect(again.items.map((item) => item.body)).toEqual(first.items.map((item) => item.body))
+    save(h, again)
+    h.sender.linkDown()
+    h.sender.linkUp()
+    resume(h, 1, again.items[0]!.seq)
+    await flush(h)
+    expect(batches(h)).toHaveLength(2)
+  })
+
   it('drops a body over its kind limit on the daemon and counts it as too-large (7)', async () => {
     const h = harness()
     h.sender.linkUp()
@@ -495,7 +519,7 @@ describe('the daemon kinds', () => {
     })
     const state = (phase: 'working' | 'idle') => ({
       sessionId: 's1',
-      state: { phase, since: '2026-12-01T00:00:00.000Z', nativeSubagentCount: 0 },
+      state: { state: phase, since: '2026-12-01T00:00:00.000Z' },
     })
     // Offline: a state, a newer state of the same session (it replaces the first), its end.
     kinds.sessionAgentState.set(state('working') as never)
@@ -516,7 +540,7 @@ describe('the daemon kinds', () => {
     expect(
       batch?.items.map((item) => [
         item.kind,
-        (item.body as { state?: { phase: string } }).state?.phase,
+        (item.body as { state?: { state: string } }).state?.state,
       ]),
     ).toEqual([
       ['sessionAgentState', 'idle'],

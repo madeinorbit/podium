@@ -1,5 +1,5 @@
+import { type SessionFixture as SessionView, storedSession } from '@podium/client-core/demo'
 import type { IssueViewModel } from '@podium/client-core/replica'
-import type { SessionView } from '@podium/client-core/session-values'
 import { chatContextReadStats } from '@podium/client-graph/chat-context'
 import { omitGone } from '@podium/client-graph/lookup'
 import type { MobxPool } from '@podium/client-graph/pool'
@@ -101,20 +101,20 @@ const { useMobilePool, useMobilePoolProjection } = await import('../client/mobil
 
 const vesselId = asIssueId('vessel')
 
-const session = (patch: Partial<SessionView> = {}): SessionView =>
-  ({
+const session = (patch: Partial<SessionView> = {}) =>
+  storedSession({
     agentKind: 'claude-code',
     cwd: '/home/dev/podium',
     status: 'live',
     createdAt: '2026-08-27T10:00:00.000Z',
-    lastActiveAt: '2026-08-27T10:00:00.000Z',
+    activityAt: '2026-08-27T10:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     title: 'Draft agent',
     issueId: vesselId,
     sessionId: asSessionId('sess_menu'),
     ...patch,
-  }) as unknown as SessionView
+  } as unknown as SessionView)
 
 const vessel = (patch: Partial<IssueViewModel> = {}): IssueViewModel =>
   ({
@@ -446,6 +446,24 @@ describe('addressed phone menu demand', () => {
     rows.mockRestore()
     count.mockRestore()
   })
+})
+
+it('protects End Session and hides Hibernate during a working turn with an offer', async () => {
+  await renderWithMobileStore(<SessionScreen />, {
+    sessions: [
+      session({
+        resumable: true,
+        agentState: { phase: 'working', since: '2026-10-10T10:00:00Z', nativeSubagentCount: 0 },
+        offer: { message: 'Review', actions: [], createdAt: '2026-10-10T10:00:00Z' },
+      }),
+    ],
+    issues: [vessel({ isDraftVessel: false })],
+  })
+  fireEvent.click(await screen.findByLabelText('Session actions'))
+  const end = await screen.findByLabelText('End session')
+  expect(screen.queryByLabelText('Hibernate')).toBeNull()
+  fireEvent.click(end)
+  expect(await screen.findByText('End this session?')).toBeTruthy()
 })
 
 describe('session menu snooze from the acting user home', () => {

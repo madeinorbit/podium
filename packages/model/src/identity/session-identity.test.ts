@@ -6,12 +6,12 @@ function session(
   sessionId: string,
   status: string,
   resumeValue: string,
-  lastActiveAt: string,
+  activityAt: string,
 ): ResumableSession {
   return {
     sessionId: asSessionId(sessionId),
     status,
-    lastActiveAt,
+    activityAt,
     resume: { kind: 'codex-thread', value: resumeValue },
   }
 }

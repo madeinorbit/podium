@@ -4,7 +4,8 @@
  */
 
 import { describe, expect, it } from 'vitest'
-import { type AgentRuntimeState, hasTurnEnded, isTurnOpen, withTurnMarker } from './session'
+import type { AgentRuntimeState } from '../entities/session'
+import { hasTurnEnded, isTurnOpen, withTurnMarker } from './runtime-turn'
 
 const state = (
   phase: AgentRuntimeState['phase'],
@@ -73,6 +74,11 @@ describe('withTurnMarker', () => {
 })
 
 describe('hasTurnEnded', () => {
+  it('knows the turn by its moment, however the time is written', () => {
+    const running = state('working', T0, { turnStartedAt: '2026-10-10T12:00:00.25+02:00' })
+    expect(hasTurnEnded(running, '2026-10-10T10:00:00.250Z')).toBe(false)
+    expect(hasTurnEnded(running, '2026-10-10T10:00:00.251Z')).toBe(true)
+  })
   it('a named turn has ended once a later turn opened, or no turn is open', () => {
     expect(hasTurnEnded(state('working', T0, { turnStartedAt: T0 }), T0)).toBe(false)
     expect(hasTurnEnded(state('working', T2, { turnStartedAt: T2 }), T0)).toBe(true)

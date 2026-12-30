@@ -65,6 +65,7 @@ import {
   SessionContextUseReport,
 } from './session-activity'
 import {
+  SESSION_AGENT_STATE_REPORT_MAX_BYTES,
   SessionAgentStateReport,
   SessionObserverIdentityReport,
   SessionProviderReboundReport,
@@ -255,6 +256,7 @@ export const MACHINE_REPORT_KINDS = {
     kind: 'sessionAgentState',
     form: 'value',
     body: SessionAgentStateReport,
+    maxBytes: SESSION_AGENT_STATE_REPORT_MAX_BYTES,
   }),
   /** The observer identity of the session's lease, set when it changes (POD-7757). */
   sessionObserverIdentity: machineReportKind({

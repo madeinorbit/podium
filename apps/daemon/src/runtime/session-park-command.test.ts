@@ -5,7 +5,7 @@
  * routine the daemon's hibernation uses, and says whether a process ran. The runner, its store
  * and its restart rules are the machine command tests' (`machine-commands.test.ts`).
  */
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { AgentState, SessionId } from '@podium/model'
 import type { SessionParkCommandBody } from '@podium/protocol/daemon'
 import { describe, expect, it, vi } from 'vitest'
 import { type CommandRunContext, NO_COMMAND_LINK } from '../machine-commands/kinds'
@@ -118,13 +118,13 @@ describe('an access stop that lets the turn end (POD-7880)', () => {
       afterTurn: { by: new Date(NOW + byMs).toISOString() },
     },
   })
-  const working = { phase: 'working', turnStartedAt: TURN } as AgentRuntimeState
-  const idle = { phase: 'idle', turnStartedAt: TURN } as AgentRuntimeState
+  const working = { state: 'working', since: TURN, turnStartedAt: TURN } satisfies AgentState
+  const idle = { state: 'idle', since: TURN, turnStartedAt: TURN } satisfies AgentState
 
-  function turning(initial: AgentRuntimeState | undefined) {
+  function turning(initial: AgentState | undefined) {
     const m = machine({ held: true, alive: true, ends: true })
     let current = initial
-    const listeners = new Set<(sessionId: SessionId, state: AgentRuntimeState) => void>()
+    const listeners = new Set<(sessionId: SessionId) => void>()
     const deps: SessionParkCommandDeps = {
       ...m.deps,
       state: () => current,
@@ -135,9 +135,9 @@ describe('an access stop that lets the turn end (POD-7880)', () => {
       now: () => NOW,
       processCheckMs: 60_000,
     }
-    const report = (state: AgentRuntimeState) => {
+    const report = (state: AgentState) => {
       current = state
-      for (const listener of listeners) listener(SESSION, state)
+      for (const listener of listeners) listener(SESSION)
     }
     return { ...m, deps, report, listeners }
   }
@@ -152,7 +152,7 @@ describe('an access stop that lets the turn end (POD-7880)', () => {
   })
 
   it('waiting on a person counts as between turns', async () => {
-    const t = turning({ phase: 'needs_user', turnStartedAt: TURN } as AgentRuntimeState)
+    const t = turning({ state: 'blocked', since: TURN, turnStartedAt: TURN } satisfies AgentState)
     const outcome = await sessionParkCommand(t.deps).run(stopBody(60_000), context())
     expect(outcome).toEqual({ state: 'succeeded', result: { wasRunning: true } })
   })
@@ -160,6 +160,10 @@ describe('an access stop that lets the turn end (POD-7880)', () => {
   it('in a turn it waits for that turn to end, then ends the process', async () => {
     const t = turning(working)
     const running = sessionParkCommand(t.deps).run(stopBody(60_000), context())
+    await Promise.resolve()
+    expect(t.calls).toEqual([])
+    // The activity feed writes times in UTC. An equivalent spelling is still this turn.
+    t.report({ ...working, turnStartedAt: new Date(TURN).toISOString().replace('Z', '+00:00') })
     await Promise.resolve()
     expect(t.calls).toEqual([])
     t.report(idle)
@@ -175,7 +179,11 @@ describe('an access stop that lets the turn end (POD-7880)', () => {
     const t = turning(working)
     const running = sessionParkCommand(t.deps).run(stopBody(60_000), context())
     await Promise.resolve()
-    t.report({ phase: 'working', turnStartedAt: '2026-12-04T12:00:30.000Z' } as AgentRuntimeState)
+    t.report({
+      state: 'working',
+      since: TURN,
+      turnStartedAt: '2026-12-04T12:00:30.000Z',
+    } satisfies AgentState)
     expect(await running).toMatchObject({ result: { waited: 'turn-end' } })
   })
 

@@ -512,25 +512,28 @@ export class IssueStore {
   }
 
   /** Email-style unread (issue #124): there is activity THIS READER hasn't seen.
-   *  Activity = the latest of the issue's updatedAt and any member session's
-   *  lastActiveAt (the same recency notion the sidebar uses). readAt null = never
+   *  Activity = the latest of the issue's updatedAt and any member session's last
+   *  finished turn (POD-9453: as the client apps', design section 11, point 9). A message you
+   *  sent and a turn you stopped are nothing to read. readAt null = never
    *  opened → unread (updatedAt always exists). Kept cheap: no event-log scan, since
    *  every meaningful mutation already bumps updatedAt.
    *
    *  DERIVED, NEVER STORED (POD-1076): it joins one person's `readAt` to a shared
-   *  `lastActiveAt`, so it is a fact about a reader AND an issue and belongs to
+   *  finished turn, so it is a fact about a reader AND an issue and belongs to
    *  neither row alone. */
-  /** Generic over the row: archive checks need only each session's activity time. */
   computeUnread(
     row: IssueRow,
-    sessions: readonly { lastActiveAt: string }[],
+    sessions: readonly { readonly turnFinishedAt: string | null }[],
     readAt: string | null | undefined,
   ): boolean {
     if (row.deletedAt) return false
     if (readAt == null) return true
     const readMs = Date.parse(readAt)
     if (!Number.isFinite(readMs)) return true
-    const times = [Date.parse(row.updatedAt), ...sessions.map((s) => Date.parse(s.lastActiveAt))]
+    const times = [
+      Date.parse(row.updatedAt),
+      ...sessions.map((s) => Date.parse(s.turnFinishedAt ?? '')),
+    ]
     let lastActivity = Number.NEGATIVE_INFINITY
     for (const t of times) if (Number.isFinite(t) && t > lastActivity) lastActivity = t
     return lastActivity > readMs
@@ -542,7 +545,7 @@ export class IssueStore {
    *
    * WHY THIS EXISTS [POD-1246]. `unread` left the wire with the session embed
    * (POD-797): it was a function of the issue's own `updatedAt` joined against
-   * its member sessions' `lastActiveAt`, which is precisely what made every
+   * its member sessions' activity, which is precisely what made every
    * session change dirty every issue payload. The client derives it now, from
    * the `readAt` it holds and the session list it already has.
    *
@@ -559,7 +562,7 @@ export class IssueStore {
   async unreadFor(id: IssueId, user?: UserId): Promise<boolean> {
     const row = await this.row(id)
     if (row === undefined) return false
-    const sessions = await this.sessionsFor(row)
+    const sessions = await this.factsFor(row)
     return this.computeUnread(row, sessions, (await this.issueOverlay(row.id, user)).readAt)
   }
 

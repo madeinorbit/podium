@@ -41,7 +41,7 @@ export interface SessionRowReadsDeps {
   readonly records: SessionRecords
   readonly store: SessionProjectionStore
   /** The saved context use of each session (POD-8050), read with its facts. */
-  readonly readings: Pick<SavedReadings, 'readSavedReadings'>
+  readonly readings: Pick<SavedReadings, 'sessionNow'>
 }
 
 /** The running statuses: a session whose process runs or is expected back. */

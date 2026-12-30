@@ -115,11 +115,11 @@ export class SessionUserState {
   // -------------------------------------------------------------------------
 
   /**
-   * THE MARK-READ RULE, with the activity time from the row (`sessions.last_active_at`, the
-   * record's time: written on events that matter, POD-8055, and the one a resident session
-   * holds too). No `observedAt`: now. An `observedAt` before now: now when the session showed
-   * no activity after the observation (post-read grace for a quiet session), else
-   * `observedAt` (a delayed receipt cannot cover activity that came after it). An `observedAt`
+   * THE MARK-READ RULE, against the end of the session's last turn, as unread follows it (POD-9453):
+   * its record's after a stop, its saved state's while it runs. No `observedAt`: now. An
+   * `observedAt` before now: now when no turn finished after the observation (post-read grace
+   * for a quiet session), else `observedAt` (a delayed receipt cannot cover a result that came
+   * after it). An `observedAt`
    * at or after now: itself. A mark already at or past the value is kept.
    */
   async markRead(

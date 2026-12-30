@@ -20,6 +20,7 @@ import { missionView, settled } from './mission-view'
 import type { ModelOf, SessionModel } from './models'
 import type { MobxPool } from './pool'
 import { createQueryResult } from './query-result'
+import { sessionRow } from './session-row'
 import { type Holding, holdingInstanceOf } from './shared/holding-relations'
 import { SCHEMA } from './shared/schema'
 import { LOADING, type Loaded } from './worklist/rollup'
@@ -384,7 +385,7 @@ export class IssuePageRow {
       !this.issue.deletedAt &&
       (!Number.isFinite(at) ||
         Date.parse(this.issue.updatedAt) > at ||
-        this.issue.memberLatestActivity > at)
+        this.issue.memberLatestTurnMs > at)
     )
   }
   @lazy get presence() {
@@ -529,7 +530,7 @@ export function createIssuePageViews(pool: MobxPool) {
   }
   function session(id: string): Loaded<SessionView> {
     if (pool.graph.isCollapsed('session', id)) return undefined
-    const row = omitGone(pool.row('session', id)) as Loaded<SessionView>
+    const row = sessionRow(pool, id)
     return row && row !== LOADING ? { ...row } : row
   }
   function attachedSessions(id: string): Loaded<SessionView[]> {

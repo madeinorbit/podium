@@ -79,7 +79,8 @@ const row = (id: string, issueId: string): SessionView => ({
   unread: false,
   issueId: asIssueId(issueId),
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
+  finalActivityAt: stamp,
 })
 function open(scale: number) {
   // The addressed session is history: not on the device, behind the loader.

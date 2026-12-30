@@ -1,7 +1,9 @@
 import {
+  type AgentState,
   asSessionId,
   type IssueDeckNode,
   type IssueId,
+  type MachineId,
   type SessionId,
   type SessionMeta,
 } from '@podium/model'
@@ -10,7 +12,7 @@ import { afterEach, expect, it } from 'vitest'
 import type { IssueRow } from '../../../store'
 import { TEST_MACHINE_ID } from '../../../test-support/machine-id'
 import { openTestStore } from '../../../test-support/open-test-store'
-import { sessionReadPorts } from '../../../test-support/session-facts'
+import { type FixtureSession, sessionReadPorts } from '../../../test-support/session-facts'
 import { IssueService } from '.'
 import { issueTestPlumbing } from './test-plumbing'
 
@@ -19,12 +21,12 @@ afterEach(async () => {
   for (const store of stores.splice(0)) await store.close()
 })
 
-async function fixture() {
+async function fixture(connected?: ReadonlySet<MachineId>) {
   const store = await openTestStore(':memory:', TEST_MACHINE_ID)
   stores.push(store)
   await store.repos.addRepo('/repo', TEST_MACHINE_ID)
   await store.repos.setRepoPrefix(TEST_MACHINE_ID, '/repo', 'POD')
-  const sessions: SessionMeta[] = []
+  const sessions: FixtureSession[] = []
   const hiddenSessions = new Set<SessionId>()
   const ports = sessionReadPorts(() => sessions)
   const svc = await IssueService.create({
@@ -37,6 +39,7 @@ async function fixture() {
     spawnSession: async () => ({ sessionId: asSessionId('unused'), machine: 'fixture' }),
     readRepo: async () => ({ ok: true, output: '' }),
     ...issueTestPlumbing(undefined, { store }),
+    ...(connected ? { connectedMachines: async () => connected } : {}),
   })
   const create = async (
     title: string,
@@ -50,8 +53,8 @@ async function fixture() {
       ...(parentId ? { parentId } : {}),
       startNow: false,
     })
-  const seat = (id: string, issueId: IssueId, patch: Partial<SessionMeta> = {}) => {
-    const s: SessionMeta = {
+  const seat = (id: string, issueId: IssueId, patch: Partial<FixtureSession> = {}) => {
+    const s: FixtureSession = {
       sessionId: asSessionId(id),
       issueId,
       agentKind: 'codex',
@@ -60,7 +63,7 @@ async function fixture() {
       machineId: TEST_MACHINE_ID,
       status: 'live',
       createdAt: '2026-10-15T00:00:00.000Z',
-      lastActiveAt: '2026-10-15T00:00:00.000Z',
+      finalActivityAt: '2026-10-15T00:00:00.000Z',
       origin: { kind: 'spawn' },
       archived: false,
       ...patch,
@@ -72,12 +75,9 @@ async function fixture() {
 }
 
 const flatten = (root: IssueDeckNode): IssueDeckNode[] => [root, ...root.children.flatMap(flatten)]
-const agentState = (
-  phase: NonNullable<SessionMeta['agentState']>['phase'],
-): NonNullable<SessionMeta['agentState']> => ({
-  phase,
+const agentState = (state: AgentState['state']): AgentState => ({
+  state,
   since: '2026-10-15T00:00:00.000Z',
-  nativeSubagentCount: 0,
 })
 
 it('orders nested phases, rolls up shared words and counts leaves without phase units', async () => {
@@ -137,26 +137,29 @@ it('shows marker-derived seats and shared session words, excluding non-roster se
   const coordinator = seat('coordinator', root.id)
   const lead = seat('lead', phase.id, { status: 'hibernated' })
   const worker = seat('worker', task.id, {
-    agentState: agentState('compacting'),
+    agentState: {
+      ...agentState('idle'),
+      waitingOn: { agents: 1, commands: 0, timers: 0 },
+    },
     model: 'configured',
     observedModel: 'actual',
   })
   seat('helper', task.id, {
     offer: { message: 'Review ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' },
   })
-  seat('archived', task.id, { archived: true, agentState: agentState('errored') })
+  seat('archived', task.id, { archived: true, agentState: agentState('error') })
   seat('shell', task.id, { agentKind: 'shell' })
   const parked = {
     status: 'hibernated' as const,
     resume: { kind: 'codex' as const, value: 'same' },
   }
-  seat('old', task.id, { ...parked, lastActiveAt: '2026-10-14T00:00:00.000Z' })
+  seat('old', task.id, { ...parked, finalActivityAt: '2026-10-14T00:00:00.000Z' })
   seat('new', task.id, parked)
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, root.id, coordinator.sessionId)
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, phase.id, lead.sessionId)
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, task.id, worker.sessionId)
   const deck = await svc.reports.deck(root.id)
-  expect(deck.root.sessions[0]).toMatchObject({ seat: 'coordinator', word: 'idle' })
+  expect(deck.root.sessions[0]).toMatchObject({ seat: 'coordinator', word: 'unknown' })
   expect(deck.root.children[0]?.sessions[0]).toMatchObject({ seat: 'phase-lead', word: 'idle' })
   const row = deck.root.children[0]!.children[0]!
   expect(row.sessions).toEqual([
@@ -179,25 +182,30 @@ it('asks only through a live coordinator, and escalates delegate exceptions (POD
   const task = await create('Task', root.id)
   const reviewed = await create('Reviewed', root.id)
   const coordinator = seat('coordinator', root.id, {
-    agentState: { ...agentState('idle'), idle: { kind: 'done' } },
+    agentState: { ...agentState('idle'), outcome: 'done' },
   })
   seat('worker', task.id, { agentState: agentState('working') })
-  const asking = seat('asking', reviewed.id, {
-    agentState: { ...agentState('idle'), idle: { kind: 'question' } },
-  })
+  // The ask a coordinator answers by mail: an offer. A plain question asks nobody (POD-9385).
+  const offer = { message: 'Ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' }
+  const plainQuestion: AgentState = { ...agentState('idle'), outcome: 'done' }
+  const asking = seat('asking', reviewed.id, { agentState: plainQuestion })
   await svc.crud.setCoordinator(svc.reports.store.serverWriter, root.id, coordinator.sessionId)
   const words = async () => {
     const deck = await svc.reports.deck(root.id)
     const nodes = new Map(flatten(deck.root).map((row) => [row.id, row.word]))
     return { root: deck.root.word, reviewed: nodes.get(reviewed.id) }
   }
+  expect(await words()).toEqual({ root: 'working', reviewed: 'idle' })
+  asking.offer = offer
   expect(await words()).toEqual({ root: 'working', reviewed: 'needs-you' })
-  asking.agentState = agentState('needs_user')
+  asking.offer = undefined
+  asking.agentState = agentState('blocked')
   expect(await words()).toEqual({ root: 'needs-you', reviewed: 'needs-you' })
-  asking.agentState = agentState('errored')
+  asking.agentState = agentState('error')
   expect(await words()).toEqual({ root: 'error', reviewed: 'error' })
-  asking.agentState = { ...agentState('idle'), idle: { kind: 'question' } }
-  coordinator.offer = { message: 'Ready', actions: [], createdAt: '2026-10-15T00:00:00.000Z' }
+  asking.agentState = plainQuestion
+  asking.offer = offer
+  coordinator.offer = offer
   expect((await words()).root).toBe('needs-you')
   coordinator.offer = undefined
   coordinator.status = 'exited'
@@ -243,7 +251,8 @@ it('lists formal and provenance proposals with author and placement, excluding d
   const deck = await svc.reports.deck(root.id)
   expect(deck.root.children.map((row) => row.id)).toEqual([accepted.id])
   expect(deck.counts).toMatchObject({ total: 1, 'not-started': 1, 'needs-you': 0 })
-  expect(deck.root.word).toBe('idle')
+  // Its author runs and has reported nothing.
+  expect(deck.root.word).toBe('unknown')
   expect(deck.proposals).toEqual([
     expect.objectContaining({ id: proposal.id, placement: 'own-issue' }),
     expect.objectContaining({
@@ -269,7 +278,7 @@ it.each([
   await svc.crud.update(svc.reports.store.serverWriter, external.id, { archived: true })
   await svc.hierarchy.addDep(svc.reports.store.serverWriter, visible.id, hidden.id)
   await svc.hierarchy.addDep(svc.reports.store.serverWriter, visible.id, external.id)
-  seat('private-session', hidden.id, { agentState: agentState('errored') })
+  seat('private-session', hidden.id, { agentState: agentState('error') })
   const mayRead = (id: string) => id !== hidden.id && id !== external.id
   const deck = await svc.reports.deck(root.id, {
     viewer: () => null,
@@ -313,7 +322,7 @@ it('includes pending permission asks in session and task words', async () => {
 it('cannot expose a private session through a seat, word, or provenance proposal', async () => {
   const { svc, create, seat, hiddenSessions } = await fixture()
   const root = await create('Mission')
-  const privateSession = seat('private', root.id, { agentState: agentState('errored') })
+  const privateSession = seat('private', root.id, { agentState: agentState('error') })
   hiddenSessions.add(privateSession.sessionId)
   await svc.crud.create(svc.reports.store.serverWriter, {
     repoPath: '/repo',
@@ -338,7 +347,7 @@ it('collapses parked twins across deck boundaries without letting a private twin
     resume,
     refIssueId: root.id,
     refLetter: 'A',
-    lastActiveAt: '2026-10-14T00:00:00.000Z',
+    finalActivityAt: '2026-10-14T00:00:00.000Z',
   })
   const current = seat('current', elsewhere.id, { status: 'hibernated', resume })
   await svc.crud.create(svc.reports.store.serverWriter, {
@@ -360,5 +369,66 @@ it('collapses parked twins across deck boundaries without letting a private twin
   expect(privateTwin.proposals[0]?.proposedBy).toEqual({
     sessionId: old.sessionId,
     displayRef: 'POD-1-A',
+  })
+})
+
+it('marks work on a machine without a link as stale, and only work', async () => {
+  const online = new Set<MachineId>([TEST_MACHINE_ID])
+  const { svc, create, seat } = await fixture(online)
+  const root = await create('Mission')
+  const task = await create('Task', root.id)
+  const queued = await create('Queued start', root.id)
+  seat('busy', task.id, { agentState: agentState('working') })
+  seat('quiet', task.id, { agentState: agentState('idle') })
+  seat('mute', task.id)
+  // Its state began after its last activity: that is the last sign of it.
+  const later = '2026-10-15T00:05:00.000Z'
+  seat('new-turn', task.id, { agentState: { state: 'working', since: later } })
+  seat('starts', queued.id, { status: 'starting', queuedMessageCount: 1 })
+  const read = async () => {
+    const deck = await svc.reports.deck(root.id)
+    const nodes = flatten(deck.root)
+    return {
+      sessions: Object.fromEntries(
+        nodes.flatMap((n) => n.sessions.map((s) => [s.sessionId, [s.word, s.stale, s.heardAt]])),
+      ),
+      tasks: Object.fromEntries(nodes.map((n) => [n.title, [n.word, n.stale]])),
+      working: deck.counts.working,
+      idle: deck.counts.idle,
+    }
+  }
+  expect(await read()).toEqual({
+    sessions: {
+      busy: ['working', undefined, undefined],
+      quiet: ['idle', undefined, undefined],
+      mute: ['unknown', undefined, undefined],
+      'new-turn': ['working', undefined, undefined],
+      starts: ['working', undefined, undefined],
+    },
+    tasks: {
+      Mission: ['working', undefined],
+      Task: ['working', undefined],
+      'Queued start': ['working', undefined],
+    },
+    working: 2,
+    idle: 0,
+  })
+  online.clear()
+  const heard = '2026-10-15T00:00:00.000Z'
+  expect(await read()).toEqual({
+    sessions: {
+      busy: ['working', true, heard],
+      quiet: ['idle', undefined, undefined],
+      mute: ['unknown', undefined, undefined],
+      'new-turn': ['working', true, later],
+      starts: ['working', true, heard],
+    },
+    tasks: {
+      Mission: ['working', true],
+      Task: ['working', true],
+      'Queued start': ['working', true],
+    },
+    working: 0,
+    idle: 2,
   })
 })

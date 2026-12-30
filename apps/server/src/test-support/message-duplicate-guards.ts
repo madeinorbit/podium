@@ -3,6 +3,7 @@ import { asSessionId, asUserId, type MachineId } from '@podium/model'
 import { composedLedgerOf } from '../ledger-composition'
 import type { MessageDeliveryService } from '../modules/messages/service'
 import type { SessionStore } from '../store'
+import { saveAgentState } from './agent-state-body'
 import type { EffectOnceScenario } from './effect-once-scenarios'
 import { seedSessionRow } from './session-row-seed'
 
@@ -38,14 +39,14 @@ async function seed(store: SessionStore, machineId: MachineId): Promise<void> {
         exitCode: null,
         durableLabel: 'podium-message-guards',
         createdAt: AT,
-        lastActiveAt: AT,
+        finalActivityAt: AT,
         lastResumedAt: null,
         archived: false,
         workState: null,
         machineId,
-        agentState: { phase: 'working', since: AT, nativeSubagentCount: 0 },
       }),
   })
+  await saveAgentState(store, DUPLICATE_SESSION, { state: 'working', since: AT })
 }
 
 async function admissionEvents(store: SessionStore): Promise<number> {

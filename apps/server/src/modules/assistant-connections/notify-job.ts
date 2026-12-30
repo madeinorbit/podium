@@ -17,13 +17,15 @@
  * REPEATED FAILURES SWITCH IT OFF ({@link FAILURES_MAX} in a row, or a 410), and Settings says why.
  */
 import {
+  type AgentState,
   type AssistantConnectionId,
   asAssistantConnectionId,
   asMutationId,
   asSessionId,
   isIssueClosed,
+  messageWaiting,
   type SessionId,
-  sessionWord,
+  sessionStanding,
 } from '@podium/model'
 import { TRPCError } from '@trpc/server'
 import type { ApiServices } from '../../api-services'
@@ -37,6 +39,7 @@ import { asksOf, issueUrl, quoted, readTask, taskState } from '../assistant-mcp/
 import type { AssistantToolContext } from '../assistant-mcp/tools'
 import { answerOf, shownText } from '../assistant-mcp/turns'
 import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
+import { sessionNowOf, stateOfSession } from '../live-readings/session-now'
 import { type Alert, alertBody, alertEventId, alertOf, testBody } from './notify-event'
 import { type AssistantAlertParts, assistantAlertParts } from './notify-parts'
 import { ASSISTANT_ALERT, type AssistantAlertPayload, scheduleAlertRetry } from './notify-refs'
@@ -62,8 +65,11 @@ interface Work {
 }
 
 /** The person themselves wrote what started this turn, or wrote into it. */
-async function byThePerson(store: SessionStore, row: SessionRow): Promise<boolean> {
-  const turn = row.agentState?.turnStartedAt
+async function byThePerson(
+  store: SessionStore,
+  row: SessionRow,
+  turn: string | undefined,
+): Promise<boolean> {
   if (turn === undefined) return false
   const message = await store.messages.newestHandedTo(row.id)
   if (!message || message.fromKind !== 'operator' || message.delegationRef) return false
@@ -109,6 +115,7 @@ const capped = (text: string | undefined, max: number): string | undefined => {
 async function bodyOf(
   tool: AssistantToolContext,
   row: SessionRow,
+  state: AgentState | undefined,
   alert: Alert,
   id: string,
 ): Promise<{ body: Record<string, unknown>; task: string } | undefined> {
@@ -116,7 +123,6 @@ async function bodyOf(
   if (isIssueClosed(report) && alert.kind !== 'finished') return undefined
   const { node, word } = await taskState(tool, report.id)
   const ask = (await asksOf(tool, report, node)).find((each) => each.sessionId === row.id)
-  const state = row.agentState
   // An offer or a question flagged on the task is an ask too, though the turn ended normally.
   const kind = alert.kind === 'finished' && ask ? 'needs-answer' : alert.kind
   const shown = await shownText(tool)
@@ -124,8 +130,7 @@ async function bodyOf(
   const question =
     (typeof said === 'string' ? said : undefined) ??
     state?.need?.interview?.questions[0]?.question ??
-    state?.need?.summary ??
-    state?.idle?.summary
+    state?.need?.summary
   // The task is its own, so it may read what the agent said there (turn.ts).
   const answer =
     kind === 'finished'
@@ -133,7 +138,15 @@ async function bodyOf(
           tool,
           turnOf({
             sessionId: row.id,
-            word: sessionWord(row),
+            // The deck already read the link, messages and pending interactions.
+            word:
+              node.sessions.find((seat) => seat.sessionId === row.id)?.word ??
+              sessionStanding({
+                ...row,
+                agentState: state,
+                machineOnline: undefined,
+                messageWaiting: messageWaiting(row),
+              }).word,
             status: row.status,
             agentState: state,
           }),
@@ -159,7 +172,6 @@ async function bodyOf(
       quotedTitle: quoted(report.title, 120),
       url: issueUrl(tool, task),
       status: word,
-      openTodos: state?.idle?.kind === 'open_todos',
       ...(Object.values(agentText).some(Boolean) ? { agentText } : {}),
     }),
   }
@@ -258,15 +270,16 @@ async function runAlert(
   const wanted = await store.assistantAlerts.wantedFor(sessionId)
   const row = await store.sessions.getSession(sessionId)
   if (!wanted || !row || row.deletedAt || row.issueId !== wanted.issueId) return 'done'
-  const alert = alertOf(row)
-  if (alert === undefined || (await byThePerson(store, row))) return 'done'
+  const state = stateOfSession(row, (await sessionNowOf(store, sessionId))?.state)
+  const alert = alertOf({ ...row, agentState: state })
+  if (alert === undefined || (await byThePerson(store, row, state?.turnStartedAt))) return 'done'
   const { connectionId } = wanted
   const { settings } = await store.assistantAlerts.get(connectionId)
   if (!settings) return 'done'
   const resolved = await services.assistantConnections.resolvePrincipal(connectionId)
   if (!resolved.ok) return 'done'
   const id = alertEventId(connectionId, sessionId, alert)
-  const told = await bodyOf(await toolContext(work, resolved), row, alert, id).catch(
+  const told = await bodyOf(await toolContext(work, resolved), row, state, alert, id).catch(
     (error: unknown) => {
       // Out of reach by now: a project taken off the list, a task deleted.
       if (error instanceof TRPCError && error.code !== 'INTERNAL_SERVER_ERROR') return undefined

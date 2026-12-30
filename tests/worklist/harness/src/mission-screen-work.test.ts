@@ -8,7 +8,7 @@
  */
 import { describe, expect, it } from 'vitest'
 import { poolScreenCellsAt } from './pool-screen-work'
-import { screenWorkVerdicts } from './screen-work-ratios'
+import { SCREEN_ACTIONS, screenWorkVerdicts } from './screen-work-ratios'
 
 const READERS = new Set([
   'mission.pane',
@@ -34,13 +34,25 @@ const SIDEBAR_MODEL = /\/(IssueModel|SessionModel)@/
 
 describe('mission and navigation per-click work', () => {
   it('no mission, navigation or folded-header reader grows with closed history', async () => {
-    const at1x = await poolScreenCellsAt(1, undefined, READERS)
-    const at4x = await poolScreenCellsAt(4, undefined, READERS)
+    // A feed heartbeat leaves the reference index alone. Also change the session
+    // we just opened, so the by-reference reader must observe an actual record edit.
+    const actions = [...SCREEN_ACTIONS, 'rename-by-ref'] as const
+    const at1x = await poolScreenCellsAt(1, undefined, READERS, actions)
+    const at4x = await poolScreenCellsAt(4, undefined, READERS, actions)
     expect(at1x.readers.map(({ name }) => name).sort()).toEqual([...READERS].sort())
-    const verdicts = screenWorkVerdicts(at1x.cells, at4x.cells)
+    const verdicts = screenWorkVerdicts(at1x.cells, at4x.cells, actions)
+    expect(
+      verdicts.some(
+        (v) =>
+          v.action === 'rename-by-ref' &&
+          v.reader === 'consumer:navigation.ref' &&
+          v.at1x > 0 &&
+          v.at4x > 0,
+      ),
+    ).toBe(true)
     // Every reader produced judged counts, so a rename cannot empty the gate.
-    for (const name of READERS)
-      expect(verdicts.some((verdict) => verdict.reader === `consumer:${name}`)).toBe(true)
+    const measured = new Set(verdicts.map((verdict) => verdict.reader))
+    expect([...READERS].filter((name) => !measured.has(`consumer:${name}`))).toEqual([])
     const failing = verdicts.filter(
       (verdict) =>
         !verdict.passed && JUDGED.test(verdict.reader) && !SIDEBAR_MODEL.test(verdict.reader),

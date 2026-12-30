@@ -12,7 +12,7 @@ import { join } from 'node:path'
 import { asSessionId } from '@podium/model'
 import type { RuntimeEvent } from '@podium/protocol/daemon'
 import { createAgentStateOwner } from '../agent-state/owner'
-import { openAgentStateStore } from '../db'
+import { openAgentStateStore, openHeldSessionStore } from '../db'
 import { testReportStore } from './report-store'
 
 const [dir, run] = process.argv.slice(2)
@@ -26,6 +26,14 @@ const progress = join(dir, `progress-${run}.log`)
 const generation = Number(run) + 1
 const start = Date.parse(owner.current(sessionId)?.since ?? '2026-12-01T00:00:00.000Z') + 1000
 owner.onReattach(sessionId, undefined)
+// A session the daemon holds: only those are caught up at the next start.
+openHeldSessionStore(reports.db, reports).hold({
+  sessionId,
+  durableLabel: 'podium-kill-session',
+  agentKind: 'claude-code',
+  cwd: '/work',
+  state: 'starting',
+})
 
 let seq = 0
 const change = (kind: string, ms: number): RuntimeEvent =>

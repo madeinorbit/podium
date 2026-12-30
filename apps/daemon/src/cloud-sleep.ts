@@ -5,11 +5,12 @@
  */
 import { createLogger } from '@podium/logger'
 import {
-  type AgentRuntimeState,
+  type AgentState,
   asSessionId,
   CLOUD_SLEEP_SETTING,
   CloudSleepAfterMinutes,
   type SessionId,
+  stillAtWork,
 } from '@podium/model'
 import {
   type MachineReportBody,
@@ -31,8 +32,9 @@ interface SleepDeps {
   settings: Pick<DaemonSettings, 'currentSetting' | 'registerSettingHandler'>
   commands: Pick<CommandKinds, 'register'>
   rows(): readonly Pick<HeldSessionRecord, 'sessionId' | 'agentKind' | 'state'>[]
-  state(id: SessionId): AgentRuntimeState | undefined
-  workBeyondTurn(id: SessionId): Promise<boolean>
+  state(id: SessionId): AgentState | undefined
+  /** What else keeps a session's program busy: a message on its way, typed text, a request. */
+  sessionBusy(id: SessionId): Promise<boolean>
   terminals(): string[]
   viewer(): boolean
   commandRunning(): boolean
@@ -78,12 +80,8 @@ export function createCloudSleep(deps: SleepDeps) {
       const state = deps.state(sessionId)
       if (
         row.state !== 'running' ||
-        state?.phase === 'working' ||
-        state?.phase === 'compacting' ||
-        state?.awaitingSubagents ||
-        state?.nativeSubagentCount ||
-        state?.nativeSubagents?.length ||
-        (await deps.workBeyondTurn(sessionId))
+        (state && stillAtWork(state)) ||
+        (await deps.sessionBusy(sessionId))
       ) {
         yield { reason: 'session', sessionId, program: row.agentKind }
       }

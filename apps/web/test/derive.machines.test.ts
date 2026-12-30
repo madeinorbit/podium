@@ -42,7 +42,7 @@ const makeSession = (machineId: string | undefined, createdAt: string): SessionM
     cwd: '/src/app',
     status: 'live',
     createdAt,
-    lastActiveAt: createdAt,
+    activityAt: createdAt,
     origin: { kind: 'spawn' },
     archived: false,
     machineId,

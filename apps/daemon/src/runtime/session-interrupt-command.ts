@@ -26,7 +26,7 @@
  */
 import { type AgentSessionHandle, isDriverRefusal } from '@podium/harness/driver/host'
 import { createLogger } from '@podium/logger'
-import { type AgentRuntimeState, asSessionId, hasTurnEnded, type SessionId } from '@podium/model'
+import { type AgentState, asSessionId, hasTurnEnded, type SessionId } from '@podium/model'
 import {
   SessionInterruptCommandBody,
   type SessionInterruptCommandResult,
@@ -46,9 +46,9 @@ export interface SessionInterruptCommandDeps {
   /** The driver handle holding the session; `undefined` once its process is gone. */
   handle(sessionId: SessionId): Pick<AgentSessionHandle, 'interrupt'> | undefined
   /** This daemon's stored agent state of the session. */
-  state(sessionId: SessionId): AgentRuntimeState | undefined
+  state(sessionId: SessionId): AgentState | undefined
   /** Hear every change of a stored agent state. Returns the unsubscribe. */
-  onStateChange(listener: (sessionId: SessionId, state: AgentRuntimeState) => void): () => void
+  onStateChange(listener: (sessionId: SessionId) => void): () => void
   /**
    * A shell's stop: type its abort key into its terminal. `typed`, or `no-terminal` when this
    * daemon holds none for it; `undefined` for a session that is not a shell.
@@ -80,7 +80,7 @@ function refusalReason(error: unknown): string {
 }
 
 /** The turn has ended, by this daemon's state. A session with no state yet cannot say: no. */
-const turnEnded = (state: AgentRuntimeState | undefined, turn: string | undefined): boolean =>
+const turnEnded = (state: AgentState | undefined, turn: string | undefined): boolean =>
   state !== undefined && hasTurnEnded(state, turn)
 
 export function sessionInterruptCommand(

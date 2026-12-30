@@ -9,11 +9,11 @@ import {
 } from '@podium/client-core/test-support/reference-commands'
 import type { ScreenState, UiStore } from '@podium/client-core/ui'
 import type { PendingRows } from '@podium/client-graph/shared/row-source'
+import { withAgentNow } from '@podium/client-graph/shared/session-activity'
 import type { IssueProjection } from '@podium/model'
 import {
   dedupeSessionsByResume,
   repositoriesFromCheckouts,
-  type SessionMeta,
   serverMoveEligibilityOf,
 } from '@podium/model'
 import { compareShallow, reaction, runInAction } from 'mobx'
@@ -123,7 +123,12 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
         repos: replica.rows('repos'),
         machines: replica.rows('machines'),
         userStatesLoaded: replica.sessionUserStatesLoaded?.(),
-      }),
+      }).map((row) =>
+        withAgentNow(
+          row,
+          'live' in runtime ? runtime.live.sessionActivityFeed.get(row.sessionId) : undefined,
+        ),
+      ),
     )
     const prompts = log?.spawnPrompts ?? new Map<string, string>()
     // Machines and repositories are records (POD-6644): my machines joined with
@@ -203,7 +208,7 @@ export function referenceState<T extends import('@podium/client-core/api').Podiu
   })
 }
 
-export function dedupeSessions<T extends SessionMeta>(rows: T[]): T[] {
+export function dedupeSessions<T extends SessionView>(rows: T[]): T[] {
   return rows.length === 0 ? rows : dedupeSessionsByResume(rows)
 }
 
@@ -239,8 +244,13 @@ export function issueActivityAt(
     if (subtree.has(other.id) && other.updatedAt > latest) latest = other.updatedAt
   }
   for (const session of sessions) {
-    if (session.issueId && subtree.has(session.issueId) && session.lastActiveAt > latest) {
-      latest = session.lastActiveAt
+    if (
+      session.issueId &&
+      subtree.has(session.issueId) &&
+      session.turnFinishedAt &&
+      session.turnFinishedAt > latest
+    ) {
+      latest = session.turnFinishedAt
     }
   }
   return latest

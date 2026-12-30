@@ -12,9 +12,11 @@
  * of Alice's that one of her sessions started and coordinates.
  */
 
-import { asIssueId, asSessionId, type IssueId, pinRowId } from '@podium/model'
+import { type AgentState, asIssueId, asSessionId, type IssueId, pinRowId } from '@podium/model'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { TASKS_VISIBLE_TO_ALL_MEMBERS } from './modules/issues/registry'
+import { reportToServer } from './test-support/machine-reports'
+import { sessionColumns } from './test-support/session-columns'
 import {
   changedIds,
   MEMBERS,
@@ -357,6 +359,44 @@ describe('MU-06: no path carries Alice’s execution-private task fields to Bob'
       expect(summary.title).not.toBe('')
     }
     expect((await summaryOf('alice')).sessionSummaries).toEqual(bob.sessionSummaries)
+  })
+
+  it('D13: a teammate sees live only while the session works, whatever else it does (POD-9454)', async () => {
+    const at = (minute: number) => `2099-01-01T10:0${minute}:00.000Z`
+    const summary = async (minute: number, state: AgentState) => {
+      const refusal = await reportToServer(
+        f.handle.registry,
+        f.machines.alice,
+        'sessionAgentState',
+        { sessionId: f.sessions.alice, state, observedAt: at(minute) },
+      )
+      expect(refusal).toBeUndefined()
+      const { sessionSummaries } = (await (
+        await f.as('bob')
+      ).trpc.issues.get.query({ id: f.tasks.alice } as never)) as {
+        sessionSummaries: Array<{ owner: string | null; title: string; state: string }>
+      }
+      const hers = sessionSummaries.filter((s) => s.owner === MEMBERS.alice.id)
+      expect(hers.map((s) => Object.keys(s).sort())).toEqual([['owner', 'state', 'title']])
+      return hers[0]?.state
+    }
+    expect(await summary(1, { state: 'working', since: at(1) })).toBe('live')
+    const command = { agents: 0, commands: 1, timers: 0 }
+    const waiting: AgentState = { state: 'idle', since: at(2), waitingOn: command }
+    expect(await summary(2, waiting)).toBe('idle')
+    expect(await summary(3, { state: 'blocked', since: at(3) })).toBe('idle')
+    expect(await summary(4, { state: 'error', since: at(4) })).toBe('idle')
+    expect(await summary(5, { state: 'unknown', since: at(5) })).toBe('idle')
+    const registry = f.handle.registry
+    const writer = registry.live.sessions.serverWriter
+    const columns = sessionColumns(registry)
+    await columns.setOffer(writer, { sessionId: f.sessions.alice, message: 'Review?', actions: [] })
+    try {
+      expect(await summary(6, { state: 'working', since: at(6) })).toBe('live')
+      expect(await summary(7, { state: 'idle', since: at(7) })).toBe('idle')
+    } finally {
+      await columns.clearOffer(writer, f.sessions.alice)
+    }
   })
 
   it('listings, search, tree, graph and counts: Bob sees the task without its pointers', async () => {

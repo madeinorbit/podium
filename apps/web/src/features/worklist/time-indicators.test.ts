@@ -28,19 +28,20 @@ function session(over: Partial<SessionViewInput>): SessionView {
     agentKind: 'claude-code',
     title: 't',
     cwd: '/w',
-    status: 'running',
+    status: 'live',
+    machineOnline: true,
     createdAt: '2026-07-12T10:00:00Z',
-    lastActiveAt: '2026-07-12T10:30:00Z',
+    activityAt: '2026-07-12T10:30:00Z',
     origin: 'user',
     archived: false,
     readAt: null,
     unread: false,
     ...over,
-  } as SessionView
+  } as unknown as SessionView
 }
 
-function agentState(phase: 'working' | 'idle', since: string): SessionView['agentState'] {
-  return { phase, since, nativeSubagentCount: 0 }
+function agentState(state: 'working' | 'idle', since: string): SessionView['agentState'] {
+  return { state, since }
 }
 
 describe('workingSinceMs', () => {
@@ -65,7 +66,7 @@ describe('workingSinceMs', () => {
     })
     expect(workingSinceMs([a, b, idle])).toBe(Date.parse('2026-07-12T09:50:00Z'))
   })
-  test('busy shell without agentState falls back to lastActiveAt', () => {
+  test('busy shell without agentState falls back to activityAt', () => {
     const shell = session({ agentKind: 'shell', busy: true, agentState: undefined })
     expect(workingSinceMs([shell])).toBe(Date.parse('2026-07-12T10:30:00Z'))
   })

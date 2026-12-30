@@ -146,13 +146,12 @@ describe('session end follow-ups without a relay', () => {
     await expectClosed()
   })
 
-  it('does not schedule end follow-ups for title or agent-state changes', async () => {
+  it('does not schedule end follow-ups for a title change', async () => {
     const row = await store.sessions.getSession(SESSION)
     if (!row) throw new Error('test session missing')
     await seedSessionRow(store, fixtureWriteScope(), {
       ...row,
       title: 'Renamed',
-      agentState: { phase: 'working', since: FOLLOW_UP_AT, nativeSubagentCount: 0 },
     })
     expect(await scheduledReactions(store)).toEqual([])
   })
@@ -303,11 +302,9 @@ describe('session end follow-ups without a relay', () => {
     )
     const asking = service.onStateChanged({
       sessionId: SESSION,
-      prev: undefined,
       next: {
-        phase: 'needs_user',
+        state: 'blocked',
         since: FOLLOW_UP_AT,
-        nativeSubagentCount: 0,
         need: { kind: 'question' },
       },
     })

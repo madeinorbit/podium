@@ -1,6 +1,6 @@
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { headerView } from './header-views'
-import { liveFixture } from './live-fixture'
+import { reportAgents } from './live-fixture'
 import { omitGone } from './lookup'
 import { settingsView } from './settings-views'
 // @vitest-environment happy-dom
@@ -179,7 +179,7 @@ function fixture(scale = 1, bootOnly = false) {
         cwd: '/query/other',
         status: 'exited',
         stoppedAt: old,
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
         refRepoId: 'query-repo',
         refSeq:
@@ -202,8 +202,8 @@ function fixture(scale = 1, bootOnly = false) {
       status: 'live',
       issueId: 'cold-issue-0',
       machineId: 'query-host',
-      lastActiveAt: '2026-10-02T12:00:00Z',
-      agentState: { phase: 'working', since: '2026-10-03T12:00:00Z' },
+      activityAt: '2026-10-02T12:00:00Z',
+      agentState: { state: 'working', since: '2026-10-03T12:00:00Z' },
     }),
   )
   rows.push(session('a-twin', { resume: { kind: 'codex-thread', value: 'query-twin' } }))
@@ -211,7 +211,7 @@ function fixture(scale = 1, bootOnly = false) {
     session('z-twin', {
       status: 'hibernated',
       resume: { kind: 'codex-thread', value: 'query-twin' },
-      lastActiveAt: '2020-01-02T00:00:00Z',
+      activityAt: '2020-01-02T00:00:00Z',
     }),
   )
   rows.push({
@@ -233,8 +233,8 @@ function fixture(scale = 1, bootOnly = false) {
     settings: true,
     schedule: () => () => {},
   })
+  reportAgents(pool).metric('query-host', { machineId: 'query-host' } as never)
   pool.apply({ type: 'replace', rows })
-  liveFixture(pool).metric('query-host', { machineId: 'query-host' } as never)
   const mobile = new MobileInboxSource(
     { replica: { getCursor: () => 1, subscribeCursor: () => () => {} } } as never,
     pool,
@@ -425,7 +425,7 @@ describe('readers behind declared cold questions', () => {
       session('menu-a-twin', { resume: { kind: 'codex-thread', value: 'menu-thread' } }),
       session('menu-z-twin', {
         resume: { kind: 'codex-thread', value: 'menu-thread' },
-        lastActiveAt: '2020-01-02T00:00:00Z',
+        activityAt: '2020-01-02T00:00:00Z',
       }),
     ]
     const publish = (changed: RowRecord[]) => {
@@ -597,7 +597,7 @@ describe('readers behind declared cold questions', () => {
       const session = f.rows.find((row) => row.id === 'host')!
       const unchangedMembership = {
         ...session,
-        value: { ...(session.value as object), agentState: { phase: 'idle' } },
+        value: { ...(session.value as object), agentState: { state: 'idle', outcome: 'done' } },
       } as RowRecord
       f.pool.apply({ type: 'update', rows: [unchangedMembership] })
       expect(reads).toHaveBeenCalledTimes(1)
@@ -619,7 +619,7 @@ describe('readers behind declared cold questions', () => {
     const resident = {
       kind: 'session',
       id: 'resident',
-      value: { sessionId: 'resident', cwd: '/resident', status: 'live', lastActiveAt: old },
+      value: { sessionId: 'resident', cwd: '/resident', status: 'live', activityAt: old },
     } as RowRecord
     pool.apply({ type: 'replace', rows: [resident] })
     let observedCount = 0
@@ -735,7 +735,7 @@ describe('readers behind declared cold questions', () => {
           sessionId: 'resident',
           cwd: '/resident',
           status: 'live',
-          lastActiveAt: '2026-10-03T12:00:00Z',
+          activityAt: '2026-10-03T12:00:00Z',
         },
       },
       {
@@ -746,7 +746,7 @@ describe('readers behind declared cold questions', () => {
           cwd: '/history',
           status: 'exited',
           stoppedAt: old,
-          lastActiveAt: '2026-10-02T12:00:00Z',
+          activityAt: '2026-10-02T12:00:00Z',
         },
       },
     ]
@@ -761,7 +761,7 @@ describe('readers behind declared cold questions', () => {
         {
           kind: 'session',
           id: 'resident',
-          value: { sessionId: 'resident', cwd: '/resident', status: 'live', lastActiveAt: old },
+          value: { sessionId: 'resident', cwd: '/resident', status: 'live', activityAt: old },
         },
       ],
     })
@@ -791,7 +791,7 @@ describe('readers behind declared cold questions', () => {
       // copy must reveal the cold runner-up, rather than returning zero.
       f.pool.apply({
         type: 'update',
-        rows: [{ kind: 'session', id: 'host', value: { ...host, lastActiveAt: old } } as RowRecord],
+        rows: [{ kind: 'session', id: 'host', value: { ...host, activityAt: old } } as RowRecord],
       })
       const before = f.index.readerActivityVisits
       expect(f.pool.queries.activity(question)).toBe(Date.parse('2020-01-02T00:00:00Z'))
@@ -804,7 +804,7 @@ describe('readers behind declared cold questions', () => {
           {
             kind: 'session',
             id: 'host',
-            value: { ...host, lastActiveAt: '2027-01-01T00:00:00Z' },
+            value: { ...host, activityAt: '2027-01-01T00:00:00Z' },
           } as RowRecord,
         ],
       })
@@ -825,7 +825,7 @@ describe('readers behind declared cold questions', () => {
           sessionId: `activity-${n}`,
           cwd: `/activity-${n}/worktree`,
           status: 'live',
-          lastActiveAt: '2027-01-01T00:00:00Z',
+          activityAt: '2027-01-01T00:00:00Z',
         },
       })) as RowRecord[],
     })
@@ -857,7 +857,7 @@ describe('readers behind declared cold questions', () => {
           {
             kind: 'session',
             id,
-            value: { sessionId: id, cwd, status: 'live', lastActiveAt: at },
+            value: { sessionId: id, cwd, status: 'live', activityAt: at },
           } as RowRecord,
         ],
       })

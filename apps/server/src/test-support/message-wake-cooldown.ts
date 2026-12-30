@@ -96,7 +96,7 @@ async function seed(registry: SessionRegistry, { machineId }: { machineId: Machi
           exitCode: null,
           durableLabel: `podium-${id}`,
           createdAt: new Date().toISOString(),
-          lastActiveAt: new Date().toISOString(),
+          finalActivityAt: new Date().toISOString(),
           lastResumedAt: null,
           archived: false,
           workState: null,

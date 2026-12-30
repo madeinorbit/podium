@@ -195,7 +195,7 @@ function session(id: string): SessionRow {
     spawnFailure: null,
     durableLabel: 'label',
     createdAt: T0,
-    lastActiveAt: T0,
+    finalActivityAt: T0,
     geometry: { cols: 80, rows: 24 },
     archived: false,
     workState: null,

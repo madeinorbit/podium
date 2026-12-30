@@ -3,6 +3,7 @@
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'
@@ -56,6 +57,7 @@ async function mount(roster = false) {
     const pool = useWorklistPool()
     useEffect(() => {
       runtime = owner
+      if (pool) reportAgents(pool, undefined, fixture.replica, fixture.running)
       ready = pool !== null
     }, [owner, pool])
     return (
@@ -105,14 +107,14 @@ describe('old and pool header rendering', () => {
           name: 'First agent',
           displayRef: 'S-101',
           status: 'live',
-          lastActiveAt: new Date().toISOString(),
+          activityAt: new Date().toISOString(),
           agentState: { phase: 'working', since: new Date().toISOString() },
         })
         header.fixture.patch('session', 'synthetic-session-2', {
           name: 'Second agent',
           displayRef: 'S-102',
           status: 'live',
-          lastActiveAt: new Date().toISOString(),
+          activityAt: new Date().toISOString(),
           agentState: { phase: 'compacting', since: new Date().toISOString() },
         })
       })

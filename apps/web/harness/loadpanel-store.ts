@@ -46,7 +46,7 @@ const session = (id: string, title: string, phase: 'idle' | 'working' | 'needs_u
   machineId: asMachineId('vmi34'),
   agentKind: 'claude-code',
   cwd: '/home/podium/podium',
-  lastActiveAt: '2026-08-24T09:00:00.000Z',
+  activityAt: '2026-08-24T09:00:00.000Z',
 })
 
 const sessions = [

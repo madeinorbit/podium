@@ -15,7 +15,7 @@ function session(over: Partial<SliceSession>): SliceSession {
     sessionId: 's',
     issueId: 'A',
     cwd: '/wt/a',
-    lastActiveAt: '2026-09-20T11:00:00Z',
+    activityAt: '2026-09-20T11:00:00Z',
     ...over,
   }
 }

@@ -13,7 +13,7 @@
  * ---------------------------------------------------------------------------
  * IT OBSERVES; IT DOES NOT INTERCEPT
  * ---------------------------------------------------------------------------
- * The aggregate subscribes to `session.stateChanged` on the event bus and to
+ * The aggregate subscribes to `session.agentStateChanged` on the event bus and to
  * `session.exited`. It is downstream of every existing path: the chat card still
  * renders from `agentState`, the inbox still nudges, `issues.answerQuestion`
  * still works unchanged. Nothing in the old flow consults this module, which is
@@ -40,13 +40,7 @@
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { createLogger, describeError } from '@podium/logger'
-import {
-  AgentRuntimeState,
-  type MachineId,
-  type SessionId,
-  type SessionMeta,
-  type UserId,
-} from '@podium/model'
+import type { AgentState, MachineId, SessionId, SessionMeta, UserId } from '@podium/model'
 import type {
   InteractionAnswer,
   InteractionAnswerability,
@@ -65,16 +59,18 @@ import type { TurnEvent } from '@podium/protocol/daemon'
 import { TRPCError } from '@trpc/server'
 import { afterCommit } from '../../store/executor/executor'
 import type { InteractionRow, InteractionsRepository } from '../../store/interactions'
-import type { AnswerDeliveryResult } from '../interactions/answer-delivery'
+import { type AnswerDeliveryResult, asksQuestion } from '../interactions/answer-delivery'
 import type { InboxPrincipalReference } from '../sessions/inbox'
 import type { OrderAnswerInput } from './answer-command'
 import { defaultAnswerFor, resolveAnswerText } from './answers'
 import { sessionScopedInteractionId } from './identity'
 import { materializeFailure } from './materialize'
 import {
+  asksForPlan,
   hasReliableIdentity,
   type InteractionAskSpec,
   interactionFingerprint,
+  isPlanPermission,
   type QuestionPromptInput,
   synthesizeAsk,
 } from './synthesis'
@@ -99,7 +95,7 @@ const TRANSCRIPT_TAIL = 50
  * observation moved is how a session ends up blocked on a prompt whose row was
  * deleted out from under it (POD-2414).
  *
- * `hook` and `screen-classifier` are exactly the two `sourceFor` can return.
+ * `hook` and `screen-classifier` are exactly the two `synthesizeAsk` can return.
  */
 const STATE_DERIVED_SOURCES: ReadonlySet<InteractionSource> = new Set(['hook', 'screen-classifier'])
 
@@ -165,8 +161,8 @@ const REFUSAL_RETIRES_ASK: ReadonlySet<AnswerRefusalReason> = new Set([
 export interface StoredSession {
   /** The session is gone or exited: nothing it asks is answerable any more. */
   readonly ended: boolean
-  /** The agent state stored on the row (`sessions.agent_state_json`); `undefined` when none. */
-  readonly agentState: AgentRuntimeState | undefined
+  /** What the session does now, from its saved agent state; `undefined` when it is gone. */
+  readonly agentState: AgentState | undefined
 }
 
 /**
@@ -277,7 +273,7 @@ export interface InteractionServiceDeps {
    * ended or has none. Read when a question's item is stored ({@link
    * InteractionService.onQuestionItemStored}).
    */
-  storedAgentState?(sessionId: SessionId): Promise<AgentRuntimeState | undefined>
+  storedAgentState?(sessionId: SessionId): Promise<AgentState | undefined>
   /** The transcript tail, for reading a live menu's options at synthesis time. */
   readTranscript(input: {
     sessionId: SessionId
@@ -312,27 +308,18 @@ export interface InteractionServiceDeps {
 
 /**
  * IS `next` STILL THE SESSION'S STORED AGENT STATE (POD-8108)? Read inside a state handler's write
- * transaction: the same `phase`, the same `since` and an equal `need`. Counters (the working time
- * total, subagents) do not make another state. An ended session, or one with no stored state,
- * has none of its states current. Both sides go through the state's schema, so a value the store
- * parsed and one the report carried compare by what they say.
+ * transaction: the same `state`, the same `since` and an equal `need`. Counters (the working time
+ * total, the work left behind) do not make another state. An ended session, or one with no stored
+ * state, has none of its states current. Both sides are read from the saved form.
  */
-export function stillCurrent(stored: StoredSession, next: AgentRuntimeState): boolean {
+export function stillCurrent(stored: StoredSession, next: AgentState): boolean {
   if (stored.ended || stored.agentState === undefined) return false
-  const was = canonicalState(stored.agentState)
-  const now = canonicalState(next)
+  const was = stored.agentState
   return (
-    was.phase === now.phase &&
-    was.since === now.since &&
-    isDeepStrictEqual(was.need ?? null, now.need ?? null)
+    was.state === next.state &&
+    was.since === next.since &&
+    isDeepStrictEqual(was.need ?? null, next.need ?? null)
   )
-}
-
-/** The state as its schema reads it; as JSON carries it when it does not parse. */
-function canonicalState(state: AgentRuntimeState): AgentRuntimeState {
-  const json = JSON.parse(JSON.stringify(state)) as AgentRuntimeState
-  const parsed = AgentRuntimeState.safeParse(json)
-  return parsed.success ? parsed.data : json
 }
 
 /** An answer only the resident session can type, asked of a process that holds none. */
@@ -347,7 +334,10 @@ export interface AnswerInput {
   /** An already-typed answer — a structured surface's path. */
   answer?: InteractionAnswer
   answeredBy: InteractionAnsweredBy
+  /** Who presses the answer: the server, on the caller's behalf. */
   principal: InboxPrincipalReference
+  /** The person who answered, when one did: an answer sent as a message is theirs. */
+  person?: InboxPrincipalReference
 }
 
 export class InteractionService {
@@ -572,14 +562,13 @@ export class InteractionService {
    * BOTH HALVES MATTER. Opening without closing would leave a permission ask
    * open forever after the operator answered it in the terminal — the aggregate
    * would then be lying about which sessions are blocked, which is worse than
-   * not having it. Leaving `needs_user` (or `idle`-in-plan-mode) is the
-   * observable proof the ask is gone, whoever resolved it.
+   * not having it. Leaving `blocked` is the observable proof the ask is gone,
+   * whoever resolved it.
    */
   async onStateChanged(
     input: {
       sessionId: SessionId
-      prev: AgentRuntimeState | undefined
-      next: AgentRuntimeState
+      next: AgentState
     },
     /** The machine process's delivery: whether the session's driver owns its asks. */
     delivery?: InteractionDelivery,
@@ -597,13 +586,16 @@ export class InteractionService {
         return
       }
       const driverOwned = await delivery?.contractRouted?.(input.sessionId)
-      if (driverOwned && input.next.phase === 'needs_user') return
+      // The driver raises its session's questions and permission requests itself, also one it
+      // cannot read. A plan and a sign-in come from the state alone.
+      const { state, need } = input.next
+      if (driverOwned && state === 'blocked' && !asksForPlan(need) && need?.kind !== 'auth') return
       const questionOptions =
-        input.next.phase === 'needs_user' && input.next.need?.kind === 'question'
+        input.next.state === 'blocked' && input.next.need?.kind === 'question'
           ? await this.readQuestionOptions(input.sessionId)
           : undefined
       const provider =
-        input.next.phase === 'errored'
+        input.next.state === 'error' || input.next.need?.kind === 'auth'
           ? await this.deps.loginProviderForSession?.(input.sessionId)
           : undefined
       const ask = synthesizeAsk(input.sessionId, input.next, {
@@ -615,7 +607,7 @@ export class InteractionService {
       // already reported with a disposition the legacy arm cannot see.
       if (
         ask?.spec.kind === 'recovery' &&
-        input.next.phase === 'errored' &&
+        input.next.state === 'error' &&
         (await this.causalStreamOwnsFailures(input.sessionId))
       ) {
         return
@@ -625,6 +617,15 @@ export class InteractionService {
       const owns = (row: InteractionRow): boolean =>
         STATE_DERIVED_SOURCES.has(row.source) &&
         !(driverOwned && (row.kind === 'question' || row.kind === 'permission'))
+      // A TERMINAL DRIVER THAT RESTARTED NO LONGER KNOWS ITS OWN MENU: it raises the one that stands
+      // under a new id, or none when it was answered meanwhile, so it never closes this row. A
+      // state that began after the menu and asks nothing is proof that the menu is gone.
+      const outlived = (row: InteractionRow): boolean =>
+        driverOwned === true &&
+        state !== 'unknown' &&
+        row.answerable === 'keystroke-emulated' &&
+        (row.kind === 'question' || row.kind === 'permission') &&
+        Date.parse(row.askedAt) < Date.parse(input.next.since)
       if (!ask) {
         // SUPERSEDED, not expired: the overwhelmingly common cause is a person
         // answering at the terminal, which is a resolution. A list that
@@ -633,7 +634,7 @@ export class InteractionService {
           input.sessionId,
           input.next,
           'the session left the asking state',
-          owns,
+          (row) => owns(row) || outlived(row),
         )
         return
       }
@@ -653,7 +654,7 @@ export class InteractionService {
           if (!stillCurrent(stored, input.next)) {
             log.debug('a newer agent state was stored; this ask is not opened', {
               sessionId: input.sessionId,
-              phase: input.next.phase,
+              state: input.next.state,
             })
             return false
           }
@@ -682,7 +683,7 @@ export class InteractionService {
    * state that moved meanwhile has its own handler.
    */
   async onQuestionItemStored(sessionId: SessionId, delivery?: InteractionDelivery): Promise<void> {
-    let state: AgentRuntimeState | undefined
+    let state: AgentState | undefined
     try {
       state = await this.deps.storedAgentState?.(sessionId)
     } catch (err) {
@@ -692,8 +693,8 @@ export class InteractionService {
       })
       return
     }
-    if (state?.phase !== 'needs_user' || state.need?.kind !== 'question') return
-    await this.onStateChanged({ sessionId, prev: state, next: state }, delivery)
+    if (!state || !asksQuestion(state)) return
+    await this.onStateChanged({ sessionId, next: state }, delivery)
   }
 
   /**
@@ -703,12 +704,13 @@ export class InteractionService {
    * A SESSION WITH NOTHING THIS CLOSER OWNS OPENS NO TRANSACTION: most state changes ask nothing
    * and have nothing open, and this keeps them at the one read they cost before. Skipping is
    * safe because the rows it owns (`hook`, `screen-classifier`) are inserted by a state handler
-   * only while its own state is the stored one. If this state is current, such an insert after
+   * only while its own state is the stored one (a terminal driver's row it missed is closed by
+   * the driver, or by the next state). If this state is current, such an insert after
    * the read is this state's own (none: it asks nothing); if it is stale, it closes nothing.
    */
   private async closeForState(
     sessionId: SessionId,
-    next: AgentRuntimeState,
+    next: AgentState,
     why: string,
     only: (row: InteractionRow) => boolean,
   ): Promise<void> {
@@ -717,7 +719,7 @@ export class InteractionService {
       if (!stillCurrent(stored, next)) {
         log.debug('a newer agent state was stored; its handler closes the asks', {
           sessionId,
-          phase: next.phase,
+          state: next.state,
         })
         return
       }
@@ -865,6 +867,8 @@ export class InteractionService {
     const interaction = input.ev.interaction
     if (interaction.sessionId !== input.sessionId)
       throw new TRPCError({ code: 'BAD_REQUEST', message: 'interaction session mismatch' })
+    // A plan on a terminal is one card, and the session's state raises it ({@link asksForPlan}).
+    if (interaction.answerable === 'keystroke-emulated' && isPlanPermission(interaction)) return
     // ANOTHER SESSION'S ID IS NOT A CONFLICT (POD-7763): this session's ask
     // takes its session-scoped id, a distinct interaction. Refusing it
     // stalled the board projection on 2026-11-30.
@@ -1219,7 +1223,7 @@ export class InteractionService {
     // Lost the race with a concurrent answer — the other one is the answer.
     if (!claimed) return { ok: false, reason: 'already-answered' }
 
-    const delivered = await this.deliver(row, answer, input.principal, delivery)
+    const delivered = await this.deliver(row, answer, input, delivery)
     /**
      * A TYPED REFUSAL, AND THE REASON DECIDES (POD-2414 re-verdict, P0/1).
      *
@@ -1377,9 +1381,9 @@ export class InteractionService {
    * driver. The driver refuses an answer it cannot type and nothing is sent —
    * see the terminal driver's `answer()`, whose refusal keeps the ask open.
    *
-   * PROSE IS EXCLUDED, and it is not a hedge. A `plan-approval`, `login` or
+   * PROSE IS EXCLUDED, and it is not a hedge. A `login` or
    * `recovery` answer is not a menu selection — it is text delivered as an
-   * ordinary turn over the durable send path, which is why these three are the
+   * ordinary turn over the durable send path, which is why these two are the
    * exact set {@link deliver} gives `textFallback`. The synthesis that raises
    * them says the same thing in the other direction: they are deliberately NOT
    * `structured` because "the ANSWER is prose the durable send path delivers,
@@ -1387,8 +1391,8 @@ export class InteractionService {
    * `structured` would route it to a driver with nothing to reply to." Routing
    * them here would do precisely that.
    *
-   * A `permission` answer never reaches this function at all — POD-707 refuses
-   * it before the row is claimed, and that is unchanged.
+   * A keystroke `permission` or `plan-approval` answer never reaches this function
+   * at all: {@link unsupportedAnswerReason} refuses it before the row is claimed.
    */
   private async answeredByDriver(
     row: InteractionRow,
@@ -1397,9 +1401,7 @@ export class InteractionService {
   ): Promise<boolean> {
     if (row.answerable === 'structured') return true
     if (row.answerable !== 'keystroke-emulated') return false
-    if (answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery') {
-      return false
-    }
+    if (answer.kind === 'login' || answer.kind === 'recovery') return false
     // Persisted provenance, independent of a later binding's delivery mode.
     // These fingerprints are minted only by the admitted runtime ingress.
     if (row.fingerprint === `runtime:${row.id}`) return true
@@ -1416,7 +1418,7 @@ export class InteractionService {
   private async deliver(
     row: InteractionRow,
     answer: InteractionAnswer,
-    principal: InboxPrincipalReference,
+    { principal, person }: Pick<AnswerInput, 'principal' | 'person'>,
     delivery: InteractionDelivery,
   ): Promise<{
     ok: boolean
@@ -1493,26 +1495,29 @@ export class InteractionService {
         refusal: 'not-yet-supported',
       }
     }
+    const isMessage = answer.kind === 'login' || answer.kind === 'recovery'
+    // These asks come from a turn that failed. A terminal agent then takes a person's words at
+    // once and holds the server's back (POD-9036), so the person's answer goes out as theirs.
+    // "Stop waiting" does not: sent at once it would only start the next failing turn.
+    const asPerson = isMessage && !(answer.kind === 'login' && answer.outcome === 'cancelled')
     try {
       const result = await delivery.deliver({
         sessionId: row.sessionId,
         answer: text,
-        principal,
-        // A plan verdict and a login report are PROSE, not menu digits: there is
-        // no native menu for them, and the durable resumeAndSend path is how
-        // they reach the agent. A permission or question answer must hit the
+        principal: asPerson ? (person ?? principal) : principal,
+        // A login report is PROSE, not menu digits: there is
+        // no native menu for it, and the durable resumeAndSend path is how
+        // it reaches the agent. A permission or question answer must hit the
         // live menu, so it gets no fallback — free text landing on top of an
         // open menu is the failure the delivery gate exists to prevent.
         //
-        // A `recovery` verdict joins them (POD-2414): a resume decision and a
+        // A `recovery` verdict joins it (POD-2414): a resume decision and a
         // failure acknowledgement are prose too, and the ask that carries them
         // is raised precisely when there is no menu — at startup, or after a
         // turn died. `resumeAndSend` is the path that wakes a parked session and
         // queues while one is still starting, which is what makes a STARTING
         // recovery answerable instead of deadlocked.
-        ...(answer.kind === 'plan-approval' || answer.kind === 'login' || answer.kind === 'recovery'
-          ? { textFallback: true }
-          : {}),
+        ...(isMessage ? { textFallback: true } : {}),
       })
       // ALSO TYPED, and this is the correction that matters (POD-2414 third
       // pass). Every `ok: false` from the delivery gate is a PRE-SEND refusal —
@@ -1619,6 +1624,15 @@ export function unsupportedAnswerReason(
       'pressed programmatically. Answer it at the terminal.'
     )
   }
+  // A PLAN DIALOG TAKES NO PROSE. A terminal reports a plan only while its dialog stands, and a
+  // message goes in only once the dialog is gone: a verdict sent as one closed the card, reached
+  // nobody and was dropped. Its rows vary like a permission's, so nothing presses them either.
+  if (row.kind === 'plan-approval') {
+    return (
+      'a plan waiting in a terminal dialog cannot be answered from outside: a message cannot ' +
+      'reach the agent while the dialog is open. Answer it at the terminal.'
+    )
+  }
   return null
 }
 
@@ -1629,13 +1643,13 @@ export function unsupportedAnswerReason(
  * filled with a guess: an elicitation is a form, and typing something at a
  * terminal that is waiting for structured content would be worse than refusing.
  *
- * There is NO `permission` arm, and its absence is the POD-707 rule made
- * structural — see {@link unsupportedAnswerReason}. A permission answer never
- * reaches this function.
+ * A `permission` or a `plan-approval` has none either: {@link unsupportedAnswerReason}
+ * refuses both before they get here.
  */
 function deliverableText(answer: InteractionAnswer): string | null {
   switch (answer.kind) {
     case 'permission':
+    case 'plan-approval':
       return null
     case 'question': {
       // The digit path takes 1-based indices; `matchAnswerToOptions` reads a
@@ -1646,10 +1660,6 @@ function deliverableText(answer: InteractionAnswer): string | null {
       if (first.text !== undefined) return first.text
       return first.optionIndices.join(',')
     }
-    case 'plan-approval':
-      return answer.decision === 'approve'
-        ? 'Approved — go ahead with the plan.'
-        : `Not yet.${answer.feedback ? ` ${answer.feedback}` : ''}`
     case 'login':
       return answer.outcome === 'completed'
         ? 'The credential has been refreshed — please retry.'

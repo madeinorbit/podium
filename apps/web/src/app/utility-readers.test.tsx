@@ -61,7 +61,7 @@ const session = {
   archived: false,
   createdAt: '2026-10-02T09:00:00Z',
   lastInputAt: '2026-10-02T10:00:00Z',
-  lastActiveAt: '2026-10-02T10:00:00Z',
+  activityAt: '2026-10-02T10:00:00Z',
   transcriptAvailable: true,
 } as SessionView
 const issue = {
@@ -199,6 +199,6 @@ it('FlightDeckWaterfall activity acquires the existing runtime API without a sna
   await ctx.prove()
   expect(ctx.reads.history).toHaveBeenCalledExactlyOnceWith({ sessionIds: [session.sessionId] })
   expect(result.current.get(session.sessionId)).toEqual([
-    { at: Date.parse(session.createdAt), phase: 'working' },
+    { at: Date.parse(session.createdAt), kind: 'working' },
   ])
 })

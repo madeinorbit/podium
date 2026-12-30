@@ -1,8 +1,14 @@
 import type { SessionId } from '@podium/model'
-import { machinePathBasename } from '@podium/model'
+import { machinePathBasename, standingText } from '@podium/model'
 import { issueRefText } from '@podium/protocol'
 import { relativeAgeText } from '../age'
-import { type AttentionGroup, attentionGroup, attentionSummary } from '../focus'
+import {
+  type AttentionGroup,
+  attentionGroup,
+  attentionSummary,
+  type StandingSource,
+  viewStanding,
+} from '../focus'
 import type { SessionView } from '../session-values'
 import type { IssueViewModel } from '../values/issue-type'
 import { type DotTone, isUnstartedSession, panelLabel, sessionDotTone } from './session-status'
@@ -11,6 +17,7 @@ export interface SessionCardModel {
   sessionId: SessionId
   title: string
   subtitle: string
+  stateLabel: string
   issueLabel: string | null
   summary: string | null
   group: AttentionGroup
@@ -26,15 +33,24 @@ export function sessionTitle(session: SessionView): string {
   return cwdName || session.agentKind
 }
 
+export function sessionStateLabel(session: StandingSource, now?: number): string {
+  const standing = viewStanding(session)
+  return standing.stale
+    ? (session.standingLabel ?? standingText(standing, session.machineLastSeenAt, now))
+    : standingText(standing)
+}
+
 export function sessionCardModel(
   session: SessionView,
   issue: Pick<IssueViewModel, 'seq' | 'title'> | undefined,
   now?: number,
 ): SessionCardModel {
+  const stateLabel = sessionStateLabel(session, now)
   return {
     sessionId: session.sessionId,
     title: sessionTitle(session),
-    subtitle: `${panelLabel(session.agentKind)} · ${session.status}${now === undefined ? '' : ` · ${sessionActiveAgo(session, now)}`}`,
+    stateLabel,
+    subtitle: `${panelLabel(session.agentKind)} · ${stateLabel}${now === undefined || viewStanding(session).stale ? '' : ` · ${sessionActiveAgo(session, now)}`}`,
     issueLabel: issue ? `${issueRefText(issue.seq)} ${issue.title}` : null,
     summary: attentionSummary(session),
     group: attentionGroup(session),
@@ -44,19 +60,17 @@ export function sessionCardModel(
 }
 
 /**
- * When the session was last active (epoch ms), as a row or card shows it (POD-8049): the shared
- * model's activity time, the newer of the record's time and the activity reading's; a stored row
- * without the model answers its record time.
+ * When the session was last active (epoch ms), as a row or card shows it.
  */
 export function sessionActivityMs(
-  session: Pick<SessionView, 'lastActiveAt' | 'activityTimeMs'>,
+  session: Pick<SessionView, 'activityAt' | 'activityTimeMs'>,
 ): number {
-  return session.activityTimeMs ?? Date.parse(session.lastActiveAt)
+  return session.activityTimeMs ?? Date.parse(session.activityAt ?? '')
 }
 
 /** "Active x ago" of a session row or card: "5m ago", from {@link sessionActivityMs}. */
 export function sessionActiveAgo(
-  session: Pick<SessionView, 'lastActiveAt' | 'activityTimeMs'>,
+  session: Pick<SessionView, 'activityAt' | 'activityTimeMs'>,
   now: number,
 ): string {
   return relativeAgeText(sessionActivityMs(session), now)

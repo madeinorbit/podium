@@ -349,6 +349,28 @@ describe('a menu the driver has not reported yet (POD-9065)', () => {
     )
   })
 
+  it('says that an answer was not delivered when its question opens again', async () => {
+    const card = (id: string | undefined) => (
+      <AskQuestionCard
+        item={single}
+        live
+        interactionId={id}
+        awaitingMenu={id === undefined}
+        onAnswer={async () => {}}
+      />
+    )
+    const view = render(card('ask:1'))
+    fireEvent.click(screen.getByLabelText('SQLite'))
+    await screen.findByText('Answer sent')
+    // On its way the question has no id to answer by.
+    view.rerender(card(undefined))
+    view.rerender(card('ask:1'))
+    expect(screen.getByText('Not delivered. Try again.')).toBeTruthy()
+    // Another question starts fresh.
+    view.rerender(card('ask:2'))
+    expect(screen.queryByText('Not delivered. Try again.')).toBeNull()
+  })
+
   it('offers the terminal after a send that was not delivered', async () => {
     const openTerminal = vi.fn()
     render(

@@ -1,4 +1,4 @@
-import type { AgentRuntimeState, SessionId } from '@podium/model'
+import type { AgentState, SessionId } from '@podium/model'
 import { asSessionId } from '@podium/model'
 import { describe, expect, it } from 'vitest'
 import {
@@ -10,18 +10,13 @@ import {
 } from './focus'
 import type { SessionView, SessionViewInput } from './session-values'
 
-const needsUser = (since: string): AgentRuntimeState => ({
-  phase: 'needs_user',
+const needsUser = (since: string): AgentState => ({
+  state: 'blocked',
   since,
-  nativeSubagentCount: 0,
   need: { kind: 'question', summary: 'Need a decision' },
 })
 
-const working = (since: string): AgentRuntimeState => ({
-  phase: 'working',
-  since,
-  nativeSubagentCount: 0,
-})
+const working = (since: string): AgentState => ({ state: 'working', since })
 
 function meta(over: Partial<SessionView> & { sessionId: SessionId }): SessionView {
   const { sessionId, ...rest } = over
@@ -31,8 +26,9 @@ function meta(over: Partial<SessionView> & { sessionId: SessionId }): SessionVie
     title: 'task',
     cwd: '/repo',
     status: 'live',
+    machineOnline: true,
     createdAt: '2026-07-01T00:00:00.000Z',
-    lastActiveAt: '2026-07-01T00:00:00.000Z',
+    activityAt: '2026-07-01T00:00:00.000Z',
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,
@@ -120,12 +116,12 @@ describe('shared focus selectors', () => {
   it('orders each focus group by effective recency', () => {
     const old = meta({
       sessionId: asSessionId('old'),
-      lastActiveAt: '2026-07-01T01:00:00.000Z',
+      activityAt: '2026-07-01T01:00:00.000Z',
       agentState: needsUser('2026-07-01T01:00:00.000Z'),
     })
     const draft = meta({
       sessionId: asSessionId('draft'),
-      lastActiveAt: '2026-07-01T00:00:00.000Z',
+      activityAt: '2026-07-01T00:00:00.000Z',
       draftUpdatedAt: '2026-07-01T02:00:00.000Z',
       agentState: needsUser('2026-07-01T00:00:00.000Z'),
     })

@@ -4,25 +4,24 @@ import { describe, expect, it } from 'vitest'
 import {
   isMemberCwd,
   liveSessionsUsingWorktree,
+  type NudgeCandidate,
   selectMailNudgeSession,
   sessionsForIssue,
   slugifyBranch,
   stageIndex,
-  summarizeSessions,
 } from './issue-util'
 
-const sess = (cwd: string, phase?: string): SessionMeta =>
+const sess = (cwd: string): SessionMeta =>
   ({
     sessionId: cwd,
-    agentKind: phase ? 'claude-code' : 'shell',
+    agentKind: 'shell',
     title: 't',
     cwd,
     status: 'live',
     createdAt: 't',
-    lastActiveAt: 't',
+    finalActivityAt: 't',
     origin: { kind: 'spawn' },
     archived: false,
-    ...(phase ? { agentState: { phase, since: 't', nativeSubagentCount: 0 } } : {}),
   }) as unknown as SessionMeta
 
 describe('slugifyBranch', () => {
@@ -45,7 +44,7 @@ describe('membership', () => {
     expect(isMemberCwd('/r/wt', '/r/wt-other')).toBe(false)
   })
   it('filters sessions for non-wire lifecycle consumers', () => {
-    const all = [sess('/r/wt', 'working'), sess('/r/wt/pkg', 'idle'), sess('/r/wt'), sess('/other')]
+    const all = [sess('/r/wt'), sess('/r/wt/pkg'), sess('/r/wt'), sess('/other')]
     expect(sessionsForIssue('/r/wt', all)).toHaveLength(3)
   })
 })
@@ -114,9 +113,9 @@ describe('selectMailNudgeSession (agent mail #103)', () => {
     id: string
     agentKind?: string
     status?: string
-    phase?: string
-    lastActiveAt?: string
-  }): SessionMeta =>
+    state?: string
+    activityAt?: string
+  }): NudgeCandidate =>
     ({
       sessionId: o.id,
       agentKind: o.agentKind ?? 'claude-code',
@@ -124,21 +123,21 @@ describe('selectMailNudgeSession (agent mail #103)', () => {
       cwd: '/r/wt',
       status: o.status ?? 'live',
       createdAt: 't',
-      lastActiveAt: o.lastActiveAt ?? '2026-07-06T00:00:00Z',
+      activityAt: o.activityAt ?? '2026-07-06T00:00:00Z',
       origin: { kind: 'spawn' },
       archived: false,
-      ...(o.phase ? { agentState: { phase: o.phase, since: 't', nativeSubagentCount: 0 } } : {}),
-    }) as unknown as SessionMeta
+      ...(o.state ? { agentState: { state: o.state, since: 't' } } : {}),
+    }) as unknown as NudgeCandidate
 
-  it('single live agent, whatever the server believes its phase is [POD-4661]', () => {
-    expect(selectMailNudgeSession([meta({ id: 'a', phase: 'idle' })])).toBe(asSessionId('a'))
-    expect(selectMailNudgeSession([meta({ id: 'a', phase: 'working' })])).toBe(asSessionId('a'))
+  it('single live agent, whatever the server believes it does [POD-4661]', () => {
+    expect(selectMailNudgeSession([meta({ id: 'a', state: 'idle' })])).toBe(asSessionId('a'))
+    expect(selectMailNudgeSession([meta({ id: 'a', state: 'working' })])).toBe(asSessionId('a'))
   })
 
   it('several live agents → most recently active (even if another is idle)', () => {
     const picked = selectMailNudgeSession([
-      meta({ id: 'old', phase: 'idle', lastActiveAt: '2026-07-06T00:00:00Z' }),
-      meta({ id: 'new', phase: 'working', lastActiveAt: '2026-07-06T01:00:00Z' }),
+      meta({ id: 'old', state: 'idle', activityAt: '2026-07-06T00:00:00Z' }),
+      meta({ id: 'new', state: 'working', activityAt: '2026-07-06T01:00:00Z' }),
     ])
     expect(picked).toBe(asSessionId('new'))
   })
@@ -146,20 +145,19 @@ describe('selectMailNudgeSession (agent mail #103)', () => {
   it('ignores shells and non-live sessions; none live → null', () => {
     expect(
       selectMailNudgeSession([
-        meta({ id: 'sh', agentKind: 'shell', phase: 'idle' }),
-        meta({ id: 'gone', status: 'exited', phase: 'idle' }),
+        meta({ id: 'sh', agentKind: 'shell', state: 'idle' }),
+        meta({ id: 'gone', status: 'exited', state: 'idle' }),
       ]),
     ).toBeNull()
     // the shell must not count toward the "exactly one live agent" rule
     expect(
       selectMailNudgeSession([
         meta({ id: 'sh', agentKind: 'shell' }),
-        meta({ id: 'a', phase: 'idle' }),
+        meta({ id: 'a', state: 'idle' }),
       ]),
     ).toBe(asSessionId('a'))
   })
 })
-
 
 it.each([
   ['/repo/wt', '/repo/wt/src', '/repo/wt-other'],

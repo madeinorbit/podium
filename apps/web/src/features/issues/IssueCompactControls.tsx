@@ -3,9 +3,9 @@ import type { SessionView, SessionViewWithLink } from '@podium/client-core/sessi
 import {
   discoveredPlacement,
   issueNeedsHuman,
-  motionPhase,
   type ProposalPlacement,
   sessionNeedsHuman,
+  sessionStateLabel as standingLabel,
 } from '@podium/client-core/values'
 import { LOADING } from '@podium/client-graph/loading'
 import type { SessionModel } from '@podium/client-graph/models'
@@ -118,16 +118,7 @@ export function issueSessions(
 /** The agent-state word a dock session row wears — the vocabulary the rest of
  *  the shell already uses, not a second one. */
 export function sessionStateLabel(session: SessionViewWithLink): string {
-  if (session.archived) return 'Retired'
-  if (session.status === 'exited') return 'Exited'
-  if (session.status === 'hibernated') return 'Paused'
-  if (session.handoffTarget) return 'Moving'
-  const phase = 'motion' in session ? (session as SessionModel).motion : motionPhase(session)
-  if (phase === 'working') return 'Working'
-  if (phase === 'waiting') return 'Waiting on you'
-  if (phase === 'done') return 'Done'
-  if (session.status === 'starting' || session.reconnecting === true) return 'Starting'
-  return 'Idle'
+  return standingLabel(session)
 }
 
 export type TaskActionKind = 'mark-done' | 'start-work'

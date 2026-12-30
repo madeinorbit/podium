@@ -272,7 +272,7 @@ describe('isolated restart notification-storm acceptance', () => {
 
       const originalRecency = (await store.sessions.loadSessions()).find(
         (row) => row.id === childId,
-      )?.lastActiveAt
+      )?.finalActivityAt
       const bootstrapAcks: Array<{
         kind: 'initial' | RestartKind
         generation: number
@@ -289,7 +289,7 @@ describe('isolated restart notification-storm acceptance', () => {
       // The checkpoint is the daemon's alone (POD-7757): its observer holds it.
       if (!observer.checkpoint()) throw new Error('missing frozen checkpoint')
       expect(
-        (await store.sessions.loadSessions()).find((row) => row.id === childId)?.lastActiveAt,
+        (await store.sessions.loadSessions()).find((row) => row.id === childId)?.finalActivityAt,
       ).toBe(originalRecency)
       // The first report of the frozen errored state is the only one the server ever sees: what
       // it caused is the baseline the restarts below must not add to.
@@ -389,7 +389,7 @@ describe('isolated restart notification-storm acceptance', () => {
       expect(bootstrapAcks.slice(1).every((ack) => ack.result === 'rejected')).toBe(true)
       expect(await store.events.listEventsSince(0, { kinds: ['session.phase'] })).toEqual([])
       expect(
-        (await store.sessions.loadSessions()).find((row) => row.id === childId)?.lastActiveAt,
+        (await store.sessions.loadSessions()).find((row) => row.id === childId)?.finalActivityAt,
       ).toBe(originalRecency)
       expect(await store.sync.listQueuedMessages(childId)).toEqual([])
       expect(ntfy).toHaveBeenCalledTimes(baseline.ntfy)

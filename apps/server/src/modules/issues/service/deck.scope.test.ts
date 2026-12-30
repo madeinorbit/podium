@@ -104,7 +104,7 @@ function session(owner: UserId, name: string, patch: Partial<SessionRow>): Sessi
     exitCode: null,
     durableLabel: `podium-${name}`,
     createdAt: AT,
-    lastActiveAt: AT,
+    finalActivityAt: AT,
     lastResumedAt: null,
     archived: false,
     workState: null,
@@ -167,7 +167,7 @@ async function fixture(
       issueId: id('t2'),
       resumeKind: 'codex',
       resumeValue: 'c-shared',
-      lastActiveAt: '2026-11-22T00:00:00.000Z',
+      finalActivityAt: '2026-11-22T00:00:00.000Z',
     }),
     session(owner, 'twin-new', {
       issueId: id('unrelated-1'),
@@ -313,7 +313,7 @@ const shape = (n: IssueDeckNode): unknown => ({
 function expectMission(result: IssueDeck): void {
   expect(shape(result.root)).toEqual({
     id: ROOT,
-    seats: ['coord:coordinator:idle'],
+    seats: ['coord:coordinator:unknown'],
     blockers: [],
     children: [
       {

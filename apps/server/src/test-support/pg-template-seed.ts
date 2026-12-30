@@ -117,8 +117,10 @@ export async function copySeedTables(sql: Sql, tables: readonly SeedTable[]): Pr
         const placeholders = names.map((name, i) =>
           /^jsonb?$/.test(types.get(name) ?? '') ? `$${i + 1}::text::json` : `$${i + 1}`,
         )
+        // The floor alone may be there already: a contract migration of the Postgres chain raises
+        // it too.
         await tx.unsafe(
-          `INSERT INTO ${quote(table.name)} (${names.map(quote).join(', ')}) OVERRIDING SYSTEM VALUE VALUES (${placeholders.join(', ')})`,
+          `INSERT INTO ${quote(table.name)} (${names.map(quote).join(', ')}) OVERRIDING SYSTEM VALUE VALUES (${placeholders.join(', ')})${table.name === 'schema_floor' ? ' ON CONFLICT DO NOTHING' : ''}`,
           values as never[],
         )
       }

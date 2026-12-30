@@ -106,7 +106,7 @@ function daemon(
   }
   const command = sessionInterruptCommand({
     handle: () => (d.holding ? { interrupt } : undefined),
-    state: (sessionId) => state.current(sessionId),
+    state: (sessionId) => state.readAgent(sessionId),
     onStateChange: opts.unheard ? () => () => undefined : (listener) => state.onChange(listener),
     shellAbort: async () => {
       if (d.shell === undefined) return undefined
@@ -173,6 +173,35 @@ describe('the session.interrupt machine command on the daemon', () => {
     expect(d.store.get('effect:eff_1')).toMatchObject({
       state: 'succeeded',
       result: { ended: 'stopped' },
+    })
+  })
+
+  it('sends Stop to a self-reported turn even while the old detector is idle', async () => {
+    const d = daemon()
+    d.state.restore(SESSION, idleAfter(T0, T1))
+    d.state.report(SESSION, { state: 'working', since: T1, turnStartedAt: T1 })
+    d.runner.onCommand(stop(d, 1, { turn: T1.replace('Z', '+00:00') }))
+    await until(() => d.interrupt.mock.calls.length === 1)
+    expect(d.store.get('effect:eff_1')?.state).toBe('running')
+    d.state.report(SESSION, { state: 'idle', since: T2, outcome: 'interrupted', turnStartedAt: T1 })
+    await d.runner.idle()
+    expect(d.interrupt).toHaveBeenCalledTimes(1)
+    expect(d.store.get('effect:eff_1')).toMatchObject({
+      state: 'succeeded',
+      result: { ended: 'stopped' },
+    })
+  })
+
+  it('does not send a late Stop to a newer self-reported turn', async () => {
+    const d = daemon()
+    d.state.restore(SESSION, working(T0))
+    d.state.report(SESSION, { state: 'working', since: T1, turnStartedAt: T1 })
+    d.runner.onCommand(stop(d, 1, { turn: T0 }))
+    await d.runner.idle()
+    expect(d.interrupt).not.toHaveBeenCalled()
+    expect(d.store.get('effect:eff_1')).toMatchObject({
+      state: 'succeeded',
+      result: { ended: 'already' },
     })
   })
 

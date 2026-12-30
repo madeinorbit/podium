@@ -4,10 +4,10 @@
  * One declaration per kind of the shared list (`MACHINE_REPORT_KINDS` in the protocol); a test
  * checks that none is missing. The value kinds name where their current values are, so a new
  * epoch reports each of them again:
- * - `sessionAgentState`: the `session_agent_state` rows, reported again as `replayed` (the
- *   server stores the value and starts no reactions for it), without the observation
- *   (`reportedAgentState`, POD-8052); a row reported again keeps the state reported as the state
- *   last reported (POD-8033);
+ * - `sessionAgentState`: the generic table, one per session (POD-9448), so its value is stamped
+ *   with `observedAt` like every source of a saved reading. Reported again it is `replayed`: the
+ *   server stores the value and starts no reactions for it. Two values are equal when their
+ *   `state` is: a last value from before POD-9453 holds the old form beside it;
  * - `sessionObserverIdentity` (POD-7757): the lease of each `observation_checkpoints` row (its
  *   provider, provider session id, binding version and generation); the checkpoint itself is
  *   never reported.
@@ -36,8 +36,8 @@
  * carries its time, so each one is stored. `worktree-resolve.ts`'s tracker sets, seeds itself
  * from and removes them.
  */
-import type { ObservedAgentState } from '@podium/harness'
-import { type AgentRuntimeState, recordOf } from '@podium/model'
+import { isDeepStrictEqual } from 'node:util'
+import { recordOf } from '@podium/model'
 import {
   equalMachineQuota,
   gitRefTipKey,
@@ -113,16 +113,6 @@ export interface DaemonReports {
 const byDatabase = new WeakMap<DaemonDatabase, DaemonReports>()
 
 /**
- * The agent state as it leaves the machine (POD-8052): without how sure (`stateConfidence`) and
- * when (`stateObservedAt`) it was last observed; `stateSource` stays. Every `sessionAgentState`
- * report and every `reported_state` holds this form.
- */
-export function reportedAgentState(state: ObservedAgentState): AgentRuntimeState {
-  const { stateObservedAt: _at, stateConfidence: _confidence, ...rest } = state
-  return rest
-}
-
-/**
  * The machine report store of the database `reports` writes to, with every kind of this daemon
  * declared: made at the first call, the same one after. Every store of a feature that reports
  * reaches its kinds here, so a kind is declared once per database however many stores open.
@@ -154,10 +144,6 @@ function declareDaemonReportKinds(
   conversationPages: FoundConversationPages,
 ): DaemonReportKinds {
   const { sql } = connectionOf(db)
-  const agentStates = sql.prepare('SELECT session_id, state FROM session_agent_state')
-  const agentStateReported = sql.prepare(
-    'UPDATE session_agent_state SET reported_state = ? WHERE session_id = ?',
-  )
   const leases = sql.prepare(
     'SELECT session_id, provider, provider_session_id, binding_version, observer_generation ' +
       'FROM observation_checkpoints',
@@ -183,26 +169,8 @@ function declareDaemonReportKinds(
     machineQuotaHistory: store.event(kinds.machineQuotaHistory),
     sessionAgentState: store.value(kinds.sessionAgentState, {
       key: (body) => body.sessionId,
-      source: {
-        *list() {
-          for (const row of agentStates.all() as { session_id: string; state: string }[]) {
-            let state: AgentRuntimeState
-            try {
-              state = reportedAgentState(JSON.parse(row.state) as ObservedAgentState)
-            } catch {
-              continue
-            }
-            yield {
-              sessionId: row.session_id,
-              state,
-              replayed: true,
-            } as MachineReportBody<'sessionAgentState'>
-          }
-        },
-        reported(body) {
-          agentStateReported.run(JSON.stringify(body.state), body.sessionId)
-        },
-      },
+      equals: (stored, next) => isDeepStrictEqual(stored.state, next.state),
+      reReport: (body) => ({ ...body, replayed: true as const }),
     }),
     sessionObserverIdentity: store.value(kinds.sessionObserverIdentity, {
       key: (body) => body.sessionId,

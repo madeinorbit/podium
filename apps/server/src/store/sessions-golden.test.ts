@@ -119,7 +119,7 @@ function row(input: Omit<Partial<SessionRow>, 'id'> & { id: string }): SessionRo
     spawnFailure: null,
     durableLabel: 'label',
     createdAt: T0,
-    lastActiveAt: T0,
+    finalActivityAt: T0,
     geometry: { cols: 80, rows: 24 },
     archived: false,
     workState: null,

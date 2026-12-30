@@ -81,19 +81,19 @@ export function waterfallSessionState(session: SessionView): WaterfallSessionSta
 }
 
 export function waterfallSessionStart(session: SessionView, fallback: number): number {
-  return time(session.createdAt) ?? time(session.lastActiveAt) ?? fallback
+  return time(session.createdAt) ?? time(session.activityAt) ?? fallback
 }
 
 export function waterfallSessionEnd(session: SessionView, now: number): number {
   if (!sessionSettled(session)) return now
-  return time(session.stoppedAt) ?? time(session.lastActiveAt) ?? time(session.createdAt) ?? now
+  return time(session.stoppedAt) ?? time(session.activityAt) ?? time(session.createdAt) ?? now
 }
 
 /** Earliest known start across the crew — null when nothing has a timestamp. */
 export function waterfallTimelineStart(sessions: readonly SessionView[]): number | null {
   let earliest: number | null = null
   for (const session of sessions) {
-    const candidate = time(session.createdAt) ?? time(session.lastActiveAt)
+    const candidate = time(session.createdAt) ?? time(session.activityAt)
     if (candidate !== null) earliest = earliest === null ? candidate : Math.min(earliest, candidate)
   }
   return earliest

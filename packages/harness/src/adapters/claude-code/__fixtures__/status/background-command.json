@@ -1,0 +1,182 @@
+{
+  "agent": "claude-code",
+  "version": "2.1.358",
+  "mode": "terminal",
+  "scenario": "background-command",
+  "entries": [
+    {
+      "at": 1295,
+      "from": "key",
+      "text": "Use Bash with run_in_background true to run sleep 7. Reply only: started. When it finishes reply only: finished."
+    },
+    {
+      "at": 1695,
+      "from": "key",
+      "text": "\r"
+    },
+    {
+      "at": 1723,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 1767,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "Use Bash with run_in_background true to run sleep 7. Reply only: started. When it finishes reply only: finished."
+      }
+    },
+    {
+      "at": 3541,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PreToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 7",
+          "description": "Sleep for 7 seconds",
+          "run_in_background": true
+        },
+        "tool_use_id": "id-3"
+      }
+    },
+    {
+      "at": 3582,
+      "from": "osc",
+      "raw": "state=working:app=claude-code:id=id-4:title=U2xlZXAgZm9yIDcgc2Vjb25kcw=="
+    },
+    {
+      "at": 3597,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "PostToolUse",
+        "tool_name": "Bash",
+        "tool_input": {
+          "command": "sleep 7",
+          "description": "Sleep for 7 seconds",
+          "run_in_background": true
+        },
+        "tool_response": {
+          "stdout": "",
+          "stderr": "",
+          "interrupted": false,
+          "isImage": false,
+          "noOutputExpected": false,
+          "backgroundTaskId": "id-4",
+          "backgroundOutputPath": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/tasks/id-4.output"
+        },
+        "tool_use_id": "id-3",
+        "duration_ms": 29
+      }
+    },
+    {
+      "at": 9046,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-2",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [
+          {
+            "id": "id-4",
+            "type": "shell",
+            "status": "running",
+            "description": "Sleep for 7 seconds",
+            "command": "sleep 7"
+          }
+        ],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 9062,
+      "from": "osc",
+      "raw": "state=working:app=claude-code:msg=MSBzaGVsbCBzdGlsbCBydW5uaW5n"
+    },
+    {
+      "at": 10604,
+      "from": "osc",
+      "raw": "state=working:app=claude-code"
+    },
+    {
+      "at": 10604,
+      "from": "osc",
+      "raw": "state=clear:id=id-4"
+    },
+    {
+      "at": 10653,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-5",
+        "permission_mode": "default",
+        "hook_event_name": "UserPromptSubmit",
+        "prompt": "<task-notification>\n<task-id>id-4</task-id>\n<tool-use-id>id-3</tool-use-id>\n<output-file>/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/tasks/id-4.output</output-file>\n<status>completed</status>\n<summary>Background command \"Sleep for 7 seconds\" completed (exit code 0)</summary>\n</task-notification>"
+      }
+    },
+    {
+      "at": 11601,
+      "from": "hook",
+      "payload": {
+        "session_id": "id-1",
+        "transcript_path": "/home/user/.claude/projects/-tmp-agent-status-project/id-1.jsonl",
+        "cwd": "/tmp/agent-status/project",
+        "scratchpad_dir": "/tmp/agent-status/claude-user/-tmp-agent-status-project/id-1/scratchpad",
+        "prompt_id": "id-5",
+        "permission_mode": "default",
+        "model": "claude-haiku-4-5",
+        "context_window": {
+          "context_window_size": 200000
+        },
+        "hook_event_name": "Stop",
+        "stop_hook_active": false,
+        "background_tasks": [],
+        "session_crons": []
+      }
+    },
+    {
+      "at": 11615,
+      "from": "osc",
+      "raw": "state=done:app=claude-code"
+    }
+  ]
+}

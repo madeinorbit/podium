@@ -1,7 +1,8 @@
-import { type AgentRuntimeState, asSessionId, asUserId } from '@podium/model'
+import { type AgentState, asSessionId, asUserId } from '@podium/model'
 import { PodiumSettings } from '@podium/runtime'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../bus'
+import { agentFact } from './agent-news'
 import { type NotifyDeps, NotifyService, type SessionNoticeInfo } from './service'
 
 const NOW = Date.parse('2026-09-06T09:00:00.000Z')
@@ -16,10 +17,17 @@ const info = (): SessionNoticeInfo => ({
   agentKind: 'claude-code',
 })
 
-const state = (phase: AgentRuntimeState['phase']): AgentRuntimeState => ({
-  phase,
-  since: new Date(NOW).toISOString(),
-  nativeSubagentCount: 0,
+const AT = new Date(NOW).toISOString()
+const FINISHED: AgentState = { state: 'idle', since: AT, outcome: 'done', turnFinishedAt: AT }
+const BLOCKED: AgentState = { state: 'blocked', since: AT, need: { kind: 'permission' } }
+
+/** A saved live state and what is news about it, as both events carry it. */
+const saved = (next: AgentState, news = agentFact(next)) => ({
+  sessionId: asSessionId('s1'),
+  ownerUserId: OWNER,
+  prev: { state: 'working', since: AT } as const,
+  next,
+  news,
 })
 
 /** Every port resolves, the way the real ones do — a synchronous fake would
@@ -66,19 +74,12 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
     const appendEvent = vi.fn()
     h.deps.appendEvent = appendEvent
     h.deps.sessionInfo = () => ({ ...info(), status })
-    await h.bus.emitDurable('session.stateRecorded', {
+    await h.bus.emitDurable('session.agentStateSaved', {
       ...info(),
+      ...saved(FINISHED),
       status,
-      ownerUserId: OWNER,
-      prev: state('working'),
-      next: { ...state('idle'), idle: { kind: 'done' } },
     })
-    await h.bus.emitSettled('session.stateChanged', {
-      sessionId: asSessionId('s1'),
-      ownerUserId: OWNER,
-      prev: state('working'),
-      next: { ...state('idle'), idle: { kind: 'done' } },
-    })
+    await h.bus.emitSettled('session.agentStateChanged', saved(BLOCKED))
     expect(appendEvent).not.toHaveBeenCalled()
     expect(h.web).toEqual([])
   })
@@ -87,21 +88,20 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
     const h = harness()
     const appendEvent = vi.fn()
     h.deps.appendEvent = appendEvent
-    await h.bus.emitDurable('session.stateRecorded', {
+    await h.bus.emitDurable('session.agentStateSaved', {
       ...info(),
-      ownerUserId: OWNER,
-      prev: state('working'),
-      next: { ...state('idle'), idle: { kind: 'done' } },
+      ...saved(FINISHED),
     })
     expect(appendEvent).toHaveBeenCalledWith(
       expect.objectContaining({
         kind: 'session.phase',
         subject: 's1',
         payload: expect.objectContaining({
-          producer: 'notify.session.stateRecorded',
+          producer: 'notify.session.agentStateSaved',
           sessionStatus: 'live',
           phase: 'idle',
           verdict: 'done',
+          turn: AT,
         }),
       }),
     )
@@ -117,11 +117,9 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
       throw new Error('event store unavailable')
     }
     await expect(
-      h.bus.emitDurable('session.stateRecorded', {
+      h.bus.emitDurable('session.agentStateSaved', {
         ...info(),
-        ownerUserId: OWNER,
-        prev: state('working'),
-        next: state('needs_user'),
+        ...saved(BLOCKED),
       }),
     ).resolves.toBeUndefined()
     expect(completed).toBe(true)
@@ -129,17 +127,23 @@ describe('stopped sessions do not produce phase notices (POD-4992)', () => {
   })
 })
 
+it('a state that says nothing new writes no row and shows no notice', async () => {
+  const h = harness()
+  const appendEvent = vi.fn()
+  h.deps.appendEvent = appendEvent
+  const again = { ...saved(BLOCKED), news: undefined }
+  await h.bus.emitDurable('session.agentStateSaved', { ...info(), ...again })
+  await h.bus.emitSettled('session.agentStateChanged', again)
+  expect(appendEvent).not.toHaveBeenCalled()
+  expect(h.web).toEqual([])
+})
+
 it.each([
   '/src/podium',
   'C:\\src\\podium',
 ])('machine paths: notification title from %s', async (cwd) => {
   const h = harness({ cwd })
-  h.bus.emit('session.stateChanged', {
-    sessionId: asSessionId('s1'),
-    ownerUserId: OWNER,
-    prev: state('working'),
-    next: state('needs_user'),
-  })
+  h.bus.emit('session.agentStateChanged', saved(BLOCKED))
   await settle()
   expect(h.web).toHaveLength(1)
   expect(h.web[0]?.title).toContain('podium')

@@ -307,8 +307,8 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     role: 'R4',
     purpose: 'The compact session line the issue tree and `issue show` print.',
     distinctSemantics:
-      'It is a DERIVED projection: `label` is `name ?? title` and `phase` is ' +
-      '`agentState.phase`, both resolved server-side so the CLI — which holds no session ' +
+      'It is a DERIVED projection: `label` is `name ?? title` and `state` is ' +
+      'what its agent does now, both resolved server-side so the CLI — which holds no session ' +
       'collection — has nothing left to resolve.',
     composition: {
       state: 'composed',
@@ -327,7 +327,7 @@ const SESSION_REPRESENTATIONS: readonly RetainedRepresentation[] = [
     purpose: 'The tree/show session line as the CLI client reads it off a possibly-older server.',
     distinctSemantics:
       'Its three extra members are VERSION SKEW, not vocabulary: a same-version server ' +
-      'flattens `name`/`title` into `label` and `agentState.phase` into `phase` before sending, ' +
+      'flattens `name`/`title` into `label` and what the agent does into `state` before sending, ' +
       'but this client also runs against a remote relay and can meet a server that does not. ' +
       'Tightening the read would be a behaviour change dressed as a refactor.',
     composition: {

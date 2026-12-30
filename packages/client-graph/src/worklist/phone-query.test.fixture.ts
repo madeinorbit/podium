@@ -96,8 +96,8 @@ export function phoneQueryFixture(changed?: (snapshot: PhoneWorkFilterSnapshot) 
             status: 'running',
             agentKind: 'codex',
             createdAt: QUERY_STAMP,
-            lastActiveAt: QUERY_STAMP,
-            agentState: { phase: 'working', since: QUERY_STAMP, workingMsTotal: 0 },
+            activityAt: QUERY_STAMP,
+            agentState: { state: 'working', since: QUERY_STAMP, workingMsTotal: 0 },
           },
         } as never)
     }

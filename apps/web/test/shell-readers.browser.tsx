@@ -302,7 +302,7 @@ const driver = {
   async activity(steps: number) {
     for (let step = 0; step < steps; step++) {
       fixture.patch('session', `synthetic-session-${step % 12}`, {
-        lastActiveAt: new Date(Date.now() + step + 1).toISOString(),
+        activityAt: new Date(Date.now() + step + 1).toISOString(),
         agentState: {
           phase: Math.floor(step / 12) % 2 ? 'working' : 'idle',
           since: new Date(Date.now() + step + 1).toISOString(),

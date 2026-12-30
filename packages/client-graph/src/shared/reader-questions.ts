@@ -415,7 +415,7 @@ export function createReaderIndex(options: { targetSearch?: boolean; recent?: bo
     if (after.size) filed.set(address, after)
     else filed.delete(address)
     if (kind === 'session' && options.recent !== false) {
-      const at = row && !row.archived ? String(row.lastActiveAt ?? '') : undefined
+      const at = row && !row.archived ? String(row.activityAt ?? '') : undefined
       const position = positions.get(id),
         previous = position === undefined ? undefined : recent[position]!.at
       if (at !== previous) {

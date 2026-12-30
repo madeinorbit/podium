@@ -3,9 +3,11 @@
  * behind at most every 30 seconds, when the client goes to the background and at a clean stop.
  */
 
+import type { AgentState } from '@podium/model'
 import type { CachedReading, CachedReadingKey } from '@podium/sync/replica'
 import { runInAction } from 'mobx'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { feedAgent } from '../../demo'
 import { knownReading, LiveStore } from '../../live/live-store'
 import type { ReadingCache } from '../../replica/contract'
 import type { VisibilitySource } from '../connection/visibility'
@@ -80,7 +82,7 @@ function frame(live: LiveStore, ms: number): void {
     live.applyActivityFeed([
       {
         kind: 'update',
-        changed: [{ id: 'S1', activityAt: iso(ms), busy: true, live: true }],
+        changed: [{ id: 'S1', activityAt: iso(ms), busy: true, live: true, agent: null }],
         removed: [],
       },
     ])
@@ -224,5 +226,124 @@ describe('writing behind', () => {
     vi.advanceTimersByTime(WRITE_INTERVAL_MS * 2)
     await service.settled()
     expect(writes).toHaveLength(1)
+  })
+})
+
+describe("the agent's state (POD-9450)", () => {
+  const agentRow = (entityId: string, state: AgentState, ms: number): CachedReading => ({
+    ...row(entityId, ms, feedAgent(state)),
+    topic: 'session.agentState',
+  })
+  const working: AgentState = { state: 'working', since: iso(T0 - 60_000) }
+  const blocked: AgentState = {
+    state: 'blocked',
+    since: iso(T0 - 30_000),
+    need: { kind: 'permission', summary: 'Bash wants permission' },
+  }
+  const feed = (live: LiveStore, agent: AgentState | null, ms: number) =>
+    runInAction(() =>
+      live.applyActivityFeed([
+        {
+          kind: 'update',
+          changed: [
+            {
+              id: 'S1',
+              activityAt: iso(ms),
+              busy: false,
+              live: true,
+              agent: agent && feedAgent(agent),
+            },
+          ],
+          removed: [],
+        },
+      ]),
+    )
+
+  it('fills the entry from both kept rows, in either order, never as known', () => {
+    const rows = [row('S1', T0 - 60_000), agentRow('S1', working, T0 - 50_000)]
+    for (const loaded of [rows, [...rows].reverse()]) {
+      const { live, service } = rig(loaded)
+      expect(live.sessionActivityOf('S1')).toMatchObject({
+        known: false,
+        last: { activityAt: iso(T0 - 60_000), agent: { state: 'working' } },
+        lastAt: T0 - 60_000,
+      })
+      service.dispose()
+    }
+  })
+
+  it('keeps the last state that differs and no text of a request; a tick writes no state', async () => {
+    const { live, service, writes, visibility } = rig()
+    service.start()
+    feed(live, working, T0)
+    feed(live, blocked, T0 + 1_000)
+    visibility.set(false)
+    await service.settled()
+    const kept = () =>
+      writes.map((write) => write.batch.filter((r) => r.topic === 'session.agentState'))
+    expect(kept()).toHaveLength(1)
+    expect(kept()[0]).toMatchObject([{ entityId: 'S1', value: { state: 'blocked' } }])
+    expect(JSON.stringify(writes)).not.toContain('Bash wants permission')
+    visibility.set(true)
+    vi.advanceTimersByTime(1_000)
+    feed(live, blocked, T0 + 2_000)
+    visibility.set(false)
+    await service.settled()
+    expect(kept()).toHaveLength(2)
+    expect(kept()[1]).toEqual([])
+    service.dispose()
+  })
+
+  it('a changed state is newer on disk than the one it replaces, whatever its own times say', async () => {
+    // Kept by an app whose clock was ahead.
+    const { live, service, writes, visibility } = rig([agentRow('S1', working, T0 + 600_000)])
+    service.start()
+    feed(live, { ...blocked, since: iso(T0 - 90_000) }, T0)
+    visibility.set(false)
+    await service.settled()
+    const written = writes.at(-1)?.batch.find((r) => r.topic === 'session.agentState')
+    expect(written?.value).toMatchObject({ state: 'blocked' })
+    expect(written?.observedAt).toBeGreaterThan(T0 + 600_000)
+    service.dispose()
+  })
+
+  it('forgets the state of a session that stopped, in memory and on disk', async () => {
+    const { live, service, writes, visibility } = rig([
+      row('S1', T0 - 60_000),
+      agentRow('S1', blocked, T0 - 60_000),
+      row('S2', T0 - 60_000),
+      agentRow('S2', working, T0 - 60_000),
+    ])
+    service.start()
+    // S1 stopped while the app was closed: the first snapshot is without it. S2 stops now.
+    runInAction(() =>
+      live.applyActivityFeed([
+        {
+          kind: 'snapshot',
+          entries: [
+            { id: 'S2', activityAt: iso(T0), busy: false, live: true, agent: feedAgent(working) },
+          ],
+        },
+        { kind: 'update', changed: [], removed: ['S2'] },
+      ]),
+    )
+    for (const id of ['S1', 'S2']) {
+      expect(live.sessionActivityOf(id)).toBeUndefined()
+      expect(live.readingsOf('session.agentState').get(id)).toBeUndefined()
+    }
+    visibility.set(false)
+    await service.settled()
+    expect(
+      writes
+        .at(-1)
+        ?.removed.map((key) => `${key.entityId}/${key.topic}`)
+        .sort(),
+    ).toEqual([
+      'S1/session.activity',
+      'S1/session.agentState',
+      'S2/session.activity',
+      'S2/session.agentState',
+    ])
+    service.dispose()
   })
 })

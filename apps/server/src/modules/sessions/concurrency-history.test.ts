@@ -1,10 +1,4 @@
-import {
-  type AgentRuntimeState,
-  asMachineId,
-  asSessionId,
-  CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS,
-  recordOf,
-} from '@podium/model'
+import { type AgentState, asMachineId, asSessionId } from '@podium/model'
 import type { SqlDatabase } from '@podium/runtime/sqlite'
 import { describe, expect, it } from 'vitest'
 import type { SessionStore } from '../../store'
@@ -24,7 +18,12 @@ import {
 } from './concurrency-history'
 import type { Session } from './session'
 
-const RECORDED = { status: 'live' as const, agentKind: 'codex', cwd: '/repo' }
+const RECORDED = {
+  status: 'live' as const,
+  agentKind: 'codex',
+  cwd: '/repo',
+  news: undefined,
+}
 
 const NOW = Date.parse('2026-08-06T18:00:00.000Z')
 
@@ -42,8 +41,8 @@ function event(at: number, count: number, id = 1): PodiumEventRecord {
 const CONNECTED = asMachineId('concurrency-connected')
 const DROPPED = asMachineId('concurrency-dropped')
 
-function state(phase: AgentRuntimeState['phase']): AgentRuntimeState {
-  return { phase, since: new Date(NOW).toISOString(), nativeSubagentCount: 0 }
+function state(state: AgentState['state']): AgentState {
+  return { state, since: new Date(NOW).toISOString() }
 }
 
 interface FakeSession {
@@ -51,15 +50,15 @@ interface FakeSession {
   status: Session['status']
   machineId: Session['machineId']
   archived: boolean
-  lastActiveAt: string
-  /** Non-optional so these rows can also stand in as a `stateChanged` payload's
+  finalActivityAt: string
+  /** Non-optional so these rows can also stand in as an `agentStateSaved` payload's
    *  `next`, which is always a state. */
-  agentState: AgentRuntimeState
+  agentState: AgentState
 }
 
 let nextFake = 0
 function live(
-  phase: AgentRuntimeState['phase'],
+  doing: AgentState['state'],
   sessionId = asSessionId(`concurrency-${++nextFake}`),
 ): FakeSession {
   return {
@@ -67,8 +66,8 @@ function live(
     status: 'live',
     machineId: CONNECTED,
     archived: false,
-    lastActiveAt: new Date(NOW).toISOString(),
-    agentState: state(phase),
+    finalActivityAt: new Date(NOW).toISOString(),
+    agentState: state(doing),
   }
 }
 
@@ -76,7 +75,8 @@ it('keeps the parent count after a savepoint rollback and retries after a batch 
   const store = await openTestStore(':memory:')
   const session = live('idle')
   const history = new AgentConcurrencyHistory({
-    sessions: () => [session],
+    sessions: async () => [session],
+    machineConnected: (id) => id === CONNECTED,
     events: store.events,
     bus: new EventBus(),
     now: () => NOW,
@@ -148,7 +148,7 @@ describe('buildAgentConcurrencyHistory', () => {
 })
 
 describe('AgentConcurrencyHistory', () => {
-  it('records only changes to the working/compacting fleet count', async () => {
+  it('records only changes to the working fleet count, an agent whose own agents work included', async () => {
     const bus = new EventBus()
     const sessions: FakeSession[] = []
     const rows: PodiumEventRecord[] = []
@@ -162,7 +162,8 @@ describe('AgentConcurrencyHistory', () => {
       listKindSubjectSinceWithPrior: async () => rows,
     }
     const history = new AgentConcurrencyHistory({
-      sessions: () => sessions,
+      sessions: async () => sessions,
+      machineConnected: (id) => id === CONNECTED,
       events,
       bus,
       now: () => NOW,
@@ -171,24 +172,27 @@ describe('AgentConcurrencyHistory', () => {
 
     const session = live('working')
     sessions.push(session)
-    bus.emit('session.stateRecorded', {
+    await bus.emitDurable('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: undefined,
       next: session.agentState,
     })
-    session.agentState = state('compacting')
-    bus.emit('session.stateRecorded', {
+    session.agentState = {
+      ...state('idle'),
+      waitingOn: { agents: 1, commands: 0, timers: 0 },
+    }
+    await bus.emitDurable('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
       prev: state('working'),
       next: session.agentState,
     })
     session.agentState = state('idle')
-    bus.emit('session.stateRecorded', {
+    await bus.emitDurable('session.agentStateSaved', {
       ...RECORDED,
       sessionId,
-      prev: state('compacting'),
+      prev: { ...state('idle'), waitingOn: { agents: 1, commands: 0, timers: 0 } },
       next: session.agentState,
     })
 
@@ -217,7 +221,8 @@ describe('AgentConcurrencyHistory', () => {
       listKindSubjectSinceWithPrior: async () => rows,
     }
     const history = new AgentConcurrencyHistory({
-      sessions: () => sessions,
+      sessions: async () => sessions,
+      machineConnected: (id) => id === CONNECTED,
       events,
       bus,
       now: () => NOW,
@@ -228,67 +233,24 @@ describe('AgentConcurrencyHistory', () => {
     // itself has to move the count.
     const dead = sessions[0]
     if (dead) dead.status = 'exited'
-    bus.emit('session.exited', { sessionId: asSessionId('s1'), code: 1 })
+    await bus.emitSettled('session.exited', { sessionId: asSessionId('s1'), code: 1 })
 
     expect(rows.map((row) => row.payload)).toEqual([{ count: 1 }, { count: 0 }])
     history.dispose()
   })
 })
 
-describe('the saved activity time in the count (POD-8049)', () => {
-  const recorder = (sessions: FakeSession[], reads: (readonly string[])[], activityAt: string) => {
-    const rows: PodiumEventRecord[] = []
-    const history = new AgentConcurrencyHistory({
-      sessions: () => sessions,
-      readActivityAt: async (ids) => {
-        reads.push(ids)
-        return new Map(ids.map((id) => [id, activityAt]))
-      },
-      events: {
-        async appendEventGrouped(
-          input: Omit<PodiumEventRecord, 'id' | 'repoPath'> & { repoPath?: string | null },
-        ) {
-          rows.push({ id: rows.length + 1, repoPath: input.repoPath ?? null, ...input })
-          return rows.length
-        },
-      },
-      bus: new EventBus(),
-      now: () => NOW,
-    })
-    return { history, rows }
-  }
-  /** Working, but the record's times are older than the evidence window. */
-  const quietRecord = (sessionId: string): FakeSession => {
-    const old = new Date(NOW - 2 * CONFIRMED_AGENT_ACTIVITY_MAX_AGE_MS).toISOString()
-    return {
-      ...live('working', asSessionId(sessionId)),
-      lastActiveAt: old,
+describe('a saved time does not decide the count', () => {
+  it('counts a quiet working session only while the link is known live', () => {
+    const old = new Date(NOW - 3_600_000).toISOString()
+    const quiet = {
+      ...live('working'),
+      finalActivityAt: old,
       agentState: { ...state('working'), since: old },
     }
-  }
-
-  it('(12) a fresh reading time confirms a turn whose record time is old; none does not', () => {
-    const session = quietRecord('s-quiet')
-    const fresh = new Date(NOW - 1_000).toISOString()
-    expect(workingAgentCount([session], NOW)).toBe(0)
-    expect(workingAgentCount([session], NOW, undefined, () => fresh)).toBe(1)
-    // An older reading than the record never lowers it.
-    expect(workingAgentCount([live('working')], NOW, undefined, () => session.lastActiveAt)).toBe(1)
-  })
-
-  it('(12) a sample reads the activity once, for the live working and compacting sessions only', async () => {
-    const reads: (readonly string[])[] = []
-    const sessions = [
-      quietRecord('s-working'),
-      { ...quietRecord('s-compacting'), agentState: state('compacting') },
-      { ...quietRecord('s-idle'), agentState: state('idle') },
-      { ...quietRecord('s-exited'), status: 'exited' as const },
-    ]
-    const { history, rows } = recorder(sessions, reads, new Date(NOW).toISOString())
-    expect(await history.capture()).toBe(2)
-    expect(reads).toEqual([['s-working', 's-compacting']])
-    expect(rows.map((row) => row.payload)).toEqual([{ count: 2 }])
-    history.dispose()
+    expect(workingAgentCount([quiet])).toBe(0)
+    expect(workingAgentCount([quiet], () => false)).toBe(0)
+    expect(workingAgentCount([quiet], () => true)).toBe(1)
   })
 })
 
@@ -396,32 +358,25 @@ describe('readAgentConcurrencyHistory against the real event log', () => {
 })
 
 describe('workingAgentCount', () => {
-  it('counts a silently working thirty-minute turn through the activity reading alone (POD-8055, 11)', () => {
-    // The record keeps the turn's start; the daemon's activity value moves once per gap.
-    const gap = recordOf('session').liveReadings['session.activity'].source.minGapMs ?? 60_000
-    const session = live('working')
-    let readingAt = NOW
-    let lastSent = NOW
-    let previousObservation = NOW
-    // At a gap boundary the value can be one observation behind. Check every 5 s.
-    for (let elapsed = 0; elapsed <= 30 * 60_000; elapsed += 5_000) {
-      const now = NOW + elapsed
-      if (now - lastSent >= gap) {
-        readingAt = previousObservation
-        lastSent = now
-      }
-      expect(
-        workingAgentCount(
-          [session],
-          now,
-          (id) => id === CONNECTED,
-          () => new Date(readingAt).toISOString(),
-        ),
-        `at ${elapsed} ms`,
-      ).toBe(1)
-      previousObservation = now
-    }
-    expect(session.lastActiveAt).toBe(new Date(NOW).toISOString())
+  it('counts a start for a waiting message and excludes shells and idle agents', () => {
+    expect(
+      workingAgentCount(
+        [
+          { ...live('idle'), status: 'starting', queuedMessageCount: 1 },
+          { ...live('working'), agentKind: 'shell', busy: true },
+          live('idle'),
+        ],
+        () => true,
+      ),
+    ).toBe(1)
+  })
+
+  it('counts execution behind an offer only while it is current', () => {
+    const working = { ...live('working'), offer: {} }
+    expect(workingAgentCount([working], () => true)).toBe(1)
+    expect(workingAgentCount([working], () => false)).toBe(0)
+    expect(workingAgentCount([{ ...working, agentStateLive: false }], () => true)).toBe(0)
+    expect(workingAgentCount([{ ...live('idle'), offer: {} }], () => true)).toBe(0)
   })
 
   it('counts only agents that are both alive and computing', () => {
@@ -429,7 +384,10 @@ describe('workingAgentCount', () => {
       workingAgentCount(
         [
           live('working'),
-          live('compacting'),
+          {
+            ...live('idle'),
+            agentState: { ...state('idle'), waitingOn: { agents: 1, commands: 0, timers: 0 } },
+          },
           live('idle'),
           { ...live('working'), status: 'exited' },
           { ...live('working'), status: 'hibernated' },
@@ -440,7 +398,6 @@ describe('workingAgentCount', () => {
           // is the machine's connection (POD-7684).
           { ...live('working'), machineId: DROPPED },
         ],
-        NOW,
         (machineId) => machineId === CONNECTED,
       ),
     ).toBe(2)

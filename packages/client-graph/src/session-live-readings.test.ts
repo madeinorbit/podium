@@ -15,7 +15,7 @@ import { autorun, runInAction } from 'mobx'
 import { describe, expect, it } from 'vitest'
 import { liveFixture } from './live-fixture'
 import { MobxPool } from './pool'
-import { verdictPartOf, withLiveBusy } from './worklist/visible'
+import { verdictPartOf, withLiveReadings } from './worklist/visible'
 
 const NOW = Date.parse('2026-11-10T00:00:00Z')
 const at = new Date(NOW).toISOString()
@@ -27,12 +27,12 @@ const shell = (id: string, status = 'live') => ({
   cwd: `/w/${id}`,
   machineId: 'm-a',
   createdAt: at,
-  lastActiveAt: at,
+  activityAt: at,
 })
 const agent = (id: string) => ({
   ...shell(id),
   agentKind: 'codex',
-  agentState: { phase: 'idle', since: at, nativeSubagentCount: 0, idle: { kind: 'done' } },
+  agentState: { state: 'idle', since: at, outcome: 'done' },
 })
 
 const busyActivity = (busy: boolean) => ({
@@ -135,11 +135,12 @@ describe("a session's live readings", () => {
       expect(verdicts.at(-1)).toBe(false)
       stop()
 
-      // The stored row is read through a copy only while busy; never written.
+      // The stored row is read through a copy, busy only while it is; never written.
       const row = pool.visibleInputs.loadedSession('sh')
-      expect(typeof row === 'object' && row && withLiveBusy(pool.visibleInputs, 'sh', row)).toBe(
-        row,
-      )
+      if (typeof row !== 'object') throw new Error('Missing fixture shell')
+      expect(withLiveReadings(pool.visibleInputs, 'sh', row)).not.toHaveProperty('busy')
+      expect(pool.visibleInputs.loadedSession('sh')).toBe(row)
+      expect(row).not.toHaveProperty('machineOnline')
     } finally {
       pool.dispose()
     }
@@ -181,13 +182,14 @@ describe("a session's activity from the feed (POD-8049)", () => {
     activityAt,
     busy: over.busy ?? false,
     live: over.live ?? true,
+    agent: null,
   })
   const apply = (
     live: ReturnType<typeof fixture>['live'],
     ...frames: Parameters<ReturnType<typeof fixture>['live']['live']['applyActivityFeed']>[0]
   ) => runInAction(() => live.live.applyActivityFeed(frames))
 
-  it('(10) activity time is the newer of the record and the reading, and never below the record', () => {
+  it('(10) the feed supplies the activity time even when its clock is behind', () => {
     const { pool, live } = fixture()
     try {
       const model = pool.sessionObject('sh')
@@ -200,13 +202,13 @@ describe("a session's activity from the feed (POD-8049)", () => {
         entries: [feedEntry('sh', '2026-11-10T00:00:07.000Z', { busy: true })],
       })
       expect(seen.at(-1)).toEqual([NOW + 7_000, true])
-      // An older reading than the record leaves the record's time.
+      // The current reading wins even if its clock is behind.
       apply(live, {
         kind: 'update',
         changed: [feedEntry('sh', '2026-11-09T23:00:00.000Z')],
         removed: [],
       })
-      expect(seen.at(-1)).toEqual([NOW, false])
+      expect(seen.at(-1)).toEqual([NOW - 3_600_000, false])
       // Machine offline: last known keeps its time, busy unknown.
       apply(live, {
         kind: 'update',

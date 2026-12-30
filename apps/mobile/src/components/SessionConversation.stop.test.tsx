@@ -1,4 +1,4 @@
-import type { SessionView } from '@podium/client-core/session-values'
+import type { SessionFixture as SessionView } from '@podium/client-core/demo'
 /**
  * THE PHONE CAN STOP A RUNNING TURN [POD-4645].
  *
@@ -17,8 +17,8 @@ import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react
 import { type ReactNode, useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { measureWork } from '../../../../tests/worklist/harness/src/work-meter'
-import { renderWithMobileStore } from '../client/test-support'
 import { createMobileTestReplica } from '../client/test-replica'
+import { renderWithMobileStore } from '../client/test-support'
 
 const legacyQuestions = vi.hoisted(() => vi.fn())
 const factQuestions = vi.hoisted(() => vi.fn())

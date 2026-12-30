@@ -106,7 +106,7 @@ export async function spawnFixture(
             exitCode: null,
             durableLabel: `podium-${sessionId}`,
             createdAt: now(),
-            lastActiveAt: now(),
+            finalActivityAt: now(),
             lastResumedAt: null,
             archived: false,
             workState: null,

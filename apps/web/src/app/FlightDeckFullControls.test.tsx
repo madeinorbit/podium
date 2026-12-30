@@ -2,6 +2,7 @@
 import { readFileSync, writeFileSync } from 'node:fs'
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import { FLIGHT_DECK_FOLDS_KEY, type RoutedUiState } from '@podium/client-core/ui-state'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
 import { settled } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
@@ -42,6 +43,7 @@ const issue = (id: string, parentId: string | null, sortKey: string, patch: Row 
 })
 const session = (id: string, issueId: string, phase: string, patch: Row = {}): Row => ({
   sessionId: id,
+  machineId: 'host',
   issueId,
   title: `Agent ${id}`,
   name: `Agent ${id}`,
@@ -50,7 +52,7 @@ const session = (id: string, issueId: string, phase: string, patch: Row = {}): R
   cwd: '/synthetic',
   archived: false,
   createdAt: stamp,
-  lastActiveAt: stamp,
+  activityAt: stamp,
   readAt: stamp,
   agentState: { phase },
   ...patch,
@@ -72,13 +74,10 @@ const issues = () => [
 ]
 const sessions = () => [
   session('coord', 'root', 'idle'),
-  session('failed', 'error', 'errored', {
-    agentState: {
-      phase: 'errored',
-      nativeSubagents: [{ id: 'native-1', type: 'general-purpose' }],
-    },
+  session('failed', 'error', 'errored'),
+  session('worker', 'working', 'idle', {
+    agentState: { state: 'idle', since: stamp, waitingOn: { agents: 1, commands: 0, timers: 0 } },
   }),
-  session('worker', 'working', 'working'),
   session('parked', 'idle', 'idle'),
 ]
 const cleanups: (() => void)[] = []
@@ -108,6 +107,7 @@ function storage(initial: [string, string][] = []) {
 async function open(prefs = storage(), ready = true, fixture = { issues, sessions }) {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
   attachPreferenceSource(pool, prefs.ui)
+  reportAgents(pool).online('host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -452,8 +452,9 @@ it('draws stored folds on the first frame, with no loading pass and no default-o
 it('gives task, phase and native disclosures distinct live targets and keyboard actions', async () => {
   const f = await open()
   const phase = f.button('Collapse phase build')
-  const task = f.fold('error')
-  const native = f.button('Expand 1 native subagents of Agent failed')
+  await f.click('Expand POD-7 working')
+  const task = f.fold('working')
+  const native = f.button('Expand 1 native subagents of Agent worker')
   const targets = [phase, task, native].map((node) =>
     node.getAttribute('aria-controls')!.split(' '),
   )
@@ -466,7 +467,7 @@ it('gives task, phase and native disclosures distinct live targets and keyboard 
   const keyboard = userEvent.setup()
   native.focus()
   await keyboard.keyboard('{Enter}')
-  expect(f.ui.getByRole('list', { name: 'Native subagents of Agent failed' })).toBeDefined()
+  expect(f.ui.getByRole('list', { name: 'Native subagents of Agent worker' })).toBeDefined()
   await keyboard.keyboard(' ')
   expect(f.ui.queryByRole('list')).toBeNull()
   expect(document.getElementById(targets[2]![0]!)?.hidden).toBe(true)

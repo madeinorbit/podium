@@ -1,7 +1,6 @@
 import {
   type AccountId,
   AgentKind,
-  type AgentRuntimeState,
   type Attribution,
   type HarnessAgent,
   type SessionDelegation,
@@ -152,7 +151,10 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     machineId: init.machineId,
     resume: init.resume,
     conversationBinding: init.resume ? 'bound' : init.conversationBinding,
-    lastActiveAt: init.lastActiveAt ?? init.createdAt,
+    finalActivityAt: init.finalActivityAt ?? init.createdAt,
+    finalTurnFinishedAt: init.finalTurnFinishedAt,
+    finalState: init.finalState,
+    startsWithPrompt: init.startsWithPrompt === true,
     title: init.title,
     titleLocked: init.titleLocked === true,
     name: init.name || '',
@@ -170,10 +172,6 @@ export function durableStateFromInit(init: StoredSessionInit): SessionDurableSta
     status,
     exitCode: init.exitCode,
     spawnFailure: init.spawnFailure,
-    // The daemon's last report survives a restart (POD-7682), with whether it was live.
-    agentState: init.agentState ? structuredClone(init.agentState) : undefined,
-    agentStateLive: init.agentStateLive === true,
-    workingMsTotal: init.workingMsTotal,
     // Stored since POD-6764: a restart keeps what the transcript tail last
     // showed, and a move in flight keeps its target.
     agentColor: init.agentColor,
@@ -263,8 +261,6 @@ export function projectSessionRow(
     // Stored so the record builds from the row alone (POD-6764): the daemon's
     // last bind report, what the transcript tail last showed, and a move in
     // flight. A bind and the tail's seed window restate them after a restart.
-    agentState: d.agentState ?? null,
-    agentStateLive: d.agentStateLive,
     agentColor: d.agentColor ?? null,
     observedModel: d.observedModel ?? null,
     observedEffort: d.observedEffort ?? null,
@@ -277,9 +273,11 @@ export function projectSessionRow(
     spawnFailure: d.spawnFailure ?? null,
     durableLabel: s.durableLabel,
     createdAt: s.createdAt,
-    lastActiveAt: d.lastActiveAt,
+    finalActivityAt: d.finalActivityAt,
+    finalTurnFinishedAt: d.finalTurnFinishedAt ?? null,
+    finalState: d.finalState ?? null,
+    startsWithPrompt: d.startsWithPrompt,
     geometry: { ...geometry },
-    ...(d.workingMsTotal !== undefined ? { workingMsTotal: d.workingMsTotal } : {}),
     lastResumedAt: lastResumedAtMs > 0 ? new Date(lastResumedAtMs).toISOString() : null,
     spawnedBy: s.spawnedBy ?? null,
     ...(s.delegation ? { delegation: s.delegation } : {}),
@@ -337,8 +335,10 @@ export function storedSessionInit(
     geometry: { ...(r.geometry ?? { cols: 80, rows: 24 }) },
     machineId: r.machineId,
     durableLabel: r.durableLabel,
-    lastActiveAt: r.lastActiveAt,
-    ...(r.workingMsTotal != null ? { workingMsTotal: r.workingMsTotal } : {}),
+    ...(r.finalActivityAt ? { finalActivityAt: r.finalActivityAt } : {}),
+    ...(r.finalTurnFinishedAt ? { finalTurnFinishedAt: r.finalTurnFinishedAt } : {}),
+    ...(r.finalState ? { finalState: r.finalState } : {}),
+    ...(r.startsWithPrompt ? { startsWithPrompt: true } : {}),
     lastResumedAt: r.lastResumedAt,
     status: r.status,
     exitCode: exitCode ?? undefined,
@@ -347,8 +347,6 @@ export function storedSessionInit(
     // Survives a restart — otherwise a reboot would forget that the USER named this
     // session and the next agent title would sail straight through (#490).
     ...(r.name && r.nameSource ? { nameSource: r.nameSource } : {}),
-    ...(r.agentState ? { agentState: r.agentState } : {}),
-    ...(r.agentStateLive === true ? { agentStateLive: true } : {}),
     ...(r.model ? { model: r.model } : {}),
     ...(r.effort ? { effort: r.effort } : {}),
     /**
@@ -475,9 +473,11 @@ export function projectSessionMeta(s: SessionIdentity, d: SessionDurableFields):
     status: d.status,
     ...(d.exitCode !== undefined ? { exitCode: d.exitCode } : {}),
     ...(d.spawnFailure ? { spawnFailure: d.spawnFailure } : {}),
-    ...(d.agentState ? { agentState: d.agentState } : {}),
     createdAt: s.createdAt,
-    lastActiveAt: d.lastActiveAt,
+    finalActivityAt: d.finalActivityAt,
+    ...(d.finalTurnFinishedAt ? { finalTurnFinishedAt: d.finalTurnFinishedAt } : {}),
+    ...(d.finalState ? { finalState: d.finalState } : {}),
+    ...(d.startsWithPrompt ? { startsWithPrompt: true } : {}),
     origin: s.origin,
     archived: d.archived,
     ...(d.stoppedAt ? { stoppedAt: d.stoppedAt } : {}),

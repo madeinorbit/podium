@@ -37,7 +37,7 @@ function session(
     status: 'live',
     archived: false,
     createdAt: '2026-08-31T10:00:00.000Z',
-    lastActiveAt: '2026-08-31T11:30:00.000Z',
+    activityAt: '2026-08-31T11:30:00.000Z',
     ...over,
   } as unknown as SessionView
 }
@@ -103,13 +103,13 @@ describe('Flight Deck waterfall rows', () => {
     )
     expect(
       waterfallSessionStart(
-        session('activity', { createdAt: 'invalid', lastActiveAt: '2026-08-31T11:00:00.000Z' }),
+        session('activity', { createdAt: 'invalid', activityAt: '2026-08-31T11:00:00.000Z' }),
         NOW,
       ),
     ).toBe(Date.parse('2026-08-31T11:00:00.000Z'))
     expect(
       waterfallSessionStart(
-        session('clock', { createdAt: 'invalid', lastActiveAt: 'invalid' }),
+        session('clock', { createdAt: 'invalid', activityAt: 'invalid' }),
         NOW,
       ),
     ).toBe(NOW)
@@ -151,7 +151,7 @@ describe('waterfall viewport', () => {
     })
     const current = session('current', {
       createdAt: '2026-08-31T11:55:00.000Z',
-      lastActiveAt: '2026-08-31T11:59:00.000Z',
+      activityAt: '2026-08-31T11:59:00.000Z',
     })
     const viewport = followWaterfallViewport([old, current], NOW, 480)
     const bar = waterfallBarGeometry(waterfallSessionStart(current, NOW), NOW, viewport)
@@ -246,13 +246,13 @@ describe('waterfall viewport', () => {
 describe('waterfall segments', () => {
   const T0 = NOW - 60 * 60_000
 
-  it('folds phase samples into working / idle / attention stretches', () => {
+  it('folds activity samples into working / idle / attention stretches', () => {
     const segments = waterfallSegments(
       [
-        { at: T0, phase: 'working' },
-        { at: T0 + 20 * 60_000, phase: 'needs_user' },
-        { at: T0 + 30 * 60_000, phase: 'working' },
-        { at: T0 + 50 * 60_000, phase: 'idle' },
+        { at: T0, kind: 'working' },
+        { at: T0 + 20 * 60_000, kind: 'attention' },
+        { at: T0 + 30 * 60_000, kind: 'working' },
+        { at: T0 + 50 * 60_000, kind: 'idle' },
       ],
       T0,
       NOW,
@@ -265,11 +265,11 @@ describe('waterfall segments', () => {
     ])
   })
 
-  it('carries a pre-window sample in and stops drawing after ended', () => {
+  it('carries a pre-window sample in and stops drawing after the agent ended', () => {
     const segments = waterfallSegments(
       [
-        { at: T0 - 10 * 60_000, phase: 'working' },
-        { at: T0 + 10 * 60_000, phase: 'ended' },
+        { at: T0 - 10 * 60_000, kind: 'working' },
+        { at: T0 + 10 * 60_000, kind: 'off' },
       ],
       T0,
       NOW,

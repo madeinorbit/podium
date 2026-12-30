@@ -3,6 +3,7 @@ import { expect, it, vi } from 'vitest'
 import { HeaderSession } from './header-companion'
 import { headerEntities } from './header-entities'
 import { headerView } from './header-views'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 
 it('prepares header session fields in bounded turns and keeps current machine contributions', async () => {
@@ -10,6 +11,7 @@ it('prepares header session fields in bounded turns and keeps current machine co
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: now }, undefined, {
     schedule: () => () => {},
   })
+  reportAgents(pool)
   const rows = Array.from({ length: 97 }, (_, at) => ({
     sessionId: `session-${at}`,
     agentKind: 'codex',
@@ -17,8 +19,8 @@ it('prepares header session fields in bounded turns and keeps current machine co
     machineId: 'host-a',
     cwd: '/synthetic',
     resumable: true,
-    lastActiveAt: new Date(now).toISOString(),
-    agentState: { phase: 'idle', since: new Date(now).toISOString(), nativeSubagentCount: 0 },
+    activityAt: new Date(now).toISOString(),
+    agentState: { state: 'idle', since: new Date(now).toISOString(), outcome: 'done' },
   }))
   runInAction(() => {
     pool.apply({

@@ -66,6 +66,7 @@ import { scopedMutationId } from '../../modules/sync-write/legacy-receipt'
 import { SELF_HOSTED_WORKSPACE_ID } from '../../self-hosted-workspace'
 import { StoreDatabase, storeWakeUpOptions } from '../../store'
 import { DEFAULT_WORKSPACE_HTTP_REQUESTS } from '../../workspace-limits'
+import { agentStateBody, savedWorkingTimes } from '../agent-state-body'
 import { firstDifference, normalize } from '../api-alone'
 import {
   Cluster,
@@ -212,7 +213,7 @@ async function seedFleet(
         exitCode: null,
         durableLabel: `podium-${id}`,
         createdAt: now,
-        lastActiveAt: now,
+        finalActivityAt: now,
         lastResumedAt: null,
         archived: false,
         workState: null,
@@ -270,7 +271,7 @@ async function seedCorpus(
         exitCode: null,
         durableLabel: `podium-${row.id}`,
         createdAt: row.createdAt,
-        lastActiveAt: row.lastActiveAt,
+        finalActivityAt: row.finalActivityAt,
         lastResumedAt: null,
         archived: row.archived,
         workState: null,
@@ -631,7 +632,7 @@ async function scenario1(rig: Rig): Promise<void> {
         if (pending.has(sessionId)) coalescedChanges += 1
         pending.set(sessionId, {
           kind: 'sessionAgentState',
-          body: {
+          body: agentStateBody({
             sessionId,
             state: {
               phase: tick % 2 === 0 ? 'working' : 'idle',
@@ -639,7 +640,7 @@ async function scenario1(rig: Rig): Promise<void> {
               workingMsTotal: tick * 100,
               nativeSubagentCount: 0,
             },
-          },
+          }),
         })
         offeredChanges += 1
       }
@@ -672,14 +673,8 @@ async function scenario1(rig: Rig): Promise<void> {
   await delay(2_000)
   const rows = await sessionRows(rig, driver.workspace.id, renamed)
   const finalLost = renamed.filter((id) => rows.get(id)?.name !== lastName.get(id))
-  const stateLost = renamed.filter((id) => {
-    const raw = rows.get(id)?.agent_state_json
-    const state = (typeof raw === 'string' ? JSON.parse(raw) : raw) as {
-      workingMsTotal?: number
-    } | null
-    const total = rows.get(id)?.working_ms_total ?? state?.workingMsTotal
-    return Number(total) !== (lastState.get(id) ?? 0) * 100
-  })
+  const totals = await savedWorkingTimes(rig.location, driver.workspace.id, renamed)
+  const stateLost = renamed.filter((id) => totals.get(id) !== (lastState.get(id) ?? 0) * 100)
   number('1_figures', {
     engine: rig.engine,
     durationMs,

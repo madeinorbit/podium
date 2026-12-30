@@ -512,7 +512,7 @@ describe('durable session records: the database answers as the session does', ()
           exitCode: s.status === 'exited' ? 0 : null,
           durableLabel: `podium-${s.id}`,
           createdAt: s.createdAt,
-          lastActiveAt: s.lastActiveAt,
+          finalActivityAt: s.finalActivityAt,
           lastResumedAt: null,
           archived: s.archived,
           workState: null,

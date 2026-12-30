@@ -2,6 +2,7 @@ import { autorun, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
 import { insideReader, measureWork } from '../../../tests/worklist/harness/src/work-meter'
 import { issuePages } from './issue-page'
+import { reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 import type { RowRecord, RowSourceEvent } from './shared/source'
 import { LOADING } from './worklist/rollup'
@@ -34,15 +35,16 @@ const session = (id: string, patch: object = {}): RowRecord =>
     id,
     value: {
       sessionId: id,
+      machineId: 'host',
       issueId: 'target',
       title: id,
       agentKind: 'codex',
       status: 'live',
       cwd: '/fixture',
       createdAt: old,
-      lastActiveAt: old,
+      activityAt: old,
       archived: false,
-      agentState: { phase: 'working', since: old },
+      agentState: { state: 'working', since: old },
       ...patch,
     },
   }) as RowRecord
@@ -57,6 +59,7 @@ function fixture(rows: RowRecord[]) {
       schedule: () => () => {},
     },
   )
+  reportAgents(pool).online('host', true)
   pool.apply({ type: 'replace', rows })
   return {
     pool,
@@ -84,7 +87,7 @@ it('maintains canonical web session concerns without counting archives, shells o
     session('a-twin', { status: 'exited', resume: { kind: 'codex-thread', value: 'twins' } }),
     session('z-twin', {
       status: 'hibernated',
-      lastActiveAt: '2020-01-02',
+      activityAt: '2020-01-02',
       resume: { kind: 'codex-thread', value: 'twins' },
     }),
   ])
@@ -93,22 +96,24 @@ it('maintains canonical web session concerns without counting archives, shells o
     expect(f.pool.queries.collapsed('z-twin')).toBe(false)
     expect(issuePages(f.pool).closeFacts('target')).not.toBe(LOADING)
     expect(issuePages(f.pool).closeFacts('absent')).toBeUndefined()
-    // Only the live working session is green; offers and parked phases are not.
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 1 })
+    // Both live agents compute. One also has an open offer.
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
     f.publish({
       type: 'update',
       rows: [
         session('a-twin', { status: 'live', resume: { kind: 'codex-thread', value: 'twins' } }),
       ],
     })
-    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 2 })
+    expect(f.pool.queries.issueCloseCounts('target')).toEqual({ offers: 1, working: 3 })
   } finally {
     f.pool.dispose()
   }
 })
 
 it('publishes only affected owners across moves, optimism, rollback, deletion and replacement', () => {
-  const f = fixture([issue('target'), issue('other'), session('seat')])
+  // An offer counts whether or not the pool holds the row; work only with the live feed beside it.
+  const offered = { offer: { message: 'Choose', actions: [], createdAt: old } }
+  const f = fixture([issue('target'), issue('other'), session('seat', offered)])
   let runs = 0,
     seen: unknown
   const stop = autorun(() => {
@@ -116,18 +121,19 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     seen = f.pool.queries.issueCloseCounts('target')
   })
   try {
-    expect(seen).toEqual({ offers: 0, working: 1 })
-    f.publish({ type: 'update', rows: [session('seat', { title: 'Renamed' })] })
+    expect(seen).toEqual({ offers: 1, working: 1 })
+    f.publish({ type: 'update', rows: [session('seat', { ...offered, title: 'Renamed' })] })
     expect(runs).toBe(1)
     f.publish({ type: 'update', rows: [session('foreign', { issueId: 'other' })] })
     expect(runs).toBe(1)
     runInAction(() =>
-      f.pool.tables.session.set('seat', session('seat', { issueId: 'other' }).value as never),
+      f.pool.tables.session.set('seat', session('seat', { ...offered, issueId: 'other' }).value as never),
     )
     expect(seen).toEqual({ offers: 0, working: 0 })
     runInAction(() => f.pool.tables.session.delete('seat'))
-    expect(seen).toEqual({ offers: 0, working: 1 })
-    f.publish({ type: 'update', rows: [session('seat', { issueId: 'other' })] })
+    // The row is cold again. Its offer survives, but its execution is unconfirmed.
+    expect(seen).toEqual({ offers: 1, working: 0 })
+    f.publish({ type: 'update', rows: [session('seat', { ...offered, issueId: 'other' })] })
     expect(seen).toEqual({ offers: 0, working: 0 })
     f.publish({ type: 'update', rows: [{ kind: 'session', id: 'seat', value: undefined }] })
     expect(seen).toEqual({ offers: 0, working: 0 })
@@ -268,7 +274,7 @@ it('keeps first/repeated close reads and unrelated updates flat as target histor
                   session('foreign-0', {
                     issueId: 'other',
                     archived: true,
-                    lastActiveAt: '2026-10-05',
+                    activityAt: '2026-10-05',
                   }),
                 ],
               })

@@ -36,7 +36,7 @@ it('selects a spin-off pane through the cached mission with zero legacy mission 
     archived: true,
     agentKind: 'codex',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
   } satisfies SliceSession
   const pane = { ...sender, sessionId: 'pane', issueId: 'spin', status: 'live', archived: false }
   const unrelated = { ...root, id: 'unrelated' }
@@ -122,7 +122,7 @@ it('keeps issue and session slice order for tied panes after relation buckets mo
     status: 'live',
     agentKind: 'codex',
     createdAt: stamp,
-    lastActiveAt: stamp,
+    activityAt: stamp,
   } satisfies SliceSession
   const newer = { ...older, sessionId: 'newer' }
   const other = { ...older, sessionId: 'other', issueId: second.id }
@@ -195,7 +195,7 @@ it('selects one mission without visiting unrelated resident keys at 1x/4x', asyn
       status: 'live',
       agentKind: 'codex',
       createdAt: stamp,
-      lastActiveAt: stamp,
+      activityAt: stamp,
     } satisfies SliceSession
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
     const store = {

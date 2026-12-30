@@ -23,11 +23,11 @@ const row = (n: number): Row => ({
   refRepoId: 'repo',
   refSeq: n % 3,
   refLetter: 'A',
-  lastActiveAt: stamp,
+  activityAt: stamp,
   createdAt: stamp,
   archived: n % 13 === 0,
   snoozedUntil: n % 7 === 0 ? '2026-10-04T12:00:00Z' : '',
-  agentState: { phase: n % 3 === 0 ? 'needs_user' : 'working' },
+  agentState: { state: n % 3 === 0 ? 'blocked' : 'working' },
   offer: n % 5 === 0 ? { message: 'Ready' } : undefined,
 })
 
@@ -126,7 +126,7 @@ it('matches sequential seeding through replacements, duplicate ids, snooze clock
         ...row(1),
         cwd: '/else',
         machineId: 'm1',
-        lastActiveAt: '2028-01-01T00:00:00Z',
+        activityAt: '2028-01-01T00:00:00Z',
         issueId: 'i2',
         displayRef: 'NEW',
       },

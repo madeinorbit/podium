@@ -7,17 +7,20 @@
  * §09-D/§09-E; overnight-stall fix). NEVER hangs (every wait bounded).
  *
  * Precedence each read: (1) session missing → gone; (2) fresh ack since
- * waitStart → acked; (3) phase/status → blocked | done | gone (exited with no
- * report); (4) deadline → working. Only acks since waitStart count.
+ * waitStart → acked; (3) status/state → blocked | done | gone (exited with no
+ * report); (4) deadline → working | unknown. Only acks since waitStart count.
+ *
+ * DONE MEANS NOTHING OF IT RUNS ANY MORE (POD-9454): a child that ended its turn
+ * and waits for its own command, timer or agent still works. A child whose state
+ * nobody knows is `unknown` at the time limit, never done.
  *
  * WOKEN BY THE DATABASE, IN ANY PROCESS (POD-8164). The wait reads its rows once,
- * then again at each wake-up of the workspace's change log (`deps.changes`,
- * `WorkspaceWakeUps.subscribe`): a turn that ends, an ack that is written, a
- * session that is parked or removed each append to the log, whichever process
- * wrote it, and the wake-up reaches every process. A lost signal is healed by the
- * wake-up's own poll of the feed head (`DEFAULT_WAKE_UP_POLL_MS`, 5 s), so the
- * wait polls nothing itself; its only timer is its own time limit. It holds no
- * session object and hears no event of another process.
+ * then again at each of two signals, whichever process sent them. The workspace's
+ * change log (`deps.changes`): an ack that is written, a session that is parked or
+ * removed. And the child's saved agent state (`deps.agentStateChanged`), which has
+ * no entry in the log: a turn or a command that ends. The wait polls nothing
+ * itself; its only timer is its own time limit. It holds no session object and
+ * hears no event of another process.
  *
  * CLASSIFICATION (the acceptance criterion asked for the check): a WAIT, not a
  * query — it retires a notification-fact claim on observing a settled child,
@@ -26,9 +29,10 @@
  */
 
 import type { awaitAgentContract, ContractInput } from '@podium/commands'
-import type { SessionId, SessionMeta } from '@podium/model'
-import { isSpawnedBy, shownSessionStatus } from '@podium/model'
+import type { AgentState, SessionId, SessionMeta } from '@podium/model'
+import { isSpawnedBy, shownSessionStatus, stillAtWork } from '@podium/model'
 import type { Capability } from '../../../issue-authz'
+import { presentOf } from '../../live-readings/session-now'
 import type { MailHandlerContext } from './context'
 
 export async function awaitAgentHandler(
@@ -52,7 +56,10 @@ export async function awaitAgentHandler(
   const waitStart = deps.now?.() ?? new Date().toISOString()
   // SUBSCRIBE BEFORE THE FIRST READ: a change committed between the read and the
   // subscription would otherwise wait for the next one.
-  const wake = new WakeUps(deps.changes)
+  const wake = new WakeUps([
+    (listener) => deps.changes?.(listener),
+    (listener) => deps.agentStateChanged?.(input.sessionId, listener),
+  ])
   try {
     return await awaitSettled(ctx, isParent, input.sessionId, { deadline, waitStart, wake })
   } finally {
@@ -67,13 +74,14 @@ export async function awaitAgentHandler(
 class WakeUps {
   private pending = false
   private notify: (() => void) | undefined
-  private readonly unsubscribe: (() => void) | undefined
+  private readonly unsubscribe: ((() => void) | undefined)[]
 
-  constructor(changes: ((listener: () => void) => () => void) | undefined) {
-    this.unsubscribe = changes?.(() => {
+  constructor(signals: readonly ((listener: () => void) => (() => void) | undefined)[]) {
+    const wake = () => {
       this.pending = true
       this.notify?.()
-    })
+    }
+    this.unsubscribe = signals.map((subscribe) => subscribe(wake))
   }
 
   /** Called before each read: what wakes the wait from here on is a change after it. */
@@ -96,9 +104,11 @@ class WakeUps {
   }
 
   close(): void {
-    this.unsubscribe?.()
+    for (const off of this.unsubscribe) off?.()
   }
 }
+
+const NOTHING_KNOWN: AgentState = { state: 'unknown', since: '' }
 
 /** Read the child's rows until it settles or the time limit passes; wake at each change. */
 async function awaitSettled(
@@ -121,6 +131,9 @@ async function awaitSettled(
         snapshot: null,
       })
     }
+    // A child on its way, of which only its start is recorded, says nothing yet.
+    const present = presentOf(s, await deps.sessionNow(sessionId))
+    const state = present.agentState ?? NOTHING_KNOWN
     // Rich agent ack first (it carries WHAT the child did): the child's most
     // recent ack addressed back to this caller since the wait began. Wins over
     // exit/settle classification — reported-then-exited is acked, not gone.
@@ -132,11 +145,9 @@ async function awaitSettled(
         done: true,
         result: 'acked',
         ack: await access.wire(ack),
-        snapshot: await snap(s, deps),
+        snapshot: await snap(s, state, present.activityAt, deps),
       })
     }
-    // Actionable phase/status — parent must never read these as "working".
-    const phase = s.agentState?.phase
     // Exit without a fresh report: process gone, nothing for the parent to
     // re-prompt on this session (the other overnight-stall case).
     if (s.status === 'exited') {
@@ -145,37 +156,38 @@ async function awaitSettled(
         isParent,
         caller,
         sessionId,
-        { done: true, result: 'gone', snapshot: await snap(s, deps) },
-        phase,
+        { done: true, result: 'gone', snapshot: await snap(s, state, present.activityAt, deps) },
+        state,
         s.status,
       )
     }
     // Blocked: needs parent/human (question menu) or escalation (error).
-    if (phase === 'needs_user' || phase === 'errored') {
+    if (state.state === 'blocked' || state.state === 'error') {
       return finishAwait(
         ctx,
         isParent,
         caller,
         sessionId,
-        { done: true, result: 'blocked', snapshot: await snap(s, deps) },
-        phase,
+        { done: true, result: 'blocked', snapshot: await snap(s, state, present.activityAt, deps) },
+        state,
         s.status,
       )
     }
-    // Clean finish: idle/ended harness phase, or hibernated (parked cleanly).
-    if (s.status === 'hibernated' || phase === 'idle' || phase === 'ended') {
+    // Clean finish: nothing of it runs any more, or it is parked.
+    if (s.status === 'hibernated' || (state.state === 'idle' && !stillAtWork(state))) {
       return finishAwait(
         ctx,
         isParent,
         caller,
         sessionId,
-        { done: true, result: 'done', snapshot: await snap(s, deps) },
-        phase,
+        { done: true, result: 'done', snapshot: await snap(s, state, present.activityAt, deps) },
+        state,
         s.status,
       )
     }
     if (Date.now() >= deadline) {
-      return { done: false, result: 'working', snapshot: await snap(s, deps) }
+      const result = state.state === 'unknown' ? 'unknown' : 'working'
+      return { done: false, result, snapshot: await snap(s, state, present.activityAt, deps) }
     }
     await wake.next(deadline)
   }
@@ -183,6 +195,8 @@ async function awaitSettled(
 
 async function snap(
   s: SessionMeta,
+  { state, need, error, waitingOn }: AgentState,
+  activityAt: string,
   deps: MailHandlerContext['deps'],
 ): Promise<Record<string, unknown>> {
   const connected = s.machineId ? await deps.connectedMachines?.() : undefined
@@ -190,14 +204,15 @@ async function snap(
     sessionId: s.sessionId,
     // As shown: `reconnecting` while the server has no daemon link to its machine.
     status: shownSessionStatus(s.status, s.machineId ? connected?.has(s.machineId) : undefined),
-    ...(s.agentState?.phase ? { phase: s.agentState.phase } : {}),
+    state,
+    // What it still runs, when it works on no turn.
+    ...(waitingOn ? { waitingOn } : {}),
     // Carry need/error so a blocked parent can act without a second lookup.
-    ...(s.agentState?.need ? { need: s.agentState.need } : {}),
-    ...(s.agentState?.error ? { error: s.agentState.error } : {}),
+    ...(need ? { need } : {}),
+    ...(error ? { error } : {}),
     title: s.title,
     ...(s.issueId ? { issueId: s.issueId } : {}),
-    // The record's time (POD-8055): in a long turn, the turn's start or the last submit.
-    ...(s.lastActiveAt ? { lastActiveAt: s.lastActiveAt } : {}),
+    activityAt,
     ...(s.queuedMessageCount ? { queuedMessageCount: s.queuedMessageCount } : {}),
   }
 }
@@ -216,10 +231,10 @@ function finishAwait(
   caller: { capability: Capability },
   childSessionId: SessionId,
   outcome: { done: boolean; result: string; snapshot: unknown; ack?: unknown },
-  phase?: string,
+  state?: AgentState,
   status?: string,
 ): { done: boolean; result: string; snapshot: unknown; ack?: unknown } {
-  if (isParent && shouldConsumeSessionParentSettle(outcome.result, phase, status)) {
+  if (isParent && shouldConsumeSessionParentSettle(outcome.result, state, status)) {
     const parentId = caller.capability.actorSessionId
     if (parentId && ctx.observed) {
       // On the sync write entry point, as its own write after the wait (POD-6525).
@@ -243,16 +258,14 @@ function finishAwait(
 /** Settled/terminal outcomes that mean the parent has observed the child settle. */
 function shouldConsumeSessionParentSettle(
   result: string,
-  phase?: string,
+  state?: AgentState,
   status?: string,
 ): boolean {
   if (result === 'settled' || result === 'done' || result === 'gone') return true
   // Parent observed via rich ack (still a consume of the settle wake).
   if (result === 'acked') return true
-  // result === 'blocked' with terminal error phase (parent nudge fires on errored).
-  if (phase === 'idle' || phase === 'ended' || phase === 'errored' || phase === 'exited') {
-    return true
-  }
+  // result === 'blocked' on an error (the parent nudge fires on it).
+  if (state?.state === 'error') return true
   if (status === 'exited' || status === 'hibernated') return true
   return false
 }

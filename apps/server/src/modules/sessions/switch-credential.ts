@@ -53,6 +53,7 @@ import { type AccessDeps, resolveSessionAccess } from '../credentials/access'
 import { recordCredentialEvent } from '../credentials/events'
 import { type RestartAnswer, type SessionStanding, standingOf } from '../credentials/health'
 import { credentialRefusedError } from '../credentials/refusal-error'
+import { sessionNowOf } from '../live-readings/session-now'
 import { MachineCommandRefusedError } from '../machine-commands'
 import {
   accountOf,
@@ -184,7 +185,10 @@ export async function switchSessionCredential(
           // A session under an open move takes no switch (POD-8072): its machine is changing.
           if (row.handoffTargetMachineId) throw refused(HANDOFF_OPEN_TEXT)
           const from = (row.credentialId ?? null) as CredentialId | null
-          const standing: SessionStanding = standingOf(row)
+          const standing: SessionStanding = standingOf({
+            status: row.status,
+            agentState: (await sessionNowOf(store, row.id))?.state,
+          })
           // Already on it: nothing to record and nothing to restart.
           if (to === from) {
             return { continuedAs: standing === 'not-running' ? 'next-wake' : 'resume' } as const

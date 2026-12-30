@@ -31,7 +31,7 @@ describe('the session command strip', () => {
           cwd: '/r',
           agentKind: 'shell',
           createdAt: now,
-          lastActiveAt: now,
+          finalActivityAt: now,
         })
         server.put('effect', 'eff_park', {
           id: 'eff_park',
@@ -70,7 +70,7 @@ describe('the session command strip', () => {
           cwd: '/r',
           agentKind: 'claude-code',
           createdAt: now,
-          lastActiveAt: now,
+          finalActivityAt: now,
         })
         server.put('effect', 'eff_move', {
           id: 'eff_move',

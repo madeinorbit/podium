@@ -86,7 +86,7 @@ describe('older history after the update that restarts the copy', () => {
         exitCode: null,
         durableLabel: `podium-${name}`,
         createdAt: at(0),
-        lastActiveAt: at(0),
+        finalActivityAt: at(0),
         lastResumedAt: null,
         archived: false,
         workState: null,

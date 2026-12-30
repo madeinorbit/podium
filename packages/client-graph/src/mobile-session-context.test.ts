@@ -102,7 +102,7 @@ it('keeps spawn confirmation loading until the shared pane source is attached an
           status: 'starting',
           archived: false,
           cwd: '/synthetic/project',
-          lastActiveAt: '2026-10-03T00:00:00Z',
+          activityAt: '2026-10-03T00:00:00Z',
         } as never,
       },
     ],
@@ -146,7 +146,7 @@ it.each([
       cwd: '/repo',
       status: 'live',
       archived,
-      lastActiveAt: '2026-10-01T00:00:00Z',
+      activityAt: '2026-10-01T00:00:00Z',
     } as never,
   })
   pool.apply({
@@ -207,7 +207,7 @@ it.each([
       cwd: '/repo',
       status: 'live',
       archived,
-      lastActiveAt: '2026-10-01T00:00:00Z',
+      activityAt: '2026-10-01T00:00:00Z',
     } as never,
   })
   pool.apply({

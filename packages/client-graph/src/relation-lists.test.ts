@@ -11,7 +11,7 @@ const issue = (id: string, patch: object = {}) => ({ kind: 'issue' as const, id,
     repoPath: '/synthetic', worktreePath: '/synthetic', createdAt: stamp, updatedAt: stamp, ...patch } as never })
 const session = (id: string, patch: object = {}) => ({ kind: 'session' as const, id,
   value: { sessionId: id, issueId: 'root', cwd: '/synthetic', agentKind: 'codex',
-    status: 'live', archived: false, lastActiveAt: stamp, ...patch } as never })
+    status: 'live', archived: false, activityAt: stamp, ...patch } as never })
 const initial = () => [
   { kind: 'worktree' as const, id: '/synthetic', value: { path: '/synthetic', repoId: 'repo', repoPath: '/synthetic' } as never },
   { kind: 'repo' as const, id: 'repo', value: { id: 'repo', path: '/synthetic', prefix: 'POD' } as never },

@@ -12,6 +12,7 @@ import { HeaderSessions } from './header-sessions'
 import { attachHeaderSource } from './header-source'
 import { headerView } from './header-views'
 import { seedInstancePreferences } from './instance-preferences-fixture'
+import { liveFixture, reportAgents } from './live-fixture'
 import { MobxPool } from './pool'
 
 it('reads only changed header keys between 1x/4x and preserves removal and rescope', async () => {
@@ -50,6 +51,7 @@ it('reads only changed header keys between 1x/4x and preserves removal and resco
       },
     } as unknown as ClientRuntime
     const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+    reportAgents(pool)
     const stop = attachHeaderSource(pool, fixtureRoot(runtime))
     const repositoryWrites = vi.fn()
     const stopWrites = observe(headerEntities(pool).tables.repository, (change) =>
@@ -153,6 +155,7 @@ function requestsFixture() {
     },
   } as unknown as ClientRuntime
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: 0 })
+  reportAgents(pool)
   return {
     pool,
     history,
@@ -180,12 +183,13 @@ it('releases header sessions with the attached history source when the last head
     dispose = vi.spyOn(HeaderSessions.prototype, 'dispose')
   const stamp = new Date(0).toISOString()
   const row = {
+    machineId: 'host',
     sessionId: 'seat',
     agentKind: 'codex',
     cwd: '/header',
     status: 'live',
-    lastActiveAt: stamp,
-    agentState: { phase: 'idle', since: stamp },
+    activityAt: stamp,
+    agentState: { state: 'idle', since: stamp, outcome: 'done' },
   }
   f.pool.apply({ type: 'replace', rows: [{ kind: 'session', id: 'seat', value: row as never }] })
   const off = f.start()
@@ -211,14 +215,16 @@ it('releases header sessions with the attached history source when the last head
 it('asks for history on retain, on a working-count change and every 5 minutes; lifecycle is the record', async () => {
   vi.useFakeTimers()
   const f = requestsFixture()
+  liveFixture(f.pool).online('host', true)
   const stamp = new Date(0).toISOString()
   const row = {
     sessionId: 'seat',
+    machineId: 'host',
     agentKind: 'codex',
     cwd: '/header',
     status: 'live',
-    lastActiveAt: stamp,
-    agentState: { phase: 'idle', since: stamp },
+    activityAt: stamp,
+    agentState: { state: 'idle', since: stamp, outcome: 'done' },
   }
   f.pool.apply({ type: 'replace', rows: [{ kind: 'session', id: 'seat', value: row as never }] })
   const stop = f.start()
@@ -239,7 +245,7 @@ it('asks for history on retain, on a working-count change and every 5 minutes; l
           id: 'seat',
           value: {
             ...row,
-            agentState: { phase: 'working', since: new Date(Date.now()).toISOString() },
+            agentState: { state: 'working', since: new Date(Date.now()).toISOString() },
           } as never,
         },
       ],
