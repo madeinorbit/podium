@@ -19,6 +19,11 @@ import { newSession, openApp } from './_harness'
 
 test.describe('session snooze', () => {
   test('snooze from the toolbar; un-snooze from the worktree row', async ({ page }) => {
+    // The full toolbar deliberately omits Snooze at 768px and below.
+    // Keep the touch browser and open the desktop controls at full width.
+    if ((page.viewportSize()?.width ?? 0) <= 768) {
+      await page.setViewportSize({ width: 1280, height: 900 })
+    }
     await openApp(page)
     await newSession(page, 'Shell')
 
