@@ -619,7 +619,7 @@ verifies each snapshot after boot; a later schema-downgrade refusal names the ne
 verified one.
 
 When the migrations have succeeded, the new server removes one thing from the snapshot: the
-update it was taken in, which was still running then. Without that, an older server that opens the
+update it was taken in, which was still running then, with what each machine reported in it. Without that, an older server that opens the
 restored snapshot would take the update up again and list every machine as already on the new
 version, and a later update would leave those machines out. Until the migrations have succeeded
 the snapshot stays an exact copy. A server that is killed in between does it at its next start.
