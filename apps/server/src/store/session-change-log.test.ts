@@ -95,7 +95,7 @@ const STATE_AND_ACTIVITY: ReadonlySet<string> = new Set([
 async function sessionEntries(o: Oracle, from: number, ids: readonly SessionId[]) {
   const wanted = new Set<string>(ids)
   const last = new Map<string, Record<string, unknown>>()
-  const count = { all: 0, touched: 0, only: 0 }
+  const count = { all: 0, bytes: 0, touched: 0, only: 0 }
   for (const change of await o.store.sync.changesSince(0, 1_000_000)) {
     if (change.entity !== 'session' || !wanted.has(change.entityId)) continue
     const record = JSON.parse(change.payload ?? 'null') as Record<string, unknown>
@@ -107,6 +107,7 @@ async function sessionEntries(o: Oracle, from: number, ids: readonly SessionId[]
       (key) => JSON.stringify(record[key]) !== JSON.stringify(before?.[key]),
     )
     count.all++
+    count.bytes += Buffer.byteLength(change.payload ?? '', 'utf8')
     if (differs.some((key) => STATE_AND_ACTIVITY.has(key))) count.touched++
     if (differs.length > 0 && differs.every((key) => STATE_AND_ACTIVITY.has(key))) count.only++
   }
@@ -208,7 +209,27 @@ describe('the change log of a working agent', () => {
     }
     for (const id of ids) expect((await agentStateNow(o.store, id))?.turnFinishedAt).toBe(at(96))
     const counted = await sessionEntries(o, from, ids)
-    console.info(`POD-9453 replay: ${JSON.stringify(counted)}`)
-    expect(counted).toEqual({ all: 0, touched: 0, only: 0 })
+    const stopAt = await position(o)
+    for (const sessionId of ids) {
+      await reportToServer(o.reg, o.machineId, 'sessionEnded', {
+        sessionId,
+        end: { kind: 'parked', because: 'memory' },
+      })
+    }
+    await o.reg.machineReports.settled()
+    const stops = await sessionEntries(o, stopAt, ids)
+    process.stdout.write(
+      `100 turns, 10 sessions (UTF-8 payload bytes) ${JSON.stringify({ running: counted, stops })}\n`,
+    )
+    expect(counted).toEqual({ all: 0, bytes: 0, touched: 0, only: 0 })
+    expect(stops).toEqual({ all: 10, bytes: expect.any(Number), touched: 10, only: 0 })
+    expect(stops.bytes).toBeGreaterThan(0)
+    for (const id of ids) {
+      expect(await o.store.sessions.getSession(id)).toMatchObject({
+        status: 'hibernated',
+        finalActivityAt: at(97),
+        finalTurnFinishedAt: at(96),
+      })
+    }
   })
 })

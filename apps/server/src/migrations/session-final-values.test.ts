@@ -74,6 +74,49 @@ const CASES: Readonly<Record<string, Case>> = {
   },
   offered: { state: state('idle'), final: null, offer: true, asks: true },
 }
+// A generated workspace, including content in requests, errors and offers. The
+// previous build has already sent one session record of about 2 KB per row.
+const SIZE = 10_000
+function sample(n: number) {
+  const id = `s-${n}`
+  const detail = `Session ${n}\n${'Check the generated example before proceeding. '.repeat(38)}`
+  const offered = n % 10 === 0
+  const agentState = offered
+    ? state('idle', { idle: { kind: 'done' } })
+    : n % 10 === 1
+      ? state('errored', { error: { ...error, detail: detail.slice(0, 960) } })
+      : state('needs_user', { need: { ...need, ask: { ...need.ask, detail } } })
+  const offer = offered ? { message: detail, actions: [], createdAt: SINCE } : undefined
+  return {
+    id,
+    seq: n + 1,
+    row: { state: agentState, final: null, asks: true },
+    payload: {
+      sessionId: id,
+      agentKind: 'codex',
+      cwd: '/p',
+      title: 't',
+      origin: { kind: 'spawn' },
+      status: 'exited',
+      machineId: 'm',
+      ownerUserId: 'u-owner',
+      createdAt: SINCE,
+      lastActiveAt: LAST_ACTIVE,
+      agentState,
+      offer,
+    },
+  }
+}
+
+function checkSample(engine: string, ms: number, stats: Record<string, unknown> | undefined) {
+  process.stdout.write(
+    `final values migration, ${engine}, ${SIZE} sessions: ${ms} ms ${JSON.stringify(stats)}\n`,
+  )
+  expect(stats).toMatchObject({ rows: SIZE, final: 9000, offers: 1000, changes: SIZE })
+  expect(Number(stats?.bytes) / SIZE).toBeGreaterThan(1900)
+  expect(ms).toBeLessThan(10_000)
+}
+
 const IDS = Object.keys(CASES).sort()
 
 const WANT = IDS.map((id) => ({
@@ -211,15 +254,33 @@ describe('the final values migration', () => {
   it('takes a moment for 10,000 sessions on SQLite (7)', () => {
     const { db, plant, migrate } = sqlite()
     try {
-      const kinds = Object.values(CASES)
+      const offer = db.prepare(
+        "INSERT INTO offers (workspace_id, session_id, message, actions, created_at) VALUES ('ws-a', ?, ?, '[]', ?)",
+      )
+      const log = db.prepare(
+        "INSERT INTO changes (workspace_id, seq, entity, entity_id, op, payload, event_time) VALUES ('ws-a', ?, 'session', ?, 'upsert', ?, ?)",
+      )
       db.exec('BEGIN')
-      for (let n = 0; n < 10_000; n++) plant(`s-${n}`, kinds[n % kinds.length]!)
+      db.prepare(
+        "INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq) VALUES ('ws-a', 'feed-a', 1, 0, ?, 0)",
+      ).run(SIZE)
+      for (let n = 0; n < SIZE; n++) {
+        const { id, seq, row, payload } = sample(n)
+        plant(id, row)
+        if (payload.offer) offer.run(id, payload.offer.message, SINCE)
+        log.run(seq, id, JSON.stringify(payload), Date.parse(LAST_ACTIVE))
+      }
       db.exec('COMMIT')
       const from = performance.now()
       migrate()
       const ms = Math.round(performance.now() - from)
-      process.stdout.write(`final values migration, SQLite, 10,000 sessions: ${ms} ms\n`)
-      expect(ms).toBeLessThan(10_000)
+      const stats = db
+        .prepare(`SELECT count(*) AS rows, count(final_state_json) AS final,
+        (SELECT count(*) FROM offers) AS offers, (SELECT count(*) FROM changes) AS changes,
+        (SELECT sum(length(CAST(payload AS BLOB))) FROM changes) AS bytes
+        FROM sessions WHERE asks_user = 1 AND final_activity_at = last_active_at`)
+        .get()
+      checkSample('SQLite', ms, stats as Record<string, unknown>)
     } finally {
       db.close()
     }
@@ -327,20 +388,48 @@ describe('the final values migration', () => {
     })
 
     it('takes a moment for 10,000 sessions (7)', async () => {
-      await withPg(async ({ plant, migrate }) => {
-        const kinds = Object.values(CASES)
-        for (let from = 0; from < 10_000; from += 1000)
-          await plant(
-            Array.from({ length: 1000 }, (_, n) => [
-              `s-${from + n}`,
-              kinds[(from + n) % kinds.length]!,
-            ]),
-          )
+      await withPg(async ({ client, plant, migrate }) => {
+        await client`INSERT INTO sync_feed (workspace_id, feed_id, epoch, minted_at, head_seq, floor_seq)
+          VALUES ('ws-a', 'feed-a', 1, 0, ${SIZE}, 0)`
+        for (let start = 0; start < SIZE; start += 500) {
+          const batch = Array.from({ length: 500 }, (_, n) => sample(start + n))
+          await plant(batch.map(({ id, row }) => [id, row]))
+          await client`INSERT INTO offers ${client(
+            batch.flatMap(({ id, payload }) =>
+              payload.offer
+                ? [
+                    {
+                      workspace_id: 'ws-a',
+                      session_id: id,
+                      message: payload.offer.message,
+                      actions: client.json([]),
+                      created_at: SINCE,
+                    },
+                  ]
+                : [],
+            ),
+          )}`
+          await client`INSERT INTO changes ${client(
+            batch.map(({ id, seq, payload }) => ({
+              workspace_id: 'ws-a',
+              seq,
+              entity: 'session',
+              entity_id: id,
+              op: 'upsert',
+              payload: client.json(payload as never),
+              event_time: Date.parse(LAST_ACTIVE),
+            })),
+          )}`
+        }
         const from = performance.now()
         await migrate()
         const ms = Math.round(performance.now() - from)
-        process.stdout.write(`final values migration, Postgres, 10,000 sessions: ${ms} ms\n`)
-        expect(ms).toBeLessThan(10_000)
+        const [stats] =
+          await client`SELECT count(*)::int AS rows, count(final_state_json)::int AS final,
+          (SELECT count(*)::int FROM offers) AS offers, (SELECT count(*)::int FROM changes) AS changes,
+          (SELECT sum(octet_length(payload::text))::int FROM changes) AS bytes
+          FROM sessions WHERE asks_user AND final_activity_at = last_active_at`
+        checkSample('Postgres', ms, stats)
       })
     })
   })
