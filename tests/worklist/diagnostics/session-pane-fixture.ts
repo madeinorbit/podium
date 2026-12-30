@@ -72,7 +72,7 @@ export function sessionPaneFixture(): SessionView[] {
     // Keep the remaining corpus identities; offline live sessions below
     // exercise the machine-derived condition instead.
     const i = index < 12 ? index : index + 1
-    return {
+    const row = {
       sessionId: asSessionId(`pane-${i}`),
       agentKind: DEFAULT_HARNESS_AGENT,
       title: `Synthetic pane ${i}`,
@@ -96,5 +96,8 @@ export function sessionPaneFixture(): SessionView[] {
       effort: 'auto',
       ...patch,
     } as unknown as SessionView
+    if (!row.unread) return row
+    const turnFinishedAt = '2026-10-01T22:00:00.000Z'
+    return { ...row, turnFinishedAt, agentState: { ...row.agentState!, turnFinishedAt } }
   })
 }

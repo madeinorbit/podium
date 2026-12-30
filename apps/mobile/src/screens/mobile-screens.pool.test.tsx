@@ -578,7 +578,8 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
       // The redesigned deck replaced the literal summaries upstream pinned
       // here; the settled outputs are pinned by the digests below.
       // D3 seats, D5/D6 words, FullDeck buckets and the observed label clock
-      // each have exact old/new text proofs attached to this issue. Tasks is unchanged.
+      // each have exact old/new text proofs attached to this issue. A live agent
+      // now counts past 15 quiet minutes. Open offers read "Needs you".
       // Exact settled outputs include the intended initial list window.
       for (const [index, id] of ids.entries()) {
         expect(
