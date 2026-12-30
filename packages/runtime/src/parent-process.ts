@@ -115,6 +115,7 @@ import {
   type UpdateFailure,
   UpdateGateError,
 } from './update-failure'
+import { rescueOpencodeStores } from './opencode-store-rescue'
 import { oldBundlePath, oldBundlePresent, pruneOldBundle, restoreOldBundle } from './update-install'
 
 const log = createLogger('runtime:parent')
@@ -431,6 +432,40 @@ function withSpawnFaultRecording(
   }
 }
 
+/** Where a successor leaves the reason it failed, for the release it was to replace. */
+const gateVerdictPath = (dir: string, pid: number): string =>
+  join(dir, 'run', `supervisor-gate-${pid}.json`)
+
+/**
+ * What an installed Podium does before it starts anything (POD-9519). A successor in an update must
+ * not get healthy without it, because that is what makes the previous release delete the old
+ * program. It ends instead, and the previous release puts itself back and shows the reason left
+ * here. Any other start goes on, and the old program stays (`pruneOldBundle`).
+ */
+export function rescueOpencodeStoresAtStart(env: NodeJS.ProcessEnv = process.env): void {
+  if (!env.PODIUM_HOME) return
+  try {
+    rescueOpencodeStores(env.PODIUM_HOME)
+  } catch (err) {
+    log.error('could not move the OpenCode conversations out of the program folder', { err })
+    if (env[PARENT_SUCCESSOR_ENV] !== '1') return
+    const dir = env.PODIUM_STATE_DIR ?? stateDir()
+    mkdirSync(join(dir, 'run'), { recursive: true })
+    writeFileSync(
+      gateVerdictPath(dir, process.pid),
+      JSON.stringify({
+        deadline: Number(env[PARENT_HANDOVER_DEADLINE_ENV]),
+        // The one shape that releases up to 0.4.0 show with a text of ours in it.
+        detail: {
+          refusedBy: { child: 'daemon', because: 'stopping', reason: (err as Error).message },
+        },
+      }),
+      { mode: 0o600 },
+    )
+    throw err
+  }
+}
+
 /** The bundle directory itself, whatever it is called at the moment: a swap only renames it. */
 function bundleIdentity(dir: string): string | undefined {
   try {
@@ -730,7 +765,7 @@ export class ParentProcess {
   private outgoingDeadline: number | undefined
 
   private gateVerdictPath(pid: number): string {
-    return join(this.deps.stateDir ?? stateDir(), 'run', `supervisor-gate-${pid}.json`)
+    return gateVerdictPath(this.deps.stateDir ?? stateDir(), pid)
   }
   private recordGateDetail(detail: { refusedBy?: GateRefusal }): void {
     if (!this.isSuccessor()) return

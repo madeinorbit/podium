@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
+import { opencodeStoreDir } from '@podium/runtime/opencode-store-rescue'
 import { type HarnessEnvironment, selectedRoot } from '../../manifest.js'
 
 /**
@@ -35,13 +36,13 @@ export function opencodeDbPath(homeDir: string, env: HarnessEnvironment = {}): s
  * every update replaces it whole.
  */
 export function opencodeSessionDbPath(homeDir: string, podiumSessionId: string): string {
-  return join(homeDir, '.local', 'share', 'podium-opencode', dbName(podiumSessionId))
+  return join(opencodeStoreDir(homeDir), dbName(podiumSessionId))
 }
 
 const dbName = (podiumSessionId: string): string =>
   `${createHash('sha256').update(podiumSessionId).digest('hex')}.db`
 
-// LEGACY(remove-after: 2027-03): stores made inside the installed program's folder, where an update deletes them; removing it drops the conversations of installs that never updated since.
+// LEGACY(remove-after: 2027-03): stores made inside the default program folder by releases up to 0.4.0, which `opencode-store-rescue.ts` moves out where a program is installed there; removing it drops those of the Mac app and of named instances, whose program is elsewhere.
 const legacySessionDbPath = (homeDir: string, podiumSessionId: string): string =>
   join(homeDir, '.local', 'share', 'podium', 'opencode', dbName(podiumSessionId))
 
