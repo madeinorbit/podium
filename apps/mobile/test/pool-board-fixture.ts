@@ -13,7 +13,7 @@ import { readMobileTaskSnapshot } from '../../../tests/worklist/diagnostics/mobi
 const at = '2026-06-01T12:00:00.000Z'
 function fixture(issues: readonly IssueViewModel[], workers: ReadonlyMap<string, number>) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(at) }))
-  reportAgents(pool)
+  reportAgents(pool).online('host', true)
   const repos = new Map(
     issues.map((issue) => [
       issue.repoPath,
@@ -49,6 +49,7 @@ function fixture(issues: readonly IssueViewModel[], workers: ReadonlyMap<string,
               issueId,
               cwd: issues.find((issue) => issue.id === issueId)?.repoPath,
               agentKind: 'codex',
+              machineId: 'host',
               status: 'live',
               archived: false,
               createdAt: at,
