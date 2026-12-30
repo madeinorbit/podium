@@ -24,10 +24,13 @@ The plain value for a component or menu is `sessionRow(pool, id)`. A raw session
 has no running agent state. Readers of a maintained index use `withAgentNow` and update
 the affected entries when the activity feed changes.
 
-- While `live`, read the activity feed. If the machine or the feed is offline, show the
-  last Working or Waiting with a stale mark. Without any report the agent is Unknown.
-  A `starting` session ignores cached values from the previous run. A pending prompt
-  determines whether it starts Working.
+- A `starting` session ignores cached values from the previous run. Its prompt or a
+  queued message makes it Working. Once `live`, only the queue can extend that startup
+  indication. With a missing or `unknown` report, show Working while the machine is
+  online and a message waits. Otherwise show Unknown. A usable report wins over the queue.
+- Show a last known Working or Waiting report as stale if the machine or feed is
+  offline. Use `machineLastSeenAt` for the time. It prefers the recorded disconnect,
+  then the most recent of the last connection, activity and reported state start.
 - Once the session stops, use `finalState`, `finalActivityAt` and `finalTurnFinishedAt`
   through the shared model. An unread result follows a finished turn. Input, output
   and an interrupted turn do not create a new unread result.

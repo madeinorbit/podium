@@ -42,6 +42,8 @@ parent's finish notice must take remaining work into account.
 
 Permission, question, plan and sign-in blocks come from structured requests. Use
 the hook or SDK request to supply the card content, including bounded plan text.
+A plan dialog in a terminal requires an answer there. Keep its card until the
+dialog clears. An SDK plan can take an answer through its request.
 A plain answer in plan mode, a sentence that sounds like a question and unfinished
 to-dos never manufacture a block. `turnStartedAt` names the turn that Stop targets.
 `turnFinishedAt` is the last result or failure that can be unread. Interrupting a turn
@@ -57,7 +59,8 @@ and `sessionDoing` in `seat-attention.ts`. Use the same functions on all surface
 | A blocked agent or an open offer | Needs you |
 | A running turn, or an active child after the turn | Working |
 | Idle with a timer or command left | Waiting |
-| A live agent whose state has never arrived | Unknown |
+| An online agent that woke for a queued message and has no usable report yet | Working |
+| No usable report from a live agent, with an empty queue or an offline machine | Unknown |
 | A completed answer or a turn stopped by the person | Idle |
 | An agent error or crash | Error |
 | Archived session or closed task | Done |

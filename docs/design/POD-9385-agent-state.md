@@ -54,13 +54,19 @@ problem is Done. A resting session can still show an unanswered request or an er
 |---|---|
 | Error | Reported failure, crash or failed start |
 | Needs you | A block, pending interaction or open offer, with the established coordinator rules |
-| Working | Agent working, idle with active child agents, starting with a prompt, or a busy live shell |
+| Working | Agent working, idle with active child agents, starting for a message, or a busy live shell |
 | Waiting | Idle with commands or timers left and no active child agent |
-| Unknown | Live agent with a gap or no usable report |
+| Unknown | Live agent with no usable report unless starting for a queued message on an online machine |
 | Idle | Nothing running, including a start without a prompt or a hibernated session at rest |
 
-Shells have no agent report. A stale mark on Working or Waiting means the machine or the
-feed is offline. Other words remain visible. A stale worker never counts as active.
+A prompt or a queued message means work during startup. Once live, an agent with
+no report or an `unknown` report still shows Working while its machine is online and
+a message waits. The prompt flag counts only during startup. A usable
+report takes precedence over the queue, including an explicit Idle.
+
+Shells have no agent report. Loss of the machine link makes Working and Waiting
+stale. For known agent reports, loss of feed liveness does too. Other words remain
+visible. A stale worker never counts as active.
 For an open task, precedence is Error, Needs you, current Working, current Waiting,
 stale Working, stale Waiting, Unknown, Idle, Blocked and Not started. A phase with all
 children done can finish once it has no higher-priority work or request.
@@ -160,7 +166,8 @@ through the detector. Further driver conversions can ship independently.
 ## 11. Visible changes
 
 - Plain questions in a completed answer are Idle with an unread result. A real plan
-  approval or another structured request is Needs you.
+  approval or another structured request is Needs you. Answer a terminal plan in
+  the terminal. The app keeps the request open until that dialog closes.
 - Stopping a turn yourself produces no new unread result. Sending a message or receiving
   terminal output also leaves the unread cursor alone.
 - An inferred open to-do list no longer creates a request.
