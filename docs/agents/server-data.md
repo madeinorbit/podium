@@ -604,19 +604,21 @@ whatever happens to the process, is a reaction (above), not a local refresh.
 
 ## Saved readings
 
-A live reading whose last value must outlive the process is declared `saved` (POD-8050; design
-"Records and realtime", POD-7368). Terminal activity is the first:
+Declare a reading whose last value must outlive a process as `saved` in
+`@podium/model` (`records/declarations.ts`). The session has three such readings.
 
-```ts
-// @podium/model records/declarations.ts, on the session record
-liveReadings: {
-  'session.activity': {
-    schema: SessionActivityLive, // what a client app receives on the topic
-    saved: { table: 'session_activity', schema: SessionActivitySaved },
-    source: { report: 'sessionActivity' }, // the machine report kind that carries it
-  },
-},
-```
+| Topic | Table | Machine report |
+|---|---|---|
+| `session.activity` | `session_activity` | `sessionActivity` |
+| `session.contextUse` | `session_context_use` | `sessionContextUse` |
+| `session.agentState` | `session_agent_state` | `sessionAgentState` |
+
+For `session.agentState`, the saved shape (`SessionAgentStateSaved`) includes private
+request and error content. The live shape (`SessionAgentStateLive`) carries the kind of
+request and the error fields including `errorDetail`. Only the saved shape has `contentJson`. Use `presentOf` or `presentOfAll` in `modules/live-readings/session-now.ts` to read
+the state, activity time and last completed turn together. Read the stored request
+through its interaction. A changing detail line (`session.agentDetail`) is a private,
+watched topic only. It has no saved table.
 
 1. **Storage.** One typed table per reading, written by hand in `migrations/schema.ts` and
    `migrations/pg/schema.ts`: the saved schema's fields, the record key, `observed_at` (the
@@ -642,7 +644,7 @@ liveReadings: {
    `live`) on the machine that reported the value and that machine is linked: its row names a
    holder, or, when the row names this process, this process holds the daemon link now (its
    own row is written a moment after the link changes). Otherwise it is `lastKnown`. A session that does not run reads its resting value (`session.activity`:
-   not busy, not active, its times kept). Server code reads only through these two methods.
+   busy and active cleared, its times kept). Use the helpers above to read a session across a stop.
 4. **Delivery.** `savedReadings.producer(topic)` is the topic producer. The subscribes that
    arrive in one turn are answered with one read, and each value frame carries `state` and
    `observedAt`. After a commit that saved a value, `changed(topic, id)` announces it on the
@@ -667,15 +669,18 @@ liveReadings: {
    refuses an unknown, deleted or other-machine record before `apply`, and the kind drops a
    report for a session that is not `starting` or `live`. A reading with its own merge or
    more duties writes the long form with the same drops (`session.activity`:
-   `reportActivity` in `modules/sessions/daemon-lifecycle.ts`).
+   `reportActivity` in `modules/sessions/daemon-lifecycle.ts`). An agent state reported
+   late can advance final values after a stop. Its save triggers `session.agentStateSaved`
+   inside the transaction and `session.agentStateChanged` after commit. React there instead
+   of waiting for a change of the session record.
 
 7. **The activity feed (POD-8049).** One feed per workspace tells every open client app the
-   activity time and busy flag of every running session it may see, without one topic key per
+   activity time, busy flag, agent state and liveness of each visible running session, without one topic key per
    session (`gateway/activity-feed.ts`; frames `activityFeed*` in `@podium/protocol`). Each
    process that holds a subscriber runs batches through the topics' rate gate
    (`gateway/rate-gate.ts`, trailing, one per second). A batch reads the named sessions, or
    the whole running set, in ONE statement (`readRunningActivity`: `sessions` with
-   `session_activity` and `machine_links`), prepares ONE visibility batch, and sends each
+   `session_activity`, `session_agent_state` and `machine_links`), prepares ONE visibility batch, and sends each
    subscriber one frame with its changed entries and explicit removals. Its inputs
    (`gateway/activity-feed-sources.ts`) are the `saved-reading`, `machine-link`, `visibility`
    and `member-access` signals, and local refresh `session`. A lost `saved-reading` signal is
@@ -683,6 +688,12 @@ liveReadings: {
    `observed_at`), with a 10 s overlap. Nothing polls. Its memory is delivery state, not a
    table copy: per subscriber the ids it was sent and owes, and per process the ids of the last
    120 batches, for a resume. All of it goes with the last subscriber.
+
+8. **Sync cost.** A state or activity report for a running session creates no session
+   change-log entry. The stop writes the final values in the same change as the status.
+   Other facts such as a new offer or an interaction still have their own effects. Keep
+   `store/session-change-log.test.ts` green on both engines. See the
+   [state design](../design/POD-9385-agent-state.md#7-sync-cost).
 
 ## Caching
 

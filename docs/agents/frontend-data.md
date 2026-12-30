@@ -16,7 +16,42 @@ How client code (web, desktop, phone) holds, derives and shows data. The data la
 | A form's unsaved changes to an existing record | an **edit draft** (How to) |
 | Chat text being typed to an agent (message draft) | a stored field of the session, synced to other devices; never an edit draft |
 
-**The reading cache** (POD-8047). The client apps with a replica (web, desktop, phone; not the command line) keep the last value they received of every SAVED reading (`session.activity`, `session.agentState`, `session.contextUse`) in the replica's own database, so a cold start or an offline app shows lists in the right order with honest "last seen" times before the server answers. The `ReadingCacheService` fills the LiveStore from it when the runtime is built and writes behind at most every 30 seconds, when the app goes to the background and at a clean stop; a row leaves with its record in the same store transaction and with every whole-cache replacement. It is sparse by design: it holds only what this client app received, so a session it never received a reading for has no entry and orders by its record's time, and no screen may assume it is complete. Three rules: **never known** (a cached value is an unknown reading with `last` and `lastAt`, so it is never shown as current); **times, not flags** (times, orders and "active x ago" read `lastValue`, while `busy` and every other flag read only a known reading, so yesterday's `busy: true` never shows). One exception: what a running session's agent did when it was last heard is shown, because the word says so itself ("was working, 12 min ago") and does not count as work; a stopped session never reads its cached state; **live always wins** (the first value from the server replaces the cached one, even when it is older, and a feed snapshot without a session clears its cached reading; nothing takes the maximum of the two).
+### Session state and the reading cache
+
+Use `pool.sessionObject(id)` for a session's current values. `agentNow` joins the state
+and its liveness. `activityAt` orders rows and `turnFinishedAt` drives unread status.
+The plain value for a component or menu is `sessionRow(pool, id)`. A raw session record
+has no running agent state. Readers of a maintained index use `withAgentNow` and update
+the affected entries when the activity feed changes.
+
+- While `live`, read the activity feed. If the machine or the feed is offline, show the
+  last Working or Waiting with a stale mark. Without any report the agent is Unknown.
+  A `starting` session ignores cached values from the previous run. A pending prompt
+  determines whether it starts Working.
+- Once the session stops, use `finalState`, `finalActivityAt` and `finalTurnFinishedAt`
+  through the shared model. An unread result follows a finished turn. Input, output
+  and an interrupted turn do not create a new unread result.
+- Use `sessionStanding` and `taskStanding` for the word. Count execution with `worksNow`.
+  A current worker with an open offer counts even while the word says Needs you.
+  A stale worker never counts. The private command or task description belongs to
+  the watched `session.agentDetail` topic. Keep it out of records and disk caches.
+- In a pool fixture, attach `reportAgents(pool, undefined, replica)` before loading
+  records and report the machine online. A test of a heartbeat must check the joined
+  time after the report. See [agent state](agent-state-classification.md).
+
+`ReadingCacheService` keeps `session.activity`, `session.agentState` and `session.contextUse`
+in the replica database on web, desktop and phone. It splits a feed entry into activity
+and the live fields of the state. It keeps the error classification and `errorDetail`,
+with no request body or saved `contentJson`.
+A value must parse under the current schema and its record must still be held.
+A cold start seeds an unknown reading with `last` and `lastAt`. Use `lastValue` for a
+time or a last-heard state. Only a known reading can say that the terminal is busy.
+
+The cache is sparse. The first server value replaces a cached one even if its timestamp
+is earlier. Removal or omission from the next feed snapshot clears that entry. A deleted
+record takes its cache rows with it, and replacement of the replica clears the cache.
+Writes are batched at most once per 30 seconds as values arrive, and flushed on background
+and clean shutdown. Losing the latest batch is harmless.
 
 A **view** is a feature the user sees: the worklist, mission, issue detail, launcher, settings. Several screens can draw one view (the desktop sidebar and the phone Work tab both draw the worklist). They share its view model and companions and differ only in components. The root component creates the view model, or gets it from the app, and passes it down through React context.
 
