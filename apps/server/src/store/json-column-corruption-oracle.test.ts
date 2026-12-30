@@ -548,7 +548,9 @@ function headerTableRows(): string[] {
  */
 // POD-3961 (3b63a01258) later added authoritative delegation. Unreadable
 // authority must refuse the row rather than silently treating it as unscoped.
-const RETAINED_JSON_COLUMNS = ['sessions.delegation'].sort()
+// A capacity wait gates sandbox creation and wake. Treating a corrupt wait as absent
+// would let the job proceed before a worker reserves capacity.
+const RETAINED_JSON_COLUMNS = ['cloud_machines.capacity_wait', 'sessions.delegation'].sort()
 
 describe('the corrupt-blob oracle', () => {
   it('classifies every column the conversion decisions were made from', () => {
@@ -562,8 +564,7 @@ describe('the corrupt-blob oracle', () => {
   })
 
   it("keeps mode: 'json' only where the throw is intended", () => {
-    // The decision itself, pinned: a nineteenth `mode: 'json'` column — or one of
-    // the five quietly demoted — fails here with its own name.
+    // Adding or demoting a JSON column fails here with its own name.
     expect(declaredJsonColumns()).toEqual(RETAINED_JSON_COLUMNS)
   })
 
