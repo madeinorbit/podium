@@ -92,9 +92,12 @@ it('selects a spin-off pane through the cached mission with zero legacy mission 
     expect(missions(pool).stats).toEqual(before)
     expect(missionIndexStats()).toEqual(legacy)
     // Each scoped session contributes its stored row and its live activity join.
-    expect(reads.mock.calls.filter(([entity]) => entity === 'session').map(([, id]) => id).sort()).toEqual(
-      ['headless', 'headless', 'pane', 'pane'],
-    )
+    expect(
+      reads.mock.calls
+        .filter(([entity]) => entity === 'session')
+        .map(([, id]) => id)
+        .sort(),
+    ).toEqual(['headless', 'headless', 'pane', 'pane'])
     reads.mockRestore()
   } finally {
     retain()

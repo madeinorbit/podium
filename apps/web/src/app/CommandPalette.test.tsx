@@ -95,7 +95,9 @@ import { CommandPalette } from './CommandPalette'
 
 const styles = readFileSync(resolve(import.meta.dirname, '../styles.css'), 'utf8')
 
-function makeSession(over: Partial<UnbrandIds<SessionMeta>> & { sessionId: string; activityAt?: string }): SessionMeta {
+function makeSession(
+  over: Partial<UnbrandIds<SessionMeta>> & { sessionId: string; activityAt?: string },
+): SessionMeta {
   return {
     agentKind: 'claude-code',
     title: 'agent',
