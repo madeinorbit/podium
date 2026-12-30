@@ -24,6 +24,7 @@ import { openDatabase, type SqlDatabase } from '@podium/runtime/sqlite'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { backupDatabase, measureBackupSpace, retainedSnapshotPaths } from './backup'
+import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { appliedDrizzleNames, type DrizzleMigration, runDrizzleMigrations } from './index'
 import { migrateStoreConnection } from './store-lifecycle'
 
@@ -279,6 +280,26 @@ describe('runDrizzleMigrations', () => {
     }
   })
 
+  it('reports distinct backup heartbeats during the production boot copy', async () => {
+    const dbPath = tmpDbFile('progress.db')
+    const db = openDatabase(dbPath)
+    try {
+      runDrizzleMigrations(db, DRIZZLE_MIGRATIONS.slice(0, 1), { skipSchemaRepair: true })
+      vi.mocked(reportLifecycleProgress).mockClear()
+      await migrateStoreConnection(db, dbPath, 1)
+      const stages = vi.mocked(reportLifecycleProgress).mock.calls.map(([stage]) => stage)
+      expect(stages).toContain('backup')
+      const beforeBackup = stages.slice(0, stages.indexOf('backup'))
+      expect(
+        new Set(beforeBackup.filter((stage) => stage.startsWith('database backup'))).size,
+      ).toBeGreaterThan(1)
+      expect(db.prepare('PRAGMA foreign_keys').get()).toEqual({ foreign_keys: 1 })
+      expect(retainedSnapshotPaths(dbPath)).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+  })
+
   it('backup (#43): an empty file gets no backup; an advancing one does', () => {
     const file = tmpDbFile('applier.db')
     const dir = dirname(file)
@@ -519,7 +540,7 @@ describe('per-grant migration execution receipts', () => {
     vi.stubEnv(MACHINE_UPDATE_GRANT_ENV, 'installed-grant')
     const db = openDatabase(dbPath)
     try {
-      const applied = migrateStoreConnection(db, dbPath)
+      const applied = await migrateStoreConnection(db, dbPath)
       expect(applied.length).toBeGreaterThan(0)
       expect(
         readAppliedUpdateMigrations(runtimeDir, 'installed-grant').map((entry) => entry.id),
@@ -535,12 +556,12 @@ describe('per-grant migration execution receipts', () => {
     vi.stubEnv('PODIUM_STATE_DIR', dirname(dbPath))
     const db = openDatabase(dbPath)
     try {
-      const applied = migrateStoreConnection(db, dbPath)
+      const applied = await migrateStoreConnection(db, dbPath)
       expect(applied.length).toBeGreaterThan(0)
       expect(
         readMachineUpdateJournal(runtimeDir)?.appliedMigrations.map((entry) => entry.id),
       ).toEqual(applied)
-      expect(migrateStoreConnection(db, dbPath)).toEqual([])
+      expect(await migrateStoreConnection(db, dbPath)).toEqual([])
       expect(
         readMachineUpdateJournal(runtimeDir)?.appliedMigrations.map((entry) => entry.id),
       ).toEqual(applied)

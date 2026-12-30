@@ -35,10 +35,12 @@ import { drizzle } from 'drizzle-orm/bun-sqlite'
 import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import {
-  backupDatabase,
+  type BackupSteps,
+  backupDatabaseSteps,
   freeDiskBytes,
   matchingMigrationBackup,
   measureBackupSpace,
+  runBackupStepsSync,
 } from './backup'
 import { discardBackupSeed } from './backup-seed'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
@@ -188,7 +190,11 @@ function hasAnyDataTable(db: SqlDatabase): boolean {
  * `skipSchemaRepair` exists for ONE caller: the reproduction test, which has to
  * be able to construct the genuinely damaged database. Production never sets it.
  */
-export function runDrizzleMigrations(
+export function runDrizzleMigrations(...args: Parameters<typeof drizzleMigrationSteps>): string[] {
+  return runBackupStepsSync(drizzleMigrationSteps(...args))
+}
+
+export function* drizzleMigrationSteps(
   db: SqlDatabase,
   migrations: DrizzleMigration[],
   opts: {
@@ -200,7 +206,7 @@ export function runDrizzleMigrations(
     /** The build's schema level; this build's by default. Tests start another build. */
     level?: number
   } = {},
-): string[] {
+): BackupSteps<string[]> {
   const applied = appliedDrizzleNames(db)
 
   // THE SCHEMA FLOOR, the rule the Postgres boot check applies (POD-8484): a contract
@@ -268,7 +274,7 @@ export function runDrizzleMigrations(
   if (filePath !== undefined && hasAnyDataTable(db)) {
     const backupStarted = performance.now()
     const label = `drizzle-${applied.size}`
-    const previous = matchingMigrationBackup(db, filePath, label)
+    const previous = yield* matchingMigrationBackup(db, filePath, label)
     refuseWithoutFreeSpace(
       db,
       filePath,
@@ -276,8 +282,8 @@ export function runDrizzleMigrations(
       previous,
       opts.update?.grantId,
     )
-    if (previous) log.info('reusing identical migration backup', { path: previous })
-    else backupDatabase(db, filePath, label)
+    const snapshot = previous ?? (yield* backupDatabaseSteps(db, filePath, label))
+    if (previous) log.info('reusing identical migration backup', { path: snapshot })
     bootStage('backup', backupStarted)
     // The published seed was consumed; this removes what a killed old server left.
     discardBackupSeed(filePath)
