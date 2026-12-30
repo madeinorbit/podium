@@ -12,8 +12,10 @@
  * A server killed between the commit and this step does it at its next start
  * ({@link forgetUpdateInNewestBackup}); it changes nothing when there is nothing to remove.
  *
- * WHAT. The unfinished `update` operations and the checkpoint row, nothing else. The checkpoint
- * is a key of `meta` before `20261211134313_workspace-update-keys` and of `workspace_meta` after
+ * WHAT. The unfinished `update` operations and, inside the checkpoint, what each machine reported
+ * and was sent. Which release each channel offers stays, so the update can be started again. A
+ * checkpoint that cannot be read is removed whole; the server then builds a new one. It is a key
+ * of `meta` before `20261211134313_workspace-update-keys` and of `workspace_meta` after
  * it. The LIVE database is never touched here: its update must go on.
  *
  * A failure is logged and changes nothing about the update: the backup stays the full recovery
@@ -29,21 +31,39 @@ const log = createLogger('server:migrations')
 
 const CHECKPOINT_KEY = 'updates.execution.v1'
 
+/** What the update did to the machines: the lists of `updates.execution.v1` that are emptied. */
+const MACHINE_PROGRESS = ['machines', 'grants', 'retiredGrants', 'rollouts'] as const
+
+/** The checkpoint without the machines' progress; undefined when it is not one we can read. */
+function withoutProgress(value: string): string | undefined {
+  try {
+    const checkpoint: unknown = JSON.parse(value)
+    if (typeof checkpoint !== 'object' || checkpoint === null || Array.isArray(checkpoint))
+      return undefined
+    const cleared = Object.fromEntries(
+      MACHINE_PROGRESS.filter((key) => key in checkpoint).map((key) => [key, []]),
+    )
+    return JSON.stringify({ ...checkpoint, ...cleared })
+  } catch {
+    return undefined
+  }
+}
+
 const hasTable = (db: SqlDatabase, name: string): boolean =>
   db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name) !==
   undefined
 
-/** Remove the update a published backup was taken in. True when it held one. */
+/** Take the update a published backup was made in out of it. True when it held one. */
 export function forgetUpdateInBackup(backupPath: string): boolean {
   try {
     const { atime, mtime } = statSync(backupPath)
     const db = openDatabase(backupPath)
-    let removed = 0
+    let changed = 0
     try {
       db.exec('BEGIN IMMEDIATE')
       try {
         if (hasTable(db, 'operations')) {
-          removed += Number(
+          changed += Number(
             db
               .prepare(
                 `DELETE FROM operations
@@ -54,9 +74,16 @@ export function forgetUpdateInBackup(backupPath: string): boolean {
         }
         for (const table of ['meta', 'workspace_meta']) {
           if (!hasTable(db, table)) continue
-          removed += Number(
-            db.prepare(`DELETE FROM ${table} WHERE key = ?`).run(CHECKPOINT_KEY).changes,
-          )
+          const rows = db
+            .prepare(`SELECT rowid AS id, value FROM ${table} WHERE key = ?`)
+            .all(CHECKPOINT_KEY) as { id: number; value: string }[]
+          for (const row of rows) {
+            const value = withoutProgress(row.value)
+            if (value === row.value) continue
+            if (value === undefined) db.prepare(`DELETE FROM ${table} WHERE rowid = ?`).run(row.id)
+            else db.prepare(`UPDATE ${table} SET value = ? WHERE rowid = ?`).run(value, row.id)
+            changed += 1
+          }
         }
         db.exec('COMMIT')
       } catch (error) {
@@ -64,11 +91,11 @@ export function forgetUpdateInBackup(backupPath: string): boolean {
         throw error
       }
       // People copy the main file alone, so the change must be in it.
-      if (removed > 0) db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      if (changed > 0) db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
     } finally {
       db.close()
     }
-    if (removed > 0) {
+    if (changed > 0) {
       fsyncPath(backupPath)
       // Retention orders backups by this time; it stays the time of the copy.
       utimesSync(backupPath, atime, mtime)
@@ -76,7 +103,7 @@ export function forgetUpdateInBackup(backupPath: string): boolean {
         path: backupPath,
       })
     }
-    return removed > 0
+    return changed > 0
   } catch (err) {
     log.warn('could not remove the running update from the pre-update backup', {
       path: backupPath,
