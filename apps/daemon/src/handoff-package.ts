@@ -10,6 +10,16 @@ export { codexTranscriptPlacement } from '@podium/harness'
 import type { SessionArchive, TerminalHostPorts } from '@podium/harness/driver/host'
 import type { AgentKind, Attribution, IssueId, MachineId, RepoId, SessionId } from '@podium/model'
 import { HandoffManifest, type HandoffManifest as HandoffManifestType } from '@podium/model'
+import type { HandoffBaseExport } from '@podium/protocol/daemon'
+import {
+  type BaseWork,
+  bundleBaseWork,
+  landBaseWork,
+  needsBundle,
+  placeWork,
+  readBaseWork,
+  writtenFilesIn,
+} from './base-checkout-move'
 import { archivePathParts, validateConversationArchive } from './handoff-driver-bridge'
 import { gitWorktree } from './worktree-resolve'
 
@@ -94,7 +104,11 @@ export function readHandoffManifest(raw: unknown): HandoffBundleHeader {
 }
 
 async function git(cwd: string, args: string[], env?: NodeJS.ProcessEnv): Promise<string> {
-  const { stdout } = await runFile('git', args, { cwd, env: { ...process.env, ...env } })
+  // The C locale: a failure's words are matched (a full disk).
+  const { stdout } = await runFile('git', args, {
+    cwd,
+    env: { ...process.env, LC_ALL: 'C', LANG: 'C', ...env },
+  })
   return stdout.trim()
 }
 
@@ -109,26 +123,38 @@ async function linkedWorktreeRoot(cwd: string): Promise<string | null> {
   return info?.kind === 'worktree' ? info.root : null
 }
 
+/** What an export moves: a worktree, or (`base`) a session in the repository's project folder. */
+export interface ExportSource {
+  worktreeRoot: string
+  /** Where the agent sits inside it. */
+  subpath: string
+  base?: true
+}
+
 /**
- * The worktree this export moves, and where the agent sits inside it.
+ * The checkout this export is about, and where the agent sits inside it.
  *
- * Two layers, mirroring the client's `handoffSource` gate but
- * decided here against git truth: the worktree CONTAINING the session's cwd, or
- * — when that cwd has drifted off any worktree — the attached issue's worktree,
- * which is still the session's home. Neither may be a main checkout.
+ * Three layers, mirroring the client's `handoffSource` gate but
+ * decided here against git truth: the worktree CONTAINING the session's cwd; else,
+ * when that cwd has drifted off any worktree, the attached issue's worktree,
+ * which is still the session's home; else the project folder it sits in (POD-9482),
+ * which is never packed whole (`base-checkout-move.ts`).
  */
 export async function resolveExportSource(
   cwd: string,
   fallbackCwd?: string,
-): Promise<{ worktreeRoot: string; subpath: string }> {
-  const contained = await linkedWorktreeRoot(cwd)
-  if (contained) {
-    const subpath = relative(contained, cwd)
-    return { worktreeRoot: contained, subpath: subpath.startsWith('..') ? '' : subpath }
+): Promise<ExportSource> {
+  const info = await gitWorktree(cwd)
+  const inside = (root: string): string => {
+    const subpath = relative(root, cwd)
+    return subpath.startsWith('..') ? '' : subpath
   }
+  if (info?.kind === 'worktree') return { worktreeRoot: info.root, subpath: inside(info.root) }
   const anchored = fallbackCwd ? await linkedWorktreeRoot(fallbackCwd) : null
   if (anchored) return { worktreeRoot: anchored, subpath: '' }
-  throw new Error('only worktree sessions can be handed off')
+  if (info?.kind === 'main')
+    return { worktreeRoot: info.root, subpath: inside(info.root), base: true }
+  throw new Error('the folder of this session is not in a git repository')
 }
 
 /** The subdir to resume in on the target: the same place inside the worktree the
@@ -438,6 +464,9 @@ export async function exportHandoffPackage(input: {
   repoId: RepoId
   title?: string
   issueId?: IssueId
+  /** For a session in the project folder: its work's branch on the target, and whether the
+   *  folder is this session's alone. */
+  base?: { readonly branch: string; readonly alone: boolean }
   sourceMachineId: MachineId
   /** Stamped by the authenticated server transport, never read from a manifest. */
   exportedBy: Attribution
@@ -453,7 +482,13 @@ export async function exportHandoffPackage(input: {
   conversation?: SessionArchive
   /** After the process stops, use the same daemon home lookup as a live driver. */
   archiveTranscript?: TerminalHostPorts['archiveTranscript']
-}): Promise<{ manifest: HandoffManifestType; stagePath: string; sizeBytes: number }> {
+}): Promise<{
+  manifest: HandoffManifestType
+  stagePath: string
+  sizeBytes: number
+  /** What was packed of a project folder, and what stayed there. */
+  base?: HandoffBaseExport
+}> {
   const home = input.homeDir ?? homedir()
   const stageDir = stageDirFor(home)
   await mkdir(stageDir, { recursive: true, mode: 0o700 })
@@ -467,13 +502,14 @@ export async function exportHandoffPackage(input: {
   // the cwd may be a subdir of it, or (after drift) somewhere else entirely.
   const source = await resolveExportSource(input.cwd, input.fallbackCwd)
   const cwd = source.worktreeRoot
-  const snapshot = await buildSnapshotCommit(cwd, input.sessionId)
+  if (source.base && !input.base) throw new Error('only worktree sessions can be handed off')
+  const snapshot = source.base ? undefined : await buildSnapshotCommit(cwd, input.sessionId)
   try {
-    const actualBranch = await git(cwd, ['branch', '--show-current'])
-    if (!actualBranch) throw new Error('detached HEAD cannot be handed off')
     const baseShas = await sourceKnownShas(cwd, input.baseShas)
-    if (baseShas.length === 0)
-      throw new Error('no bundle base shared between source and target repositories')
+    const noBase = () => new Error('no bundle base shared between source and target repositories')
+    const branch = snapshot && (await git(cwd, ['branch', '--show-current']))
+    if (snapshot && !branch) throw new Error('detached HEAD cannot be handed off')
+    if (snapshot && baseShas.length === 0) throw noBase()
     // THE DRIVER OWNS THE BYTES WHEN IT HAS THEM (POD-4306). A live handle's
     // archive carries the conversation the driver vouches for; a parked
     // session has no handle, so the file locator below owns it. The workspace
@@ -508,6 +544,26 @@ export async function exportHandoffPackage(input: {
       transcriptRelativeDir = transcript.relativeDir
       transcriptPath = transcript.path
     }
+    let base: BaseWork | undefined
+    if (!snapshot && input.base) {
+      base = await readBaseWork({
+        root: cwd,
+        cwd: input.cwd,
+        want: input.base,
+        basis: baseShas,
+        written: async () =>
+          writtenFilesIn(
+            input.agentKind,
+            transcriptBytes
+              ? Buffer.from(transcriptBytes).toString('utf8')
+              : await readFile(transcriptPath as string, 'utf8'),
+          ),
+      })
+      if (needsBundle(base) && baseShas.length === 0) throw noBase()
+    }
+    const actualBranch = base?.branch ?? (branch as string)
+    const headSha = base?.headSha ?? (snapshot?.headSha as string)
+    const snapshotSha = base ? base.wip : (snapshot?.snapshotSha ?? null)
     const sourceInfo = await gitWorktree(cwd)
     const worktreeRelativePath = sourceInfo?.repoRoot
       ? repositoryRelativeWorktreePath(sourceInfo.repoRoot, cwd)
@@ -524,10 +580,12 @@ export async function exportHandoffPackage(input: {
       ...(transcriptRelativeDir ? { transcriptRelativeDir } : {}),
       repoId: input.repoId,
       branch: actualBranch,
-      headSha: snapshot.headSha,
-      snapshotSha: snapshot.snapshotSha,
+      headSha,
+      snapshotSha,
       snapshotFlattened: true,
-      worktreeName: basename(cwd),
+      // Of a project folder, the worktree its work gets: never the name of the folder itself,
+      // which every other session of the repository has in its path.
+      worktreeName: base ? actualBranch.replaceAll('/', '-') : basename(cwd),
       ...(worktreeRelativePath ? { worktreeRelativePath } : {}),
       ...(source.subpath ? { cwdSubpath: source.subpath } : {}),
       bundleBase: baseShas,
@@ -537,6 +595,7 @@ export async function exportHandoffPackage(input: {
       exported: { at: new Date().toISOString(), by: input.exportedBy },
       owner: input.owner,
       visibility: input.visibility,
+      ...(base ? { projectFolder: { work: base.facts.work, branches: base.branches } } : {}),
     })
     await writeFile(join(packageDir, 'manifest.json'), JSON.stringify(manifest, null, 2))
     if (transcriptBytes) {
@@ -549,27 +608,33 @@ export async function exportHandoffPackage(input: {
       if (!transcriptPath) throw new Error('handoff refused: conversation archive is empty')
       await copyFile(transcriptPath, join(packageDir, 'transcript.jsonl'))
     }
-    if (snapshot.snapshotSha || !baseShas.includes(snapshot.headSha)) {
+    const bundle = join(packageDir, 'repo.bundle')
+    if (base) {
+      if (needsBundle(base)) await bundleBaseWork(cwd, input.sessionId, base, baseShas, bundle)
+    } else if (snapshot && (snapshotSha || !baseShas.includes(headSha))) {
       const revs = [
         actualBranch,
-        ...(snapshot.snapshotSha ? [snapshot.handoffRef] : []),
+        ...(snapshotSha ? [snapshot.handoffRef] : []),
         ...baseShas.map((sha) => `^${sha}`),
       ]
-      await git(cwd, ['bundle', 'create', join(packageDir, 'repo.bundle'), ...revs])
+      await git(cwd, ['bundle', 'create', bundle, ...revs])
     }
     await rm(stagePath, { force: true })
     await runFile('tar', ['-czf', stagePath, '-C', packageDir, '.'])
-    await writeResidue(home, {
-      format: 1,
-      sessionId: input.sessionId,
-      repoId: input.repoId,
-      branch: actualBranch,
-      worktreeRoot: cwd,
-      treeSha: snapshot.treeSha,
-    })
-    return { manifest, stagePath, sizeBytes: (await stat(stagePath)).size }
+    // A project folder is never a move's to take back: it leaves no residue.
+    if (snapshot)
+      await writeResidue(home, {
+        format: 1,
+        sessionId: input.sessionId,
+        repoId: input.repoId,
+        branch: actualBranch,
+        worktreeRoot: cwd,
+        treeSha: snapshot.treeSha,
+      })
+    const sizeBytes = (await stat(stagePath)).size
+    return { manifest, stagePath, sizeBytes, ...(base ? { base: base.facts } : {}) }
   } finally {
-    await git(cwd, ['update-ref', '-d', snapshot.handoffRef]).catch(() => '')
+    if (snapshot) await git(cwd, ['update-ref', '-d', snapshot.handoffRef]).catch(() => '')
     await rm(packageDir, { recursive: true, force: true })
   }
 }
@@ -602,12 +667,15 @@ export async function importHandoffPackage(input: {
   nativeArtifactPath: string
   /** The import made the worktree (a reused round-trip worktree predates it). */
   createdWorktree: boolean
+  /** The branch of a worktree it made under a name of its own choice. */
+  branch?: string
 }> {
   const home = input.homeDir ?? homedir()
   const archive = bundleStagePath(home, input.sessionId)
   const unpacked = await mkdtemp(join(tmpdir(), 'podium-handoff-import-'))
   let worktreeRoot = join(input.repoPath, '.worktrees', basename(input.worktreeName))
   let createdWorktree = false
+  let ownBranch: string | undefined
   try {
     await runFile('tar', ['-xzf', archive, '-C', unpacked])
     // Every format arrives through the one reader (POD-1153): a v2 bundle from a
@@ -624,6 +692,40 @@ export async function importHandoffPackage(input: {
       await stat(bundle)
     } catch {
       hasBundle = false
+    }
+    // Land where the agent was working; the transcript must follow the cwd it
+    // resumes in, since Claude buckets transcripts by cwd.
+    const landConversation = async () => {
+      const newCwd = await landingCwd(worktreeRoot, manifest.cwdSubpath)
+      const transcriptTarget = transcriptPlacement(manifest, newCwd, home)
+      await mkdir(dirname(transcriptTarget), { recursive: true, mode: 0o700 })
+      await copyFile(join(unpacked, 'transcript.jsonl'), transcriptTarget)
+      // THE TARGET MUST BE RESUMABLE (POD-4306). An empty transcript cannot
+      // continue a conversation anywhere — refuse before the binding claim so
+      // the source keeps ownership and the retry starts clean.
+      if ((await stat(transcriptTarget)).size === 0)
+        throw new Error('handoff refused: landed transcript is empty')
+      return {
+        manifest,
+        newCwd,
+        worktreeRoot,
+        nativeArtifactPath: transcriptTarget,
+        createdWorktree,
+        ...(ownBranch ? { branch: ownBranch } : {}),
+      }
+    }
+    if (manifest.format === 2 && manifest.projectFolder) {
+      const landed = await landBaseWork({
+        repoPath: input.repoPath,
+        sessionId: input.sessionId,
+        bundle: hasBundle ? bundle : undefined,
+        manifest,
+        folder: manifest.projectFolder,
+      })
+      worktreeRoot = landed.worktreeRoot
+      createdWorktree = manifest.projectFolder.work
+      ownBranch = landed.branch
+      return await landConversation()
     }
     // The bundle records refs/heads/<branch> only when the tip is NOT already
     // excluded as a base (a dirty-only handoff whose branch sits exactly on a
@@ -666,7 +768,17 @@ export async function importHandoffPackage(input: {
     const byBranch = worktrees.find((entry) => entry.branch === manifest.branch)
     const existingWorktree = exact ?? byBranch
     worktreeRoot = existingWorktree?.path ?? desiredRoot
-    if (existingWorktree) {
+    if (existingWorktree && existingWorktree === worktrees[0]) {
+      // The project folder has the branch checked out: it is a person's, never reset.
+      const placed = await placeWork(input.repoPath, {
+        branch: manifest.branch,
+        tip: incomingTip,
+        folder: desiredRoot,
+      })
+      worktreeRoot = placed.worktreeRoot
+      createdWorktree = true
+      ownBranch = placed.branch
+    } else if (existingWorktree) {
       // A return handoff reclaims the checkout the source deliberately retained,
       // even when an older hop converted `.claude/worktrees/...` to `.worktrees/...`.
       // Identity + state guards make the destructive sync specific to this residue.
@@ -734,30 +846,14 @@ export async function importHandoffPackage(input: {
         '--',
         '.',
       ])
-    // Land where the agent was working; the transcript must follow the cwd it
-    // resumes in, since Claude buckets transcripts by cwd.
-    const newCwd = await landingCwd(worktreeRoot, manifest.cwdSubpath)
-    const transcriptTarget = transcriptPlacement(manifest, newCwd, home)
-    await mkdir(dirname(transcriptTarget), { recursive: true, mode: 0o700 })
-    await copyFile(join(unpacked, 'transcript.jsonl'), transcriptTarget)
-    // THE TARGET MUST BE RESUMABLE (POD-4306). An empty transcript cannot
-    // continue a conversation anywhere — refuse before the binding claim so
-    // the source keeps ownership and the retry starts clean.
-    if ((await stat(transcriptTarget)).size === 0)
-      throw new Error('handoff refused: landed transcript is empty')
+    const landed = await landConversation()
     await git(input.repoPath, [
       'update-ref',
       '-d',
       `${HANDOFF_REF_ROOT}/${manifest.sessionId}`,
     ]).catch(() => '')
     await rm(residuePathFor(home, input.sessionId), { force: true })
-    return {
-      manifest,
-      newCwd,
-      worktreeRoot,
-      nativeArtifactPath: transcriptTarget,
-      createdWorktree,
-    }
+    return landed
   } catch (error) {
     // Only unwind a worktree WE created — a reused round-trip worktree predates
     // this import and must survive a failed attempt.

@@ -475,7 +475,8 @@ it('distinguishes same-path peers and picks the longest containing source while 
   }
   try {
     pool.hydrate()
-    expect(availability([source, peer]).blocker).toBe('no-worktree')
+    // Not reported as a worktree yet: it lies in the project folder, and the machine knows better.
+    expect(availability([source, peer]).blocker).toBeUndefined()
     const owned = { ...source, worktrees: [{ path }] }
     headerEntities(pool).apply([{ kind: 'repository', id: 'source', value: owned }])
     expect(availability([owned, peer]).blocker).toBeUndefined()

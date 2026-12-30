@@ -3,6 +3,7 @@ import {
   sandboxDeleteDescription,
   sandboxDeleteTimeout,
   sandboxMoveChoices,
+  sandboxMoveRefusal,
   sandboxSleepWarning,
 } from '@podium/client-core/cloud-place'
 import { sessionDisplayName } from '@podium/client-core/values'
@@ -134,6 +135,7 @@ export const SandboxControls = observer(function SandboxControls({
       </span>
     )
   const progress = (line || lineOnly) && box.progress(session)
+  const moveRefused = session && sandboxMoveRefusal(session)
   if (lineOnly && !progress && !box.saveFailure && !box.workNotice) return null
   return (
     <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
@@ -204,9 +206,15 @@ export const SandboxControls = observer(function SandboxControls({
                 Put to sleep
               </DropdownMenuItem>
             )}
-            <DropdownMenuItem disabled={!session} onClick={() => setDialog('move')}>
+            <DropdownMenuItem
+              disabled={!session || moveRefused !== undefined}
+              onClick={() => setDialog('move')}
+            >
               <Monitor aria-hidden="true" />
-              Move to a machine…
+              <span className="flex min-w-0 flex-col">
+                Move to a machine…
+                {moveRefused && <span className="text-xs">{moveRefused}</span>}
+              </span>
             </DropdownMenuItem>
             <DropdownMenuSeparator />
             <DropdownMenuItem variant="destructive" onClick={() => setDialog('delete')}>

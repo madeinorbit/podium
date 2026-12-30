@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { asMachineId, asRepoId } from '../ids/brands'
-import { handoffAvailability, handoffSource, handoffTargets } from './machine-handoff'
+import {
+  cloudHandoffRejection,
+  handoffAvailability,
+  handoffSource,
+  handoffTargets,
+  sessionMoveBlocker,
+} from './machine-handoff'
 import {
   agentCapabilityRejection,
   agentCapabilityRejectionForSelection,
@@ -218,13 +224,8 @@ describe('handoffTargets', () => {
     ).toEqual(['target'])
   })
 
-  it('rejects main checkouts, unsupported harnesses, and missing inventory', () => {
+  it('rejects unsupported harnesses and missing inventory', () => {
     const target = { id: 'target', ...daemonFacts, online: true }
-    expect(
-      handoffTargets({ cwd: '/a', machineId: asMachineId('source'), agentKind: 'codex' }, repos, [
-        target,
-      ]),
-    ).toEqual([])
     expect(
       handoffTargets(
         { cwd: '/a/.worktrees/x', machineId: asMachineId('source'), agentKind: 'shell' },
@@ -234,10 +235,10 @@ describe('handoffTargets', () => {
     ).toEqual([])
   })
 
-  it('offers a drifted session its issue worktree', () => {
+  it('offers a session in the project folder, with or without an issue worktree', () => {
     const drifted = { cwd: '/a', machineId: asMachineId('source'), agentKind: 'codex' }
     const machines = [{ id: 'target', ...daemonFacts, online: true, inventory: { agents: [agent('in')] } }]
-    expect(handoffTargets(drifted, repos, machines)).toEqual([])
+    expect(handoffTargets(drifted, repos, machines).map((m) => m.id)).toEqual(['target'])
     expect(handoffTargets(drifted, repos, machines, issue).map((m) => m.id)).toEqual(['target'])
   })
 })
@@ -262,11 +263,15 @@ describe('handoffSource', () => {
     })
   })
 
-  it('never sources a main checkout, at its root or in a subdir', () => {
-    expect(handoffSource(at('/a'), repos)).toBeNull()
-    expect(handoffSource(at('/a/apps/web'), repos)).toBeNull()
-    // Even with an issue attached, the issue's own worktree is the source — the
-    // main checkout is never handed off, and the drifted subpath is not carried.
+  it("a session in the project folder moves from there, unless its issue has a worktree", () => {
+    expect(handoffSource(at('/a'), repos)).toMatchObject({ worktreePath: '/a', via: 'folder' })
+    expect(handoffSource(at('/a/apps/web'), repos)).toMatchObject({
+      worktreePath: '/a',
+      subpath: 'apps/web',
+      via: 'folder',
+    })
+    // With an issue attached, the issue's own worktree is the source, and the
+    // drifted subpath is not carried.
     expect(handoffSource(at('/a/apps/web'), repos, issue)).toMatchObject({
       worktreePath: '/a/.worktrees/x',
       subpath: '',
@@ -277,10 +282,10 @@ describe('handoffSource', () => {
   it('falls back to the issue worktree only when it exists on the session machine', () => {
     expect(handoffSource(at('/a'), repos, issue)).toMatchObject({ via: 'issue' })
     // Issue with a branch but no worktree, and a worktree the scan doesn't know.
-    expect(handoffSource(at('/a'), repos, { branch: 'issue/1-x', worktreePath: null })).toBeNull()
-    expect(
-      handoffSource(at('/a'), repos, { branch: 'issue/1-x', worktreePath: '/a/.worktrees/gone' }),
-    ).toBeNull()
+    for (const worktreePath of [null, '/a/.worktrees/gone'])
+      expect(
+        handoffSource(at('/a'), repos, { branch: 'issue/1-x', worktreePath }),
+      ).toMatchObject({ via: 'folder' })
     // The issue's worktree lives on another machine.
     expect(handoffSource(at('/a', asMachineId('target')), repos, issue)).toBeNull()
   })
@@ -296,7 +301,9 @@ describe('handoffSource', () => {
 
   it('never anchors on an issue whose worktreePath IS the main checkout', () => {
     // Live data has exactly this: an issue row pointing at the repo root.
-    expect(handoffSource(at('/a'), repos, { branch: 'main', worktreePath: '/a' })).toBeNull()
+    expect(handoffSource(at('/a'), repos, { branch: 'main', worktreePath: '/a' })).toMatchObject({
+      via: 'folder',
+    })
   })
 
   it('prefers the cwd worktree over the issue worktree', () => {
@@ -330,16 +337,58 @@ describe('handoffAvailability (POD-821)', () => {
       blocker: 'harness',
       candidates: [],
     })
-    // Main checkout, no issue to anchor on.
-    expect(handoffAvailability({ ...session, cwd: '/a' }, repos, machines)).toEqual({
-      blocker: 'no-worktree',
+    expect(handoffAvailability({ ...session, cwd: '/elsewhere' }, repos, machines)).toEqual({
+      blocker: 'no-repository',
       candidates: [],
     })
+    expect(
+      handoffAvailability({ ...session, status: 'live', resumable: false }, repos, machines),
+    ).toEqual({ blocker: 'no-conversation', candidates: [] })
     const noId = [{ ...repos[0]!, repoId: undefined }]
     expect(handoffAvailability(session, noId, machines)).toEqual({
       blocker: 'repo-unregistered',
       candidates: [],
     })
+  })
+
+  it('says that an agent without a conversation has nothing to move', () => {
+    const agentKind = 'codex'
+    expect(sessionMoveBlocker({ agentKind })).toBeUndefined()
+    expect(sessionMoveBlocker({ agentKind, status: 'live' })).toBe('no-conversation')
+    expect(sessionMoveBlocker({ agentKind, status: 'live', resumable: true })).toBeUndefined()
+    // "Resumable" there means that it can be started fresh.
+    expect(
+      sessionMoveBlocker({ agentKind, status: 'exited', resumable: true, neverBound: true }),
+    ).toBe('no-conversation')
+    expect(sessionMoveBlocker({ agentKind: 'shell', status: 'live' })).toBe('harness')
+  })
+
+  it('refuses a clone nobody can make, and a machine whose copy has a folder as origin', () => {
+    const originUrl = 'github.com/acme/app'
+    const cloneable = [{ ...repos[0]!, originUrl }]
+    const stranger = {
+      id: 'stranger',
+      ...daemonFacts,
+      online: true,
+      inventory: { agents: [agent('in')] },
+    }
+    const copy = (url: string) => ({
+      ...repos[0]!,
+      repoId: undefined,
+      originUrl: url,
+      worktrees: [],
+      machines: [{ machineId: asMachineId('stranger'), path: '/home/app' }],
+    })
+    const why = (list: Parameters<typeof handoffAvailability>[1]) =>
+      handoffAvailability(session, list, [stranger]).candidates[0]?.rejection
+    expect(why([...cloneable, copy('/srv/mirrors/app')])).toBe('repo-unrecognised')
+    expect(why([...cloneable, copy('/srv/mirrors/other')])).toBeUndefined()
+    expect(why([...cloneable, copy('github.com/someone/app')])).toBeUndefined()
+    expect(why([{ ...repos[0]!, originUrl: '/srv/mirrors/app' }])).toBe('repo-missing')
+    expect(cloudHandoffRejection(session, cloneable)).toBeUndefined()
+    expect(cloudHandoffRejection(session, [{ ...repos[0]!, originUrl: '/srv/app' }])).toBe(
+      'repo-missing',
+    )
   })
 
   it('reports every other repo machine with its rejection, and none for the eligible', () => {

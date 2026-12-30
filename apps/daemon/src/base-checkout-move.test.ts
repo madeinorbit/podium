@@ -274,12 +274,6 @@ describe("a person's own project folder", () => {
     expect(await landed(made)).toMatchObject({ newCwd: target, createdWorktree: false })
   })
 
-  it("never follows the agent into another task's worktree", async () => {
-    await foreign()
-    const made = await packed({ alone: false, cwd: source })
-    expect(made.manifest.branch).not.toBe('other-task')
-    expect(made.manifest.worktreeName).toBe('source')
-  })
 })
 
 describe('any move', () => {

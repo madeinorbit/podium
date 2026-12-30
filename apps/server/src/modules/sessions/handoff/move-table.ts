@@ -141,9 +141,16 @@ export type MoveFacts = Pick<
   'step' | 'round' | 'outcome' | 'reason' | 'sourceAbort' | 'targetAbort'
 >
 
-/** How an end that is not a success is named in a reason: `machine-deleted`, or its state. */
+/** The daemon's reasons that a person can act on: a move's reason names them. */
+const NAMED_REASONS: ReadonlySet<string> = new Set([
+  'machine-deleted',
+  'disk-full',
+  'missing-repository',
+])
+
+/** How an end that is not a success is named in a reason: a named one, or its state. */
 export const endWord = (end: Pick<LegEnd, 'state' | 'reason'>): string =>
-  end.reason === 'machine-deleted' ? 'machine-deleted' : end.state
+  end.reason !== null && NAMED_REASONS.has(end.reason) ? end.reason : end.state
 
 const step = (
   move: MoveFacts,
@@ -224,7 +231,7 @@ export function decideEnd(move: MoveFacts, ended: LegEnd): MoveTransition {
     case 'cloning':
       return ok
         ? step(move, 'preparing', [{ leg: 'prepare', round: 1 }], { round: 1 })
-        : end(move, 'failed', 'clone-failed')
+        : end(move, 'failed', ended.reason === 'disk-full' ? 'clone-disk-full' : 'clone-failed')
     case 'preparing':
       if (!ok) return end(move, 'failed', `prepare-${endWord(ended)}`)
       if (move.round === 2 && ended.emptyHave) return end(move, 'failed', 'no-common-base')

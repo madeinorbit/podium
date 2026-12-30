@@ -369,6 +369,15 @@ export const HandoffManifestV2 = z.object({
    *  free test-time one. Same caveat as `owner`: it records what the exporter
    *  believed, and confers nothing on import. */
   visibility: Ownership.shape.visibility,
+  /** The session sat in its repository's project folder, not in a worktree (POD-9482). It goes on
+   *  in the target's project folder (`work: false`), or, with work of its own, in a new worktree on
+   *  `branch`. `branches`: what else came along, each a branch to make on the target. */
+  projectFolder: z
+    .object({
+      work: z.boolean(),
+      branches: z.array(z.object({ name: z.string(), sha: z.string() })),
+    })
+    .optional(),
 })
 export type HandoffManifestV2 = z.infer<typeof HandoffManifestV2>
 

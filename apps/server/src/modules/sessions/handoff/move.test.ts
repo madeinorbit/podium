@@ -4,16 +4,19 @@
  * between two legs is another process: a server restart. The end-to-end cases of the acceptance
  * list are `move.end-to-end.test.ts`.
  */
-import type { SessionRunCommandBody } from '@podium/protocol/daemon'
+import type { HandoffBaseExport, SessionRunCommandBody } from '@podium/protocol/daemon'
+import { fixtureWriteScope } from '@podium/sync/testing'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { asSystemWrite } from '../../../plain-command-scope'
 import {
   EFFECT,
+  ISSUE,
   MoveHarness,
   PACKAGE,
   SESSION,
   SHA,
   SOURCE_CWD,
+  SOURCE_REPO,
   SRC,
   TARGET_CWD,
   TARGET_REPO,
@@ -124,6 +127,139 @@ describe('a move between two machines', () => {
       result: { ok: true, newCwd: TARGET_CWD },
     })
     expect(await h.fileRows(id)).toBe(0)
+  })
+
+  describe('a draft, which sits in the project folder', () => {
+    const DRAFT = { machineId: null, worktreePath: null, branch: null } as const
+    /** The session in the project folder, on a task that was never started. */
+    const drafted = async () => {
+      const issue = await h.store.issues.getIssue(ISSUE)
+      if (!issue) throw new Error('no issue')
+      await h.store.issues.applyWorktreeEnd(
+        ISSUE,
+        {
+          machineId: { wrote: SRC, to: DRAFT.machineId },
+          worktreePath: { wrote: issue.worktreePath ?? null, to: DRAFT.worktreePath },
+          branch: { wrote: issue.branch ?? null, to: DRAFT.branch },
+        },
+        new Date().toISOString(),
+      )
+      await h.store.sessions.updateColumns(
+        fixtureWriteScope(),
+        SESSION,
+        { cwd: SOURCE_REPO },
+        { machineId: SRC },
+      )
+    }
+    /** Every leg, with what the two daemons answered about the folder. */
+    const moved = async (
+      base: HandoffBaseExport,
+      landed: { cwd: string; worktreeRoot: string; branch?: string },
+    ) => {
+      await connect(SRC)
+      await connect(TGT)
+      const { id } = (await open()).move
+      const leg = (name: Parameters<typeof moveLegId>[1]) => moveLegId(id, name)
+      const prepare = leg({ leg: 'prepare', round: 1 })
+      await report(TGT, prepare, { state: 'succeeded', result: { have: [SHA(1)] } })
+      const exportId = leg({ leg: 'export', round: 1 })
+      const asked = (await command(exportId))?.body
+      await h.writePackage(exportId)
+      const result = { worktreeName: 'issue-42', sizeBytes: PACKAGE.length, binding: binding(id) }
+      await report(SRC, exportId, { state: 'succeeded', result: { ...result, base } })
+      await report(TGT, leg({ leg: 'import' }), {
+        state: 'succeeded',
+        result: { ...landed, observationGeneration: 2 },
+      })
+      await report(SRC, leg({ leg: 'commit-source' }), { state: 'succeeded' })
+      await report(TGT, leg({ leg: 'commit-target' }), { state: 'succeeded' })
+      expect(await h.store.machineMoves.get(id)).toMatchObject({ outcome: 'done' })
+      return { asked, notice: ((await h.record())?.result as { notice?: string }).notice }
+    }
+    const NOTHING = { work: false, files: 0, names: [], branches: [] }
+
+    it("with nothing of its own goes on in the target's project folder, and stays a draft", async () => {
+      await drafted()
+      const { asked, notice } = await moved(NOTHING, {
+        cwd: TARGET_REPO,
+        worktreeRoot: TARGET_REPO,
+      })
+      expect(asked).toMatchObject({
+        cwd: SOURCE_REPO,
+        base: { branch: expect.stringMatching(/^issue\/42/), alone: false },
+      })
+      expect(notice).toBeUndefined()
+      expect(await row()).toMatchObject({ machineId: TGT, cwd: TARGET_REPO })
+      expect(await h.store.issues.getIssue(ISSUE)).toMatchObject({
+        machineId: TGT,
+        repoPath: TARGET_REPO,
+        worktreePath: null,
+        branch: null,
+      })
+      expect(await h.store.machineCommands.openOfKind(SRC, 'worktree.free')).toEqual([])
+    })
+
+    it('with work gets a worktree and a branch, on its task as after a start', async () => {
+      await drafted()
+      const { notice } = await moved(
+        { ...NOTHING, work: true, files: 7, names: ['a', 'b', 'c', 'd', 'e'] },
+        { cwd: TARGET_CWD, worktreeRoot: TARGET_CWD, branch: 'issue/42-2' },
+      )
+      expect(await h.store.issues.getIssue(ISSUE)).toMatchObject({
+        machineId: TGT,
+        repoPath: TARGET_REPO,
+        worktreePath: TARGET_CWD,
+        branch: 'issue/42-2',
+      })
+      expect(notice).toBe(
+        'Its work is on the branch issue/42-2, in a worktree of its own. 7 uncommitted files stayed on src-box: a, b, c, d, e and 2 more. Others may use that folder, so only files this agent wrote itself were taken along.',
+      )
+    })
+
+    it('takes everything along only from a sandbox no other agent uses', async () => {
+      await drafted()
+      await h.store.cloudMachines.insert({
+        machineId: SRC,
+        size: 'medium',
+        purpose: 'sandbox',
+        provider: null,
+        madeForIssueId: null,
+        createdByUserId: h.admin,
+        createdAt: new Date().toISOString(),
+      })
+      const { asked } = await moved(NOTHING, { cwd: TARGET_REPO, worktreeRoot: TARGET_REPO })
+      expect(asked).toMatchObject({ base: { alone: true } })
+    })
+  })
+
+  it('refuses, with nothing written, a target whose copy has a folder as its origin', async () => {
+    const [repo] = await h.store.repos.listRepos(TGT)
+    if (!repo) throw new Error('no target repository')
+    await h.store.repos.removeRepo(repo.path, TGT)
+    await h.store.repos.addRepo('/home/project', TGT, '/srv/mirrors/project.git')
+    await expect(open()).rejects.toThrow(
+      /^tgt-box has a repository of this name in \/home\/project, but its origin there is a folder/,
+    )
+    expect(await moveOf()).toBeNull()
+    expect((await row()).handoffTargetMachineId ?? null).toBeNull()
+  })
+
+  it('a full disk ends the move with its own sentence, the session still on its machine', async () => {
+    await connect(SRC)
+    await connect(TGT)
+    const { move } = await open()
+    await report(TGT, moveLegId(move.id, { leg: 'prepare', round: 1 }), {
+      state: 'failed',
+      reason: 'disk-full',
+    })
+    expect(await h.store.machineMoves.get(move.id)).toMatchObject({
+      outcome: 'failed',
+      reason: 'prepare-disk-full',
+    })
+    expect((await h.record())?.error?.message).toBe(
+      'The disk of tgt-box is full, so the session stayed on src-box. Free some space on tgt-box, then move it again.',
+    )
+    expect(await row()).toMatchObject({ machineId: SRC, status: 'live' })
   })
 
   it('into a sandbox: the launch waits for the login, and a login that fails keeps it there', async () => {

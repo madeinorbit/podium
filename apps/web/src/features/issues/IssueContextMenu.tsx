@@ -9,6 +9,7 @@ import { LOADING, type MobxPool } from '@podium/client-graph'
 import { missionView, readMissionHandoffTargets } from '@podium/client-graph/mission-view'
 import { issueWrites } from '@podium/commands/issues-synced'
 import {
+  cloudHandoffRejection,
   asIssueId,
   CLOUD_PLACE,
   type CloudPlace,
@@ -274,6 +275,14 @@ export const IssueContextMenu = observer(function IssueContextMenu({
       : null
   const handoffSession = handoff && 'session' in handoff ? handoff.session : null
   const cloudTarget = cloudHandoff(handoffSession)
+  const cloudRefused =
+    cloudTarget && handoffSession
+      ? cloudHandoffRejection(
+          handoffSession,
+          reposToViews(targets && targets !== LOADING ? targets.repos : repos),
+          first,
+        )
+      : undefined
   const handoffCandidates =
     handoff && 'availability' in handoff && !handoff.availability.blocker
       ? handoff.availability.candidates
@@ -760,6 +769,11 @@ export const IssueContextMenu = observer(function IssueContextMenu({
           {sub.kind === 'handoff' && cloudTarget && (
             <CloudHandoffItem
               hint={cloudTarget.hint}
+              refused={
+                cloudRefused && handoffSession
+                  ? handoffRejectionText(cloudRefused, handoffSession.agentKind)
+                  : undefined
+              }
               onSelect={(place) => handoffTo(CLOUD_PLACE, cloudTarget.label, place)}
             />
           )}

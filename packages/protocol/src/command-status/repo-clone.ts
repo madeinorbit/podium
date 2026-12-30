@@ -34,6 +34,7 @@ export const repoCloneStatus = defineCommandStatus<
   | 'path-invalid'
   | 'secret-in-url'
   | 'identity-mismatch'
+  | 'disk-full'
 >({
   kind: 'repo.clone',
   title: 'Clone repository',
@@ -85,5 +86,7 @@ export const repoCloneStatus = defineCommandStatus<
     'secret-in-url': SECRET_IN_URL_TEXT,
     'identity-mismatch':
       'The folder on {machine} holds another repository than the one asked for, so the session could not use it. Move that folder away, then start again.',
+    'disk-full':
+      'The disk of {machine} is full, so nothing was cloned. Free some space there, then try again.',
   },
 })

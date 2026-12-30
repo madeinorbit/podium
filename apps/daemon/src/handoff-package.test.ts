@@ -853,21 +853,26 @@ describe('handoff source resolution', () => {
     const wt = await worktree(origin, 'issue/657-classify')
     await mkdir(join(wt, 'apps', 'web'), { recursive: true })
 
-    await expect(resolveExportSource(join(origin, 'apps', 'web'))).rejects.toThrow(
-      /only worktree sessions/,
-    )
-    await expect(resolveExportSource(origin)).rejects.toThrow(/only worktree sessions/)
+    expect(await resolveExportSource(join(origin, 'apps', 'web'))).toEqual({
+      worktreeRoot: origin,
+      subpath: 'apps/web',
+      base: true,
+    })
+    expect(await resolveExportSource(origin)).toMatchObject({ base: true })
     expect(await resolveExportSource(join(wt, 'apps', 'web'))).toEqual({
       worktreeRoot: wt,
       subpath: 'apps/web',
     })
     // Drift: cwd is the main checkout, the issue's worktree carries the work.
     expect(await resolveExportSource(origin, wt)).toEqual({ worktreeRoot: wt, subpath: '' })
-    // A main checkout is never a legal fallback either.
-    await expect(resolveExportSource(origin, origin)).rejects.toThrow(/only worktree sessions/)
+    // A project folder is never taken for the issue's worktree, nor any folder for a repository.
+    expect(await resolveExportSource(origin, origin)).toMatchObject({ base: true })
+    await expect(resolveExportSource(await home('no-repository'))).rejects.toThrow(
+      /not in a git repository/,
+    )
   })
 
-  it('never exports a main checkout — at its root or from a subdir inside it', async () => {
+  it('never packs a project folder as if it were a worktree, at its root or below it', async () => {
     // git decides (git-dir === git-common-dir), not the path shape: a cwd deep
     // inside the main checkout must not read as a worktree.
     const origin = await repo('main-guard')

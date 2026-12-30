@@ -1640,6 +1640,16 @@ export class SessionModel extends EntityModel {
     const message = move?.error?.message
     return move?.unsuccessful && message ? { id: move.id, message } : undefined
   }
+  /** What the last move left behind, or the branch it gave this session's work (POD-9482). */
+  @lazy({ equals: compareStructural }) get handoffNotice():
+    | { id: string; message: string }
+    | undefined {
+    const move = this.handoff
+    const message = (move?.result as { notice?: unknown } | null | undefined)?.notice
+    return move?.status === 'succeeded' && typeof message === 'string'
+      ? { id: move.id, message }
+      : undefined
+  }
   /** The machine a move still on its way is taking this session to: from the
    *  press, before the server paints its own overlay (`handoffTarget`). */
   @lazy get handingOffTo(): string | undefined {

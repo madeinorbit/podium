@@ -158,24 +158,30 @@ export const SessionCommandStatus = observer(function SessionCommandStatus({
   )
 })
 
-export function MoveFailureNotice({
-  failure,
+/** Why the last move failed, or what a person should know of one that ended well. */
+export function MoveNotice({
+  said,
+  failed = false,
 }: {
-  failure: NonNullable<SessionModel['handoffFailure']>
+  said: NonNullable<SessionModel['handoffFailure']>
+  failed?: boolean
 }) {
   const commands = useCommands<MobileTrpc>().sessions
   const [error, setError] = useState<string>()
   const dismiss = async () => {
     try {
-      await commands.dismissEffect(failure.id)
+      await commands.dismissEffect(said.id)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause))
     }
   }
   return (
     <View style={styles.heading}>
-      <Text accessibilityRole="alert" style={[styles.error, { flex: 1 }]}>
-        {error ?? failure.message}
+      <Text
+        accessibilityRole={failed || error ? 'alert' : undefined}
+        style={[failed || error ? styles.error : styles.detail, { flex: 1 }]}
+      >
+        {error ?? said.message}
       </Text>
       <CommandButton label="Dismiss" onPress={() => void dismiss()} />
     </View>

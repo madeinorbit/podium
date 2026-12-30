@@ -10,7 +10,7 @@
  * the agent gets its prompt. A second agent on the task runs in the same sandbox and the same worktree.
  */
 import { execFileSync, spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer, type IncomingMessage } from 'node:http'
 import { join } from 'node:path'
 import { releaseFolderName, writeInstallReceipt } from '@podium/harness/inventory'
@@ -258,7 +258,7 @@ async function fakeControlPlane() {
 // The server reads its control plane once per process: a second try would find the first one's.
 it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and back', {
   retry: 0,
-  timeout: 480_000,
+  timeout: 720_000,
 }, async () => {
   const cloud = await fakeControlPlane()
   const port = await freePort()
@@ -1072,6 +1072,165 @@ it('starts, sleeps and wakes a sandbox, then moves Claude and Codex to Cloud and
       expect(readFileSync(back.transcript, 'utf8')).toContain('laptop-marker')
       expect(await sandboxUse(store, target)).toEqual({ empty: true, tasks: [], sessions: [] })
       departed.push(target)
+    }
+
+    // ---- drafts: no worktree and no branch, in the project folder itself (POD-9482) ----
+    {
+      const principal = userCommandPrincipal(store.workspaceId, admin, 'admin')
+      /** A person's project folder: what a move must never change. */
+      const folder = () =>
+        ['symbolic-ref HEAD', 'rev-parse HEAD', 'diff', 'diff --cached']
+          .map((args) => git(checkout, ...args.split(' ')))
+          .join('\n')
+      const draft = async () => {
+        const { sessionId: id } = await live.sessions.createSession({
+          ownerUserId: admin,
+          agentKind: 'claude-code',
+          requestTerminalDriver: true,
+          cwd: checkout,
+          machineId: laptop,
+        })
+        const see = async () => {
+          const row = await store.sessions.getSession(id)
+          const { status, cwd, startWaitsOn, spawnFailure } = row ?? {}
+          seen = JSON.stringify({ status, cwd, startWaitsOn, spawnFailure })
+          return row
+        }
+        const say = async (dir: string, text: string) => {
+          const stops = () => records(id, dir).filter((r) => r.event === 'Stop').length
+          const before = stops()
+          await send(id, text)
+          await waitFor(async () => !!(await see()) && stops() > before, 40_000, text, output)
+        }
+        /** The agent goes on in `dir`, with the same conversation; its boot there. */
+        const landed = async (dir: string, machineId: MachineId, marker: string) => {
+          await waitFor(
+            async () => {
+              const row = await see()
+              const boot = records(id, dir).findLast((r) => r.t === 'boot')
+              return (
+                row?.machineId === machineId && row.status === 'live' && boot?.cwd === row.cwd
+              )
+            },
+            60_000,
+            'the draft resumed after ' + marker,
+            output,
+          )
+          const boot = records(id, dir).findLast((r) => r.t === 'boot')
+          if (!boot?.cwd || !boot.transcriptPath) throw new Error('missing agent boot')
+          expect(boot.nativeId).toBe((await store.sessions.getSession(id))?.resumeValue)
+          expect(readFileSync(boot.transcriptPath, 'utf8')).toContain(marker)
+          const row = await store.sessions.getSession(id)
+          const task = await store.issues.getIssue(row?.issueId ?? '')
+          expect(task).toMatchObject({ draft: true, machineId })
+          return { cwd: boot.cwd, task }
+        }
+        const toCloud = async (marker: string) => {
+          const runtimeRef = `rt-${cloud.creates.length + 1}`
+          const guest = join(runRoot, `${runtimeRef}-home`)
+          let failure: unknown
+          const moving = handoffThroughEffect(services, principal, {
+            sessionId: id,
+            machineId: CLOUD_PLACE,
+          }).catch((error: unknown) => {
+            failure = error
+          })
+          let target: MachineId | undefined
+          await waitFor(
+            async () => {
+              if (failure) throw failure
+              target = (await see())?.handoffTargetMachineId ?? undefined
+              return !!target && (await store.cloudMachines.get(target))?.runtimeRef === runtimeRef
+            },
+            45_000,
+            'a sandbox was made for the draft',
+            output,
+          )
+          await enroll(target as MachineId, guest, runtimeRef)
+          const result = await moving
+          if (failure) throw failure
+          departed.push(target as MachineId)
+          return { guest, result, ...(await landed(guest, target as MachineId, marker)) }
+        }
+        const toLaptop = async (marker: string) => {
+          const result = await handoffThroughEffect(services, principal, {
+            sessionId: id,
+            machineId: laptop,
+          })
+          return { result, ...(await landed(home, laptop, marker)) }
+        }
+        await waitFor(
+          async () => (await see())?.status === 'live' && records(id, home).length > 0,
+          40_000,
+          'the draft runs on the laptop',
+          output,
+        )
+        return { id, say, toCloud, toLaptop }
+      }
+      const asItWas = folder()
+
+      // Nothing of its own: from project folder to project folder, both ways.
+      const clean = await draft()
+      await clean.say(home, 'draft-laptop')
+      const out = await clean.toCloud('draft-laptop')
+      expect(out.result?.notice).toBeUndefined()
+      expect(out.task).toMatchObject({ worktreePath: null, repoPath: out.cwd })
+      expect(git(out.cwd, 'branch', '--show-current')).toBe('main')
+      await clean.say(out.guest, 'draft-cloud')
+      const home1 = await clean.toLaptop('draft-cloud')
+      expect(home1).toMatchObject({ cwd: checkout, task: { worktreePath: null } })
+      expect(folder()).toBe(asItWas)
+
+      // Work made in the sandbox comes home in a worktree with a branch of its own.
+      const away = await clean.toCloud('draft-cloud')
+      writeFileSync(join(away.cwd, 'made.txt'), 'made in the cloud\n')
+      git(away.cwd, 'add', 'made.txt')
+      git(away.cwd, 'commit', '-q', '-m', 'made in the cloud')
+      writeFileSync(join(away.cwd, 'README.md'), 'not committed\n')
+      const tip = git(away.cwd, 'rev-parse', 'HEAD')
+      await clean.say(away.guest, 'draft-work')
+      const back = await clean.toLaptop('draft-work')
+      expect(back.cwd.startsWith(join(checkout, '.worktrees'))).toBe(true)
+      expect(back.task).toMatchObject({ worktreePath: back.cwd, repoPath: checkout })
+      expect(back.task?.branch).toMatch(/^issue\//)
+      expect(git(back.cwd, 'branch', '--show-current')).toBe(back.task?.branch)
+      expect(git(back.cwd, 'rev-parse', 'HEAD')).toBe(tip)
+      expect(readFileSync(join(back.cwd, 'README.md'), 'utf8')).toBe('not committed\n')
+      expect(back.result.notice).toContain(back.task?.branch as string)
+      expect(folder()).toBe(asItWas)
+
+      // From the laptop only what this agent wrote goes along; the person is told of the rest.
+      const mine = await draft()
+      await mine.say(home, 'draft-mine')
+      writeFileSync(join(checkout, 'by-agent.txt'), 'by the agent\n')
+      writeFileSync(join(checkout, 'private.txt'), 'by the person\n')
+      const chat = records(mine.id, home).find((r) => r.t === 'boot')?.transcriptPath
+      appendFileSync(
+        chat as string,
+        `${JSON.stringify({
+          type: 'assistant',
+          uuid: crypto.randomUUID(),
+          timestamp: new Date().toISOString(),
+          message: {
+            role: 'assistant',
+            content: [
+              {
+                type: 'tool_use',
+                id: 'toolu_1',
+                name: 'Write',
+                input: { file_path: join(checkout, 'by-agent.txt'), content: 'by the agent\n' },
+              },
+            ],
+          },
+        })}\n`,
+      )
+      const sent = await mine.toCloud('draft-mine')
+      expect(readFileSync(join(sent.cwd, 'by-agent.txt'), 'utf8')).toBe('by the agent\n')
+      expect(existsSync(join(sent.cwd, 'private.txt'))).toBe(false)
+      expect(sent.task).toMatchObject({ worktreePath: sent.cwd })
+      expect(sent.result?.notice).toMatch(/1 uncommitted file stayed on .*: private\.txt\./)
+      expect(readFileSync(join(checkout, 'by-agent.txt'), 'utf8')).toBe('by the agent\n')
+      expect(folder()).toBe(asItWas)
     }
     for (const id of departed) {
       await waitFor(

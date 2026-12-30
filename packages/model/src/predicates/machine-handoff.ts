@@ -8,6 +8,7 @@
 import type { z } from 'zod'
 import { HANDOFF_HARNESS_KINDS } from '../entities/agent'
 import type { IssueWorkspace } from '../fields/issue'
+import { isFolderOrigin, repoNameFromOrigin } from '../identity/git-identity'
 import { worktreeForCwd, worktreeSubpath } from '../identity/worktree'
 import type { MachineId, RepoId } from '../ids/brands'
 import {
@@ -21,6 +22,10 @@ export interface HandoffSession {
   cwd: string
   machineId?: MachineId
   agentKind: string
+  /** The three facts {@link sessionMoveBlocker} reads; without a status, nothing is claimed. */
+  status?: string
+  resumable?: boolean
+  neverBound?: true
 }
 
 export type HandoffIssue = {
@@ -35,12 +40,12 @@ export interface HandoffRepo extends RepoMachines {
 
 export interface HandoffSourceRef<R extends HandoffRepo> {
   repo: R
-  /** The worktree to move — never a main checkout. */
+  /** The worktree to move, or the project folder the session sits in (`via: 'folder'`). */
   worktreePath: string
   /** Where the agent sits inside it (`''` = its root); the resumed agent lands there. */
   subpath: string
-  /** Which layer resolved it: the cwd's own worktree, or the issue's. */
-  via: 'cwd' | 'issue'
+  /** Which layer resolved it: the cwd's own worktree, the issue's, or the project folder. */
+  via: 'cwd' | 'issue' | 'folder'
 }
 
 /**
@@ -50,11 +55,12 @@ export interface HandoffSourceRef<R extends HandoffRepo> {
  * `session.cwd` is the shell's MOMENTARY cwd — the daemon restamps it as the
  * agent moves — so requiring it to equal a worktree path is not a workable gate:
  * an agent that runs one command against the main checkout would silently lose
- * eligibility. Two layers instead:
+ * eligibility. Three layers instead:
  *   1. containment — the worktree that CONTAINS the cwd (a subdir still counts);
  *   2. issue-anchored — when the cwd has drifted onto the main checkout, the
- *      attached issue's own worktree is still this session's home, so move that.
- * A main checkout is never itself a source; git has the final say at export.
+ *      attached issue's own worktree is still this session's home, so move that;
+ *   3. the project folder itself (POD-9482): a draft has no worktree. Its conversation and its
+ *      own work move, never the folder as a whole; git has the final say at export.
  */
 export function handoffSource<R extends HandoffRepo>(
   session: HandoffSession,
@@ -102,21 +108,30 @@ export function handoffSource<R extends HandoffRepo>(
       return { repo: home.repo, worktreePath: worktree.path, subpath: '', via: 'issue' }
     }
   }
-  return null
+  return {
+    repo: home.repo,
+    worktreePath: home.worktree.path,
+    subpath: worktreeSubpath(home.worktree.path, session.cwd),
+    via: 'folder',
+  }
 }
 
 /**
  * Why a session cannot be handed off ANYWHERE — a property of the session, not of
  * any one machine, so it disables the whole menu.
  *  - `harness`: only claude-code/codex can be exported and resumed elsewhere.
- *  - `no-worktree`: neither the cwd nor the attached issue resolves to a worktree
- *    (a bare main-checkout session has no self-contained tree to move).
+ *  - `no-conversation`: the agent has not begun one, so there is nothing to go on with.
+ *  - `no-repository`: its folder is in no repository of its machine.
  *  - `repo-unregistered`: the worktree's repo has no stable cross-machine identity,
  *    so no other machine's checkout can be matched to it.
  */
-export type HandoffBlocker = 'harness' | 'no-worktree' | 'repo-unregistered'
-/** Why one machine cannot receive this session. */
-export type HandoffRejection = AgentCapabilityRejection | 'repo-missing'
+export type HandoffBlocker = 'harness' | 'no-conversation' | 'no-repository' | 'repo-unregistered'
+/**
+ * Why one machine cannot receive this session. `repo-missing`: no other machine can clone its
+ * repository. `repo-unrecognised`: the machine has one of this name whose origin is a folder there,
+ * so nothing says that it is the same.
+ */
+export type HandoffRejection = AgentCapabilityRejection | 'repo-missing' | 'repo-unrecognised'
 export interface HandoffCandidate<M> {
   machine: M
   /** `undefined` = eligible; otherwise why this machine is refused. */
@@ -144,27 +159,70 @@ export interface HandoffAvailability<M> {
  * data — derived from {@link HANDOFF_HARNESS_KINDS}, not restated. */
 const HANDOFF_CAPABLE_HARNESSES: ReadonlySet<string> = new Set(HANDOFF_HARNESS_KINDS)
 
+
+/** Why a session cannot move, by what it is alone: its harness, or that it said nothing yet. */
+export function sessionMoveBlocker(
+  session: Omit<HandoffSession, 'cwd'>,
+): 'harness' | 'no-conversation' | undefined {
+  if (!HANDOFF_CAPABLE_HARNESSES.has(session.agentKind)) return 'harness'
+  return session.status !== undefined && (session.resumable !== true || session.neverBound)
+    ? 'no-conversation'
+    : undefined
+}
+
+/** Whether a machine without `repo` could clone it: it has an address, and that is no folder. */
+const cloneable = (repo: RepoMachines): boolean =>
+  Boolean(repo.originUrl) && !isFolderOrigin(repo.originUrl)
+
+/** Whether a repository on another machine may be `repo` with a folder there as its origin. */
+export function maybeSameRepo(
+  repo: { originUrl?: string | null },
+  other: { originUrl?: string | null },
+): boolean {
+  if (!repo.originUrl || !other.originUrl || !isFolderOrigin(other.originUrl)) return false
+  const name = repoNameFromOrigin(repo.originUrl)?.toLowerCase()
+  return name !== undefined && name === repoNameFromOrigin(other.originUrl)?.toLowerCase()
+}
+
+/** Why a new sandbox cannot receive this session: it has to clone the repository. */
+export function cloudHandoffRejection(
+  session: HandoffSession,
+  repos: HandoffRepo[],
+  issue?: HandoffIssue,
+): 'repo-missing' | undefined {
+  const source = handoffSource(session, repos, issue)
+  return source && !cloneable(source.repo) ? 'repo-missing' : undefined
+}
+
 export function handoffAvailability<M extends HandoffMachine>(
   session: HandoffSession,
   repos: HandoffRepo[],
   machines: M[],
   issue?: HandoffIssue,
 ): HandoffAvailability<M> {
-  if (!HANDOFF_CAPABLE_HARNESSES.has(session.agentKind))
-    return { blocker: 'harness', candidates: [] }
+  const blocker = sessionMoveBlocker(session)
+  if (blocker) return { blocker, candidates: [] }
   const source = handoffSource(session, repos, issue)
-  if (!source) return { blocker: 'no-worktree', candidates: [] }
+  if (!source) return { blocker: 'no-repository', candidates: [] }
   if (!source.repo.repoId) return { blocker: 'repo-unregistered', candidates: [] }
   const repoMachineIds = new Set<string>(
     (source.repo.machines ?? []).map((entry) => entry.machineId),
   )
+  const unrecognised = new Set<string>(
+    repos
+      .filter((repo) => repo !== source.repo && maybeSameRepo(source.repo, repo))
+      .flatMap((repo) => (repo.machines ?? []).map((entry) => entry.machineId)),
+  )
+  const repoRejection = (machineId: string): HandoffRejection | undefined => {
+    if (repoMachineIds.has(machineId)) return undefined
+    if (!cloneable(source.repo)) return 'repo-missing'
+    return unrecognised.has(machineId) ? 'repo-unrecognised' : undefined
+  }
   const candidates = machines
     .filter((machine) => machine.id !== session.machineId && machine.sandbox !== true)
     .map((machine) => {
       const capability = agentCapabilityRejection(machine, session.agentKind)
-      const rejection: HandoffRejection | undefined =
-        capability ??
-        (!repoMachineIds.has(machine.id) && !source.repo.originUrl ? 'repo-missing' : undefined)
+      const rejection: HandoffRejection | undefined = capability ?? repoRejection(machine.id)
       return { machine, ...(rejection ? { rejection } : {}) }
     })
   return { candidates }

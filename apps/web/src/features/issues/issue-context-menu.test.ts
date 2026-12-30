@@ -487,17 +487,15 @@ describe('issueHandoffAvailability (POD-850)', () => {
     expect('session' in result && result.session.sessionId).toBe('agent')
   })
 
-  it("carries the agent session's own blocker when it cannot move (drifted onto main, no issue worktree)", () => {
-    // POD-779 live shape: the agent's cwd is the main checkout and the issue has no
-    // worktree of its own to anchor on → the session itself is blocked 'no-worktree'.
-    const drifted = makeSession({ sessionId: asSessionId('s1'), cwd: '/a' })
+  it("carries the agent session's own blocker when it cannot move", () => {
+    const drifted = makeSession({ sessionId: asSessionId('s1'), cwd: '/elsewhere' })
     const result = issueHandoffAvailability(
       issueWith(['s1'], { worktreePath: null }),
       [drifted],
       handoffRepos,
       handoffMachines,
     )
-    expect('availability' in result && result.availability.blocker).toBe('no-worktree')
+    expect('availability' in result && result.availability.blocker).toBe('no-repository')
   })
 })
 

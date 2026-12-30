@@ -55,6 +55,8 @@ export type SessionHandoffInput = z.infer<typeof sessionHandoffInput>
 export const sessionHandoffOutput = z.object({
   ok: z.literal(true),
   newCwd: z.string(),
+  /** What a person should know of how it moved: files that stayed behind, a new branch. */
+  notice: z.string().optional(),
 })
 export type SessionHandoffOutput = z.infer<typeof sessionHandoffOutput>
 

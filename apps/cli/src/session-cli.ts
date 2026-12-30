@@ -69,7 +69,7 @@ export interface SessionControlClient extends SyncSubmitTransport {
 
 /** `sessions.handoff` output: `newCwd` is the worktree the import resolved on the
  *  target — a per-machine fact no caller can compute. */
-type HandoffResult = { ok: boolean; newCwd?: string; reason?: string }
+type HandoffResult = { ok: boolean; newCwd?: string; notice?: string; reason?: string }
 
 /**
  * What `podium session status` prints.
@@ -399,8 +399,8 @@ export async function runSessionCli(
     }
     if (!r.ok) throw new SessionCliError(r.reason ?? 'handoff was not accepted')
     return args.json === true
-      ? JSON.stringify({ command, ok: true, sessionId, machineId, newCwd: r.newCwd })
-      : `handed ${sessionId} to ${selector}${r.newCwd ? ` — now at ${r.newCwd}` : ''}`
+      ? JSON.stringify({ command, ok: true, sessionId, machineId, newCwd: r.newCwd, notice: r.notice })
+      : `handed ${sessionId} to ${selector}${r.newCwd ? ` — now at ${r.newCwd}` : ''}${r.notice ? `\n${r.notice}` : ''}`
   }
 
   // Read toolkit tiers 1–2 (#237).

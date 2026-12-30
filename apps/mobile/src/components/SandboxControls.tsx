@@ -1,3 +1,4 @@
+import { sandboxMoveRefusal } from '@podium/client-core/cloud-place'
 import { issueAgentKind } from '@podium/client-core/agent-models'
 import { useCommands, useRequestClient } from '@podium/client-core/react'
 import { sessionDisplayName } from '@podium/client-core/values'
@@ -23,7 +24,7 @@ import type { MobileTrpc } from '../client/trpc'
 import { useCloudPicker } from '../client/use-cloud-picker'
 import { color, font, sans } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
-import { MoveFailureNotice } from './CommandStatusStrip'
+import { MoveNotice } from './CommandStatusStrip'
 import { CloudFields } from './compose/CloudFields'
 import { Cloud } from './icons'
 import { PressableScale } from './PressableScale'
@@ -53,19 +54,22 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
   const picker = useCloudPicker(place, movable)
   const target =
     movable && session && picker.supports(session.agentKind) ? session.sessionId : undefined
+  const refused = session && sandboxMoveRefusal(session)
   const move = useMemo<ScreenMenuItem | undefined>(
     () =>
       target
         ? {
             label: 'Move to Cloud',
             icon: Cloud,
+            hint: refused,
+            disabled: refused !== undefined,
             onPress: () => {
               setPlace(undefined)
               setMoving(target)
             },
           }
         : undefined,
-    [target],
+    [target, refused],
   )
   const choice = box && box.state !== 'Deleted' ? powerChoice(box, session) : undefined
   const machineId = box?.machine.id
@@ -89,6 +93,7 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
   )
   // A move into Cloud that failed leaves the session on an ordinary machine.
   const failure = !box && agent?.handoffFailure
+  const said = !box && (failure || agent?.handoffNotice)
   const panel = useMemo(
     () =>
       box ? (
@@ -98,10 +103,10 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
           session={session}
           trigger={trigger}
         />
-      ) : failure ? (
-        <MoveFailureNotice key={failure.id} failure={failure} />
+      ) : said ? (
+        <MoveNotice key={said.id} said={said} failed={!!failure} />
       ) : null,
-    [box, session, failure],
+    [box, session, failure, said],
   )
   if (target && moving === target && session)
     return {
@@ -217,6 +222,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
   const [login, setLogin] = useState<SessionId>()
   const harness = issueAgentKind(session?.agentKind)
   const closeLogin = () => setLogin(undefined)
+  const said = session?.handoffFailure ?? session?.handoffNotice
   return (
     <>
       <SandboxChip
@@ -245,9 +251,7 @@ const ConnectedSandbox = observer(function ConnectedSandbox({
             : undefined
         }
       />
-      {session?.handoffFailure && (
-        <MoveFailureNotice key={session.handoffFailure.id} failure={session.handoffFailure} />
-      )}
+      {said && <MoveNotice key={said.id} said={said} failed={!!session?.handoffFailure} />}
       {login && (
         <BottomSheet
           visible

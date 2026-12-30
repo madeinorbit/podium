@@ -26,5 +26,5 @@ test('Handoff flyout lists and invokes an eligible target machine', async ({ pag
   await expect(menu).toBeHidden()
   // Keyecho deliberately has no native resume ref; reaching this server error proves
   // the real menu click created a session.handoff record (POD-6422) instead of being a decorative flyout.
-  await expect(page.locator('[data-sonner-toast]')).toContainText('session has no resume reference')
+  await expect(page.locator('[data-sonner-toast]')).toContainText('This session has no conversation yet')
 })

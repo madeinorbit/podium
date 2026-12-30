@@ -6,7 +6,7 @@ import type { CommandPrincipal } from '../../../command-principal'
 import type { Capability } from '../../../issue-authz'
 
 /** What a move that ended on the target answers. */
-export type HandoffResult = { ok: true; newCwd: string }
+export type HandoffResult = { ok: true; newCwd: string; notice?: string }
 
 /** The pinned not-found sentence of this command (POD-379's oracle pins it). */
 export const HANDOFF_UNKNOWN_SESSION = 'unknown session'

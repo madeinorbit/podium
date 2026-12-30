@@ -7,7 +7,8 @@
  * run again repeats the same transition and the binding store answers `unchanged`.
  *
  * - `handoff.prepare` (the target, reads only): round 1, the commits the repository has for the
- *   candidate refs with their ancestors; round 2, which of the source's tips it has.
+ *   candidate refs with their ancestors; round 2, which of the source's tips it has. A target with
+ *   almost no disk left says `disk-full` here, before the session is stopped on the source.
  *   Restart: `repeat`.
  * - `handoff.export` (the source): FIRST the part of `basis` this repository has; none is
  *   `no-common-base` with this machine's own tips, and nothing was stopped or claimed (today's
@@ -26,9 +27,12 @@
  *   `nothingClaimed`; a side that already committed is `failed` `already-committed`.
  *   Restart: `repeat`.
  *
+ * A SESSION IN THE PROJECT FOLDER (POD-9482) has no worktree: `../base-checkout-move.ts` says what
+ * is packed. With nothing to pack it needs no commit in common, and the import makes no worktree.
+ *
  * Each handler ends itself after its own limit (`timed-out`). A git lock file is never deleted.
  */
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, rm, statfs, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type { SessionArchive, TerminalHostPorts } from '@podium/harness/driver/host'
@@ -51,12 +55,14 @@ import {
   handoffTransitionId,
   MACHINE_COMMAND_FILE_MAX_BYTES,
 } from '@podium/protocol/daemon'
+import { needsBundle, readBaseWork } from '../base-checkout-move'
 import type {
   BindingAdoptObservation,
   SessionBindingRecord,
   SessionBindingTransition,
   SessionBindingTransitionOutcome,
 } from '../binding-store'
+import { isDiskFull } from '../db'
 import { isGitLockFailure } from '../git/git-lock-retry'
 import { RepoBusyError, type RepoLockOptions, withRepoLock } from '../git/repo-lock'
 import { type GitRunner, runGit } from '../git/run-git'
@@ -64,6 +70,7 @@ import {
   bundleStagePath,
   exportHandoffPackage,
   importHandoffPackage,
+  type ExportSource,
   resolveExportSource,
   stageDirFor,
 } from '../handoff-package'
@@ -78,6 +85,8 @@ import { bounded } from '../machine-commands/peek'
 import { knownCommits } from '../workspace-package'
 
 const ERROR_MAX = 2000
+/** Less free space than this and a move does not begin: the smallest one could not end well. */
+export const HANDOFF_FREE_BYTES_MIN = 64 * 1024 * 1024
 
 /** What the legs need of this daemon. */
 export interface HandoffCommandDeps {
@@ -123,6 +132,8 @@ export interface HandoffCommandDeps {
     readonly finishMs?: number
   }
   readonly maxBytes?: number
+  /** The free space of the disk `path` is on; undefined when the system does not say. */
+  readonly freeBytes?: (path: string) => Promise<number | undefined>
   readonly lock?: RepoLockOptions
   readonly git?: GitRunner
 }
@@ -135,6 +146,16 @@ const failed = (reason: string, result?: unknown): CommandRunOutcome => ({
 
 const errorText = (error: unknown): string =>
   (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX)
+
+/** A leg that failed on `error`: a full disk by its name, anything else as `reason`. */
+const failure = (reason: string, error: unknown): CommandRunOutcome =>
+  failed(isDiskFull(error) ? 'disk-full' : reason, { error: errorText(error) })
+
+const freeBytesOf = async (path: string): Promise<number | undefined> =>
+  await statfs(path).then(
+    (disk) => disk.bavail * disk.bsize,
+    () => undefined,
+  )
 
 const applied = (
   outcome: SessionBindingTransitionOutcome,
@@ -158,6 +179,7 @@ interface SavedImport {
   readonly worktreeRoot: string
   readonly repoPath: string
   readonly createdWorktree: boolean
+  readonly branch?: string
 }
 
 /** The folder of saved answers: outside the stage folder, which a sweep empties. */
@@ -210,9 +232,31 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
   const maxBytes = deps.maxBytes ?? MACHINE_COMMAND_FILE_MAX_BYTES
   const packageMs = deps.limits?.packageMs ?? HANDOFF_PACKAGE_LIMIT_MS
   const finishMs = deps.limits?.finishMs ?? HANDOFF_FINISH_LIMIT_MS
+  const freeBytes = deps.freeBytes ?? freeBytesOf
 
   const isRepository = async (repoPath: string): Promise<boolean> =>
     (await git(['rev-parse', '--git-dir'], repoPath).catch(() => undefined))?.ok === true
+
+  /** A project folder with nothing to pack: no commit in common is needed. */
+  const isClean = async (source: ExportSource, body: HandoffExportCommandBody) => {
+    const work = await readBaseWork({
+      root: source.worktreeRoot,
+      cwd: body.cwd,
+      want: { branch: body.branch, alone: body.base?.alone ?? false },
+      basis: [],
+      // Whether it wrote them itself is read after the stop: files of its own need the base.
+      written: async () => [],
+    }).catch(() => undefined)
+    return work !== undefined && !needsBundle(work)
+  }
+
+  /** The folder the agent works in below `source`; never another checkout inside it. */
+  const agentFolder = async (source: ExportSource, body: HandoffExportCommandBody) => {
+    const cwd = deps.exportCwd?.(asSessionId(body.sessionId), body.cwd) ?? body.cwd
+    if (!source.base || cwd === body.cwd) return cwd
+    const inside = await resolveExportSource(cwd).catch(() => undefined)
+    return inside?.base ? cwd : body.cwd
+  }
 
   /** Undo the source claim an export made, before it answers a failure. */
   const abortExportClaim = async (body: HandoffExportCommandBody): Promise<void> => {
@@ -244,13 +288,15 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
         async () => {
           try {
             if (!(await isRepository(body.repoPath))) return failed('missing-repository')
+            const free = await freeBytes(body.repoPath)
+            if (free !== undefined && free < HANDOFF_FREE_BYTES_MIN) return failed('disk-full')
             const have =
               body.round === 1
                 ? await listBranchTips(body.repoPath, body.candidates, git)
                 : await knownCommits(body.repoPath, body.ask)
             return { state: 'succeeded', result: { have } satisfies HandoffPrepareCommandResult }
           } catch (error) {
-            return failed('prepare-failed', { error: errorText(error) })
+            return failure('prepare-failed', error)
           }
         },
       ),
@@ -268,7 +314,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
     if (asMachineId(body.binding.targetMachineId) === asMachineId(deps.machineId)) {
       return failed('refused', { refusal: 'same-machine' })
     }
-    let source: { worktreeRoot: string; subpath: string }
+    let source: ExportSource
     try {
       source = await resolveExportSource(body.cwd, body.fallbackCwd)
     } catch (error) {
@@ -276,7 +322,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
     }
     // THE BASE BEFORE THE STOP: with no commit of the basis here, nothing is stopped or claimed.
     const basis = await knownCommits(source.worktreeRoot, body.basis)
-    if (basis.length === 0) {
+    if (basis.length === 0 && !(source.base && body.base && (await isClean(source, body)))) {
       const tips = await listBranchTips(source.worktreeRoot, body.candidates, git)
       return failed('no-common-base', { tips } satisfies HandoffExportFailure)
     }
@@ -317,7 +363,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       })
       const made = await exportHandoffPackage({
         sessionId,
-        cwd: deps.exportCwd?.(sessionId, body.cwd) ?? body.cwd,
+        cwd: await agentFolder(source, body),
         ...(body.fallbackCwd ? { fallbackCwd: body.fallbackCwd } : {}),
         agentKind: body.agentKind,
         resume: body.resume,
@@ -326,6 +372,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
         repoId: body.repoId,
         ...(body.title ? { title: body.title } : {}),
         ...(body.issueId ? { issueId: body.issueId } : {}),
+        ...(body.base ? { base: body.base } : {}),
         sourceMachineId: asMachineId(deps.machineId),
         exportedBy: body.binding.exportedBy,
         owner: body.binding.owner,
@@ -344,6 +391,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
         const result: HandoffExportCommandResult = {
           worktreeName: made.manifest.worktreeName,
           sizeBytes: made.sizeBytes,
+          ...(made.base ? { base: made.base } : {}),
           binding,
         }
         // Saved before the upload: a restart check answers it only with the server's mark.
@@ -356,7 +404,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
     } catch (error) {
       await abortExportClaim(body)
       if (signal.aborted) throw error
-      return failed('export-failed', { error: errorText(error) } satisfies HandoffExportFailure)
+      return failure('export-failed', error)
     }
   }
 
@@ -383,7 +431,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
           return await runExport(body, context, signal)
         } catch (error) {
           if (signal.aborted) throw error
-          return failed('export-failed', { error: errorText(error) })
+          return failure('export-failed', error)
         }
       })
       if (outcome.state !== 'succeeded') {
@@ -442,6 +490,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
         result: {
           cwd: already.cwd,
           worktreeRoot: already.worktreeRoot,
+          ...(already.branch ? { branch: already.branch } : {}),
           observationGeneration: binding.observationGeneration,
         } satisfies HandoffImportCommandResult,
       }
@@ -480,7 +529,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       await context.readFileTo(HANDOFF_PACKAGE_FILE, bundleStagePath(home(), sessionId), { signal })
     } catch (error) {
       if (signal.aborted) throw error
-      return failed('import-failed', { error: errorText(error) })
+      return failure('import-failed', error)
     }
     if (signal.aborted) throw new Error('stopped')
     // Every git step of the import changes the repository: under its lock (POD-8176).
@@ -502,7 +551,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       if (error instanceof RepoBusyError) return failed('repo-busy')
       const text = errorText(error)
       if (isGitLockFailure(text)) return failed('git-locked', { error: text })
-      return failed('import-failed', { error: text })
+      return failure('import-failed', error)
     }
     await deps.refreshCheckouts?.().catch(() => undefined)
     const saved: SavedImport = {
@@ -511,6 +560,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       worktreeRoot: made.worktreeRoot,
       repoPath: body.repoPath,
       createdWorktree: made.createdWorktree,
+      ...(made.branch ? { branch: made.branch } : {}),
     }
     if (
       made.manifest.sessionId !== transfer.sessionId ||
@@ -543,6 +593,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
       result: {
         cwd: made.newCwd,
         worktreeRoot: made.worktreeRoot,
+        ...(made.branch ? { branch: made.branch } : {}),
         observationGeneration: claim.binding.observationGeneration,
       } satisfies HandoffImportCommandResult,
     }
@@ -559,6 +610,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
           const result = HandoffImportCommandResult.safeParse({
             cwd: saved.cwd,
             worktreeRoot: saved.worktreeRoot,
+            ...(saved.branch ? { branch: saved.branch } : {}),
             observationGeneration: binding.observationGeneration,
           })
           if (result.success) return { state: 'succeeded', result: result.data }
@@ -572,7 +624,7 @@ export function handoffCommandKinds(deps: HandoffCommandDeps): {
           return await runImport(body, context, signal)
         } catch (error) {
           if (signal.aborted) throw error
-          return failed('import-failed', { error: errorText(error) })
+          return failure('import-failed', error)
         }
       }),
   }

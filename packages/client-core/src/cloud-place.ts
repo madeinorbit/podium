@@ -13,6 +13,7 @@ import {
   runAgent,
   type SandboxChoiceOffer,
   type SandboxProvider,
+  sessionMoveBlocker,
 } from '@podium/model/browser'
 
 export interface CloudCapabilities {
@@ -141,6 +142,22 @@ export function sandboxMoveChoices(machines: readonly MachineFacts[], agentKind:
     machines.filter((m) => !m.sandbox),
     runAgent(agentKind),
   ).filter((choice) => choice.listed)
+}
+
+/** Why the agent in a sandbox cannot move to a machine, or undefined. A start that failed can. */
+export function sandboxMoveRefusal(session: {
+  agentKind: string
+  status?: string
+  resumable?: boolean
+  neverBound?: true
+  spawnFailure?: string
+}): string | undefined {
+  if (session.status === 'exited' && session.spawnFailure) return undefined
+  const blocker = sessionMoveBlocker(session)
+  if (blocker === 'no-conversation') return 'Nothing to move yet. Send the agent a message first'
+  if (blocker !== 'harness') return undefined
+  const name = BUNDLED_DESCRIPTORS.find((item) => item.kind === session.agentKind)?.label
+  return `${name ?? 'These'} sessions can't be moved`
 }
 
 export const sandboxSleepWarning =

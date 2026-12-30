@@ -30,6 +30,12 @@
  * refused next command is an outcome ({@link afterRefused}); `created: false` on a next command is
  * a broken invariant and is written as the move's failure (`leg-exists`).
  *
+ * A SESSION IN THE PROJECT FOLDER (POD-9482), as a draft is, has no worktree. The source's daemon
+ * says what of the folder is the session's work (`base` of the export's result). Without any, the
+ * session goes on in the target's project folder and its task has no worktree there; with work, in
+ * a new worktree whose branch the task then has, as a started one. {@link moveNotice} says what
+ * stayed behind.
+ *
  * EVERY END, in its transaction: `handoff_target_machine_id` is cleared, the package's file rows
  * go (rule 18), the effect record `session.handoff` is settled, and `ensureDeliverCommands` gives
  * the messages typed during the move to the machine that has the session (behind the run).
@@ -48,6 +54,7 @@ import {
   actorDisplayId,
   actorUser,
   asAgentIdentityId,
+  DRAFT_ISSUE_TITLE,
   type IssueId,
   isMachinePathWithinRoot,
   type MachineId,
@@ -63,6 +70,7 @@ import type {
 import {
   HandoffFinishCommandBody as FinishBody,
   HANDOFF_PACKAGE_FILE,
+  type HandoffBaseExport,
   HandoffExportCommandBody,
   HandoffExportCommandResult,
   HandoffExportFailure,
@@ -76,10 +84,11 @@ import {
   type MachineCommandKind,
 } from '@podium/protocol/daemon'
 import type { WriteScope } from '@podium/sync'
+import { slugifyBranch } from '../../../issue-util'
 import { asSystemWrite } from '../../../plain-command-scope'
 import type { SessionStore } from '../../../store'
 import type { MachineMoveRow, MoveChange } from '../../../store/machine-moves'
-import type { SessionRow } from '../../../store/types'
+import type { IssueRow, SessionRow } from '../../../store/types'
 import { agentCheckoutMade, bringAgentBranches } from '../../cloud/agent-branches'
 import { askSandboxEnd } from '../../cloud/end-refs'
 import { machineNameOf } from '../../issues/issue-worktree-end'
@@ -243,6 +252,13 @@ export function moveEndSentence(
   if (reason === 'source-gone') {
     return `${names.source} is gone; the session could not be restarted there.`
   }
+  if (reason.endsWith('-disk-full')) {
+    const machine = reason.startsWith('export') ? names.source : names.target
+    return `The disk of ${machine} is full, so the session stayed on ${names.source}. Free some space on ${machine}, then move it again.`
+  }
+  if (reason.endsWith('-missing-repository')) {
+    return `The project folder is not on ${names.target} any more, so the session stayed on ${names.source}.`
+  }
   if (reason === 'clone-failed') return `The repository could not be cloned onto ${names.target}.`
   if (reason === 'cancelled') return `Handoff cancelled. The session is back on ${names.source}.`
   if (reason.startsWith('source-abort-')) {
@@ -265,6 +281,36 @@ export function moveEndSentence(
     return `The handoff did not finish (${reason}); the session is back on ${names.source}.`
   }
   return `The handoff did not finish (${reason || 'failed'}).`
+}
+
+const counted = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** What a person should know of a move from a project folder that ended well (POD-9482). */
+export function moveNotice(
+  base: HandoffBaseExport,
+  made: { readonly branch?: string | undefined; readonly alone: boolean },
+  names: MoveNames,
+): string | undefined {
+  const said: string[] = []
+  if (base.work && made.branch)
+    said.push(`Its work is on the branch ${made.branch}, in a worktree of its own.`)
+  else if (!base.work && base.branch)
+    said.push(
+      `The project folder on ${names.source} was on the branch ${base.branch}; the one on ${names.target} stays on its own.`,
+    )
+  if (base.branches.length > 0) said.push(`Also brought: ${base.branches.join(', ')}.`)
+  if (base.files > 0) {
+    const more = base.files - base.names.length
+    const list = `${base.names.join(', ')}${more > 0 ? ` and ${more} more` : ''}`
+    said.push(
+      `${counted(base.files, 'uncommitted file')} stayed on ${names.source}: ${list}. ${
+        made.alone
+          ? 'Podium could not read them.'
+          : 'Others may use that folder, so only files this agent wrote itself were taken along.'
+      }`,
+    )
+  }
+  return said.length > 0 ? said.join(' ') : undefined
 }
 
 // ---- reading the facts -------------------------------------------------------------------------
@@ -342,15 +388,37 @@ interface MoveSubject {
   readonly branch: string
   readonly candidates: string[]
   readonly fallbackCwd?: string
+  /** For a session in the project folder: its work's branch, and whether the folder is its own. */
+  readonly base: { readonly branch: string; readonly alone: boolean }
 }
 
-/** The candidate refs of the base agreement, as today's pre-flight named them. */
+/** The candidate refs of the base agreement; the last two fit any name of the default branch. */
 export function moveCandidates(branch: string, parentBranch: string | null | undefined): string[] {
   return [
     ...new Set(
-      [parentBranch, 'main', 'origin/main', branch].filter((ref): ref is string => Boolean(ref)),
+      [parentBranch, 'main', 'origin/main', branch, 'HEAD', 'origin/HEAD'].filter(
+        (ref): ref is string => Boolean(ref),
+      ),
     ),
   ].slice(0, 8)
+}
+
+/** The branch a task's work gets when it has none yet, as its start would name it. */
+function branchForWork(row: SessionRow, issue: IssueRow | null | undefined): string {
+  if (!issue || issue.deletedAt) return `podium/${row.id.replace(/[^A-Za-z0-9]/g, '').slice(0, 12)}`
+  return issue.branch ?? slugifyBranch(issue.seq, issue.title === DRAFT_ISSUE_TITLE ? '' : issue.title)
+}
+
+/**
+ * Whether only this session uses the machine: a sandbox (always one member's) with no other agent.
+ * A terminal there is the same person's, so its files are not somebody else's.
+ */
+async function aloneInSandbox(store: SessionStore, row: SessionRow): Promise<boolean> {
+  if ((await store.cloudMachines.get(row.machineId))?.purpose !== 'sandbox') return false
+  // Loaded when first needed: that module brings the sandbox jobs along.
+  const { useOf } = await import('../../cloud/end')
+  const { sessions } = await useOf(store, row.machineId)
+  return sessions.every((other) => other.id === row.id || other.agentKind === 'shell')
 }
 
 /** The session and the rows around it; `undefined` when the session is gone. */
@@ -375,9 +443,13 @@ async function subjectOf(
       : undefined
   // An agent with a branch of its own (POD-9345) takes that along, not its task's.
   const own = await store.agentBranches.get(row.id)
-  const branch = own?.branch ?? issue?.branch ?? machinePathBasename(row.cwd)
+  const inFolder = !own && !issueWorktree && machinePathsEqual(row.cwd, move.sourceRepoPath)
+  const work = branchForWork(row, issue)
+  const branch =
+    own?.branch ?? issue?.branch ?? (inFolder ? work : machinePathBasename(row.cwd))
   return {
     row,
+    base: { branch: work, alone: await aloneInSandbox(store, row) },
     repoId: repo?.repoId ?? '',
     branch,
     candidates: moveCandidates(branch, issue?.parentBranch),
@@ -498,6 +570,7 @@ async function bodyOf(
         repoId: subject.repoId,
         ...(row.name || row.title ? { title: (row.name || row.title).slice(0, 1024) } : {}),
         ...(row.issueId ? { issueId: row.issueId } : {}),
+        base: subject.base,
         binding: {
           transitionId: handoffTransitionId(move.id, 'source', 'claim'),
           transferId: move.id,
@@ -734,6 +807,13 @@ async function carryOutEnd(
   return final
 }
 
+/** Whether the task's home is the machine the session leaves; a draft may name none yet. */
+const livesOnSource = (issue: IssueRow, move: MachineMoveRow): boolean =>
+  issue.machineId === move.sourceMachineId ||
+  (!issue.machineId &&
+    !issue.worktreePath &&
+    machinePathsEqual(issue.repoPath, move.sourceRepoPath))
+
 /** A launch of the session with the move's adopted binding; the refusal, or `undefined`. */
 async function createLaunch(
   store: SessionStore,
@@ -838,12 +918,12 @@ async function rehome(
           machineId: move.targetMachineId,
           repoPath: move.targetRepoPath,
           path: imported.data.worktreeRoot,
-          branch: own.branch,
+          branch: imported.data.branch ?? own.branch,
         },
         now,
       )
     }
-  } else if (issueId && issue && !issue.deletedAt && issue.machineId === move.sourceMachineId) {
+  } else if (issueId && issue && !issue.deletedAt && livesOnSource(issue, move)) {
     if (!kept) {
       // Asked while the issue still names the source worktree: no session is left in it there.
       await freeWorktreeIfUnused(store, issueId, {
@@ -855,9 +935,18 @@ async function rehome(
       await store.issues.applyWorktreeEnd(
         issueId,
         {
-          machineId: { wrote: move.sourceMachineId, to: move.targetMachineId },
+          machineId: { wrote: issue.machineId ?? null, to: move.targetMachineId },
           repoPath: { wrote: issue.repoPath, to: move.targetRepoPath },
-          worktreePath: { wrote: issue.worktreePath ?? null, to: imported.data.worktreeRoot },
+          // The project folder is no task's worktree.
+          worktreePath: {
+            wrote: issue.worktreePath ?? null,
+            to: machinePathsEqual(imported.data.worktreeRoot, move.targetRepoPath)
+              ? null
+              : imported.data.worktreeRoot,
+          },
+          ...(imported.data.branch
+            ? { branch: { wrote: issue.branch ?? null, to: imported.data.branch } }
+            : {}),
         },
         new Date(now).toISOString(),
       )
@@ -896,6 +985,28 @@ async function rehome(
   return afterRunRefused(transition, refusal)
 }
 
+/** What the ended move tells beside its place, read from its export and import. */
+async function noticeOf(
+  store: SessionStore,
+  move: MachineMoveRow,
+  names: MoveNames,
+): Promise<string | undefined> {
+  const ended = async (leg: LegToCreate) => await getMachineCommand(store, moveLegId(move.id, leg))
+  const exported = await ended({ leg: 'export', round: move.round })
+  const made = HandoffExportCommandResult.safeParse(exported?.result)
+  if (!made.success || !made.data.base) return undefined
+  const landed = HandoffImportCommandResult.safeParse((await ended({ leg: 'import' }))?.result)
+  const asked = HandoffExportCommandBody.safeParse(exported?.body)
+  return moveNotice(
+    made.data.base,
+    {
+      branch: landed.success ? landed.data.branch : undefined,
+      alone: asked.success && asked.data.base?.alone === true,
+    },
+    names,
+  )
+}
+
 /** The record the person sees: the step's text, or how the move ended. */
 export async function showMove(
   ctx: CommandEndedContext,
@@ -916,6 +1027,12 @@ export async function showMove(
   }
   const sentence = moveEndSentence(move, names)
   const succeeded = move.outcome === 'done' || move.outcome === 'target-kept'
+  const notice = [
+    ...(move.outcome === 'target-kept' ? [sentence] : []),
+    ...(succeeded ? [await noticeOf(store, move, names)] : []),
+  ]
+    .filter(Boolean)
+    .join(' ')
   await store.effects.settle(
     scope,
     move.effectId,
@@ -927,7 +1044,7 @@ export async function showMove(
             moveId: move.id,
             outcome: move.outcome,
             ...(move.targetCwd ? { newCwd: move.targetCwd } : {}),
-            ...(move.outcome === 'target-kept' ? { notice: sentence } : {}),
+            ...(notice ? { notice } : {}),
           },
         }
       : { error: { code: move.reason ?? move.outcome, message: sentence } },

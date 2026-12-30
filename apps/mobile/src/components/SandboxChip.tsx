@@ -4,6 +4,7 @@ import {
   sandboxDeleteTimeout,
   sandboxElapsed,
   sandboxMoveChoices,
+  sandboxMoveRefusal,
   sandboxSleepWarning,
   sizeLabel,
 } from '@podium/client-core/cloud-place'
@@ -160,6 +161,7 @@ export const SandboxChip = observer(function SandboxChip({
       </View>
     )
   const line = choice.progress
+  const moveRefused = session && sandboxMoveRefusal(session)
   const title =
     sheet === 'choose'
       ? 'Put one to sleep'
@@ -320,13 +322,14 @@ export const SandboxChip = observer(function SandboxChip({
                   </Text>
                 ))}
                 <Link label={choice.label} disabled={busy || choice.disabled} onPress={act} />
-                {move && session?.harnessHandoff && (
+                {move && session && (
                   <Link
                     label="Move to a machine"
-                    disabled={busy || !!session.handingOffTo}
+                    disabled={busy || !!session.handingOffTo || !!moveRefused}
                     onPress={() => setSheet('move')}
                   />
                 )}
+                {move && moveRefused && <Text style={styles.detail}>{moveRefused}</Text>}
                 {box.shared && (
                   <>
                     {box.tasks.map((task) => (

@@ -18,7 +18,13 @@
  *    creation's own refusal (`machine-unknown`, `machine-backlog-full`, `partition-backlog-full`,
  *    …). Nothing is written for a refusal.
  */
-import type { MachineId, RepoId, UserId } from '@podium/model'
+import {
+  isFolderOrigin,
+  type MachineId,
+  maybeSameRepo,
+  type RepoId,
+  type UserId,
+} from '@podium/model'
 import { SECRET_IN_URL_TEXT } from '@podium/protocol/command-status'
 import type { SessionStore } from '../../store'
 import { type MachineCommandRefusal, MachineCommandRefusedError } from '../machine-commands'
@@ -27,6 +33,7 @@ import {
   managedDestination,
   originUrlHoldsSecret,
   RepoCloneRefusedError,
+  withoutUserPart,
 } from './clone-command'
 import { type CloneFollowUp, cloneEffectId } from './clone-follow-ups'
 import { repoOnMachineByIdentity } from './identity'
@@ -65,6 +72,29 @@ export function cloneRefusalOf(
     return { refused: 'secret-in-url', message: SECRET_IN_URL_TEXT }
   }
   return undefined
+}
+
+/**
+ * Why a move must not bring `source` to `machineId` as a second clone (POD-9482), or undefined:
+ *  - its origin is a folder of its own computer, which no other machine can clone;
+ *  - the machine has a repository of that name whose origin is a folder there. It is most likely
+ *    this one, but nothing says so: a second clone beside it would not be the folder the person
+ *    works in.
+ */
+export async function moveRepoRefusal(
+  tx: SessionStore,
+  source: SourceRepo,
+  machineId: MachineId,
+  machineName: string,
+): Promise<string | undefined> {
+  if (!source.originUrl) return undefined
+  if (await repoOnMachineByIdentity(tx.repos, source, machineId)) return undefined
+  if (isFolderOrigin(source.originUrl)) {
+    return `The origin of this repository is a folder (${source.originUrl}), which ${machineName} cannot reach. Set its origin to an address that every machine can use, then move the session.`
+  }
+  const unknown = (await tx.repos.listRepos(machineId)).find((repo) => maybeSameRepo(source, repo))
+  if (!unknown) return undefined
+  return `${machineName} has a repository of this name in ${unknown.path}, but its origin there is a folder (${unknown.originUrl}), so Podium cannot tell that it is the same one. Set its origin to ${withoutUserPart(source.originUrl)}, then move the session.`
 }
 
 export async function ensureRepoOnMachine(

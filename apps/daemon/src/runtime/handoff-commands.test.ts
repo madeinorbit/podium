@@ -131,7 +131,11 @@ async function machine(id: typeof SOURCE, maxBytes?: number): Promise<Machine> {
   return self
 }
 
-function kindsOf(self: Machine, maxBytes?: number) {
+function kindsOf(
+  self: Machine,
+  maxBytes?: number,
+  extra: Partial<Parameters<typeof handoffCommandKinds>[0]> = {},
+) {
   const binding = () => new SessionBinding(self.store)
   return handoffCommandKinds({
     machineId: self.id,
@@ -148,6 +152,7 @@ function kindsOf(self: Machine, maxBytes?: number) {
     supportsHarness: () => true,
     ...(maxBytes !== undefined ? { maxBytes } : {}),
     lock: { waitMs: 2000 },
+    ...extra,
   })
 }
 
@@ -332,6 +337,63 @@ describe('the legs of a move on two machines', () => {
     expect(await w.source.kinds.abort.run(finish('source'), context(w.files))).toMatchObject({
       state: 'failed',
       reason: 'already-committed',
+    })
+  })
+
+  it('a draft with nothing of its own: no worktree is made, and an abort leaves the folder', async () => {
+    const w = await world()
+    git(w.origin, 'worktree', 'remove', '--force', w.worktree)
+    const chat = join(
+      w.source.home,
+      '.claude/projects',
+      claudeProjectSlug(w.origin),
+      `${RESUME.value}.jsonl`,
+    )
+    await mkdir(dirname(chat), { recursive: true })
+    await writeFile(chat, '{"memory":"bluebird"}\n')
+    // Its remote is what the target cloned: nothing there is unpushed.
+    git(w.origin, 'update-ref', 'refs/remotes/origin/main', 'main')
+    const base = { branch: 'issue/7-x', alone: true }
+    // With nothing to pack, no commit in common is needed.
+    const body = { ...exportBody(w, []), cwd: w.origin, base }
+    const made = ok(
+      await w.source.kinds.export.run(body, context(w.files)),
+      HandoffExportCommandResult,
+    )
+    expect(made.base).toMatchObject({ work: false, files: 0 })
+    const landed = ok(
+      await w.targetMachine.kinds.import.run(importBody(w, made), context(w.files)),
+      HandoffImportCommandResult,
+    )
+    expect(landed).toMatchObject({ cwd: w.target, worktreeRoot: w.target })
+    const undone = await w.targetMachine.kinds.abort.run(finish('target'), context(w.files))
+    expect(undone).toMatchObject({ state: 'succeeded', result: { worktreeRemoved: false } })
+    expect(await readFile(join(w.target, 'tracked.txt'), 'utf8')).toBe('base\n')
+  })
+
+  it('a full disk is named by the target, before anything stops and after', async () => {
+    const w = await world()
+    const full = kindsOf(w.targetMachine, undefined, { freeBytes: async () => 1024 })
+    expect(await full.prepare.run(prepareBody(w), context(w.files))).toEqual({
+      state: 'failed',
+      reason: 'disk-full',
+    })
+    const have = ok(
+      await w.targetMachine.kinds.prepare.run(prepareBody(w), context(w.files)),
+      HandoffPrepareCommandResult,
+    )
+    const made = ok(
+      await w.source.kinds.export.run(exportBody(w, have.have), context(w.files)),
+      HandoffExportCommandResult,
+    )
+    const noRoom = context(w.files, {
+      readFileTo: async () => {
+        throw Object.assign(new Error('ENOSPC: no space left on device, write'), { code: 'ENOSPC' })
+      },
+    })
+    expect(await w.targetMachine.kinds.import.run(importBody(w, made), noRoom)).toMatchObject({
+      state: 'failed',
+      reason: 'disk-full',
     })
   })
 

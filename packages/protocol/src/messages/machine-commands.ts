@@ -1692,6 +1692,7 @@ export const HANDOFF_REASONS = [
   'abort-failed',
   'repo-busy',
   'git-locked',
+  'disk-full',
 ] as const
 export type HandoffReason = (typeof HANDOFF_REASONS)[number]
 
@@ -1741,13 +1742,36 @@ export const HandoffExportCommandBody = z.object({
   repoId: RepoIdField,
   title: z.string().max(1024).optional(),
   issueId: IssueIdField.optional(),
+  /**
+   * For a session that sits in the repository's project folder (POD-9482): the branch its work gets
+   * on the target, and whether the folder is in a sandbox only this session uses. Else other
+   * people's files may be in it, and only what the conversation wrote is packed.
+   */
+  base: z.object({ branch: HandoffRef, alone: z.boolean() }).optional(),
   binding: HandoffBindingExportInstruction,
 })
 export type HandoffExportCommandBody = z.infer<typeof HandoffExportCommandBody>
+/** The most names of files that stayed behind, and of branches that came along, a result holds. */
+export const HANDOFF_STAYED_NAMES_MAX = 5
+export const HANDOFF_BRANCHES_MAX = 50
+/** What an export from a project folder packed, and what it left there (POD-9482). */
+export const HandoffBaseExport = z.object({
+  /** It had work of its own: the target makes a worktree. Else it runs in the project folder. */
+  work: z.boolean(),
+  /** The branch the folder was on, when that is not the origin's default one. */
+  branch: HandoffRef.optional(),
+  /** How many files that are not committed stayed, and the first of their names. */
+  files: z.number().int().nonnegative(),
+  names: z.array(z.string().max(1024)).max(HANDOFF_STAYED_NAMES_MAX),
+  /** The other branches, and stashes as branches, that came along. */
+  branches: z.array(HandoffRef).max(HANDOFF_BRANCHES_MAX),
+})
+export type HandoffBaseExport = z.infer<typeof HandoffBaseExport>
 /** What the export made: the package's worktree name and size, and the binding to carry. */
 export const HandoffExportCommandResult = z.object({
   worktreeName: z.string().min(1).max(1024),
   sizeBytes: z.number().int().nonnegative(),
+  base: HandoffBaseExport.optional(),
   binding: HandoffBindingTransfer,
 })
 export type HandoffExportCommandResult = z.infer<typeof HandoffExportCommandResult>
@@ -1775,7 +1799,10 @@ export type HandoffImportCommandBody = z.infer<typeof HandoffImportCommandBody>
 export const HandoffImportCommandResult = z.object({
   /** Where the agent resumes: the worktree root or a folder below it. */
   cwd: HandoffPath,
+  /** The worktree, or the repository's project folder for a session that had no work. */
   worktreeRoot: HandoffPath,
+  /** The branch of a worktree the import made under a name the server did not choose. */
+  branch: HandoffRef.optional(),
   observationGeneration: z.number().int().nonnegative(),
 })
 export type HandoffImportCommandResult = z.infer<typeof HandoffImportCommandResult>

@@ -212,7 +212,7 @@ export function isDiskFull(error: unknown): boolean {
   return (
     code === 'SQLITE_FULL' ||
     code === 'ENOSPC' ||
-    (typeof message === 'string' && /database or disk is full|no space left/i.test(message))
+    (typeof message === 'string' && /database or disk is full|no space left|disk quota exceeded/i.test(message))
   )
 }
 

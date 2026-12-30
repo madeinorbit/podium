@@ -10,6 +10,7 @@ import {
 import {
   CLOUD_PLACE,
   type CloudPlace,
+  cloudHandoffRejection,
   handoffAvailability,
   isSnoozed,
   type Placement,
@@ -126,9 +127,11 @@ export function SessionContextMenu({
     [targetsOpen, session.sessionId],
   )
   const targets = useWorklistPoolProjection(readTargets, undefined)
+  const repoViews = reposToViews(targets && targets !== LOADING ? targets.repos : repos)
+  const cloudRefused = cloudHandoffRejection(session, repoViews, issue)
   const { blocker, candidates } = handoffAvailability(
     session,
-    reposToViews(targets && targets !== LOADING ? targets.repos : repos),
+    repoViews,
     targets && targets !== LOADING ? targets.machines : machines,
     issue,
   )
@@ -370,6 +373,7 @@ export function SessionContextMenu({
           {cloud && (
             <CloudHandoffItem
               hint={cloud.hint}
+              refused={cloudRefused && handoffRejectionText(cloudRefused, session.agentKind)}
               onSelect={(place) => handoff(CLOUD_PLACE, cloud.label, place)}
             />
           )}

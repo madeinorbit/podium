@@ -5,8 +5,8 @@
  * target is the import's or the run's failure).
  *
  * In order: the session can move (it exists, it is on another machine, it has a resume
- * reference, its agent program can travel, its folder is a worktree of a registered
- * repository); the member the move runs for may use both machines; the record is inserted
+ * reference, its agent program can travel, its folder is in a registered repository, in a
+ * worktree or in the project folder itself, POD-9482); the member the move runs for may use both machines; the record is inserted
  * (`ON CONFLICT DO NOTHING` on one open move per session) and the open move read back: another
  * one to the same target is joined, to another target refused; the session's
  * `handoff_target_machine_id` is set WHERE it is NULL and the session is on the source; the
@@ -19,7 +19,6 @@ import {
   type IssueId,
   isMachinePathWithinRoot,
   type MachineId,
-  machinePathsEqual,
   machineRejectionMessage,
   type RepoId,
   type SessionId,
@@ -41,7 +40,11 @@ import {
   getMachineCommand,
 } from '../../machine-commands'
 import { memberMachineUseFailure } from '../../machine-queries/stored-access'
-import { ensureRepoOnMachine, type SourceRepo } from '../../repos/ensure-on-machine'
+import {
+  ensureRepoOnMachine,
+  moveRepoRefusal,
+  type SourceRepo,
+} from '../../repos/ensure-on-machine'
 import { SESSION_DELIVER_KIND } from '../deliver-command'
 import { bringLoginForMove } from '../login-start'
 import { sessionPartition } from '../park-command'
@@ -62,6 +65,10 @@ export interface MoveAsker {
 export const MOVE_FROM_DELETED_SANDBOX =
   'The sandbox of this session was deleted. Send it a message first: a new sandbox gets the saved work, and then it can move'
 
+/** The agent has no conversation that another machine could go on with. */
+export const NOTHING_TO_MOVE =
+  'This session has no conversation yet. Send it a message first, then move it'
+
 /** What an opening did. */
 export type MoveOpening =
   | { readonly kind: 'opened'; readonly move: MachineMoveRow }
@@ -72,7 +79,7 @@ const refuse = (message: string): never => {
   throw new TRPCError({ code: 'PRECONDITION_FAILED', message })
 }
 
-/** The registered repository on the source holding the session's worktree, and that worktree. */
+/** The registered repository on the source that holds the session's folder. */
 async function sourceRepoOf(
   store: SessionStore,
   row: { readonly machineId: MachineId; readonly cwd: string; readonly issueId?: string | null },
@@ -90,14 +97,9 @@ async function sourceRepoOf(
     )
     .sort((a, b) => b.path.length - a.path.length)[0]
   if (!repo?.repoId) {
-    return refuse(`source repository is not registered (machine=${row.machineId})`)
-  }
-  const issueWorktree =
-    issue?.worktreePath &&
-    !machinePathsEqual(issue.worktreePath, repo.path) &&
-    isMachinePathWithinRoot(repo.path, issue.worktreePath)
-  if (machinePathsEqual(row.cwd, repo.path) && !issueWorktree) {
-    return refuse('only worktree sessions can be handed off')
+    return refuse(
+      'The folder of this session is not in a repository that Podium knows, so it cannot move. Add the folder as a repository first.',
+    )
   }
   return {
     machineId: row.machineId,
@@ -142,7 +144,7 @@ export async function openMove(
     ) {
       refuse('session harness does not support handoff')
     }
-    if (!row.resumeKind || !row.resumeValue) refuse('session has no resume reference')
+    if (!row.resumeKind || !row.resumeValue) refuse(NOTHING_TO_MOVE)
     for (const machineId of [row.machineId, input.targetMachineId]) {
       const failure = await memberMachineUseFailure(store, member, machineId)
       if (failure !== undefined) throw machineUseRefusal(failure, machineId)
@@ -166,6 +168,13 @@ export async function openMove(
       )
     }
     const sourceRepo = await sourceRepoOf(store, row)
+    const unreachable = await moveRepoRefusal(
+      store,
+      sourceRepo,
+      input.targetMachineId,
+      target?.name || 'the other machine',
+    )
+    if (unreachable) return refuse(unreachable)
     const inserted = await store.machineMoves.insertOrOpen({
       id: newMoveId(),
       sessionId: row.id,

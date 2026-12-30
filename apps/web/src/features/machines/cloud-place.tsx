@@ -15,7 +15,7 @@ import { observer } from 'mobx-react-lite'
 import { createContext, type ReactNode, useContext, useEffect, useMemo, useState } from 'react'
 import { useWorklistPool } from '@/app/store-worklist-pool'
 import type { Trpc } from '@/app/trpc'
-import { MENU_ITEM, MENU_SUBTEXT } from '@/lib/menu-surface'
+import { MENU_ITEM, MENU_ITEM_DISABLED, MENU_SUBTEXT } from '@/lib/menu-surface'
 import { usePersistedUiState } from '@/lib/use-persisted-ui-state'
 
 export const CloudContext = createContext<{
@@ -127,27 +127,33 @@ export function useCloudHandoff() {
 /** Keep the login sentence legible in either handoff submenu. */
 export function CloudHandoffItem({
   hint,
+  refused,
   onSelect,
 }: {
   hint?: string
+  /** Why the session cannot go to a sandbox. */
+  refused?: string
   onSelect: (place?: CloudPlace) => void
 }) {
   const picker = useCloudPicker()
   const { size, provider } = picker.place
-  const options = picker.sizes.length > 1 || !!picker.provider
+  const options = !refused && (picker.sizes.length > 1 || !!picker.provider)
   return (
     <>
       <button
         data-pressable
         type="button"
         role="menuitem"
-        className={`${MENU_ITEM} flex-col items-stretch gap-0.5`}
+        disabled={refused !== undefined}
+        className={`${refused ? MENU_ITEM_DISABLED : MENU_ITEM} flex-col items-stretch gap-0.5`}
         onClick={() => onSelect(options ? picker.place : undefined)}
       >
         <span className="flex items-center gap-2">
           <Cloud size={14} aria-hidden="true" /> Cloud · own sandbox
         </span>
-        {hint && <span className={`${MENU_SUBTEXT} whitespace-normal`}>{hint}</span>}
+        {(refused ?? hint) && (
+          <span className={`${MENU_SUBTEXT} whitespace-normal`}>{refused ?? hint}</span>
+        )}
       </button>
       {options && (
         <div className="grid gap-1 px-1 py-1 text-[11.5px]">

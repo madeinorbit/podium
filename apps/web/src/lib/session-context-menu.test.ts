@@ -122,8 +122,11 @@ describe('handoff reason copy (POD-821)', () => {
   })
 
   it('explains a blocked session in terms of what would unblock it', () => {
-    expect(handoffBlockerText('no-worktree', 'claude-code')).toBe(
-      'Only sessions in a worktree can be handed off',
+    expect(handoffBlockerText('no-conversation', 'claude-code')).toBe(
+      'Nothing to move yet. Send the agent a message first',
+    )
+    expect(handoffBlockerText('no-repository', 'claude-code')).toBe(
+      "Its folder isn't in a repository Podium knows",
     )
     expect(handoffBlockerText('repo-unregistered', 'claude-code')).toBe(
       "This repo isn't registered on another machine",

@@ -19,7 +19,7 @@
  *      clone runs as a child process in its own process group, tied to the command's signal and
  *      to its own limit of 30 minutes. A cancel kills it and removes the folder (`cancelled`); the
  *      limit does the same and ends `failed` `timed-out`; a failed clone removes the folder and
- *      ends `failed` `clone` with git's last 32 KB. On success the origin and the head are read
+ *      ends `failed` `clone` (`disk-full` when there was no room) with git's last 32 KB. On success the origin and the head are read
  *      from the clone's own config. The marker goes last.
  *
  * IN A CLOUD SANDBOX (`sandbox: true`, POD-9341) the clone always goes over https with git's logins
@@ -56,6 +56,7 @@ import {
   type RepoCloneCommandResult,
 } from '@podium/protocol/daemon'
 import { stateDir } from '@podium/runtime/config'
+import { isDiskFull } from '../db'
 import { cutGitOutput } from '../git/output'
 import { RepoBusyError, type RepoLockOptions, withWorktreePathLock } from '../git/repo-lock'
 import { type GitRunner, runGit } from '../git/run-git'
@@ -526,7 +527,8 @@ export function repoCloneCommand(
           ...cutGitOutput(ran.output),
         })
       }
-      return failed('clone', { path, ...cutGitOutput(ran.output) })
+      const reason = isDiskFull({ message: ran.output }) ? 'disk-full' : 'clone'
+      return failed(reason, { path, ...cutGitOutput(ran.output) })
     }
     if (growsAt !== path) {
       try {
@@ -566,7 +568,7 @@ export function repoCloneCommand(
       return await withWorktreePathLock(path, () => cloneAt(body, path, context), deps.lock)
     } catch (error) {
       if (error instanceof RepoBusyError) return failed('repo-busy', { path })
-      return failed('clone', {
+      return failed(isDiskFull(error) ? 'disk-full' : 'clone', {
         path,
         error: (error instanceof Error ? error.message : String(error)).slice(0, ERROR_MAX),
       })
