@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
@@ -56,6 +57,7 @@ async function mount(roster = false) {
     const pool = useWorklistPool()
     useEffect(() => {
       runtime = owner
+      if (pool) reportAgents(pool, undefined, fixture.replica)
       ready = pool !== null
     }, [owner, pool])
     return (

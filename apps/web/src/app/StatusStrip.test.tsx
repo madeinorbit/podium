@@ -55,6 +55,7 @@ const fixture = vi.hoisted(() => {
     extraIssues: [] as ReturnType<typeof makeIssue>[],
     sessions: [] as Array<{
       sessionId?: string
+      machineId?: string
       agentKind?: string
       title?: string
       name?: string
@@ -84,6 +85,7 @@ vi.mock('./store', () => ({
     selector({
       ...fixture.store,
       sessions: fixture.sessions,
+      machines: [{ id: 'host', name: 'Host', online: true }],
       issues: [...(fixture.issue ? [fixture.issue] : []), ...fixture.extraIssues],
       coarseNow: NOW,
       selectedIssueId: fixture.issue?.id,
@@ -163,6 +165,7 @@ describe('StatusStrip agent concurrency history', () => {
         title: `Worker ${index}`,
         activityAt: new Date(NOW).toISOString(),
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'working' },
       })),
     )
@@ -217,6 +220,7 @@ describe('StatusStrip agent concurrency history', () => {
   it('shares the live concurrency reading through a prefilled X intent', () => {
     fixture.sessions.push({
       sessionId: 's1',
+      machineId: 'host',
       agentKind: 'codex',
       title: 'Footer agent',
       activityAt: '2026-08-06T18:19:00.000Z',
@@ -243,6 +247,7 @@ describe('StatusStrip agent concurrency history', () => {
         displayRef: 'POD-1-A',
         activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
@@ -252,6 +257,7 @@ describe('StatusStrip agent concurrency history', () => {
         displayRef: 'POD-2-A',
         activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'compacting' },
       },
     )
@@ -285,6 +291,7 @@ describe('StatusStrip agent concurrency history', () => {
         title: 'Live',
         activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
@@ -293,6 +300,7 @@ describe('StatusStrip agent concurrency history', () => {
         title: 'Exited',
         activityAt: '2026-08-06T18:19:00.000Z',
         status: 'exited',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
@@ -301,6 +309,7 @@ describe('StatusStrip agent concurrency history', () => {
         title: 'Parked',
         activityAt: '2026-08-06T18:19:00.000Z',
         status: 'hibernated',
+        machineId: 'host',
         agentState: { phase: 'working' },
       },
       {
@@ -310,6 +319,7 @@ describe('StatusStrip agent concurrency history', () => {
         activityAt: '2026-08-06T18:19:00.000Z',
         status: 'live',
         archived: true,
+        machineId: 'host',
         agentState: { phase: 'compacting' },
       },
     )

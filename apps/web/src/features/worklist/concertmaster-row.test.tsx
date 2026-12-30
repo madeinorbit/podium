@@ -4,6 +4,7 @@
  * status dot was, and line 2 says what it is doing or how many things need
  * its person. Other rows keep their dot and their words.
  */
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { seedInstancePreferences } from '@podium/client-graph/instance-preferences-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
@@ -17,6 +18,7 @@ afterEach(cleanup)
 
 function poolWith(session: object, feature = true): MobxPool {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: Date.parse(stamp) })
+  reportAgents(pool).online('host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -38,6 +40,7 @@ function poolWith(session: object, feature = true): MobxPool {
         id: 'cm',
         value: {
           sessionId: 'cm',
+          machineId: 'host',
           issueId: 'mission',
           cwd: '/repo',
           agentKind: 'claude-code',

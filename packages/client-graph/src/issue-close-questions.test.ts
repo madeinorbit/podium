@@ -131,7 +131,8 @@ it('publishes only affected owners across moves, optimism, rollback, deletion an
     )
     expect(seen).toEqual({ offers: 0, working: 0 })
     runInAction(() => f.pool.tables.session.delete('seat'))
-    expect(seen).toEqual({ offers: 1, working: 1 })
+    // The row is cold again. Its offer survives, but its execution is unconfirmed.
+    expect(seen).toEqual({ offers: 1, working: 0 })
     f.publish({ type: 'update', rows: [session('seat', { ...offered, issueId: 'other' })] })
     expect(seen).toEqual({ offers: 0, working: 0 })
     f.publish({ type: 'update', rows: [{ kind: 'session', id: 'seat', value: undefined }] })

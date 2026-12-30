@@ -141,7 +141,10 @@ function expectScreens(facts: SessionWordFacts, standing: SessionStanding, finis
     motion,
   ])
   expect(isSessionWorking(session)).toBe(group === 'working')
-  expect(confirmedWorkingAgentCount([session])).toBe(Number(group === 'working'))
+  const starting = facts.status === 'starting' && facts.messageWaiting && facts.machineOnline === true
+  const computing = group === 'working' || starting === true
+  expect(worksNow(session)).toBe(computing)
+  expect(confirmedWorkingAgentCount([session])).toBe(Number(computing))
   expect(agentBadge(session)).toMatchObject({ label, tone })
   const line = word === 'idle' || word === 'done' ? null : { label, tone }
   expect(chatActivity(session, false)).toEqual(line)

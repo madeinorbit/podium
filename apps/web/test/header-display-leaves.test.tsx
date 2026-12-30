@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
@@ -52,6 +53,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
     const current = useWorklistPool(),
       owner = useClientRuntime() as ClientRuntime
     useEffect(() => {
+      if (current) reportAgents(current, undefined, fixture.replica)
       pool = current
       runtime = owner
     }, [current, owner])

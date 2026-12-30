@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { fireEvent, screen } from '@testing-library/react'
 import { observer } from 'mobx-react-lite'
 import { act } from 'react'
@@ -26,6 +27,7 @@ const session = {
   cwd: '/project',
   agentKind: 'claude-code',
   createdAt: at,
+  machineId: 'host',
   finalActivityAt: at,
   agentState: { phase: 'working', since: at, turnStartedAt: at, nativeSubagentCount: 0 },
 }
@@ -67,6 +69,9 @@ it.each([
       server.put('session', session.sessionId, session)
       server.put('effect', 'eff_stop', record('running'))
     },
+  })
+  act(() => {
+    reportAgents(mounted.pool, undefined, mounted.device.facade).online('host', true)
   })
   const pending = await screen.findByRole('status')
   expect(pending.textContent).toContain('Interrupting')

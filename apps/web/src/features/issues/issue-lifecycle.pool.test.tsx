@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import '@/test-support/mock-store-action-ports'
 // @vitest-environment happy-dom
 
@@ -43,6 +44,7 @@ function setup() {
     worklist: 'demand',
     schedule: () => () => {},
   })
+  reportAgents(f.pool).online('host', true)
   f.pool.apply({
     type: 'replace',
     rows: [
@@ -52,13 +54,14 @@ function setup() {
         id: 'guard-session',
         value: {
           sessionId: 'guard-session',
+          machineId: 'host',
           issueId: issue.id,
           agentKind: 'codex',
           cwd: '/fixture',
           status: 'live',
           activityAt: old,
           createdAt: old,
-          agentState: { phase: 'working', since: old },
+          agentState: { state: 'working', since: old },
         } as never,
       },
     ],
@@ -109,6 +112,7 @@ it('uses current addressed concern counts even when the captured catalog has emp
         id: 'guard-session',
         value: {
           sessionId: 'guard-session',
+          machineId: 'host',
           issueId: issue.id,
           agentKind: 'codex',
           cwd: '/fixture',

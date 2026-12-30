@@ -11,6 +11,7 @@ const recentClose = new Date(Date.now() - 60 * 60 * 1000).toISOString()
 function sess(id: string, issueId: string, phase: 'working' | 'idle' | 'question') {
   return {
     sessionId: id,
+    machineId: 'host',
     agentKind: 'claude-code',
     cwd: '/repo',
     title: id,
@@ -25,7 +26,7 @@ function sess(id: string, issueId: string, phase: 'working' | 'idle' | 'question
       phase === 'working'
         ? { phase: 'working', since: '2026-07-06T12:00:00.000Z' }
         : phase === 'question'
-          ? { phase: 'idle', idle: { kind: 'question' }, since: '2026-07-06T12:00:00.000Z' }
+          ? { state: 'blocked', need: { kind: 'question' }, since: '2026-07-06T12:00:00.000Z' }
           : { phase: 'idle', idle: { kind: 'done' } },
   }
 }
@@ -86,7 +87,7 @@ vi.mock('@/app/store', () => {
       sess('s-child', 'child', 'idle'),
       { ...sess('s-draft', 'draft', 'working'), name: 'Push the commits' },
     ],
-    machines: [],
+    machines: [{ id: 'host', name: 'Host', online: true }],
     pins: { panels: [], worktrees: [], repos: [] },
     setPinned: vi.fn(),
     issues: [

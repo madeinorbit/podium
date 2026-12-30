@@ -165,6 +165,7 @@ vi.mock('@/app/store', () => {
         load: { one: 24, five: 20, fifteen: 18, cpuCount: 8 },
       },
     ],
+    machines: [{ id: MACHINE, name: 'Host', online: true }],
     sessions: [
       agentSession('a', 'working'),
       agentSession('b', 'idle'),

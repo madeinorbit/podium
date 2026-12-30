@@ -1,3 +1,4 @@
+import { reportAgents } from './live-fixture'
 import type { SessionView } from '@podium/client-core/session-values'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import { autorun, runInAction } from 'mobx'
@@ -42,6 +43,7 @@ const issue = (id: string, patch: Record<string, unknown> = {}) =>
 const session = (sessionId: string, issueId: string, patch: Record<string, unknown> = {}) =>
   ({
     sessionId,
+    machineId: 'host',
     issueId,
     cwd: '/synthetic',
     title: 'Agent',
@@ -106,6 +108,7 @@ function open(rows: IssueNavigationModel[], seats: SessionView[]) {
       schedule: () => () => {},
     }),
   )
+  reportAgents(pool).online('host', true)
   attachMissionTestPreferences(pool)
   pools.push(pool)
   pool.apply({
@@ -336,7 +339,7 @@ it('keeps raw issue member IDs and the collapsed winner in its original roster p
   )
   expect(tracked(() => reader.issue('root'))).toMatchObject({
     memberSessionIds: ['a-old', 'm-other', 'z-winner'],
-    sessionSummary: { total: 3, byPhase: { unknown: 3 } },
+    sessionSummary: { total: 3, byPhase: { idle: 3 } },
   })
   expect(tracked(() => reader.attached('root'))).not.toBe(LOADING)
   const attached = tracked(() => reader.attached('root'))

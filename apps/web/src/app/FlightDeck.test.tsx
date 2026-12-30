@@ -279,6 +279,8 @@ const issue = (id: string, over: Issue = {}): Issue => ({
 const session = (id: string, over: Record<string, unknown> = {}): SessionView =>
   ({
     sessionId: id,
+    machineId: 'host',
+    agentState: { state: 'idle', since: '2026-01-01T00:00:00.000Z' },
     agentKind: 'claude-code',
     status: 'live',
     cwd: '/repo',
@@ -419,7 +421,7 @@ beforeEach(() => {
   resetPolledQueryCache()
   harness.listeners.clear()
   harness.repos = []
-  harness.machines = []
+  harness.machines = [{ id: 'host', name: 'Host', online: true }]
   harness.codingHarness = 'claude-code'
   harness.selectedIssueId = 'root'
   harness.paneA = null

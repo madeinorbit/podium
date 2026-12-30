@@ -49,7 +49,8 @@ const working: SessionMeta = {
   title: 'POD-1126-A',
   cwd: '/r/wt',
   status: 'live',
-  agentState: { phase: 'working' },
+  machineId: 'host',
+  agentState: { state: 'working' },
   createdAt: 't',
   updatedAt: 't',
   unread: false,
@@ -81,6 +82,7 @@ vi.mock('@/app/store', () => {
     closeIssue,
     issues,
     sessions: [working],
+    machines: [{ id: 'host', name: 'Host', online: true }],
     // Display options are replicated; a client without the collection falls back
     // to the defaults, which is the board layout this test selects cards on.
     uiState: undefined,

@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import '@podium/client-graph/synced-models'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
@@ -7,6 +8,7 @@ import { expect, it, vi } from 'vitest'
 
 it('tracks tasks and agents independently through a move and a closure', () => {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+  reportAgents(pool).online('primary', true)
   const createdAt = '2026-03-19T13:00:00.000Z'
   const activityAt = '2026-03-19T14:00:00.000Z'
   const box = (id: string, owned = true) => ({
