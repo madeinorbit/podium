@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 // @vitest-environment happy-dom
 
 import { readFileSync, writeFileSync } from 'node:fs'
@@ -55,6 +56,7 @@ const issue = (id: string, parentId: string | null, seq: number, patch: Row = {}
 })
 const session = (id: string, issueId: string, patch: Row = {}): Row => ({
   sessionId: id,
+  machineId: 'host',
   issueId,
   name: `Agent ${id}`,
   title: `Agent ${id}`,
@@ -96,6 +98,7 @@ async function open(
   }
   // The product's device preferences are observable (UiStore); so is this port.
   attachPreferenceSource(pool, observableFixtureKeys(uiState))
+  reportAgents(pool).online('host', true)
   pool.apply({
     type: 'replace',
     rows: [
@@ -322,9 +325,9 @@ it('native chip starts collapsed; pointer, Enter and Space toggle a read-only ru
   const f = await open(undefined, [
     session('worker', 'task', {
       agentState: {
-        phase: 'idle',
-        nativeSubagents: [{ id: 'n-1', type: 'general-purpose' }],
-        nativeSubagentCount: 2,
+        state: 'idle',
+        since: stamp,
+        waitingOn: { agents: 2, commands: 0, timers: 0 },
       },
     }),
   ])
@@ -337,7 +340,7 @@ it('native chip starts collapsed; pointer, Enter and Space toggle a read-only ru
   fireEvent.click(native)
   const list = f.ui.getByRole('list', { name: 'Native subagents of Agent worker' })
   expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-  expect(list.textContent).toContain('n-1')
+  expect(list.textContent).toBe('subagentrunningsubagentrunning')
   expect(list.textContent?.match(/running/g)).toHaveLength(2)
   expect(within(list).queryByRole('button')).toBeNull()
   fireEvent.click(list)
@@ -355,10 +358,9 @@ it('lists the coordinator’s native subagents openly in its card, with no chip'
     [
       session('coord', 'root', {
         agentState: {
-          phase: 'working',
+          state: 'idle',
           since: stamp,
-          nativeSubagents: [{ id: 'n-1', type: 'Explore' }],
-          nativeSubagentCount: 2,
+          waitingOn: { agents: 2, commands: 0, timers: 0 },
         },
       }),
     ],
@@ -368,7 +370,7 @@ it('lists the coordinator’s native subagents openly in its card, with no chip'
   expect(within(coordinator).queryByRole('button', { name: /native/ })).toBeNull()
   const list = within(coordinator).getByRole('list', { name: 'Native subagents of Agent coord' })
   expect(within(list).getAllByRole('listitem')).toHaveLength(2)
-  expect(list.textContent).toContain('Explore')
+  expect(list.textContent).toBe('subagentrunningsubagentrunning')
 })
 
 it('draws 22px guide steps with middle, last and continuing ancestor elbows beyond three levels', async () => {

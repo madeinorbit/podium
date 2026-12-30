@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { DraftStore } from '@podium/client-core/conversation'
 import { phoneChatActivity } from '@podium/client-core/values'
 import { MobxPool } from '@podium/client-graph'
@@ -21,12 +22,14 @@ it('keeps each phone reader independent while sharing its session draft and stre
   })
   const pool = new MobxPool({ selectedIssueId: null })
   pool.bindSessionDrafts(drafts)
+  reportAgents(pool).online('host', true)
   const row = {
     sessionId: sid,
     status: 'live',
     cwd: '/repo',
     title: 'Chat',
-    agentState: { phase: 'idle' },
+    machineId: 'host',
+    agentState: { state: 'idle' },
     offer: { createdAt: '2026-10-10T10:00:00Z', message: 'Ready', actions: [] },
     activityAt: '2026-10-10T10:00:00Z',
   }
@@ -59,7 +62,7 @@ it('keeps each phone reader independent while sharing its session draft and stre
     expect(second.find.query).toBe('')
     expect(second.find.cursor).toBe(0)
     expect(first.activity).toEqual(phoneChatActivity(row as never, false, undefined))
-    const running = { ...row, agentState: { phase: 'working' } }
+    const running = { ...row, agentState: { state: 'working' } }
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: running as never }] })
     expect(first.activity?.tone).toBe('attention')
     expect(first.turnActive).toBe(true)
@@ -122,12 +125,14 @@ function phoneReader() {
   })
   const pool = new MobxPool({ selectedIssueId: null })
   pool.bindSessionDrafts(drafts)
+  reportAgents(pool).online('host', true)
   const row = {
     sessionId: sid,
     status: 'live',
     cwd: '/repo',
     title: 'Chat',
-    agentState: { phase: 'idle' },
+    machineId: 'host',
+    agentState: { state: 'idle' },
     activityAt: '2026-10-10T10:00:00Z',
   }
   pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: row as never }] })
@@ -176,26 +181,26 @@ it('keeps the short phone line specific to the request or stop', () => {
   const show = (agentState: object) => {
     const value = {
       ...row,
-      agentState: { since: row.activityAt, nativeSubagentCount: 0, ...agentState },
+      agentState: { since: row.activityAt, ...agentState },
     }
     pool.apply({ type: 'update', rows: [{ kind: 'session', id: sid, value: value as never }] })
     return view.tailLabel
   }
   try {
-    expect(show({ phase: 'needs_user', need: { kind: 'question' } })).toBe('needs answer')
-    expect(show({ phase: 'needs_user', need: { kind: 'permission' } })).toBe('needs permission')
+    expect(show({ state: 'blocked', need: { kind: 'question' } })).toBe('needs answer')
+    expect(show({ state: 'blocked', need: { kind: 'permission' } })).toBe('needs permission')
     expect(
       show({
-        phase: 'needs_user',
-        need: { kind: 'permission', ask: { toolName: 'ExitPlanMode' } },
+        state: 'blocked',
+        need: { kind: 'plan' },
       }),
     ).toBe('plan ready')
-    expect(show({ phase: 'idle', idle: { kind: 'approval' } })).toBeUndefined()
-    expect(show({ phase: 'idle', idle: { kind: 'interrupted' } })).toBe('interrupted')
+    expect(show({ state: 'idle', outcome: 'done' })).toBeUndefined()
+    expect(show({ state: 'idle', outcome: 'interrupted' })).toBe('interrupted')
     expect(view.tailSince).toBeUndefined()
     expect(
       show({
-        phase: 'errored',
+        state: 'error',
         error: { class: 'rate_limit', retryable: true, detail: 'Retry later' },
       }),
     ).toBe('rate limited: Retry later')

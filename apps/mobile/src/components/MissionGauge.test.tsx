@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
 import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
@@ -44,11 +45,13 @@ const session = (sessionId: string, issueId: string, phase: string) => ({
   cwd: '/mission',
   createdAt: stamp,
   activityAt: stamp,
-  agentState: { phase },
+  machineId: 'host',
+  agentState: { state: phase, since: stamp },
 })
 
 function open(issues: Record<string, unknown>[], sessions: Record<string, unknown>[] = []) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(stamp) }))
+  reportAgents(pool).online('host', true)
   attachMissionTestPreferences(pool)
   pool.apply({
     type: 'replace',
