@@ -27,7 +27,7 @@ import { podium, RELAY } from './_harness'
  */
 
 const HTTP = RELAY.replace(/^ws/, 'http')
-const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks')
+const HOOKS_DIR = join(harnessEnv(Number(process.env.PORT ?? 8799)).stateDir, 'hooks', 'session-instructions')
 
 test.skip(({ isMobile }) => isMobile, 'the chat-surface bar is verified on desktop here')
 
@@ -51,7 +51,7 @@ async function rpc<T>(
 
 async function hookSettingsFiles(): Promise<Set<string>> {
   const entries = await readdir(HOOKS_DIR, { withFileTypes: true }).catch(() => [])
-  return new Set(entries.filter((entry) => entry.isFile()).map((entry) => entry.name))
+  return new Set(entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name))
 }
 
 /** The hook endpoint the harness wrote for the session it just spawned. */
@@ -59,8 +59,8 @@ async function newHookUrl(existing: Set<string>): Promise<string | undefined> {
   const files = await hookSettingsFiles()
   const settingsFile = [...files].find((file) => !existing.has(file))
   if (!settingsFile) return undefined
-  const settings = await readFile(join(HOOKS_DIR, settingsFile), 'utf8')
-  return settings.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
+  const settings = await readFile(join(HOOKS_DIR, settingsFile, `${settingsFile}.json`), 'utf8').catch(() => undefined)
+  return settings?.match(/"url":\s*"([^"]+\/hooks\/[^"]+)"/)?.[1]
 }
 
 async function openChat(page: Page): Promise<void> {
@@ -129,7 +129,7 @@ test('a needs-human failure becomes a card in chat, and answering it clears the 
   const title = `Blocked session ${stamp}`
 
   const preexistingHooks = await hookSettingsFiles()
-  await rpc(request, 'issues.create', { repoPath, title, startNow: true })
+  await rpc(request, 'issues.create', { repoPath, title, startNow: true, parentBranch: 'main' })
   // The hook URL carries the session id in its path — the same id the aggregate
   // keys its rows on, so the assertions below can scope to THIS session.
   let sessionId = ''
