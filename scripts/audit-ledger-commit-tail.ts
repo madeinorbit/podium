@@ -911,6 +911,11 @@ export function rosterFindings(sources: ReadonlyMap<string, string>): Finding[] 
 const ROW_GETTER = /get rows\(\)\s*:\s*ReadonlyMap<string, IssueRow>/
 
 export function rowMapReadOnly(source: string, file: string): Finding[] {
+  // The assistant's connection repository has an unrelated private accessor.
+  source = source.replace(
+    /private get rows\(\)\s*\{\s*return this\.deps\.store\.assistantConnections\s*\}/,
+    (getter) => getter.replace('rows', '    '),
+  )
   if (!source.includes('get rows()')) return []
   if (ROW_GETTER.test(source)) return []
   const index = source.indexOf('get rows()')
