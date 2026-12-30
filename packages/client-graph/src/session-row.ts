@@ -31,8 +31,7 @@ export function sessionRow(pool: MobxPool, id: string): Loaded<SessionView> {
   const last = joined.get(row)
   if (last?.session === session && last.online === online && compareStructural(last.now, now))
     return last.value
-  const value = {
-    ...row,
+  const activity = {
     agentState: now.state,
     agentStateLive: now.live,
     machineOnline: online,
@@ -42,7 +41,13 @@ export function sessionRow(pool: MobxPool, id: string): Loaded<SessionView> {
     get activityAt() {
       return session.activityAt
     },
-  } as SessionView
+  }
+  // The stored row has lazy joins (machine name, login condition and refs). Spreading
+  // it would load those records for every tab and cache their answers past a rename.
+  const value: SessionView = Object.create(Object.getPrototypeOf(row), {
+    ...Object.getOwnPropertyDescriptors(row),
+    ...Object.getOwnPropertyDescriptors(activity),
+  })
   joined.set(row, { session, now, online, value })
   return value
 }

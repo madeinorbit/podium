@@ -21,7 +21,7 @@ import {
 } from '@podium/client-core/values'
 import { LOADING, type MobxPool } from '@podium/client-graph'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
-import { liveFixture } from '@podium/client-graph/live-fixture'
+import { liveFixture, reportAgents } from '@podium/client-graph/live-fixture'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
 import { worklistView } from '@podium/client-graph/worklist/view-model'
 import { parseIssueUserStateRowId, pinRowId, spreadSortKeys } from '@podium/model'
@@ -555,14 +555,21 @@ describe('pool navigation uses the existing gesture semantics', () => {
         fixture.patch('session', `synthetic-session-${loser}`, {
           resume,
           status: 'hibernated',
-          activityAt: new Date(NOW - 20).toISOString(),
+          finalActivityAt: new Date(NOW - 20).toISOString(),
         })
         fixture.patch('session', 'synthetic-session-6', {
           resume,
           status: 'hibernated',
-          activityAt: new Date(NOW - 10).toISOString(),
+          finalActivityAt: new Date(NOW - 10).toISOString(),
         })
       }
+    })
+    await act(async () => {
+      reportAgents(pool!, undefined, fixture.replica, [
+        'synthetic-session-7',
+        'synthetic-session-8',
+        'synthetic-guest-1',
+      ])
     })
     const store = referenceState(runtime)
     const models = allIssueViewModels(
@@ -572,13 +579,21 @@ describe('pool navigation uses the existing gesture semantics', () => {
     )
     const clicked = models.find((issue) => issue.id === 'synthetic-3')!
     const root = missionRootFor(models, clicked.id)!
-    const mission = missionIssueIds(models, root.id, store.sessions)
+    // The array oracle still uses the fixture's input time. A live session's
+    // stored record alone can only tell us when it was created.
+    const sessions = store.sessions.map((session) => {
+      const row = fixture.records.get(`session:${session.sessionId}`)?.value as { activityAt?: string }
+      return session.status === 'live' && row?.activityAt
+        ? { ...session, activityAt: row.activityAt }
+        : session
+    })
+    const mission = missionIssueIds(models, root.id, sessions)
     const members = [
       ...new Map(
         models
           .filter((i) => mission.has(i.id))
           .flatMap((i) =>
-            sessionsForIssueNav(i, store.sessions, [ROOT, `${ROOT}/guests`], {
+            sessionsForIssueNav(i, sessions, [ROOT, `${ROOT}/guests`], {
               includeShells: true,
             }),
           )
@@ -603,9 +618,9 @@ describe('pool navigation uses the existing gesture semantics', () => {
       )
       expect(pool!.row('issue', 'synthetic-8')).not.toBe(LOADING)
       expect(pool!.issueObject('synthetic-8').memberSessionIds).toEqual(['synthetic-session-8'])
-      expect(pool!.row('session', 'synthetic-session-8')).toMatchObject({
-        activityAt: new Date(NOW - 10).toISOString(),
-      })
+      expect(pool!.sessionObject('synthetic-session-8').activityAt).toBe(
+        new Date(NOW - 10).toISOString(),
+      )
     }
     await act(async () => {
       actions.selectIssue('synthetic-3')

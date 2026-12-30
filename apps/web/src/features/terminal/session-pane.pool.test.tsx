@@ -7,7 +7,7 @@ import {
 import { MachineQueryError } from '@podium/client-core/machine-queries'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { headerEntities } from '@podium/client-graph/header-entities'
-import { liveFixture, seedFixtureMachines } from '@podium/client-graph/live-fixture'
+import { liveFixture, reportAgents, seedFixtureMachines } from '@podium/client-graph/live-fixture'
 import { omitGone } from '@podium/client-graph/lookup'
 import { observer } from '@podium/client-graph/react'
 import { createPoolTransactions } from '@podium/client-graph/write/transactions'
@@ -288,6 +288,7 @@ beforeEach(() => {
     enqueue: async () => {},
   })
   f.pool.attachTransactions(paneTransactions)
+  reportAgents(f.pool)
   f.pool.apply({
     type: 'replace',
     rows: sessions.map((row) => ({ kind: 'session', id: row.sessionId, value: row as never })),

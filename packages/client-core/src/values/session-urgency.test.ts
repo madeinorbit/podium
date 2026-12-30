@@ -23,6 +23,8 @@ function session(id: string, over: Partial<SessionView> = {}): SessionView {
     title: id,
     cwd: '/w',
     status: 'live',
+    machineOnline: true,
+    agentStateLive: true,
     createdAt: '2026-07-01T00:00:00.000Z',
     activityAt: new Date(NOW - HOUR).toISOString(),
     origin: { kind: 'spawn' },
@@ -37,16 +39,16 @@ function session(id: string, over: Partial<SessionView> = {}): SessionView {
 /** Blocked on the human. */
 const needsYou = (id: string, over: Partial<SessionView> = {}) =>
   session(id, {
-    agentState: { phase: 'needs_user', since: new Date(NOW - HOUR).toISOString() },
+    agentState: { state: 'blocked', need: { kind: 'question' }, since: new Date(NOW - HOUR).toISOString() },
     ...over,
-  } as Partial<SessionView>)
+  })
 
 /** Running fine without us. */
 const working = (id: string, over: Partial<SessionView> = {}) =>
   session(id, {
-    agentState: { phase: 'working', since: new Date(NOW - HOUR).toISOString() },
+    agentState: { state: 'working', since: new Date(NOW - HOUR).toISOString() },
     ...over,
-  } as Partial<SessionView>)
+  })
 
 describe('sortSessionsForSidebar', () => {
   it('de-emphasises a SNOOZED attention session below an un-snoozed one, even when it is more recent', () => {

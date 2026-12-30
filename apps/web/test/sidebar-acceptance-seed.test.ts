@@ -30,7 +30,11 @@ describe('browser acceptance seed', () => {
       expect({ readAt: actual.readAt, unread: actual.unread, displayRef: actual.displayRef,
         machineName: actual.machineName, condition: actual.condition, handoffTarget: actual.handoffTarget,
         archived: actual.archived, snoozedUntil: actual.snoozedUntil }, expected.sessionId).toEqual({
-        readAt: expected.readAt ?? null, unread: expected.unread, displayRef: expected.displayRef,
+        readAt: expected.readAt ?? null,
+        // Exiting alone is not a finished turn. The older corpus marks even
+        // those exits unread, while a saved result must still keep its dot.
+        unread: expected.unread && !!expected.finalTurnFinishedAt,
+        displayRef: expected.displayRef,
         machineName: expected.machineName ?? '', condition: expected.condition, handoffTarget: expected.handoffTarget,
         archived: expected.archived, snoozedUntil: expected.snoozedUntil,
       })
