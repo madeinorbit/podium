@@ -19,6 +19,7 @@ import { attachHostDaemon } from '../test-support/host-daemon'
 import { reportToServer } from '../test-support/machine-reports'
 import { openTestStore } from '../test-support/open-test-store'
 import { retainedSnapshotPaths } from './backup'
+import { backupSeedPath, writeBackupSeed } from './backup-seed'
 import bridge from './drizzle/20261210081013_remove-chat-bridge/upgrade-fixture.json'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import { runDrizzleMigrations } from './index'
@@ -97,6 +98,15 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
   try {
     const workspace = release === RELEASE ? { workspace_id: 'local' } : {}
     const user = session(db, RETIRED, true, 'superagent:thread', workspace.workspace_id ?? null)
+    insert(db, 'machines', {
+      ...workspace,
+      id: 'local',
+      name: 'Development laptop',
+      hostname: 'private context',
+      token_hash: '',
+      created_at: AT,
+      last_seen_at: AT,
+    })
     const common = { ...workspace, owner_user_id: user, created_at: AT }
     const thread = { ...common, kind: 'global', updated_at: AT }
     insert(db, 'superagent_threads', {
@@ -170,7 +180,10 @@ it.each([EARLIER_RELEASE, RELEASE])('exports Superagent chats before upgrading %
     expect(chat).toMatch(/user.*\n+First line\nSecond line\n+.*assistant.*\n+Reply/i)
     expect(chat).toContain('In flight')
     expect(chat).toContain('Unsent')
-    expect(chat).toContain('native-chat')
+    expect(chat).toContain('Development laptop')
+    expect(chat).toContain('The full conversation lies on that machine.')
+    expect(chat).toContain('/project')
+    expect(chat).toContain('codex resume native-chat')
     expect(chat).toContain('Mirrored reply')
     expect(chat).toMatch(/unknown.*\n+Mirrored reply/i)
     expect(chat).not.toContain('Explain this')
@@ -264,15 +277,38 @@ it('retries an interrupted Superagent export without duplicating long chats', ()
   }
 })
 
-it('exports newer chats on a second update after restoring the 0.4.0 snapshot', () => {
+it('exports after a prepared seed and again after restoring the 0.4.0 snapshot', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'podium-second-upgrade-'))
   const dbPath = join(dir, 'podium.db')
   const archive = join(dir, 'removed-features', 'superagent')
   const common = { workspace_id: 'local', owner_user_id: 'owner', role: 'user', created_at: AT }
   try {
     const db = releasedDatabase(dbPath)
+    let seedInode: number
     try {
-      insert(db, 'superagent_messages', { ...common, content: 'Before upgrade' })
+      db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+      expect(
+        await writeBackupSeed(dbPath, {
+          requiredBytes: 0,
+          freeBytes: () => Number.MAX_SAFE_INTEGER,
+        }),
+      ).toMatchObject({ seeded: true })
+      seedInode = statSync(backupSeedPath(dbPath)).ino
+      insert(db, 'superagent_threads', {
+        workspace_id: 'local',
+        owner_user_id: 'owner',
+        id: 'resumed',
+        kind: 'global',
+        created_at: AT,
+        updated_at: AT,
+        agent_kind: 'claude-code',
+        harness_session_id: 'chat-id',
+      })
+      insert(db, 'superagent_messages', {
+        ...common,
+        thread_id: 'resumed',
+        content: 'Before upgrade',
+      })
       runDrizzleMigrations(db, DRIZZLE_MIGRATIONS, { dbPath })
     } finally {
       db.close()
@@ -280,10 +316,21 @@ it('exports newer chats on a second update after restoring the 0.4.0 snapshot', 
     const [original] = readdirSync(archive)
     const [snapshot] = retainedSnapshotPaths(dbPath)
     if (!snapshot || !original) throw new Error('Missing first export or snapshot')
+    expect(statSync(snapshot).ino).toBe(seedInode)
+    expect(existsSync(backupSeedPath(dbPath))).toBe(false)
+    const first = readFileSync(join(archive, original), 'utf8')
+    expect(first).toContain('Before upgrade')
+    expect(first).toContain('claude --resume chat-id')
+    expect(first).not.toContain('Machine')
+    expect(first).not.toContain('Folder')
     copyFileSync(snapshot, dbPath)
     const restored = openDatabase(dbPath)
     try {
-      insert(restored, 'superagent_messages', { ...common, content: 'After rollback' })
+      insert(restored, 'superagent_messages', {
+        ...common,
+        thread_id: 'resumed',
+        content: 'After rollback',
+      })
       insert(restored, 'superagent_messages', { ...common, thread_id: 'new', content: 'New chat' })
       runDrizzleMigrations(restored, DRIZZLE_MIGRATIONS, { dbPath })
     } finally {
