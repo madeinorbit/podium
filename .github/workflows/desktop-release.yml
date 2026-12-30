@@ -149,6 +149,9 @@ jobs:
           git fetch --quiet --no-tags --depth=1 origin "$WORKFLOW_SHA"
           git show "$WORKFLOW_SHA:scripts/desktop-build-legs.ts" >"$RUNNER_TEMP/desktop-build-legs.ts"
           echo "include=$(bun "$RUNNER_TEMP/desktop-build-legs.ts" --channel "$CHANNEL")" >>"$GITHUB_OUTPUT"
+      # desktop-release.ts reads CLIENT_WIRE_VERSION from the protocol, which imports zod.
+      - name: Install desktop manifest dependencies
+        run: bun install --frozen-lockfile --ignore-scripts --filter @podium/protocol
       - name: Validate release selection
         id: validate
         env:
@@ -247,7 +250,7 @@ jobs:
           ref: ${{ needs.validate.outputs.checkout_ref }}
       - name: Install Bun (attempt 1 of 3)
         id: mise_setup_1
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         continue-on-error: true
         with:
           install_args: bun
@@ -258,7 +261,7 @@ jobs:
       - name: Install Bun (attempt 2 of 3, alternate bootstrap host)
         id: mise_setup_1_fallback
         if: steps.mise_setup_1.outcome == 'failure'
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         continue-on-error: true
         with:
           fetch_from_github: false
@@ -270,7 +273,7 @@ jobs:
       - name: Install Bun (attempt 3 of 3, alternate bootstrap host)
         id: mise_setup_1_final
         if: steps.mise_setup_1_fallback.outcome == 'failure'
-        uses: jdx/mise-action@c37c93293d6b742fc901e1406b8f764f6fb19dac # v2
+        uses: jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7 # v5.8.0
         with:
           fetch_from_github: false
           install_args: bun
@@ -424,6 +427,9 @@ jobs:
         with:
           fetch_from_github: false
           install_args: bun
+      # desktop-release.ts reads CLIENT_WIRE_VERSION from the protocol, which imports zod.
+      - name: Install desktop manifest dependencies
+        run: bun install --frozen-lockfile --ignore-scripts --filter @podium/protocol
       - name: Collect promoted desktop bundles
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:

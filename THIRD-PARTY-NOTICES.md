@@ -16,7 +16,7 @@ package and are omitted.
 | MIT | 470 |
 | Apache-2.0 | 33 |
 | ISC | 26 |
-| BSD-3-Clause | 8 |
+| BSD-3-Clause | 9 |
 | BSD-2-Clause | 6 |
 | MPL-2.0 | 3 |
 | BlueOak-1.0.0 | 2 |
@@ -2034,7 +2034,7 @@ package and are omitted.
 - License: MIT
 - Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
 
-### js-yaml@4.3.2
+### js-yaml@4.3.3
 
 - License: MIT
 - Copyright (C) 2011-2015 by Vitaly Puzrin
@@ -2893,6 +2893,11 @@ package and are omitted.
 
 - License: MIT
 - Copyright (c) 2018 Terkel Gjervig Nielsen
+
+### smol-toml@1.9.1
+
+- License: BSD-3-Clause
+- Copyright (c) Squirrel Chat et al., All rights reserved.
 
 ### sonner@2.0.7
 
