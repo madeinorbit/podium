@@ -4,11 +4,12 @@ import {
   reduceAgentState,
   withStateChannelEvent,
 } from '@podium/harness'
-import { asSessionId, asUserId, type SessionId } from '@podium/model'
+import { agentStateFromRuntime, asSessionId, asUserId, type SessionId } from '@podium/model'
 import type { ServerMessage } from '@podium/protocol'
 import { DEFAULT_SETTINGS } from '@podium/runtime'
 import { describe, expect, it, vi } from 'vitest'
 import { EventBus } from '../../apps/server/src/modules/bus'
+import { agentFact } from '../../apps/server/src/modules/notify/agent-news'
 import { NotifyService } from '../../apps/server/src/modules/notify/service'
 
 describe('all-provider owner-scoped needs-attention', () => {
@@ -64,11 +65,14 @@ describe('all-provider owner-scoped needs-attention', () => {
         ),
         '2026-08-02T10:00:00.000Z',
       )
-      await bus.emitSettled('session.stateChanged', {
+      const prev = agentStateFromRuntime(previous)
+      const current = agentStateFromRuntime(next, prev)
+      await bus.emitSettled('session.agentStateChanged', {
         sessionId,
         ownerUserId: owner,
-        prev: previous,
-        next,
+        prev,
+        next: current,
+        news: agentFact(current),
       })
     }
 
@@ -90,7 +94,13 @@ describe('all-provider owner-scoped needs-attention', () => {
       withStateChannelEvent({ kind: 'needs_user', need: 'question' }, 'hook'),
       '2026-08-02T10:00:01.000Z',
     )
-    await bus.emitSettled('session.stateChanged', { sessionId, prev: undefined, next: state })
+    const unknownOwner = agentStateFromRuntime(state)
+    await bus.emitSettled('session.agentStateChanged', {
+      sessionId,
+      prev: undefined,
+      next: unknownOwner,
+      news: agentFact(unknownOwner),
+    })
     expect(ownerMessages).toHaveLength(expectedSessionIds.length)
     expect(otherMessages).toEqual([])
   })
