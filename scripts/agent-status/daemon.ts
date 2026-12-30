@@ -24,7 +24,13 @@ import {
 import { createServer } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { asMutationId, asSessionId, firstAdminMemberId, type SessionId } from '@podium/model'
+import {
+  asMutationId,
+  asSessionId,
+  CLAUDE_CODE_HARNESS_KIND,
+  firstAdminMemberId,
+  type SessionId,
+} from '@podium/model'
 import type { ControlMessage } from '@podium/protocol/daemon'
 import { scenarios } from './scenarios'
 
@@ -198,7 +204,9 @@ async function lab(root: string, args: string[]) {
       (machine) =>
         machine.id === machineId &&
         machine.online &&
-        machine.inventory?.agents.some((agent) => agent.kind === 'claude-code' && agent.installed),
+        machine.inventory?.agents.some(
+          (agent) => agent.kind === CLAUDE_CODE_HARNESS_KIND && agent.installed,
+        ),
     )
   const readings = new SavedReadings({
     repository: sessionStore.savedReadings,
@@ -233,7 +241,7 @@ async function lab(root: string, args: string[]) {
     const cwd = mkdtempSync(join(root, 'project-'))
     spawnSync('git', ['init', '-q'], { cwd })
     const { sessionId } = await sessions.createSession({
-      agentKind: 'claude-code',
+      agentKind: CLAUDE_CODE_HARNESS_KIND,
       requestedDriverId,
       cwd,
     })

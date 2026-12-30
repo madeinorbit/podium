@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import type { CLAUDE_CODE_HARNESS_KIND } from '@podium/model/browser'
 import { oscFields, scenarios } from './scenarios'
 
 export type StatusEntry =
@@ -11,7 +12,7 @@ export type StatusEntry =
   | { at: number; from: 'key'; text: string }
 
 export interface StatusRecording {
-  agent: 'claude-code'
+  agent: typeof CLAUDE_CODE_HARNESS_KIND
   version: string
   mode: 'terminal' | 'sdk'
   scenario: string

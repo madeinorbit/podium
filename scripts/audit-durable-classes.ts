@@ -1061,6 +1061,11 @@ export const NON_CLASS_WRITE_SITES: readonly { readonly file: string; readonly r
         "Puts a person's own agent setup (POD-9347) into their sandbox: copies of files that stay on that person's machine, and written again from there.",
     },
     {
+      file: 'apps/web/harness/agent-state-recording.ts',
+      reason:
+        'Creates an output folder for screenshots of synthetic state reports on the sidebar, deck and phone list (POD-9450). The layout harness regenerates them on demand.',
+    },
+    {
       file: 'apps/web/harness/cloud-settings-shots.ts',
       reason:
         'Screenshot tooling for the Cloud settings page (POD-9339). Writes pictures of seeded records to an output folder the caller names.',

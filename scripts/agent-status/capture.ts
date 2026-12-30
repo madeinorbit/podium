@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
+import { CLAUDE_CODE_HARNESS_KIND } from '@podium/model/browser'
 import { redact, type StatusRecording, stateWords } from './record'
 import { driveSdk, driveTerminal, type Scenario } from './scenarios'
 
@@ -96,7 +97,7 @@ export async function capture(spec: Scenario): Promise<StatusRecording> {
   )?.[0]
   if (!version) throw new Error('Cannot determine Claude Code version')
   const recording: StatusRecording = {
-    agent: 'claude-code',
+    agent: CLAUDE_CODE_HARNESS_KIND,
     version,
     mode: spec.mode,
     scenario: spec.scenario,
