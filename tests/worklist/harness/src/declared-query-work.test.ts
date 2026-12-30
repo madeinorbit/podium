@@ -6,7 +6,7 @@ import { residentIds } from '@podium/client-graph/enumerate'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { createIssueBoardSource } from '@podium/client-graph/issue-board-source'
 import { issuePages } from '@podium/client-graph/issue-page'
-import { omitGone } from '@podium/client-graph/lookup'
+import { sessionRow } from '@podium/client-graph/session-row'
 import { MissionViewReader } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'
 import * as runtimePool from '@podium/client-graph/runtime-pool'
@@ -151,7 +151,7 @@ async function measured(
           a.localeCompare(b),
       )
       .filter((id) => !f.pool.graph.isCollapsed('session', id))
-      .map((id) => omitGone(f.pool.row('session', id)))
+      .map((id) => sessionRow(f.pool, id))
       .filter((value) => value !== undefined)
   try {
     if (mechanism === 'identity' && plant) {
