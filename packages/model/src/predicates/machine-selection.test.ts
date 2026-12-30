@@ -470,11 +470,11 @@ describe('handoffAvailability (POD-821)', () => {
     })
   })
 
-  it('a session on a worktree the scan has not seen yet is blocked, not silently empty', () => {
+  it('a session on a worktree the scan has not seen yet can move all the same', () => {
     // POD-821 live repro: the handoff import ran `git worktree add` on the target,
     // so the moved session's cwd is a worktree absent from the client's repo list.
-    // Its cwd is then merely CONTAINED by the target's main checkout, and the issue
-    // still anchors on the SOURCE machine's worktree — the gate finds no source.
+    // Its cwd is then merely CONTAINED by the target's project folder; the machine
+    // finds the worktree itself at the export (POD-9482).
     const macSession = {
       cwd: '/b/.worktrees/x',
       machineId: asMachineId('target'),
@@ -483,8 +483,7 @@ describe('handoffAvailability (POD-821)', () => {
     const staleIssue = { branch: 'issue/1-x', worktreePath: '/a/.worktrees/x' }
     const machines = [{ id: 'source', ...daemonFacts, online: true, inventory: { agents: [agent('in')] } }]
     expect(handoffAvailability(macSession, repos, machines, staleIssue)).toEqual({
-      blocker: 'no-worktree',
-      candidates: [],
+      candidates: [{ machine: machines[0] }],
     })
     // Once the worktree is known, the cwd layer resolves it and the stale issue
     // anchor stops mattering — a refreshed repo list alone restores the menu.
