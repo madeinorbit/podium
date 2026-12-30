@@ -20,8 +20,22 @@ const at = '2026-10-30T14:30:56.211Z'
 /** A checkpoint's turn state as the machine stores it: with its observation (POD-8052). */
 const observedTurnState = (state: ObservedAgentState): ObservedAgentState => state
 const record = (value: unknown) => `${JSON.stringify(value)}\n`
-const prompt = (content: string) =>
-  record({ type: 'user', timestamp: at, message: { role: 'user', content } })
+const prompt = (content: string, promptId?: string) =>
+  record({
+    type: 'user',
+    timestamp: at,
+    ...(promptId ? { promptId } : {}),
+    message: { role: 'user', content },
+  })
+const command = record({
+  type: 'assistant',
+  timestamp: at,
+  message: {
+    role: 'assistant',
+    stop_reason: 'tool_use',
+    content: [{ type: 'tool_use', id: 'tool-1', name: 'Bash', input: { command: 'sleep 100' } }],
+  },
+})
 const finished = record({
   type: 'assistant',
   timestamp: at,
@@ -47,6 +61,8 @@ const SCENARIOS = [
   'interrupt',
   'next_prompt',
   'waiting_tool_use',
+  'late_prompt_tool_use',
+  'next_prompt_tool_use',
 ] as const
 /** What Claude can have written while no daemon looked, without a compaction. */
 const WITHOUT_SUMMARY = [
@@ -57,6 +73,8 @@ const WITHOUT_SUMMARY = [
   'lost_stop',
   'interrupt',
   'waiting_tool_use',
+  'late_prompt_tool_use',
+  'next_prompt_tool_use',
 ]
 
 describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
@@ -90,7 +108,7 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
           scenario === 'late_prompt_compacting'
         const need = { kind: 'question' as const, summary: 'Which option?' }
         const accepted =
-          scenario === 'late_prompt_compacting'
+          scenario === 'late_prompt_compacting' || scenario === 'late_prompt_tool_use'
             ? ''
             : prompt('finish the task') + (scenario === 'idle' ? finished : '')
         await writeFile(path, accepted)
@@ -215,7 +233,13 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
                       : ''
         await appendFile(
           path,
-          beforeSummary + summary + (scenario === 'next_prompt' ? prompt('do the next task') : ''),
+          (scenario === 'late_prompt_tool_use'
+            ? prompt('finish the task', 'prompt-5') + command
+            : scenario === 'next_prompt_tool_use'
+              ? prompt('do the next task', 'prompt-6') + command
+              : beforeSummary) +
+            summary +
+            (scenario === 'next_prompt' ? prompt('do the next task') : ''),
         )
 
         const provider = agentStateProviderFor('claude-code')
@@ -257,7 +281,10 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
           'tool_use',
           'tool_result',
           'next_prompt',
+          'late_prompt_tool_use',
+          'next_prompt_tool_use',
         ].includes(scenario)
+        const next = scenario === 'next_prompt' || scenario === 'next_prompt_tool_use'
         const expectedPhase = working
           ? 'working'
           : waiting || scenario === 'question'
@@ -267,8 +294,8 @@ describe('Claude rebuild after a restart [POD-2275, POD-9469]', () => {
               : 'idle'
         expect(bootstrap).toMatchObject({
           provenance: 'bootstrap',
-          turnEpoch: scenario === 'next_prompt' ? 6 : 5,
-          providerPromptId: scenario === 'next_prompt' ? null : checkpoint.providerPromptId,
+          turnEpoch: next ? 6 : 5,
+          providerPromptId: next ? null : checkpoint.providerPromptId,
           nextPhase: expectedPhase,
         })
         expect(bootstrap.state.workingMsTotal).toBeGreaterThanOrEqual(920_171)

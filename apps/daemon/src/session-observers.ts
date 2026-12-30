@@ -963,16 +963,18 @@ export function createSessionObservers(deps: SessionObserversDeps) {
     )
     let gapPromptCount =
       bootstrapAdvanced && p?.hook_event_name !== 'UserPromptSubmit' ? capture.promptCount : 0
-    // A no-native-id UserPromptSubmit may reach us before Claude flushes its
-    // user record. Its accepted checkpoint carries the hook fingerprint; when
-    // that exact record appears after the cursor, consume it as late evidence
-    // for the already-open epoch instead of manufacturing a bootstrap epoch.
+    // A UserPromptSubmit may reach us before Claude flushes its user record. Its
+    // accepted checkpoint names the prompt, by its native id or else by the hook's
+    // fingerprint; when that exact record appears after the cursor, consume it as
+    // late evidence for the already-open epoch instead of manufacturing a
+    // bootstrap epoch.
     let reconciledLatePrompt = false
     if (
       gapPromptCount > 0 &&
-      checkpoint?.providerPromptId?.startsWith('fingerprint:') &&
+      checkpoint?.providerPromptId &&
       capture.firstPrompt &&
-      checkpoint.providerPromptId === `fingerprint:${capture.firstPrompt.payloadFingerprint}`
+      (checkpoint.providerPromptId === capture.firstPrompt.promptId ||
+        checkpoint.providerPromptId === `fingerprint:${capture.firstPrompt.payloadFingerprint}`)
     ) {
       gapPromptCount -= 1
       reconciledLatePrompt = true
@@ -1014,7 +1016,8 @@ export function createSessionObservers(deps: SessionObserversDeps) {
         if (sameTurn && event.kind === 'session_started') continue
         bootstrapState = reduceAgentState(bootstrapState, event, new Date().toISOString())
       }
-      if (latestPrompt?.hasAssistantOutputAfter === false) {
+      // A prompt since the checkpoint, and no end after it: that turn runs.
+      if (latestPrompt && (!latestPrompt.hasAssistantOutputAfter || noEndSeen)) {
         bootstrapState = reduceAgentState(
           initialAgentState(new Date().toISOString()),
           { kind: 'prompt_submitted' },

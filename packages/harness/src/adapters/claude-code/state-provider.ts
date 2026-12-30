@@ -941,6 +941,8 @@ export interface ClaudePromptEvidence {
   offset: number
   recordBoundary: number
   payloadFingerprint: string
+  /** The turn's native id, on the records of a Claude that stamps one. */
+  promptId?: string
   origin: ObservationInputOrigin
   hasAssistantOutputAfter: boolean
 }
@@ -1157,10 +1159,12 @@ function collectClaudePromptEvidence(
   }
   const prompt = promptPayload(record)
   if (!prompt) return
+  const promptId = str(record.promptId)
   const evidence: ClaudePromptEvidence = {
     offset,
     recordBoundary,
     payloadFingerprint: fingerprintPromptPayload(prompt.payload),
+    ...(promptId ? { promptId } : {}),
     origin: prompt.origin,
     hasAssistantOutputAfter: false,
   }
