@@ -91,7 +91,6 @@ function session(
     status: 'live',
     createdAt: min(240),
     activityAt: min(3),
-    finalActivityAt: min(240),
     origin: { kind: 'spawn' },
     archived: false,
     readAt: null,

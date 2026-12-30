@@ -396,6 +396,11 @@ export function sessionIdsPartOf(input: ViewInputs, id: string): readonly string
   return input.seatList(id)
 }
 
+/** The rebuild's filed session already carries its joined activity timestamp. */
+export function activityMsOf(session: SliceSession | undefined): number | null {
+  return parseMs(session?.activityAt)
+}
+
 /**
  * Max activity time of the row's retained seats, else own `updatedAt`, else
  * 0 (`rows.ts:108-116`: `lastSession || updatedAt || 0`, so a zero stamp
