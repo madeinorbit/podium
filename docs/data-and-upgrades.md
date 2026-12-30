@@ -698,7 +698,7 @@ instance, use its command and state directory, and pass the same `--instance <id
 installer. Do not use them if you moved the server to another computer, or to Podium Cloud,
 after the update: the backup then describes a server that is no longer here.
 
-Do steps 1 to 8 on the server first. Then do steps 1 and 5 to 8 on every other machine that
+Do steps 1 to 7 on the server first. Then do steps 1 and 5 to 7 on every other machine that
 ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 stay set.
 
 1. Let running agents finish, then stop Podium. `podium status` must show nothing running.
@@ -773,19 +773,10 @@ ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 st
 
    How `--version` works, and what the installer checks, is described under
    [Going back to 0.3.1](#going-back-to-031). It selects the installed version only: the update
-   channel stays as it was, so Podium offers 0.5.0 again.
-7. If this machine has OpenCode sessions, move their conversations to where 0.4.0 looks for
-   them. Do this after the installer, which replaces that folder. Move, do not copy: a later
-   update reads the files in the 0.5.0 place first, and those would be out of date.
-
-   ```sh
-   if [ -d "$HOME/.local/share/podium-opencode" ]; then
-     mkdir -p "$HOME/.local/share/podium/opencode"
-     mv -n -- "$HOME/.local/share/podium-opencode"/* "$HOME/.local/share/podium/opencode/"
-   fi
-   ```
-
-8. Start Podium: `podium`. A machine keeps its connection to the server; you do not join it
+   channel stays as it was, so Podium offers 0.5.0 again. Download the installer again as
+   shown, do not use an old copy: the current one also makes OpenCode conversations from 0.5.0's
+   folder (`~/.local/share/podium-opencode`) available where 0.4.0 looks for them.
+7. Start Podium: `podium`. A machine keeps its connection to the server; you do not join it
    again.
 
 A machine that still runs 0.5.0 can link to the 0.4.0 server, but the server refuses part of what
