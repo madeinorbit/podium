@@ -672,9 +672,7 @@ export function createSessionQuestions(
         issueId: typeof row.issueId === 'string' ? row.issueId : undefined,
         closeOffers: !row.archived && row.agentKind !== 'shell' && !!row.offer,
         closeWorking:
-          !row.archived &&
-          row.agentKind !== 'shell' &&
-          worksNow(row as unknown as SessionView),
+          !row.archived && row.agentKind !== 'shell' && worksNow(row as unknown as SessionView),
         referenceKey: sessionReferenceKey(row),
         agentKind: String(row.agentKind ?? ''),
         setupOrder: setupOrder(id),

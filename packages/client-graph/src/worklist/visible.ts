@@ -1,9 +1,9 @@
 import type { AgentNow } from '@podium/client-core/live'
 import { type MissionTaskBucket, missionTaskBucket } from '@podium/client-core/values'
-import { currentAgentFields } from '../shared/session-activity'
 import { LOADING } from '../loading'
 import type { IssueSessionFactReader } from '../shared/issue-session-facts'
 import { isExcluded, isFinished } from '../shared/predicates'
+import { currentAgentFields } from '../shared/session-activity'
 
 /**
  * The worklist's visible collection and its order, over the pool's graph.
@@ -91,10 +91,12 @@ import { isExcluded, isFinished } from '../shared/predicates'
 
 import { matchesWhere, SIDEBAR_STAGES, type Where } from '@podium/model'
 import {
-  worksNow,
   type SeatInteractions,
-  type SeatSessionFacts, sessionDoing,
-  sessionErrorFact, sessionTurnFinished,
+  type SeatSessionFacts,
+  sessionDoing,
+  sessionErrorFact,
+  sessionTurnFinished,
+  worksNow,
 } from '@podium/model/browser'
 import { SideMap, sideStateUpkeep } from '@podium/sync/side-state'
 import { compareStructural, createAtom, reaction, runInAction } from 'mobx'

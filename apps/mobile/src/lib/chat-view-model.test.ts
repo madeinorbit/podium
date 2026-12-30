@@ -1,7 +1,7 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import { DraftStore } from '@podium/client-core/conversation'
 import { phoneChatActivity } from '@podium/client-core/values'
 import { MobxPool } from '@podium/client-graph'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { here } from '@podium/client-graph/lookup'
 import { asSessionId } from '@podium/model'
 import { autorun } from 'mobx'

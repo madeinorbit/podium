@@ -352,7 +352,10 @@ async function mount(prepare?: (fixture: Fixture) => void, probeId?: string) {
     { timeout: 30_000 },
   )
   await act(async () => {
-    reportAgents(pool(), undefined, fixture.replica, ['synthetic-session-1', 'synthetic-session-3']).online('host', true)
+    reportAgents(pool(), undefined, fixture.replica, [
+      'synthetic-session-1',
+      'synthetic-session-3',
+    ]).online('host', true)
   })
   runtime.subscribeOutboxOutcomes((outcome) => outcomes.push(outcome))
   await settled()
@@ -486,7 +489,8 @@ describe('mobile pool work-list actions', () => {
         if (unread)
           f.patch('session', 'synthetic-session-3', {
             busy: true,
-            machineId: 'host', agentState: { state: 'working', since: iso(-60_000) },
+            machineId: 'host',
+            agentState: { state: 'working', since: iso(-60_000) },
           })
       })
       const before = value().issue.unread
@@ -647,7 +651,8 @@ describe('mobile pool work-list actions', () => {
       f.patchIssue('synthetic-4', { parentId: TARGET })
       f.patch('session', 'synthetic-session-3', {
         busy: true,
-        machineId: 'host', agentState: { state: 'working', since: iso(-60_000) },
+        machineId: 'host',
+        agentState: { state: 'working', since: iso(-60_000) },
       })
     })
     await openMenu()
@@ -740,7 +745,8 @@ describe('mobile pool work-list actions', () => {
               pinned: scope === 'pinned',
             })
           f.patch('session', 'synthetic-session-1', {
-            machineId: 'host', agentState: { state: 'blocked', since: iso(-60_000), need: { kind: 'permission' } },
+            machineId: 'host',
+            agentState: { state: 'blocked', since: iso(-60_000), need: { kind: 'permission' } },
           })
         })
         const split = mobileWorkView(pool()).mobileSections()

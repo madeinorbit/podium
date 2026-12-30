@@ -288,7 +288,7 @@ it('keeps filtered-parent promotion, nested rows, cycles and terminal reasons in
 
 it('counts a quiet descendant worker until its machine connection drops', () => {
   const f = setup(0)
-  const link=reportAgents(f.pool, ()=>now)
+  const link = reportAgents(f.pool, () => now)
   f.pool.apply({
     type: 'replace',
     rows: [

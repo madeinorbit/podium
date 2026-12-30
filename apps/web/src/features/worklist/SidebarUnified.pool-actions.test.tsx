@@ -577,7 +577,9 @@ describe('pool navigation uses the existing gesture semantics', () => {
     const running: string[] = []
     const sessions = store.sessions.map((session) => {
       if (session.status === 'live') running.push(session.sessionId)
-      const row = fixture.records.get(`session:${session.sessionId}`)?.value as { activityAt?: string }
+      const row = fixture.records.get(`session:${session.sessionId}`)?.value as {
+        activityAt?: string
+      }
       return session.status === 'live' && row?.activityAt
         ? { ...session, activityAt: row.activityAt }
         : session

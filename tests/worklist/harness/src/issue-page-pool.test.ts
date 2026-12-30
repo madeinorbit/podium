@@ -8,14 +8,20 @@ import {
 } from '@podium/client-core/values'
 import { LOADING, type RowRecord } from '@podium/client-graph'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import { issuePages } from '@podium/client-graph/issue-page'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { NOT_VISIBLE, omitGone, requireHere } from '@podium/client-graph/lookup'
 import { MobxPool } from '@podium/client-graph/pool'
 import { relationLinks } from '@podium/client-graph/shared/links'
 import type { SliceIssue, SliceSession } from '@podium/client-graph/shared/slice-types'
 import { asUserId, type IssueProjection, pinRowId } from '@podium/model'
-import { asIssueId, asSessionId, countedWord, sessionStanding, type SeatSessionFacts } from '@podium/model/browser'
+import {
+  asIssueId,
+  asSessionId,
+  countedWord,
+  type SeatSessionFacts,
+  sessionStanding,
+} from '@podium/model/browser'
 import { reaction, runInAction } from 'mobx'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -25,10 +31,7 @@ import {
   poolIssuePageFields,
 } from '../../diagnostics/issue-page-check'
 import type { IssueViewInput } from '../../diagnostics/reference/issue-views'
-import {
-  deriveIssueRollups,
-  deriveIssueViews,
-} from '../../diagnostics/reference/issue-views'
+import { deriveIssueRollups, deriveIssueViews } from '../../diagnostics/reference/issue-views'
 import { dedupeSessions } from '../../diagnostics/reference-state'
 import { tracked } from './adapters/mobx-pool'
 import { diffRelations } from './adapters/mobx-rebuild'
@@ -310,7 +313,12 @@ describe('declared issue page', () => {
         task('tip', { seq: 3, deps: [{ id: 'hop', type: 'discovered-from' }] }),
         task('unrelated'),
       ],
-      [seat('worker', 'tip', { agentState: { state: 'working', since: new Date(STAMP).toISOString() } }), seat('elsewhere', 'unrelated')],
+      [
+        seat('worker', 'tip', {
+          agentState: { state: 'working', since: new Date(STAMP).toISOString() },
+        }),
+        seat('elsewhere', 'unrelated'),
+      ],
     )
     const page = ctx.views.row('root')
     const world = ctx.world(),
@@ -464,9 +472,18 @@ describe('declared issue page', () => {
       }),
     ]
     const ctx = open(rows, [
-      seat('worker', 'root', { name: 'Visible name', agentState: { state: 'working', since: new Date(STAMP).toISOString() } }),
+      seat('worker', 'root', {
+        name: 'Visible name',
+        agentState: { state: 'working', since: new Date(STAMP).toISOString() },
+      }),
       seat('shell', 'root', { agentKind: 'shell' }),
-      seat('waiting', 'root', { agentState: { state: 'idle', since: new Date(STAMP).toISOString(), waitingOn: { agents: 0, commands: 1, timers: 0 } } }),
+      seat('waiting', 'root', {
+        agentState: {
+          state: 'idle',
+          since: new Date(STAMP).toISOString(),
+          waitingOn: { agents: 0, commands: 1, timers: 0 },
+        },
+      }),
       seat('twin-a', 'root', {
         status: 'hibernated',
         resume: { kind: 'codex-thread', value: 'same' },
@@ -615,7 +632,17 @@ describe('declared issue page', () => {
       )
       ctx.patch('issue', 'child', task('child', { parentId: 'root', stage: 'done' }))
       ctx.patch('issue', 'other', task('other', { deps: [{ id: 'root', type: 'relates' }] }))
-      ctx.patch('session', 'worker', seat('worker', 'other', { agentState: { state: 'idle', since: new Date(STAMP).toISOString(), waitingOn: { agents: 0, commands: 1, timers: 0 } } }))
+      ctx.patch(
+        'session',
+        'worker',
+        seat('worker', 'other', {
+          agentState: {
+            state: 'idle',
+            since: new Date(STAMP).toISOString(),
+            waitingOn: { agents: 0, commands: 1, timers: 0 },
+          },
+        }),
+      )
       expect(ctx.check()).toMatchObject({ differences: 0, pending: 0 })
       const value = tracked(() => poolIssuePageFields(ctx.pool, 'root'))
       expect(value).toMatchObject({

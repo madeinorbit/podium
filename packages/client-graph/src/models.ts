@@ -70,10 +70,7 @@ import { here, isGone, type Lookup, omitGone } from './lookup'
 import type { MessageModel, PendingInteractionModel } from './message-models'
 import { ReadObservation } from './read-observation'
 import type { CredentialModel, DeviceModel, MemberModel, RepositoryModel } from './requested-models'
-import {
-  type SessionActivityTime,
-  sessionActivityAtOf,
-} from './shared/session-activity'
+import { type SessionActivityTime, sessionActivityAtOf } from './shared/session-activity'
 import type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
 
 export type { AutomationModel, AutomationRunModel, MachineModel } from './synced-models'
@@ -113,7 +110,6 @@ import {
   coordinatedSeat,
   countedWord,
   countsAsWorking,
-  worksNow,
   credentialRefusalOfCode,
   inPersonalSet,
   isExcluded,
@@ -135,6 +131,7 @@ import {
   standingText,
   turnOpen,
   wordWantsAttention,
+  worksNow,
 } from '@podium/model/browser'
 import type { ReaderQueries } from './reader-queries'
 import type { IssueSessionFactReader } from './shared/issue-session-facts'

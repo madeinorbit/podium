@@ -1,8 +1,8 @@
 import { fixtureFeedEntry } from '@podium/client-core/demo'
-import { agentStateOfLive } from '@podium/model'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
 import { sessionViews } from '@podium/client-core/session-values'
 import { missionRootFor } from '@podium/client-core/values'
+import { agentStateOfLive } from '@podium/model'
 import { asIssueId, isFinished, sessionStanding } from '@podium/model/browser'
 import { autorun } from 'mobx'
 import { expect, it } from 'vitest'
@@ -37,12 +37,15 @@ for (const scale of [1, 4] as const)
     const sessions = dedupeSessions(
       rawSessions.map((row) => {
         const reading = fixtureFeedEntry(records.get(row.sessionId)!)
-        const session = !reading ? row : {
-          ...row,
-          machineOnline: corpus.machines.find((machine) => machine.id === row.machineId)?.online,
-          activityAt: reading.activityAt ?? row.activityAt,
-          agentState: reading.agent ? agentStateOfLive(reading.agent) : undefined,
-        }
+        const session = !reading
+          ? row
+          : {
+              ...row,
+              machineOnline: corpus.machines.find((machine) => machine.id === row.machineId)
+                ?.online,
+              activityAt: reading.activityAt ?? row.activityAt,
+              agentState: reading.agent ? agentStateOfLive(reading.agent) : undefined,
+            }
         // A closed task settles every seat, even one with no recorded turn.
         return row.issueId && closed.has(row.issueId)
           ? { ...session, standing: sessionStanding(session, { issueClosed: true }) }

@@ -1,10 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
 import { transcriptRecordMapperFor } from '@podium/harness/metadata'
-import {
-  asSessionId,
-  type SessionId,
-  type TranscriptItem,
-} from '@podium/model'
+import { asSessionId, type SessionId, type TranscriptItem } from '@podium/model'
 import { PendingInteractionWire } from '@podium/protocol'
 import { fireEvent } from '@testing-library/react'
 import { act } from 'react'
@@ -347,9 +343,7 @@ describe('a pending question the transcript does not carry', () => {
         type: 'assistant',
         uuid: 'new-call',
         message: {
-          content: [
-            { type: 'tool_use', id: 'new-use', name: 'AskUserQuestion', input: INTERVIEW },
-          ],
+          content: [{ type: 'tool_use', id: 'new-use', name: 'AskUserQuestion', input: INTERVIEW }],
         },
       })
       const publication = held.conversation.graph.rowPublication

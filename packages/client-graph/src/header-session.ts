@@ -1,6 +1,6 @@
 import type { SessionView } from '@podium/client-core/session-values'
-import { worksNow } from '@podium/model/browser'
 import { hostSessionWord } from '@podium/client-core/values'
+import { worksNow } from '@podium/model/browser'
 
 export type WorkingSession = Pick<SessionView, 'sessionId' | 'title' | 'name' | 'displayRef' | 'agentKind'>
 

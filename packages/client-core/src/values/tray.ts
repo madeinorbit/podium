@@ -1,6 +1,5 @@
 import type { SessionId, SessionOffer } from '@podium/model'
-import { isFinished } from '@podium/model/browser'
-import { worksNow } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import type { SessionView } from '../session-values'
 import type { IssueNavigationModel } from './compose/issues'
 import { issueAsked } from './compose/issues'

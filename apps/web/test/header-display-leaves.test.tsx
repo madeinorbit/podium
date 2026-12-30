@@ -1,10 +1,10 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
 // @vitest-environment happy-dom
 import * as values from '@podium/client-core/values'
 import type { MobxPool } from '@podium/client-graph'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { requireHere } from '@podium/client-graph/lookup'
 import { asIssueId, asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'

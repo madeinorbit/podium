@@ -1,5 +1,4 @@
-import { worksNow } from '@podium/model/browser'
-import { isFinished } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import type { SessionView } from '../../../session-values'
 import type { IssueNavigationModel } from '../issues'
 /**

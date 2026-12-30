@@ -493,9 +493,7 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
         // for appearing, so the feed's later reset of its value went unseen.
         live.onlineOf(id)
       }
-      const changed = replica.demoActivity.filter(
-        ({ id }) => !live.sessionActivityOf(id)?.known,
-      )
+      const changed = replica.demoActivity.filter(({ id }) => !live.sessionActivityOf(id)?.known)
       if (changed.length > 0) live.applyActivityFeed([{ kind: 'update', changed, removed: [] }])
     })
   }, [pool, replica])

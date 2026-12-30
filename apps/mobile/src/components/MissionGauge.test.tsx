@@ -1,5 +1,5 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
 import { attachMissionTestPreferences } from '@podium/client-graph/mission-screen.test.fixture'
 import { MobxPool } from '@podium/client-graph/pool'

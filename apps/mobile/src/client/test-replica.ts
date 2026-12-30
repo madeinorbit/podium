@@ -1,8 +1,8 @@
 /** Component-fixture writer over the same cache/event boundary as the kernel.
  * Only tests seed metadata this way; production facade write refusal stays intact. */
-import type { ActivityFeedFrame, LiveStore } from '@podium/client-core/live'
-import type { ActivityFeedEntry } from '@podium/protocol'
+
 import { fixtureFeedEntry, storedSession } from '@podium/client-core/demo'
+import type { ActivityFeedFrame, LiveStore } from '@podium/client-core/live'
 import {
   createKernelReplica,
   createSideCache,
@@ -14,6 +14,7 @@ import {
   rowKey,
 } from '@podium/client-core/replica'
 import type { StoreTranscriptCache } from '@podium/client-core/transcript-store'
+import type { ActivityFeedEntry } from '@podium/protocol'
 import type { EntityRecord } from '@podium/sync/replica'
 
 export function createMobileTestReplica(

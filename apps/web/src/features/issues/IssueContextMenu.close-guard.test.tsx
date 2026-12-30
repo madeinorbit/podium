@@ -1,7 +1,7 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import type { SessionView } from '@podium/client-core/session-values'
 import { withKeyedInputs } from '@podium/client-core/test-support/keyed-inputs'
 import { MobxPool } from '@podium/client-graph'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asSessionId, type IssueCloseReason } from '@podium/model/browser'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'

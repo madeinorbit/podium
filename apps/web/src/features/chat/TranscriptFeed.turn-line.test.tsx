@@ -1,10 +1,10 @@
 import './test-support/no-message-attachments'
 import { TranscriptGraph, TranscriptLog, type TurnPreview } from '@podium/client-core/conversation'
+import type { SessionView } from '@podium/client-core/session-values'
 import {
   fakeTranscriptCache,
   storedReadSettled,
 } from '@podium/client-core/test-support/transcript-cache'
-import type { SessionView } from '@podium/client-core/session-values'
 import { buildChatRows, pairToolResults, transcriptActivityFacts } from '@podium/client-core/values'
 import { asSessionId, type TranscriptItem } from '@podium/model'
 import { act } from 'react'

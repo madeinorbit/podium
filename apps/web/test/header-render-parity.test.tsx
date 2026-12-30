@@ -1,9 +1,9 @@
 // @vitest-environment happy-dom
 
-import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useClientRuntime } from '@podium/client-core/react'
 import type { ClientRuntime } from '@podium/client-core/runtime-root'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { asUserId } from '@podium/model/browser'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
 import { useEffect } from 'react'

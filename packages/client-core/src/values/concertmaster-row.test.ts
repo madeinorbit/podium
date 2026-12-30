@@ -11,14 +11,17 @@ import {
 
 const since = '2026-12-02T11:00:00.000Z'
 const session = (patch: Partial<ConcertmasterRowSession> = {}): ConcertmasterRowSession =>
-  ({ status: 'live', machineOnline: true, agentStateLive: true, ...patch }) as ConcertmasterRowSession
+  ({
+    status: 'live',
+    machineOnline: true,
+    agentStateLive: true,
+    ...patch,
+  }) as ConcertmasterRowSession
 
 describe('concertmasterRowMurmur', () => {
   it('says it is working, without naming a call it cannot see', () => {
     expect(
-      concertmasterRowMurmur(
-        session({ agentState: { state: 'working', since } }),
-      ),
+      concertmasterRowMurmur(session({ agentState: { state: 'working', since } })),
     ).toMatchObject({ phrase: 'Working on it', tone: 'live', gesture: 'think' })
   })
 

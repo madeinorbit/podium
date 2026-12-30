@@ -1,8 +1,8 @@
-import { reportAgents } from '@podium/client-graph/live-fixture'
 // @vitest-environment happy-dom
 import { readFileSync, writeFileSync } from 'node:fs'
 import { observableFixtureKeys } from '@podium/client-core/test-support/ui'
 import { FLIGHT_DECK_FOLDS_KEY, type RoutedUiState } from '@podium/client-core/ui-state'
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MissionScreen } from '@podium/client-graph/mission-screen'
 import { settled } from '@podium/client-graph/mission-view'
 import { MobxPool } from '@podium/client-graph/pool'

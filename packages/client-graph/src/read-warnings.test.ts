@@ -1,7 +1,7 @@
-import { feedAgent } from '@podium/client-core/demo'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
+import { feedAgent } from '@podium/client-core/demo'
 import { lazy } from '@podium/mobx-helpers'
 import { build } from 'esbuild'
 import { autorun, observable, runInAction } from 'mobx'
@@ -195,17 +195,23 @@ describe('raw on-demand relation reads', () => {
     const feed = liveFixture(device.pool)
     feed.online('host', true)
     const report = (state: 'working' | 'idle') =>
-      runInAction(() => feed.live.applyActivityFeed([{
-        kind: 'update',
-        removed: [],
-        changed: [{
-          id: 'worker',
-          live: true,
-          busy: false,
-          activityAt: stamp,
-          agent: feedAgent({ state, since: stamp }),
-        }],
-      }]))
+      runInAction(() =>
+        feed.live.applyActivityFeed([
+          {
+            kind: 'update',
+            removed: [],
+            changed: [
+              {
+                id: 'worker',
+                live: true,
+                busy: false,
+                activityAt: stamp,
+                agent: feedAgent({ state, since: stamp }),
+              },
+            ],
+          },
+        ]),
+      )
     report('working')
     const counts: number[] = []
     const opened = device.observe(

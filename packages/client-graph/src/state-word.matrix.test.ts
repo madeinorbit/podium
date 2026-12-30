@@ -141,7 +141,8 @@ function expectScreens(facts: SessionWordFacts, standing: SessionStanding, finis
     motion,
   ])
   expect(isSessionWorking(session)).toBe(group === 'working')
-  const starting = facts.status === 'starting' && facts.messageWaiting && facts.machineOnline === true
+  const starting =
+    facts.status === 'starting' && facts.messageWaiting && facts.machineOnline === true
   const computing = group === 'working' || starting === true
   expect(worksNow(session)).toBe(computing)
   expect(confirmedWorkingAgentCount([session])).toBe(Number(computing))

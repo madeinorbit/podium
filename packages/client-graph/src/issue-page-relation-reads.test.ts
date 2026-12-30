@@ -169,7 +169,11 @@ describe('the issue page of a closed issue opened from search', () => {
           kind: 'update',
           removed: [],
           changed: ['now', 'kid-now'].map((id) => ({
-            id, activityAt: RECENT, busy: false, live: true, agent: null,
+            id,
+            activityAt: RECENT,
+            busy: false,
+            live: true,
+            agent: null,
           })),
         },
       ]),

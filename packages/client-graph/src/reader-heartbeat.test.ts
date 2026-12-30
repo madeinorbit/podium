@@ -356,9 +356,8 @@ it.each([
     const probes = pool.queries.counts.membershipChecks
     // Publish the heartbeat once on the feed. Keep the corresponding row
     // change in the independent rebuilt index only.
-    apply(
-      { type: 'update', rows: [session('active', { activityAt: '2026-10-09' })] },
-      () => feed.sessionActivity('active', {
+    apply({ type: 'update', rows: [session('active', { activityAt: '2026-10-09' })] }, () =>
+      feed.sessionActivity('active', {
         active: true,
         lastInputAt: null,
         lastOutputAt: '2026-10-09',

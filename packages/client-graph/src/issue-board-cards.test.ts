@@ -184,7 +184,12 @@ const SEATS = [
     status: 'exited',
     activityAt: at(now - 1000),
     turnFinishedAt: at(now - 1000),
-    agentState: { state: 'idle', since: at(now - 1000), outcome: 'done', turnFinishedAt: at(now - 1000) },
+    agentState: {
+      state: 'idle',
+      since: at(now - 1000),
+      outcome: 'done',
+      turnFinishedAt: at(now - 1000),
+    },
   }),
 ]
 const IDS = ROWS.map((row) => row.id)

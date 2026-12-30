@@ -39,7 +39,11 @@ function session(id: string, over: Partial<SessionView> = {}): SessionView {
 /** Blocked on the human. */
 const needsYou = (id: string, over: Partial<SessionView> = {}) =>
   session(id, {
-    agentState: { state: 'blocked', need: { kind: 'question' }, since: new Date(NOW - HOUR).toISOString() },
+    agentState: {
+      state: 'blocked',
+      need: { kind: 'question' },
+      since: new Date(NOW - HOUR).toISOString(),
+    },
     ...over,
   })
 

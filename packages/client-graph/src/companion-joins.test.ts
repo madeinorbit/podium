@@ -1,15 +1,15 @@
-import { repositoryCheckouts } from '@podium/client-core/test-support/machine-records'
-import { feedAgent } from '@podium/client-core/demo'
-import { liveFixture } from './live-fixture'
-import { sessionRow } from './session-row'
-import { here, omitGone } from './lookup'
-import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import { readFileSync, writeFileSync } from 'node:fs'
-import { sessionValues } from '@podium/client-core/session-values'
+import { feedAgent } from '@podium/client-core/demo'
 import type { ReplicaAddressedBatch, ReplicaKind } from '@podium/client-core/replica'
+import { sessionValues } from '@podium/client-core/session-values'
+import { repositoryCheckouts } from '@podium/client-core/test-support/machine-records'
 import { autorun, observe, runInAction } from 'mobx'
 import { expect, it, vi } from 'vitest'
+import { EMPTY_PENDING } from '../../../tests/worklist/shared/src/row-source'
 import { createWorklistPool } from './create'
+import { liveFixture } from './live-fixture'
+import { here, omitGone } from './lookup'
+import { sessionRow } from './session-row'
 import { fixedLocals } from './shared/locals-source'
 import { createRowSource } from './shared/row-source'
 import type { RowSourceEvent } from './shared/source'
@@ -33,11 +33,22 @@ function fixture(scale: 1 | 4) {
     stage: 'done', archived: true, createdAt: stamp, updatedAt: stamp, closedAt: stamp })
   for (let n = 0; n < 32 * scale; n++) {
     const id = `session-${n}`
-    put('sessions', id, { sessionId: id, title: `Synthetic session ${n}`, createdAt: stamp, activityAt: stamp,
-      machineId: 'host', handoffTargetMachineId: n % 3 ? 'target' : 'missing', agentKind: n % 2 ? 'codex' : 'claude-code',
-      refRepoId: n % 5 ? 'project' : 'other', ...(n % 4 ? { refSeq: n + 1, refLetter: 'A' } : { refDraft: n }),
-      issueId: n ? 'history' : undefined, status: n ? 'exited' : 'live', archived: !!n,
-      stoppedAt: n ? stamp : undefined, finalTurnFinishedAt: n ? stamp : undefined })
+    put('sessions', id, {
+      sessionId: id,
+      title: `Synthetic session ${n}`,
+      createdAt: stamp,
+      activityAt: stamp,
+      machineId: 'host',
+      handoffTargetMachineId: n % 3 ? 'target' : 'missing',
+      agentKind: n % 2 ? 'codex' : 'claude-code',
+      refRepoId: n % 5 ? 'project' : 'other',
+      ...(n % 4 ? { refSeq: n + 1, refLetter: 'A' } : { refDraft: n }),
+      issueId: n ? 'history' : undefined,
+      status: n ? 'exited' : 'live',
+      archived: !!n,
+      stoppedAt: n ? stamp : undefined,
+      finalTurnFinishedAt: n ? stamp : undefined,
+    })
   }
   // The registered repository and its worktree: checkout records (POD-6644).
   for (const record of repositoryCheckouts({ path: '/synthetic/project', repoId: 'project' as never, kind: 'repository',

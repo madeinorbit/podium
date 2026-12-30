@@ -32,10 +32,10 @@ import {
   SlimIssueProjection,
   type UserId,
 } from '@podium/model'
+import type { ActivityFeedEntry } from '@podium/protocol'
 import type { EntityRecord } from '@podium/sync/replica'
 import { memoryStorage } from '../replica/contract'
 import { createKernelReplica, createSideCache, type KernelBackedReplica } from '../replica/kernel'
-import type { ActivityFeedEntry } from '@podium/protocol'
 import { type FedSession, fixtureFeedEntry, storedSession } from './agent-feed'
 import {
   DEMO_ISSUES,

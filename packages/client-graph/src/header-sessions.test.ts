@@ -1,8 +1,15 @@
+import { feedAgent } from '@podium/client-core/demo'
 import type { SessionView } from '@podium/client-core/session-values'
-import { createHostSessionAggregatesSelector, occupiedRootsFromKey } from '@podium/client-core/values'
 import {
-  type AgentPhase, type AgentState, agentStateFromRuntime, worksNow,
+  createHostSessionAggregatesSelector,
+  occupiedRootsFromKey,
+} from '@podium/client-core/values'
+import {
+  type AgentPhase,
+  type AgentState,
+  agentStateFromRuntime,
   type MachineId,
+  worksNow,
 } from '@podium/model/browser'
 import { autorun, observe, runInAction } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
@@ -13,7 +20,6 @@ import { attachHeaderRequests, type HeaderRequestsApi } from './header-requests'
 import { EMPTY_HOST_AGGREGATE } from './header-session'
 import { HeaderSessions } from './header-sessions'
 import { headerView } from './header-views'
-import { feedAgent } from '@podium/client-core/demo'
 import { liveFixture, reportAgents } from './live-fixture'
 import { omitGone } from './lookup'
 import { MobxPool } from './pool'

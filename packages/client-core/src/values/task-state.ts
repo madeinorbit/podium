@@ -1,7 +1,6 @@
-import { isFinished } from '@podium/model/browser'
+import { isFinished, worksNow } from '@podium/model/browser'
 import { withoutShells } from '../focus'
 import type { SessionView } from '../session-values'
-import { worksNow } from '@podium/model/browser'
 
 export interface RankedTaskIssue {
   deletedAt?: string
