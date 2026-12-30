@@ -300,11 +300,16 @@ A client app and the server speak a numbered wire. `/version` reports the server
 (`wireVersion`, `minSupportedVersion`); a client app outside it is refused, not served data it
 cannot read. Each socket upgrade (`/client`, `/feed`) names the app's wire, and the server
 answers one outside its window with HTTP 426, whose body names the window it speaks
-(`Upgrade Required: this server speaks wire 8 to 8`). A saved-data download over HTTP
+(`Upgrade Required: this server speaks wire 9 to 9`). A saved-data download over HTTP
 (`/sync/bootstrap`, `/sync/delta`) names a wire in its first record, and an app on another
 wire refuses it. Since wire 7 an app states its wire on each such request
 (`Podium-Wire-Version`) and the answer is written in it; a request that states none comes
 from a wire-6 app, and it and any other request outside the window are refused with 426.
+
+Wire 9 (POD-9385) raised the floor to 9: a running session's agent state and last activity
+come from the activity feed, no longer from the session record, so a wire-8 app cannot show
+them. Daemon wire 7 reports that state in its new form. A 0.4.0 client app speaks wire 5 and a
+0.4.0 daemon wire 3: the app is refused, the daemon is admitted so it can be updated.
 
 Wire 8 (the transcript set, POD-7320) raised the floor to 8. A transcript item may be a
 thought (role `thinking`), and later items of the set follow. A wire-7 app's parser
@@ -425,7 +430,8 @@ no longer needed.
 
 This makes a one-release rollback a plain binary swap: the older binary ignores
 columns it does not know, so rolling back the release needs no down migration and
-no database work. A destructive change is never hidden behind a pretend inverse;
+no database work. **0.5.0 is an exception:** its migrations also drop tables and columns 0.4.0
+uses, so going back needs the database backup ([Going back to 0.4.0](#going-back-to-040)). A destructive change is never hidden behind a pretend inverse;
 the next release performs the contract step only after the compatibility window
 has closed.
 
@@ -692,77 +698,98 @@ instance, use its command and state directory, and pass the same `--instance <id
 installer. Do not use them if you moved the server to another computer, or to Podium Cloud,
 after the update: the backup then describes a server that is no longer here.
 
-**On the server:**
+Do steps 1 to 8 on the server first. Then do steps 1 and 5 to 8 on every other machine that
+ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 stay set.
 
-1. Let running agents finish, then stop Podium: `podium stop`. Check with `podium status` that
-   nothing runs. If systemd supervises the install, `systemctl --user stop podium` stops it too.
-2. Find the backup 0.5.0 made at its first start:
+1. Let running agents finish, then stop Podium. `podium status` must show nothing running.
 
    ```sh
-   rollback_state_dir="${PODIUM_STATE_DIR:-$HOME/.podium}"
-   ls -lt "$rollback_state_dir"/podium.db.backup-v*
+   state="${PODIUM_STATE_DIR:-$HOME/.podium}"
+   aside="$state/from-0.5.0"
+   podium stop
+   podium status
+   mkdir -p "$aside"
+   ```
+
+   If systemd supervises the install and something still runs, stop it with
+   `systemctl --user stop podium`.
+2. **Server only.** Find the backup that 0.5.0 made at its first start:
+
+   ```sh
+   ls -lt "$state"/podium.db.backup-v*
    ```
 
    Its name is `podium.db.backup-vdrizzle-<number>-<time>`, and its time is the time of the
-   update. If you also installed a 0.5.0 test build or a later release, there is more than one:
+   update. If you installed a test build or a later release as well, there is more than one:
    take the one made when 0.4.0 was replaced. Do not use a `.partial-…` file or
-   `podium.db.backup-seed`. Podium keeps the newest three backups, so copy this one elsewhere
-   if you want to be able to go back later.
-   If `sqlite3` is installed, check the file: `sqlite3 /path/to/backup 'PRAGMA integrity_check'`
-   must print `ok`.
-3. Keep the 0.5.0 database aside, and put the backup in its place:
+   `podium.db.backup-seed`. If `sqlite3` is installed, check the file:
+   `sqlite3 /path/to/backup 'PRAGMA integrity_check'` must print `ok`.
+3. **Server only.** Keep the 0.5.0 database aside, and put the backup in its place. This needs
+   free disk of the size of the backup:
 
    ```sh
-   mkdir "$rollback_state_dir/from-0.5.0"
-   mv -- "$rollback_state_dir"/podium.db "$rollback_state_dir/from-0.5.0/"
-   rm -f -- "$rollback_state_dir/podium.db-wal" "$rollback_state_dir/podium.db-shm"
-   cp -- /path/to/backup "$rollback_state_dir/podium.db"
+   mv -- "$state/podium.db" "$aside/"
+   for file in "$state/podium.db-wal" "$state/podium.db-shm"; do
+     [ ! -e "$file" ] || mv -- "$file" "$aside/"
+   done
+   cp -- /path/to/backup "$state/podium.db"
    ```
 
-@@UPDATE@@
-5. Do the steps under **On every machine** below on this computer too, if it runs agents.
-6. If `$rollback_state_dir/.server-transfer/journal.json` exists, move it aside. It is the record
-   of an earlier server move; 0.5.0 rewrote it in a format that keeps 0.4.0 from starting:
+@@UPDATE@@4. **Server only.** Move the record of an earlier server move aside, if there is one. 0.5.0 rewrote
+   it in a format that keeps 0.4.0 from starting:
 
    ```sh
-   [ ! -e "$rollback_state_dir/.server-transfer/journal.json" ] ||
-     mv -- "$rollback_state_dir/.server-transfer/journal.json" "$rollback_state_dir/from-0.5.0/"
+   [ ! -e "$state/.server-transfer/journal.json" ] ||
+     mv -- "$state/.server-transfer/journal.json" "$aside/"
    ```
 
-7. Install exactly 0.4.0 and start it:
+5. Move the 0.5.0 daemon database aside. 0.4.0 has no such database and ignores it, but a later
+   update would find it and skip the reports 0.4.0 wrote in between. There is no backup of it to
+   restore, because 0.5.0 created the file.
+
+   ```sh
+   for file in daemon.db daemon.db-wal daemon.db-shm; do
+     [ ! -e "$state/runtime/$file" ] || mv -- "$state/runtime/$file" "$aside/"
+   done
+   ```
+
+   Then give the reports that were waiting at the update their old names back. The restored
+   server has not seen them, and 0.4.0 sends them again:
+
+   ```sh
+   for name in runtime-event-outbox.json runtime-event-outbox.log queue-drain-outbox.json; do
+     for file in "$state/runtime/$name".imported-*; do
+       [ ! -e "$file" ] || mv -- "$file" "$state/runtime/$name"
+     done
+   done
+   ```
+
+6. Install exactly 0.4.0. It must print `0.4.0` at the end:
 
    ```sh
    curl -fsSL https://podium.do/install.sh | sh -s -- --version 0.4.0
    podium --version
-   podium
    ```
 
    How `--version` works, and what the installer checks, is described under
    [Going back to 0.3.1](#going-back-to-031). It selects the installed version only: the update
-   channel stays as it was, so Podium offers 0.5.0 again. It installs nothing by itself.
-
-**On every machine** that ran 0.5.0, the server's computer included:
-
-1. Stop Podium: `podium stop`.
-2. Move the 0.5.0 daemon database aside. 0.4.0 has no such database and ignores it, but a later
-   update would find it and skip the reports 0.4.0 wrote in between:
+   channel stays as it was, so Podium offers 0.5.0 again.
+7. If this machine has OpenCode sessions, move their conversations to where 0.4.0 looks for
+   them. Do this after the installer, which replaces that folder. Move, do not copy: a later
+   update reads the files in the 0.5.0 place first, and those would be out of date.
 
    ```sh
-   machine_runtime_dir="${PODIUM_STATE_DIR:-$HOME/.podium}/runtime"
-   mkdir "$machine_runtime_dir/from-0.5.0"
-   for file in daemon.db daemon.db-wal daemon.db-shm; do
-     [ ! -e "$machine_runtime_dir/$file" ] ||
-       mv -- "$machine_runtime_dir/$file" "$machine_runtime_dir/from-0.5.0/"
-   done
+   if [ -d "$HOME/.local/share/podium-opencode" ]; then
+     mkdir -p "$HOME/.local/share/podium/opencode"
+     mv -n -- "$HOME/.local/share/podium-opencode"/* "$HOME/.local/share/podium/opencode/"
+   fi
    ```
 
-   There is no backup of it to restore: 0.5.0 created the file. The snapshots described under
-   [The daemon database's snapshot](#the-daemon-databases-snapshot) serve later releases.
-3. Install 0.4.0 with the same installer command, and start Podium. The machine keeps its
-   connection to the server; you do not join it again.
+8. Start Podium: `podium`. A machine keeps its connection to the server; you do not join it
+   again.
 
-A machine that still runs 0.5.0 stays connected to the 0.4.0 server, but some of what it reports
-is refused, so update every machine back.
+A machine that still runs 0.5.0 can link to the 0.4.0 server, but the server refuses part of what
+it reports. Take every machine back.
 
 **Apps.** The website goes back with the server; reload open tabs. The 0.5.0 desktop and phone
 apps cannot use a 0.4.0 server and say that the server runs an older version. Install the
@@ -771,21 +798,19 @@ A phone app cannot go back; use Podium in the phone's browser until the server i
 
 **What you have after that:**
 
-- Your tasks, chats, credentials and members as they were at the update, with the superagent
-  chats, the Telegram bot and the Shipping records that 0.5.0 had deleted. Your stored keys
-  open with the same vault key file: do not delete or replace
-  `~/.config/podium/vault-default.key`.
-- Agents that were running are started again. A message that was typed into an agent around the
-  update may be typed again. An agent started on 0.5.0 is unknown to 0.4.0 and is not shown; its
-  process may still run, so end it on its machine.
+- Your tasks, chats, credentials and members as they were at the update, with the Superagent
+  chats, the Telegram bot and the Shipping records that 0.5.0 had removed. Stored keys open with
+  the same vault key file: do not delete or replace `~/.config/podium/vault-default.key`.
+- An agent that was running across the update is started again and may then run with default permissions. A
+  message typed into an agent around the update may be typed again. A session started on 0.5.0 is
+  unknown to 0.4.0 and is not shown; its process may still run, so end it on its machine.
 - Attachments you had not sent yet in a message box must be attached again.
 - Do **not** clear the three `*.done` markers named under
-  [Going back to 0.3.1](#going-back-to-031): 0.4.0 already uses the converted files.
-- Files 0.5.0 stored for chats (full command output, images, packed conversations) stay in the
-  state directory, unused.
+  [Going back to 0.3.1](#going-back-to-031): 0.4.0 uses the converted files.
+- Files that 0.5.0 stored for chats (full command output, images, packed conversations) stay in
+  the state directory, unused.
 
-Updating to 0.5.0 again later works like the first time. When you no longer need them, delete the
-two `from-0.5.0` folders.
+You can update to 0.5.0 again later. When you no longer need it, delete the `from-0.5.0` folder.
 
 ## Rehearse a candidate against real state
 

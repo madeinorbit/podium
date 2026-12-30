@@ -20,13 +20,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - **Agent status you can trust.** Working, Waiting, Idle, Needs you and Error now mean the same on every screen. Waiting means that only a timer or a background command is left; an open session shows what its agent is doing right now.
 - **The phone web app is reworked:** Work, Tasks, chat, task page, terminal and Settings, with larger touch targets and errors that say what to do.
-- **HTML artifacts just work.** Pages with their own scripts, links to other pages, charts, web fonts or saved state now run in the viewer, on desktop, web and phone. `podium issue artifact --add page.html` also attaches the files the page needs.
+- **HTML artifacts just work.** Pages with their own scripts, links to other pages, charts, web fonts or saved state now run in the viewer, on desktop, web and phone. `podium issue artifact --add page.html` also attaches the files the page needs. Pages may load code and fonts from public CDNs.
 - **Moving your server to another computer** has no 512 MB limit any more, and machines that were offline during the move find the new server by themselves.
 
 ### Removed
 - **Superagent**, with its panel, chats and settings. Start a normal agent instead.
-- **Telegram** notifications and chat. Use browser notifications or the ntfy app.
-- **Shipping** (a Labs feature). Tasks merge with the normal Merge action.
+- **Telegram** (use browser notifications or the ntfy app instead) and **Shipping**, a Labs feature (use the normal Merge action).
 
 ### Fixed
 - **Long chats** scroll much more steadily, without gaps or blank rows between messages.
@@ -35,18 +34,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Messages to Claude** are no longer marked as unconfirmed although they arrived, and are never typed into one of its open questions, which could compact the conversation.
 - **Continue and auto-continue** work again for a terminal session that stopped on an error.
 - **A stopped session whose folder was deleted** starts again, in the task's worktree or the project folder.
-- **Later updates** no longer interrupt a Claude chat that is working.
 - **Teams:** members can no longer read the questions of another member's private session, or move that session to a task of their own.
-- **Desktop app:** links, window controls and app updates work again on hosted Podium. Downloads no longer replace Podium with the file, and "Open in browser" shows an artifact without a sign-in.
+- **"Open in browser"** shows an artifact in any browser without a sign-in. The link works for 12 to 24 hours, for everyone who has it.
+- **Desktop app:** links, window controls and app updates work again on hosted Podium. Downloads no longer replace Podium with the file.
 
 ### Upgrading from 0.4.0
-- **The first start takes longer** and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running. Afterwards the data folder grows, because it now holds your conversations.
-- **Update every app.** The website updates with the server. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
-- **Let working agents finish first.** This one update still interrupts headless Claude chats.
-- **Deleted from Podium:** superagent chats, the Telegram bot token and its connected chats, and Shipping history. Tasks in the Shipping or Verifying stage move to Review and ask for you.
-- **Keep machines switched on after the update** until their older chats are copied. A chat says so while messages are missing.
+- **The first start takes longer** and needs free disk of about 2.5× `podium.db`; with less, the update stops and 0.4.0 keeps running.
 - **Back up `~/.config/podium/vault-default.key` with the database.** From now on the server does not start without it.
-- **Going back to 0.4.0.** Restore the pre-update database, clear a few files, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
+- **Update every app.** The website updates with the server. Desktop and phone apps from 0.4.0 stop with "Update Podium" until they are updated. Machines on 0.3.1 or 0.4.0 stay connected and can be updated from the update panel.
+- **Let working agents finish first.** This update still interrupts headless Claude chats; later ones no longer do.
+- **Leave machines switched on afterwards** until their older chats are copied to the server; a chat says so while messages are missing. The server's data folder grows, because it now holds your chats.
+- **Removed features' data.** What the server had saved of your superagent chats is written to `~/.podium/removed-features/superagent/` as Markdown. The Telegram bot token, its connected chats and the Shipping history are deleted. Revoke the bot at Telegram, because old database backups can still hold its token. Tasks in the Shipping or Verifying stage move to Review and ask for you.
+- **Idle headless chats now pause** like terminal sessions and wake with your next message. The limits are under Settings → Machines.
+- **Going back to 0.4.0.** Restore the pre-update database, clear a few files on every machine, and reinstall with `--version 0.4.0`; changes made on 0.5.0 are lost. Follow the [rollback steps](docs/data-and-upgrades.md#going-back-to-040).
 
 ## [0.4.0] - 2026-12-04
 
