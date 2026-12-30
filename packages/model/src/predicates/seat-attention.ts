@@ -136,9 +136,10 @@ export function sessionErrorFact(session: SeatSessionFacts): boolean {
  * WHAT A SESSION DOES, read apart from any ask: an offer never hides the work.
  *
  *  - `working`: a turn runs, a background agent does, or the process starts for
- *    a message that waits for it.
+ *    a message that waits for it. A start goes on until its agent reports: a live
+ *    one that has said nothing yet, with a message in its queue, still starts for it.
  *  - `waiting`: no turn runs, but a command or a timer it left behind does.
- *  - `unknown`: it runs and its agent has reported nothing.
+ *  - `unknown`: it runs and its agent has reported nothing, and no message waits.
  *  - `idle`: nothing runs. Also a parked process, whatever its last state said
  *    (a harness killed mid-turn freezes `working`), and a start for no message.
  *  - `ended`: the process is gone.
@@ -154,11 +155,14 @@ export interface SessionDoing {
 }
 
 /** The fact `messageWaiting` from a session record: a queued message, or the prompt
- *  its start carries. */
+ *  its start carries. The record keeps that mark after the start, when it says nothing. */
 export function messageWaiting(
   session: Pick<SeatSessionFacts, 'startsWithPrompt' | 'queuedMessageCount' | 'status'>,
 ): boolean {
-  return (session.queuedMessageCount ?? 0) > 0 || session.startsWithPrompt === true
+  return (
+    (session.queuedMessageCount ?? 0) > 0 ||
+    (session.startsWithPrompt === true && session.status === 'starting')
+  )
 }
 
 /** The one reading of the raw agent state ({@link SessionDoing}). */
@@ -166,19 +170,23 @@ export function sessionDoing(session: SeatSessionFacts): SessionDoing {
   const doing = activityOf(session)
   const moves = doing === 'working' || doing === 'waiting'
   // A start and a shell say what they do without the agent's state.
-  const heard = session.status === 'live' && session.agentKind !== 'shell'
+  const heard =
+    session.status === 'live' && session.agentKind !== 'shell' && !reportedNothing(session)
   return {
     doing,
     stale: moves && (session.machineOnline !== true || (heard && session.agentStateLive === false)),
   }
 }
 
+const reportedNothing = ({ agentState }: SeatSessionFacts): boolean =>
+  !agentState || agentState.state === 'unknown'
+
 function activityOf(session: SeatSessionFacts): SessionDoing['doing'] {
   const { status, agentState: state } = session
+  const waits = session.messageWaiting ?? messageWaiting(session)
   if (status === 'exited') return 'ended'
   // The state of a starting session is its earlier run's.
-  if (status === 'starting')
-    return (session.messageWaiting ?? messageWaiting(session)) ? 'working' : 'idle'
+  if (status === 'starting') return waits ? 'working' : 'idle'
   if (status !== 'live') return 'idle'
   if (session.agentKind === 'shell') return session.busy ? 'working' : 'idle'
   switch (state?.state) {
@@ -193,7 +201,8 @@ function activityOf(session: SeatSessionFacts): SessionDoing['doing'] {
     case 'error':
       return 'idle'
     default:
-      return 'unknown'
+      // Without its machine the message cannot reach it, and nobody ever saw it work.
+      return waits && session.machineOnline === true ? 'working' : 'unknown'
   }
 }
 

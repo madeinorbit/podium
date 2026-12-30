@@ -51,6 +51,7 @@ const STATES = {
 } as const satisfies Record<string, SessionWordFacts['agentState']>
 type StateName = keyof typeof STATES
 const NAMES = Object.keys(STATES) as StateName[]
+const reports = (state: StateName) => state !== 'none' && state !== 'unknown'
 
 /** A word for every state, except the ones named. */
 const all = (
@@ -106,7 +107,10 @@ const rows = (['live', 'hibernated', 'exited', 'starting'] as const).flatMap((st
     NAMES.flatMap((state) =>
       [false, true].map((messageWaiting) => {
         const column = status === 'starting' && messageWaiting ? 'startingForMessage' : status
-        const word = WORDS[column][state]
+        // Its start goes on until the agent reports, while its machine can hand it the message.
+        const startsForIt =
+          status === 'live' && messageWaiting && machineOnline === true && !reports(state)
+        const word = startsForIt ? 'working' : WORDS[column][state]
         return {
           name: `${status}, link ${machineOnline}, ${state}, message ${messageWaiting}`,
           facts: { status, machineOnline, messageWaiting, agentState: STATES[state] },

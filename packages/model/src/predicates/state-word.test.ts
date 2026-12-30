@@ -44,10 +44,12 @@ describe('sessionWord (D5)', () => {
 
   it('a message waits in the queue, or travels with the start', () => {
     expect(messageWaiting({ queuedMessageCount: 1 })).toBe(true)
-    expect(messageWaiting({ startsWithPrompt: true })).toBe(true)
+    expect(messageWaiting({ startsWithPrompt: true, status: 'starting' })).toBe(true)
+    // The mark stays on the record; after the start it says nothing.
+    expect(messageWaiting({ startsWithPrompt: true, status: 'live' })).toBe(false)
     expect(messageWaiting({ queuedMessageCount: 0, startsWithPrompt: false })).toBe(false)
     expect(messageWaiting({})).toBe(false)
-    // It says something of a start only.
+    // It says nothing of an agent that reported.
     expect(
       sessionWord({
         status: 'live',
@@ -135,6 +137,23 @@ describe('sessionWord (D5)', () => {
     expect(sessionWord({ status: 'live', agentKind: 'codex', busy: true })).toBe('unknown')
     expect(sessionWord(live('unknown'))).toBe('unknown')
     expect(sessionWord({ status: 'hibernated' })).toBe('idle')
+  })
+
+  it('a live agent that has reported nothing yet still starts for the message that waits', () => {
+    const woken = { status: 'live', machineOnline: true, queuedMessageCount: 1 }
+    for (const agentState of [undefined, { state: 'unknown' }] as const)
+      for (const agentStateLive of [undefined, false])
+        expect(sessionStanding({ ...woken, agentState, agentStateLive })).toEqual({
+          word: 'working',
+          stale: false,
+        })
+    // One that never reports is not Working for ever because a prompt started it.
+    expect(sessionWord({ status: 'live', machineOnline: true, startsWithPrompt: true })).toBe(
+      'unknown',
+    )
+    // Nor is it work that nobody saw, once its machine is gone.
+    expect(sessionWord({ ...woken, machineOnline: false })).toBe('unknown')
+    expect(sessionWord(live('idle', { queuedMessageCount: 1 }))).toBe('idle')
   })
 
   it('Needs you: a question dialog, a permission request, or a pending offer', () => {
