@@ -46,7 +46,7 @@ const joinedSessions = new WeakMap<object, object>()
  * A fixture's session as the server stores it: one that does not run keeps what its agent still
  * asked for or failed with, and its last finished turn, as its final values (POD-9451). For a
  * fixture that feeds a replica. A running session's state reaches the
- * app through {@link fixtureFeedEntries} alone.
+ * app through {@link fixtureFeedEntry} alone.
  */
 export function storedSession<const T extends object>(
   session: T,
@@ -93,31 +93,21 @@ export function storedSession<const T extends object>(
 }
 const storedSessions = new WeakMap<object, object>()
 
-/**
- * DEMO, TESTS AND HARNESSES ONLY (POD-9450): the activity feed's entries for the sessions of a
- * fixture that run, as a server whose machines report what the fixture's records say would send
- * them. A real app never makes an entry; it has the server's.
- */
-export function fixtureFeedEntries(sessions: Iterable<FedSession>): ActivityFeedEntry[] {
-  const entries: ActivityFeedEntry[] = []
-  for (const { sessionId, status, agentKind, activityAt, agentState, turnFinishedAt } of sessions) {
-    if (status !== 'live' && status !== 'starting') continue
-    const state =
-      agentState && 'phase' in agentState
-        ? agentStateOfRecord(agentState)
-        : (agentState ?? undefined)
-    entries.push({
-      id: sessionId,
-      activityAt: activityAt ?? null,
-      busy: false,
-      live: true,
-      agent:
-        agentKind === 'shell' || state === undefined
-          ? null
-          : feedAgent(turnFinishedAt ? { ...state, turnFinishedAt } : state),
-    })
+/** A running fixture agent reports one entry. Stopped sessions use their stored values. */
+export function fixtureFeedEntry(session: FedSession): ActivityFeedEntry | undefined {
+  const { sessionId, status, agentKind, activityAt, turnFinishedAt } = session
+  if (status !== 'live' && status !== 'starting') return undefined
+  const { agentState: state } = joinedSession(session) as { agentState?: AgentState | null }
+  return {
+    id: sessionId,
+    activityAt: activityAt ?? null,
+    busy: false,
+    live: true,
+    agent:
+      agentKind === 'shell' || !state
+        ? null
+        : feedAgent(turnFinishedAt ? { ...state, turnFinishedAt } : state),
   }
-  return entries
 }
 
 /**

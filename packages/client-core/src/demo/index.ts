@@ -1,7 +1,7 @@
 export {
   type FedSession,
   feedAgent,
-  fixtureFeedEntries,
+  fixtureFeedEntry,
   joinedSession,
   type SessionFixture,
   storedSession,

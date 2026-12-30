@@ -314,6 +314,7 @@ export function createContextFixture(
       },
     },
   })
+  const live = reportAgents(pool, () => Date.parse(sample.at))
   pool.apply({
     type: 'replace',
     rows: [
@@ -330,7 +331,6 @@ export function createContextFixture(
       },
     ],
   })
-  const live = reportAgents(pool, () => Date.parse(sample.at))
   live.online(row.machineId, true)
   const publish = (
     context: ContextSummary | undefined,

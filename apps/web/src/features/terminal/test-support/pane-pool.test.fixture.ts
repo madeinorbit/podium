@@ -106,7 +106,9 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
     // Historical display fixtures put companion names/login on the session.
     // Materialize their authoritative machine rows and leave only stored IDs.
     const machines = [...input.machines]
+    const running = new Set<string>()
     const sessions = input.sessions.map((value) => {
+      if (value.status === 'live' || value.status === 'starting') running.add(value.sessionId)
       const {
         machineName,
         condition,
@@ -193,7 +195,7 @@ export function createPanePoolFixture(readInputs: () => PaneInputs) {
       // These suites control confirmation independently of a network spawn.
       pool.attachTransactions({ mutate: transactions.mutate, spawnPrompts })
       // What each running agent does arrives on the activity feed.
-      reportAgents(pool, undefined, replica)
+      reportAgents(pool, undefined, replica, running)
       sessionPaneView(pool)
       pool.sources.register(SESSION_PANE_ENTITIES, new SessionPaneSource(runtime))
       pool.sources.register(NOTICE_ENTITIES, new NoticeSource(noticeSourcePorts(runtime)))

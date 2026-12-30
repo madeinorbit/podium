@@ -44,6 +44,7 @@ async function setup(
     load: vi.fn(),
     schedule: () => () => {},
   })
+  const live = reportAgents(pool, () => now)
   pool.apply({
     type: 'replace',
     rows: [
@@ -59,12 +60,12 @@ async function setup(
   disposals.push(() => pool.dispose())
   const reader = omitGone(pool.row('mobileScreenReader', 'reader'))
   if (!reader || reader === LOADING) throw new Error('screen reader missing')
-  return { pool, reader }
+  return { pool, reader, live }
 }
 
 it('counts a quiet mobile worker until the machine goes offline', async () => {
   const liveAt = new Date(now - 60_000).toISOString()
-  const { pool, reader } = await setup(
+  const { pool, reader, live } = await setup(
     [issue('root', { memberSessionIds: ['worker'] })],
     [{
       sessionId: 'worker', machineId:'machine', issueId: 'root', status: 'live', agentKind: 'codex',
@@ -72,7 +73,6 @@ it('counts a quiet mobile worker until the machine goes offline', async () => {
       agentState: { state: 'working', since: liveAt },
     }],
   )
-  const live=reportAgents(pool, ()=>now)
   live.online('machine', true)
   const board = new MobileTasksBoard(pool, options)
   const model = pool.issueObject('root')

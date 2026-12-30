@@ -17,7 +17,7 @@ import { omitGone } from '@podium/client-graph/lookup'
  *               moves them after mount).
  */
 
-import { type SessionFixture, storedSession } from '@podium/client-core/demo'
+import type { SessionFixture } from '@podium/client-core/demo'
 import { knownReading } from '@podium/client-core/live'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import {
@@ -214,7 +214,7 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
   const seededReplica = fixture.replica ? undefined : createMobileTestReplica()
   const replica = fixture.replica ?? seededReplica!
   if (seededReplica) {
-    replica.applySnapshot('sessions', (fixture.sessions ?? []).map(storedSession) as SessionMeta[])
+    replica.applySnapshot('sessions', (fixture.sessions ?? []) as SessionMeta[])
     if (fixture.sessionUserStates)
       replica.applySnapshot('sessionUserStates', fixture.sessionUserStates)
     if (fixture.machineProjections) replica.applySnapshot('machines', fixture.machineProjections)
@@ -358,7 +358,7 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
     // What each running agent does arrives on the activity feed, not on its record.
     await act(async () => {
       if (!pool) return
-      const reported = reportAgents(pool, undefined, replica)
+      const reported = reportAgents(pool, undefined, replica, seededReplica?.runningSessions)
       for (const id of fixture.linkedMachines ?? []) reported.online(id, true)
     })
     // Paint may ask for cold inputs after source attachment. Settle the production

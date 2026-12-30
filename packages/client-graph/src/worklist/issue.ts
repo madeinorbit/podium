@@ -143,7 +143,7 @@ export class WorklistIssue implements HeldIssue, RowView {
     const lead = this.issue.ownFacts.coordinatorSessionId
     return taskStandings(this.issue, {
       coordinated: this.coordinated,
-      seats: this.sessions.map((session) => ({
+      seats: this.residentSeats((session) => ({
         own: session.standing,
         lead: session.id === lead,
         coordinator: coordinatedStanding(session.coordinatorSeat),
@@ -1666,10 +1666,14 @@ export class WorklistIssue implements HeldIssue, RowView {
   }
 
   @lazy({ equals: compareShallow }) get sessions(): readonly import('../models').SessionModel[] {
-    const sessions: import('../models').SessionModel[] = []
+    return this.residentSeats((session) => session)
+  }
+
+  private residentSeats<T>(project: (session: import('../models').SessionModel) => T): T[] {
+    const sessions: T[] = []
     for (const id of this.attentionSessionIds) {
       if (this.host.resident('session', id) === 'resident')
-        sessions.push(this.worklist.pool.sessionObject(id))
+        sessions.push(project(this.worklist.pool.sessionObject(id)))
     }
     return sessions
   }

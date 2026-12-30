@@ -53,7 +53,7 @@ it('renewal prepares zero displayed labels and a selected title updates only its
     const current = useWorklistPool(),
       owner = useClientRuntime() as ClientRuntime
     useEffect(() => {
-      if (current) reportAgents(current, undefined, fixture.replica)
+      if (current) reportAgents(current, undefined, fixture.replica, fixture.running)
       pool = current
       runtime = owner
     }, [current, owner])

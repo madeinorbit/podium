@@ -67,6 +67,7 @@ function fixture(attachLog = true) {
   })
   const spawnPrompts = observable.map<string, string | null>([['pane-11', null]])
   if (attachLog) pool.attachTransactions({ mutate: vi.fn(), spawnPrompts } as never)
+  reportAgents(pool)
   pool.apply({
     type: 'replace',
     rows: sessions.map((row) => ({
@@ -77,7 +78,6 @@ function fixture(attachLog = true) {
   })
   // Machine records, online on the LiveStore (POD-6644).
   headerEntities(pool).apply(seedFixtureMachines(pool, machines) as never)
-  reportAgents(pool)
   headerEntities(pool).order(
     'machine',
     machines.map((row) => row.id),

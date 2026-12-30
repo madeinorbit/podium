@@ -264,7 +264,7 @@ describe('the worklist is one flat row per mission (POD-516 §1.1)', () => {
     const status = missionRow().querySelector('[data-testid="row-lifecycle-status"]') as HTMLElement
     // POD-2237 counts leaf tasks: root -> child -> grandchild is one unit.
     // The calm row (POD-2074) says the ask once and omits a redundant 0/1.
-    expect(status.textContent).toContain('Waiting on you')
+    expect(status.textContent).toContain('Needs you')
     expect(status.textContent).not.toMatch(/\d+\/\d+/)
     // The ochre is on the PHRASE, not the whole line: the trailing facts (git,
     // the spin-off tick) must not inherit an ask they are not part of.
@@ -296,7 +296,7 @@ describe('the worklist is one flat row per mission (POD-516 §1.1)', () => {
     const status = missionRow().querySelector('[data-testid="row-lifecycle-status"]') as HTMLElement
     const phrase = status.querySelector<HTMLElement>('[data-testid="row-status-phrase"]')
     // The intermediate child is a container; only grandchild and sibling count.
-    expect(phrase?.textContent).toBe('Waiting on you')
+    expect(phrase?.textContent).toBe('Needs you')
     expect(phrase?.style.color).toBe('var(--attention)')
     const fraction = screen.getByText(`· ${tally}`)
     expect(status.contains(fraction)).toBe(true)

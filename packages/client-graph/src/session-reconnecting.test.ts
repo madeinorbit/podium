@@ -30,6 +30,7 @@ const session = (id: string, machineId: string) => ({
 
 function fixture() {
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  const live = reportAgents(pool, () => NOW)
   pool.apply({
     type: 'replace',
     rows: [
@@ -37,7 +38,6 @@ function fixture() {
       { kind: 'session', id: 'b', value: session('b', 'm-b') as never },
     ],
   })
-  const live = reportAgents(pool, () => NOW)
   live.online('m-a', true)
   live.online('m-b', true)
   return { pool, live }

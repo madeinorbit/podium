@@ -352,7 +352,7 @@ async function mount(prepare?: (fixture: Fixture) => void, probeId?: string) {
     { timeout: 30_000 },
   )
   await act(async () => {
-    reportAgents(pool(), undefined, fixture.replica).online('host', true)
+    reportAgents(pool(), undefined, fixture.replica, ['synthetic-session-1', 'synthetic-session-3']).online('host', true)
   })
   runtime.subscribeOutboxOutcomes((outcome) => outcomes.push(outcome))
   await settled()

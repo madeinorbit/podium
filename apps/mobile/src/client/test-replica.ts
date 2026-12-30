@@ -1,5 +1,6 @@
 /** Component-fixture writer over the same cache/event boundary as the kernel.
  * Only tests seed metadata this way; production facade write refusal stays intact. */
+import { storedSession } from '@podium/client-core/demo'
 import {
   createKernelReplica,
   createSideCache,
@@ -15,8 +16,9 @@ import type { EntityRecord } from '@podium/sync/replica'
 
 export function createMobileTestReplica(
   options: { transcripts?: StoreTranscriptCache } = {},
-): Replica & { finishBootstrap(): void } {
+): Replica & { readonly runningSessions: ReadonlySet<string>; finishBootstrap(): void } {
   const records = new Map<string, EntityRecord>()
+  const runningSessions = new Set<string>()
   let seq = 0
   const key = (entity: string, id: string) => `${entity}:${id}`
   const replica = createKernelReplica({
@@ -34,12 +36,19 @@ export function createMobileTestReplica(
     replica.batch(() => {
       for (const id of removed) {
         if (!records.delete(key(entity, id))) continue
+        if (kind === 'sessions') runningSessions.delete(id)
         replica.onKernelEvent({ type: 'removed', entity, entityId: id })
       }
-      for (const value of rows) {
-        const entityId = rowKey(kind, value),
+      for (const row of rows) {
+        const value = kind === 'sessions' ? storedSession(row) : row
+        const entityId = rowKey(kind, row),
           address = key(entity, entityId)
         if (records.get(address)?.value === value) continue
+        if (kind === 'sessions') {
+          const { status } = row as ReplicaRows['sessions']
+          if (status === 'live' || status === 'starting') runningSessions.add(entityId)
+          else runningSessions.delete(entityId)
+        }
         const record = { entity, entityId, value, provenance: { seq: ++seq } }
         records.set(address, record)
         replica.onKernelEvent({ type: 'upserted', record, readmitted: false })
@@ -48,6 +57,7 @@ export function createMobileTestReplica(
   }
   return Object.assign(replica, {
     applyChanges,
+    runningSessions,
     finishBootstrap() {
       replica.onKernelEvent({
         type: 'bootstrap-installed',

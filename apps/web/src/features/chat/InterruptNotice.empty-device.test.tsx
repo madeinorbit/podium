@@ -70,9 +70,8 @@ it.each([
       server.put('effect', 'eff_stop', record('running'))
     },
   })
-  act(() => {
-    reportAgents(mounted.pool, undefined, mounted.device.facade).online('host', true)
-  })
+  const live = reportAgents(mounted.pool, undefined, mounted.device.facade, [session.sessionId])
+  act(() => live.online('host', true))
   const pending = await screen.findByRole('status')
   expect(pending.textContent).toContain('Interrupting')
   const seat = screen.getByTestId('input-seat')
@@ -93,19 +92,14 @@ it.each([
   expect(screen.queryByTestId('command-status-strip')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }))
   expect(mounted.commands.dismissEffect).toHaveBeenCalledWith('eff_stop')
+  const later = '2026-12-14T06:01:00.000Z'
   act(() =>
-    mounted.pool.apply({
-      type: 'update',
-      rows: [
-        {
-          kind: 'session',
-          id: session.sessionId,
-          value: {
-            ...session,
-            finalActivityAt: '2026-12-14T06:01:00.000Z',
-          },
-        },
-      ],
+    live.sessionActivity(session.sessionId, {
+      active: true,
+      busy: true,
+      lastInputAt: null,
+      lastOutputAt: later,
+      activityAt: later,
     }),
   )
   expect(screen.queryByRole('alert')).toBeNull()

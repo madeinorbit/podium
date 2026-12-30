@@ -88,7 +88,7 @@ function fixture(effects: readonly Readonly<Record<string, unknown>>[]) {
     feed.source,
     fixedLocals({ selectedIssueId: null, coarseNow: Date.parse(stamp) }).source,
   )
-  reportAgents(handle.pool, undefined, replica as never)
+  reportAgents(handle.pool, undefined, replica as never, ['seat'])
   return {
     pool: handle.pool,
     publish(id: string, value: Readonly<Record<string, unknown>> | undefined) {

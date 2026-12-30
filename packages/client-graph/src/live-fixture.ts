@@ -3,7 +3,7 @@
  * readings (POD-5798). Production readings come from the live feed; a fixture
  * writes them directly, through the same `applyTopic` the feed uses.
  */
-import { type FedSession, fixtureFeedEntries } from '@podium/client-core/demo'
+import { type FedSession, fixtureFeedEntry } from '@podium/client-core/demo'
 import {
   type ConnectionCondition,
   knownReading,
@@ -187,30 +187,30 @@ type AgentRecords = Partial<Pick<Replica, 'row' | 'subscribeAddressedBatch'>>
  * it on the activity feed, which this does, now and after every row that changes. Without it a
  * running session of a fixture reads Unknown, as it does before the feed answers. A fixture that
  * feeds a replica passes it: the pool's row does not carry a running agent's state, nor moves
- * with it.
+ * with it. Attach before installing the rows. A fixture that has already installed them
+ * passes the IDs of its running sessions so no read has to enumerate the pool.
  */
 export function reportAgents(
   pool: MobxPool,
   now?: () => number,
   replica?: AgentRecords,
+  initial?: Iterable<string>,
 ): LiveFixture {
   const fixture = liveFixture(pool, now)
   const { live } = fixture
   const rows = pool.tables.session
-  const moved = new SideSet<string>('reportAgents.moved')
-  for (const id of rows.keys()) moved.add(id)
+  const moved = new SideSet<string>('reportAgents.moved', initial)
   const batch = observable.box(0)
   observe(rows, (change) => {
     moved.add(change.name)
     batch.set(batch.get() + 1)
   })
   replica?.subscribeAddressedBatch?.((change) => {
-    const ids =
-      change.type === 'update'
-        ? change.rows.flatMap((row) => (row.kind === 'sessions' ? [row.id] : []))
-        : [...rows.keys()]
-    for (const id of ids) moved.add(id)
-    if (ids.length > 0) runInAction(() => batch.set(batch.get() + 1))
+    // Replacement rows arrive through the observable table above. A record-only
+    // change on an existing agent can bypass that table, so follow its address.
+    if (change.type !== 'update') return
+    for (const row of change.rows) if (row.kind === 'sessions') moved.add(row.id)
+    if (moved.size) runInAction(() => batch.set(batch.get() + 1))
   })
   const report = () => {
     const changed: ActivityFeedEntry[] = []
@@ -222,7 +222,7 @@ export function reportAgents(
       // A row the pool let go of says nothing: its agent runs on.
       if (!row) continue
       const held = lastValue(live.sessionActivityFeed.get(id))
-      const [entry] = fixtureFeedEntries([{ ...row, sessionId: id }])
+      const entry = fixtureFeedEntry({ ...row, sessionId: id })
       if (!entry) {
         if (held) removed.push(id)
       } else if (

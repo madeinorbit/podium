@@ -1,4 +1,4 @@
-import { fixtureFeedEntries } from '@podium/client-core/demo'
+import { fixtureFeedEntry } from '@podium/client-core/demo'
 import { agentStateOfLive } from '@podium/model'
 import { createKernelReplica, createSideCache, memoryStorage } from '@podium/client-core/replica'
 import { sessionViews } from '@podium/client-core/session-values'
@@ -33,10 +33,10 @@ for (const scale of [1, 4] as const)
     })
     // The independent array reader needs the same reports as the live pool.
     const closed = new Set(issues.filter(isFinished).map((issue) => issue.id))
-    const feed = new Map(fixtureFeedEntries(corpus.sessions).map((entry) => [entry.id, entry]))
+    const records = new Map(corpus.sessions.map((session) => [session.sessionId, session]))
     const sessions = dedupeSessions(
       rawSessions.map((row) => {
-        const reading = feed.get(row.sessionId)
+        const reading = fixtureFeedEntry(records.get(row.sessionId)!)
         const session = !reading ? row : {
           ...row,
           machineOnline: corpus.machines.find((machine) => machine.id === row.machineId)?.online,

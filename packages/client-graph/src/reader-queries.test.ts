@@ -233,8 +233,8 @@ function fixture(scale = 1, bootOnly = false) {
     settings: true,
     schedule: () => () => {},
   })
-  pool.apply({ type: 'replace', rows })
   reportAgents(pool).metric('query-host', { machineId: 'query-host' } as never)
+  pool.apply({ type: 'replace', rows })
   const mobile = new MobileInboxSource(
     { replica: { getCursor: () => 1, subscribeCursor: () => () => {} } } as never,
     pool,

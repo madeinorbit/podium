@@ -2,10 +2,8 @@ import {
   createDemoReplica,
   DEMO_MACHINES,
   DEMO_PRINCIPAL,
-  DEMO_SESSIONS,
   DEMO_TRANSCRIPTS,
   demoEnabled,
-  fixtureFeedEntries,
   publishDemoSlice,
 } from '@podium/client-core/demo'
 import { useSocketHub } from '@podium/client-core/react'
@@ -495,12 +493,12 @@ function DemoSlicePublisher({ replica }: { replica: ReturnType<typeof createDemo
         // for appearing, so the feed's later reset of its value went unseen.
         live.onlineOf(id)
       }
-      const changed = fixtureFeedEntries(DEMO_SESSIONS).filter(
+      const changed = replica.demoActivity.filter(
         ({ id }) => !live.sessionActivityOf(id)?.known,
       )
       if (changed.length > 0) live.applyActivityFeed([{ kind: 'update', changed, removed: [] }])
     })
-  }, [pool])
+  }, [pool, replica])
   return null
 }
 

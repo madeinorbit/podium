@@ -307,12 +307,17 @@ const { MissionDetailsScreen } = await import('./MissionDetailsScreen')
 
 function kernelFixture(corpus: ReturnType<typeof connectedCorpus>) {
   const records = new Map<string, EntityRecord>()
+  const running = new Set<string>()
   let seq = 1
   const key = (entity: string, id: string) => `${entity}:${id}`
   const install = <K extends ReplicaKind>(kind: K, rows: ReplicaRows[K][]) => {
     const entity = entityForKind(kind)
     for (const value of rows) {
       const entityId = rowKey(kind, value)
+      if (kind === 'sessions') {
+        const { status } = value as ReplicaRows['sessions']
+        if (status === 'live' || status === 'starting') running.add(entityId)
+      }
       records.set(key(entity, entityId), { entity, entityId, value, provenance: { seq } })
     }
   }
@@ -337,6 +342,7 @@ function kernelFixture(corpus: ReturnType<typeof connectedCorpus>) {
   })
   return {
     replica,
+    running,
     publish<K extends ReplicaKind>(kind: K, rows: ReplicaRows[K][]) {
       const entity = entityForKind(kind),
         keep = new Set(rows.map((row) => rowKey(kind, row)))
@@ -519,7 +525,7 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
     })
     // This test owns the runtime attachment and its load windows.
     await act(async () => {
-      reportAgents(state.pool!, undefined, feed.replica)
+      reportAgents(state.pool!, undefined, feed.replica, feed.running)
     })
     return { view, feed }
   }

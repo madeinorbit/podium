@@ -179,7 +179,7 @@ function fixtureSidebarRow(
       descended.has(owner) &&
       !aggregate.some((member) => sessionIdOf(member) === sessionIdOf(session))
     )
-      aggregate.push(session)
+      aggregate.push(joinedSession(session))
   }
   const legacy: UnifiedIssueRow = {
     kind: 'issue',
@@ -223,7 +223,7 @@ function fixtureSidebarRow(
     return missionTaskBucket(
       child,
       sessions.length > 0,
-      sessions.some((session) => worksNow(session as SeatSessionFacts)),
+      sessions.some((session) => worksNow(joinedSession(session) as SeatSessionFacts)),
     )
   }
   const buckets = descendantModels.map(bucketOf)
@@ -469,7 +469,11 @@ function useFixturePool(): MobxPool {
         } as never,
         true,
       )
-    const sessions = () => (current().sessions ?? []).map(joinedSession)
+    const sessions = () => current().sessions ?? []
+    const sessionById = (id: string | null | undefined) => {
+      const row = sessions().find((session) => session.sessionId === id)
+      return row && joinedSession(row)
+    }
     const machines = () => current().machines ?? []
     // Warm conversations keep their first pool. Publish message replacements
     // through the shared fixture signal so their observers see later receipts.
@@ -536,7 +540,7 @@ function useFixturePool(): MobxPool {
           const model = live.current.issues.find((row) => row.id === id)
           if (!model) return undefined
           const members = (model.memberSessionIds ?? [])
-            .map((sessionId) => sessions().find((row) => row.sessionId === sessionId))
+            .map((sessionId) => sessionById(sessionId))
             .filter((row) => row !== undefined) as unknown as SliceSession[]
           return fixtureSidebarRow(model, members, live.current.issues, sessions())
         },
@@ -579,7 +583,7 @@ function useFixturePool(): MobxPool {
           return records().row(entity as (typeof ISSUE_BOARD_ENTITIES)[number], id)
         switch (entity) {
           case 'session':
-            return sessions().find((row) => row.sessionId === id)
+            return sessionById(id)
           case 'setupSession': {
             const setupOrder = sessions().findIndex((row) => row.sessionId === id)
             return setupOrder < 0 ? undefined : { ...sessions()[setupOrder], setupOrder }
@@ -939,7 +943,7 @@ function useFixturePool(): MobxPool {
         },
       },
       sessionPanes: {
-        session: (id: string) => sessions().find((row) => row.sessionId === id),
+        session: (id: string) => sessionById(id),
         window: () => ({
           panelMode: Reflect.get(current(), 'panelMode') ?? {},
           dockShells: Reflect.get(current(), 'dockShells') ?? {},
@@ -949,7 +953,7 @@ function useFixturePool(): MobxPool {
           present: sessions().some((row) => row.sessionId === session.id),
         }),
         loaded: (id: string | null | undefined) => {
-          const session = sessions().find((row) => row.sessionId === id)
+          const session = sessionById(id)
           return session ? { session, issueOutcome: null } : undefined
         },
         hasSessions: () => sessions().length > 0,

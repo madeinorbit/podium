@@ -247,7 +247,7 @@ describe('SidebarUnified per-row working grammar (#41)', () => {
     expect(waitingRow.querySelector('.pod-mark')).toBeTruthy()
     const status = waitingRow.querySelector('[data-testid="row-lifecycle-status"]')
     // The spinner carries live agent activity; the words say the ask.
-    expect(status?.textContent).toContain('Waiting on you')
+    expect(status?.textContent).toContain('Needs you')
     expect(status?.textContent).not.toContain('agents')
     // A waiting row with nothing running stays perfectly still.
     const merge = screen

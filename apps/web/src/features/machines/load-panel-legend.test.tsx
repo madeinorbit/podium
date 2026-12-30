@@ -126,12 +126,13 @@ const hub = {
   }),
 }
 
-const agentSession = (sessionId: string, phase: 'idle' | 'working' | 'needs_user'): SessionMeta =>
+const agentSession = (sessionId: string, phase: 'idle' | 'working' | 'blocked'): SessionMeta =>
   ({
     sessionId: asSessionId(sessionId),
     title: sessionId,
     status: 'live',
-    agentState: { phase, since: '2026-08-17T00:00:00.000Z', nativeSubagentCount: 0 },
+    machineOnline: true,
+    agentState: { state: phase, since: '2026-08-17T00:00:00.000Z' },
     archived: false,
     machineId: asMachineId(MACHINE),
     agentKind: 'claude',
@@ -165,11 +166,10 @@ vi.mock('@/app/store', () => {
         load: { one: 24, five: 20, fifteen: 18, cpuCount: 8 },
       },
     ],
-    machines: [{ id: MACHINE, name: 'Host', online: true }],
     sessions: [
       agentSession('a', 'working'),
       agentSession('b', 'idle'),
-      agentSession('c', 'needs_user'),
+      agentSession('c', 'blocked'),
     ],
     issues: [],
     setView: vi.fn(),

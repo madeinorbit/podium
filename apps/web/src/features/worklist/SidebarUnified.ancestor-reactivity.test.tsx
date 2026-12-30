@@ -65,7 +65,7 @@ async function mount() {
     </StoreProvider>,
   )
   await waitFor(() => expect(pool).not.toBeNull())
-  await act(async () => reportAgents(pool!, undefined, fixture.replica).online('machine', true))
+  await act(async () => reportAgents(pool!, undefined, fixture.replica, ['synthetic-session-3']).online('machine', true))
   await waitFor(() => expect(screen.getByText('Synthetic task 0')).toBeTruthy())
   return fixture
 }

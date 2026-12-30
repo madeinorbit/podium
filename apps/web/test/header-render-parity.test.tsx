@@ -57,7 +57,7 @@ async function mount(roster = false) {
     const pool = useWorklistPool()
     useEffect(() => {
       runtime = owner
-      if (pool) reportAgents(pool, undefined, fixture.replica)
+      if (pool) reportAgents(pool, undefined, fixture.replica, fixture.running)
       ready = pool !== null
     }, [owner, pool])
     return (
