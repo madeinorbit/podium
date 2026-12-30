@@ -150,14 +150,22 @@ function exportThreads(db: SqlDatabase, dir: string): void {
       WHERE ${scope('q')} AND q.thread_id = ? ORDER BY q.created_at, q.rowid`)
     // Successful turns lived in the native transcript. The optional mirror's
     // search index has user/assistant prose, but did not retain the speaker.
-    const indexed = prepare(
+    // The index is built separately from schema migrations. An old key table
+    // left by a disabled index must not prevent the saved messages exporting.
+    const hasIndex = prepare(
       "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('transcript_fts', 'transcript_fts_keys') HAVING count(*) = 2",
     ).get()
-      ? reader<Entry>(`SELECT 'Transcript (role unknown)' AS role, f.ts AS created_at, f.content
+    const indexed =
+      hasIndex &&
+      (!scoped ||
+        prepare(
+          "SELECT 1 FROM pragma_table_info('transcript_fts_keys') WHERE name='workspace_id'",
+        ).get())
+        ? reader<Entry>(`SELECT 'Transcript (role unknown)' AS role, f.ts AS created_at, f.content
           FROM transcript_fts_keys k CROSS JOIN transcript_fts f ON f.rowid = k.fts_rowid
           WHERE ${scope('k')} AND k.machine_id = ? AND k.native_id = ?
             AND f.machine_id = k.machine_id AND f.native_id = k.native_id ORDER BY k.fts_rowid`)
-      : undefined
+        : undefined
 
     function* entries(thread: Thread): Generator<Entry> {
       yield* messages(thread.id)
