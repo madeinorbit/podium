@@ -35,6 +35,7 @@ import { migrate } from 'drizzle-orm/bun-sqlite/migrator'
 import { SELF_HOSTED_WORKSPACE_ID } from '../self-hosted-workspace'
 import { backupDatabase, freeDiskBytes, measureBackupSpace } from './backup'
 import { discardBackupSeed } from './backup-seed'
+import { forgetUpdateInBackup, forgetUpdateInNewestBackup } from './backup-update-state'
 import { DRIZZLE_MIGRATIONS } from './drizzle-manifest.generated'
 import {
   folderMillis,
@@ -252,17 +253,21 @@ export function runDrizzleMigrations(
     // A seed the old server wrote for a backup this boot does not take (the
     // release carried no migration, or an earlier boot already applied them) is
     // a database-sized file nothing will read (`backup-seed.ts`).
-    if (filePath !== undefined) discardBackupSeed(filePath)
+    if (filePath !== undefined) {
+      discardBackupSeed(filePath)
+      forgetUpdateInNewestBackup(filePath)
+    }
     if (opts.skipSchemaRepair !== true) reportRepairs(db)
     return []
   }
 
   // Snapshot before schema work. A retry with only retirement deferred keeps
   // the original pre-upgrade snapshot instead of ageing it out of retention.
+  let backupPath: string | undefined
   if (filePath !== undefined && hasAnyDataTable(db)) {
     refuseWithoutFreeSpace(db, filePath, opts.freeBytes ?? freeDiskBytes, opts.update?.grantId)
     const backupStarted = performance.now()
-    backupDatabase(db, filePath, `drizzle-${applied.size}`)
+    backupPath = backupDatabase(db, filePath, `drizzle-${applied.size}`)
     bootStage('backup', backupStarted)
     // The published seed was consumed; this removes what a killed old server left.
     discardBackupSeed(filePath)
@@ -342,6 +347,7 @@ export function runDrizzleMigrations(
     throw error
   }
   record?.(pending.map((m) => m.name))
+  if (backupPath !== undefined) forgetUpdateInBackup(backupPath)
   if (pending.some((m) => m.name === '20260917185720_session-delegation-record')) {
     const row = db
       .prepare('SELECT count(*) AS count FROM sessions WHERE delegation IS NULL')

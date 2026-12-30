@@ -612,6 +612,12 @@ published under a restorable name and the migration does not run. A background c
 verifies each snapshot after boot; a later schema-downgrade refusal names the newest
 verified one.
 
+When the migrations have succeeded, the new server removes one thing from the snapshot: the
+update it was taken in, which was still running then. Without that, an older server that opens the
+restored snapshot would take the update up again and list every machine as already on the new
+version, and a later update would leave those machines out. Until the migrations have succeeded
+the snapshot stays an exact copy. A server that is killed in between does it at its next start.
+
 Podium keeps the newest **3 verified snapshots**. Cleanup runs after every successful
 snapshot; it removes older snapshots only after they pass SQLite's integrity check.
 Unreadable snapshots and `.partial-` files are preserved, do not count toward the
@@ -735,7 +741,7 @@ ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 st
    cp -- /path/to/backup "$state/podium.db"
    ```
 
-@@UPDATE@@4. **Server only.** Move the record of an earlier server move aside, if there is one. 0.5.0 rewrote
+4. **Server only.** Move the record of an earlier server move aside, if there is one. 0.5.0 rewrote
    it in a format that keeps 0.4.0 from starting:
 
    ```sh
@@ -779,8 +785,10 @@ ran 0.5.0. Use one shell for all steps, so that the two folders set in step 1 st
 7. Start Podium: `podium`. A machine keeps its connection to the server; you do not join it
    again.
 
-A machine that still runs 0.5.0 can link to the 0.4.0 server, but the server refuses part of what
-it reports. Take every machine back.
+**A machine that is offline while you do this** still runs 0.5.0 when it comes back. It links to
+the 0.4.0 server by itself and shows its version there, but the server refuses part of what it
+reports. Do steps 1 and 5 to 7 on it then. Or leave it, if you will
+update the server to 0.5.0 again soon.
 
 **Apps.** The website goes back with the server; reload open tabs. The 0.5.0 desktop and phone
 apps cannot use a 0.4.0 server and say that the server runs an older version. Install the
