@@ -1,5 +1,5 @@
 import { feedAgent, storedSession } from '@podium/client-core/demo'
-import { asRepoId, asSessionId, asUserId, type SessionMeta } from '@podium/model'
+import { asIssueId, asRepoId, asSessionId, asUserId, type SessionMeta } from '@podium/model'
 import { act, cleanup } from '@testing-library/react'
 import { NavigationContext } from 'expo-router/build/react-navigation/core/NavigationContext'
 import { IsFocusedContext } from 'expo-router/build/react-navigation/core/useIsFocused'
@@ -28,9 +28,9 @@ const issue = {
   updatedAt: stamp(),
   readAt: stamp(),
 }
-const session = storedSession({
+const session: SessionMeta = storedSession({
   sessionId,
-  issueId,
+  issueId: asIssueId(issueId),
   title: 'Resume seat',
   origin: { kind: 'spawn' },
   cwd: '/synthetic',
@@ -39,7 +39,7 @@ const session = storedSession({
   activityAt: stamp(),
   createdAt: stamp(),
   archived: false,
-}) as SessionMeta
+})
 
 beforeEach(() => vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true))
 afterEach(() => {

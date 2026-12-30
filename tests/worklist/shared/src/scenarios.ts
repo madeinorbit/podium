@@ -86,6 +86,7 @@ import {
  */
 
 import type { PodiumClientApi } from '@podium/client-core/api'
+import type { SessionFixture } from '@podium/client-core/demo'
 import type { OnlineEvents } from '@podium/client-core/outbox'
 import { asClientPrincipal } from '@podium/client-core/principal'
 import {
@@ -185,7 +186,7 @@ export class ScenarioCache implements KernelCacheRead {
  *  objects, or (POD-4747 `ownRows`) a copy of each, as a kernel reading its
  *  disk holds. */
 export function seedCacheFromCorpus(
-  corpus: FixtureCorpus,
+  corpus: Omit<FixtureCorpus, 'sessions'> & { sessions: readonly SessionFixture[] },
   options: { ownRows?: boolean; principal?: string } = {},
 ): ScenarioCache {
   const cache = new ScenarioCache()
