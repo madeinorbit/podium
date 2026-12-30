@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SessionView } from '@podium/client-core/session-values'
@@ -12,7 +13,7 @@ import * as runtimePool from '@podium/client-graph/runtime-pool'
 import type { ReaderQuestion } from '@podium/client-graph/shared/reader-questions'
 import type { RowRecord } from '@podium/client-graph/shared/source'
 import { LOADING, type Loaded } from '@podium/client-graph/worklist/rollup'
-import { autorun, compareStructural, getDependencyTree, untracked } from 'mobx'
+import { autorun, compareStructural, getDependencyTree, runInAction, untracked } from 'mobx'
 import { describe, expect, it, vi } from 'vitest'
 import { poolScreenCellsAt } from './pool-screen-work'
 import {
@@ -74,11 +75,12 @@ function fixture(scale: number) {
         sessionId: id,
         issueId: 'root',
         cwd: '/query',
-        agentKind: 'codex',
+        machineId: 'host',
+    agentKind: 'codex',
         title: id,
         archived: index !== 0,
         status: index === 0 ? 'live' : 'exited',
-        lastActiveAt: old,
+        activityAt: old,
         stoppedAt: index === 0 ? undefined : old,
         createdAt: old,
       },
@@ -92,11 +94,12 @@ function fixture(scale: number) {
       value: {
         sessionId: id,
         cwd: '/elsewhere',
-        agentKind: 'codex',
+        machineId: 'host',
+    agentKind: 'codex',
         title: id,
         archived: false,
         status: 'live',
-        lastActiveAt: old,
+        activityAt: old,
         createdAt: old,
       },
     })
@@ -120,6 +123,7 @@ function fixture(scale: number) {
       schedule: () => () => {},
     }),
   )
+  runInAction(() => reportAgents(pool).online('host', true))
   pool.apply({ type: 'replace', rows })
   const patch = (kind: 'issue' | 'session', id: string, value: object) => {
     values.set(`${kind}:${id}`, value as RowRecord['value'])
@@ -280,7 +284,7 @@ async function boardWorkerWork(scale: number, scan = false) {
   const f = fixture(scale)
   f.patch('session', 'live-seat', {
     ...(f.values.get('session:live-seat') as object),
-    agentState: { phase: 'working', since: new Date(now).toISOString() },
+    agentState: { state: 'working', since: new Date(now).toISOString() },
   })
   f.pool.row('session', 'live-seat')
   f.pool.hydrate()

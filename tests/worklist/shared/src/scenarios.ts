@@ -506,7 +506,7 @@ export function targetRules(corpus: FixtureCorpus): {
   /** The live working session a #2 target's phase change flips. */
   phaseSession: (id: string) => SessionMeta | undefined
   /** The visible heartbeat's session on a drawn row (POD-4560): the row's
-   *  lowest-numbered bound session, headless excepted. Its `lastActiveAt` is
+   *  lowest-numbered bound session, headless excepted. Its `activityAt` is
    *  the row's recency anchor (`activityAt`), so bumping it redraws the row. */
   heartbeatSession: (id: string) => SessionMeta | undefined
 } {
@@ -996,7 +996,7 @@ export function startScenarioEngine(
 /** The oracle's delta surface: folded rows before/after plus the locals. */
 export interface ScenarioSnapshot {
   issues: { id: string; title: string; stage: string; archived: boolean; readAt: unknown }[]
-  sessions: { sessionId: string; lastActiveAt: string; phase: unknown }[]
+  sessions: { sessionId: string; activityAt: string; phase: unknown }[]
   selectedIssueId: string | null
   coarseNow: number
 }
@@ -1015,7 +1015,7 @@ export function captureSnapshot(engine: ScenarioEngine['engine']): ScenarioSnaps
     ),
     sessions: snap.sessions.map((s) => ({
       sessionId: s.sessionId,
-      lastActiveAt: s.activityAt,
+      activityAt: s.activityAt,
       phase: (s.agentState as { phase?: unknown } | undefined)?.phase ?? null,
     })),
     selectedIssueId: snap.selectedIssueId as unknown as string | null,
@@ -1376,7 +1376,7 @@ export async function writeHeartbeat(ctx: ScenarioEngine): Promise<string> {
 export async function writePhaseChange(ctx: ScenarioEngine): Promise<string> {
   const target = ctx.targets.phaseSessionId
   const now = ctx.stamp()
-  patchSession(ctx, target, { agentState: { phase: 'idle', since: now }, lastActiveAt: now })
+  patchSession(ctx, target, { agentState: { phase: 'idle', since: now }, activityAt: now })
   await settled(ctx)
   return target
 }

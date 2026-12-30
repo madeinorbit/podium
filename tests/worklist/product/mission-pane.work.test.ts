@@ -1,3 +1,4 @@
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import type { SessionView } from '@podium/client-core/session-values'
 import type { IssueNavigationModel } from '@podium/client-core/values'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
@@ -29,12 +30,13 @@ function fixture(scale: number) {
     issueId: issue.id,
     title: `Agent ${index}`,
     cwd: '/synthetic',
+    machineId: 'host',
     agentKind: 'codex',
     status: 'live',
     archived: false,
     createdAt: stamp,
-    lastActiveAt: stamp,
-    agentState: { phase: 'working', since: stamp },
+    activityAt: stamp,
+    agentState: { state: 'working', since: stamp },
   })) as unknown as SessionView[]
   const pool = fullDevice(
     new MobxPool({ selectedIssueId: 'root', coarseNow: Date.parse(stamp) }, undefined, {
@@ -42,6 +44,7 @@ function fixture(scale: number) {
       worklist: 'demand',
     }),
   )
+  runInAction(() => reportAgents(pool).online('host', true))
   pool.apply({
     type: 'replace',
     rows: [
@@ -161,11 +164,12 @@ it('a heartbeat leaves mission shape and unchanged counts observed without reder
           {
             kind: 'session',
             id: sessions[1]!.sessionId,
-            value: { ...sessions[1]!, lastActiveAt: '2026-10-01T12:00:01Z' },
+            value: { ...sessions[1]!, activityAt: '2026-10-01T12:00:01Z' },
           },
         ],
       }),
     )
+    expect(runInAction(() => pool.sessionObject(sessions[1]!.sessionId).activityAt)).toBe('2026-10-01T12:00:01Z')
     expect({ rows: screen.rows, visible: screen.visibleRows, crew: screen.crewIds }).toEqual(before)
     expect(screen.rows).toBe(before.rows)
     expect(screen.visibleRows).toBe(before.visible)
@@ -194,10 +198,11 @@ it('recomputes only the changed issue and its ancestors, and stops unchanged sca
         {
           kind: 'session',
           id: sessions[1]!.sessionId,
-          value: { ...sessions[1]!, lastActiveAt: '2026-10-01T12:00:01Z' },
+          value: { ...sessions[1]!, activityAt: '2026-10-01T12:00:01Z' },
         },
       ],
     })
+    expect(runInAction(() => pool.sessionObject(sessions[1]!.sessionId).activityAt)).toBe('2026-10-01T12:00:01Z')
     // Activity has its own scalar; unchanged count getters need no roll-up.
     expect(ran).toEqual([])
     expect(publications).toHaveLength(1)
@@ -208,7 +213,7 @@ it('recomputes only the changed issue and its ancestors, and stops unchanged sca
         {
           kind: 'session',
           id: sessions[1]!.sessionId,
-          value: { ...sessions[1]!, agentState: { phase: 'idle' } },
+          value: { ...sessions[1]!, activityAt: '2026-10-01T12:00:01Z', agentState: { state: 'idle', since: '2026-10-01T12:00:01Z' } },
         },
       ],
     })

@@ -6,6 +6,7 @@
  * also holding K sibling rows with a live seat each (K = 4 and 16): the work
  * is the same at both.
  */
+import { reportAgents } from '@podium/client-graph/live-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import { LOADING } from '@podium/client-graph/worklist/rollup'
 import { sidebarView } from '@podium/client-graph/worklist/sidebar'
@@ -39,13 +40,14 @@ function corpus(siblings: number) {
     sessionId: id,
     cwd: `/elsewhere/${id}`,
     issueId,
+    machineId: 'host',
     agentKind: 'codex',
     title: id,
     archived: false,
     status: 'live',
     createdAt: '2026-10-01T00:00:00Z',
-    lastActiveAt: '2026-10-03T11:00:00Z',
-    agentState: { phase: 'working', since: '2026-10-03T10:00:00Z' },
+    activityAt: '2026-10-03T11:00:00Z',
+    agentState: { state: 'working', since: '2026-10-03T10:00:00Z' },
   })
   // The root's subtree grows with `siblings`; every drawn row keeps one own seat.
   const side = Array.from({ length: siblings }, (_, n) => `nest-side-${String(n).padStart(3, '0')}`)
@@ -60,6 +62,7 @@ function corpus(siblings: number) {
 async function run(siblings: number) {
   const { issues, sessions } = corpus(siblings)
   const pool = new MobxPool({ selectedIssueId: null, coarseNow: NOW })
+  runInAction(() => reportAgents(pool).online('host', true))
   pool.apply({
     type: 'replace',
     rows: [
@@ -104,7 +107,7 @@ async function run(siblings: number) {
             {
               kind: 'session',
               id: 'nest-leaf-seat',
-              value: { ...leaf, lastActiveAt: '2026-10-03T11:59:00Z' } as never,
+              value: { ...leaf, activityAt: '2026-10-03T11:59:00Z' } as never,
             },
           ],
         }),

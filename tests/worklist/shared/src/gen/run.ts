@@ -313,7 +313,7 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
       title: `Session ${sessionId}`,
       status: 'live',
       createdAt: now,
-      lastActiveAt: now,
+      activityAt: now,
       origin: { kind: 'spawn' },
       archived: false,
       readAt: now,
@@ -364,13 +364,13 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
         return null
       }
       case 'heartbeat':
-        return patchSession(c.sessionId, (s) => ({ ...s, lastActiveAt: ctx.stamp() }))
+        return patchSession(c.sessionId, (s) => ({ ...s, activityAt: ctx.stamp() }))
       case 'phaseChange': {
         return patchSession(c.sessionId, (s) => {
           const now = ctx.stamp()
           return {
             ...s,
-            lastActiveAt: now,
+            activityAt: now,
             agentState: { ...(s['agentState'] as object), phase: c.phase, since: now },
           }
         })
@@ -467,7 +467,7 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
           title: `Session ${c.sessionId}`,
           status: 'live',
           createdAt: now,
-          lastActiveAt: now,
+          activityAt: now,
           origin: { kind: 'spawn' },
           archived: false,
           readAt: now,
@@ -638,7 +638,7 @@ export async function startGenRun(opts: GenRunOptions = {}): Promise<GenRun> {
         return patchSession(c.sessionId, (s) => ({
           ...s,
           ...patches[c.variant % patches.length],
-          lastActiveAt: stamp,
+          activityAt: stamp,
         }))
       }
     }

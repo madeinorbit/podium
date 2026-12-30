@@ -17,7 +17,7 @@ const row = {
   issueId: 'i1',
   cwd: '/old/path',
   agentKind: 'codex',
-  lastActiveAt: at,
+  finalActivityAt: at,
   machineId: 'm1',
   refRepoId: 'r1',
   refSeq: 42,

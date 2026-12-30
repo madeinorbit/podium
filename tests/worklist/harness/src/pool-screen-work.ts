@@ -208,7 +208,7 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       lastInputAt: ctx.stamp(),
       draftUpdatedAt: null,
       unread: false,
-      lastActiveAt: ctx.stamp(),
+      activityAt: ctx.stamp(),
     })
   }
   // Closed historical sessions in the addressed mission expose full-history walks
@@ -224,7 +224,7 @@ function seedNeighbourhood(ctx: ScenarioEngine, scale: FixtureScale): string {
       issueId: ROOT,
       archived: true,
       status: 'exited',
-      lastActiveAt: old,
+      activityAt: old,
       finishedAt: old,
       createdAt: old,
       refRepoId: row.repoId,
@@ -917,7 +917,7 @@ async function measureScreenCells(
           heartbeatId,
           {
             ...(ctx.cache.read('session', heartbeatId)!.value as object),
-            lastActiveAt: ctx.stamp(),
+            activityAt: ctx.stamp(),
           },
           3,
         ),
@@ -958,8 +958,8 @@ async function measureScreenCells(
         action === 'heartbeat' &&
         (!session ||
           session === LOADING ||
-          Reflect.get(session, 'lastActiveAt') !==
-            Reflect.get(ctx.cache.read('session', sessionId)!.value as object, 'lastActiveAt'))
+          Reflect.get(session, 'activityAt') !==
+            Reflect.get(ctx.cache.read('session', sessionId)!.value as object, 'activityAt'))
       )
         throw new Error('Heartbeat did not reach its session')
       if (action === 'machine-flip') {
