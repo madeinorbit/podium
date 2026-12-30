@@ -124,6 +124,20 @@ function parseServiceReport(raw: unknown): MachineServiceReport | null {
   }
 }
 
+/** The versions that parse. One machine's damaged document must not fail the machine list, which
+ *  the workspace's start and every machine's connection read (POD-9535). */
+function parseHarnessVersions(raw: string | null): MachineHarnessVersion[] {
+  if (!raw) return []
+  try {
+    return Object.values(JSON.parse(raw) ?? {}).flatMap((row) => {
+      const parsed = MachineHarnessVersion.safeParse(row)
+      return parsed.success ? [parsed.data] : []
+    })
+  } catch {
+    return []
+  }
+}
+
 function parsePresenceSource(raw: unknown): MachinePresenceSource | null {
   const parsed = MachinePresenceSource.safeParse(raw)
   return parsed.success ? parsed.data : null
@@ -207,11 +221,7 @@ export function machineRecordFromRow(r: MachineSelect): MachineRecord {
     id: r.id,
     revokedAt: r.revokedAt,
     supersededBy: r.supersededBy,
-    harnessVersions: r.harnessVersionsJson
-      ? Object.values(JSON.parse(r.harnessVersionsJson)).map((row) =>
-          MachineHarnessVersion.parse(row),
-        )
-      : [],
+    harnessVersions: parseHarnessVersions(r.harnessVersionsJson),
     name: r.name,
     hostname: r.hostname,
     createdAt: r.createdAt,
@@ -1420,7 +1430,9 @@ export class MachinesRepository {
       id === undefined ? {} : { id },
     )
     return rows.flatMap((row) =>
-      row.diagnostics ? ConversationDiagnosticWire.array().parse(JSON.parse(row.diagnostics)) : [],
+      row.diagnostics
+        ? (parseStored(ConversationDiagnosticWire.array(), row.diagnostics) ?? [])
+        : [],
     )
   }
 

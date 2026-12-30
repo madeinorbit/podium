@@ -3629,7 +3629,7 @@ export function issueFromRow(r: typeof issues.$inferSelect): IssueRow {
     defaultEffort: r.defaultEffort,
     agentProfileId: r.agentProfileId,
     machineId: r.machineId,
-    cloudPlace: r.cloudPlaceJson ? CloudPlace.parse(JSON.parse(r.cloudPlaceJson)) : null,
+    cloudPlace: storedCloudPlace(r.id, r.cloudPlaceJson),
     subtaskSandbox: r.subtaskSandbox,
     linearId: r.linearId,
     linearIdentifier: r.linearIdentifier,
@@ -3687,6 +3687,19 @@ export function issueFromRow(r: typeof issues.$inferSelect): IssueRow {
     coordinatorSessionId: r.coordinatorSessionId,
     startedBySession: r.startedBySession ?? null,
   }
+}
+
+/** A place that does not parse reads as none, so one task cannot fail every list of tasks. */
+function storedCloudPlace(id: string, raw: string | null): CloudPlace | null {
+  if (!raw) return null
+  try {
+    const parsed = CloudPlace.safeParse(JSON.parse(raw))
+    if (parsed.success) return parsed.data
+  } catch {
+    /* Said below, as for a value of another shape. */
+  }
+  log.warn('a task names a cloud place that does not parse: read as none', { issueId: id })
+  return null
 }
 
 /** Corrupt optional provenance does not hide the question or invent an actor. */

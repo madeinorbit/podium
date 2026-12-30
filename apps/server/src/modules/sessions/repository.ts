@@ -51,6 +51,7 @@ export interface SessionProjectionEvent {
 
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createLogger } from '@podium/logger'
+import { UnreadableChatPack } from '../../store/chat-items'
 import type { SessionRecordReads } from './records'
 import { storedRuntimeTranscript } from './runtime-transcript'
 import { Session, type SessionDurableState, type SessionVolatileField } from './session'
@@ -297,6 +298,13 @@ const BOTH_CONDITION: Record<BothGroup, (prev: SessionColumnValues) => SessionCo
   startWait: (prev) => ({ startWaitsOn: prev.startWaitsOn }),
   conversationMove: () => ({}),
   adoptMove: (prev) => ({ adoptMoveId: prev.adoptMoveId }),
+}
+
+/** What a session with stored items shows before they are replayed: that it has a transcript. */
+function showStoredTranscript(session: Session): void {
+  session.transcriptAvailable = true
+  session.terminal.setTranscriptAvailable(true)
+  markConversationBound(session)
 }
 
 export class SessionRepository {
@@ -1349,7 +1357,10 @@ export class SessionRepository {
     // Re-seed runtime-backed transcript items before the session reaches clients.
     // Terminal drivers use this durable bridge when the legacy observation path
     // is fenced; provider-file deltas can still overlap and upsert by cursor/id.
-    if (hasRuntimeTranscript) await this.replayRuntimeTranscript(session)
+    if (hasRuntimeTranscript && !(await this.replayRuntimeTranscript(session))) {
+      showStoredTranscript(session)
+      this.unreplayedTranscripts.add(session.sessionId)
+    }
     return session
   }
 
@@ -1358,12 +1369,22 @@ export class SessionRepository {
    * terminal (POD-9054). A merge, never a reset: the buffer may already hold items a live
    * delta brought since the session was built, and the store holds those too. The buffer
    * orders what it holds itself, as it does for a live delta.
+   *
+   * ONE CHAT'S FILES NEVER STOP A START (POD-9535): false when the storage did not answer for the
+   * session's newest items. The session is used without them and the next reader tries again. A
+   * file that is missing or damaged is no failure here: a notice stands for its items.
    */
-  private async replayRuntimeTranscript(session: Session): Promise<void> {
+  private async replayRuntimeTranscript(session: Session): Promise<boolean> {
     const store = this.ports.store
-    if (!store) return
-    const items = await storedRuntimeTranscript(store.chatItems, session.sessionId)
-    if (items.length > 0) session.terminal.applyRuntimeDelta(items)
+    if (!store) return true
+    try {
+      const items = await storedRuntimeTranscript(store.chatItems, session.sessionId)
+      if (items.length > 0) session.terminal.applyRuntimeDelta(items)
+      return true
+    } catch (err) {
+      if (!(err instanceof UnreadableChatPack)) throw err
+      return false
+    }
   }
 
   /**
@@ -1383,8 +1404,7 @@ export class SessionRepository {
     if (running) return await running
     if (!this.unreplayedTranscripts.has(id)) return
     const replay = (async () => {
-      await this.replayRuntimeTranscript(session)
-      this.unreplayedTranscripts.delete(id)
+      if (await this.replayRuntimeTranscript(session)) this.unreplayedTranscripts.delete(id)
     })().finally(() => this.replayingTranscripts.delete(id))
     this.replayingTranscripts.set(id, replay)
     await replay
@@ -1466,11 +1486,7 @@ export class SessionRepository {
         out.set(r.id, undefined)
         continue
       }
-      if (hasTranscript) {
-        session.transcriptAvailable = true
-        session.terminal.setTranscriptAvailable(true)
-        markConversationBound(session)
-      }
+      if (hasTranscript) showStoredTranscript(session)
       const install = await this.prepareStoredSessionInstall(session, offers)
       const raced = this.sessions.get(r.id)
       if (raced) {
