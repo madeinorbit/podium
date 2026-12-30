@@ -52,6 +52,9 @@ async function fixture(scale: 1 | 4 = 1) {
     lifecycle: headerView(handle.pool).lifecycle() ?? undefined,
     history: headerRequests(handle.pool)?.history ?? undefined,
     outboxSize: ctx.engine.live.outbox.pending,
+    liveOnline: [...ctx.engine.live.machineConditions].flatMap(([id, reading]) =>
+      reading.known && reading.value.online ? [id] : [],
+    ),
   })
   const settle = () => {
     for (let turn = 0; turn < 64; turn++) {

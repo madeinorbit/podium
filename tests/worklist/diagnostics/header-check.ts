@@ -3,7 +3,6 @@ import type { ConnectionCondition } from '@podium/client-core/live'
 import {
   buildFlightDeckRows,
   createHostSessionAggregatesSelector,
-  isSessionWorking,
   missionProgress,
   selectedMissionRoot,
 } from '@podium/client-core/values'
@@ -14,6 +13,7 @@ import {
   type HostMetricsWire,
   isMachineOfflineForLiveTerminal,
   type MachineQuotaWire,
+  worksNow,
 } from '@podium/model/browser'
 import { allIssueViewModels } from './reference/issue-view-models'
 /** Diagnostic-only side-by-side value check. Values stay in this process;
@@ -120,11 +120,14 @@ export function legacyHeaderSnapshot(
       store.issueProjections ?? [],
       store.issueUserStates,
     ),
-    sessions = store.sessions.map(session => ({...session, machineOnline:session.machineId ? inputs.liveOnline?.includes(session.machineId) : undefined}))
+    sessions = store.sessions.map((session) => ({
+      ...session,
+      machineOnline: session.machineId ? inputs.liveOnline?.includes(session.machineId) : undefined,
+    }))
   const root = selectedMissionRoot(issues, sessions, store.selectedIssueId)
   const first = root ? buildFlightDeckRows(issues, sessions, root.id)[0] : undefined
   const aggregates = createHostSessionAggregatesSelector()(sessions)
-  const working = sessions.filter((session) => session.agentKind !== 'shell' && isSessionWorking(session))
+  const working = sessions.filter((session) => session.agentKind !== 'shell' && worksNow(session))
   const history = inputs.history
     ? {
         ...inputs.history,

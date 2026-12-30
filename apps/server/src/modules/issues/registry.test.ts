@@ -1006,7 +1006,7 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
 
   const self = asSessionId('closing-agent')
 
-  const harness = async (phase: 'working' | 'idle', withOffer = false) => {
+  const harness = async (state: 'working' | 'idle', withOffer = false) => {
     const registry = await reportingRegistry()
     registries.push(registry)
     const dispatcher = new IssueCommandDispatcher({
@@ -1032,7 +1032,8 @@ describe('agent close while a session on the issue works [POD-5762]', () => {
             : undefined,
           status: 'live',
           archived: false,
-          agentState: { phase },
+          machineOnline: true,
+          agentState: { state, since: '2026-10-10T09:00:00Z' },
         } as never,
       ],
       repoPaths: () => ['/r'],
