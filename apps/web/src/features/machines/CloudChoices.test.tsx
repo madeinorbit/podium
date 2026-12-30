@@ -2,7 +2,7 @@ import '@podium/client-graph/synced-models'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { MobxPool } from '@podium/client-graph/pool'
 import type { SandboxChoiceOffer } from '@podium/model/browser'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import {
   DropdownMenu,
@@ -10,9 +10,57 @@ import {
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
 import { CloudChoices } from './CloudChoices'
-import { CloudContext, useCloudPicker } from './cloud-place'
+import { CloudContext, CloudPlaces, useCloudPicker } from './cloud-place'
 
 afterEach(cleanup)
+
+let workspace: MobxPool
+vi.mock('@/app/store-worklist-pool', () => ({ useWorklistPool: () => workspace }))
+vi.mock('@/lib/use-persisted-ui-state', () => ({ usePersistedUiState: () => [{}, vi.fn()] }))
+const client = {
+  cloud: {
+    capabilities: {
+      query: async () => ({
+        enabled: true,
+        sizes: ['medium'],
+        providers: [
+          { id: 'a', name: 'Alpha', sizes: ['medium'], state: 'connected' },
+          { id: 'b', name: 'Beta', sizes: ['medium'], state: 'connected' },
+        ],
+      }),
+    },
+  },
+}
+vi.mock('@podium/client-core/react', () => ({
+  useRequestClient: () => client,
+  useCommands: () => ({}),
+}))
+
+it('reflects an admin’s synced order change in an open picker', async () => {
+  workspace = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
+  render(
+    <CloudPlaces>
+      <Menu adding={false} />
+    </CloudPlaces>,
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Machine' }))
+  await screen.findByRole('menuitem', { name: /Provider, Automatic.*Alpha first/ })
+  act(() => {
+    workspace.apply({
+      type: 'update',
+      rows: [
+        {
+          kind: 'instancePreferences',
+          id: 'instance',
+          value: { id: 'instance', sandboxProviderOrder: ['b'] } as never,
+        },
+      ],
+    })
+  })
+  await screen.findByRole('menuitem', { name: /Provider, Automatic.*Beta first/ })
+  cleanup()
+  workspace.dispose()
+})
 
 function Menu({ adding }: { adding: boolean }) {
   const picker = useCloudPicker()

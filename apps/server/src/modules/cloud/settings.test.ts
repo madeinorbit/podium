@@ -1,7 +1,16 @@
 import { asUserId } from '@podium/model'
 import { expect, it, vi } from 'vitest'
 import type { CloudCapabilities } from '../../cloud-runtime'
-import { cloudSettings } from './settings'
+import { cloudSettings, providerSummary } from './settings'
+
+it('explains unavailable providers without passing diagnostics to clients', () => {
+  const offer = { id: 'a', name: 'First', available: false, sizes: [] }
+  expect(providerSummary({ ...offer, reason: 'image failed: diagnostic' })).toMatchObject({
+    state: 'unavailable',
+    reason: 'Sandbox image unavailable',
+  })
+  expect(providerSummary({ ...offer, reason: 'internal diagnostic' }).reason).toBe('Unavailable')
+})
 
 it('reads ordered provider states and plan limits only for a current human admin', async () => {
   const capabilities = vi.fn(
