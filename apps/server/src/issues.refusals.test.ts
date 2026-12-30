@@ -685,7 +685,8 @@ it('the issue refusal audit admits only declared genuine bare-error sites', () =
     ],
     // Missing entries in the deck's already-joined maps are an internal graph
     // invariant, never a user precondition (POD-7196 construction audit repair).
-    'service/deck.ts': ['issue deck invariant: missing '],
+    // A single resolved root must also produce its deck in the batch reader (POD-9313).
+    'service/deck.ts': ['issue deck invariant: missing ', 'issue deck invariant: no deck of '],
     'service/attention.ts': ['attachSession unavailable:'],
     'service/workflow.ts': ['ensured.output', 'worktree add failed:'],
     'registry.ts': ['mail sending is not wired on this server'],
