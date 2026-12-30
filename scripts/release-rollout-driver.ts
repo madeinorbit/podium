@@ -21,6 +21,7 @@ import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { asMachineId, asUserId } from '@podium/model'
 import { Operation, ReleaseProposal } from '@podium/protocol'
+import { hashPassword } from '@podium/runtime/auth-store'
 import { ensureInstanceStateIdentity } from '@podium/runtime/instance'
 import { encodeJoin } from '@podium/runtime/join'
 import { prepareSetupEnrollment } from '@podium/runtime/setup-enrollment'
@@ -40,12 +41,8 @@ import {
 } from '../apps/server/src/modules/updates/dev-bundle'
 import { writeDevPublisherState } from '../apps/server/src/modules/updates/dev-publisher-state'
 import { completePreauthorizedSetup } from '../apps/server/src/setup-enrollment'
+import { loginTestClient } from '../apps/server/src/test-support/client-auth'
 import { openTestStore } from '../apps/server/src/test-support/open-test-store'
-import {
-  cookieOf,
-  httpsFacts,
-  openTestIdentity,
-} from '../apps/server/src/test-support/test-identity'
 
 const [work, oldRoot, candidateRoot] = process.argv.slice(2) as [string, string, string]
 const PASSWORD = 'release-rollout-password'
@@ -281,7 +278,7 @@ function complaints(at: Install): string {
     .join('\n')
 }
 
-async function seedHub(hub: Install): Promise<{ cookie: string; privateKey: string }> {
+async function seedHub(hub: Install): Promise<{ cookie?: string; privateKey: string }> {
   Object.assign(process.env, {
     PODIUM_INSTANCE: hub.instance,
     PODIUM_STATE_DIR: hub.state,
@@ -300,6 +297,21 @@ async function seedHub(hub: Install): Promise<{ cookie: string; privateKey: stri
         ? { secrets: signingKeys.installSecretsAt(vaultKey(hub)) }
         : {}),
     } as Parameters<typeof signingKeys.readOrCreateUpdateSigningKey>[1])
+    // v0.3.1 stores credentials on the member. Its setup takes a password hash
+    // and its own HTTP login helper can sign in once the server is running.
+    if (!existsSync(join(oldRoot, 'apps/server/src/test-support/test-identity.ts'))) {
+      const enroll = completePreauthorizedSetup as unknown as (
+        db: typeof store,
+        installationId: string,
+        setup: typeof request,
+        passwordHash: string,
+      ) => Promise<unknown>
+      await enroll(store, installation.installationId, request, await hashPassword(PASSWORD))
+      return { privateKey }
+    }
+    const { cookieOf, httpsFacts, openTestIdentity } = await import(
+      '../apps/server/src/test-support/test-identity'
+    )
     const identity = await openTestIdentity(store)
     await completePreauthorizedSetup(
       store,
@@ -415,7 +427,7 @@ async function main(): Promise<void> {
   const author = ['-c', 'user.name=Release rollout', '-c', 'user.email=person@example.com']
   inSource(...author, 'commit', '--quiet', '--all', '--message', 'A release that cannot link')
 
-  const { cookie, privateKey } = await seedHub(hub)
+  const { cookie: seededCookie, privateKey } = await seedHub(hub)
   writeFileSync(
     join(hub.state, 'config.json'),
     JSON.stringify({
@@ -451,20 +463,21 @@ async function main(): Promise<void> {
     // The hub installs the source's dependencies before it publishes.
     BUN_INSTALL_CACHE_DIR: execFileSync('bun', ['pm', 'cache'], { encoding: 'utf8' }).trim(),
   }
-  const api: Api = createTRPCClient({
-    links: [
-      httpBatchLink({
-        url: `http://127.0.0.1:${hub.ports[0]}/trpc`,
-        headers: { 'content-type': 'application/json', cookie },
-      }),
-    ],
-  } as never)
-  const machine = async (id: string): Promise<Record<string, unknown> | undefined> =>
-    (await api.updates.fleet.query()).allMachines.find((entry: { id: string }) => entry.id === id)
-
   try {
     await podium(hub, [], hubEnv)
     await until('the old server runs', async () => (await appVersion(hub)) === oldVersion)
+    const origin = `http://127.0.0.1:${hub.ports[0]}`
+    const cookie = seededCookie ?? (await loginTestClient({ origin, password: PASSWORD })).cookieHeader
+    const api: Api = createTRPCClient({
+      links: [
+        httpBatchLink({
+          url: `${origin}/trpc`,
+          headers: { 'content-type': 'application/json', cookie },
+        }),
+      ],
+    } as never)
+    const machine = async (id: string): Promise<Record<string, unknown> | undefined> =>
+      (await api.updates.fleet.query()).allMachines.find((entry: { id: string }) => entry.id === id)
     const hadDirectory = existsSync(join(oldRoot, 'apps/server/src/live-directory/route.ts'))
     say(`the old server has ${hadDirectory ? 'a' : 'no'} live directory`)
     const { code } = await api.machines.pairingCode.mutate()
