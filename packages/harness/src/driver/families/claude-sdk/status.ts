@@ -160,7 +160,7 @@ export function createClaudeSdkStatusReducer(
   return {
     line(line, now) {
       const at = absorb(line, now)
-      return at && change(at)
+      return at ? change(at) : undefined
     },
     request(next, at) {
       // An answered request stays until Claude says that it goes on.
