@@ -359,9 +359,17 @@ describe('after a restart of the daemon', () => {
     expect(second.reports[0]).toMatchObject({ turnStartedAt: at, turnFinishedAt: end })
   })
 
-  it('answers what a run that Claude started meanwhile waits for', async () => {
+  it.each([
+    'over',
+    'still open in the journal',
+  ])('answers what a run that Claude started meanwhile waits for (our turn %s)', async (turn) => {
     const { world, first } = await waitingChat()
     first.crash()
+    const entry = world.journal.recorded(SESSION)
+    if (turn !== 'over' && entry?.stream) {
+      const openTurn = { line: '00000000-0000-4000-8000-0000000000cc' }
+      world.journal.bound({ ...entry, stream: { ...entry.stream, openTurn } })
+    }
     world.claude.says(lists(), says('running'), {
       type: 'control_request',
       request_id: 'hook-1',

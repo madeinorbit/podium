@@ -502,7 +502,6 @@ async function lab(root: string, args: string[]) {
   for (const name of [
     'plain-turn',
     'background-command',
-    'background-subagent',
     'stop',
     'message-waiting',
     'restart-turn',
@@ -511,6 +510,12 @@ async function lab(root: string, args: string[]) {
   ]) {
     const run = runs[name]
     if (run) runs[`chat-${name}`] = run
+  }
+  // Here Claude says that it runs until its subagent is done.
+  runs['chat-background-subagent'] = async (s) => {
+    await s.say(prompt('background-subagent'))
+    await s.state('working')
+    await s.state('idle (done)', 60_000)
   }
   runs['chat-permission'] = async (s) => {
     await s.say(prompt('permission'))
@@ -554,7 +559,15 @@ async function lab(root: string, args: string[]) {
       }
       const words = s.seen.map((entry) => `${entry.word} [${(entry.at / 1000).toFixed(1)}s]`)
       console.log(`${name}: ${words.join(' → ')}${failure}`)
-      if (failure) console.log(await screenOf(s.id))
+      if (failure && name.startsWith('chat-')) {
+        const said = daemon.output().split('\n')
+        console.log(
+          said
+            .filter((line) => /claude/i.test(line))
+            .slice(-12)
+            .join('\n'),
+        )
+      } else if (failure) console.log(await screenOf(s.id))
       await s.end()
     }
   } finally {
