@@ -145,7 +145,9 @@ export class CloudMachineService {
     const { capabilities } = await this.plan()
     if (!capabilities.enabled || !this.deps.offers) return capabilities
     const sample = await this.deps.offers().catch(() => undefined)
-    return sample ? { ...capabilities, providers: sample.providers.map(providerSummary) } : capabilities
+    return sample
+      ? { ...capabilities, providers: sample.providers.map(providerSummary) }
+      : capabilities
   }
 
   /** The plan's answers; call it before the command's transaction opens. */

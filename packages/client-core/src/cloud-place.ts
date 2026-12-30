@@ -72,7 +72,7 @@ export function providerOptions(
       const unavailable = state === 'unavailable' || state === 'not-configured'
       const wrongSize = size && !sizes.includes(size)
       const caption = unavailable
-        ? reason ?? (state === 'not-configured' ? 'Not configured' : 'Unavailable')
+        ? (reason ?? (state === 'not-configured' ? 'Not configured' : 'Unavailable'))
         : wrongSize
           ? `${sizeLabel[size]} unavailable`
           : state === 'at-capacity'

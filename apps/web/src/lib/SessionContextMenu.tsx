@@ -150,7 +150,12 @@ export function SessionContextMenu({
   // A `session.handoff` effect record (POD-6422); the hook tells how it ended.
   const handoff = (machineId: Placement, machineName: string, place?: CloudPlace): void => {
     onClose()
-    handoffSession(id, machineId, { session: sessionDisplayName(session), machine: machineName }, place)
+    handoffSession(
+      id,
+      machineId,
+      { session: sessionDisplayName(session), machine: machineName },
+      place,
+    )
   }
 
   const itemCls = MENU_ITEM

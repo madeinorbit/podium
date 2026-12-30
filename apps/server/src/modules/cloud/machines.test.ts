@@ -881,7 +881,11 @@ describe('saved sandbox disks under pressure', () => {
         { id: 'boat', name: 'Second', sizes: ['small'], available: false, reason: 'Full' },
       ],
     })
-    await store.settings.applyPreferencePatch(w.alice, { sandboxProviderOrder: ['old', 'boat'] }, AT)
+    await store.settings.applyPreferencePatch(
+      w.alice,
+      { sandboxProviderOrder: ['old', 'boat'] },
+      AT,
+    )
     const create = vi.spyOn(cloud.provider, 'createMachine')
     await w.runJob('create', await w.make('auto', null))
     expect(create.mock.calls[0]?.[0]).toMatchObject({ providers: ['old', 'boat'] })

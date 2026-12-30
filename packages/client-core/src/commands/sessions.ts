@@ -151,7 +151,10 @@ export function createSessionsCommands<TApi extends PodiumClientApi>(
     // overlay takes over (`SessionModel.handingOffTo`).
     handoff: async (sessionId, machineId, cloud) => {
       const id = `eff_${randomUUID()}`
-      await rt.write('effectCreate', sessionHandoffEffect({ effectId: id, sessionId, machineId, cloud }))
+      await rt.write(
+        'effectCreate',
+        sessionHandoffEffect({ effectId: id, sessionId, machineId, cloud }),
+      )
       return id
     },
     resume: async (sessionId) => await editSessionLifecycle(sessionId, 'running'),

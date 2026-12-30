@@ -4,7 +4,12 @@
  * ticket does not count as awake until admission commits, before the HTTP call.
  * Replaying an admitted job keeps its reservation and provider idempotency key.
  */
-import { type CloudCapacityWait, type MachineId, orderedProviders, type UserId } from '@podium/model'
+import {
+  type CloudCapacityWait,
+  type MachineId,
+  orderedProviders,
+  type UserId,
+} from '@podium/model'
 import type { CloudRuntimeProvider } from '../../cloud-runtime'
 import type { WorkspaceLimits } from '../../plugins'
 import type { SessionStore } from '../../store'
@@ -104,15 +109,20 @@ export async function waitForProvider(
 
 /** Capabilities are a cached sample for one size. Use them for provider
  * order and to throttle retries, never as authority to delete a disk. */
-export async function offersFor(store: SessionStore, provider: CloudRuntimeProvider, row: CloudMachineRow) {
+export async function offersFor(
+  store: SessionStore,
+  provider: CloudRuntimeProvider,
+  row: CloudMachineRow,
+) {
   if (row.capacityWait?.kind !== 'create') return
   const requested = row.requestedProvider
   if (requested && row.capacityWait.reason !== 'provider') return
   const capabilities = await provider.capabilities().catch(() => undefined)
   if (!capabilities) return { full: row.capacityWait.reason === 'provider' }
-  const order = !requested && row.purpose === 'sandbox'
-    ? (await store.settings.getSettings()).sandboxProviderOrder
-    : undefined
+  const order =
+    !requested && row.purpose === 'sandbox'
+      ? (await store.settings.getSettings()).sandboxProviderOrder
+      : undefined
   const matching = orderedProviders(capabilities.providers, order).filter(
     (p) => (!requested || p.id === requested) && p.sizes.includes(row.size),
   )

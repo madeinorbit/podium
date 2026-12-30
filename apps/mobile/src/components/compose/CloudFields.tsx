@@ -1,4 +1,4 @@
-import { resources, sizeLabel, type CloudPickerPlan } from '@podium/client-core/cloud-place'
+import { type CloudPickerPlan, resources, sizeLabel } from '@podium/client-core/cloud-place'
 import { CLOUD_MACHINE_SIZES, type CloudPlace } from '@podium/model'
 import { ComposeFieldRow } from './ComposeBody'
 

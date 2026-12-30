@@ -71,7 +71,6 @@ describe('hosted cloud runtime provider', () => {
       expect(new Headers(init?.headers).get('idempotency-key')).toBe('test:create:1')
   })
 
-
   it('returns null when the control plane does not know an operation', async () => {
     const provider = providerResponse({ status: 404, body: { error: 'not_found' } })
 

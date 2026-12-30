@@ -294,10 +294,15 @@ export const IssueContextMenu = observer(function IssueContextMenu({
   const handoffTo = (machineId: Placement, machineName: string, place?: CloudPlace): void => {
     if (!handoffSession) return
     onClose()
-    handOff(handoffSession.sessionId, machineId, {
-      session: sessionDisplayName(handoffSession),
-      machine: machineName,
-    }, place)
+    handOff(
+      handoffSession.sessionId,
+      machineId,
+      {
+        session: sessionDisplayName(handoffSession),
+        machine: machineName,
+      },
+      place,
+    )
   }
 
   // Every one of these is optimistic + outboxed (POD-781). The menu serves the

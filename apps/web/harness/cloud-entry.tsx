@@ -185,17 +185,26 @@ function Picker({
 }) {
   const [place, select] = useState<CloudPlace>({ size: 'medium' })
   const picker: CloudPicker = {
-    ...cloudPicker({
-      enabled: !disabled,
-      reason: disabled ? 'Upgrade to use Cloud' : undefined,
-      sizes: ['small', 'medium', 'large'],
-      sandboxChoices: ['task', 'own', 'named', 'parent'],
-      providers: [
-        { id: 'cloudkin', name: 'Cloudkin', sizes: ['small', 'medium', 'large'], state: 'connected' },
-        { id: 'boat', name: 'boat.dev', sizes: ['small', 'medium'], state: 'at-capacity' },
-        { id: 'example', name: 'Example provider', sizes: ['large'], state: 'connected' },
-      ],
-    }, {}, place),
+    ...cloudPicker(
+      {
+        enabled: !disabled,
+        reason: disabled ? 'Upgrade to use Cloud' : undefined,
+        sizes: ['small', 'medium', 'large'],
+        sandboxChoices: ['task', 'own', 'named', 'parent'],
+        providers: [
+          {
+            id: 'cloudkin',
+            name: 'Cloudkin',
+            sizes: ['small', 'medium', 'large'],
+            state: 'connected',
+          },
+          { id: 'boat', name: 'boat.dev', sizes: ['small', 'medium'], state: 'at-capacity' },
+          { id: 'example', name: 'Example provider', sizes: ['large'], state: 'connected' },
+        ],
+      },
+      {},
+      place,
+    ),
     pool,
     start: undefined,
     select,

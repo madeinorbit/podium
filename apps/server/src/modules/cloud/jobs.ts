@@ -189,9 +189,10 @@ async function callControlPlane(
       // Admission persisted this generation's choice, including for a
       // replacement. Replays must send the same provider with the same key.
       const asked = row.provider
-      const order = asked === null && row.purpose === 'sandbox'
-        ? (await store.settings.getSettings()).sandboxProviderOrder
-        : undefined
+      const order =
+        asked === null && row.purpose === 'sandbox'
+          ? (await store.settings.getSettings()).sandboxProviderOrder
+          : undefined
       const created = await provider.createMachine(
         {
           tenantId,

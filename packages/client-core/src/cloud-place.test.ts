@@ -23,7 +23,9 @@ it('remembers explicit choices but clears an unavailable, incompatible or hidden
   expect(cloudPicker(plan, last).place).toEqual({ provider: 'a', size: 'medium' })
   expect(cloudPicker(plan, last, { size: 'small', provider: 'a' }).place.provider).toBeUndefined()
   expect(cloudPicker(plan, last, { size: 'medium' }).place.provider).toBeUndefined()
-  expect(cloudPicker({ ...plan, providers: plan.providers?.slice(0, 1) }, last).provider).toBeUndefined()
+  expect(
+    cloudPicker({ ...plan, providers: plan.providers?.slice(0, 1) }, last).provider,
+  ).toBeUndefined()
   expect(cloudPicker(plan, { provider: 'gone' }).place.provider).toBeUndefined()
   expect(cloudPicker(plan, { provider: 'b' }).place.provider).toBe('b')
 })

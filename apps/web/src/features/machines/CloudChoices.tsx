@@ -108,7 +108,8 @@ const SandboxOptions = observer(function SandboxOptions({
   const { choices, options, named, selected, joined, selectedLabel, size, existing } =
     sandboxOptions(picker, picker.pool, place, adding, parentId)
   const providers = providerOptions(picker.providers, size)
-  const selectedProvider = providers.find((option) => option.value === place.provider && !option.disabled) ?? providers[0]
+  const selectedProvider =
+    providers.find((option) => option.value === place.provider && !option.disabled) ?? providers[0]
   return (
     <>
       {size && !existing && (
@@ -145,7 +146,9 @@ const SandboxOptions = observer(function SandboxOptions({
         <DropdownMenuSub>
           <DropdownMenuSubTrigger
             className="pl-7"
-            aria-label={['Provider', selectedProvider.label, selectedProvider.caption].filter(Boolean).join(', ')}
+            aria-label={['Provider', selectedProvider.label, selectedProvider.caption]
+              .filter(Boolean)
+              .join(', ')}
           >
             Provider
             <span className={`${MENU_HINT} truncate`}>{selectedProvider.label}</span>

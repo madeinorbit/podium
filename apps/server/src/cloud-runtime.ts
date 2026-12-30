@@ -314,11 +314,15 @@ export function createHostedCloudRuntimeProvider({
       // Older control planes strictly reject the new field before accepting a
       // create. Replay only that refusal, once, with the original idempotency key.
       if (
-        legacyBody && response.status === 400 && code === 'invalid_request' &&
-        Array.isArray(envelope.issues) && envelope.issues.some(
+        legacyBody &&
+        response.status === 400 &&
+        code === 'invalid_request' &&
+        Array.isArray(envelope.issues) &&
+        envelope.issues.some(
           (issue) => issue?.code === 'unrecognized_keys' && issue.keys?.includes('providers'),
         )
-      ) return call<T>(path, { ...init, body: legacyBody })
+      )
+        return call<T>(path, { ...init, body: legacyBody })
       const reason =
         code === 'quota_exceeded' && typeof envelope.reason === 'string'
           ? plainSentence(envelope.reason)
@@ -334,11 +338,15 @@ export function createHostedCloudRuntimeProvider({
     configured: true,
     capabilities: async () => await call<CloudCapabilities>('/v1/capabilities'),
     createMachine: async (body, idempotencyKey) =>
-      await call('/v1/cloud-machines', {
-        method: 'POST',
-        headers: { 'idempotency-key': idempotencyKey },
-        body: JSON.stringify(body),
-      }, body.providers ? JSON.stringify({ ...body, providers: undefined }) : undefined),
+      await call(
+        '/v1/cloud-machines',
+        {
+          method: 'POST',
+          headers: { 'idempotency-key': idempotencyKey },
+          body: JSON.stringify(body),
+        },
+        body.providers ? JSON.stringify({ ...body, providers: undefined }) : undefined,
+      ),
     requestOperation: async (runtimeId, body, idempotencyKey) =>
       await call(`/v1/runtimes/${encodeURIComponent(runtimeId)}/operations`, {
         method: 'POST',

@@ -122,51 +122,69 @@ export function useCloudHandoff() {
 }
 
 /** Keep the login sentence legible in either handoff submenu. */
-export function CloudHandoffItem({ hint, onSelect }: { hint?: string; onSelect: (place?: CloudPlace) => void }) {
+export function CloudHandoffItem({
+  hint,
+  onSelect,
+}: {
+  hint?: string
+  onSelect: (place?: CloudPlace) => void
+}) {
   const picker = useCloudPicker()
   const { size, provider } = picker.place
   const options = picker.sizes.length > 1 || !!picker.provider
   return (
     <>
-    <button
-      data-pressable
-      type="button"
-      role="menuitem"
-      className={`${MENU_ITEM} flex-col items-stretch gap-0.5`}
-      onClick={() => onSelect(options ? picker.place : undefined)}
-    >
-      <span className="flex items-center gap-2">
-        <Cloud size={14} aria-hidden="true" /> Cloud · own sandbox
-      </span>
-      {hint && <span className={`${MENU_SUBTEXT} whitespace-normal`}>{hint}</span>}
-    </button>
-    {options && (
-      <div className="grid gap-1 px-1 py-1 text-[11.5px]">
-        <label className="flex items-center justify-between gap-2">
-          Size
-          <select className="max-w-40 rounded border bg-chip p-1" value={size}
-            onChange={(event) => {
-              const next = picker.sizes.find((s) => s === event.target.value)
-              if (next) picker.select({ size: next, provider })
-            }}>
-            {picker.sizes.map((s) => <option key={s} value={s}>{sizeLabel[s]}</option>)}
-          </select>
-        </label>
-        {picker.provider && (
+      <button
+        data-pressable
+        type="button"
+        role="menuitem"
+        className={`${MENU_ITEM} flex-col items-stretch gap-0.5`}
+        onClick={() => onSelect(options ? picker.place : undefined)}
+      >
+        <span className="flex items-center gap-2">
+          <Cloud size={14} aria-hidden="true" /> Cloud · own sandbox
+        </span>
+        {hint && <span className={`${MENU_SUBTEXT} whitespace-normal`}>{hint}</span>}
+      </button>
+      {options && (
+        <div className="grid gap-1 px-1 py-1 text-[11.5px]">
           <label className="flex items-center justify-between gap-2">
-            Provider
-            <select className="max-w-40 rounded border bg-chip p-1" value={provider ?? ''}
-              onChange={(event) => picker.select({ size, provider: event.target.value || undefined })}>
-              {picker.providerOptions.map((option) => (
-                <option key={option.value} value={option.value} disabled={option.disabled}>
-                  {[option.label, option.caption].filter(Boolean).join(' · ')}
+            Size
+            <select
+              className="max-w-40 rounded border bg-chip p-1"
+              value={size}
+              onChange={(event) => {
+                const next = picker.sizes.find((s) => s === event.target.value)
+                if (next) picker.select({ size: next, provider })
+              }}
+            >
+              {picker.sizes.map((s) => (
+                <option key={s} value={s}>
+                  {sizeLabel[s]}
                 </option>
               ))}
             </select>
           </label>
-        )}
-      </div>
-    )}
+          {picker.provider && (
+            <label className="flex items-center justify-between gap-2">
+              Provider
+              <select
+                className="max-w-40 rounded border bg-chip p-1"
+                value={provider ?? ''}
+                onChange={(event) =>
+                  picker.select({ size, provider: event.target.value || undefined })
+                }
+              >
+                {picker.providerOptions.map((option) => (
+                  <option key={option.value} value={option.value} disabled={option.disabled}>
+                    {[option.label, option.caption].filter(Boolean).join(' · ')}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
     </>
   )
 }

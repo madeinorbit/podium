@@ -54,11 +54,13 @@ async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[], mult
           enabled: true,
           sizes: ['medium'],
           sandboxChoices,
-          providers: multiple ? [
-            { id: 'first', name: 'First', sizes: ['medium'], state: 'at-capacity' },
-            { id: 'small', name: 'Small only', sizes: ['small'], state: 'connected' },
-            { id: 'down', name: 'Offline', sizes: ['medium'], state: 'unavailable' },
-          ] : [],
+          providers: multiple
+            ? [
+                { id: 'first', name: 'First', sizes: ['medium'], state: 'at-capacity' },
+                { id: 'small', name: 'Small only', sizes: ['small'], state: 'connected' },
+                { id: 'down', name: 'Offline', sizes: ['medium'], state: 'unavailable' },
+              ]
+            : [],
         },
       }}
     >
@@ -72,8 +74,14 @@ async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[], mult
 it('offers a full provider, explains the wait and disables incompatible choices', async () => {
   await open(false, undefined, true)
   fireEvent.click(screen.getByRole('menuitem', { name: /Provider, Automatic.*First/ }))
-  expect((await screen.findByRole('menuitem', { name: /Small only.*Medium/ })).getAttribute('aria-disabled')).toBe('true')
-  expect(screen.getByRole('menuitem', { name: /Offline.*Unavailable/ }).getAttribute('aria-disabled')).toBe('true')
+  expect(
+    (await screen.findByRole('menuitem', { name: /Small only.*Medium/ })).getAttribute(
+      'aria-disabled',
+    ),
+  ).toBe('true')
+  expect(
+    screen.getByRole('menuitem', { name: /Offline.*Unavailable/ }).getAttribute('aria-disabled'),
+  ).toBe('true')
   fireEvent.click(screen.getByRole('menuitem', { name: /^First.*wait/ }))
   expect(screen.getByRole('menuitem', { name: /Provider, First/ })).toBeTruthy()
 })

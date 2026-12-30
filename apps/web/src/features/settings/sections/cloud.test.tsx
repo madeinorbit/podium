@@ -144,10 +144,14 @@ function open(admin: boolean) {
             pool,
             last: { machineId: 'laptop' },
             remember,
-            capabilities: { enabled: true, sizes: ['small', 'medium'], providers: [
-              { id: 'one', name: 'First', state: 'at-capacity', sizes: ['medium'] },
-              { id: 'two', name: 'Second', state: 'connected', sizes: ['medium'] },
-            ] },
+            capabilities: {
+              enabled: true,
+              sizes: ['small', 'medium'],
+              providers: [
+                { id: 'one', name: 'First', state: 'at-capacity', sizes: ['medium'] },
+                { id: 'two', name: 'Second', state: 'connected', sizes: ['medium'] },
+              ],
+            },
           }}
         >
           <CloudSection settings={normalizeSettings({})} patch={patch} openIssue={openIssue} />
@@ -186,7 +190,9 @@ it('opens a cloud task from the empty state and keeps consent with the member’
 
 it('saves a keyboard reorder as a workspace preference', async () => {
   const { patch } = open(true)
-  fireEvent.keyDown(await screen.findByRole('button', { name: 'Reorder Second' }), { key: 'ArrowUp' })
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Reorder Second' }), {
+    key: 'ArrowUp',
+  })
   expect(patch).toHaveBeenCalledWith({ sandboxProviderOrder: ['two', 'one'] })
 })
 

@@ -9,7 +9,13 @@ export function providerFull(reason: string) {
 }
 
 /** The control plane can include diagnostics. Only send recognizable, safe explanations. */
-export function providerSummary({ id, name, sizes, available, reason = '' }: CloudProviderOffer): SandboxProvider {
+export function providerSummary({
+  id,
+  name,
+  sizes,
+  available,
+  reason = '',
+}: CloudProviderOffer): SandboxProvider {
   const base = { id, name, sizes }
   if (available) return { ...base, state: 'connected' }
   if (providerFull(reason)) return { ...base, state: 'at-capacity' }

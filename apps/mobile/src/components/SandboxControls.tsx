@@ -23,9 +23,9 @@ import type { MobileTrpc } from '../client/trpc'
 import { useCloudPicker } from '../client/use-cloud-picker'
 import { color, font, sans } from '../theme/theme'
 import { BottomSheet } from './BottomSheet'
+import { MoveFailureNotice } from './CommandStatusStrip'
 import { CloudFields } from './compose/CloudFields'
 import { Cloud } from './icons'
-import { MoveFailureNotice } from './CommandStatusStrip'
 import { PressableScale } from './PressableScale'
 import { type PowerHandle, powerChoice, SandboxChip } from './SandboxChip'
 import type { ScreenMenuItem } from './screen-actions'
@@ -51,15 +51,22 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
   const [moving, setMoving] = useState<SessionId>()
   const [place, setPlace] = useState<CloudPlace>()
   const picker = useCloudPicker(place, movable)
-  const target = movable && session && picker.supports(session.agentKind) ? session.sessionId : undefined
-  const move = useMemo<ScreenMenuItem | undefined>(() => target ? {
-    label: 'Move to Cloud',
-    icon: Cloud,
-    onPress: () => {
-      setPlace(undefined)
-      setMoving(target)
-    },
-  } : undefined, [target])
+  const target =
+    movable && session && picker.supports(session.agentKind) ? session.sessionId : undefined
+  const move = useMemo<ScreenMenuItem | undefined>(
+    () =>
+      target
+        ? {
+            label: 'Move to Cloud',
+            icon: Cloud,
+            onPress: () => {
+              setPlace(undefined)
+              setMoving(target)
+            },
+          }
+        : undefined,
+    [target],
+  )
   const choice = box && box.state !== 'Deleted' ? powerChoice(box, session) : undefined
   const machineId = box?.machine.id
   const hint = box ? ['Cloud', box.state, box.sharingLabel].filter(Boolean).join(' · ') : undefined
@@ -112,7 +119,10 @@ export function useSandboxMenu(address: { sessionId?: string; issueId?: string }
 }
 
 function CloudMove({
-  session, picker, choose, close,
+  session,
+  picker,
+  choose,
+  close,
 }: {
   session: SessionModel
   picker: ReturnType<typeof useCloudPicker>
@@ -143,9 +153,20 @@ function CloudMove({
         <Text style={{ ...sans(400), fontSize: font.small, color: color.textDim }}>
           {picker.status(session.agentKind).description}
         </Text>
-        {failure && <Text accessibilityRole="alert" style={{ color: color.danger }}>{failure}</Text>}
+        {failure && (
+          <Text accessibilityRole="alert" style={{ color: color.danger }}>
+            {failure}
+          </Text>
+        )}
         <PressableScale accessibilityRole="button" disabled={busy} onPress={() => void submit()}>
-          <Text style={{ ...sans(600), fontSize: font.body, color: color.accentTint, paddingVertical: 10 }}>
+          <Text
+            style={{
+              ...sans(600),
+              fontSize: font.body,
+              color: color.accentTint,
+              paddingVertical: 10,
+            }}
+          >
             {busy ? 'Moving…' : 'Move to Cloud'}
           </Text>
         </PressableScale>

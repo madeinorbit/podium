@@ -2,7 +2,13 @@ import { AnswerRefresh } from '@podium/client-graph/answer-refresh'
 import { RequestAnswer } from '@podium/client-graph/request-answer'
 import { BUNDLED_DESCRIPTORS } from '@podium/harness/browser'
 import { deadlineClock } from '@podium/mobx-helpers'
-import { type CredentialView, type IssueId, orderedProviders, type SandboxProvider, sandboxLoginStatus } from '@podium/model'
+import {
+  type CredentialView,
+  type IssueId,
+  orderedProviders,
+  type SandboxProvider,
+  sandboxLoginStatus,
+} from '@podium/model'
 import type { HarnessAgent, PodiumSettings } from '@podium/runtime'
 import { GripVertical } from 'lucide-react'
 import { observer } from 'mobx-react-lite'
@@ -86,7 +92,9 @@ function ProviderRows({
                 }}
                 onPointerMove={(event) => {
                   if (!event.currentTarget.hasPointerCapture(event.pointerId)) return
-                  const row = document.elementFromPoint(event.clientX, event.clientY)?.closest<HTMLElement>('[data-provider-position]')
+                  const row = document
+                    .elementFromPoint(event.clientX, event.clientY)
+                    ?.closest<HTMLElement>('[data-provider-position]')
                   if (row) setDrag({ from: index, to: Number(row.dataset.providerPosition) })
                 }}
                 onPointerUp={() => {
@@ -101,7 +109,9 @@ function ProviderRows({
           </div>
         )
       })}
-      <span className="sr-only" role="status">{announcement}</span>
+      <span className="sr-only" role="status">
+        {announcement}
+      </span>
     </>
   )
 }
@@ -123,11 +133,13 @@ function Providers({
   return (
     <SettingsPageSection id="cloud-providers">
       <Section
-        title={admin ? "Provider order and limits" : "Provider order"}
+        title={admin ? 'Provider order and limits' : 'Provider order'}
         list
-        hint={save && providers && providers.length > 1
-          ? 'Drag a provider or use the up and down arrow keys to change the order for this workspace. Automatic uses the first provider with room for the selected size.'
-          : 'Automatic uses the first provider with room for the selected size.'}
+        hint={
+          save && providers && providers.length > 1
+            ? 'Drag a provider or use the up and down arrow keys to change the order for this workspace. Automatic uses the first provider with room for the selected size.'
+            : 'Automatic uses the first provider with room for the selected size.'
+        }
       >
         {!providers ? (
           <div className="settings-list-note flex flex-wrap items-center justify-between gap-2">
@@ -380,7 +392,7 @@ export const CloudSection = observer(function CloudSection({ settings, patch, op
           )}
         </Section>
       </SettingsPageSection>
-      {(admin || providers?.length) ? (
+      {admin || providers?.length ? (
         <Providers
           admin={details}
           providers={providers}
