@@ -241,8 +241,8 @@ describe('tauri desktop config', () => {
     expect(bootstrapSource).toContain('url.host_str().is_none()')
     expect(bootstrapSource).toContain('matches!(url.path(), "blank" | "srcdoc")')
 
-    // Artifact previews are sandboxed srcdoc frames. WebKit reports their hostless document URL
-    // through the same callback as top-level navigation, so this is part of the transport contract.
+    // Repository previews use srcdoc. Artifact previews use a separate sandbox
+    // that must keep its opaque origin.
     expect(htmlFilePanelSource).toContain("const isArtifact = scope.kind === 'artifact'")
     expect(htmlFilePanelSource).toContain('const allowScripts = !isArtifact && scriptsRunFor === tabId')
     expect(htmlFilePanelSource).toContain("sandbox={allowScripts ? 'allow-scripts allow-forms allow-modals' : ''}")
