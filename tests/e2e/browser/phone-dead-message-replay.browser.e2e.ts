@@ -179,8 +179,8 @@ test('a send to a deleted session posts once, toasts once, and leaves no queued 
   await expect(composer).toBeVisible({ timeout: 60_000 })
 
   // Connected once, then cut: a link that was never up is not reported as down.
-  await expect(page.getByText('live', { exact: true })).toBeVisible({ timeout: 60_000 })
-  expect(open.size).toBeGreaterThanOrEqual(2)
+  // A caught-up conversation now omits its status. Wait for both real sockets.
+  await expect.poll(() => open.size, { timeout: 60_000 }).toBeGreaterThanOrEqual(2)
   cutSocket = true
   for (const websocket of open) void websocket.close(outage)
 
