@@ -248,7 +248,7 @@ export function harnessEnv(
     base,
     ownerFile: harnessOwnerFile(base),
     stateDir: join(base, 'state'),
-    abducoSocketDir: join(base, 'abduco'),
+    abducoSocketDir: join(base, 'a'),
     discoveryHomeDir,
     codexHomeDir,
     codexRolloutRoot: join(codexHomeDir, 'sessions'),

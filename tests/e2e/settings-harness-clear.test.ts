@@ -229,6 +229,7 @@ describe('harness clears through the web save and HTTP transport', () => {
 
 describe('optional instance resets through the web save and HTTP transport', () => {
   const configured = {
+    sandboxProviderOrder: ['provider-a', 'provider-b'],
     'transcripts.mirror': false,
     'deployment.authOpenMode': true,
     'deployment.updateChannel': 'dev',
@@ -292,8 +293,8 @@ describe('optional instance resets through the web save and HTTP transport', () 
         expect(readSettingsLeaf(previous, path)).toEqual(value)
       }
       for (const [path, value] of Object.entries(configured)) {
-        expect(readSettingsLeaf(previous, path)).toBe(value)
-        expect(readSettingsLeaf(await store.settings.getSettings(), path)).toBe(value)
+        expect(readSettingsLeaf(previous, path)).toEqual(value)
+        expect(readSettingsLeaf(await store.settings.getSettings(), path)).toEqual(value)
       }
       for (const path of Object.keys(personalConfigured)) {
         expect(readSettingsLeaf(await store.settings.getSettings(), path)).toBeUndefined()
