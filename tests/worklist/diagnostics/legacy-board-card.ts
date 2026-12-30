@@ -106,7 +106,7 @@ export function readLegacyBoardCard(
       readTime = Date.parse(readAt ?? '')
     let unread = !Number.isFinite(readTime) || Date.parse(value.updatedAt) > readTime
     if (!pool.graph.many('issue', id, 'pageSessions')[Symbol.iterator]().next().done) {
-      const activity = pool.visibleInputs.seatSummary?.(id).activity
+      const activity = pool.visibleInputs.seatSummary?.(id).turnFinishedMs
       if (activity != null && activity > readTime) unread = true
     }
     const byPhase: Record<string, number> = {}
@@ -118,7 +118,7 @@ export function readLegacyBoardCard(
       total++
       const phase = countedWord(pool.sessionObject(sid).standing)
       byPhase[phase] = (byPhase[phase] ?? 0) + 1
-      if (Date.parse(seat.lastActiveAt) > readTime) unread = true
+      if (Date.parse(pool.sessionObject(sid).turnFinishedAt ?? '') > readTime) unread = true
     }
     return {
       ...value,

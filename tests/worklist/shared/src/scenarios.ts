@@ -1014,7 +1014,7 @@ export function captureSnapshot(engine: ScenarioEngine['engine']): ScenarioSnaps
     ),
     sessions: snap.sessions.map((s) => ({
       sessionId: s.sessionId,
-      lastActiveAt: s.lastActiveAt,
+      lastActiveAt: s.activityAt,
       phase: (s.agentState as { phase?: unknown } | undefined)?.phase ?? null,
     })),
     selectedIssueId: snap.selectedIssueId as unknown as string | null,

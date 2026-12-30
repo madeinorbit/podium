@@ -72,7 +72,7 @@ const seat = (
   status: 'live',
   cwd: '/synthetic',
   createdAt: STAMP,
-  lastActiveAt: STAMP,
+  activityAt: STAMP,
   agentKind: 'codex',
   ...patch,
 })
