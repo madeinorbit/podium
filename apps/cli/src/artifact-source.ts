@@ -1,5 +1,5 @@
 import { lstat, open, readdir } from 'node:fs/promises'
-import { basename, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { ArtifactSource } from '@podium/issue-client'
 import {
   ARTIFACT_BUNDLE_CAP_BYTES,
@@ -7,6 +7,7 @@ import {
   ARTIFACT_FILE_COUNT_CAP,
   ARTIFACT_UPLOAD_CHUNK_BYTES,
 } from '@podium/model'
+import { filesOfPage } from './artifact-references'
 
 /** Local IO belongs to the CLI, never the shared in-process MCP command table. */
 export async function readArtifactSource(
@@ -93,6 +94,16 @@ export async function readArtifactSource(
     })
   }
   await walk(root, '')
+  // One page is attached with the files it shows and links to, as a bundle that opens on it.
+  if (/\.html?$/i.test(root) && files[0]?.path === basename(root)) {
+    for (const file of await filesOfPage(root))
+      await walk(file, relative(dirname(root), file).split(sep).join('/'))
+    return {
+      path: name ?? (isAbsolute(source) ? basename(root) : source),
+      entry: basename(root),
+      files,
+    }
+  }
   const first = files[0]
   if (!first) throw new Error('artifact directory has no files')
   const entry =

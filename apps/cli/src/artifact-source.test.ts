@@ -75,6 +75,53 @@ describe('CLI artifact sources', () => {
     await expect(readArtifactSource(dir)).rejects.toThrow('symbolic links')
   })
 
+  it('attaches a page with the files it shows and links to, and nothing else beside it', async () => {
+    const dir = await temp()
+    await mkdir(join(dir, 'site', 'img'), { recursive: true })
+    const page = join(dir, 'site', 'report.html')
+    await writeFile(
+      page,
+      `<link rel="stylesheet" href="style.css?v=2"><script src='./app.js'></script>
+       <img src="img/a%20b.png" srcset="img/a.png 1x, img/c.png 2x"><a href="detail.html#top">d</a>
+       <a href="https://example.com/x.html">e</a><a href="../outside.html">o</a><a href=".env.json">s</a>
+       <img src="img/missing.png"><script>const t = '<img src="img/unused.png">'</script>`,
+    )
+    await writeFile(
+      join(dir, 'site', 'style.css'),
+      '@import "base.css";a{background:url(img/bg.svg)}',
+    )
+    await writeFile(join(dir, 'site', 'detail.html'), '<img src="/img/d.png">')
+    for (const file of [
+      'base.css',
+      'app.js',
+      '.env.json',
+      'notes.md',
+      'img/a b.png',
+      'img/a.png',
+      'img/c.png',
+      'img/bg.svg',
+      'img/d.png',
+      'img/unused.png',
+    ])
+      await writeFile(join(dir, 'site', file), 'x')
+    await writeFile(join(dir, 'outside.html'), 'x')
+    const source = await readArtifactSource(page)
+    expect(source.path).toBe('report.html')
+    expect(source.entry).toBe('report.html')
+    expect(source.files.map((file) => file.path)).toEqual([
+      'report.html',
+      'app.js',
+      'base.css',
+      'detail.html',
+      'img/a b.png',
+      'img/a.png',
+      'img/bg.svg',
+      'img/c.png',
+      'img/d.png',
+      'style.css',
+    ])
+  })
+
   it('detects a changed source and aborts the unpublished upload', async () => {
     const dir = await temp()
     const file = join(dir, 'report.md')
