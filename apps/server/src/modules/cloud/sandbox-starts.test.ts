@@ -272,6 +272,22 @@ describe('a start in the cloud', () => {
     expect(await w.store.cloudMachines.all()).toHaveLength(1)
   })
 
+  it('honors Automatic for a separate agent on a task with a pinned provider', async () => {
+    const w = await world()
+    const place = { provider: 'boat' }
+    const id = await w.file(place)
+    const sandbox = await w.registry.services.sandboxes.place({
+      by: 'agent',
+      owner: w.alice,
+      place: { sandbox: 'own', size: 'medium' },
+      task: { id, ref: 'TASK-1', place, machineId: w.laptop, started: true },
+    })
+    await w.store.transact(() => sandbox.create())
+    expect(await w.store.cloudMachines.get(sandbox.machineId)).toMatchObject({
+      requestedProvider: null,
+    })
+  })
+
   it('takes back the sleeping sandbox of a failed start only for the same task and wish', async () => {
     const w = await world()
     const { store, alice } = w

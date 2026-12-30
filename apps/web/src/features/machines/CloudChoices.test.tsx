@@ -62,19 +62,24 @@ it('reflects an admin’s synced order change in an open picker', async () => {
   workspace.dispose()
 })
 
-function Menu({ adding }: { adding: boolean }) {
+function Menu({ adding, taskMachineId }: { adding: boolean; taskMachineId?: string }) {
   const picker = useCloudPicker()
   return (
     <DropdownMenu modal={false}>
       <DropdownMenuTrigger>Machine</DropdownMenuTrigger>
       <DropdownMenuContent>
-        <CloudChoices picker={picker} adding={adding} />
+        <CloudChoices picker={picker} adding={adding} taskMachineId={taskMachineId} />
       </DropdownMenuContent>
     </DropdownMenu>
   )
 }
 
-async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[], multiple = false) {
+async function open(
+  adding: boolean,
+  sandboxChoices?: SandboxChoiceOffer[],
+  multiple = false,
+  taskMachineId?: string,
+) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
   pool.apply({
     type: 'update',
@@ -112,12 +117,23 @@ async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[], mult
         },
       }}
     >
-      <Menu adding={adding} />
+      <Menu adding={adding} taskMachineId={taskMachineId} />
     </CloudContext.Provider>,
   )
   fireEvent.click(screen.getByRole('button', { name: 'Machine' }))
   await screen.findByRole('menuitem', { name: /^Cloud/ })
 }
+
+it('offers placement for an agent when the task runs on an ordinary machine', async () => {
+  await open(true, ['task', 'own'], true, 'local')
+  expect(screen.getByRole('menuitem', { name: /Provider, Automatic/ })).toBeTruthy()
+  expect(screen.getByRole('menuitem', { name: /Size, Medium/ })).toBeTruthy()
+})
+
+it('has no provider choice when joining the existing task sandbox', async () => {
+  await open(true, ['task', 'own'], true, 'box')
+  expect(screen.queryByRole('menuitem', { name: /Provider,/ })).toBeNull()
+})
 
 it('offers a full provider, explains the wait and disables incompatible choices', async () => {
   await open(false, undefined, true)
