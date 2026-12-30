@@ -28,7 +28,7 @@
  * the turn again from the state of that moment, and one past `by` ends the process at once.
  */
 import { createLogger } from '@podium/logger'
-import { type AgentRuntimeState, asSessionId, type SessionId } from '@podium/model'
+import { type AgentState, asSessionId, hasTurnEnded, type SessionId } from '@podium/model'
 import {
   SessionParkCommandBody,
   type SessionParkCommandResult,
@@ -52,9 +52,9 @@ export interface SessionParkCommandDeps {
   /** End the session's process; true once its end is confirmed (`endSessionProcess`). */
   endProcess(sessionId: SessionId, durableLabel: string): Promise<boolean>
   /** This daemon's stored agent state of the session (an access stop's turn). */
-  state?(sessionId: SessionId): AgentRuntimeState | undefined
+  state?(sessionId: SessionId): AgentState | undefined
   /** Hear every change of a stored agent state. Returns the unsubscribe. */
-  onStateChange?(listener: (sessionId: SessionId, state: AgentRuntimeState) => void): () => void
+  onStateChange?(listener: (sessionId: SessionId) => void): () => void
   /** How often a wait checks that the process is still there. */
   processCheckMs?: number
   now?(): number
@@ -68,16 +68,10 @@ const result = (wasRunning: boolean, waited?: SessionStopWait): SessionParkComma
   ...(waited ? { waited } : {}),
 })
 
-/**
- * The turn has ended, by this daemon's state: the agent is not working or compacting (waiting on
- * a person counts as between turns, as the server's stop always judged it), or a later turn
- * than `turn` began. A session with no state has no turn to wait for.
- */
-const turnEnded = (state: AgentRuntimeState | undefined, turn: string | undefined): boolean => {
-  if (state === undefined) return true
-  if (state.phase !== 'working' && state.phase !== 'compacting') return true
-  return turn !== undefined && state.turnStartedAt !== undefined && state.turnStartedAt !== turn
-}
+/** An access stop waits while the named turn works. A pause for the person ends
+ * this wait, even though a user interrupt can still reach a blocked turn. */
+const turnEnded = (state: AgentState | undefined, turn: string | undefined): boolean =>
+  state?.state !== 'working' || hasTurnEnded(state, turn)
 
 export function sessionParkCommand(
   deps: SessionParkCommandDeps,

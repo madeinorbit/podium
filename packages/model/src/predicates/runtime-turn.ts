@@ -3,6 +3,7 @@
  * which still folds its events into that form. Every other reader asks `turnOpen` of an
  * `AgentState`. Goes with the old detection.
  */
+import { type AgentState, turnOpen } from '../entities/agent-state'
 import type { AgentRuntimeState } from '../entities/session'
 
 /**
@@ -65,11 +66,11 @@ export function withTurnMarker<S extends AgentRuntimeState>(prev: S | undefined,
  * one spelling, so the moments are compared and not the texts (POD-9450).
  */
 export function hasTurnEnded(
-  state: AgentRuntimeState | null | undefined,
+  state: AgentState | AgentRuntimeState | null | undefined,
   turn: string | undefined,
 ): boolean {
-  if (!isTurnOpen(state)) return true
-  const now = state?.turnStartedAt
+  if (!state || !('state' in state ? turnOpen(state) : isTurnOpen(state))) return true
+  const now = state.turnStartedAt
   return (
     turn !== undefined && now !== undefined && now !== turn && Date.parse(now) !== Date.parse(turn)
   )

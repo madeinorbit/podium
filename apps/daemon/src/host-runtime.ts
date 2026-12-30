@@ -1664,7 +1664,7 @@ export async function createDaemonHostRuntime(args: {
       'session.interrupt',
       sessionInterruptCommand({
         handle: (sessionId) => ctx.agentRuntime?.handleFor(sessionId),
-        state: (sessionId) => agentStateOwner.current(sessionId),
+        state: (sessionId) => agentStateOwner.readAgent(sessionId),
         onStateChange: (listener) => agentStateOwner.onChange(listener),
         shellAbort: async (sessionId) => {
           if ((await bindingStore.read(sessionId))?.agentKind !== 'shell') return undefined
@@ -2688,7 +2688,7 @@ export async function createDaemonHostRuntime(args: {
       alive: (sessionId) => sessionProcessAlive(sessionId),
       endProcess: (sessionId, durableLabel) => endSessionProcess(ctx, sessionId, durableLabel),
       // An access stop that lets the turn end (POD-7880) waits on this daemon's turn marker.
-      state: (sessionId) => agentStateOwner?.current(sessionId),
+      state: (sessionId) => agentStateOwner?.readAgent(sessionId),
       onStateChange: (listener) => agentStateOwner?.onChange(listener) ?? (() => undefined),
     }),
   )
