@@ -343,6 +343,7 @@ describe('the legs of a move on two machines', () => {
   it('a draft with nothing of its own: no worktree is made, and an abort leaves the folder', async () => {
     const w = await world()
     git(w.origin, 'worktree', 'remove', '--force', w.worktree)
+    git(w.origin, 'branch', '-D', 'issue/7-x')
     const chat = join(
       w.source.home,
       '.claude/projects',

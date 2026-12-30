@@ -5184,12 +5184,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "per-user-state"
+        "visibility": "per-user-state",
+        "projectFolder": {
+          "work": false,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"agent\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"per-user-state\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"agent\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"per-user-state\",\"projectFolder\":{\"work\":false,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffManifest",
@@ -5227,12 +5236,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "owned-compute"
+        "visibility": "owned-compute",
+        "projectFolder": {
+          "work": true,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"machine\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"owned-compute\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"machine\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"owned-compute\",\"projectFolder\":{\"work\":true,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffManifest",
@@ -5270,12 +5288,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "deployment-substrate"
+        "visibility": "deployment-substrate",
+        "projectFolder": {
+          "work": false,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"exported.by.actor.job\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"deployment-substrate\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"exported.by.actor.job\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"deployment-substrate\",\"projectFolder\":{\"work\":false,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffManifestV1",
@@ -5410,12 +5437,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "personal"
+        "visibility": "personal",
+        "projectFolder": {
+          "work": true,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"user\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"personal\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"claude-code\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"user\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"personal\",\"projectFolder\":{\"work\":true,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffManifestV2",
@@ -5453,12 +5489,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "per-user-state"
+        "visibility": "per-user-state",
+        "projectFolder": {
+          "work": false,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"agent\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"per-user-state\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"agent\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"per-user-state\",\"projectFolder\":{\"work\":false,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffManifestV2",
@@ -5496,12 +5541,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "owned-compute"
+        "visibility": "owned-compute",
+        "projectFolder": {
+          "work": true,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"machine\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"owned-compute\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"machine\",\"id\":\"exported.by.actor.id\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"owned-compute\",\"projectFolder\":{\"work\":true,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffManifestV2",
@@ -5539,12 +5593,21 @@
           }
         },
         "owner": "owner",
-        "visibility": "deployment-substrate"
+        "visibility": "deployment-substrate",
+        "projectFolder": {
+          "work": false,
+          "branches": [
+            {
+              "name": "projectFolder.branches[0].name",
+              "sha": "projectFolder.branches[0].sha"
+            }
+          ]
+        }
       },
       "parseAdded": {},
       "parseChanged": {},
       "parseDropped": {},
-      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"exported.by.actor.job\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"deployment-substrate\"}"
+      "encoded": "{\"format\":2,\"sessionId\":\"sessionId\",\"agentKind\":\"codex\",\"resume\":{\"kind\":\"resume.kind\",\"value\":\"resume.value\"},\"transcriptFilename\":\"transcriptFilename\",\"transcriptRelativeDir\":\"transcriptRelativeDir\",\"repoId\":\"repoId\",\"branch\":\"branch\",\"headSha\":\"headSha\",\"snapshotSha\":\"snapshotSha\",\"snapshotFlattened\":true,\"worktreeName\":\"worktreeName\",\"worktreeRelativePath\":\"worktreeRelativePath\",\"cwdSubpath\":\"cwdSubpath\",\"bundleBase\":[\"bundleBase[0]\"],\"title\":\"title\",\"issueId\":\"issueId\",\"sourceMachineId\":\"sourceMachineId\",\"exported\":{\"at\":\"exported.at\",\"by\":{\"actor\":{\"kind\":\"system\",\"job\":\"exported.by.actor.job\"},\"onBehalfOf\":\"exported.by.onBehalfOf\"}},\"owner\":\"owner\",\"visibility\":\"deployment-substrate\",\"projectFolder\":{\"work\":false,\"branches\":[{\"name\":\"projectFolder.branches[0].name\",\"sha\":\"projectFolder.branches[0].sha\"}]}}"
     },
     {
       "schema": "HandoffRefusalReason",
