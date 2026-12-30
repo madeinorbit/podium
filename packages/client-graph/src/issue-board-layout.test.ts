@@ -350,6 +350,7 @@ it('keeps a drawn card flat through archived session history while preserving un
         agentKind: 'codex',
         archived: true,
         activityAt: new Date(now).toISOString(),
+        turnFinishedAt: new Date(now).toISOString(),
         agentState: { state: 'idle' },
       },
     }))

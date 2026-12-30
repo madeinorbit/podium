@@ -31,7 +31,7 @@ import { createMemoryRouterWindow } from '@podium/client-core/router'
 import type { ClientRuntime, VisibilitySource } from '@podium/client-core/runtime-root'
 import { machineAndRepoRecords } from '@podium/client-core/test-support/machine-records'
 import { fullDevice } from '@podium/client-graph/full-device-fixture'
-import { reportAgents } from '@podium/client-graph/live-fixture'
+import { liveFixture, reportAgents } from '@podium/client-graph/live-fixture'
 import type { MobxPool } from '@podium/client-graph/pool'
 import {
   asUserId,
@@ -358,7 +358,10 @@ export async function renderWithMobileStore(children: ReactNode, fixture: Mobile
     // What each running agent does arrives on the activity feed, not on its record.
     await act(async () => {
       if (!pool) return
-      const reported = reportAgents(pool, undefined, replica, seededReplica?.runningSessions)
+      const reported = liveFixture(pool)
+      if ('bindAgentFeed' in replica && typeof replica.bindAgentFeed === 'function')
+        replica.bindAgentFeed(reported.live)
+      else reportAgents(pool, undefined, fixture.replica)
       for (const id of fixture.linkedMachines ?? []) reported.online(id, true)
     })
     // Paint may ask for cold inputs after source attachment. Settle the production

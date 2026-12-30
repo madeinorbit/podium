@@ -1,6 +1,8 @@
 /** Component-fixture writer over the same cache/event boundary as the kernel.
  * Only tests seed metadata this way; production facade write refusal stays intact. */
-import { storedSession } from '@podium/client-core/demo'
+import type { ActivityFeedFrame, LiveStore } from '@podium/client-core/live'
+import type { ActivityFeedEntry } from '@podium/protocol'
+import { fixtureFeedEntry, storedSession } from '@podium/client-core/demo'
 import {
   createKernelReplica,
   createSideCache,
@@ -16,9 +18,12 @@ import type { EntityRecord } from '@podium/sync/replica'
 
 export function createMobileTestReplica(
   options: { transcripts?: StoreTranscriptCache } = {},
-): Replica & { readonly runningSessions: ReadonlySet<string>; finishBootstrap(): void } {
+): Replica & { bindAgentFeed(live: LiveStore): void; finishBootstrap(): void } {
   const records = new Map<string, EntityRecord>()
-  const runningSessions = new Set<string>()
+  // Prepare the live reports in the same pass that installs the session records.
+  // Bootstrap arrives before the provider attaches its store.
+  let live: LiveStore | undefined
+  const pending: ActivityFeedFrame[] = []
   let seq = 0
   const key = (entity: string, id: string) => `${entity}:${id}`
   const replica = createKernelReplica({
@@ -33,10 +38,12 @@ export function createMobileTestReplica(
   })
   function applyChanges<K extends ReplicaKind>(kind: K, rows: ReplicaRows[K][], removed: string[]) {
     const entity = entityForKind(kind)
+    const changed: ActivityFeedEntry[] = []
+    const stopped: string[] = []
     replica.batch(() => {
       for (const id of removed) {
         if (!records.delete(key(entity, id))) continue
-        if (kind === 'sessions') runningSessions.delete(id)
+        if (kind === 'sessions') stopped.push(id)
         replica.onKernelEvent({ type: 'removed', entity, entityId: id })
       }
       for (const row of rows) {
@@ -45,19 +52,28 @@ export function createMobileTestReplica(
           address = key(entity, entityId)
         if (records.get(address)?.value === value) continue
         if (kind === 'sessions') {
-          const { status } = row as ReplicaRows['sessions']
-          if (status === 'live' || status === 'starting') runningSessions.add(entityId)
-          else runningSessions.delete(entityId)
+          const entry = fixtureFeedEntry(row as ReplicaRows['sessions'])
+          if (entry) changed.push(entry)
+          else stopped.push(entityId)
         }
         const record = { entity, entityId, value, provenance: { seq: ++seq } }
         records.set(address, record)
         replica.onKernelEvent({ type: 'upserted', record, readmitted: false })
       }
     })
+    if (changed.length || stopped.length) {
+      const frame = { kind: 'update', changed, removed: stopped } as const
+      if (live) live.applyActivityFeed([frame])
+      else pending.push(frame)
+    }
   }
   return Object.assign(replica, {
     applyChanges,
-    runningSessions,
+    bindAgentFeed(store: LiveStore) {
+      live = store
+      live.applyActivityFeed(pending)
+      pending.length = 0
+    },
     finishBootstrap() {
       replica.onKernelEvent({
         type: 'bootstrap-installed',

@@ -40,7 +40,7 @@ import {
   ServerProfileContext,
   type ServerProfileContextValue,
 } from '../client/server-profile-context'
-import { renderWithMobileStore } from '../client/test-support'
+import { renderWithMobileStore, SilentSocket } from '../client/test-support'
 import type { MobileTrpc } from '../client/trpc'
 
 const state = vi.hoisted(() => ({
@@ -471,6 +471,14 @@ it('three mounted phone screens keep cumulative legacy derivations at zero (ON=t
   state.missionId = root.id
   state.host = createMobilePool(false)
 
+  // The fake server stays connected through all the checkpoints, including
+  // the minute advanced by the label-clock check. Answer both sockets' pings.
+  const send = SilentSocket.prototype.send
+  vi.spyOn(SilentSocket.prototype, 'send').mockImplementation(function (this: SilentSocket, data) {
+    send.call(this, data)
+    if (JSON.parse(data).type === 'ping')
+      queueMicrotask(() => this.recv(JSON.stringify({ type: 'pong' })))
+  })
   const now = vi.spyOn(Date, 'now').mockReturnValue(corpus.fixedNow)
   const phases: { phase: string; publications: number; derivations: number; rows: number }[] = []
   let release!: () => void
