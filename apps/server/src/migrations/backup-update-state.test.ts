@@ -107,6 +107,15 @@ describe('the update a pre-update backup was taken in', () => {
     db.close()
   })
 
+  it('is removed from a backup that a second attempt reused', () => {
+    const { db, file, dir } = updating()
+    expect(() => runDrizzleMigrations(db, [BASE, BROKEN], { dbPath: file })).toThrow()
+    runDrizzleMigrations(db, [BASE, NEXT], { dbPath: file })
+    // Still the one backup of the first attempt, now without the update.
+    expect(rowsOf(onlyBackup(dir), dir).operations).toHaveLength(3)
+    db.close()
+  })
+
   it('is removed at the next start when the server died right after the migrations', () => {
     const { db, file, dir } = updating()
     expect(() => runDrizzleMigrations(db, [BASE, BROKEN], { dbPath: file })).toThrow()
