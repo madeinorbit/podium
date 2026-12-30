@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 import { build } from 'vite'
 
+const providers = process.argv.includes('--providers')
 const workspace = process.argv.includes('--workspace')
 const output = resolve(process.argv[2] ?? '.artifacts/cloud')
 mkdirSync(output, { recursive: true })
@@ -47,7 +48,7 @@ try {
     await workspaceShots(url)
   } else
     for (const width of [1024, 390])
-      for (const theme of ['light', 'dark']) {
+      for (const theme of providers ? ['light'] : ['light', 'dark']) {
         const page = await browser.newPage({
           viewport: { width, height: 844 },
           serviceWorkers: 'block',
@@ -85,6 +86,18 @@ try {
         await page.evaluate(() => document.fonts.ready)
         await expect(page.getByText('Shared by 2', { exact: false })).toBeVisible()
         await expect(page.getByText('Signing in')).toBeVisible()
+        if (providers) {
+          await button('New task').click()
+          await item(/^Provider, Automatic/).focus()
+          await page.keyboard.press('ArrowRight')
+          await expect(item(/^boat.dev.*wait/)).toBeEnabled()
+          await expect(item(/^Example provider/)).toBeDisabled()
+          await shot('provider')
+          await item(/^boat.dev.*wait/).click()
+          await expect(item(/^Provider, boat.dev/)).toBeVisible()
+          await page.close()
+          continue
+        }
         await shot('steps')
         for (const [name, option, file] of [
           ['New task', /Size, Medium/, 'size'],

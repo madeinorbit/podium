@@ -115,8 +115,14 @@ A placement is a machine id or the word `cloud`, with an optional sandbox choice
 - a task that is not started yet stores the wish (the task's placement), so it starts there later.
 
 Optional with `cloud`: `sandbox` (`task`, `own`, `parent` or a sandbox's id), `size` (`small` 2 vCPU 4 GB, `medium` 4/8, `large` 8/16; default `medium`)
-and `provider` (default: automatic). Size is offered in the picker's second line; the provider only
-in Settings and on the CLI.
+and `provider` (default: automatic). When several providers are configured, Provider appears
+beside Size for new sandboxes. A full provider still accepts starts and queues them. The picker
+remembers size and provider. Joining a sandbox uses its existing size and provider.
+
+Admins can drag a provider or press the arrow keys in Settings → Cloud. The synced workspace
+preference `sandboxProviderOrder` takes effect on the next start. Providers missing from the
+configuration are ignored, and new ones follow in operator order. An empty preference uses the
+operator order. Members see this list read-only.
 
 "Auto" stays the person's machines. Auto picks the cloud only when the workspace has cloud
 sandboxes and no usable machine for that agent and repository.
@@ -449,7 +455,7 @@ awake)", with "Put one to sleep". The control plane's quotas are the safety net.
   and agent that would lose it).
 - **Machines settings** do not list task sandboxes among the machines. Settings → Cloud shows them
   in one table (task, state, size, provider, last used), the default size, the sleep time, git
-  connections, and for admins the provider order.
+  connections, and the provider order.
 - **Phone:** the same picker row, chip, and Wake and Sleep.
 
 Words: "Cloud" for the place, "sandbox" for the thing. Never "runtime", "VM" or "provision".
@@ -459,7 +465,9 @@ Words: "Cloud" for the place, "sandbox" for the thing. Never "runtime", "VM" or 
 As cloud-machines.md section 9, plus:
 
 - `POST /v1/cloud-machines` body: `purpose: 'sandbox' | 'machine'`, `provider?: string`,
-  `labels: { issue?: string }`.
+  `providers?: string[]`, `labels: { issue?: string }`. A named provider wins. The list is the
+  workspace preference for automatic placement. Older control planes that explicitly reject
+  that field receive the same request without it under the same idempotency key.
 - `Runtime` gains `provider: string` and `imageVersion: string | null`.
 - `GET /v1/capabilities` gains `providers: { id, name, sizes, available, reason? }[]` and
   `image: { harnesses: string[] }`.

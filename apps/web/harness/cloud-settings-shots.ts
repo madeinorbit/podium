@@ -42,15 +42,16 @@ try {
     await Bun.sleep(200)
   }
   const browser = await chromium.launch({
-    env: { ...process.env, LD_LIBRARY_PATH: '' },
+    env: { ...process.env, LD_LIBRARY_PATH: process.env.CHROMIUM_LIBS ?? '' },
     executablePath: shell
       ? `${cache}/${shell}/chrome-headless-shell-linux64/chrome-headless-shell`
       : undefined,
   })
   try {
+    const providers = process.argv.includes('--providers')
     const deletion = process.argv.includes('--delete')
     for (const width of deletion ? [1366] : [1280, 390])
-      for (const theme of deletion ? ['light'] : ['light', 'dark']) {
+      for (const theme of deletion || providers ? ['light'] : ['light', 'dark']) {
         const page = await browser.newPage({
           viewport: { width, height: 900 },
           deviceScaleFactor: 1,
@@ -85,6 +86,22 @@ try {
           })
           if (expand) await page.setViewportSize({ width, height: 900 })
           console.log('Captured', state, theme, width)
+        }
+        if (providers) {
+          await page.goto(`${url}&theme=light&populated`)
+          const handle = (name: string) => page.getByRole('button', { name: 'Reorder ' + name })
+          await handle('boat.dev').scrollIntoViewIfNeeded()
+          await handle('boat.dev').press('ArrowUp')
+          await page.getByText('1. boat.dev', { exact: true }).waitFor()
+          await handle('Cloudkin').dragTo(handle('boat.dev'))
+          await page.getByText('1. Cloudkin', { exact: true }).waitFor()
+          await page.locator('.settings-pane-scroll').evaluate((element) => {
+            element.scrollTop = element.scrollHeight
+          })
+          await page.mouse.move(0, 0)
+          await shot('order')
+          await page.close()
+          continue
         }
         if (deletion) {
           for (const scene of ['unreachable', 'save-failed']) {
