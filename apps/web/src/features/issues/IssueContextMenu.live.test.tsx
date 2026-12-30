@@ -337,21 +337,19 @@ describe('IssueContextMenu handoff (POD-850)', () => {
     expect(handoffSession).toHaveBeenCalledWith(asSessionId('agent'), LUD)
   })
 
-  it('POD-779 shape: still shows Handoff with the reason when the agent drifted off its worktree', () => {
-    // Agent on the mac but cwd is a linux main-checkout path (not a worktree), and
-    // the issue has no worktree the mac knows → blocked, but the item must appear.
+  it('still shows Handoff with the reason when the folder is in no known repository', () => {
     state.repos = [
       repoWire(MAC, '/home/mgw/src/other/podium', []),
       repoWire(LUD, '/home/mgw/src/other/podium', []),
     ]
     state.machines = [machine(MAC), machine(LUD)]
     state.sessions = [
-      session({ sessionId: asSessionId('agent'), cwd: '/home/mgw/src/other/podium' }),
+      session({ sessionId: asSessionId('agent'), cwd: '/tmp/scratch' }),
     ]
     open(makeIssue({ worktreePath: null, memberSessionIds: ['agent'] }))
     const item = handoffItem()
     expect((item as HTMLButtonElement).disabled).toBe(true)
-    expect(item.textContent).toContain('Only sessions in a worktree can be handed off')
+    expect(item.textContent).toContain("Its folder isn't in a repository")
   })
 
   it('shell-only issue shows Handoff disabled with “No agent session”', () => {

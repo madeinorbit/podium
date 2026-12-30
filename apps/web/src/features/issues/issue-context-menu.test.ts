@@ -348,7 +348,7 @@ describe('resolveIssueHandoffSession', () => {
       resolveIssueHandoffSession(issue, [drifted], handoffRepos, handoffMachines)?.session
         .sessionId,
     ).toBe('s1')
-    // Without a worktree of its own the issue cannot anchor the drifted session.
+    // Without a worktree of its own it moves from the project folder (POD-9482).
     expect(
       resolveIssueHandoffSession(
         makeIssue({ memberSessionIds: ['s1'], worktreePath: null }),
@@ -356,7 +356,7 @@ describe('resolveIssueHandoffSession', () => {
         handoffRepos,
         handoffMachines,
       ),
-    ).toBeNull()
+    ).not.toBeNull()
   })
 
   it('looks up SessionView from the store by memberSessionIds', () => {
