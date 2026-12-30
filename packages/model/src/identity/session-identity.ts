@@ -3,7 +3,9 @@ import { resumeKey } from '../ids/keys'
 export interface ResumableSession {
   sessionId: SessionId
   status: string
-  lastActiveAt: string
+  activityAt?: string | null
+  // LEGACY(remove-after: 2027-02): raw server rows use the old clock until POD-9453.
+  lastActiveAt?: string | null
   resume?: { kind: string; value: string }
 }
 
@@ -31,7 +33,7 @@ export function dedupeSessionsByResume<S extends ResumableSession>(sessions: S[]
   }
   const better = (a: S, b: S): S => {
     if (rank(a) !== rank(b)) return rank(a) > rank(b) ? a : b
-    return a.lastActiveAt >= b.lastActiveAt ? a : b
+    return (a.activityAt ?? a.lastActiveAt ?? '') >= (b.activityAt ?? b.lastActiveAt ?? '') ? a : b
   }
   // A live row is identified only by its Podium session id. If
   // ANY active row shares a native ref with another row, keep the whole group

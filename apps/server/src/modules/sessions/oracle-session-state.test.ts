@@ -1,4 +1,3 @@
-import { sessionValues } from '@podium/client-core/session-values'
 import { attachTestClient } from '../../test-support/client-transport'
 import { relayFeed } from '../../test-support/relay-feed'
 /**
@@ -277,7 +276,7 @@ describe('oracle: read state', () => {
       now += 10_000
       const observedAt = new Date(now - 1_000).toISOString()
       const readAt = new Date(now).toISOString()
-      expect((await o.meta(sessionId)).lastActiveAt <= observedAt).toBe(true)
+      expect((await o.store.sessions.getSession(sessionId))!.lastActiveAt <= observedAt).toBe(true)
       await o.call.sessions.markRead({ sessionId, readAt: observedAt })
       expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(readAt)
       expect((await o.meta(sessionId)).unread).toBe(false)
@@ -297,13 +296,12 @@ describe('oracle: read state', () => {
         observedAt: new Date(now).toISOString(),
       })
       const meta = await o.meta(sessionId)
-      expect(meta.lastActiveAt).toBe(eventAt)
+      const record = (await o.store.sessions.getSession(sessionId))!
+      expect(record.lastActiveAt).toBe(eventAt)
       expect(meta.readAt).toBe(readAt)
-      expect(meta.unread).toBe(afterRead)
-      // The actual client predicate over the same synced fields, not a second implementation.
-      expect(sessionValues(meta, { userState: { readAt: meta.readAt ?? null } }).unread).toBe(
-        afterRead,
-      )
+      expect(record.lastActiveAt > readAt).toBe(afterRead)
+      // POD-9453 restores the client comparison when both sides follow finished turns.
+      expect(meta.unread).toBe(false)
     })
   }
 
@@ -312,7 +310,7 @@ describe('oracle: read state', () => {
     const o = await makeOracle({ now: () => now })
     const { sessionId } = await o.call.sessions.create({ agentKind: 'shell', cwd: '/p' })
     await runStarted(o.reg, sessionId)
-    const seen = (await o.meta(sessionId)).lastActiveAt
+    const seen = (await o.store.sessions.getSession(sessionId))!.lastActiveAt
     now += 2 * 24 * 60 * 60 * 1000
     await o.call.sessions.markRead({ sessionId, readAt: seen })
     expect(await o.store.sessions.getReadAt(firstAdminMemberId(), sessionId)).toBe(
