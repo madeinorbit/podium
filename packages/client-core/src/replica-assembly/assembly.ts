@@ -8,6 +8,7 @@ import {
   type ReplicaCacheStore,
   rowKeyOf,
   type SyncUnitOfWork,
+  UnreadableRangeError,
 } from '@podium/sync/replica'
 import type { PodiumClientApi } from '../api'
 import { platformIsOnline } from '../outbox'
@@ -395,7 +396,10 @@ export async function openReplicaAssembly<T extends ReplicaDataStore>(
         },
         async changesRange(cursor, signal, onTarget) {
           progress.beginAttempt()
-          const report = (error: unknown) => reportFailure(error)
+          // An unreadable range is no failure of the sync: the replica loads afresh (POD-9552).
+          const report = (error: unknown) => {
+            if (!(error instanceof UnreadableRangeError)) reportFailure(error)
+          }
           try {
             const range = await deltas.changesRange(cursor, signal, onTarget)
             if ('kind' in range) return range

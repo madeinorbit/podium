@@ -11,14 +11,15 @@ import {
   SyncBootstrapRequired,
   type SyncMeta,
 } from '@podium/protocol'
-import type {
-  AuthorityReadPort,
-  BootstrapChunk,
-  BootstrapRequired,
-  CachePolicy,
-  Cursor,
-  DeltaFrame,
-  InstanceRequest,
+import {
+  type AuthorityReadPort,
+  type BootstrapChunk,
+  type BootstrapRequired,
+  type CachePolicy,
+  type Cursor,
+  type DeltaFrame,
+  type InstanceRequest,
+  UnreadableRangeError,
 } from '@podium/sync/replica'
 import { randomUUID } from '../id'
 import { workspaceRefusalFromResponse } from '../live-connection/workspace-close'
@@ -486,6 +487,10 @@ export class HttpDeltaSource {
       } catch (error) {
         outcome = error instanceof SyncCancelledError ? 'cancelled' : 'failed'
         reason = reasonOf(error)
+        // POD-9552: the line arrived whole and holds a record this build cannot read. Asking
+        // again gets the same line; the replica loads afresh instead.
+        if (error instanceof SyncCorruptContentError && error.reason === 'invalid-record')
+          throw new UnreadableRangeError(error.reason, { cause: error })
         throw error
       } finally {
         attempt?.finish(outcome, reason)

@@ -98,6 +98,7 @@ import {
   ReplicaStoreCorruptError,
   type SyncSpan,
   type SyncUnitOfWork,
+  UnreadableRangeError,
 } from './ports'
 import { SideMap, SideSet } from './side-state'
 import { transitionRow } from './transition-table'
@@ -1302,8 +1303,13 @@ export class Replica implements DeviceCollectionReads {
       const fromSeq = cursor.seq
       // Catch only source failures. A refused durable commit must still be
       // surfaced through settled(), rather than mistaken for a network outage.
-      const sourceFailed = (): void => {
+      const sourceFailed = (error: unknown): void => {
         if (generation !== this.walkGeneration) return
+        if (error instanceof UnreadableRangeError) {
+          this.note('D7-3-REPLY-MALFORMED')
+          this.rebootstrap('malformed', false, error.message)
+          return
+        }
         this.note('D7-1-HEAL-STREAM-FAILED')
         this.counters.pendingGap = true
         this.setPosture('stale')
@@ -1319,8 +1325,8 @@ export class Replica implements DeviceCollectionReads {
           }
           this.observeKindTokens(kindTokens, policy)
         })
-      } catch {
-        sourceFailed()
+      } catch (error) {
+        sourceFailed(error)
         return
       }
       if (generation !== this.walkGeneration) return
@@ -1349,8 +1355,8 @@ export class Replica implements DeviceCollectionReads {
           let next: IteratorResult<DeltaFrame>
           try {
             next = await iterator.next()
-          } catch {
-            sourceFailed()
+          } catch (error) {
+            sourceFailed(error)
             return
           }
           if (generation !== this.walkGeneration) return

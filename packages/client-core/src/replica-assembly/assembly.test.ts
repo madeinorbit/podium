@@ -291,6 +291,60 @@ describe('shared replica reconnect recovery', () => {
     }
   })
 
+  it('loads afresh when the catch-up holds a record it cannot read (POD-9552)', async () => {
+    // A device away since before a record's shape changed: the log still holds the old shape.
+    const storage = device()
+    const load = (seq: number) =>
+      syncResponse([
+        { ...syncMeta, mode: 'snapshot', seq, totalRows: 0 },
+        {
+          type: 'feedBootstrap',
+          ...cursor,
+          fromSeq: 0,
+          seq,
+          minAvailableSeq: 0,
+          changes: [],
+          last: true,
+        },
+        { type: 'syncComplete', transferId: syncMeta.transferId, seq, records: 1, rows: 0 },
+      ])
+    const old = { seq: 11, entity: 'session', entityId: 's', op: 'upsert', value: { title: 'old' } }
+    const fetch = vi.fn(async (url: string) => {
+      if (!url.includes('/sync/delta')) return load(fetch.mock.calls.length === 1 ? 10 : 12)
+      return syncResponse([
+        { ...syncMeta, mode: 'delta', fromSeq: 10, seq: 12 },
+        { type: 'feedDelta', ...cursor, fromSeq: 10, seq: 12, minAvailableSeq: 0, changes: [old] },
+        { type: 'syncComplete', transferId: syncMeta.transferId, seq: 12, records: 1, rows: 1 },
+      ])
+    })
+    const assembly = await openReplicaAssembly({
+      api: {} as never,
+      principal,
+      openStore,
+      settings: { storage, enumerateKeys: storage.keys, basePrefix: prefix },
+      httpSync: { origin: 'https://sync.test', streamingFetch: { fetch } },
+    })
+    try {
+      assembly.feed.connected(false)
+      await vi.waitFor(() => expect(assembly.progress.getSnapshot().phase).toBe('ready'))
+      assembly.feed.disconnected()
+      assembly.feed.connected(false)
+      await vi.waitFor(() =>
+        expect(assembly.feed.helloFields()).toEqual({ feedCursor: { ...cursor, seq: 12 } }),
+      )
+      await vi.waitFor(() =>
+        expect(assembly.progress.getSnapshot()).toMatchObject({ phase: 'ready', error: null }),
+      )
+      expect(fetch.mock.calls.map(([url]) => new URL(url).pathname)).toEqual([
+        '/sync/bootstrap',
+        '/sync/delta',
+        '/sync/bootstrap',
+      ])
+    } finally {
+      await assembly.dispose()
+    }
+  })
+
   it.each([
     ['expired credentials', 401, 'auth', 'http-401'],
     ['malformed content', 200, 'format', 'invalid-json'],

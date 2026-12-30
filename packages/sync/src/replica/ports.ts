@@ -457,6 +457,19 @@ export interface AuthorityReadPort {
 }
 
 /**
+ * What {@link AuthorityReadPort.changesRange} throws, itself or while it is iterated, when the
+ * answer arrived whole and holds something this build cannot read (POD-9552): a logged record of
+ * an older shape, for example. The same question gets the same answer, so the Replica loads
+ * afresh (D7-3-REPLY-MALFORMED). Any other error is a source that failed, and is asked again.
+ */
+export class UnreadableRangeError extends Error {
+  constructor(reason: string, options?: ErrorOptions) {
+    super(reason, options)
+    this.name = 'UnreadableRangeError'
+  }
+}
+
+/**
  * The KNOWN-KIND validation seam (ADR 2 D7 rung 3 + D4's lenient-parsing rule).
  *
  * D7 rung 3 fires on "known-kind row fails validation, corrupt payload, id
