@@ -32,6 +32,48 @@ export function historyItemKey(item: { id: string; cursor?: string | undefined }
   return item.id !== '' ? item.id : (item.cursor ?? '')
 }
 
+/**
+ * THE NUMBERS OF A HISTORY, one item at a time, newest first: which items count, and the seq and
+ * text each takes. Shared by the files that go up ({@link HistoryCut}) and the pages a machine
+ * answers while its chats stay with it (POD-9520), so both name the same message the same way.
+ */
+export class HistoryNumbers {
+  /** Items left out: no key, a key seen before, or not a conversation item. */
+  skipped = 0
+  /** Items taken. */
+  taken = 0
+  private readonly seen = new Set<string>()
+
+  /** `next`: the seq of the newest item. */
+  constructor(private next: number) {}
+
+  /** A key that is stored already: an older item under it is left out. */
+  stored(key: string): void {
+    if (key !== '') this.seen.add(key)
+  }
+
+  /** The next older item as its row; undefined when it is left out. */
+  take(item: TranscriptItem): ChatPackRow | undefined {
+    const key = historyItemKey(item)
+    if (key === '' || this.seen.has(key)) {
+      this.skipped += 1
+      return undefined
+    }
+    this.seen.add(key)
+    // An item the server would refuse is left out rather than failing the whole file.
+    if (!TranscriptItem.safeParse(item).success) {
+      this.skipped += 1
+      return undefined
+    }
+    // A long output's source (POD-9059) never leaves the reader: history keeps the preview.
+    const body = JSON.stringify(withoutLocalSources(item))
+    const row = { seq: this.next, rev: 0, key, body }
+    this.next -= 1
+    this.taken += 1
+    return row
+  }
+}
+
 export interface HistoryCutOptions {
   /** The seq of the newest item. */
   readonly next: number
@@ -42,12 +84,7 @@ export interface HistoryCutOptions {
 }
 
 export class HistoryCut {
-  /** Items left out: no key, a key seen before, or not a conversation item. */
-  skipped = 0
-  /** Items taken. */
-  taken = 0
-  private next: number
-  private readonly seen = new Set<string>()
+  private readonly numbers: HistoryNumbers
   private readonly rawBytes: number
   private readonly maxItems: number
   /** The open file's rows, newest first. */
@@ -55,41 +92,38 @@ export class HistoryCut {
   private batchBytes = 0
 
   constructor(private readonly options: HistoryCutOptions) {
-    this.next = options.next
+    this.numbers = new HistoryNumbers(options.next)
     this.rawBytes = options.rawBytes ?? HISTORY_PACK_RAW_BYTES
     this.maxItems = options.maxItems ?? HISTORY_PACK_MAX_ITEMS
   }
 
+  /** Items left out: no key, a key seen before, or not a conversation item. */
+  get skipped(): number {
+    return this.numbers.skipped
+  }
+
+  /** Items taken. */
+  get taken(): number {
+    return this.numbers.taken
+  }
+
   /** A key that is stored already: an older item under it is left out. */
   stored(key: string): void {
-    if (key !== '') this.seen.add(key)
+    this.numbers.stored(key)
   }
 
   /** The next older item. */
   async add(item: TranscriptItem): Promise<void> {
-    const key = historyItemKey(item)
-    if (key === '' || this.seen.has(key)) {
-      this.skipped += 1
-      return
-    }
-    this.seen.add(key)
-    // An item the server would refuse is left out rather than failing the whole file.
-    if (!TranscriptItem.safeParse(item).success) {
-      this.skipped += 1
-      return
-    }
-    // A long output's source (POD-9059) never leaves the reader: history keeps the preview.
-    const body = JSON.stringify(withoutLocalSources(item))
-    const size = Buffer.byteLength(body, 'utf8')
+    const row = this.numbers.take(item)
+    if (!row) return
+    const size = Buffer.byteLength(row.body, 'utf8')
     if (
       this.batch.length > 0 &&
       (this.batchBytes + size > this.rawBytes || this.batch.length >= this.maxItems)
     )
       await this.flush()
-    this.batch.push({ seq: this.next, rev: 0, key, body })
+    this.batch.push(row)
     this.batchBytes += size
-    this.next -= 1
-    this.taken += 1
   }
 
   /** The source is read to its start: close the oldest file. */

@@ -42,12 +42,14 @@ import {
   IssueGitState,
   ResumeRef,
   SessionIdField,
+  TranscriptItem,
   UsageBucketWire,
   UsageSourceWire,
   WIRE_ANSWER_LIST_MAX,
   WIRE_FRAME_LIST_MAX,
 } from '@podium/model'
 import { z } from 'zod'
+import { ChatHistoryJoin } from './chat-history'
 import { CodexTurnAnswer, CodexTurnRequest } from './codex'
 import { ContextReadResult, SessionContextReadInput } from './context-read'
 import {
@@ -674,6 +676,36 @@ export const MACHINE_QUERY_KINDS = {
     answer: z.object({ result: ContextReadResult }),
     maxAnswerBytes: 512 * 1024,
     timeoutMs: 5_000,
+    askedBy: ['server'],
+  }),
+  /**
+   * `transcript.older` (POD-9520): a page of the messages from before a session's stored ones,
+   * read on its machine and stored nowhere. Asked only while copies of transcripts are off. They
+   * are numbered as the history backfill numbers them (`chat-history.ts`): down from just below
+   * `join`, the session's lowest stored item (from 0 when it has none). `before` is the seq the
+   * page ends below; absent, it is the newest page. `lost`: the machine cannot find the join in
+   * its source; `unreadable`: it cannot read the source.
+   */
+  transcriptOlder: machineQueryKind({
+    kind: 'transcript.older',
+    request: z.object({
+      ...TranscriptAddress,
+      join: ChatHistoryJoin.optional(),
+      before: z.number().int().optional(),
+      limit: z.number().int().positive().max(2_000),
+    }),
+    answer: z.object({
+      state: z.enum(['read', 'lost', 'unreadable']),
+      /** Oldest first. */
+      items: boundedArray(
+        z.object({ seq: z.number().int(), item: TranscriptItem }),
+        WIRE_ANSWER_LIST_MAX,
+      ),
+      hasMore: z.boolean(),
+    }),
+    maxAnswerBytes: MACHINE_QUERY_MAX_ANSWER_BYTES,
+    // The newest page reads back past everything the server stores first.
+    timeoutMs: 30_000,
     askedBy: ['server'],
   }),
   /**

@@ -57,6 +57,7 @@ import {
   type MessageFailedCause,
   type QueueDrainAbandonedReason,
   type RuntimeAttachmentRef,
+  TRANSCRIPT_COPIES_SETTING_KEY,
 } from '@podium/protocol/daemon'
 import { durableSessionLabel } from '@podium/runtime/instance'
 import { stateDir } from '@podium/runtime/local-machine'
@@ -188,6 +189,7 @@ import type { GithubInstallationIssue } from '../modules/sandbox-git/github-app'
 import { sandboxGitLinkHandlers } from '../modules/sandbox-git/link-handlers'
 import { SandboxGitService } from '../modules/sandbox-git/service'
 import '../modules/hibernation/settings'
+import { transcriptCopiesSwitchable } from '../modules/chat-history/copies'
 import { idleSleepDue } from '../modules/cloud/power'
 import { deliverAnswerToSession } from '../modules/interactions/answer-delivery'
 import type { LiveAnswers } from '../modules/interactions/live-answers'
@@ -2348,6 +2350,15 @@ export class SessionRegistry {
       hibernationChanged: async () => {
         for (const machineId of await this.store.machines.recordIds()) {
           await machineSettingsChanges.read().changed('machine', machineId, HIBERNATION_SETTING_KEY)
+        }
+      },
+      transcriptCopiesChanged: async () => {
+        if (!transcriptCopiesSwitchable(this.store)) return
+        for (const machineId of await this.store.machines.recordIds()) {
+          await machineSettingsChanges
+            .read()
+            .changed('machine', machineId, TRANSCRIPT_COPIES_SETTING_KEY)
+          await transcriptLake.triggerSweep(machineId)
         }
       },
       notificationsChanged: async (previous, next, member) =>

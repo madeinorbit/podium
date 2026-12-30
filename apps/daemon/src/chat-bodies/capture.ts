@@ -15,6 +15,9 @@
  * - The stored bytes go to the spool (`spool.ts`) in the same pass that hashes them, and the
  *   uploader sends them after the item. The item never waits for the upload.
  *
+ * WHILE COPIES ARE OFF (POD-9520) nothing is spooled: the item keeps the preview, made from the
+ * whole output all the same, and says where the rest is. An image keeps its label only.
+ *
  * It runs on the send path, synchronously, so items keep their order: one read of the output,
  * in 1 MiB steps. A 120 MB output costs one read of 120 MB and one write of 50 MB.
  */
@@ -46,6 +49,7 @@ import {
   type TranscriptItem,
   type TranscriptOutputBody,
   withoutFullOutput,
+  withoutImageSources,
 } from '@podium/model'
 import { createImageCapture } from './image-capture'
 import type { ChatBodySpool } from './spool'
@@ -58,7 +62,12 @@ const STEP = 1024 * 1024
 const PREVIEW_WINDOW = OUTPUT_PREVIEW_PART_BYTES * 2
 const TEXT = 'text/plain; charset=utf-8'
 
+/** What an output says whose whole text is not copied up. */
+export const OUTPUT_STAYS_NOTE = 'The whole output stays on the machine that ran it.'
+
 export interface ChatBodyCaptureDeps {
+  /** Whether bodies may be copied up (POD-9520); absent: they may. */
+  copies?(): boolean
   readonly spool: ChatBodySpool
   /** The session's harness transcript, whose side files lie beside it; undefined when unknown. */
   transcriptPathOf(sessionId: SessionId): string | undefined
@@ -83,7 +92,12 @@ export function createChatBodyCapture(deps: ChatBodyCaptureDeps): ChatBodyCaptur
     allowedFoldersOf: (sessionId) => deps.allowedFoldersOf?.(sessionId) ?? [],
   })
   const output = createOutputCapture(deps)
-  return (sessionId, item) => images(sessionId, output(sessionId, item))
+  return (sessionId, item) => {
+    const done = output(sessionId, item)
+    return 'imageSources' in done && deps.copies?.() === false
+      ? withoutImageSources(done)
+      : images(sessionId, done)
+  }
 }
 
 function createOutputCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
@@ -94,7 +108,7 @@ function createOutputCapture(deps: ChatBodyCaptureDeps): ChatBodyCapture {
     let found: Captured | undefined
     try {
       if ('text' in source) {
-        found = captureBytes(deps.spool, sessionId, new TextEncoder().encode(source.text), source)
+        found = captureBytes(deps, sessionId, new TextEncoder().encode(source.text), source)
       } else if (source.tempTail !== undefined) {
         const fd = deps.transcriptPathOf(sessionId) ? openTempLog(source.file) : undefined
         if (fd !== undefined) found = captureOpenFile(deps, sessionId, source, fd)
@@ -138,9 +152,9 @@ function withBody(item: TranscriptItem, found: Captured, source: FullOutputSourc
       ...item.toolExecution,
       output: {
         ...output,
-        capture: found.body?.cut || source.truncated ? 'truncated' : 'complete',
+        capture: !found.body || found.body.cut || source.truncated ? 'truncated' : 'complete',
         tail: found.tail,
-        ...(found.body ? { body: found.body } : {}),
+        ...(found.body ? { body: found.body } : { note: OUTPUT_STAYS_NOTE }),
       },
     },
   }
@@ -163,7 +177,7 @@ function unreadable(item: TranscriptItem): TranscriptItem {
 
 /** The output was in the record. */
 function captureBytes(
-  spool: ChatBodySpool,
+  deps: ChatBodyCaptureDeps,
   sessionId: SessionId,
   bytes: Uint8Array,
   source: FullOutputSource,
@@ -171,6 +185,9 @@ function captureBytes(
   const size = bytes.byteLength
   const text = new TextDecoder().decode(bytes)
   if (size <= OUTPUT_PREVIEW_THRESHOLD_BYTES) return { whole: true, head: text, tail: '', text }
+  if (deps.copies?.() === false)
+    return { whole: false, head: previewHead(text), tail: previewTail(text) }
+  const { spool } = deps
   const kept =
     size <= OUTPUT_BODY_WHOLE_MAX_BYTES
       ? [bytes]
@@ -267,6 +284,11 @@ function captureOpenFile(
       const text = new TextDecoder().decode(readAt(fd, 0, size))
       return { whole: true, head: text, tail: '', text }
     }
+    const preview = () => ({
+      head: previewHead(decodeWindow(readAt(fd, 0, PREVIEW_WINDOW), 'head')),
+      tail: previewTail(decodeWindow(readAt(fd, size - PREVIEW_WINDOW, PREVIEW_WINDOW), 'tail')),
+    })
+    if (deps.copies?.() === false) return { whole: false, ...preview() }
     const cut = size > OUTPUT_BODY_WHOLE_MAX_BYTES
     const keptEnds = cut
       ? [
@@ -301,14 +323,11 @@ function captureOpenFile(
     } finally {
       closeSync(out)
     }
-    const headText = decodeWindow(readAt(fd, 0, PREVIEW_WINDOW), 'head')
-    const tailText = decodeWindow(readAt(fd, size - PREVIEW_WINDOW, PREVIEW_WINDOW), 'tail')
     return finish(deps.spool, sessionId, scratch, hash.digest('hex'), {
       size,
       newlines,
       endsWithNewline: last === 10,
-      head: previewHead(headText),
-      tail: previewTail(tailText),
+      ...preview(),
       mediaType: source.mediaType ?? TEXT,
     })
   } finally {

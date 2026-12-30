@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import type { BlobStore } from '@podium/blob-store'
 import { createLogger } from '@podium/logger'
 import { asUserId, asWorkspaceId, type WorkspaceId } from '@podium/model'
-import { resolveTranscriptLake } from '@podium/runtime/config'
+import { resolveTranscriptLakeSetting } from '@podium/runtime/config'
 import { type AuthorityPort, FeedIdentityRegistry } from '@podium/sync'
 import { type ApiServices, composeApiServices } from './api-services'
 import { DataEvents } from './data-events'
@@ -343,24 +343,25 @@ export function workspaceFeedPosition(
 }
 
 /**
- * The transcript lake's storage for a workspace, or none when the lake is off. The Settings
- * toggle is the bottom layer; env and config.json sit above it. Read when the workspace loads:
- * flipping the toggle takes effect on the next start, which is what the settings copy says.
+ * The transcript lake's storage for a workspace, or none when the environment, config.json or the
+ * composition root turned the lake off. The Settings toggle is the bottom layer, and on a
+ * self-hosted server it does not decide here: the mirror reads it at each sweep, so a change
+ * counts at once (POD-9520). A hosted server reads it when the workspace loads.
  * A self-hosted installation's own workspace reads through its converting lake.
  */
 async function transcriptLakeStorage(
-  process: Pick<DataProcess, 'options' | 'config' | 'installation'>,
+  process: Pick<DataProcess, 'options' | 'config' | 'installation' | 'capabilities'>,
   store: SessionStore,
   files: BlobStore,
   id: WorkspaceId,
 ): Promise<TranscriptLakeStorage | undefined> {
-  const mode =
-    process.options.transcriptLake ??
-    resolveTranscriptLake(
-      (await store.settings.getSettings()).transcripts.mirror,
-      process.config,
-      globalThis.process.env,
-    )
+  const resolved = resolveTranscriptLakeSetting(
+    (await store.settings.getSettings()).transcripts.mirror,
+    process.config,
+    globalThis.process.env,
+  )
+  const switchable = process.capabilities.mode !== 'hosted' && resolved.source === 'settings'
+  const mode = process.options.transcriptLake ?? (switchable ? 'on' : resolved.value)
   if (mode !== 'on') return undefined
   const facts = process.installation.peek()
   const lake = facts?.workspaceId === id ? facts.lake : undefined

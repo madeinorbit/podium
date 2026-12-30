@@ -82,6 +82,7 @@ import * as sessionTitle from '../messages/session-title'
 import * as sync from '../messages/sync'
 import * as terminal from '../messages/terminal'
 import * as transcript from '../messages/transcript'
+import * as transcriptCopies from '../messages/transcript-copies'
 import * as uninstall from '../messages/uninstall'
 import * as update from '../messages/update'
 import * as workflows from '../messages/workflows'
@@ -121,6 +122,8 @@ const MODULES: ReadonlyArray<readonly [family: string, module: Record<string, un
   ['git-watch', gitWatch],
   // Hibernation decided on the daemon (POD-7681): the two setting values and the park reasons.
   ['hibernation', hibernation],
+  // Whether a machine copies chats up (POD-9520): the setting value.
+  ['transcript-copies', transcriptCopies],
   ['handoff', handoff],
   ['harness', harness],
   ['homes', homes],

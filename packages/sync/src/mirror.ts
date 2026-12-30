@@ -99,6 +99,12 @@ export interface MirrorServiceOptions {
   onIncarnation?: (machineId: MachineId, nativeId: string) => void | Promise<void>
 }
 
+/**
+ * The error of a read refused because mirroring was turned off while work waited (POD-9520): the
+ * machine's queue is dropped, its cursors stay, and the next sweep goes on from them.
+ */
+export const MIRRORING_OFF = 'mirroring-off'
+
 /** Lost races in one pass after which the mirror leaves a segment to the other writer. */
 const MAX_RESTARTS = 4
 
@@ -352,7 +358,9 @@ export class MirrorService {
           // of the shutdown, not news — reporting it is exactly the noise that
           // makes a clean stop indistinguishable from a broken one.
           if (this.stopped) return
-          if (err instanceof Error && err.message === 'denied') {
+          if (err instanceof Error && err.message === MIRRORING_OFF) {
+            this.dropQueue(machineId)
+          } else if (err instanceof Error && err.message === 'denied') {
             // The daemon can't serve this path anymore — the native file was
             // DELETED (the exact scenario the lake is the backup for). Nothing
             // will ever be pullable again and no scan will refresh its size, so

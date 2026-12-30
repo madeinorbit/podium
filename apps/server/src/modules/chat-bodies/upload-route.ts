@@ -21,6 +21,10 @@
  *   checking it is a stored WebP body of the same session. `PUT …/<sha256>/preview-only`: an
  *   image larger than the server keeps; its true size, media type and preview make its row.
  *
+ * While the person keeps transcripts off the server (`chat-history/copies.ts`) nothing is taken:
+ * the state read, which every upload starts with, is refused with `copies-off` unless the body is
+ * stored, and so is each part. The lost report still is: it tells readers the body will not come.
+ *
  * Parts without a row are orphans the file audit removes a day later.
  */
 import { createHash } from 'node:crypto'
@@ -41,12 +45,14 @@ import {
   CHAT_BODY_MEDIA_TYPE_HEADER,
   CHAT_BODY_PREVIEW_HEADER,
   type ChatBodyUploadAnswer,
+  COPIES_OFF_REASON,
   isChatBodySha256,
 } from '@podium/protocol'
 import { MACHINE_UPLOAD_SHA256_HEADER } from '@podium/protocol/daemon'
 import type { Context, Hono } from 'hono'
 import type { SessionStore } from '../../store'
 import { chatBodyPartKey } from '../../store/chat-bodies'
+import { keepsTranscriptCopies } from '../chat-history/copies'
 import { verifyMachineUploadToken } from '../chat-history/upload-token'
 
 const log = createLogger('server:chat-bodies')
@@ -64,7 +70,7 @@ export interface ChatBodyUploadWorkspace {
   readonly id: string
   readonly store: Pick<
     SessionStore,
-    'chatBodies' | 'machines' | 'secrets' | 'sessions' | 'transact'
+    'chatBodies' | 'database' | 'machines' | 'secrets' | 'sessions' | 'settings' | 'transact'
   >
   readonly files: Pick<BlobStore, 'head' | 'put' | 'get' | 'conditionalWrites'>
 }
@@ -117,6 +123,7 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
     const { sessionId, sha256 } = admitted
     const row = await workspace.store.chatBodies.get(sessionId, sha256)
     if (row) return answer({ ok: true, state: row.lostReason ? 'lost' : 'stored' })
+    if (!(await keepsTranscriptCopies(workspace.store))) return refuse(403, COPIES_OFF_REASON)
     const have: number[] = []
     for (let part = 0; part < MAX_PARTS; part++) {
       if ((await workspace.files.head(chatBodyPartKey(sessionId, sha256, part))) === undefined)
@@ -146,6 +153,8 @@ export function registerChatBodyUploadRoute(app: Hono, options: ChatBodyUploadRo
       log.info('tool output body lost', { sessionId, reason })
       return answer({ ok: true, state: 'lost' })
     }
+
+    if (!(await keepsTranscriptCopies(store))) return refuse(403, COPIES_OFF_REASON)
 
     if (partText === 'preview-only') {
       const bytesText = c.req.header(CHAT_BODY_BYTES_HEADER) ?? ''

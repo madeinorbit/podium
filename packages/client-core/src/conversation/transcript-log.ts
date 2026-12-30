@@ -6,6 +6,7 @@ import type {
   TranscriptFollow,
   TranscriptFollowEvent,
   TranscriptFreshness,
+  TranscriptOnMachine,
   TranscriptPage,
   TranscriptRefreshOptions,
   TranscriptSourceOptions,
@@ -79,6 +80,9 @@ export class TranscriptLog {
   @observable accessor connected: boolean | null = null
   /** The server's newest page was read. Until then nothing is known about what it holds. */
   @observable accessor pageRead = false
+  /** The older messages are only on the session's machine (POD-9520): how the last page that
+   *  reached them went. */
+  @observable accessor onMachine: TranscriptOnMachine | undefined = undefined
   /** The session's record says its history from before the item store is stored (POD-9195). */
   private historyDone = false
   /** The end was reached by a page read while that history was not stored. */
@@ -372,6 +376,16 @@ export class TranscriptLog {
    */
   @action historyStored(): boolean {
     this.historyDone = true
+    return this.askOlderAgain()
+  }
+
+  /** The machine that holds the older messages is back (POD-9520): a chat that could not read them
+   *  while it was away asks once more, as {@link historyStored} does. */
+  @action machineBack(): boolean {
+    return this.onMachine === 'offline' && this.askOlderAgain()
+  }
+
+  private askOlderAgain(): boolean {
     if (this.disposed || !this.endedBeforeHistory) return false
     this.endedBeforeHistory = false
     const head = this.head ?? firstAnchor(this.orderedItems)
@@ -462,6 +476,7 @@ export class TranscriptLog {
         loadingOlder: retainHistory ? this.loadingOlder : false,
         initialLoaded: true,
         pageRead: true,
+        onMachine: retainPaging ? this.onMachine : page.onMachine,
         subscriptionHealthy: page.items.length > 0,
         freshness: this.freshness === null ? null : page.items.length > 0 ? 'rendering' : 'saved',
         offlineAsOf: null,
@@ -541,6 +556,7 @@ export class TranscriptLog {
           head: page.head,
           tail: page.tail,
           hasMoreOlder: this.moreThan(page),
+          onMachine: page.onMachine,
         })
         this.writeCache({ replace: true })
         return true
@@ -551,6 +567,7 @@ export class TranscriptLog {
       const status = {
         head,
         hasMoreOlder: page.items.length > 0 && fresh.length === 0 ? false : this.moreThan(page),
+        onMachine: page.onMachine,
       }
       if (fresh.length > 0) this.prepend(fresh, status)
       else this.patch(status)

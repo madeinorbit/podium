@@ -10,7 +10,7 @@ import {
 } from '@podium/harness/store'
 import type { AgentKind, MachineId, ResumeRef, TranscriptItem, WorkspaceId } from '@podium/model'
 import { MACHINE_QUERY_KINDS as K } from '@podium/protocol'
-import { MirrorService, PartedLake } from '@podium/sync'
+import { MIRRORING_OFF, MirrorService, PartedLake } from '@podium/sync'
 import { runAtRoot } from '../../publication-scope'
 import type { ConversationsRepository } from '../../store/conversations'
 import { MachineQueryRefused, type MachineQueryService } from '../machine-queries'
@@ -106,6 +106,9 @@ export interface TranscriptLakeDeps extends TranscriptLakeReadDeps {
    * read with an `error`, which the mirror backs off on.
    */
   queries: Pick<MachineQueryService, 'ask'>
+  /** Whether transcripts may be copied now: the person's switch, read at each sweep and at each
+   *  range, so turning it off stops the mirror at once (POD-9520). Absent: always. */
+  mirrors?: () => Promise<boolean>
 }
 
 /**
@@ -373,9 +376,13 @@ export class TranscriptLake {
 
   async triggerSweep(machineId: MachineId): Promise<void> {
     if (this.stopped) return
-    if (!this.mirror) return
+    if (!this.mirror || !(await this.mirrors())) return
     await this.mirror.enqueueDirty(machineId)
     await this.indexer?.backfillMachine(machineId)
+  }
+
+  private async mirrors(): Promise<boolean> {
+    return (await this.deps.mirrors?.()) ?? true
   }
 
   private async read(
@@ -405,6 +412,7 @@ export class TranscriptLake {
     request: { path: string; offset: number; maxBytes: number },
   ): Promise<MirrorReadReply> {
     try {
+      if (!(await this.mirrors())) return { ...DISPOSED_READ, error: MIRRORING_OFF }
       return await this.deps.queries.ask(K.transcriptMirrorRead, machineId, request, {
         signal: this.stop.signal,
       })

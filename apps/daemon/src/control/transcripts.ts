@@ -154,7 +154,7 @@ async function grammarForRead(
 const TRANSCRIPT_CONTEXT_READ = { intent: 'summary', timeoutMs: 5_000 } as const
 
 /** The session a transcript query names, with the server's fields it needs. */
-function addressOf(request: {
+export function addressOf(request: {
   sessionId: SessionId
   agentKind?: AgentKind | undefined
   cwd?: string | undefined
@@ -342,6 +342,12 @@ registerQueryKind(MACHINE_QUERY_KINDS.transcriptMirrorRead, (request, context) =
 registerQueryKind(MACHINE_QUERY_KINDS.transcriptContext, async (request, context) => ({
   result: await readTranscriptContext(archiveOf(context), addressOf(request)),
 }))
+
+registerQueryKind(MACHINE_QUERY_KINDS.transcriptOlder, (request, context) => {
+  if (!context.olderPages) throw new QueryFailure('This machine cannot read transcripts.')
+  addressOf(request)
+  return context.olderPages.page(request, context.signal)
+})
 
 registerQueryKind(MACHINE_QUERY_KINDS.transcriptPaths, (request) =>
   checkTranscriptPaths(request.paths),

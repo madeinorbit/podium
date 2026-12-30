@@ -199,16 +199,40 @@ something a human can wait out and this one never resolves.
 
 ### `PODIUM_TRANSCRIPT_LAKE`
 
-`on` (default) or `off` — whether this server mirrors and indexes daemon
-transcripts into `<stateDir>/transcripts`.
+`on` (default) or `off` — whether a self-hosted server keeps copies of its
+machines' transcripts.
 
-This one is a **user-facing choice first**: Settings → Privacy carries "Mirror
-transcripts to this server", stored as an instance-tier settings row, and the
-env and config layers sit *above* it. An untouched toggle is not "off" — it is
-nobody having chosen, and the built-in answer is on. When a deployment sets
-either layer, the toggle renders locked **at the value the deployment chose**,
-naming the layer: a disabled control that is also wrong would be worse than no
-control at all.
+What the server stores of a chat:
+
+| | `on` | `off` |
+|---|---|---|
+| Text of chats run since 0.5.0, with the start and end of long tool outputs | stored | stored: every app shows a chat from the server |
+| Messages from before that (older sessions) | copied up from their machine once, in the background | stay on their machine; read from it when you open the chat, and not stored |
+| Whole long tool outputs and images | stored | stay on their machine; the chat shows the start and end of an output and an image's name |
+| The harness's raw transcript files, and the search index made from them | mirrored into `<stateDir>/transcripts` | not mirrored, not indexed |
+
+With `off`, an older chat opens while its machine is online. While it is
+offline, the chat says so, and the messages appear once it is back. If the
+machine was removed from Podium, they can't be shown.
+
+A change counts at once, in both directions:
+
+- Turning it off stops every upload that is still running. Copies the server
+  already holds stay there. After an update from 0.4.0 that includes the
+  messages of the last 14 days, which 0.4.0 already kept on the server.
+- Turning it on starts the copy of older chats. Tool outputs and images of the
+  time it was off are not copied later.
+
+This one is a **user-facing choice first**: Settings → Privacy carries "Keep a
+copy of every transcript on the server", stored as an instance-tier settings
+row, and the env and config layers sit *above* it (they are read at start). An
+untouched toggle is not "off" — it is nobody having chosen, and the built-in
+answer is on. When a deployment sets either layer, the toggle renders locked
+**at the value the deployment chose**, naming the layer: a disabled control that
+is also wrong would be worse than no control at all.
+
+A hosted server always stores the messages, outputs and images of its chats;
+there this key is about the raw transcript files only.
 
 ### `PODIUM_FILE_STORAGE_*`
 
