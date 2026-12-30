@@ -869,6 +869,33 @@ describe('saved sandbox disks under pressure', () => {
     return { ...w, cloud, make, saved, full, deleting }
   }
 
+  it('uses the workspace order for automatic creates and reclaiming a disk on the next start', async () => {
+    const w = await host()
+    const { store, cloud } = w
+    cloud.provider.capabilities = async () => ({
+      enabled: true,
+      sizes: ['small'],
+      image: { harnesses: [] },
+      providers: [
+        { id: 'cloudkin', name: 'First', sizes: ['small'], available: true },
+        { id: 'boat', name: 'Second', sizes: ['small'], available: false, reason: 'Full' },
+      ],
+    })
+    await store.settings.applyPreferencePatch(w.alice, { sandboxProviderOrder: ['old', 'boat'] }, AT)
+    const create = vi.spyOn(cloud.provider, 'createMachine')
+    await w.runJob('create', await w.make('auto', null))
+    expect(create.mock.calls[0]?.[0]).toMatchObject({ providers: ['old', 'boat'] })
+    const disk = await w.saved('unused', 30, 'boat')
+    const request = await w.make('next', null)
+    await w.runJob('create', request)
+    expect(create.mock.calls.at(-1)?.[0].provider).toBe('boat')
+    await w.full(request)
+    expect(await w.deleting()).toEqual([disk])
+    await store.settings.applyPreferencePatch(w.alice, { sandboxProviderOrder: ['cloudkin'] }, AT)
+    await w.runJob('create', request)
+    expect(create.mock.calls.at(-1)?.[0]).toMatchObject({ providers: ['cloudkin'] })
+  })
+
   it('tries the preferred host before fallback, then frees only the oldest safe disk and resumes the ticket', async () => {
     const w = await host()
     const { store, cloud } = w

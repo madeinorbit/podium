@@ -26,7 +26,7 @@ function Menu({ adding }: { adding: boolean }) {
   )
 }
 
-async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[]) {
+async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[], multiple = false) {
   const pool = fullDevice(new MobxPool({ selectedIssueId: null, coarseNow: 0 }))
   pool.apply({
     type: 'update',
@@ -50,7 +50,16 @@ async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[]) {
         pool,
         last: {},
         remember: vi.fn(),
-        capabilities: { enabled: true, sizes: ['medium'], sandboxChoices },
+        capabilities: {
+          enabled: true,
+          sizes: ['medium'],
+          sandboxChoices,
+          providers: multiple ? [
+            { id: 'first', name: 'First', sizes: ['medium'], state: 'at-capacity' },
+            { id: 'small', name: 'Small only', sizes: ['small'], state: 'connected' },
+            { id: 'down', name: 'Offline', sizes: ['medium'], state: 'unavailable' },
+          ] : [],
+        },
       }}
     >
       <Menu adding={adding} />
@@ -60,8 +69,18 @@ async function open(adding: boolean, sandboxChoices?: SandboxChoiceOffer[]) {
   await screen.findByRole('menuitem', { name: /^Cloud/ })
 }
 
+it('offers a full provider, explains the wait and disables incompatible choices', async () => {
+  await open(false, undefined, true)
+  fireEvent.click(screen.getByRole('menuitem', { name: /Provider, Automatic.*First/ }))
+  expect((await screen.findByRole('menuitem', { name: /Small only.*Medium/ })).getAttribute('aria-disabled')).toBe('true')
+  expect(screen.getByRole('menuitem', { name: /Offline.*Unavailable/ }).getAttribute('aria-disabled')).toBe('true')
+  fireEvent.click(screen.getByRole('menuitem', { name: /^First.*wait/ }))
+  expect(screen.getByRole('menuitem', { name: /Provider, First/ })).toBeTruthy()
+})
+
 it('keeps new top-level tasks to a size even when a named sandbox exists', async () => {
   await open(false, ['task', 'own', 'parent', 'named'])
+  expect(screen.queryByRole('menuitem', { name: /Provider,/ })).toBeNull()
   expect(screen.getByRole('menuitem', { name: /Size, Medium/ })).toBeTruthy()
   expect(screen.queryByRole('menuitem', { name: /Sandbox,/ })).toBeNull()
 })

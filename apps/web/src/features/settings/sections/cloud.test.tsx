@@ -23,7 +23,10 @@ const trpc = {
         canSetSleepAfter: true,
         githubApp: true,
         admin: {
-          providers: [{ id: 'one', name: 'First', state: 'at-capacity' }],
+          providers: [
+            { id: 'one', name: 'First', state: 'at-capacity', sizes: ['medium'] },
+            { id: 'two', name: 'Second', state: 'connected', sizes: ['medium'] },
+          ],
           limits: { perMember: 6, awakePerMember: 2, awakePerWorkspace: 5 },
         },
       }),
@@ -174,6 +177,12 @@ it('opens a cloud task from the empty state and keeps consent with the member’
   expect(remember).toHaveBeenCalledWith({ machineId: 'laptop', defaultSize: 'small' })
   fireEvent.click(screen.getByRole('button', { name: 'New task in the cloud' }))
   expect(screen.getByText('Cloud selected')).toBeTruthy()
+})
+
+it('saves a keyboard reorder as a workspace preference', async () => {
+  const { patch } = open(true)
+  fireEvent.keyDown(await screen.findByRole('button', { name: 'Reorder Second' }), { key: 'ArrowUp' })
+  expect(patch).toHaveBeenCalledWith({ sandboxProviderOrder: ['two', 'one'] })
 })
 
 it('shows admin capacity without listing others’ sandboxes and targets the selected sandbox', async () => {

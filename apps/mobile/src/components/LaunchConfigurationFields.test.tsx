@@ -399,6 +399,10 @@ it('offers only the allowed sandbox choices and size when the agent gets its own
               enabled: true,
               sizes: ['medium', 'large'],
               sandboxChoices: ['task', 'own'],
+              providers: [
+                { id: 'first', name: 'First', sizes: ['medium'], state: 'connected' },
+                { id: 'next', name: 'Second', sizes: ['large'], state: 'at-capacity' },
+              ],
               image: { harnesses: ['codex'] },
             }),
           },
@@ -409,12 +413,15 @@ it('offers only the allowed sandbox choices and size when the agent gets its own
   fireEvent.click(screen.getByRole('button', { name: 'Machine, Auto' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Cloud' }))
   expect(screen.queryByText('Size')).toBeNull()
+  expect(screen.queryByText('Provider')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Sandbox, This task’s sandbox' }))
   fireEvent.click(screen.getByRole('button', { name: 'Its own' }))
   fireEvent.click(screen.getByRole('button', { name: /Size, Medium/ }))
   fireEvent.click(screen.getByRole('button', { name: 'Large' }))
+  fireEvent.click(screen.getByRole('button', { name: /Provider, Automatic/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Second' }))
   expect(published).toHaveBeenLastCalledWith({
     configuration: value,
-    cloud: { sandbox: 'own', size: 'large' },
+    cloud: { sandbox: 'own', size: 'large', provider: 'next' },
   })
 })

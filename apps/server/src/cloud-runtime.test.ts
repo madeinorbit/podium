@@ -51,6 +51,27 @@ function recording(answer: () => Response) {
 }
 
 describe('hosted cloud runtime provider', () => {
+  it('retries a strict older API without the order, keeping the same create key', async () => {
+    let first = true
+    const { provider, calls } = recording(() => {
+      if (!first) return Response.json({ operation })
+      first = false
+      return Response.json(
+        { error: 'invalid_request', issues: [{ code: 'unrecognized_keys', keys: ['providers'] }] },
+        { status: 400 },
+      )
+    })
+    const { provider: _, ...automatic } = machineRequest
+    await provider.createMachine({ ...automatic, providers: ['boat'] }, 'test:create:1')
+    expect(calls.map(({ init }) => JSON.parse(String(init?.body)))).toEqual([
+      { ...automatic, providers: ['boat'] },
+      automatic,
+    ])
+    for (const { init } of calls)
+      expect(new Headers(init?.headers).get('idempotency-key')).toBe('test:create:1')
+  })
+
+
   it('returns null when the control plane does not know an operation', async () => {
     const provider = providerResponse({ status: 404, body: { error: 'not_found' } })
 

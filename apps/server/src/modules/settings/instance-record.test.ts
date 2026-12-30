@@ -75,6 +75,19 @@ async function recordOn(o: Oracle, user: string) {
 }
 
 describe('records.instancePreferences', () => {
+  it('publishes the workspace provider order to other members', async () => {
+    const o = await makeOracle()
+    const reader = await member(o, 'reader')
+    const patch = { sandboxProviderOrder: ['second', 'first'] }
+    await expectAppliedOnPath(
+      o,
+      envelope('records.instancePreferences.edit', { id: ID, patch }, 'providers'),
+      { writes: true },
+    )
+    expect(await o.store.settings.getSettings()).toMatchObject(patch)
+    expect(await recordOn(o, reader)).toMatchObject(patch)
+  })
+
   it('an admin edit writes the leaves it names, publishes the record, and a reset restores the default', async () => {
     const o = await makeOracle()
     const { rows } = await expectAppliedOnPath(
