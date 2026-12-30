@@ -7362,12 +7362,12 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "fixtureSidebarRow",
       "rule": "loop:for-of",
-      "tokens": "5cc29a88d0a743e551a8841b3ac6f13e58140292ccaa4815a6cbc578e9693d89",
+      "tokens": "00a307074a6fe8423fdd69d1ed225a9f36b8b7351a642d443d90a49f9f5adcf4",
       "gate": [],
       "origin": [
         "2b16fb2af137b7f22e3319ac13ea87e3e3553439bc75a9411cfd68726090d6ba"
       ],
-      "fingerprint": "99a902b2bab17356fb07e0b475998d7cf38481272781f90eb4ffc5ee7f9128bb",
+      "fingerprint": "6c447f021e0c53bc30b537c213cb3800e69093dde0b69f61b47bc2d52d47a8fe",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -7436,12 +7436,12 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "fixtureSidebarRow/bucketOf/callback",
       "rule": "consume:some",
-      "tokens": "0ae9a1dfb185764f537add549f511693f52857d4c409d8912c08124f26fc909f",
+      "tokens": "91a818a6db23b29959f695f0447b84894b14188583d96d5dd9ed3fdd62a83495",
       "gate": [],
       "origin": [
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "2cb5087ae1a1631331925447a2b6e3089310e3b60fae5a5d501f7c049c2544c7",
+      "fingerprint": "ea8d4158110c786efe3a6169b5b78fab06d0c30f3765e17ee40acd7eaa8ede5c",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -8700,7 +8700,7 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/pool/sidebar/row/callback",
       "rule": "helper-consumer",
-      "tokens": "0bf5d56a18a4eca952a6f0f4d378efe9da96eaba6882040b35927fd5f558db0f",
+      "tokens": "8eb4984c1ca8298f7c375e8e01401d7d9a122bf1bb089e08458e629865a6d9ed",
       "gate": [
         "exit:then:2b4f18499c8215cdd61f2462bac62beed1908aa8157f047393ee49214db8ff66"
       ],
@@ -8709,7 +8709,7 @@
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "7fd7510cbb542bcacba99da4c7ebec3c25df36d25fc79142ba2fb128db2a0963",
+      "fingerprint": "e8fa03688407e98bb0a73e8fae1a07fbeedcd494148c3e2c587ccf111bf56a9b",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -9418,14 +9418,14 @@
       "file": "apps/web/src/test-support/pool-fixture.ts",
       "holder": "syncPoolFixture/rows",
       "rule": "consume:map",
-      "tokens": "7d2a7e49367f280a78c5c42ffdc2c1543e6cf6aecdfc04a7f7152d4110a06df3",
+      "tokens": "5a26c656134a7ddedf6a3792b5ad010c8286e135e9a5bb34e444489a39c8b50e",
       "gate": [
         "then:06220bc81cd248fb56e99efd8bf9eecb82cdddeb1827556cfab84507c375e49f"
       ],
       "origin": [
         "1fc626feccb53ee2b2b821f5e6e8279424c0631fe987ccda5bf4a1814b63214e"
       ],
-      "fingerprint": "37e6e869e829973c6d80ae2a686c3d4d8144b2cd9d647d8e687081b4605861b5",
+      "fingerprint": "0e73ffa7499003ccb3207bd5c2624a208c8e84178dde3b3a5ae00226043e0ac8",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -9458,14 +9458,14 @@
       "file": "apps/web/src/test-support/pool-fixture.ts",
       "holder": "syncPoolFixture/rows",
       "rule": "spread",
-      "tokens": "5070b21f9c9267bd7a7949fa45e643915d7ae75f8a5f26e88454091fb6225e02",
+      "tokens": "9bc976497d8cf3eb3f69a35dbf32a95655fcfe1f405519bb2ca521dde7e662dc",
       "gate": [
         "then:06220bc81cd248fb56e99efd8bf9eecb82cdddeb1827556cfab84507c375e49f"
       ],
       "origin": [
         "1fc626feccb53ee2b2b821f5e6e8279424c0631fe987ccda5bf4a1814b63214e"
       ],
-      "fingerprint": "96c9d8f1bed23f15018fd13a9e30b678aa9b85c60b6399638cda248ace3cb31b",
+      "fingerprint": "665a67b0c15367c881913c263de32c0868ce68037cfb1822fe379b967e6f379d",
       "count": 1,
       "classification": "REQUIRED REPAIR",
       "owner": "POD-5530",
@@ -31330,14 +31330,14 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useLayoutEffect:callback",
       "rule": "helper-consumer",
-      "tokens": "829cbbb85d288c5d0829555cbf236b2df7dc63765489e9db915a1d167048c6c2",
+      "tokens": "4f46888f3ffbda6c36ce4a488338f7081c8d46e5f1c5442816855cdc7112705b",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "d6cd876a62b56f2d0540dd86e2e17036fd6ef5428ef5485b1beab13a6a98ade7",
+      "fingerprint": "cf9b924db72ebeba932e5f619bc6ae2877f880b0fe846dfc50b0ded09db01943",
       "count": 1,
       "classification": "bounded local work",
       "owner": "POD-5872",
@@ -31350,14 +31350,14 @@
       "file": "apps/web/src/test-support/mock-screen-pool.ts",
       "holder": "useFixturePool/useMemo:callback/records/callback",
       "rule": "helper-consumer",
-      "tokens": "dc8fb26b5fd5a79659c202d4bbb792ede9abf46362ffc68505139001de3c1cba",
+      "tokens": "d01761a6650b96d007b1cfa06106a137b8e81ccc90527b7559afaffabe9792dd",
       "gate": [],
       "origin": [
         "5641f8f84581485a31d010b99e085652ec205d16df8e17343cb00db585a2e662",
         "a835815122562d1d0dd22a71ddbd055fbfba7f823cba8712a4b31941ff575f25",
         "df5d4d9b95f08f3976065b4dd41d521ab013d5a12a6cca867792e569bf18a0db"
       ],
-      "fingerprint": "e0d9be0ca30a2ffe2bb49eb03b18c9985979f56600adefa74083816b10189b8f",
+      "fingerprint": "f151c3f62b715ba7900c4a4900d80abe84823c14f41ffd42a325f5562c331c8e",
       "count": 1,
       "classification": "ingest",
       "owner": "POD-5888",
