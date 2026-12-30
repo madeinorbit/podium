@@ -88,7 +88,7 @@ describe('rawFileHeaders', () => {
     })
     expect(h['content-disposition']).toBe('attachment; filename="mock \\"v2\\".html"')
     expect(h['content-security-policy']?.split('; ')).toContain('sandbox')
-    expect(h['content-type']).toBe('text/html; charset=utf-8')
+    expect(h['content-type']).toBe('application/octet-stream')
   })
 
   it('serves inline when no download name is given', () => {
