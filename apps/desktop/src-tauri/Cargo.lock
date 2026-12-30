@@ -3008,6 +3008,7 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "reqwest",
+ "rfd",
  "rustls",
  "semver",
  "serde",

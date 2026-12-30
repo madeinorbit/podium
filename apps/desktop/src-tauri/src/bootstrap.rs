@@ -666,7 +666,9 @@ pub fn validate_desktop_navigation(url: &Url) -> Result<(), String> {
     let is_hostless_iframe_document = url.scheme() == "about"
         && url.host_str().is_none()
         && matches!(url.path(), "blank" | "srcdoc");
-    if is_bundled_document || is_hostless_iframe_document {
+    // A `blob:` document is content the page itself holds: an artifact shows a generated report or
+    // hands out a file it made this way. It names no server, so there is no transport to judge.
+    if is_bundled_document || is_hostless_iframe_document || url.scheme() == "blob" {
         return Ok(());
     }
     validate_server_transport(url.as_str()).map(|_| ())
@@ -1747,6 +1749,15 @@ pub fn remote_window_target(
     Ok((WebviewUrl::External(url), String::new()))
 }
 
+const HOSTED_API: &str = "https://api.podium.do";
+const HOSTED_APP: &str = "https://app.podium.do";
+
+/// Whether the server is hosted Podium.
+pub fn hosted_server(server: &str) -> bool {
+    validated_webview_http_url(server)
+        .is_ok_and(|url| url.origin().ascii_serialization() == HOSTED_API)
+}
+
 fn remote_ui_url(server_url: &str, ui_url: Option<&str>) -> Result<Url, String> {
     let server = validated_webview_http_url(server_url)?;
     let ui = ui_url.filter(|url| !url.is_empty())
@@ -1754,12 +1765,14 @@ fn remote_ui_url(server_url: &str, ui_url: Option<&str>) -> Result<Url, String> 
     // The hosted app moved. Resolve the known alias BEFORE navigation and capability
     // grants; a 301 cannot transfer Tauri's grant to the new origin. Self-hosted
     // servers and explicit custom UI hosts retain their configured behavior.
-    if server.origin().ascii_serialization() == "https://api.podium.do" {
+    if server.origin().ascii_serialization() == HOSTED_API {
         if ui.is_none() || ui.as_ref().is_some_and(|url| {
-            url.origin().ascii_serialization() == "https://app.podium.do"
+            // The host 0.3 and 0.4.0 opened; it only redirects to the app now.
+            [HOSTED_APP, "https://ade.podium.do"]
+                .contains(&url.origin().ascii_serialization().as_str())
         }) {
-            let mut target = ui.unwrap_or(Url::parse("https://ade.podium.do").unwrap());
-            target.set_host(Some("ade.podium.do")).expect("static hostname");
+            let mut target = ui.unwrap_or(Url::parse(HOSTED_APP).unwrap());
+            target.set_host(Some("app.podium.do")).expect("static hostname");
             return Ok(target);
         }
     }
@@ -2505,7 +2518,13 @@ mod tests {
 
     #[test]
     fn desktop_navigation_allows_hostless_iframe_documents() {
-        for raw in ["about:blank", "about:srcdoc", "about:srcdoc#preview"] {
+        for raw in [
+            "about:blank",
+            "about:srcdoc",
+            "about:srcdoc#preview",
+            "blob:null/3c1a6d0e",
+            "blob:https://app.podium.do/3c1a6d0e",
+        ] {
             let url = Url::parse(raw).expect(raw);
             assert_eq!(url.host_str(), None, "{raw}");
             assert!(validate_desktop_navigation(&url).is_ok(), "{raw}");
@@ -2539,10 +2558,14 @@ mod tests {
 
     #[test]
     fn hosted_navigation_and_capability_both_use_the_current_app_origin() {
-        for configured in [None, Some("https://app.podium.do/w/anna?tab=one#issue")] {
+        for configured in [
+            None,
+            Some("https://app.podium.do/w/anna?tab=one#issue"),
+            Some("https://ade.podium.do/w/anna?tab=one#issue"),
+        ] {
             let (target, _) = remote_window_target("wss://api.podium.do", configured).unwrap();
             let WebviewUrl::External(target) = target else { panic!("expected remote page") };
-            assert_eq!(target.origin().ascii_serialization(), "https://ade.podium.do");
+            assert_eq!(target.origin().ascii_serialization(), HOSTED_APP);
             assert_eq!(remote_window_origin_url("wss://api.podium.do", configured), target.as_str());
             if configured.is_some() {
                 assert_eq!(target.path(), "/w/anna");

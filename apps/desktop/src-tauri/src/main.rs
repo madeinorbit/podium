@@ -24,7 +24,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::menu::{MenuBuilder, MenuItemBuilder, SubmenuBuilder};
 use tauri::path::BaseDirectory;
-use tauri::webview::DownloadEvent;
+use tauri::webview::{DownloadEvent, NewWindowResponse};
 #[cfg(target_os = "macos")]
 use tauri::window::{Effect, EffectState, EffectsBuilder};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindowBuilder};
@@ -427,6 +427,66 @@ fn download_name_from_url(url: &Url) -> String {
                 .filter(|leaf| !leaf.is_empty())
         })
         .unwrap_or_else(|| "download".to_string())
+}
+
+/// The name to save under: the one the webview suggests, which it took from the server's
+/// Content-Disposition or the link's `download`, else what the address says.
+fn download_name(suggested: &Path, url: &Url) -> String {
+    suggested
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| download_name_from_url(url))
+}
+
+/// Whether the file can be created there. macOS lets a person refuse an app the Downloads
+/// folder, and every later write then fails without a word; trying is the only way to know, and
+/// the first try is what makes macOS ask.
+fn can_create(path: &Path) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)?;
+    std::fs::remove_file(path)
+}
+
+/// Ask where to save. Choosing the place in the system's own panel is also what allows the app
+/// to write there, whatever its folder permissions say. Runs on the main thread, as the
+/// download callback of WebKit does.
+#[cfg(target_os = "macos")]
+fn ask_where_to_save(name: &str) -> Option<PathBuf> {
+    rfd::FileDialog::new().set_file_name(name).save_file()
+}
+
+/// Where a download goes, `None` when the person cancelled or there is no place for it.
+fn choose_download_target(downloads: Option<PathBuf>, name: &str) -> Result<Option<PathBuf>, String> {
+    let problem = match downloads {
+        Some(downloads) => {
+            let target = download_destination(&downloads, name);
+            match can_create(&target) {
+                Ok(()) => return Ok(Some(target)),
+                Err(error) => format!("cannot save to {}: {error}", downloads.display()),
+            }
+        }
+        None => "this account has no downloads folder".to_string(),
+    };
+    log::warn!("{problem}");
+    #[cfg(target_os = "macos")]
+    return Ok(ask_where_to_save(name));
+    #[cfg(not(target_os = "macos"))]
+    Err(problem)
+}
+
+fn download_failed_notice(app: &AppHandle, detail: &str) {
+    app.dialog()
+        .message(detail)
+        .title("Download failed")
+        .show(|_| {});
+}
+
+/// The addresses the operating system's browser (or mail or phone app) opens for us.
+fn opens_outside(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https" | "mailto" | "tel")
 }
 
 fn native_window_capability(
@@ -2577,41 +2637,79 @@ fn main() {
                         // the finished path, hence the URL-keyed ledger of what was chosen.
                         .on_download({
                             let downloads_app = handle2.clone();
-                            let in_flight: Arc<Mutex<HashMap<Url, PathBuf>>> =
+                            // `None`: the person cancelled, or was told already.
+                            let in_flight: Arc<Mutex<HashMap<Url, Option<PathBuf>>>> =
                                 Arc::new(Mutex::new(HashMap::new()));
                             move |_webview, event| {
                                 match event {
                                     DownloadEvent::Requested { url, destination } => {
-                                        let Ok(downloads) = downloads_app.path().download_dir()
-                                        else {
-                                            log::error!("no downloads folder for {url}");
+                                        let name = download_name(destination, &url);
+                                        let target = choose_download_target(
+                                            downloads_app.path().download_dir().ok(),
+                                            &name,
+                                        )
+                                        .unwrap_or_else(|problem| {
+                                            download_failed_notice(
+                                                &downloads_app,
+                                                &format!("Podium {problem}."),
+                                            );
+                                            None
+                                        });
+                                        in_flight.lock().unwrap().insert(url, target.clone());
+                                        let Some(target) = target else {
                                             return false;
                                         };
-                                        let target = download_destination(
-                                            &downloads,
-                                            &download_name_from_url(&url),
-                                        );
-                                        in_flight.lock().unwrap().insert(url, target.clone());
                                         *destination = target;
                                     }
                                     DownloadEvent::Finished { url, path, success } => {
                                         let chosen = in_flight.lock().unwrap().remove(&url);
-                                        let landed = path.or(chosen);
-                                        match (success, landed) {
-                                            (true, Some(landed)) => {
+                                        if !success {
+                                            if chosen != Some(None) {
+                                                log::error!("download failed: {url}");
+                                                download_failed_notice(
+                                                    &downloads_app,
+                                                    "The file could not be downloaded. Check your connection and try again.",
+                                                );
+                                            }
+                                            return true;
+                                        }
+                                        match path.or(chosen.flatten()) {
+                                            Some(landed) => {
                                                 if let Err(error) =
                                                     tauri_plugin_opener::reveal_item_in_dir(&landed)
                                                 {
                                                     log::warn!("cannot reveal {landed:?}: {error}");
                                                 }
                                             }
-                                            (true, None) => log::info!("downloaded {url}"),
-                                            (false, _) => log::error!("download failed: {url}"),
+                                            None => log::info!("downloaded {url}"),
                                         }
                                     }
                                     _ => {}
                                 }
                                 true
+                            }
+                        })
+                        // A link or `window.open` that asks for a window of its own, from the page
+                        // or from an artifact in its frame, where the link shim does not run. It
+                        // belongs in the browser: a second Podium window has no controls, and
+                        // WebKit drops the request when nobody answers it.
+                        .on_new_window({
+                            let last_opened: Mutex<Option<std::time::Instant>> = Mutex::new(None);
+                            move |url, _features| {
+                                let now = std::time::Instant::now();
+                                let mut last = last_opened.lock().unwrap();
+                                // An artifact's script can ask without a click; one at a time.
+                                let too_soon = last
+                                    .is_some_and(|at| now - at < std::time::Duration::from_millis(500));
+                                if opens_outside(&url) && !too_soon {
+                                    *last = Some(now);
+                                    if let Err(error) =
+                                        tauri_plugin_opener::open_url(url.as_str(), None::<&str>)
+                                    {
+                                        log::error!("cannot open a link in the browser: {error}");
+                                    }
+                                }
+                                NewWindowResponse::Deny
                             }
                         })
                         .initialization_script(&init)
@@ -2916,6 +3014,42 @@ mod tests {
             download_name_from_url(&Url::parse("http://h/").unwrap()),
             "download"
         );
+    }
+
+    #[test]
+    fn a_download_keeps_the_name_the_server_gave_it() {
+        let url = Url::parse("https://h/files/artifact/iss_1/abc/My%20page.html?download=1").unwrap();
+        assert_eq!(download_name(Path::new("/d/My page.html"), &url), "My page.html");
+        let made_by_the_page = Url::parse("blob:null/3c1a6d0e").unwrap();
+        assert_eq!(download_name(Path::new("/d/report.csv"), &made_by_the_page), "report.csv");
+        assert_eq!(download_name(Path::new(""), &made_by_the_page), "download");
+    }
+
+    #[test]
+    fn a_download_goes_to_the_downloads_folder_only_when_it_can_be_written() {
+        let dir = Scratch::new("downloads-writable");
+        assert_eq!(
+            choose_download_target(Some(dir.path().to_path_buf()), "a.html"),
+            Ok(Some(dir.path().join("a.html")))
+        );
+        // The try leaves nothing behind.
+        assert!(!dir.path().join("a.html").exists());
+        assert!(can_create(&dir.path().join("gone").join("a.html")).is_err());
+    }
+
+    #[test]
+    fn a_new_window_opens_only_addresses_other_apps_understand() {
+        for (raw, outside) in [
+            ("https://example.com/a", true),
+            ("http://127.0.0.1:18787/files/view/w/t/a.html", true),
+            ("mailto:a@example.com", true),
+            ("about:blank", false),
+            ("blob:null/1", false),
+            ("file:///etc/passwd", false),
+            ("podium://issues/POD-1", false),
+        ] {
+            assert_eq!(opens_outside(&Url::parse(raw).unwrap()), outside, "{raw}");
+        }
     }
 
     fn command_env(command: &Command, key: &str) -> Option<String> {

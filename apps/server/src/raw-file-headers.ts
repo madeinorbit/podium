@@ -42,7 +42,10 @@ export function rawFileHeaders(args: {
   const { contentType, cacheControl, secFetchDest, download } = args
   if (download) {
     return {
-      'content-type': contentType,
+      // The webview of the desktop app shows any type it can show, whatever the disposition
+      // says: a downloaded page or note replaced Podium in its window (POD-9493). It saves
+      // this type.
+      'content-type': 'application/octet-stream',
       'cache-control': cacheControl,
       'x-content-type-options': 'nosniff',
       'content-disposition': attachmentDisposition(download),

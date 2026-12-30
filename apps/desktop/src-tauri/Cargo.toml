@@ -76,6 +76,9 @@ libc = "0.2"
 # Keep AppKit's fullscreen cancellation fallback from claiming the app's Escape key.
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSWindow"] }
+# The save panel for a download macOS keeps out of the Downloads folder; already transitive
+# through tauri-plugin-dialog, whose own blocking call may not run on the main thread.
+rfd = { version = "0.16", default-features = false }
 
 [dev-dependencies]
 # Use Tauri's real managed-state registry and command dispatch without a GUI.

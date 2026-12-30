@@ -46,8 +46,9 @@ describe('rawFileHeaders', () => {
       download: 'mock "v2".html',
     })
     expect(h['content-disposition']).toBe('attachment; filename="mock \\"v2\\".html"')
+    // The desktop app's webview shows a page whatever the disposition says; it saves this type.
+    expect(h['content-type']).toBe('application/octet-stream')
     expect(h['content-security-policy']).toBeUndefined()
-    expect(h['content-type']).toBe('text/html; charset=utf-8')
   })
 
   it('serves inline when no download name is given', () => {
