@@ -671,6 +671,14 @@ Files outside the database survive a restore. When 0.4.0 gives an attachment
 stored under a name with spaces or accents its encoded blob key, it adds that
 key as a hard link and keeps the original name, so 0.3.1 still serves the file.
 
+When you move or restore a server by hand, take the whole state directory, not only `podium.db`.
+Chats that were quiet for a week are kept in files under `chat/`, which the database names. If one
+of those files is missing or damaged, Podium starts as usual, that chat says where messages are
+missing, and the server log names the file once (`a saved chat file cannot be read`). Put the file
+back and the messages are shown again. While a restored older database is in use, the daily file
+cleanup removes files that only the newer database names: copy the state directory first if you
+may go back to the newer one.
+
 Keep the transcript parts when rolling back. Removing `lake-parts-conversion.done`
 allows the next 0.4.0 boot to convert the legacy transcript files that 0.3.1 wrote
 in between. Repeating the conversion is safe: absent legacy files leave existing

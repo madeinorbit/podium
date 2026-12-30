@@ -26,7 +26,7 @@ import { fixtureWriteScope } from '@podium/sync/testing'
 import { sql } from 'drizzle-orm'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { SessionStore } from '../../store'
-import type { PackedKeys } from '../../store/chat-items'
+import { missingPackItem, type PackedKeys } from '../../store/chat-items'
 import { decodeChatPack, readAll } from '../../store/chat-pack-file'
 import { CHAT_PACK_AFTER_MS, CHAT_PACK_JOB_KIND } from '../../store/chat-packs'
 import { crashBetweenEffectAndFinish, runJobNow } from '../../test-support/jobs'
@@ -37,6 +37,7 @@ import { bindFileJobStorage } from '../files/job-storage'
 import { createJobKinds } from '../jobs/kinds'
 import { defineChatPackJob } from './chat-pack-job'
 import { storedRuntimeTranscript } from './runtime-transcript'
+import { readStoredTranscript } from './transcript-read'
 
 const DAY = 86_400_000
 /** The test's clock starts well after the database's: a run's `again` at it is never due now. */
@@ -73,8 +74,8 @@ interface Fixture {
   files: BlobStore
   sessionId: SessionId
   clock: { now: number }
-  /** Called after each put of the pack job, before its commit. */
-  afterPut: { hook?: () => Promise<void> }
+  /** `hook`: after each put of the pack job, before its commit. `beforeGet`: before each read. */
+  afterPut: { hook?: () => Promise<void>; beforeGet?: () => void }
   kinds: ReturnType<typeof createJobKinds>
 }
 
@@ -91,7 +92,10 @@ async function fixture(
   const watched: BlobStore = {
     ...files,
     conditionalWrites: files.conditionalWrites,
-    get: files.get.bind(files),
+    get: async (...args) => {
+      afterPut.beforeGet?.()
+      return await files.get(...args)
+    },
     head: files.head.bind(files),
     delete: files.delete.bind(files),
     list: files.list.bind(files),
@@ -565,5 +569,94 @@ describe.each(['local-folder', 's3-fake'] as const)('the pack job on %s', (backe
     expect(queued.map((row) => row.key)).toEqual([pack?.fileKey])
     // Kept for the window.
     expect(await packFiles(f)).toEqual([pack?.fileKey])
+  })
+})
+
+describe('a pack file that cannot be read (POD-9535)', () => {
+  /** A session of 600 items in at least three packs, then two rows. */
+  async function packed() {
+    const f = await fixture('local-folder', { rawBytesPerFile: 16 * 1024 })
+    await append(
+      f,
+      Array.from({ length: 600 }, (_, n) => item(n)),
+    )
+    f.clock.now = T0 + CHAT_PACK_AFTER_MS
+    await runToRest(f)
+    await append(f, [item(900), item(901)])
+    const all = await everything(f)
+    const packs = await f.store.chatPacks.ofSession(f.sessionId)
+    expect(packs.length).toBeGreaterThanOrEqual(3)
+    return { f, all, packs }
+  }
+  const outside = (all: Seen[], pack: { firstSeq: number; lastSeq: number }) =>
+    all.filter((entry) => entry.seq < pack.firstSeq || entry.seq > pack.lastSeq)
+
+  it.each([
+    ['the newest', -1, 'missing'],
+    ['a middle', 1, 'missing'],
+    ['the oldest', 0, 'missing'],
+    ['a middle', 1, 'damaged'],
+  ] as const)('%s pack (%i) is %s: one notice stands for its items, every other item is read', async (_name, at, how) => {
+    const { f, all, packs } = await packed()
+    const bad = packs.at(at)!
+    if (how === 'missing') await f.files.delete(blobKey(bad.fileKey))
+    else await f.files.put(blobKey(bad.fileKey), new Uint8Array([1, 2, 3]))
+    const notice = missingPackItem(bad)
+    const want = [...outside(all, bad), notice].sort((a, b) => a.seq - b.seq)
+    expect(await pagedBack(f, 50)).toEqual(want)
+
+    // The chat's own pages, back from the newest and forward from the first.
+    for (const direction of ['before', 'after'] as const) {
+      const read: TranscriptItem[] = []
+      let anchor = direction === 'after' ? 's:-1' : undefined
+      for (let pages = 0; ; pages++) {
+        expect(pages).toBeLessThan(100)
+        const page = await readStoredTranscript(f.store.chatItems, {
+          sessionId: f.sessionId,
+          direction,
+          limit: 70,
+          ...(anchor ? { anchor } : {}),
+        })
+        if (direction === 'before') read.unshift(...page.items)
+        else read.push(...page.items)
+        if (!page.hasMore) break
+        anchor = direction === 'before' ? page.head : page.tail
+      }
+      expect(read, direction).toEqual(want.map((entry) => entry.item))
+    }
+    expect(await storedRuntimeTranscript(f.store.chatItems, f.sessionId)).toEqual(
+      want.map((entry) => entry.item),
+    )
+    // Nothing is thrown away: the pack's row stays, and so does a damaged file.
+    expect(await f.store.chatPacks.ofSession(f.sessionId)).toEqual(packs)
+    if (how === 'damaged') expect(await packFiles(f)).toContain(bad.fileKey)
+  })
+
+  it('says it is missing only while it is: a file that comes back is read again', async () => {
+    const { f, all, packs } = await packed()
+    const bad = packs[1]!
+    const kept = await readAll((await f.files.get(blobKey(bad.fileKey)))!.body)
+    await f.files.delete(blobKey(bad.fileKey))
+    expect(await pagedBack(f, 50)).toContainEqual(missingPackItem(bad))
+    await f.files.put(blobKey(bad.fileKey), kept)
+    expect(await pagedBack(f, 50)).toEqual(all)
+  })
+
+  it('a storage that does not answer leaves the newer items, with more to read', async () => {
+    const { f, all, packs } = await packed()
+    f.afterPut.beforeGet = () => {
+      throw new Error('no answer')
+    }
+    const input = { sessionId: f.sessionId, direction: 'before', limit: 70 } as const
+    const page = await readStoredTranscript(f.store.chatItems, input)
+    expect(page.items.map((entry) => entry.id)).toEqual(['key-900', 'key-901'])
+    expect(page.hasMore).toBe(true)
+    // The next page has nothing to show: it fails, and the reader asks again.
+    await expect(
+      readStoredTranscript(f.store.chatItems, { ...input, anchor: page.head! }),
+    ).rejects.toThrow('conversation pack file could not be read')
+    f.afterPut.beforeGet = undefined
+    expect(await pagedBack(f, 50)).toEqual(all)
+    expect(await f.store.chatPacks.ofSession(f.sessionId)).toEqual(packs)
   })
 })
