@@ -39,8 +39,8 @@ describe('mission and navigation per-click work', () => {
     expect(at1x.readers.map(({ name }) => name).sort()).toEqual([...READERS].sort())
     const verdicts = screenWorkVerdicts(at1x.cells, at4x.cells)
     // Every reader produced judged counts, so a rename cannot empty the gate.
-    for (const name of READERS)
-      expect(verdicts.some((verdict) => verdict.reader === `consumer:${name}`)).toBe(true)
+    const measured = new Set(verdicts.map((verdict) => verdict.reader))
+    expect([...READERS].filter((name) => !measured.has(`consumer:${name}`))).toEqual([])
     const failing = verdicts.filter(
       (verdict) =>
         !verdict.passed && JUDGED.test(verdict.reader) && !SIDEBAR_MODEL.test(verdict.reader),
