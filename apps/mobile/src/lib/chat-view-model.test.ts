@@ -181,12 +181,12 @@ it('writes a reply to the asker into its own draft and leaves the prompt draft a
 it('gives work on a lost machine one age, the one in its words', () => {
   const { sid, drafts, pool, service, view, row, agents } = phoneReader()
   try {
-    const agentState = { state: 'working', since: '2026-10-10T10:00:00Z' }
+    const agentState = { state: 'working', since: '2026-10-10T10:00:00.000Z' }
     pool.apply({
       type: 'update',
       rows: [{ kind: 'session', id: sid, value: { ...row, agentState } as never }],
     })
-    expect(view.tailSince).toBe('2026-10-10T10:00:00Z')
+    expect(view.tailSince).toBe('2026-10-10T10:00:00.000Z')
     agents.online('host', false)
     expect(here(pool.model('session', sid))?.standingLabel).toMatch(/^was working/)
     expect(view.tailSince).toBeUndefined()
