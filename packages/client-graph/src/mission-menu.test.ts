@@ -624,6 +624,17 @@ it.each([
         { machineId: peerId, rejection: sharedIdentity ? undefined : 'repo-missing' },
       ])
     }
+    if (!sharedIdentity) {
+      // Its copy there has a folder as origin: nothing says that it is this repository.
+      const originUrl = 'https://example.com/acme/sample.git'
+      entities.apply([
+        { kind: 'repository', id: 'source', value: { ...source, originUrl } },
+        { kind: 'repository', id: 'peer', value: { ...peer, originUrl: '/srv/sample.git' } },
+      ])
+      expect(availability()).toEqual([{ machineId: peerId, rejection: 'repo-unrecognised' }])
+      entities.apply([{ kind: 'repository', id: 'peer', value: { ...peer, originUrl: '/srv/x' } }])
+      expect(availability()).toEqual([{ machineId: peerId, rejection: undefined }])
+    }
   } finally {
     menu.stop()
     targets.stop()

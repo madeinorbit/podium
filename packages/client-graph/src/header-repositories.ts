@@ -1,9 +1,11 @@
 import {
+  isFolderOrigin,
   machinePathAncestors,
   machinePathKey,
   machinePathSeparator,
   machinePathsEqual,
   normalizeOriginUrl,
+  repoNameFromOrigin,
 } from '@podium/model/browser'
 import { compareStructural, computed, observable } from 'mobx'
 import type { HeaderRows } from './header-schema'
@@ -16,6 +18,8 @@ type Identity = {
   arrival: number
   machineId: string | undefined
   repoId: string | undefined
+  /** The name of a repository whose origin is a folder (POD-9482). */
+  folderName: string | undefined
 }
 type Scope = {
   worktreePath: string
@@ -38,6 +42,7 @@ export function createHeaderRepositoryRelations() {
   const facts = observable.map<string, Identity>(undefined, { deep: false })
   const paths = observable.map<string, KeyedAnswer<RankedId>>(undefined, { deep: false })
   const groups = observable.map<string, KeyedAnswer<RankedId>>(undefined, { deep: false })
+  const folderOrigins = observable.map<string, KeyedAnswer<RankedId>>(undefined, { deep: false })
   const roots = observable.map<string, readonly RankedId[]>(undefined, { deep: false })
   const rootIds = computed(
     () =>
@@ -138,6 +143,7 @@ export function createHeaderRepositoryRelations() {
     dirtyScopes.add(fact.group)
     member(paths, machinePathKey(fact.path), id, delta === 1)
     member(groups, fact.group, id, delta === 1)
+    if (fact.folderName) member(folderOrigins, fact.folderName, id, delta === 1)
     for (const path of fact.links) {
       const before = linked.get(machinePathKey(path)) ?? 0,
         count = before + delta
@@ -161,6 +167,9 @@ export function createHeaderRepositoryRelations() {
         arrival: previous?.arrival ?? arrival++,
         machineId: row.machineId || undefined,
         repoId: row.repoId,
+        folderName: isFolderOrigin(row.originUrl)
+          ? repoNameFromOrigin(row.originUrl)?.toLowerCase()
+          : undefined,
       }
       if (compareStructural(previous, next)) return
       if (previous && active(id)) contribute(id, previous, -1)
@@ -206,6 +215,12 @@ export function createHeaderRepositoryRelations() {
     groupIds: () => groupIds.get(),
     groupRoots: (id: string) => roots.get(id)?.map((root) => root.id) ?? EMPTY,
     groupId: (id: string) => facts.get(id)?.group,
+    /** The repositories named `name` whose origin is a folder of their own machine. */
+    folderOrigins: (name: string): readonly string[] =>
+      folderOrigins
+        .get(name.toLowerCase())
+        ?.snapshot()
+        .map(({ id }) => id) ?? EMPTY,
     flush,
     repositoryScope(
       cwd: string,
@@ -281,6 +296,7 @@ export function createHeaderRepositoryRelations() {
       facts.clear()
       paths.clear()
       groups.clear()
+      folderOrigins.clear()
       roots.clear()
       linked.clear()
       positions = undefined

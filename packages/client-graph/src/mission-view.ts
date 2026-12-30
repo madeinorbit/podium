@@ -35,9 +35,9 @@ import {
   type asSessionId,
   DRAFT_ISSUE_TITLE,
   HANDOFF_HARNESS_KINDS,
-  maybeSameRepo,
   isFinished,
   leafTasks,
+  repoNameFromOrigin,
 } from '@podium/model/browser'
 import { issueDisplayRef } from '@podium/protocol'
 import { compareShallow, compareStructural } from 'mobx'
@@ -2395,12 +2395,13 @@ export function readMissionActionInputs(
   // A machine whose copy of this repository has a folder as its origin is told apart by name
   // (POD-9482): only then is another repository's record part of this menu.
   const origin = targetsOpen && needsTargets ? repos.find((repo) => repo.originUrl) : undefined
-  if (origin)
-    for (const id of headerView(view.pool).ids('repository')) {
-      const repo = headerView(view.pool).row('repository', id)
-      if (repo && !repositoryIds.includes(id) && maybeSameRepo(origin, repo))
-        repos.push({ ...repo, worktrees: [] })
-    }
+  const name = repoNameFromOrigin(origin?.originUrl)
+  for (const id of name ? headerEntities(view.pool).folderOriginRepositories(name) : []) {
+    const repo = repositoryIds.includes(id)
+      ? undefined
+      : headerView(view.pool).row('repository', id)
+    if (repo) repos.push({ ...repo, worktrees: [] })
+  }
   // The sender is never a target. Exclude its address before observing any
   // payload so its login/capability changes cannot wake this menu.
   const machines =
