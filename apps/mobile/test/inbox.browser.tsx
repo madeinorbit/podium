@@ -69,6 +69,8 @@ let owner: ClientRuntime,
   commitMs = 0,
   pulseReady = false
 storeStats.enable()
+/** `?workOnly=1`: the Work list alone, filling the page, for the state recording. */
+const workOnly = new URLSearchParams(location.search).has('workOnly')
 function Pulse() {
   const data = usePulseFeed()
   pulseReady =
@@ -87,6 +89,12 @@ function Surface() {
   const [screen, setScreen] = useState(
     new URLSearchParams(location.search).get('scrollScreen') ?? 'work',
   )
+  if (workOnly)
+    return (
+      <div className="surface" style={{ height: '100vh' }}>
+        <WorkScreen />
+      </div>
+    )
   return (
     <main>
       <small>
@@ -174,7 +182,7 @@ root.render(
       routerWindow={createMemoryRouterWindow()}
       onFatalError={(error) => failures.push(error)}
       attachRuntime={(runtime) => {
-        fixture.bindHub(runtime.hub, undefined, runtime.live)
+        fixture.bindHub(runtime.services.connection.hub, undefined, runtime.live)
         const detach = attachMobilePool(runtime, (error) => failures.push(error.message))
         fixture.publishMachines()
         fixture.publishMetrics(0)
@@ -196,8 +204,7 @@ const driver = {
     booting: pool ? mobileInboxViews(pool)?.booting() : null,
   }),
   ready: () =>
-    pulseReady &&
-    !!document.querySelector('[data-testid="screening-card"]') &&
+    (workOnly || (pulseReady && !!document.querySelector('[data-testid="screening-card"]'))) &&
     !!pool &&
     !mobileInboxViews(pool)?.booting(),
   reset() {
@@ -241,6 +248,8 @@ const driver = {
       ? { routes: targets.map((target) => views.route(target)), queue: views.screening().queue }
       : null
   },
+  /** The page's LiveStore, for a driver that plays what the activity feed sends. */
+  live: () => owner.live,
   close: () => root.unmount(),
 }
 Object.assign(window, { __inbox: driver })

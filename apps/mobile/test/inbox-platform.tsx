@@ -20,13 +20,22 @@ const profile = {
 const profiles = [profile]
 export const useRouter = () => router
 export const usePathname = () => '/inbox'
+const noParams = {}
+export const useLocalSearchParams = () => noParams
+const tabs = { isFocused: () => true, setOptions() {}, getParent: () => undefined }
+export const useNavigation = () => tabs
+export const Stack = { Screen: () => null, SearchBar: () => null }
 export const useFocusEffect = (effect: () => void | (() => void)) => useEffect(effect, [effect])
 export const useServerProfile = () => ({ profile, profiles, activation: 'verified' })
+export const useOptionalServerProfile = useServerProfile
 export const useContentBottomInset = () => 72
 // Isolated reader timings retain these stubs. --complete uses the real siblings.
 export const NewWorkButton = () => null
+const openNothing = () => {}
+export const useOpenNewWork = () => openNothing
 export const StorageNoticeAlert = () => null
 export const RefreshOffer = () => null
+export const WorkspaceContinuityNotice = () => null
 // Native swipe animation is outside the reader proof; button decisions still
 // execute the real ProposalScreeningScreen and its existing mutation owner.
 export function ScreeningCard({

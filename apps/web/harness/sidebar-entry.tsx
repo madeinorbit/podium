@@ -7,10 +7,14 @@
  *  (POD-7536) and the seventh's as a working one, the feature on: their rows
  *  draw the face and the Concertmaster's words (POD-7705); ?cachedReadings=1 is a cold start
  *  offline with a disk cache of saved readings for three running agents (POD-8047): their
- *  tasks order by the cached times and show their ages, none of them busy. */
+ *  tasks order by the cached times and show their ages, none of them busy; ?agents=1 puts the
+ *  first task's flight deck beside the sidebar and hands the page's LiveStore to the driver as
+ *  `window.__live`, so it can play what the activity feed sends (POD-9450,
+ *  `agent-state-recording.ts`). */
 import { asClientPrincipal } from '@podium/client-core/principal'
 import { StoreProvider, useCommands } from '@podium/client-core/react'
 import { loadRecordDeclarations } from '@podium/client-core/records'
+import { fullDevice } from '@podium/client-graph/full-device-fixture'
 import { setClockWakeSource } from '@podium/mobx-helpers'
 import {
   INSTANCE_PREFERENCES_ROW_ID,
@@ -18,13 +22,15 @@ import {
   instancePreferencesRecordOf,
   resolveInstancePreferences,
 } from '@podium/model'
-import { asUserId } from '@podium/model/browser'
+import { asIssueId, asUserId } from '@podium/model/browser'
 import { useEffect, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import { FlightDeck } from '@/app/FlightDeck'
 import { OperatorFocusProvider } from '@/app/operator-focus'
 import { attachWorklistPool, useWorklistPool } from '@/app/store-worklist-pool'
 import { ToolbarSlotProvider, ToolbarSlotTarget } from '@/app/ToolbarSlot'
 import { TooltipProvider } from '@/components/ui/tooltip'
+import { DockIssueProvider } from '@/features/issues/dock-issue'
 import { IssuesView } from '@/features/issues/IssuesView'
 import { NewIssueDialog } from '@/features/issues/NewIssueDialog'
 import { SidebarUnified } from '@/features/worklist/SidebarUnified'
@@ -93,6 +99,16 @@ if (params.get('concertmaster')) {
     provenance: { seq: 1 },
   } as never)
 }
+/** The task whose deck `?agents=1` shows: two sub-tasks under it, an agent on each. */
+const AGENTS_TASK = asIssueId('synthetic-1')
+const agents = params.has('agents')
+if (agents)
+  for (const [key, record] of synthetic.records)
+    if (key.startsWith('session:'))
+      synthetic.records.set(key, {
+        ...record,
+        value: { ...(record.value as object), machineId: 'machine' },
+      })
 /** POD-8047: the replica's reading cache as a cold start reads it, observed minutes ago. */
 const readingCache = params.get('cachedReadings')
   ? {
@@ -153,6 +169,28 @@ function FreshTask({ title }: { title: string }) {
   return null
 }
 
+/** The deck reads collections the page has no loader for; the fixture holds them all. */
+function DeckBeside() {
+  const pool = useWorklistPool()
+  const [ready, setReady] = useState(false)
+  useEffect(() => {
+    if (!pool) return
+    fullDevice(pool)
+    setReady(true)
+  }, [pool])
+  return ready ? (
+    <TooltipProvider>
+      <OperatorFocusProvider missionId={AGENTS_TASK}>
+        <DockIssueProvider>
+          <div className="flex w-[440px] flex-none">
+            <FlightDeck onCollapse={() => {}} />
+          </div>
+        </DockIssueProvider>
+      </OperatorFocusProvider>
+    </TooltipProvider>
+  ) : null
+}
+
 /** The real dialog, closed by its own Create the way the shell closes it. */
 function NewTask() {
   const [open, setOpen] = useState(true)
@@ -172,6 +210,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
       throw new Error(message)
     }}
     attachRuntime={(owner) => {
+      if (agents) Object.assign(window, { __live: owner.live })
       return attachWorklistPool(owner, (error) => {
         throw error
       })
@@ -183,6 +222,7 @@ createRoot(document.getElementById('root') as HTMLElement).render(
         <ResizableAside>
           <SidebarUnified />
         </ResizableAside>
+        {agents && <DeckBeside />}
         <div data-testid="stage" className="flex min-w-0 flex-1 flex-col bg-card">
           {params.get('board') && (
             <TooltipProvider>
