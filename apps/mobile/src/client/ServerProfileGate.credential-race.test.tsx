@@ -1,4 +1,8 @@
-import { offlineProfileStatus } from '@podium/client-core/accounts'
+import {
+  hostedOrigins,
+  offlineProfileStatus,
+  singleServerProfile,
+} from '@podium/client-core/accounts'
 import { preflightServer } from '@podium/client-core/accounts/pairing'
 import { CLIENT_WIRE_VERSION, formatPodiumLink, PODIUM_SCHEME } from '@podium/protocol'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -197,12 +201,13 @@ vi.mock('./hosted-sign-in-runtime', () => ({
 
 import { SettingsServersScreen } from '../screens/SettingsScreen'
 import { AuthGate } from './AuthGate'
+import { textKey } from './hosted-move'
 import {
   captureMobileHandoffUrl,
   consumePendingMobileHandoff,
   pendingMobileHandoffSnapshot,
 } from './mobile-handoff'
-import { installMobileMetadataStorage } from './mobile-metadata-storage'
+import { installMobileMetadataStorage, mobileMetadataStorage } from './mobile-metadata-storage'
 import { ReadinessGate } from './ReadinessGate'
 import {
   resetInitialNativeLinkConsumptionForTests,
@@ -324,6 +329,7 @@ beforeEach(() => {
     .mockReset()
     .mockResolvedValue({ server: 'https://cloud.example', token: 'cloud-token' })
   seams.signInOptions.mockReset().mockResolvedValue({ capabilities: accountCapabilities })
+  seams.hostedBegin.mockReset()
   seams.hostedCancel.mockReset().mockResolvedValue(undefined)
   seams.accountWorkspaces.mockReset().mockResolvedValue([{ id: 'ws_cloud', slug: 'cloud' }])
   seams.authStatus.mockReset().mockResolvedValue({
@@ -2244,6 +2250,114 @@ describe('profile credential completion races', () => {
 
 describe('hosted sign-in profile activation', () => {
   const link = `podium://signed-in?code=hoff_${'B'.repeat(27)}&challenge=${'a'.repeat(64)}`
+  const retired = 'https://previous.example'
+  const privateApi = 'https://private.example.ts.net:7444'
+  const workspaceId = 'ws_cloud'
+  const pending = {
+    ...singleServerProfile(privateApi, workspaceId),
+    id: 'pending',
+    pendingMoveFrom: retired,
+  }
+  function resumeMove() {
+    seams.durableProfiles = { activeProfileId: pending.id, profiles: [pending] }
+    return render(
+      <ServerProfileGate>
+        <ProfileProbe />
+      </ServerProfileGate>,
+    )
+  }
+
+  it('recovers a saved private move via Cloud even if iOS restarts during sign-in', async () => {
+    const saved = JSON.stringify({
+      memberId: 'member-a',
+      workspaceId,
+      drafts: ['Only mine'],
+      queued: [],
+    })
+    const storage = mobileMetadataStorage()
+    await storage.setItem(textKey(privateApi, workspaceId, 'member-a'), saved)
+    await storage.setItem(textKey(privateApi, workspaceId, 'other'), 'unrelated')
+    const view = resumeMove()
+    await screen.findByText('app.podium.do')
+    expect(screen.queryByText(privateApi)).toBeNull()
+    expect(screen.queryByText(retired)).toBeNull()
+    fireEvent.click(screen.getByText('Sign in to Podium Cloud'))
+    await waitFor(() =>
+      expect(seams.hostedBegin).toHaveBeenCalledExactlyOnceWith(
+        hostedOrigins.api,
+        hostedOrigins.signIn,
+        workspaceId,
+      ),
+    )
+    expect(seams.signInOptions).not.toHaveBeenCalled()
+    expect(seams.preflight).not.toHaveBeenCalled()
+    expect(seams.erasePrincipal).not.toHaveBeenCalled()
+    expect(seams.durableProfiles?.profiles).toEqual([pending])
+    view.unmount()
+    seams.getInitialUrl.mockResolvedValue(link)
+    seams.hostedRedeem.mockResolvedValue({
+      server: hostedOrigins.api,
+      workspaceId,
+      token: 'new-session',
+    })
+    seams.authStatus.mockResolvedValue({
+      authed: true,
+      needsAuth: true,
+      userId: 'account-a',
+      memberId: 'member-a',
+      syncBoundaryId: workspaceId,
+    })
+    resumeMove()
+    await waitFor(() => expect(seams.activeContext?.bearer).toBe('new-session'))
+    expect(seams.activeContext?.config.workspaceId).toBe(workspaceId)
+    expect(seams.durableProfiles?.profiles).toMatchObject([
+      { httpOrigin: hostedOrigins.api, workspaceId },
+    ])
+    expect(seams.credentials.has(pending.id)).toBe(false)
+    expect(seams.accountWorkspaces).not.toHaveBeenCalled()
+    expect(await storage.getItem(textKey(hostedOrigins.api, workspaceId, 'member-a'))).toBe(saved)
+    expect(await storage.getItem(textKey(hostedOrigins.api, workspaceId, 'other'))).toBeNull()
+    expect(seams.authStatus).toHaveBeenCalledWith(hostedOrigins.api, 'new-session', workspaceId)
+  })
+
+  it('opens the current Cloud site on the first move and retries without erasing twice', async () => {
+    await mountActiveProfileA()
+    await act(async () =>
+      seams.activeContext?.offerHostedMove?.({
+        profileId: 'profile-a',
+        notice: { source: 'https://a.example', movedTo: privateApi, workspaceId },
+        text: { memberId: 'user:a', workspaceId, drafts: ['Keep this'], queued: [] },
+      }),
+    )
+    seams.hostedBegin.mockRejectedValueOnce(new Error('offline'))
+    fireEvent.click(await screen.findByText('Sign in to Podium Cloud'))
+    await screen.findByText('Could not finish the move. Try again.')
+    fireEvent.click(screen.getByText('Sign in to Podium Cloud'))
+    await waitFor(() => expect(seams.hostedBegin).toHaveBeenCalledTimes(2))
+    expect(seams.hostedBegin.mock.calls).toEqual(
+      Array(2).fill([hostedOrigins.api, hostedOrigins.signIn, workspaceId]),
+    )
+    expect(seams.erasePrincipal).toHaveBeenCalledTimes(1)
+    expect(seams.signInOptions).not.toHaveBeenCalled()
+    expect(seams.credentials.get('profile-b')).toBe('token-b')
+  })
+
+  it('keeps the advertised private destination available by explicit choice', async () => {
+    resumeMove()
+    fireEvent.click(await screen.findByText('Use a private server instead'))
+    expect(screen.getByText(privateApi)).toBeTruthy()
+    expect(seams.signInOptions).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Open browser again'))
+    await waitFor(() =>
+      expect(seams.hostedBegin).toHaveBeenCalledExactlyOnceWith(
+        privateApi,
+        'https://accounts.example/account/sign-in',
+        workspaceId,
+      ),
+    )
+    expect(seams.signInOptions).toHaveBeenCalledExactlyOnceWith(privateApi)
+  })
+
   it('keeps the previous account intact when the destination cannot advertise a sign-in page', async () => {
     await mountActiveProfileA()
     seams.signInOptions.mockResolvedValue({})

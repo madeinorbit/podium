@@ -64,7 +64,12 @@ import {
 import { HostedMoveNotice } from './HostedMoveNotice'
 import { availableWorkspaces, type Workspace, WorkspaceChoices } from './HostedWorkspaceEntry'
 import { hostedBuild } from './hosted-build'
-import { type PhoneMove, savedPhoneMove, switchPhoneToCloud } from './hosted-move'
+import {
+  finishPrivateMove,
+  type PhoneMove,
+  savedPhoneMove,
+  switchPhoneToCloud,
+} from './hosted-move'
 import {
   type HostedReturn,
   type HostedSession,
@@ -878,7 +883,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
       result: Extract<ServerPreflight, { ok: true }>,
       token: string | null,
       userId?: string,
-      hosted?: { operation: number; workspaceName?: string },
+      hosted?: { operation: number; workspaceName?: string; memberId?: string },
     ) => {
       // Invalidate an offline identity probe before any pairing write can race
       // it into restoring the previous profile or credential.
@@ -959,6 +964,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
             const durableNextProfile: ServerProfile = durableExisting
               ? {
                   ...durableExisting,
+                  pendingMoveFrom: undefined,
                   httpOrigin: result.httpOrigin,
                   instanceId: result.instanceId,
                   ...pairedServerIdentity(result),
@@ -969,13 +975,21 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
                   updatedAt: now,
                 }
               : nextProfile
+            const completedMove = hosted
+              ? await finishPrivateMove(
+                  current.profiles.find((row) => row.id === current?.activeProfileId),
+                  result.httpOrigin,
+                  result.workspaceId,
+                  hosted.memberId,
+                )
+              : undefined
+            if (operation !== switchOperation.current) return null
+            const profiles = current.profiles.filter((row) => row.id !== completedMove)
             const candidate: ServerProfileState = {
               activeProfileId: durableNextProfile.id,
               profiles: durableExisting
-                ? current.profiles.map((row) =>
-                    row.id === durableExisting.id ? durableNextProfile : row,
-                  )
-                : [...current.profiles, durableNextProfile],
+                ? profiles.map((row) => (row.id === durableExisting.id ? durableNextProfile : row))
+                : [...profiles, durableNextProfile],
             }
             profileAttempted = true
             await saveServerProfiles(candidate)
@@ -1106,6 +1120,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         session = null
         await finishSetup(checked, result.token, status.userId, {
           operation: hostedReturn.operation,
+          memberId: status.memberId,
           workspaceName,
         })
         setHandoffStatus('')
@@ -1676,17 +1691,17 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
         <HostedMoveNotice
           notice={notice}
           switched={switched}
-          onConfirm={async () => {
+          onConfirm={async (server) => {
             const operation = ++switchOperation.current
             // Custom deployments can serve accounts separately from the API.
             // Discover the page without the old credential, before erasing anything.
             const capabilities =
-              notice.movedTo === hostedBuild.hostedOrigins.api
+              server === hostedBuild.hostedOrigins.api
                 ? undefined
-                : (await fetchSignInOptions(notice.movedTo)).capabilities
+                : (await fetchSignInOptions(server)).capabilities
             if (operation !== switchOperation.current) return
             const page = hostedSignInPage(
-              notice.movedTo,
+              server,
               capabilities && accountPageUrl(capabilities, 'sign-in'),
             )
             if (!switched) {
@@ -1707,7 +1722,7 @@ export function ServerProfileGate({ children }: { children: ReactNode }) {
               setProfileState(next)
               setSwitched(true)
             }
-            await hostedSignIn.begin(notice.movedTo, page.href, notice.workspaceId)
+            await hostedSignIn.begin(server, page.href, notice.workspaceId)
           }}
         />
       </LaunchReadyView>

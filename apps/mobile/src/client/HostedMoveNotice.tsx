@@ -9,7 +9,8 @@ import { asUserId } from '@podium/model'
 import { useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { color, font, radius, sans, space } from '../theme/theme'
-import { textKey } from './hosted-move'
+import { hostedBuild } from './hosted-build'
+import { offersCloudMove, textKey } from './hosted-move'
 import { mobileMetadataStorage } from './mobile-metadata-storage'
 
 export function HostedMoveNotice({
@@ -18,9 +19,18 @@ export function HostedMoveNotice({
   switched,
 }: {
   notice: HostedMove
-  onConfirm: () => Promise<void>
+  onConfirm: (server: string) => Promise<void>
   switched: boolean
 }) {
+  const [usePrivate, setUsePrivate] = useState(false)
+  const offerCloud = offersCloudMove(notice.movedTo)
+  const cloud = offerCloud && !usePrivate
+  const destination = cloud ? hostedBuild.hostedOrigins.api : notice.movedTo
+  const label = cloud
+    ? 'Sign in to Podium Cloud'
+    : switched
+      ? 'Open browser again'
+      : MOVE_COPY.confirm
   const busy = useRef(false)
   const [status, setStatus] = useState('')
   const opening = status === 'Opening sign-in…'
@@ -29,7 +39,7 @@ export function HostedMoveNotice({
     busy.current = true
     setStatus('Opening sign-in…')
     try {
-      await onConfirm()
+      await onConfirm(destination)
       setStatus('Sign in through your browser, then return to Podium.')
     } catch {
       setStatus('Could not finish the move. Try again.')
@@ -57,7 +67,7 @@ export function HostedMoveNotice({
         accessibilityRole="header"
         style={{ ...sans(700), color: color.text, fontSize: font.largeTitle }}
       >
-        {MOVE_COPY.title}
+        {offerCloud && usePrivate ? 'Sign in to your private server' : MOVE_COPY.title}
       </Text>
       <View
         style={{
@@ -67,21 +77,25 @@ export function HostedMoveNotice({
           borderRadius: radius.lg,
         }}
       >
+        {cloud && switched ? null : (
+          <>
+            <View style={{ gap: space.xs }}>
+              <Text style={{ ...sans(600), fontSize: font.small, color: color.textDim }}>
+                Previous server
+              </Text>
+              <Text selectable style={{ ...sans(400), fontSize: font.body, color: color.text }}>
+                {notice.source}
+              </Text>
+            </View>
+            <View style={{ height: 1, backgroundColor: color.border }} />
+          </>
+        )}
         <View style={{ gap: space.xs }}>
           <Text style={{ ...sans(600), fontSize: font.small, color: color.textDim }}>
-            Previous server
+            {cloud ? 'Sign in at' : 'New server'}
           </Text>
           <Text selectable style={{ ...sans(400), fontSize: font.body, color: color.text }}>
-            {notice.source}
-          </Text>
-        </View>
-        <View style={{ height: 1, backgroundColor: color.border }} />
-        <View style={{ gap: space.xs }}>
-          <Text style={{ ...sans(600), fontSize: font.small, color: color.textDim }}>
-            New server
-          </Text>
-          <Text selectable style={{ ...sans(400), fontSize: font.body, color: color.text }}>
-            {notice.movedTo}
+            {cloud ? new URL(hostedBuild.hostedOrigins.app).host : destination}
           </Text>
         </View>
       </View>
@@ -101,9 +115,33 @@ export function HostedMoveNotice({
         })}
       >
         <Text style={{ ...sans(700), textAlign: 'center', color: color.onAccent, fontSize: 17 }}>
-          {opening ? status : switched ? 'Open browser again' : MOVE_COPY.confirm}
+          {opening ? status : label}
         </Text>
       </Pressable>
+      {offerCloud ? (
+        <Pressable
+          accessibilityRole="button"
+          disabled={opening}
+          accessibilityState={{ disabled: opening }}
+          onPress={() => {
+            if (busy.current) return
+            setStatus('')
+            setUsePrivate(!usePrivate)
+          }}
+          style={{ minHeight: 44, justifyContent: 'center' }}
+        >
+          <Text
+            style={{
+              ...sans(600),
+              textAlign: 'center',
+              color: color.accentTint,
+              fontSize: font.body,
+            }}
+          >
+            {usePrivate ? 'Use Podium Cloud instead' : 'Use a private server instead'}
+          </Text>
+        </Pressable>
+      ) : null}
       {status && !opening ? (
         <Text accessibilityLiveRegion="polite" style={{ color: color.text }}>
           {status}
