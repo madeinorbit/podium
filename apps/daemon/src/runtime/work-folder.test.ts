@@ -244,9 +244,9 @@ describe('ensureWorkFolder, every decision', () => {
     })
 
     it('is not touched for a start point that is no branch', async () => {
-      expect(await ensureWorkFolder(start('0123456789012345678901234567890123456789'))).toMatchObject(
-        { ok: false, reason: 'missing-parent-branch' },
-      )
+      expect(
+        await ensureWorkFolder(start('0123456789012345678901234567890123456789')),
+      ).toMatchObject({ ok: false, reason: 'missing-parent-branch' })
       expect(git(empty, 'for-each-ref')).toBe('')
     })
   })
