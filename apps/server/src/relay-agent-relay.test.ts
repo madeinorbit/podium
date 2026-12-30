@@ -355,7 +355,8 @@ describe('server agent relay handler (P1b)', () => {
     })
     const awaited = await awaitReply
     expect(awaited.ok).toBe(true)
-    expect(awaited.result).toMatchObject({ result: 'working' })
+    // The stub daemon never reports the child's state. A deadline alone cannot prove work.
+    expect(awaited.result).toMatchObject({ done: false, result: 'unknown' })
   })
 
   it('still scope-gates a relayed child spawn onto another issue (#475)', async () => {
