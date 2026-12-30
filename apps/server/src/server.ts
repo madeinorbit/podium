@@ -2477,9 +2477,11 @@ async function bootServer(
   // both build asset URLs from the resolved httpOrigin expecting them to be
   // fetchable. `clientAuthGuard` already passes OPTIONS through, so the
   // preflight reaches this middleware rather than the login gate.
-  app.use('/files/*', cors())
+  // An artifact page's files are opened by the token in their path, never by a sign-in, and by any
+  // page: their route answers with its own CORS header (`Origin: null` is no refusal to report).
+  const filesCors = cors()
+  app.use('/files/*', (c, next) => (isArtifactViewPath(c.req.raw) ? next() : filesCors(c, next)))
   app.use('/files/*', boundary)
-  // An artifact page's files are opened by the token in their path, never by a sign-in.
   app.use('/files/*', (c, next) => (isArtifactViewPath(c.req.raw) ? next() : guard(c, next)))
   // The bytes of an asset are `file.asset` machine queries (POD-8194), passed to the link holder
   // (POD-8030) as the tRPC context's `machineQueries` passes them: to this process's own answer
