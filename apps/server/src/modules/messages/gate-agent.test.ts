@@ -1208,6 +1208,22 @@ describe('agent await (bounded, never hangs)', () => {
     expect(retired).toEqual([])
   })
 
+  it('a child parked on an error is blocked, also when the reading has lost it to a wake that never ran', async () => {
+    const saved = savedState({ state: 'idle', since: 't' })
+    const error = { class: 'usage_limit', retryable: false }
+    const parked = child({
+      status: 'hibernated',
+      agentState: undefined,
+      finalState: { state: 'error', since: 't', error },
+    })
+    const { gate } = await harness({ sessions: [parked], ...saved.ports })
+    expect(await awaitChild(gate, 30)).toMatchObject({
+      done: true,
+      result: 'blocked',
+      snapshot: { state: 'error', error },
+    })
+  })
+
   it('is done within a second after the command ended, with no turn and no change-log entry', async () => {
     const saved = savedState({ ...idle, waitingOn: { agents: 0, commands: 1, timers: 0 } })
     const { gate } = await harness({ sessions: [child({})], ...saved.ports })

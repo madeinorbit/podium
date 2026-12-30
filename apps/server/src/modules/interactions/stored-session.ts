@@ -1,5 +1,5 @@
 import type { SessionStore } from '../../store'
-import { sessionNowOf } from '../live-readings/session-now'
+import { sessionNowOf, stateOfSession } from '../live-readings/session-now'
 import type { InteractionServiceDeps } from './service'
 
 /**
@@ -17,13 +17,14 @@ export function storedSessionDeps(
         const session = await store.sessions.getSession(sessionId)
         return await write({
           ended: session === undefined || session.status === 'exited',
-          agentState: (await sessionNowOf(store, sessionId))?.state,
+          agentState:
+            session && stateOfSession(session, (await sessionNowOf(store, sessionId))?.state),
         })
       }),
     storedAgentState: async (sessionId) => {
       const session = await store.sessions.getSession(sessionId)
       return session && session.status !== 'exited'
-        ? (await sessionNowOf(store, sessionId))?.state
+        ? stateOfSession(session, (await sessionNowOf(store, sessionId))?.state)
         : undefined
     },
     turnEpochOf: async (sessionId) =>

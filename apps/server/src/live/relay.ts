@@ -198,6 +198,7 @@ import { seatText } from '../modules/issues/service/seat'
 import { finishSelfStop } from '../modules/issues/work-effects'
 import type { LayoutService } from '../modules/layout/service'
 import { SavedReadings } from '../modules/live-readings'
+import { stateOfSession } from '../modules/live-readings/session-now'
 import { localRefreshOf } from '../modules/local-refresh'
 import type { LockCommandDispatcher } from '../modules/lock/registry'
 import type { LockService } from '../modules/lock/service'
@@ -2300,10 +2301,12 @@ export class SessionRegistry {
             'live',
             'hibernated',
           ])
-          const now = await savedReadings.sessionNow(facts.map((s) => s.sessionId))
+          const ids = facts.map((s) => s.sessionId)
+          const now = await savedReadings.sessionNow(ids)
+          const rows = await this.store.sessions.getSessions(ids)
           return facts.map((s) => ({
             info: noticeInfo(s),
-            state: now.get(s.sessionId)?.state,
+            state: stateOfSession(rows.get(s.sessionId) ?? s, now.get(s.sessionId)?.state),
             ownerUserId: s.ownerUserId,
           }))
         },
@@ -3330,14 +3333,22 @@ export class SessionRegistry {
      * module exists, which is what makes "the aggregate observes; existing UI
      * behavior is unchanged" structural rather than careful.
      */
-    const sessionNow = async (id: SessionId) => (await savedReadings.sessionNow([id])).get(id)
+    const agentStateOf = async (id: SessionId) => {
+      const session = await sessionsSvc.sessionById(id)
+      const now = (await savedReadings.sessionNow([id])).get(id)?.state
+      return session && stateOfSession(session, now)
+    }
+    const answerTarget = async (id: SessionId) => {
+      const state = await agentStateOf(id)
+      return state && { state }
+    }
     // AN ANSWER TYPED INTO A RESIDENT SESSION (POD-8167, `LiveAnswers`): passed to the api
     // services' calls that type one, never bound into them.
     const liveAnswers: LiveAnswers = {
       deliver: async (input) =>
         await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionNow(id),
+            getSession: answerTarget,
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),
@@ -3351,7 +3362,7 @@ export class SessionRegistry {
       // THE SCREEN-READ MENU'S ANSWER ROUTE (POD-2414): a dialog the CLI draws itself has no
       // AskUserQuestion in the transcript; the keystroke path is the same.
       deliverNativeMenu: async (input) => {
-        const state = (await sessionNow(input.sessionId))?.state
+        const state = await agentStateOf(input.sessionId)
         return deliverToNativeMenu(
           {
             getState: () => state,
@@ -3374,7 +3385,7 @@ export class SessionRegistry {
       answerSessionQuestion: async (writer, sessionId, answer, caller) => {
         const r = await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionNow(id),
+            getSession: answerTarget,
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer,
@@ -3635,7 +3646,7 @@ export class SessionRegistry {
       deliverMenuText: async ({ sessionId, answer, principal }) => {
         const r = await deliverAnswerToSession(
           {
-            getSession: async (id) => await sessionNow(id),
+            getSession: answerTarget,
             sessions: sessionsSvc,
             messages: messagesSvc,
             writer: this.writes.system('messages.server'),

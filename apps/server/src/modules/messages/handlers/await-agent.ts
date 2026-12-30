@@ -32,6 +32,7 @@ import type { awaitAgentContract, ContractInput } from '@podium/commands'
 import type { AgentState, SessionId, SessionMeta } from '@podium/model'
 import { isSpawnedBy, shownSessionStatus, stillAtWork } from '@podium/model'
 import type { Capability } from '../../../issue-authz'
+import { stateOfSession } from '../../live-readings/session-now'
 import type { MailHandlerContext } from './context'
 
 export async function awaitAgentHandler(
@@ -131,7 +132,7 @@ async function awaitSettled(
       })
     }
     // A child on its way, of which only its start is recorded, says nothing yet.
-    const state = (await deps.sessionNow(sessionId))?.state ?? NOTHING_KNOWN
+    const state = stateOfSession(s, (await deps.sessionNow(sessionId))?.state) ?? NOTHING_KNOWN
     // Rich agent ack first (it carries WHAT the child did): the child's most
     // recent ack addressed back to this caller since the wait began. Wins over
     // exit/settle classification — reported-then-exited is acked, not gone.

@@ -39,7 +39,7 @@ import { asksOf, issueUrl, quoted, readTask, taskState } from '../assistant-mcp/
 import type { AssistantToolContext } from '../assistant-mcp/tools'
 import { answerOf, shownText } from '../assistant-mcp/turns'
 import { type JobKinds, type JobRunContext, jobKinds } from '../jobs/kinds'
-import { sessionNowOf } from '../live-readings/session-now'
+import { sessionNowOf, stateOfSession } from '../live-readings/session-now'
 import { type Alert, alertBody, alertEventId, alertOf, testBody } from './notify-event'
 import { type AssistantAlertParts, assistantAlertParts } from './notify-parts'
 import { ASSISTANT_ALERT, type AssistantAlertPayload, scheduleAlertRetry } from './notify-refs'
@@ -270,7 +270,7 @@ async function runAlert(
   const wanted = await store.assistantAlerts.wantedFor(sessionId)
   const row = await store.sessions.getSession(sessionId)
   if (!wanted || !row || row.deletedAt || row.issueId !== wanted.issueId) return 'done'
-  const state = (await sessionNowOf(store, sessionId))?.state
+  const state = stateOfSession(row, (await sessionNowOf(store, sessionId))?.state)
   const alert = alertOf({ ...row, agentState: state })
   if (alert === undefined || (await byThePerson(store, row, state?.turnStartedAt))) return 'done'
   const { connectionId } = wanted
